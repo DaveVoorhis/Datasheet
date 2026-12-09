@@ -113,6 +113,25 @@ paths:
           description: Embedding vectors
 `;
 
+const VIRTUAL_ROW_HEIGHT = 36;
+const VIRTUAL_OVERSCAN = 12;
+
+function readStorage(key, fallback) {
+    try {
+        return window.localStorage.getItem(key) || fallback;
+    } catch {
+        return fallback;
+    }
+}
+
+function writeStorage(key, value) {
+    try {
+        window.localStorage.setItem(key, String(value));
+    } catch {
+        // Ignore storage errors in restricted contexts
+    }
+}
+
 const state = {
     /** @type {any} */
     cellInfo: null,
@@ -131,6 +150,19 @@ const state = {
     colWidths: {}, // Record<viewKey, Record<colName, number>>
     activeCell: null, // { rowIdx: number, colName: string, isNew?: boolean }
     selectedRowIdx: null,
+    // Pagination & virtual scrolling
+    paginationMode: readStorage("datasheet.paginationMode", "pages") === "infinite" ? "infinite" : "pages",
+    pageSize: Math.max(25, Math.min(500, parseInt(readStorage("datasheet.pageSize", "100"), 10) || 100)),
+    /** @type {any} */
+    pageInfo: null,
+    currentPageIndex: 1,
+    currentCursor: null,
+    loadingMore: false,
+    virtualStart: 0,
+    virtualEnd: 0,
+    scrollRafId: null,
+    serverFilterTimer: null,
+    fetchSeq: 0,
     modalMode: null, // 'git' | 'json-cell' | 'openapi' | 'new-endpoint'
     /** @type {any} */
     modalContext: null,
@@ -152,6 +184,8 @@ const els = {
     hooksList: document.getElementById("hooks-list"),
     gridTitle: document.getElementById("grid-title"),
     gridSubtitle: document.getElementById("grid-subtitle"),
+    gridContainer: document.getElementById("grid-container"),
+    dataGrid: document.getElementById("data-grid"),
     gridColgroup: document.getElementById("grid-colgroup"),
     gridHead: document.getElementById("grid-head"),
     gridBody: document.getElementById("grid-body"),
@@ -162,6 +196,22 @@ const els = {
     clearFiltersBtn: document.getElementById("clear-filters-btn"),
     gridStats: document.getElementById("grid-stats"),
     gridActiveCell: document.getElementById("grid-active-cell"),
+    paginationModeToggle: document.getElementById("pagination-mode-toggle"),
+    modePagesBtn: document.getElementById("mode-pages-btn"),
+    modeInfiniteBtn: document.getElementById("mode-infinite-btn"),
+    paginationBar: document.getElementById("pagination-bar"),
+    paginationSummary: document.getElementById("pagination-summary"),
+    paginationModeBadge: document.getElementById("pagination-mode-badge"),
+    explicitPageControls: document.getElementById("explicit-page-controls"),
+    pageFirstBtn: document.getElementById("page-first-btn"),
+    pagePrevBtn: document.getElementById("page-prev-btn"),
+    pageIndicator: document.getElementById("page-indicator"),
+    pageNextBtn: document.getElementById("page-next-btn"),
+    infiniteScrollControls: document.getElementById("infinite-scroll-controls"),
+    infiniteStatus: document.getElementById("infinite-status"),
+    infiniteLoadMoreBtn: document.getElementById("infinite-load-more-btn"),
+    pageSizeCaption: document.getElementById("page-size-caption"),
+    pageSizeSelect: document.getElementById("page-size-select"),
     banner: document.getElementById("banner"),
     pluginStrip: document.getElementById("plugin-strip"),
     paramsBar: document.getElementById("params-bar"),
@@ -467,14 +517,176 @@ function resetPendingChanges() {
     updateCommitButton();
 }
 
+function isServerPaginatedView() {
+    return Boolean(state.activeView && (state.activeView.kind === "sql" || state.activeView.kind === "rest"));
+}
+
+function isFullyLoadedLocally() {
+    if (!isServerPaginatedView()) return true;
+    const pi = state.pageInfo;
+    if (!pi) return true;
+    return !pi.hasMore && !pi.hasPrev && state.currentPageIndex === 1 && !pi.filter;
+}
+
+function isSimpleServerFilterExpr(raw) {
+    const trimmed = String(raw ?? "").trim();
+    if (!trimmed) return false;
+    if (/^(>=|<=|!=|>|<|=|!|is:|not:)/i.test(trimmed)) return false;
+    return !trimmed.includes("..");
+}
+
+function buildServerRowsQuery(cursor, includeTotal, restMeta = null) {
+    const params = new URLSearchParams();
+    if (restMeta) {
+        for (const qp of restMeta.queryParams || []) {
+            const val = state.restParamValues[qp.name] ?? qp.defaultValue ?? "";
+            if (val !== "") {
+                params.set(qp.name, val);
+            }
+        }
+    }
+    params.set("limit", String(state.pageSize));
+    if (cursor) {
+        params.set("cursor", cursor);
+    }
+    if (!includeTotal) {
+        params.set("includeTotal", "false");
+    }
+    if (state.sortSpecs.length > 0) {
+        params.set("sortBy", state.sortSpecs[0].col);
+        params.set("sortDir", state.sortSpecs[0].dir.toUpperCase());
+    }
+    const globalTrim = state.globalFilter.trim();
+    if (globalTrim) {
+        params.set("filter", globalTrim);
+    } else {
+        const activeColEntries = Object.entries(state.colFilters)
+            .filter(([, v]) => String(v ?? "").trim() !== "");
+        if (activeColEntries.length === 1 && isSimpleServerFilterExpr(activeColEntries[0][1])) {
+            params.set("filterColumn", activeColEntries[0][0]);
+            params.set("filter", String(activeColEntries[0][1]).trim());
+        }
+    }
+    return `?${params.toString()}`;
+}
+
+function resetPaginationState() {
+    state.pageInfo = null;
+    state.currentPageIndex = 1;
+    state.currentCursor = null;
+    state.loadingMore = false;
+    state.virtualStart = 0;
+    state.virtualEnd = 0;
+    if (els.gridContainer) {
+        els.gridContainer.scrollTop = 0;
+    }
+}
+
 function resetViewGridState() {
     state.sortSpecs = [];
     state.colFilters = {};
     state.globalFilter = "";
     state.activeCell = null;
     state.selectedRowIdx = null;
+    resetPaginationState();
     els.gridSearchInput.value = "";
     updateFilterBarControls();
+}
+
+function formatCount(count, estimated = false) {
+    if (count == null) return "";
+    return `${estimated ? "~" : ""}${Number(count).toLocaleString()}`;
+}
+
+function updatePaginationBar(visibleRowsCount = null) {
+    const paginated = isServerPaginatedView();
+    els.paginationModeToggle.classList.toggle("hidden", !paginated);
+    els.paginationBar.classList.toggle("hidden", !paginated);
+    if (!paginated) return;
+
+    const isInfinite = state.paginationMode === "infinite";
+    els.modePagesBtn.classList.toggle("active", !isInfinite);
+    els.modeInfiniteBtn.classList.toggle("active", isInfinite);
+    els.explicitPageControls.classList.toggle("hidden", isInfinite);
+    els.infiniteScrollControls.classList.toggle("hidden", !isInfinite);
+    els.pageSizeCaption.textContent = isInfinite ? "Chunk size" : "Rows/page";
+    els.pageSizeSelect.value = String(state.pageSize);
+
+    const pi = state.pageInfo;
+    const loadedCount = state.rows.length;
+    const totalLabel = pi && pi.totalCount != null ? formatCount(pi.totalCount, pi.totalCountEstimated) : null;
+
+    if (!isInfinite) {
+        els.paginationModeBadge.textContent = "Cursor";
+        if (loadedCount === 0) {
+            els.paginationSummary.textContent = totalLabel != null ? `0 of ${totalLabel} rows` : "0 rows";
+        } else {
+            const startRow = (state.currentPageIndex - 1) * state.pageSize + 1;
+            const endRow = startRow + loadedCount - 1;
+            const rangeText = `Rows ${startRow.toLocaleString()}–${endRow.toLocaleString()}`;
+            if (totalLabel != null) {
+                els.paginationSummary.textContent = `${rangeText} of ${totalLabel}`;
+            } else {
+                els.paginationSummary.textContent = pi?.hasMore ? `${rangeText} (more available)` : rangeText;
+            }
+        }
+        const totalPages = (pi && pi.totalCount != null && !pi.totalCountEstimated)
+            ? Math.max(1, Math.ceil(pi.totalCount / state.pageSize))
+            : null;
+        els.pageIndicator.textContent = totalPages
+            ? `Page ${state.currentPageIndex} / ${totalPages.toLocaleString()}`
+            : `Page ${state.currentPageIndex}`;
+        const hasPrev = Boolean(pi?.hasPrev) || state.currentPageIndex > 1;
+        els.pageFirstBtn.disabled = !hasPrev;
+        els.pagePrevBtn.disabled = !Boolean(pi?.hasPrev);
+        els.pageNextBtn.disabled = !Boolean(pi?.hasMore);
+    } else {
+        els.paginationModeBadge.textContent = "Virtual Scroll";
+        const domCount = Math.max(0, state.virtualEnd - state.virtualStart);
+        const shownTotal = visibleRowsCount != null ? visibleRowsCount : loadedCount;
+        const loadedPart = totalLabel != null
+            ? `Loaded ${loadedCount.toLocaleString()} of ${totalLabel} rows`
+            : `Loaded ${loadedCount.toLocaleString()} rows`;
+        const virtualPart = shownTotal > 0 ? ` · ${domCount} DOM rows` : "";
+        els.paginationSummary.textContent = `${loadedPart}${virtualPart}`;
+
+        if (state.loadingMore) {
+            els.infiniteStatus.textContent = "Loading next chunk…";
+            els.infiniteLoadMoreBtn.classList.add("hidden");
+        } else if (pi?.hasMore) {
+            els.infiniteStatus.textContent = "Scroll down for more";
+            els.infiniteLoadMoreBtn.classList.remove("hidden");
+        } else {
+            els.infiniteStatus.textContent = loadedCount > 0 ? "All rows loaded" : "No rows";
+            els.infiniteLoadMoreBtn.classList.add("hidden");
+        }
+    }
+}
+
+function scheduleServerFilterReload() {
+    if (!isServerPaginatedView() || isFullyLoadedLocally()) return;
+    if (state.serverFilterTimer) {
+        window.clearTimeout(state.serverFilterTimer);
+    }
+    state.serverFilterTimer = window.setTimeout(() => {
+        state.serverFilterTimer = null;
+        resetPaginationState();
+        void reloadActiveViewRows({ preserveSchema: true, preserveFilterFocus: true });
+    }, 260);
+}
+
+function updateActiveSubtitle() {
+    if (!state.activeView) return;
+    const { kind, id, table, meta } = state.activeView;
+    const pi = state.pageInfo;
+    const countText = pi && pi.totalCount != null
+        ? `${formatCount(pi.totalCount, pi.totalCountEstimated)} rows`
+        : `${state.rows.length}${pi?.hasMore ? "+" : ""} rows`;
+    if (kind === "sql") {
+        els.gridSubtitle.textContent = `ds://${state.cellInfo.cellId}/${id}/${table} · ${countText}`;
+    } else if (kind === "rest") {
+        els.gridSubtitle.textContent = `ds://${state.cellInfo.cellId}/rest:${id}/${meta.name} · ${countText} (${meta.updateMethod || "PATCH"})`;
+    }
 }
 
 async function openSqlTable(datasourceId, tableName) {
@@ -493,6 +705,7 @@ async function openSqlTable(datasourceId, tableName) {
 async function openRestResource(restId, resourceMeta) {
     clearBanner();
     state.activeView = { kind: "rest", id: restId, table: resourceMeta.name, meta: resourceMeta };
+    state.schema = null;
     resetPendingChanges();
     resetViewGridState();
     highlightActiveNav();
@@ -501,61 +714,87 @@ async function openRestResource(restId, resourceMeta) {
     await reloadActiveViewRows();
 }
 
-async function reloadActiveViewRows() {
+async function reloadActiveViewRows(options = {}) {
     if (!state.activeView) return;
     const { kind, id, table, meta } = state.activeView;
+    const { cursor = state.currentCursor, preserveSchema = false, preserveFilterFocus = false } = options;
+    const reqSeq = ++state.fetchSeq;
 
     if (kind === "sql") {
-        const [schemaRes, rowsRes] = await Promise.all([
-            apiJson(`/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/schema`),
-            apiJson(`/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows`)
-        ]);
+        const qs = buildServerRowsQuery(cursor, true);
+        const rowsPromise = apiJson(`/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${qs}`);
+        const schemaPromise = (preserveSchema && state.schema)
+            ? Promise.resolve({ ok: true, data: state.schema })
+            : apiJson(`/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/schema`);
+
+        const [schemaRes, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
+        if (reqSeq !== state.fetchSeq) return;
 
         if (!schemaRes.ok || !rowsRes.ok) {
-            showBanner("error", "Failed to load SQL table.");
+            showBanner("error", `Failed to load SQL table: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
             return;
         }
 
         state.schema = schemaRes.data;
         state.rows = rowsRes.data.rows || [];
+        state.pageInfo = rowsRes.data.pageInfo || null;
+        state.loadingMore = false;
+        state.virtualStart = 0;
+        state.virtualEnd = 0;
         updateContextualControls();
         els.gridTitle.textContent = `${id} / ${table}`;
-        els.gridSubtitle.textContent = `ds://${state.cellInfo.cellId}/${id}/${table} · ${state.rows.length} rows`;
+        updateActiveSubtitle();
         renderPluginStrip(state.schema.attachedPlugins || []);
-        renderGrid();
-    } else if (kind === "rest") {
-        const params = new URLSearchParams();
-        for (const qp of meta.queryParams || []) {
-            const val = state.restParamValues[qp.name] ?? qp.defaultValue ?? "";
-            if (val !== "") {
-                params.set(qp.name, val);
-            }
+        if (preserveFilterFocus) {
+            renderGridBody();
+        } else {
+            renderGrid();
         }
-        const qs = params.toString() ? `?${params.toString()}` : "";
+        updatePaginationBar();
+        if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
+            window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
+        }
+    } else if (kind === "rest") {
+        const qs = buildServerRowsQuery(cursor, true, meta);
+        const rowsPromise = apiJson(`/api/v1/rest/${encodeURIComponent(id)}/resources/${encodeURIComponent(meta.name)}/rows${qs}`);
+        const schemaPromise = (preserveSchema && state.schema)
+            ? Promise.resolve({ ok: true, data: state.schema })
+            : apiJson(`/api/v1/rest/${encodeURIComponent(id)}/resources/${encodeURIComponent(meta.name)}/schema`);
 
-        const [schemaRes, rowsRes] = await Promise.all([
-            apiJson(`/api/v1/rest/${encodeURIComponent(id)}/resources/${encodeURIComponent(meta.name)}/schema`),
-            apiJson(`/api/v1/rest/${encodeURIComponent(id)}/resources/${encodeURIComponent(meta.name)}/rows${qs}`)
-        ]);
+        const [schemaRes, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
+        if (reqSeq !== state.fetchSeq) return;
 
         if (!schemaRes.ok || !rowsRes.ok) {
-            showBanner("error", `Failed to load REST resource: ${rowsRes.data.error || schemaRes.data.error || rowsRes.status}`);
+            showBanner("error", `Failed to load REST resource: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
             return;
         }
 
         state.schema = schemaRes.data;
         state.rows = rowsRes.data.rows || [];
+        state.pageInfo = rowsRes.data.pageInfo || null;
+        state.loadingMore = false;
+        state.virtualStart = 0;
+        state.virtualEnd = 0;
         els.gridTitle.textContent = `rest:${id} / ${meta.name}`;
-        els.gridSubtitle.textContent = `ds://${state.cellInfo.cellId}/rest:${id}/${meta.name} · ${state.rows.length} rows (${meta.updateMethod || "PATCH"})`;
+        updateActiveSubtitle();
         renderPluginStrip(state.schema.attachedPlugins || []);
         renderRestParamsBar(id, meta);
-        renderGrid();
+        if (preserveFilterFocus) {
+            renderGridBody();
+        } else {
+            renderGrid();
+        }
+        updatePaginationBar();
+        if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
+            window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
+        }
     } else if (kind === "endpoints") {
         await loadCellInfo();
         const [schemaRes, rowsRes] = await Promise.all([
             apiJson("/api/v1/endpoints/schema"),
             apiJson("/api/v1/endpoints/rows")
         ]);
+        if (reqSeq !== state.fetchSeq) return;
 
         if (!schemaRes.ok || !rowsRes.ok) {
             showBanner("error", "Failed to load Hosted Endpoints grid.");
@@ -564,10 +803,12 @@ async function reloadActiveViewRows() {
 
         state.schema = schemaRes.data;
         state.rows = rowsRes.data.rows || [];
+        state.pageInfo = null;
         els.gridTitle.textContent = "cell:system / Endpoints";
         els.gridSubtitle.textContent = `ds://${state.cellInfo.cellId}/endpoints/* · ${state.rows.length} hosted REST route(s)`;
         renderPluginStrip([]);
         renderGrid();
+        updatePaginationBar();
     } else if (kind === "git") {
         const endpointMap = {
             Commits: "commits",
@@ -578,6 +819,7 @@ async function reloadActiveViewRows() {
             apiJson(`/api/v1/logic/repos/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/schema`),
             apiJson(`/api/v1/logic/repos/${encodeURIComponent(id)}/${endpointMap[table]}`)
         ]);
+        if (reqSeq !== state.fetchSeq) return;
 
         if (!schemaRes.ok || !rowsRes.ok) {
             showBanner("error", "Failed to load Git virtual table.");
@@ -586,13 +828,139 @@ async function reloadActiveViewRows() {
 
         state.schema = schemaRes.data;
         state.rows = rowsRes.data.rows || [];
+        state.pageInfo = null;
         els.gridTitle.textContent = `git:${id} / ${table}`;
         els.gridSubtitle.textContent = `Git-as-a-Database · ${state.rows.length} rows`;
         renderPluginStrip([]);
         renderGrid();
+        updatePaginationBar();
     } else if (kind === "rest-ops") {
+        state.pageInfo = null;
         renderGrid();
+        updatePaginationBar();
     }
+}
+
+async function navigatePage(direction) {
+    if (!isServerPaginatedView() || state.paginationMode !== "pages") return;
+    const pi = state.pageInfo;
+    if (direction === "first") {
+        state.currentPageIndex = 1;
+        state.currentCursor = null;
+    } else if (direction === "next") {
+        if (!pi?.hasMore || !pi.nextCursor) return;
+        state.currentPageIndex += 1;
+        state.currentCursor = pi.nextCursor;
+    } else if (direction === "prev") {
+        if (!pi?.hasPrev || !pi.prevCursor) return;
+        state.currentPageIndex = Math.max(1, state.currentPageIndex - 1);
+        state.currentCursor = pi.prevCursor;
+    }
+    state.activeCell = null;
+    state.selectedRowIdx = null;
+    if (els.gridContainer) {
+        els.gridContainer.scrollTop = 0;
+    }
+    await reloadActiveViewRows({ cursor: state.currentCursor, preserveSchema: true });
+}
+
+async function loadNextInfiniteChunk() {
+    if (!isServerPaginatedView() || state.paginationMode !== "infinite") return;
+    if (state.loadingMore || !state.pageInfo?.hasMore || !state.pageInfo?.nextCursor) return;
+
+    const { kind, id, table, meta } = state.activeView;
+    const reqSeq = state.fetchSeq;
+    const prevTotal = state.pageInfo.totalCount;
+    const prevEstimated = state.pageInfo.totalCountEstimated;
+    state.loadingMore = true;
+    updatePaginationBar();
+
+    try {
+        const qs = buildServerRowsQuery(state.pageInfo.nextCursor, false, kind === "rest" ? meta : null);
+        const url = kind === "sql"
+            ? `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${qs}`
+            : `/api/v1/rest/${encodeURIComponent(id)}/resources/${encodeURIComponent(meta.name)}/rows${qs}`;
+        const rowsRes = await apiJson(url);
+        if (reqSeq !== state.fetchSeq) return;
+
+        if (!rowsRes.ok) {
+            showBanner("error", `Failed to load next chunk: ${rowsRes.data?.error || rowsRes.status}`);
+            return;
+        }
+        const nextRows = rowsRes.data.rows || [];
+        if (nextRows.length > 0) {
+            state.rows = state.rows.concat(nextRows);
+        }
+        const nextPi = rowsRes.data.pageInfo || null;
+        if (nextPi) {
+            state.pageInfo = {
+                ...nextPi,
+                totalCount: nextPi.totalCount != null ? nextPi.totalCount : prevTotal,
+                totalCountEstimated: nextPi.totalCount != null ? nextPi.totalCountEstimated : prevEstimated
+            };
+        } else {
+            state.pageInfo = { ...state.pageInfo, hasMore: false, nextCursor: null };
+        }
+        renderGridBody();
+        updateActiveSubtitle();
+    } finally {
+        if (reqSeq === state.fetchSeq) {
+            state.loadingMore = false;
+            updatePaginationBar();
+        }
+    }
+}
+
+function maybePrefetchInfiniteIfUnderfilled() {
+    if (!isServerPaginatedView() || state.paginationMode !== "infinite") return;
+    if (state.loadingMore || !state.pageInfo?.hasMore) return;
+    const el = els.gridContainer;
+    if (!el) return;
+    if (el.scrollHeight <= el.clientHeight + 40) {
+        void loadNextInfiniteChunk();
+    }
+}
+
+async function setPaginationMode(mode) {
+    const normalized = mode === "infinite" ? "infinite" : "pages";
+    if (state.paginationMode === normalized) return;
+    state.paginationMode = normalized;
+    writeStorage("datasheet.paginationMode", normalized);
+    resetPaginationState();
+    if (isServerPaginatedView()) {
+        await reloadActiveViewRows({ preserveSchema: true });
+    } else {
+        updatePaginationBar();
+    }
+}
+
+function handleGridContainerScroll() {
+    if (!isServerPaginatedView() || state.paginationMode !== "infinite") return;
+    if (state.scrollRafId !== null) return;
+    state.scrollRafId = window.requestAnimationFrame(() => {
+        state.scrollRafId = null;
+        const el = els.gridContainer;
+        const nearBottom = Boolean(el && (el.scrollTop + el.clientHeight >= el.scrollHeight - 320));
+        const visibleRows = getProcessedRows();
+        if (visibleRows.length > 0) {
+            const { startIdx, endIdx } = computeVirtualWindow(visibleRows.length);
+            if (startIdx !== state.virtualStart || endIdx !== state.virtualEnd) {
+                renderGridBody();
+            }
+        }
+        if (nearBottom || (el && (el.scrollTop + el.clientHeight >= el.scrollHeight - 320))) {
+            void loadNextInfiniteChunk();
+        }
+    });
+}
+
+function computeVirtualWindow(totalRows) {
+    const el = els.gridContainer;
+    const scrollTop = el ? el.scrollTop : 0;
+    const viewportHeight = (el && el.clientHeight > 0) ? el.clientHeight : 540;
+    const startIdx = Math.max(0, Math.floor(scrollTop / VIRTUAL_ROW_HEIGHT) - VIRTUAL_OVERSCAN);
+    const endIdx = Math.min(totalRows, Math.ceil((scrollTop + viewportHeight) / VIRTUAL_ROW_HEIGHT) + VIRTUAL_OVERSCAN);
+    return { startIdx, endIdx };
 }
 
 function openRestOperationsGrid(restSource) {
@@ -619,6 +987,7 @@ function openRestOperationsGrid(restSource) {
     els.gridSubtitle.textContent = `${restSource.baseUrl} · ${state.rows.length} callable operation(s) (${restSource.authType})`;
     renderPluginStrip([]);
     renderGrid();
+    updatePaginationBar();
 }
 
 function renderRestParamsBar(restId, resourceMeta) {
@@ -945,7 +1314,13 @@ function toggleColumnSort(colName, multi) {
     state.selectedRowIdx = null;
     state.activeCell = null;
     updateFilterBarControls();
-    renderGrid();
+    if (isServerPaginatedView() && !isFullyLoadedLocally()) {
+        resetPaginationState();
+        renderGrid();
+        void reloadActiveViewRows({ preserveSchema: true });
+    } else {
+        renderGrid();
+    }
 }
 
 function hasActiveFiltersOrSort() {
@@ -969,7 +1344,12 @@ function clearAllFilters() {
     state.activeCell = null;
     els.gridSearchInput.value = "";
     updateFilterBarControls();
-    renderGrid();
+    if (isServerPaginatedView() && !isFullyLoadedLocally()) {
+        resetPaginationState();
+        void reloadActiveViewRows({ preserveSchema: true });
+    } else {
+        renderGrid();
+    }
 }
 
 function formatStatNum(n) {
@@ -979,13 +1359,27 @@ function formatStatNum(n) {
 
 function updateGridStats(visibleRows) {
     if (!state.schema) return;
-    const total = state.rows.length;
+    const loaded = state.rows.length;
     const shown = visibleRows.length;
+    const pi = state.pageInfo;
     const parts = [];
-    if (shown !== total) {
-        parts.push(`${shown} of ${total} rows`);
+    if (isServerPaginatedView() && pi && pi.totalCount != null) {
+        const totalLabel = formatCount(pi.totalCount, pi.totalCountEstimated);
+        if (shown !== loaded) {
+            if (loaded >= pi.totalCount) {
+                parts.push(`${shown.toLocaleString()} of ${totalLabel} rows`);
+            } else {
+                parts.push(`${shown.toLocaleString()} shown · ${loaded.toLocaleString()} of ${totalLabel} rows`);
+            }
+        } else if (loaded < pi.totalCount) {
+            parts.push(`${loaded.toLocaleString()} of ${totalLabel} rows`);
+        } else {
+            parts.push(`${totalLabel} row${pi.totalCount === 1 ? "" : "s"}`);
+        }
+    } else if (shown !== loaded) {
+        parts.push(`${shown} of ${loaded} rows`);
     } else {
-        parts.push(`${total} row${total === 1 ? "" : "s"}`);
+        parts.push(`${loaded} row${loaded === 1 ? "" : "s"}`);
     }
     if (state.pendingInserts.length > 0) {
         parts.push(`${state.pendingInserts.length} new`);
@@ -1240,6 +1634,9 @@ function renderGrid() {
                     sel.classList.toggle("has-filter", Boolean(sel.value));
                     updateFilterBarControls();
                     renderGridBody();
+                    if (isServerPaginatedView()) {
+                        scheduleServerFilterReload();
+                    }
                 });
                 thF.appendChild(sel);
             } else {
@@ -1259,6 +1656,9 @@ function renderGrid() {
                     fInput.classList.toggle("has-filter", fInput.value !== "");
                     updateFilterBarControls();
                     renderGridBody();
+                    if (isServerPaginatedView()) {
+                        scheduleServerFilterReload();
+                    }
                 });
                 fInput.addEventListener("keydown", (e) => {
                     if (e.key === "Escape") {
@@ -1270,9 +1670,19 @@ function renderGrid() {
                             fInput.classList.remove("has-filter");
                             updateFilterBarControls();
                             renderGridBody();
+                            if (isServerPaginatedView()) {
+                                scheduleServerFilterReload();
+                            }
                         } else {
                             fInput.blur();
                         }
+                    } else if (e.key === "Enter" && isServerPaginatedView() && !isFullyLoadedLocally()) {
+                        if (state.serverFilterTimer) {
+                            window.clearTimeout(state.serverFilterTimer);
+                            state.serverFilterTimer = null;
+                        }
+                        resetPaginationState();
+                        void reloadActiveViewRows({ preserveSchema: true, preserveFilterFocus: true });
                     }
                 });
                 thF.appendChild(fInput);
@@ -1293,6 +1703,17 @@ function renderGrid() {
     renderGridBody();
 }
 
+function createVirtualSpacerRow(colSpan, heightPx) {
+    const tr = document.createElement("tr");
+    tr.className = "virtual-spacer";
+    tr.setAttribute("aria-hidden", "true");
+    const td = document.createElement("td");
+    td.colSpan = colSpan;
+    td.style.height = `${Math.max(0, Math.round(heightPx))}px`;
+    tr.appendChild(td);
+    return tr;
+}
+
 function renderGridBody() {
     const schema = state.schema;
     if (!schema) return;
@@ -1304,28 +1725,57 @@ function renderGridBody() {
     const showAddCol = canAddColumns();
     const showDeleteCol = canInsertOrDeleteRows() && pkCol !== null;
     const showRowActionCol = showDeleteCol || state.pendingInserts.length > 0;
+    const colSpan = 1 + (showTryCol ? 1 : 0) + schema.columns.length + (showAddCol ? 1 : 0) + (showRowActionCol ? 1 : 0);
 
     const visibleRows = getProcessedRows();
     updateGridStats(visibleRows);
 
-    els.gridBody.innerHTML = "";
+    const isServerPaged = isServerPaginatedView();
+    const isVirtualized = isServerPaged && state.paginationMode === "infinite" && visibleRows.length > 0;
+    const prevScrollTop = isVirtualized && els.gridContainer ? els.gridContainer.scrollTop : null;
+    if (els.dataGrid) {
+        els.dataGrid.classList.toggle("is-virtualized", isVirtualized);
+    }
+
     if (visibleRows.length === 0 && state.pendingInserts.length === 0) {
-        const colSpan = 1 + (showTryCol ? 1 : 0) + schema.columns.length + (showAddCol ? 1 : 0) + (showRowActionCol ? 1 : 0);
+        state.virtualStart = 0;
+        state.virtualEnd = 0;
         const trEmpty = document.createElement("tr");
         trEmpty.className = "grid-empty-row";
         const tdEmpty = document.createElement("td");
         tdEmpty.colSpan = colSpan;
-        tdEmpty.textContent = state.rows.length > 0
+        tdEmpty.textContent = (state.rows.length > 0 || hasActiveFiltersOrSort())
             ? "No rows match the active filter(s). Click Clear to show all rows."
             : (canInsertOrDeleteRows()
                 ? "No rows yet. Click + Add Row to insert a row inline."
                 : "No rows to display.");
         trEmpty.appendChild(tdEmpty);
-        els.gridBody.appendChild(trEmpty);
+        els.gridBody.replaceChildren(trEmpty);
+        updatePaginationBar(0);
         return;
     }
 
-    visibleRows.forEach((row, rowIdx) => {
+    let startIdx = 0;
+    let endIdx = visibleRows.length;
+    if (isVirtualized) {
+        const win = computeVirtualWindow(visibleRows.length);
+        startIdx = win.startIdx;
+        endIdx = win.endIdx;
+    }
+    state.virtualStart = startIdx;
+    state.virtualEnd = endIdx;
+
+    const fragment = document.createDocumentFragment();
+    if (isVirtualized && startIdx > 0) {
+        fragment.appendChild(createVirtualSpacerRow(colSpan, startIdx * VIRTUAL_ROW_HEIGHT));
+    }
+
+    const rowNumberOffset = (isServerPaged && state.paginationMode === "pages")
+        ? (state.currentPageIndex - 1) * state.pageSize
+        : 0;
+
+    for (let rowIdx = startIdx; rowIdx < endIdx; rowIdx++) {
+        const row = visibleRows[rowIdx];
         const tr = document.createElement("tr");
         if (state.selectedRowIdx === rowIdx) {
             tr.classList.add("row-selected");
@@ -1335,7 +1785,7 @@ function renderGridBody() {
         // Sticky row number gutter
         const tdGutter = document.createElement("td");
         tdGutter.className = "row-gutter-td";
-        tdGutter.textContent = String(rowIdx + 1);
+        tdGutter.textContent = String(rowNumberOffset + rowIdx + 1);
         tdGutter.title = "Click to select row";
         tdGutter.addEventListener("click", () => {
             state.selectedRowIdx = state.selectedRowIdx === rowIdx ? null : rowIdx;
@@ -1514,15 +1964,25 @@ function renderGridBody() {
             tr.appendChild(tdDel);
         }
 
-        els.gridBody.appendChild(tr);
-    });
+        fragment.appendChild(tr);
+    }
+
+    if (isVirtualized && endIdx < visibleRows.length) {
+        fragment.appendChild(createVirtualSpacerRow(colSpan, (visibleRows.length - endIdx) * VIRTUAL_ROW_HEIGHT));
+    }
 
     state.pendingInserts.forEach((pending, idx) => {
         const navRowIdx = visibleRows.length + idx;
-        els.gridBody.appendChild(
+        fragment.appendChild(
             renderPendingInsertRow(pending, schema, showTryCol, showAddCol, showRowActionCol, navRowIdx, visibleRows)
         );
     });
+
+    els.gridBody.replaceChildren(fragment);
+    if (prevScrollTop !== null && els.gridContainer && Math.abs(els.gridContainer.scrollTop - prevScrollTop) > 1) {
+        els.gridContainer.scrollTop = prevScrollTop;
+    }
+    updatePaginationBar(visibleRows.length);
 }
 
 function placeholderForNewCell(col) {
@@ -2599,7 +3059,12 @@ els.refreshBtn.addEventListener("click", async () => {
         renderGrid();
         return;
     }
-    await reloadActiveViewRows();
+    if (isServerPaginatedView() && state.paginationMode === "infinite") {
+        resetPaginationState();
+        await reloadActiveViewRows();
+    } else {
+        await reloadActiveViewRows({ cursor: state.currentCursor });
+    }
 });
 els.addColumnBtn.addEventListener("click", openAddColumnModal);
 els.addRowBtn.addEventListener("click", addPendingRow);
@@ -2610,6 +3075,28 @@ els.newEndpointBtn.addEventListener("click", openNewEndpointModal);
 els.connectSqlBtn.addEventListener("click", openConnectSqlModal);
 els.mountRestBtn.addEventListener("click", openMountRestModal);
 
+// Pagination mode toggle & cursor navigation events
+els.modePagesBtn.addEventListener("click", () => void setPaginationMode("pages"));
+els.modeInfiniteBtn.addEventListener("click", () => void setPaginationMode("infinite"));
+els.pageFirstBtn.addEventListener("click", () => void navigatePage("first"));
+els.pagePrevBtn.addEventListener("click", () => void navigatePage("prev"));
+els.pageNextBtn.addEventListener("click", () => void navigatePage("next"));
+els.infiniteLoadMoreBtn.addEventListener("click", () => void loadNextInfiniteChunk());
+els.pageSizeSelect.value = String(state.pageSize);
+els.pageSizeSelect.addEventListener("change", () => {
+    const parsed = Number.parseInt(els.pageSizeSelect.value, 10);
+    if (!Number.isFinite(parsed) || parsed <= 0) return;
+    state.pageSize = parsed;
+    writeStorage("datasheet.pageSize", String(parsed));
+    resetPaginationState();
+    if (isServerPaginatedView()) {
+        void reloadActiveViewRows({ preserveSchema: true });
+    } else {
+        updatePaginationBar();
+    }
+});
+els.gridContainer.addEventListener("scroll", handleGridContainerScroll, { passive: true });
+
 // Grid search & filter bar events
 els.gridSearchInput.addEventListener("input", () => {
     state.globalFilter = els.gridSearchInput.value;
@@ -2617,6 +3104,9 @@ els.gridSearchInput.addEventListener("input", () => {
     state.activeCell = null;
     updateFilterBarControls();
     renderGridBody();
+    if (isServerPaginatedView()) {
+        scheduleServerFilterReload();
+    }
 });
 els.gridSearchInput.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
@@ -2627,9 +3117,19 @@ els.gridSearchInput.addEventListener("keydown", (e) => {
             state.activeCell = null;
             updateFilterBarControls();
             renderGridBody();
+            if (isServerPaginatedView()) {
+                scheduleServerFilterReload();
+            }
         } else {
             els.gridSearchInput.blur();
         }
+    } else if (e.key === "Enter" && isServerPaginatedView() && !isFullyLoadedLocally()) {
+        if (state.serverFilterTimer) {
+            window.clearTimeout(state.serverFilterTimer);
+            state.serverFilterTimer = null;
+        }
+        resetPaginationState();
+        void reloadActiveViewRows({ preserveSchema: true, preserveFilterFocus: true });
     }
 });
 els.gridSearchClear.addEventListener("click", () => {
@@ -2639,6 +3139,14 @@ els.gridSearchClear.addEventListener("click", () => {
     state.activeCell = null;
     updateFilterBarControls();
     renderGridBody();
+    if (isServerPaginatedView() && !isFullyLoadedLocally()) {
+        if (state.serverFilterTimer) {
+            window.clearTimeout(state.serverFilterTimer);
+            state.serverFilterTimer = null;
+        }
+        resetPaginationState();
+        void reloadActiveViewRows({ preserveSchema: true, preserveFilterFocus: true });
+    }
     els.gridSearchInput.focus();
 });
 els.toggleFiltersBtn.addEventListener("click", () => {

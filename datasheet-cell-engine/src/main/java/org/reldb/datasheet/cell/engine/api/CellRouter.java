@@ -310,10 +310,15 @@ public class CellRouter {
         String table = ctx.pathParam("table");
         int limit = parseIntParam(ctx, "limit", 100);
         int offset = parseIntParam(ctx, "offset", 0);
+        String cursor = ctx.queryParams().get("cursor");
         String sortBy = ctx.queryParams().get("sortBy");
         String sortDir = ctx.queryParams().get("sortDir");
+        String filter = ctx.queryParams().get("filter");
+        String filterColumn = ctx.queryParams().get("filterColumn");
+        boolean includeTotal = !"false".equalsIgnoreCase(ctx.queryParams().get("includeTotal"));
         try {
-            QueryResult result = dataService.listRows(id, table, limit, offset, sortBy, sortDir);
+            QueryResult result = dataService.listRows(
+                    id, table, limit, offset, cursor, sortBy, sortDir, filter, filterColumn, includeTotal);
             JsonSupport.sendJson(ctx, 200, result);
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
@@ -510,11 +515,14 @@ public class CellRouter {
         String resource = ctx.pathParam("resource");
         int limit = parseIntParam(ctx, "limit", 100);
         int offset = parseIntParam(ctx, "offset", 0);
+        String cursor = ctx.queryParams().get("cursor");
         String sortBy = ctx.queryParams().get("sortBy");
         String sortDir = ctx.queryParams().get("sortDir");
+        String filter = ctx.queryParams().get("filter");
+        String filterColumn = ctx.queryParams().get("filterColumn");
         try {
             QueryResult result = restDataService.listRows(
-                    id, resource, collectQueryParams(ctx), limit, offset, sortBy, sortDir);
+                    id, resource, collectQueryParams(ctx), limit, offset, cursor, sortBy, sortDir, filter, filterColumn);
             JsonSupport.sendJson(ctx, 200, result);
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 404, e.getMessage());

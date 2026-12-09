@@ -13,6 +13,7 @@ import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,21 +38,313 @@ public class JdbcDataService {
             int offset,
             String sortBy,
             String sortDir) throws SQLException {
+        return listRows(datasourceId, tableName, limit, offset, null, sortBy, sortDir, null, null, true);
+    }
+
+    public QueryResult listRows(
+            String datasourceId,
+            String tableName,
+            int limit,
+            int offset,
+            String rawCursor,
+            String sortBy,
+            String sortDir,
+            String filter,
+            String filterColumn,
+            boolean includeTotal) throws SQLException {
         TableMetadata meta = introspector.inspectTable(datasourceId, tableName);
-        StringBuilder sql = new StringBuilder("SELECT * FROM ").append(quoteId(meta.tableName()));
-
-        if (sortBy != null && !sortBy.isBlank()) {
-            ColumnMetadata col = meta.findColumn(sortBy)
-                    .orElseThrow(() -> new IllegalArgumentException("Unknown sort column: " + sortBy));
-            String direction = "DESC".equalsIgnoreCase(sortDir) ? "DESC" : "ASC";
-            sql.append(" ORDER BY ").append(quoteId(col.name())).append(' ').append(direction);
-        }
-
         int boundedLimit = Math.clamp(limit, 1, 1000);
         int boundedOffset = Math.max(0, offset);
-        sql.append(" LIMIT ? OFFSET ?");
+        PageCursor cursor = PageCursor.decode(rawCursor);
 
-        return executeQuery(datasourceId, sql.toString(), boundedLimit, boundedOffset);
+        String pkCol = meta.primaryKeyColumns().isEmpty() ? null : meta.primaryKeyColumns().getFirst();
+        ColumnMetadata pkMeta = pkCol == null ? null : meta.findColumn(pkCol).orElse(null);
+
+        ColumnMetadata sortMeta = null;
+        if (sortBy != null && !sortBy.isBlank()) {
+            sortMeta = meta.findColumn(sortBy)
+                    .orElseThrow(() -> new IllegalArgumentException("Unknown sort column: " + sortBy));
+        } else if (pkMeta != null) {
+            sortMeta = pkMeta;
+        }
+        String effectiveSortCol = sortMeta == null ? null : sortMeta.name();
+        String effectiveSortDir = "DESC".equalsIgnoreCase(sortDir) ? "DESC" : "ASC";
+
+        String product = resolveProductName(datasourceId);
+        boolean mysql = product.contains("mysql") || product.contains("mariadb");
+        boolean postgres = product.contains("postgresql");
+
+        // Build optional filter WHERE clause
+        String trimmedFilter = (filter == null || filter.isBlank()) ? null : filter.trim();
+        StringBuilder filterClause = new StringBuilder();
+        List<Object> filterParams = new ArrayList<>();
+        if (trimmedFilter != null) {
+            buildFilterClause(meta, trimmedFilter, filterColumn, mysql, filterClause, filterParams);
+        }
+
+        // Determine total count (exact or catalog estimate for very large PostgreSQL tables)
+        Long totalCount = null;
+        boolean totalEstimated = false;
+        if (includeTotal) {
+            CountResult countResult = countRows(datasourceId, meta.tableName(), filterClause.toString(), filterParams, postgres);
+            totalCount = countResult.count();
+            totalEstimated = countResult.estimated();
+        }
+
+        boolean useKeyset = pkMeta != null
+                && boundedOffset == 0
+                && (cursor == null || PageCursor.MODE_KEYSET.equals(cursor.mode()));
+
+        if (useKeyset) {
+            return executeKeysetPage(
+                    datasourceId, meta, boundedLimit, cursor,
+                    sortMeta, effectiveSortCol, effectiveSortDir, pkMeta,
+                    filterClause.toString(), filterParams,
+                    totalCount, totalEstimated, trimmedFilter);
+        }
+
+        int effectiveOffset = (cursor != null && PageCursor.MODE_OFFSET.equals(cursor.mode()) && cursor.offset() != null)
+                ? cursor.offset()
+                : boundedOffset;
+        return executeOffsetPage(
+                datasourceId, meta, boundedLimit, effectiveOffset,
+                effectiveSortCol, effectiveSortDir, pkCol,
+                filterClause.toString(), filterParams,
+                totalCount, totalEstimated, trimmedFilter);
+    }
+
+    private QueryResult executeKeysetPage(
+            String datasourceId,
+            TableMetadata meta,
+            int limit,
+            PageCursor cursor,
+            ColumnMetadata sortMeta,
+            String sortCol,
+            String sortDir,
+            ColumnMetadata pkMeta,
+            String filterClause,
+            List<Object> filterParams,
+            Long totalCount,
+            boolean totalEstimated,
+            String trimmedFilter) throws SQLException {
+        String pkCol = pkMeta.name();
+        boolean sameAsPk = sortCol.equalsIgnoreCase(pkCol);
+        boolean asc = "ASC".equals(sortDir);
+        boolean movingPrev = cursor != null && PageCursor.DIR_PREV.equalsIgnoreCase(cursor.dir());
+
+        StringBuilder sql = new StringBuilder("SELECT * FROM ").append(quoteId(meta.tableName()));
+        List<String> predicates = new ArrayList<>();
+        List<Object> params = new ArrayList<>();
+        if (!filterClause.isEmpty()) {
+            predicates.add("(" + filterClause + ")");
+            params.addAll(filterParams);
+        }
+
+        if (cursor != null) {
+            Object pkAnchor = coerceValue(pkMeta, cursor.pkValue());
+            Object sortAnchor = sameAsPk ? pkAnchor : coerceValue(sortMeta, cursor.sortValue());
+            boolean useGt = movingPrev != asc;
+            String op = useGt ? ">" : "<";
+            String qPk = quoteId(pkCol);
+
+            if (sameAsPk) {
+                predicates.add(qPk + " " + op + " ?");
+                params.add(pkAnchor);
+            } else {
+                String qSort = quoteId(sortCol);
+                if (!movingPrev) {
+                    if (sortAnchor != null) {
+                        predicates.add("((" + qSort + " " + op + " ?) OR (" + qSort + " = ? AND " + qPk + " " + op + " ?) OR (" + qSort + " IS NULL))");
+                        params.add(sortAnchor);
+                        params.add(sortAnchor);
+                        params.add(pkAnchor);
+                    } else {
+                        predicates.add("(" + qSort + " IS NULL AND " + qPk + " " + op + " ?)");
+                        params.add(pkAnchor);
+                    }
+                } else {
+                    if (sortAnchor != null) {
+                        predicates.add("((" + qSort + " " + op + " ?) OR (" + qSort + " = ? AND " + qPk + " " + op + " ?))");
+                        params.add(sortAnchor);
+                        params.add(sortAnchor);
+                        params.add(pkAnchor);
+                    } else {
+                        predicates.add("((" + qSort + " IS NOT NULL) OR (" + qSort + " IS NULL AND " + qPk + " " + op + " ?))");
+                        params.add(pkAnchor);
+                    }
+                }
+            }
+        }
+
+        if (!predicates.isEmpty()) {
+            sql.append(" WHERE ").append(String.join(" AND ", predicates));
+        }
+
+        String orderDir = movingPrev ? (asc ? "DESC" : "ASC") : sortDir;
+        String nullRankDir = movingPrev ? "DESC" : "ASC";
+        if (sameAsPk) {
+            sql.append(" ORDER BY ").append(quoteId(pkCol)).append(' ').append(orderDir);
+        } else {
+            sql.append(" ORDER BY CASE WHEN ").append(quoteId(sortCol)).append(" IS NULL THEN 1 ELSE 0 END ")
+                    .append(nullRankDir)
+                    .append(", ").append(quoteId(sortCol)).append(' ').append(orderDir)
+                    .append(", ").append(quoteId(pkCol)).append(' ').append(orderDir);
+        }
+        sql.append(" LIMIT ?");
+        params.add(limit + 1);
+
+        QueryResult fetched = executeQuery(datasourceId, sql.toString(), params.toArray());
+        List<Map<String, Object>> mutableRows = new ArrayList<>(fetched.getRows());
+        boolean fetchedExtra = mutableRows.size() > limit;
+        if (fetchedExtra) {
+            mutableRows = new ArrayList<>(mutableRows.subList(0, limit));
+        }
+        if (movingPrev) {
+            Collections.reverse(mutableRows);
+        }
+
+        boolean hasMore = movingPrev ? !mutableRows.isEmpty() : fetchedExtra;
+        boolean hasPrev = cursor != null && (movingPrev ? fetchedExtra : !mutableRows.isEmpty());
+
+        String nextCursor = null;
+        if (hasMore && !mutableRows.isEmpty()) {
+            Map<String, Object> last = mutableRows.getLast();
+            nextCursor = PageCursor.keyset(PageCursor.DIR_NEXT, last.get(sortCol), last.get(pkCol)).encode();
+        }
+        String prevCursor = null;
+        if (hasPrev && !mutableRows.isEmpty()) {
+            Map<String, Object> first = mutableRows.getFirst();
+            prevCursor = PageCursor.keyset(PageCursor.DIR_PREV, first.get(sortCol), first.get(pkCol)).encode();
+        }
+
+        QueryResult.PageInfo pageInfo = new QueryResult.PageInfo(
+                limit, hasMore, hasPrev, nextCursor, prevCursor,
+                totalCount, totalEstimated, sortCol, sortDir, trimmedFilter);
+        return new QueryResult(fetched.getColumns(), mutableRows, pageInfo);
+    }
+
+    private QueryResult executeOffsetPage(
+            String datasourceId,
+            TableMetadata meta,
+            int limit,
+            int offset,
+            String sortCol,
+            String sortDir,
+            String pkCol,
+            String filterClause,
+            List<Object> filterParams,
+            Long totalCount,
+            boolean totalEstimated,
+            String trimmedFilter) throws SQLException {
+        StringBuilder sql = new StringBuilder("SELECT * FROM ").append(quoteId(meta.tableName()));
+        List<Object> params = new ArrayList<>();
+        if (!filterClause.isEmpty()) {
+            sql.append(" WHERE ").append(filterClause);
+            params.addAll(filterParams);
+        }
+        if (sortCol != null) {
+            sql.append(" ORDER BY CASE WHEN ").append(quoteId(sortCol)).append(" IS NULL THEN 1 ELSE 0 END ASC, ")
+                    .append(quoteId(sortCol)).append(' ').append(sortDir);
+            if (pkCol != null && !sortCol.equalsIgnoreCase(pkCol)) {
+                sql.append(", ").append(quoteId(pkCol)).append(' ').append(sortDir);
+            }
+        }
+        sql.append(" LIMIT ? OFFSET ?");
+        params.add(limit + 1);
+        params.add(offset);
+
+        QueryResult fetched = executeQuery(datasourceId, sql.toString(), params.toArray());
+        List<Map<String, Object>> rows = fetched.getRows();
+        boolean hasMore = rows.size() > limit;
+        if (hasMore) {
+            rows = rows.subList(0, limit);
+        }
+        boolean hasPrev = offset > 0;
+        String nextCursor = hasMore ? PageCursor.offset(offset + limit).encode() : null;
+        String prevCursor = hasPrev ? PageCursor.offset(Math.max(0, offset - limit)).encode() : null;
+
+        QueryResult.PageInfo pageInfo = new QueryResult.PageInfo(
+                limit, hasMore, hasPrev, nextCursor, prevCursor,
+                totalCount, totalEstimated, sortCol, sortDir, trimmedFilter);
+        return new QueryResult(fetched.getColumns(), rows, pageInfo);
+    }
+
+    private void buildFilterClause(
+            TableMetadata meta,
+            String filter,
+            String filterColumn,
+            boolean mysql,
+            StringBuilder clauseOut,
+            List<Object> paramsOut) {
+        String castType = mysql ? "CHAR" : "TEXT";
+        String likePattern = "%" + filter.toLowerCase() + "%";
+        if (filterColumn != null && !filterColumn.isBlank()) {
+            ColumnMetadata col = meta.findColumn(filterColumn)
+                    .orElseThrow(() -> new IllegalArgumentException("Unknown filter column: " + filterColumn));
+            clauseOut.append("LOWER(CAST(").append(quoteId(col.name())).append(" AS ").append(castType).append(")) LIKE ?");
+            paramsOut.add(likePattern);
+            return;
+        }
+        List<String> parts = new ArrayList<>();
+        for (ColumnMetadata col : meta.columns()) {
+            if (col.datasheetType() == DatasheetType.BINARY) {
+                continue;
+            }
+            parts.add("LOWER(CAST(" + quoteId(col.name()) + " AS " + castType + ")) LIKE ?");
+            paramsOut.add(likePattern);
+        }
+        if (!parts.isEmpty()) {
+            clauseOut.append(String.join(" OR ", parts));
+        }
+    }
+
+    private record CountResult(Long count, boolean estimated) {}
+
+    private CountResult countRows(
+            String datasourceId,
+            String tableName,
+            String filterClause,
+            List<Object> filterParams,
+            boolean postgres) {
+        if (postgres && filterClause.isEmpty()) {
+            try {
+                QueryResult est = executeQuery(
+                        datasourceId,
+                        "SELECT reltuples::bigint AS est FROM pg_class WHERE relname = ? AND pg_table_is_visible(oid)",
+                        tableName);
+                if (!est.isEmpty()) {
+                    Object raw = est.getRows().getFirst().get("est");
+                    if (raw instanceof Number n && n.longValue() > 50_000L) {
+                        return new CountResult(n.longValue(), true);
+                    }
+                }
+            } catch (SQLException ignored) {
+                // Fall back to exact COUNT(*)
+            }
+        }
+        try {
+            StringBuilder sql = new StringBuilder("SELECT COUNT(*) AS cnt FROM ").append(quoteId(tableName));
+            if (!filterClause.isEmpty()) {
+                sql.append(" WHERE ").append(filterClause);
+            }
+            QueryResult res = executeQuery(datasourceId, sql.toString(), filterParams.toArray());
+            if (!res.isEmpty()) {
+                Object raw = res.getRows().getFirst().values().iterator().next();
+                if (raw instanceof Number n) {
+                    return new CountResult(n.longValue(), false);
+                }
+            }
+        } catch (SQLException ignored) {
+            // Count is best-effort metadata; never fail a row read if COUNT(*) is restricted
+        }
+        return new CountResult(null, false);
+    }
+
+    private String resolveProductName(String datasourceId) throws SQLException {
+        try (Connection conn = catalog.getConnection(datasourceId)) {
+            String product = conn.getMetaData().getDatabaseProductName();
+            return product == null ? "" : product.toLowerCase();
+        }
     }
 
     public Optional<Map<String, Object>> findByPrimaryKey(

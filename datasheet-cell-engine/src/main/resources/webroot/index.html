@@ -82,16 +82,49 @@
             <div class="grid-bar-right">
                 <span id="grid-stats" class="grid-stats"></span>
                 <span id="grid-active-cell" class="grid-active-cell"></span>
+                <div id="pagination-mode-toggle" class="mode-toggle hidden" role="group" aria-label="Row pagination mode">
+                    <button id="mode-pages-btn" class="mode-btn active" type="button" title="Explicit cursor pagination controls (default)">Pages</button>
+                    <button id="mode-infinite-btn" class="mode-btn" type="button" title="Virtualized infinite scrolling with invisible cursor prefetching">Infinite</button>
+                </div>
             </div>
         </div>
 
-        <div class="grid-container">
+        <div id="grid-container" class="grid-container">
             <table id="data-grid" class="data-grid">
                 <colgroup id="grid-colgroup"></colgroup>
                 <thead id="grid-head"></thead>
                 <tbody id="grid-body"></tbody>
             </table>
         </div>
+
+        <footer id="pagination-bar" class="pagination-bar hidden">
+            <div class="pagination-left">
+                <span id="pagination-summary" class="pagination-summary">Rows 1–100</span>
+                <span id="pagination-mode-badge" class="pagination-badge">Cursor</span>
+            </div>
+            <div class="pagination-right">
+                <div id="explicit-page-controls" class="pagination-nav">
+                    <button id="page-first-btn" class="btn-mini" type="button" title="First page">⏮ First</button>
+                    <button id="page-prev-btn" class="btn-mini" type="button" title="Previous page">◀ Prev</button>
+                    <span id="page-indicator" class="page-indicator">Page 1</span>
+                    <button id="page-next-btn" class="btn-mini" type="button" title="Next page">Next ▶</button>
+                </div>
+                <div id="infinite-scroll-controls" class="pagination-nav hidden">
+                    <span id="infinite-status" class="infinite-status">Scroll for more</span>
+                    <button id="infinite-load-more-btn" class="btn-mini hidden" type="button">Load More</button>
+                </div>
+                <label class="page-size-label">
+                    <span id="page-size-caption">Rows/page</span>
+                    <select id="page-size-select" class="page-size-select" aria-label="Rows per page or chunk">
+                        <option value="25">25</option>
+                        <option value="50">50</option>
+                        <option value="100" selected>100</option>
+                        <option value="250">250</option>
+                        <option value="500">500</option>
+                    </select>
+                </label>
+            </div>
+        </footer>
 
         <!-- Inline REST Endpoint / External API Try Drawer -->
         <section id="try-drawer" class="try-drawer hidden">

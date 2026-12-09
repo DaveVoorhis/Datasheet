@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.cell.engine.catalog.PageCursor;
 import org.reldb.datasheet.cell.engine.config.EnvPlaceholderResolver;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.engine.execution.PluginHook;
@@ -26,7 +27,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -111,23 +111,55 @@ public class RestDataService {
             int offset,
             String sortBy,
             String sortDir) {
+        return listRows(restId, resourceName, queryParams, limit, offset, null, sortBy, sortDir, null, null);
+    }
+
+    public QueryResult listRows(
+            String restId,
+            String resourceName,
+            Map<String, String> queryParams,
+            int limit,
+            int offset,
+            String rawCursor,
+            String sortBy,
+            String sortDir,
+            String filter,
+            String filterColumn) {
         RestDatasourceConfig cfg = catalog.get(restId);
         RestResourceMapping mapping = requireResource(cfg, resourceName);
+        int boundedLimit = Math.clamp(limit, 1, 1000);
+        PageCursor cursor = PageCursor.decode(rawCursor);
 
         Map<String, String> effectiveParams = new LinkedHashMap<>();
+        boolean acceptsAfter = false;
+        boolean acceptsLimit = false;
         for (RestQueryParamSpec spec : mapping.queryParams()) {
-            if (spec.defaultValue() != null) {
+            if (spec.defaultValue() != null && !spec.defaultValue().isBlank()) {
                 effectiveParams.put(spec.name(), spec.defaultValue());
+            }
+            if ("after".equalsIgnoreCase(spec.name()) || "cursor".equalsIgnoreCase(spec.name())) {
+                acceptsAfter = true;
+            }
+            if ("limit".equalsIgnoreCase(spec.name())) {
+                acceptsLimit = true;
             }
         }
         if (queryParams != null) {
             queryParams.forEach((k, v) -> {
-                if (!"limit".equals(k) && !"offset".equals(k) && !"sortBy".equals(k) && !"sortDir".equals(k)) {
-                    if (v != null && !v.isBlank()) {
-                        effectiveParams.put(k, v);
-                    }
+                if (!isPaginationControlParam(k) && v != null && !v.isBlank()) {
+                    effectiveParams.put(k, v);
                 }
             });
+        }
+
+        // Forward upstream remote cursor when supported (e.g., OpenAI/Stripe ?after=...&limit=...)
+        boolean usingRemoteCursor = cursor != null && PageCursor.MODE_REMOTE.equals(cursor.mode()) && cursor.token() != null;
+        if (usingRemoteCursor) {
+            String cursorParam = findCursorParamName(mapping);
+            effectiveParams.put(cursorParam, cursor.token());
+        }
+        if (acceptsLimit && !effectiveParams.containsKey("limit")) {
+            effectiveParams.put("limit", String.valueOf(boundedLimit));
         }
 
         HttpResponse<String> response = send(cfg, "GET", mapping.listPath(), effectiveParams, null, null);
@@ -137,31 +169,138 @@ public class RestDataService {
 
         List<Map<String, Object>> rows = extractRows(response.body(), mapping.itemsPointer());
 
-        if (sortBy != null && !sortBy.isBlank()) {
-            boolean desc = "DESC".equalsIgnoreCase(sortDir);
-            rows = new ArrayList<>(rows);
-            Comparator<String> order = desc ? Comparator.reverseOrder() : Comparator.naturalOrder();
-            rows.sort(Comparator.comparing(
-                    r -> r.get(sortBy) == null ? "" : String.valueOf(r.get(sortBy)),
-                    order));
+        // Apply optional filter
+        String trimmedFilter = (filter == null || filter.isBlank()) ? null : filter.trim();
+        if (trimmedFilter != null) {
+            String needle = trimmedFilter.toLowerCase();
+            String colFilter = (filterColumn == null || filterColumn.isBlank()) ? null : filterColumn.trim();
+            rows = rows.stream()
+                    .filter(row -> matchesRestFilter(row, needle, colFilter))
+                    .toList();
         }
 
-        int boundedOffset = Math.max(0, offset);
-        int boundedLimit = Math.clamp(limit, 1, 1000);
-        if (boundedOffset < rows.size()) {
-            rows = rows.subList(boundedOffset, Math.min(rows.size(), boundedOffset + boundedLimit));
+        // Apply optional sort (numeric-aware, nulls last)
+        String effectiveSortBy = (sortBy == null || sortBy.isBlank()) ? null : sortBy.trim();
+        String effectiveSortDir = "DESC".equalsIgnoreCase(sortDir) ? "DESC" : "ASC";
+        if (effectiveSortBy != null) {
+            boolean desc = "DESC".equals(effectiveSortDir);
+            rows = new ArrayList<>(rows);
+            rows.sort((a, b) -> compareCellValues(a.get(effectiveSortBy), b.get(effectiveSortBy), desc));
+        }
+
+        // Detect upstream cursor envelope (e.g., OpenAI { has_more: true, last_id: "..." } or { next_cursor: "..." })
+        String upstreamNextToken = acceptsAfter ? extractUpstreamNextCursor(response.body()) : null;
+
+        int effectiveOffset = (cursor != null && PageCursor.MODE_OFFSET.equals(cursor.mode()) && cursor.offset() != null)
+                ? cursor.offset()
+                : Math.max(0, offset);
+
+        List<Map<String, Object>> pageRows;
+        boolean hasMore;
+        boolean hasPrev;
+        String nextCursor;
+        String prevCursor;
+        Long totalCount;
+
+        if (upstreamNextToken != null || usingRemoteCursor) {
+            pageRows = rows.size() > boundedLimit ? rows.subList(0, boundedLimit) : rows;
+            hasMore = upstreamNextToken != null;
+            hasPrev = usingRemoteCursor;
+            nextCursor = hasMore ? PageCursor.remote(upstreamNextToken).encode() : null;
+            prevCursor = null;
+            totalCount = null;
         } else {
-            rows = List.of();
+            totalCount = (long) rows.size();
+            if (effectiveOffset < rows.size()) {
+                int end = Math.min(rows.size(), effectiveOffset + boundedLimit);
+                pageRows = rows.subList(effectiveOffset, end);
+                hasMore = end < rows.size();
+            } else {
+                pageRows = List.of();
+                hasMore = false;
+            }
+            hasPrev = effectiveOffset > 0;
+            nextCursor = hasMore ? PageCursor.offset(effectiveOffset + boundedLimit).encode() : null;
+            prevCursor = hasPrev ? PageCursor.offset(Math.max(0, effectiveOffset - boundedLimit)).encode() : null;
         }
 
         Set<String> columnSet = new LinkedHashSet<>();
         for (ColumnMetadata col : mapping.columns()) {
             columnSet.add(col.name());
         }
-        for (Map<String, Object> row : rows) {
+        for (Map<String, Object> row : pageRows) {
             columnSet.addAll(row.keySet());
         }
-        return new QueryResult(new ArrayList<>(columnSet), rows);
+
+        QueryResult.PageInfo pageInfo = new QueryResult.PageInfo(
+                boundedLimit, hasMore, hasPrev, nextCursor, prevCursor,
+                totalCount, false, effectiveSortBy, effectiveSortDir, trimmedFilter);
+        return new QueryResult(new ArrayList<>(columnSet), pageRows, pageInfo);
+    }
+
+    private static boolean isPaginationControlParam(String name) {
+        return "limit".equals(name) || "offset".equals(name) || "cursor".equals(name)
+                || "sortBy".equals(name) || "sortDir".equals(name)
+                || "filter".equals(name) || "filterColumn".equals(name) || "includeTotal".equals(name);
+    }
+
+    private static String findCursorParamName(RestResourceMapping mapping) {
+        for (RestQueryParamSpec spec : mapping.queryParams()) {
+            if ("after".equalsIgnoreCase(spec.name()) || "cursor".equalsIgnoreCase(spec.name())) {
+                return spec.name();
+            }
+        }
+        return "after";
+    }
+
+    private String extractUpstreamNextCursor(String body) {
+        if (body == null || body.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode root = mapper.readTree(body);
+            if (!root.isObject()) {
+                return null;
+            }
+            if (root.has("has_more") && root.get("has_more").asBoolean(false)
+                    && root.has("last_id") && !root.get("last_id").isNull()) {
+                return root.get("last_id").asText();
+            }
+            for (String key : List.of("next_cursor", "nextCursor", "nextPageToken")) {
+                if (root.has(key) && root.get(key).isTextual() && !root.get(key).asText().isBlank()) {
+                    return root.get(key).asText();
+                }
+            }
+        } catch (Exception ignored) {
+            // Non-JSON or unexpected envelope
+        }
+        return null;
+    }
+
+    private static boolean matchesRestFilter(Map<String, Object> row, String needle, String filterColumn) {
+        if (filterColumn != null) {
+            Object val = row.get(filterColumn);
+            return val != null && String.valueOf(val).toLowerCase().contains(needle);
+        }
+        for (Object val : row.values()) {
+            if (val != null && String.valueOf(val).toLowerCase().contains(needle)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int compareCellValues(Object a, Object b, boolean desc) {
+        if (a == null && b == null) return 0;
+        if (a == null) return 1; // nulls last
+        if (b == null) return -1;
+        int cmp;
+        if (a instanceof Number na && b instanceof Number nb) {
+            cmp = Double.compare(na.doubleValue(), nb.doubleValue());
+        } else {
+            cmp = String.valueOf(a).compareToIgnoreCase(String.valueOf(b));
+        }
+        return desc ? -cmp : cmp;
     }
 
     public Optional<Map<String, Object>> findByPrimaryKey(String restId, String resourceName, String pk) {

@@ -16,6 +16,10 @@ import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
 
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -320,6 +324,130 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#add-column-modal")).not().isVisible();
         assertThat(page.locator("#grid-head tr.header-row th.sortable-col")).hasCount(8);
         assertThat(page.locator("#grid-head tr.header-row")).containsText("notes");
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void supportsExplicitPaginationAndVirtualizedInfiniteScrollingModes() throws Exception {
+        // Seed a 150-row table in the running SQLite datasource
+        Path dbPath = tempDir.resolve("inventory.db");
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
+             Statement st = conn.createStatement()) {
+            st.execute("""
+                    CREATE TABLE LargeOrders (
+                        id INTEGER PRIMARY KEY,
+                        code TEXT NOT NULL,
+                        region TEXT NOT NULL,
+                        amount INTEGER NOT NULL
+                    )
+                    """);
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "INSERT INTO LargeOrders (id, code, region, amount) VALUES (?, ?, ?, ?)")) {
+                for (int i = 1; i <= 150; i++) {
+                    ps.setInt(1, i);
+                    ps.setString(2, String.format("ORD-%04d", i));
+                    ps.setString(3, (i % 5 == 0) ? "EMEA" : "AMER");
+                    ps.setInt(4, i * 10);
+                    ps.addBatch();
+                }
+                ps.executeBatch();
+            }
+        }
+
+        // Reload sidebar and open LargeOrders
+        page.reload();
+        Locator ordersNav = page.locator("#sql-nav .nav-item", new Page.LocatorOptions().setHasText("LargeOrders"));
+        assertThat(ordersNav).isVisible();
+        ordersNav.click();
+        assertThat(page.locator("#grid-title")).hasText("demo-sqlite / LargeOrders");
+
+        // 1. Default mode is Explicit Pagination ("Pages")
+        assertThat(page.locator("#mode-pages-btn")).hasClass(Pattern.compile(".*active.*"));
+        assertThat(page.locator("#pagination-bar")).isVisible();
+        assertThat(page.locator("#pagination-mode-badge")).hasText("Cursor");
+
+        // Switch page size to 25 -> 6 pages, 25 rows visible
+        page.locator("#page-size-select").selectOption("25");
+        assertThat(page.locator("#grid-body tr:not(.new-row):not(.virtual-spacer)")).hasCount(25);
+        assertThat(page.locator("#page-indicator")).hasText("Page 1 / 6");
+        assertThat(page.locator("#pagination-summary")).hasText("Rows 1–25 of 150");
+        assertThat(page.locator("#page-prev-btn")).isDisabled();
+        assertThat(page.locator("#page-next-btn")).isEnabled();
+
+        // Navigate Next -> Page 2 / 6 (Rows 26–50 of 150, global gutter row number = 26)
+        page.locator("#page-next-btn").click();
+        assertThat(page.locator("#page-indicator")).hasText("Page 2 / 6");
+        assertThat(page.locator("#pagination-summary")).hasText("Rows 26–50 of 150");
+        assertThat(page.locator("#grid-body tr").nth(0).locator("td.row-gutter-td")).hasText("26");
+        assertThat(page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"code\"]")).hasValue("ORD-0026");
+
+        // Navigate Prev -> back to Page 1 / 6
+        page.locator("#page-prev-btn").click();
+        assertThat(page.locator("#page-indicator")).hasText("Page 1 / 6");
+        assertThat(page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"code\"]")).hasValue("ORD-0001");
+
+        // Server-side sort DESC on amount across all 150 rows -> first row becomes ORD-0150 (amount 1500)
+        Locator amountHeader = page.locator("#grid-head tr.header-row th.sortable-col",
+                new Page.LocatorOptions().setHasText("amount"));
+        amountHeader.click(); // ASC
+        amountHeader.click(); // DESC
+        assertThat(page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"amount\"]")).hasValue("1500");
+
+        // Server-side global search across all 150 rows ("EMEA" matches 30 rows -> 2 pages of 25)
+        page.locator("#grid-search-input").fill("EMEA");
+        assertThat(page.locator("#page-indicator")).hasText("Page 1 / 2");
+        assertThat(page.locator("#pagination-summary")).hasText("Rows 1–25 of 30");
+
+        // Clear filters/sort back to all 150 rows and capture Pages-mode row height
+        page.locator("#clear-filters-btn").click();
+        assertThat(page.locator("#page-indicator")).hasText("Page 1 / 6");
+        BoundingBox pagesRowBox = page.locator("#grid-body tr:not(.virtual-spacer):not(.new-row)").nth(0).boundingBox();
+        assertNotNull(pagesRowBox);
+
+        // 2. Toggle to Virtualized Infinite Scrolling ("Infinite")
+        page.locator("#mode-infinite-btn").click();
+        assertThat(page.locator("#mode-infinite-btn")).hasClass(Pattern.compile(".*active.*"));
+        assertThat(page.locator("#pagination-mode-badge")).hasText("Virtual Scroll");
+        assertThat(page.locator("#data-grid")).hasClass(Pattern.compile(".*is-virtualized.*"));
+        assertThat(page.locator("#pagination-summary")).containsText("of 150 rows");
+        BoundingBox infiniteRowBox = page.locator("#grid-body tr:not(.virtual-spacer):not(.new-row)").nth(0).boundingBox();
+        assertNotNull(infiniteRowBox);
+        assertEquals(pagesRowBox.height, infiniteRowBox.height, 0.5,
+                "Row height must remain identical when switching between Pages and Infinite modes");
+
+        // Scroll container to bottom repeatedly to trigger invisible cursor prefetching
+        for (int expected = 50; expected <= 150; expected += 25) {
+            page.locator("#grid-container").evaluate("el => { el.scrollTop = el.scrollHeight; }");
+            try {
+                assertThat(page.locator("#pagination-summary")).containsText("Loaded " + expected + " of 150 rows");
+            } catch (AssertionError err) {
+                Object diag = page.evaluate("""
+                        () => {
+                            const el = document.getElementById('grid-container');
+                            const banner = document.getElementById('banner');
+                            const tbody = document.getElementById('grid-body');
+                            return {
+                                scrollTop: el.scrollTop,
+                                scrollHeight: el.scrollHeight,
+                                clientHeight: el.clientHeight,
+                                rowsInDom: tbody.querySelectorAll('tr').length,
+                                spacers: Array.from(tbody.querySelectorAll('tr.virtual-spacer td')).map(td => ({ styleH: td.style.height, rectH: td.getBoundingClientRect().height })),
+                                summary: document.getElementById('pagination-summary').textContent,
+                                status: document.getElementById('infinite-status').textContent,
+                                banner: banner ? banner.textContent : ''
+                            };
+                        }
+                        """);
+                throw new AssertionError("Failed reaching " + expected + " rows; diag=" + diag, err);
+            }
+        }
+
+        // Verify DOM row count stays bounded by virtual window out of 150 loaded rows
+        int domDataRows = page.locator("#grid-body tr:not(.virtual-spacer):not(.new-row)").count();
+        assertTrue(domDataRows > 0 && domDataRows < 80,
+                "Expected virtualized DOM row count to stay bounded (< 80) out of 150 loaded rows, got " + domDataRows);
+        assertTrue(page.locator("#grid-body tr.virtual-spacer").count() >= 1,
+                "Expected top/bottom virtual spacer row(s) when scrolled deep into 150 rows");
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
     }
 }

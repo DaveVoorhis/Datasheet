@@ -1,0 +1,287 @@
+package org.reldb.datasheet.cell.engine.mcp;
+
+import lombok.RequiredArgsConstructor;
+import org.reldb.datasheet.cell.engine.api.JsonSupport;
+import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
+import org.reldb.datasheet.cell.engine.catalog.DatasourceConfig;
+import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
+import org.reldb.datasheet.cell.engine.config.CellConfig;
+import org.reldb.datasheet.cell.engine.endpoint.EndpointRegistry;
+import org.reldb.datasheet.cell.engine.endpoint.OpenApiGenerator;
+import org.reldb.datasheet.cell.engine.execution.HookRegistry;
+import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
+import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
+import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
+import org.reldb.datasheet.cell.engine.peer.CellRegistry;
+import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
+import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
+import org.reldb.datasheet.cell.engine.resource.ExposedResourceService;
+import org.reldb.datasheet.cell.engine.resource.ExternalDsCatalog;
+import org.reldb.datasheet.cell.engine.resource.ExternalDsDataService;
+import org.reldb.datasheet.cell.engine.rest.RestDataService;
+import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
+import org.reldb.datasheet.cell.sdk.QueryResult;
+import org.reldb.datasheet.cell.sdk.TableMetadata;
+
+import java.net.URI;
+import java.net.URLDecoder;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Exposes Cell metadata, datasheet schemas, row previews, OpenAPI 3.1 specs,
+ * and Git source files as MCP Resources and Resource Templates using {@code ds://} URIs.
+ */
+@RequiredArgsConstructor
+public class McpResourceProvider {
+
+    private final CellConfig config;
+    private final DatasourceCatalog catalog;
+    private final RestDatasourceCatalog restCatalog;
+    private final ExternalDsCatalog externalDsCatalog;
+    private final SchemaIntrospector introspector;
+    private final RestDataService restDataService;
+    private final ExternalDsDataService externalDsDataService;
+    private final ExposedResourceService exposedResourceService;
+    private final DataProviderRegistry providerRegistry;
+    private final GitRepositoryManager gitManager;
+    private final HookRegistry hookRegistry;
+    private final LogicExecutor logicExecutor;
+    private final EndpointRegistry endpointRegistry;
+    private final CellRegistry cellRegistry;
+
+    public List<Map<String, Object>> listResources() {
+        String cellId = config.cellId();
+        List<Map<String, Object>> resources = new ArrayList<>();
+
+        resources.add(jsonResourceEntry(
+                "ds://" + cellId + "/info",
+                cellId + " Cell Info",
+                "Identity, connected datasources, hosted endpoints, plugins, hooks, and peers."));
+
+        resources.add(jsonResourceEntry(
+                "ds://" + cellId + "/endpoints/openapi.json",
+                "OpenAPI 3.1.0 Specification",
+                "Live OpenAPI 3.1.0 specification for all enabled hosted /endpoints/* routes."));
+
+        // SQL datasources
+        for (DatasourceConfig.Summary ds : catalog.listSummaries()) {
+            try {
+                for (String table : introspector.listTables(ds.id())) {
+                    addTableResources(resources, cellId, ds.id(), table, "SQL");
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        // External REST datasources
+        for (Map<String, Object> r : restCatalog.listSummaries()) {
+            String fullId = "rest:" + r.get("id");
+            try {
+                for (String table : restDataService.listResources(String.valueOf(r.get("id")))) {
+                    addTableResources(resources, cellId, fullId, table, "REST");
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        // Linked ds:// datasources
+        for (Map<String, Object> ds : externalDsCatalog.listSummaries()) {
+            String fullId = "ds:" + ds.get("id");
+            try {
+                for (String table : externalDsDataService.listTables(String.valueOf(ds.get("id")))) {
+                    addTableResources(resources, cellId, fullId, table, "DS");
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        // Git virtual tables
+        for (String repo : gitManager.listRepositories()) {
+            String fullId = "git:" + repo;
+            for (String table : GitGridSchemas.virtualTables()) {
+                addTableResources(resources, cellId, fullId, table, "GIT");
+            }
+        }
+
+        // System virtual table
+        addTableResources(resources, cellId, EndpointRegistry.SYSTEM_DATASOURCE_ID,
+                EndpointRegistry.TABLE_ENDPOINTS, "SYSTEM");
+
+        return resources;
+    }
+
+    public List<Map<String, Object>> listResourceTemplates() {
+        String cellId = config.cellId();
+        return List.of(
+                templateEntry(
+                        "ds://" + cellId + "/{datasourceId}/{tableName}/schema",
+                        "Datasheet Table Schema",
+                        "Inspect TableMetadata (columns, types, primary keys, hooks) for any table.",
+                        "application/json"),
+                templateEntry(
+                        "ds://" + cellId + "/{datasourceId}/{tableName}/rows",
+                        "Datasheet Table Rows Preview",
+                        "Read the first 50 rows of any datasheet table or virtual resource.",
+                        "application/json"),
+                templateEntry(
+                        "ds://" + cellId + "/git:{repo}/files/{+path}",
+                        "Git Logic File",
+                        "Read a file from HEAD of a Git-as-a-Database repository.",
+                        "text/plain")
+        );
+    }
+
+    public List<Map<String, Object>> readResource(String rawUri) throws Exception {
+        if (rawUri == null || rawUri.isBlank()) {
+            throw new IllegalArgumentException("Missing resource URI");
+        }
+        URI parsed = URI.create(rawUri.trim());
+        if (!"ds".equalsIgnoreCase(parsed.getScheme())) {
+            throw new IllegalArgumentException("Unsupported URI scheme (expected ds://): " + rawUri);
+        }
+        String uriCell = parsed.getHost() != null ? parsed.getHost() : parsed.getAuthority();
+        if (uriCell == null || !uriCell.equalsIgnoreCase(config.cellId())) {
+            throw new IllegalArgumentException(
+                    "Resource URI belongs to Cell '" + uriCell + "', but this Cell is '" + config.cellId() + "'");
+        }
+        String rawPath = parsed.getRawPath();
+        List<String> segments = (rawPath == null || rawPath.isEmpty() || "/".equals(rawPath))
+                ? List.of()
+                : Arrays.stream(rawPath.split("/"))
+                        .filter(s -> !s.isEmpty())
+                        .map(s -> URLDecoder.decode(s, StandardCharsets.UTF_8))
+                        .toList();
+
+        if (segments.size() == 1 && "info".equalsIgnoreCase(segments.getFirst())) {
+            Map<String, Object> info = new LinkedHashMap<>();
+            info.put("cellId", config.cellId());
+            info.put("baseUrl", config.selfBaseUrl());
+            info.put("runtimeMode", config.workerBaseUrl() == null ? "jvm-inprocess" : "jvm-container");
+            info.put("datasources", catalog.listSummaries());
+            info.put("restDatasources", restCatalog.listSummaries());
+            info.put("exposedResources", exposedResourceService.listSummaries(config.cellId()));
+            info.put("dsDatasources", externalDsCatalog.listSummaries());
+            info.put("endpoints", endpointRegistry.listAll());
+            info.put("gitRepos", gitManager.listRepositories());
+            info.put("plugins", logicExecutor.listAvailablePlugins());
+            info.put("hooks", hookRegistry.listAll());
+            info.put("peers", cellRegistry.listPeers());
+            return List.of(jsonContent(rawUri, info));
+        }
+
+        if (segments.size() == 2
+                && "endpoints".equalsIgnoreCase(segments.get(0))
+                && "openapi.json".equalsIgnoreCase(segments.get(1))) {
+            Map<String, Object> spec = OpenApiGenerator.generate(
+                    config.cellId(), config.selfBaseUrl(), endpointRegistry.listAll());
+            return List.of(jsonContent(rawUri, spec));
+        }
+
+        // ds://<cellId>/git:<repo>/files/<path...>
+        if (segments.size() >= 3
+                && segments.getFirst().toLowerCase().startsWith("git:")
+                && "files".equalsIgnoreCase(segments.get(1))) {
+            String repo = segments.getFirst().substring("git:".length());
+            String filePath = String.join("/", segments.subList(2, segments.size()));
+            String content = gitManager.readFile(repo, filePath)
+                    .orElseThrow(() -> new IllegalArgumentException(
+                            "File not found in repo '" + repo + "': " + filePath));
+            String mime = filePath.endsWith(".json") ? "application/json" : "text/plain";
+            return List.of(Map.of("uri", rawUri, "mimeType", mime, "text", content));
+        }
+
+        // ds://<cellId>/<datasourceId>/<tableName>/(schema|rows)
+        if (segments.size() == 3) {
+            String dsId = segments.get(0);
+            String tableName = segments.get(1);
+            String aspect = segments.get(2);
+
+            if ("schema".equalsIgnoreCase(aspect)) {
+                TableMetadata meta;
+                if (EndpointRegistry.SYSTEM_DATASOURCE_ID.equalsIgnoreCase(dsId)) {
+                    if (!EndpointRegistry.TABLE_ENDPOINTS.equalsIgnoreCase(tableName)) {
+                        throw new IllegalArgumentException("Unknown system table: " + tableName);
+                    }
+                    meta = EndpointRegistry.gridSchema();
+                } else {
+                    GridDataProvider provider = providerRegistry.resolve(dsId);
+                    meta = provider.inspectTable(provider.canonicalizeDatasourceId(dsId), tableName);
+                }
+                return List.of(jsonContent(rawUri, meta));
+            }
+
+            if ("rows".equalsIgnoreCase(aspect)) {
+                QueryResult qr;
+                if (EndpointRegistry.SYSTEM_DATASOURCE_ID.equalsIgnoreCase(dsId)) {
+                    if (!EndpointRegistry.TABLE_ENDPOINTS.equalsIgnoreCase(tableName)) {
+                        throw new IllegalArgumentException("Unknown system table: " + tableName);
+                    }
+                    qr = endpointRegistry.toGridRows();
+                } else {
+                    GridDataProvider provider = providerRegistry.resolve(dsId);
+                    String canonical = provider.canonicalizeDatasourceId(dsId);
+                    qr = provider.listRows(canonical, tableName, Map.of(), 50, 0, null, null, null, null, null, true);
+                }
+                return List.of(jsonContent(rawUri, qr));
+            }
+        }
+
+        throw new IllegalArgumentException("Unknown MCP resource URI: " + rawUri);
+    }
+
+    private static void addTableResources(
+            List<Map<String, Object>> out,
+            String cellId,
+            String dsId,
+            String tableName,
+            String kind) {
+        String encDs = encodeSeg(dsId);
+        String encTable = encodeSeg(tableName);
+        out.add(jsonResourceEntry(
+                "ds://" + cellId + "/" + encDs + "/" + encTable + "/schema",
+                dsId + " / " + tableName + " (schema)",
+                kind + " table schema and attached plugins for " + dsId + "." + tableName));
+        out.add(jsonResourceEntry(
+                "ds://" + cellId + "/" + encDs + "/" + encTable + "/rows",
+                dsId + " / " + tableName + " (rows)",
+                kind + " table rows preview for " + dsId + "." + tableName));
+    }
+
+    private static String encodeSeg(String value) {
+        // Keep ':' unencoded so rest:id, git:repo, ds:id, cell:system stay readable in URIs
+        return URLEncoder.encode(value, StandardCharsets.UTF_8)
+                .replace("+", "%20")
+                .replace("%3A", ":");
+    }
+
+    private static Map<String, Object> jsonResourceEntry(String uri, String name, String description) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("uri", uri);
+        m.put("name", name);
+        m.put("description", description);
+        m.put("mimeType", "application/json");
+        return m;
+    }
+
+    private static Map<String, Object> templateEntry(String uriTemplate, String name, String description, String mimeType) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("uriTemplate", uriTemplate);
+        m.put("name", name);
+        m.put("description", description);
+        m.put("mimeType", mimeType);
+        return m;
+    }
+
+    private static Map<String, Object> jsonContent(String uri, Object payload) throws Exception {
+        return Map.of(
+                "uri", uri,
+                "mimeType", "application/json",
+                "text", JsonSupport.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(payload));
+    }
+}

@@ -19,6 +19,7 @@ import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.engine.execution.InProcessLogicExecutor;
 import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
+import org.reldb.datasheet.cell.engine.mcp.McpServerService;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.peer.PeerCellClient;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
@@ -42,6 +43,7 @@ import java.util.concurrent.TimeUnit;
 @Slf4j
 public class CellEngineServer implements AutoCloseable {
 
+    @Getter
     private final CellConfig config;
     private final Vertx vertx;
     @Getter
@@ -62,6 +64,8 @@ public class CellEngineServer implements AutoCloseable {
     @Getter
     private final ExposedResourceService exposedResourceService;
     @Getter
+    private final DataProviderRegistry providerRegistry;
+    @Getter
     private final GitRepositoryManager gitManager;
     private final LogicExecutor logicExecutor;
     @Getter
@@ -73,6 +77,8 @@ public class CellEngineServer implements AutoCloseable {
     private final EndpointDispatcher endpointDispatcher;
     private final GitEndpointManifestLoader manifestLoader;
     private final TransactionCoordinator txCoordinator;
+    @Getter
+    private final McpServerService mcpService;
 
     private HttpServer httpServer;
     @Getter
@@ -96,7 +102,7 @@ public class CellEngineServer implements AutoCloseable {
         this.cellRegistry = new CellRegistry();
         this.externalDsDataService = new ExternalDsDataService(externalDsCatalog, cellRegistry, hookRegistry);
 
-        DataProviderRegistry providerRegistry = new DataProviderRegistry();
+        this.providerRegistry = new DataProviderRegistry();
         providerRegistry.register(new JdbcGridDataProvider(catalog, introspector, dataService));
         providerRegistry.register(new GitGridDataProvider(gitManager));
         providerRegistry.register(new RestGridDataProvider(restCatalog, restDataService));
@@ -118,6 +124,11 @@ public class CellEngineServer implements AutoCloseable {
         this.peerClient.setLocalEndpointDispatcher(this.endpointDispatcher);
         this.manifestLoader = new GitEndpointManifestLoader(gitManager, endpointRegistry, runtimeMode);
         this.txCoordinator = new TransactionCoordinator(config.cellId());
+        this.mcpService = new McpServerService(
+                config, catalog, restCatalog, externalDsCatalog, introspector,
+                dataService, restDataService, externalDsDataService, exposedResourceService,
+                providerRegistry, gitManager, hookRegistry, logicExecutor, mutationService,
+                endpointRegistry, endpointDispatcher, manifestLoader, cellRegistry);
     }
 
     public void start() throws Exception {
@@ -134,7 +145,7 @@ public class CellEngineServer implements AutoCloseable {
                 dataService, restDataService, externalDsDataService, exposedResourceService,
                 gitManager, hookRegistry, logicExecutor, mutationService,
                 endpointRegistry, endpointDispatcher, manifestLoader,
-                cellRegistry, peerClient, txCoordinator);
+                cellRegistry, peerClient, txCoordinator, mcpService);
 
         CompletableFuture<HttpServer> started = new CompletableFuture<>();
         vertx.createHttpServer()

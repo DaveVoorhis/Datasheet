@@ -19,13 +19,12 @@ Three design principles govern the codebase:
 ## 2. System Topology
 
 ```
-                   +-----------------------------------------------+
-                   |          Dynamic Grid UI (Browser)            |
-                   |  SQL Tables | External REST | Git | Endpoints |
-                   |  Sort/Filter | Resize | Inline Insert | Try   |
-                   +-----------------------+-----------------------+
-                                           | REST / HTTP(S)
-                                           v
+  +-----------------------------------------------+   +-----------------------------------+
+  |          Dynamic Grid UI (Browser)            |   |    AI Assistants / MCP Clients    |
+  |  SQL Tables | External REST | Git | Endpoints |   |   Tools | ds:// Resources | Prompts|
+  +-----------------------+-----------------------+   +-----------------+-----------------+
+                          | REST / HTTP(S)                              | Streamable HTTP (/mcp),
+                          v                                             | SSE (/mcp/sse), or Stdio
 +-------------------------------------------------------------------------------+
 |                            Datasheet Cell Engine                              |
 |  +-----------------+   +----------------------+   +------------------------+  |
@@ -33,16 +32,17 @@ Three design principles govern the codebase:
 |  | (Vert.x)        |   | & HookRegistry       |   | - InProcess (dev)      |  |
 |  |  /api/v1/*      |   +----------+-----------+   | - Container (HTTP/JVM) |  |
 |  |  /endpoints/*   |              |               +-----------+------------+  |
-|  +--------+--------+              |                           |               |
-|           |                       v                           | REST callback |
-|           |            +----------------------+               | (RestCellCtx) |
-|           +----------->| EndpointDispatcher   |               v               |
-|           |            | PLUGIN / SQL / TABLE |   +------------------------+  |
-|           |            | + OpenApiGenerator   |   | Cell Worker Container  |  |
-|           |            +----------+-----------+   | (ds-runtime-jvm)       |  |
-|           |                       |               |  - CellPlugin JARs     |  |
-|           v                       v               |  - RestEndpointPlugins |  |
-|  +-------------------------------------------+    +------------------------+  |
+|  |  /mcp, /mcp/sse |              |                           |               |
+|  +--------+--------+              |                           | REST callback |
+|           |                       v                           | (RestCellCtx) |
+|  +--------+--------+   +----------------------+               v               |
+|  | McpServerService|-->| EndpointDispatcher   |   +------------------------+  |
+|  | Tools/Resources |   | PLUGIN / SQL / TABLE |   | Cell Worker Container  |  |
+|  | Prompts + Stdio |   | + OpenApiGenerator   |   | (ds-runtime-jvm)       |  |
+|  +--------+--------+   +----------+-----------+   |  - CellPlugin JARs     |  |
+|           |                       |               |  - RestEndpointPlugins |  |
+|           v                       v               +------------------------+  |
+|  +-------------------------------------------+                                |
 |  |           DataProviderRegistry            |                                |
 |  |  JdbcGridProvider | GitGrid | RestGrid    |                                |
 |  +---------+-------------+-------------+-----+                                |
@@ -55,12 +55,19 @@ Three design principles govern the codebase:
 
 ## 3. Guarded Write Membrane & Hosted REST Flow
 
-All mutations—whether triggered from the Grid UI (`PATCH`/`PUT`/`POST`/`DELETE`), a `RestEndpointPlugin` calling `CellContext.insertRow`/`updateRow`/`deleteRow`, a hosted `TABLE_RESOURCE` endpoint under `/endpoints/*`, or an edit to a mounted external REST datasource (`rest:<id>`)—pass through a single gate: **`GuardedMutationService`**.
+All mutations—whether triggered from the Grid UI (`PATCH`/`PUT`/`POST`/`DELETE`), an AI client invoking MCP tools (`insert_row`, `update_row`, `delete_row`), a `RestEndpointPlugin` calling `CellContext.insertRow`/`updateRow`/`deleteRow`, a hosted `TABLE_RESOURCE` endpoint under `/endpoints/*`, or an edit to a mounted external REST datasource (`rest:<id>`)—pass through a single gate: **`GuardedMutationService`**.
 
 1. `GuardedMutationService` fetches the existing row (for `UPDATE`/`DELETE`) via the resolved `GridDataProvider` and looks up matching hooks in `HookRegistry` for `(datasource, table, column)`.
 2. For each matching hook, it builds a `TriggerEvent` containing the old value, proposed new value, full row context, and optional `X-Datasheet-Tx` transaction ID, and invokes the plugin via `LogicExecutor`.
-3. If any plugin returns `ActionResponse.reject(reason)`, the engine aborts with HTTP `422 Unprocessable Entity` before touching the underlying SQL database or external REST API.
+3. If any plugin returns `ActionResponse.reject(reason)`, the engine aborts with HTTP `422 Unprocessable Entity` (or `isError: true` in MCP tool responses) before touching the underlying SQL database or external REST API.
 4. Otherwise, approved (or `ActionResponse.modify(value)`) changes are committed through the resolved `GridDataProvider`.
+
+### MCP Server Surface (`McpServerService`)
+
+`McpServerService` exposes transport-agnostic JSON-RPC 2.0 handlers (`2024-11-05`, `2025-03-26`, `2025-06-18`) over both **`McpHttpTransport`** (Streamable HTTP on `/mcp` and legacy HTTP+SSE on `/mcp/sse` + `/mcp/messages`) and **`McpStdioTransport`** (`--mcp-stdio` / `DATASHEET_MCP_STDIO=true`, isolating all logs to `stderr`):
+- **`McpToolRegistry`**: 25 tools spanning Cell discovery, SQLite/JDBC/REST/OpenAPI datasource creation, table/column DDL, hook-guarded CRUD, parameterized SQL queries, `ds://` resource sharing, hosted `/endpoints/*` management, plugin hooks, and Git operations.
+- **`McpResourceProvider`**: Exposes `ds://<cellId>/info`, `ds://<cellId>/endpoints/openapi.json`, `ds://<cellId>/{datasourceId}/{tableName}/(schema|rows)`, and `ds://<cellId>/git:{repo}/files/{+path}` as MCP resources and templates.
+- **`McpPromptProvider`**: Provides `design-datasheet`, `analyze-datasheet`, and `expose-datasheet-api` workflow prompts.
 
 ### Hosted REST Endpoints (`/endpoints/*`)
 

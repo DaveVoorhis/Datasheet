@@ -124,6 +124,64 @@ curl "http://localhost:8080/api/v1/rest/jsonplaceholder/resources/Posts/rows?lim
 curl http://localhost:8080/api/v1/logic/repos/cell-logic/commits
 ```
 
+## MCP Server (AI Integration)
+
+Every Cell Engine includes a built-in **Model Context Protocol (MCP)** server (`2024-11-05`, `2025-03-26`, `2025-06-18`) so AI assistants can create, inspect, query, share, and update Datasheets while enforcing the Cell's `GuardedMutationService` plugin hooks.
+
+### Transports & Endpoints
+
+- **Streamable HTTP:** `POST http://localhost:8080/mcp` (plus `GET /mcp` SSE stream and `DELETE /mcp` session termination via `Mcp-Session-Id`)
+- **Legacy HTTP+SSE:** `GET http://localhost:8080/mcp/sse` and `POST http://localhost:8080/mcp/messages?sessionId=...`
+- **Local Stdio (`--mcp-stdio`):** Runs JSON-RPC 2.0 over `stdin`/`stdout` with all logs directed to `stderr`:
+
+```bash
+java -jar datasheet-cell-engine/target/datasheet-cell-engine-0.1.0-SNAPSHOT-all.jar --mcp-stdio
+```
+
+#### Example Client Configurations
+
+**Stdio (Claude Desktop / Cursor / local IDE):**
+
+```json
+{
+  "mcpServers": {
+    "datasheet": {
+      "command": "java",
+      "args": [
+        "-jar",
+        "/absolute/path/to/datasheet-cell-engine/target/datasheet-cell-engine-0.1.0-SNAPSHOT-all.jar",
+        "--mcp-stdio"
+      ],
+      "env": {
+        "DATASHEET_DATA_DIR": "/absolute/path/to/.datasheet-data"
+      }
+    }
+  }
+}
+```
+
+**Streamable HTTP (when the Cell Engine server is already running):**
+
+```json
+{
+  "mcpServers": {
+    "datasheet": {
+      "url": "http://localhost:8080/mcp"
+    }
+  }
+}
+```
+
+### Exposed Capabilities
+
+- **25 MCP Tools:**
+  - *Discovery & Lifecycle:* `get_cell_info`, `list_datasources`, `create_sqlite_datasource`, `register_sql_datasource`, `register_rest_datasource`, `import_openapi_datasource`, `unregister_datasource`
+  - *Schema Management:* `list_tables`, `get_table_schema`, `create_table`, `add_column`
+  - *Hook-Guarded Data & Queries:* `list_rows`, `get_row`, `insert_row`, `update_row`, `delete_row`, `query_sql`, `invoke_rest_action`
+  - *Sharing, Endpoints, Hooks & Git:* `expose_resource`, `discover_peer_resources`, `link_ds_resource`, `list_endpoints`, `manage_endpoint`, `invoke_endpoint`, `manage_plugin_hook`, `git_file`
+- **MCP Resources & Templates (`ds://`):** `ds://<cellId>/info`, `ds://<cellId>/endpoints/openapi.json`, `ds://<cellId>/{datasourceId}/{tableName}/schema`, `ds://<cellId>/{datasourceId}/{tableName}/rows`, and `ds://<cellId>/git:{repo}/files/{+path}`
+- **MCP Prompts:** `design-datasheet`, `analyze-datasheet`, and `expose-datasheet-api`
+
 ## Running Cell Logic in a Container (`ds-runtime-jvm`)
 
 Build the worker image and point a Cell Engine at it:
@@ -146,8 +204,9 @@ DATASHEET_WORKER_URL=http://localhost:9090 \
 | Variable | Default | Description |
 | --- | --- | --- |
 | `DATASHEET_CELL_ID` | `local-cell` | Unique identifier of this Cell |
-| `DATASHEET_HOST` | `0.0.0.0` | HTTP bind address |
-| `DATASHEET_PORT` | `8080` | HTTP listen port |
+| `DATASHEET_HOST` | `0.0.0.0` | HTTP bind address (`127.0.0.1` when `--mcp-stdio` is active) |
+| `DATASHEET_PORT` | `8080` | HTTP listen port (`0` ephemeral when `--mcp-stdio` is active and unset) |
 | `DATASHEET_DATA_DIR` | `.datasheet-data` | Local storage directory for demo SQLite DB and Git repos |
 | `DATASHEET_BOOTSTRAP_DEMO` | `true` | Seed sample `Inventory` table, `cell-logic` Git repo, and `endpoints.json` manifest on startup |
 | `DATASHEET_WORKER_URL` | *(empty — in-process)* | Base URL of a containerized `datasheet-cell-worker` |
+| `DATASHEET_MCP_STDIO` | `false` | Run MCP JSON-RPC 2.0 over `stdin`/`stdout` (equivalent to `--mcp-stdio`) |

@@ -1,0 +1,305 @@
+package org.reldb.datasheet.cell.engine.mcp;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import lombok.Getter;
+import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.cell.engine.api.JsonSupport;
+import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
+import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
+import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
+import org.reldb.datasheet.cell.engine.config.CellConfig;
+import org.reldb.datasheet.cell.engine.endpoint.EndpointDispatcher;
+import org.reldb.datasheet.cell.engine.endpoint.EndpointRegistry;
+import org.reldb.datasheet.cell.engine.endpoint.GitEndpointManifestLoader;
+import org.reldb.datasheet.cell.engine.execution.GuardedMutationService;
+import org.reldb.datasheet.cell.engine.execution.HookRegistry;
+import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
+import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
+import org.reldb.datasheet.cell.engine.peer.CellRegistry;
+import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
+import org.reldb.datasheet.cell.engine.resource.ExposedResourceService;
+import org.reldb.datasheet.cell.engine.resource.ExternalDsCatalog;
+import org.reldb.datasheet.cell.engine.resource.ExternalDsDataService;
+import org.reldb.datasheet.cell.engine.rest.RestDataService;
+import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Transport-agnostic Model Context Protocol (MCP) JSON-RPC 2.0 server for a Datasheet Cell.
+ *
+ * <p>Exposes tools, resources, resource templates, and prompts allowing AI assistants to create,
+ * evolve, query, mutate (through {@link GuardedMutationService}), share, and host Datasheets.</p>
+ */
+@Slf4j
+public class McpServerService {
+
+    public static final String PROTOCOL_VERSION = "2025-03-26";
+    private static final Set<String> SUPPORTED_VERSIONS = Set.of("2024-11-05", "2025-03-26", "2025-06-18");
+
+    public static final int ERR_PARSE = -32700;
+    public static final int ERR_INVALID_REQUEST = -32600;
+    public static final int ERR_METHOD_NOT_FOUND = -32601;
+    public static final int ERR_INVALID_PARAMS = -32602;
+    public static final int ERR_INTERNAL = -32603;
+    public static final int ERR_RESOURCE_NOT_FOUND = -32002;
+
+    public record DispatchResult(
+            boolean notificationOnly,
+            boolean initialized,
+            String responseJson) {
+    }
+
+    private final CellConfig config;
+    @Getter
+    private final McpToolRegistry toolRegistry;
+    @Getter
+    private final McpResourceProvider resourceProvider;
+    @Getter
+    private final McpPromptProvider promptProvider;
+
+    public McpServerService(
+            CellConfig config,
+            DatasourceCatalog catalog,
+            RestDatasourceCatalog restCatalog,
+            ExternalDsCatalog externalDsCatalog,
+            SchemaIntrospector introspector,
+            JdbcDataService dataService,
+            RestDataService restDataService,
+            ExternalDsDataService externalDsDataService,
+            ExposedResourceService exposedResourceService,
+            DataProviderRegistry providerRegistry,
+            GitRepositoryManager gitManager,
+            HookRegistry hookRegistry,
+            LogicExecutor logicExecutor,
+            GuardedMutationService mutationService,
+            EndpointRegistry endpointRegistry,
+            EndpointDispatcher endpointDispatcher,
+            GitEndpointManifestLoader manifestLoader,
+            CellRegistry cellRegistry) {
+        this.config = config;
+        this.toolRegistry = new McpToolRegistry(
+                config, catalog, restCatalog, externalDsCatalog, introspector,
+                dataService, restDataService, externalDsDataService, exposedResourceService,
+                providerRegistry, gitManager, hookRegistry, logicExecutor, mutationService,
+                endpointRegistry, endpointDispatcher, manifestLoader, cellRegistry);
+        this.resourceProvider = new McpResourceProvider(
+                config, catalog, restCatalog, externalDsCatalog, introspector,
+                restDataService, externalDsDataService, exposedResourceService,
+                providerRegistry, gitManager, hookRegistry, logicExecutor,
+                endpointRegistry, cellRegistry);
+        this.promptProvider = new McpPromptProvider();
+    }
+
+    public DispatchResult handleJsonRpc(String rawBody) {
+        if (rawBody == null || rawBody.isBlank()) {
+            return new DispatchResult(false, false, toJson(errorObj(null, ERR_INVALID_REQUEST, "Empty JSON-RPC payload")));
+        }
+        JsonNode root;
+        try {
+            root = JsonSupport.MAPPER.readTree(rawBody);
+        } catch (Exception e) {
+            return new DispatchResult(false, false, toJson(errorObj(null, ERR_PARSE, "Invalid JSON: " + e.getMessage())));
+        }
+
+        if (root.isArray()) {
+            if (root.isEmpty()) {
+                return new DispatchResult(false, false, toJson(errorObj(null, ERR_INVALID_REQUEST, "Empty JSON-RPC batch")));
+            }
+            List<Map<String, Object>> responses = new ArrayList<>();
+            boolean anyInit = false;
+            for (JsonNode item : root) {
+                SingleOutcome outcome = processSingle(item);
+                anyInit |= outcome.initialized();
+                if (outcome.response() != null) {
+                    responses.add(outcome.response());
+                }
+            }
+            if (responses.isEmpty()) {
+                return new DispatchResult(true, anyInit, null);
+            }
+            return new DispatchResult(false, anyInit, toJson(responses));
+        }
+
+        if (!root.isObject()) {
+            return new DispatchResult(false, false, toJson(errorObj(null, ERR_INVALID_REQUEST, "JSON-RPC payload must be an object or array")));
+        }
+
+        SingleOutcome outcome = processSingle(root);
+        if (outcome.response() == null) {
+            return new DispatchResult(true, outcome.initialized(), null);
+        }
+        return new DispatchResult(false, outcome.initialized(), toJson(outcome.response()));
+    }
+
+    private record SingleOutcome(boolean initialized, Map<String, Object> response) {
+    }
+
+    private SingleOutcome processSingle(JsonNode req) {
+        if (req == null || !req.isObject()) {
+            return new SingleOutcome(false, errorObj(null, ERR_INVALID_REQUEST, "Request must be a JSON object"));
+        }
+        boolean hasId = req.has("id");
+        Object id = hasId ? JsonSupport.MAPPER.convertValue(req.get("id"), Object.class) : null;
+
+        String jsonrpc = req.path("jsonrpc").asText("");
+        if (!"2.0".equals(jsonrpc)) {
+            return new SingleOutcome(false, errorObj(id, ERR_INVALID_REQUEST, "Expected jsonrpc '2.0'"));
+        }
+        String method = req.has("method") && req.get("method").isTextual() ? req.get("method").asText() : null;
+        if (method == null || method.isBlank()) {
+            return new SingleOutcome(false, errorObj(id, ERR_INVALID_REQUEST, "Missing JSON-RPC 'method'"));
+        }
+        JsonNode params = req.get("params");
+
+        // Notifications (omitted id or notifications/*)
+        if (!hasId || method.startsWith("notifications/")) {
+            log.debug("MCP notification received: {}", method);
+            return new SingleOutcome(false, null);
+        }
+
+        try {
+            return switch (method) {
+                case "initialize" -> new SingleOutcome(true, resultObj(id, handleInitialize(params)));
+                case "ping" -> new SingleOutcome(false, resultObj(id, Map.of()));
+                case "tools/list" -> new SingleOutcome(false, resultObj(id, Map.of("tools", toolRegistry.listToolDescriptors())));
+                case "tools/call" -> new SingleOutcome(false, resultObj(id, handleToolsCall(params)));
+                case "resources/list" -> new SingleOutcome(false, resultObj(id, Map.of("resources", resourceProvider.listResources())));
+                case "resources/templates/list" -> new SingleOutcome(false, resultObj(id, Map.of("resourceTemplates", resourceProvider.listResourceTemplates())));
+                case "resources/read" -> new SingleOutcome(false, resultObj(id, handleResourcesRead(params)));
+                case "prompts/list" -> new SingleOutcome(false, resultObj(id, Map.of("prompts", promptProvider.listPrompts())));
+                case "prompts/get" -> new SingleOutcome(false, resultObj(id, handlePromptsGet(params)));
+                default -> new SingleOutcome(false, errorObj(id, ERR_METHOD_NOT_FOUND, "Method not found: " + method));
+            };
+        } catch (InvalidParamsException e) {
+            return new SingleOutcome(false, errorObj(id, ERR_INVALID_PARAMS, e.getMessage()));
+        } catch (ResourceNotFoundException e) {
+            return new SingleOutcome(false, errorObj(id, ERR_RESOURCE_NOT_FOUND, e.getMessage()));
+        } catch (Exception e) {
+            log.warn("MCP error handling method '{}': {}", method, e.getMessage(), e);
+            return new SingleOutcome(false, errorObj(id, ERR_INTERNAL,
+                    e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
+        }
+    }
+
+    private Map<String, Object> handleInitialize(JsonNode params) {
+        String requestedVersion = params != null && params.has("protocolVersion") && params.get("protocolVersion").isTextual()
+                ? params.get("protocolVersion").asText()
+                : PROTOCOL_VERSION;
+        String negotiatedVersion = SUPPORTED_VERSIONS.contains(requestedVersion) ? requestedVersion : PROTOCOL_VERSION;
+
+        Map<String, Object> capabilities = new LinkedHashMap<>();
+        capabilities.put("tools", Map.of("listChanged", false));
+        capabilities.put("resources", Map.of("subscribe", false, "listChanged", false));
+        capabilities.put("prompts", Map.of("listChanged", false));
+
+        Map<String, Object> serverInfo = new LinkedHashMap<>();
+        serverInfo.put("name", "datasheet-cell-mcp");
+        serverInfo.put("title", "The Datasheet Cell (" + config.cellId() + ")");
+        serverInfo.put("version", "0.1.0-SNAPSHOT");
+
+        String instructions = "Connected to Datasheet Cell '" + config.cellId() + "'. "
+                + "Use `list_datasources` and `get_table_schema` to inspect SQL, REST (rest:<id>), "
+                + "Git (git:<repo>), and linked ds:// (ds:<id>) datasheets. "
+                + "Use `create_sqlite_datasource`, `create_table`, and `add_column` to create and evolve datasheets. "
+                + "All row mutations (`insert_row`, `update_row`, `delete_row`) are enforced by CellPlugin hooks.";
+
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("protocolVersion", negotiatedVersion);
+        res.put("capabilities", capabilities);
+        res.put("serverInfo", serverInfo);
+        res.put("instructions", instructions);
+        return res;
+    }
+
+    private Map<String, Object> handleToolsCall(JsonNode params) {
+        if (params == null || !params.isObject()) {
+            throw new InvalidParamsException("tools/call requires an object 'params'");
+        }
+        String name = params.has("name") && params.get("name").isTextual() ? params.get("name").asText() : null;
+        if (name == null || name.isBlank()) {
+            throw new InvalidParamsException("Missing tool 'name'");
+        }
+        if (!toolRegistry.hasTool(name)) {
+            throw new InvalidParamsException("Unknown tool: " + name);
+        }
+        JsonNode arguments = params.get("arguments");
+        return toolRegistry.callTool(name, arguments);
+    }
+
+    private Map<String, Object> handleResourcesRead(JsonNode params) {
+        if (params == null || !params.isObject()) {
+            throw new InvalidParamsException("resources/read requires an object 'params'");
+        }
+        String uri = params.has("uri") && params.get("uri").isTextual() ? params.get("uri").asText() : null;
+        if (uri == null || uri.isBlank()) {
+            throw new InvalidParamsException("Missing resource 'uri'");
+        }
+        try {
+            return Map.of("contents", resourceProvider.readResource(uri));
+        } catch (IllegalArgumentException e) {
+            throw new ResourceNotFoundException(e.getMessage());
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    private Map<String, Object> handlePromptsGet(JsonNode params) {
+        if (params == null || !params.isObject()) {
+            throw new InvalidParamsException("prompts/get requires an object 'params'");
+        }
+        String name = params.has("name") && params.get("name").isTextual() ? params.get("name").asText() : null;
+        if (name == null || name.isBlank()) {
+            throw new InvalidParamsException("Missing prompt 'name'");
+        }
+        try {
+            return promptProvider.getPrompt(name, params.get("arguments"));
+        } catch (IllegalArgumentException e) {
+            throw new InvalidParamsException(e.getMessage());
+        }
+    }
+
+    private static Map<String, Object> resultObj(Object id, Object result) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("jsonrpc", "2.0");
+        map.put("id", id);
+        map.put("result", result);
+        return map;
+    }
+
+    private static Map<String, Object> errorObj(Object id, int code, String message) {
+        Map<String, Object> err = new LinkedHashMap<>();
+        err.put("code", code);
+        err.put("message", message == null ? "MCP error" : message);
+
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("jsonrpc", "2.0");
+        map.put("id", id);
+        map.put("error", err);
+        return map;
+    }
+
+    private static String toJson(Object obj) {
+        try {
+            return JsonSupport.MAPPER.writeValueAsString(obj);
+        } catch (Exception e) {
+            return "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32603,\"message\":\"Serialization failure\"}}";
+        }
+    }
+
+    private static final class InvalidParamsException extends RuntimeException {
+        InvalidParamsException(String message) {
+            super(message);
+        }
+    }
+
+    private static final class ResourceNotFoundException extends RuntimeException {
+        ResourceNotFoundException(String message) {
+            super(message);
+        }
+    }
+}

@@ -29,6 +29,8 @@ import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
 import org.reldb.datasheet.cell.engine.execution.PluginHook;
 import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
+import org.reldb.datasheet.cell.engine.mcp.McpHttpTransport;
+import org.reldb.datasheet.cell.engine.mcp.McpServerService;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.peer.PeerCellClient;
 import org.reldb.datasheet.cell.engine.resource.ExposedDatasourceResource;
@@ -96,6 +98,7 @@ public class CellRouter {
     private final CellRegistry cellRegistry;
     private final PeerCellClient peerClient;
     private final TransactionCoordinator txCoordinator;
+    private final McpServerService mcpService;
 
     public Router build(Vertx vertx) {
         Router router = Router.router(vertx);
@@ -105,7 +108,10 @@ public class CellRouter {
                 .allowedMethods(Set.of(
                         HttpMethod.GET, HttpMethod.POST, HttpMethod.PUT,
                         HttpMethod.PATCH, HttpMethod.DELETE, HttpMethod.OPTIONS))
-                .allowedHeaders(Set.of("Content-Type", "Authorization", "X-Datasheet-Tx", "X-API-Key")));
+                .allowedHeaders(Set.of(
+                        "Content-Type", "Authorization", "X-Datasheet-Tx", "X-API-Key",
+                        "Accept", "Mcp-Session-Id", "MCP-Protocol-Version", "Last-Event-ID"))
+                .exposedHeader("Mcp-Session-Id"));
         router.route().handler(BodyHandler.create());
 
         // --- Cell Health & Identity ---
@@ -219,6 +225,14 @@ public class CellRouter {
         router.route("/endpoints").blockingHandler(this::handleHostedEndpoint, false);
         router.route("/endpoints/*").blockingHandler(this::handleHostedEndpoint, false);
 
+        // --- Model Context Protocol (MCP) Server Surface ---
+        McpHttpTransport mcpHttp = new McpHttpTransport(mcpService);
+        router.post("/mcp").blockingHandler(mcpHttp::handlePost, false);
+        router.get("/mcp").handler(mcpHttp::handleGetSse);
+        router.delete("/mcp").handler(mcpHttp::handleDeleteSession);
+        router.get("/mcp/sse").handler(mcpHttp::handleLegacySse);
+        router.post("/mcp/messages").blockingHandler(mcpHttp::handleLegacyMessages, false);
+
         // --- Dynamic Grid UI (Single Pane of Glass) ---
         router.route("/*").handler(StaticHandler.create("webroot").setCachingEnabled(false));
 
@@ -246,6 +260,10 @@ public class CellRouter {
         info.put("dsDatasources", externalDsCatalog.listSummaries());
         info.put("endpoints", endpointRegistry.listAll());
         info.put("openapiUrl", "/api/v1/endpoints/openapi.json");
+        info.put("mcp", Map.of(
+                "streamableHttp", "/mcp",
+                "sse", "/mcp/sse",
+                "protocolVersion", McpServerService.PROTOCOL_VERSION));
         info.put("gitRepos", gitManager.listRepositories());
         info.put("plugins", logicExecutor.listAvailablePlugins());
         info.put("hooks", hookRegistry.listAll());

@@ -1,0 +1,40 @@
+package org.reldb.datasheet.cell.sdk;
+
+/**
+ * The entry point for application logic ("Cell Logic") hosted within a Datasheet Cell.
+ *
+ * <p>Implementations may be packaged in a JAR, versioned in a Cell's Git repository,
+ * and executed either in-process or inside an isolated runtime container.</p>
+ */
+public interface CellPlugin {
+
+    /**
+     * Human-readable unique identifier for this plugin. Defaults to the simple class name.
+     */
+    default String getName() {
+        return getClass().getSimpleName();
+    }
+
+    /**
+     * Called when the Cell Engine (or containerized worker) initializes the plugin.
+     *
+     * @param context membrane API providing access to data sources, metadata,
+     *                distributed transactions, and remote Cells
+     */
+    void onAttach(CellContext context);
+
+    /**
+     * Triggered when a grid or data operation occurs (e.g., cell update, row insert, delete).
+     *
+     * @param event details of the operation and the affected cell/row
+     * @return approval, rejection with reason, or a modified value
+     */
+    ActionResponse handleTrigger(TriggerEvent event);
+
+    /**
+     * Called before the plugin is unloaded or the worker shuts down.
+     */
+    default void onDetach() {
+        // Optional lifecycle hook
+    }
+}

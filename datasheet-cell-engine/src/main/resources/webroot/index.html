@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>The Datasheet — Uniform Cell Workbench</title>
+    <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="app-shell">
+    <aside class="sidebar">
+        <div class="brand">
+            <div class="brand-logo">DS</div>
+            <div>
+                <h1>The Datasheet</h1>
+                <div id="cell-badge" class="badge">Connecting…</div>
+            </div>
+        </div>
+
+        <section class="nav-section">
+            <h2>SQL Datasources</h2>
+            <div id="sql-nav" class="nav-list"></div>
+        </section>
+
+        <section class="nav-section">
+            <h2>Git-as-a-Database</h2>
+            <div id="git-nav" class="nav-list"></div>
+        </section>
+
+        <section class="nav-section">
+            <h2>Active Cell Logic</h2>
+            <div id="hooks-list" class="hooks-list"></div>
+        </section>
+    </aside>
+
+    <main class="workspace">
+        <header class="toolbar">
+            <div>
+                <h2 id="grid-title">Select a table</h2>
+                <div id="grid-subtitle" class="subtitle">Uniform Cell Grid · Schema-Driven View</div>
+            </div>
+            <div class="toolbar-actions">
+                <button id="refresh-btn" class="btn btn-secondary">Refresh</button>
+                <button id="commit-btn" class="btn btn-primary" disabled>Commit Changes (0)</button>
+            </div>
+        </header>
+
+        <div id="banner" class="banner hidden"></div>
+        <div id="plugin-strip" class="plugin-strip hidden"></div>
+
+        <div class="grid-container">
+            <table id="data-grid" class="data-grid">
+                <thead id="grid-head"></thead>
+                <tbody id="grid-body"></tbody>
+            </table>
+        </div>
+    </main>
+</div>
+
+<!-- Code editor modal for Git Source_Files cells -->
+<div id="code-modal" class="modal hidden">
+    <div class="modal-card">
+        <div class="modal-header">
+            <h3 id="modal-file-path">Edit Source File</h3>
+            <button id="modal-close" class="btn btn-secondary">Close</button>
+        </div>
+        <textarea id="modal-code-editor" spellcheck="false"></textarea>
+        <div class="modal-footer">
+            <input id="modal-commit-msg" type="text" placeholder="Commit message…">
+            <button id="modal-commit-btn" class="btn btn-primary">Commit to Git</button>
+        </div>
+    </div>
+</div>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -8,7 +8,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Thread-safe catalog of external RESTful APIs mounted as virtual Datasheet datasources.
+ * Thread-safe catalog of external RESTful APIs linked as virtual Datasheet datasources.
  */
 @Slf4j
 public class RestDatasourceCatalog {

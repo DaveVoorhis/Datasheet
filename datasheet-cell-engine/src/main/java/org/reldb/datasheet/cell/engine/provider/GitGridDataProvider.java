@@ -6,6 +6,7 @@ import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -23,8 +24,28 @@ public class GitGridDataProvider implements GridDataProvider {
         if (datasourceId == null || !datasourceId.toLowerCase().startsWith("git:")) {
             return false;
         }
-        String repo = datasourceId.substring("git:".length());
-        return gitManager.listRepositories().contains(repo);
+        String requested = datasourceId.substring("git:".length());
+        return gitManager.listRepositories().stream().anyMatch(r -> r.equalsIgnoreCase(requested));
+    }
+
+    @Override
+    public String sourceKind() {
+        return "GIT";
+    }
+
+    @Override
+    public String canonicalizeDatasourceId(String datasourceId) {
+        String requested = datasourceId.substring("git:".length());
+        String matched = gitManager.listRepositories().stream()
+                .filter(r -> r.equalsIgnoreCase(requested))
+                .findFirst()
+                .orElse(requested);
+        return "git:" + matched;
+    }
+
+    @Override
+    public List<String> listTables(String datasourceId) {
+        return GitGridSchemas.virtualTables();
     }
 
     @Override

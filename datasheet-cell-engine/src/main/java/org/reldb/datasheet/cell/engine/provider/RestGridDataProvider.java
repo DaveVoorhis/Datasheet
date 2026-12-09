@@ -6,6 +6,7 @@ import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -27,6 +28,26 @@ public class RestGridDataProvider implements GridDataProvider {
     }
 
     @Override
+    public String sourceKind() {
+        return "REST";
+    }
+
+    @Override
+    public String canonicalizeDatasourceId(String datasourceId) {
+        return "rest:" + RestDatasourceCatalog.normalizeId(datasourceId);
+    }
+
+    @Override
+    public List<String> listTables(String datasourceId) {
+        return restDataService.listResources(datasourceId);
+    }
+
+    @Override
+    public boolean isReadOnly(String datasourceId) {
+        return catalog.get(datasourceId).readOnly();
+    }
+
+    @Override
     public TableMetadata inspectTable(String datasourceId, String tableName) {
         return restDataService.inspectResource(datasourceId, tableName);
     }
@@ -41,6 +62,23 @@ public class RestGridDataProvider implements GridDataProvider {
             String sortBy,
             String sortDir) {
         return restDataService.listRows(datasourceId, tableName, queryParams, limit, offset, sortBy, sortDir);
+    }
+
+    @Override
+    public QueryResult listRows(
+            String datasourceId,
+            String tableName,
+            Map<String, String> queryParams,
+            int limit,
+            int offset,
+            String rawCursor,
+            String sortBy,
+            String sortDir,
+            String filter,
+            String filterColumn,
+            boolean includeTotal) {
+        return restDataService.listRows(
+                datasourceId, tableName, queryParams, limit, offset, rawCursor, sortBy, sortDir, filter, filterColumn);
     }
 
     @Override

@@ -46,7 +46,7 @@ public class PeerCellClient {
 
     public CellResponse invokeFunction(String rawCellUri, String functionName, Object payload) {
         CellUri uri = CellUri.parse(rawCellUri);
-        if (uri.isEndpointUri() || uri.isRestResourceUri()) {
+        if (uri.isEndpointUri() || uri.isRestResourceUri() || uri.isResourceUri()) {
             return callEndpoint("POST", rawCellUri, Collections.emptyMap(), payload, null);
         }
         Optional<String> baseUrl = registry.resolveBaseUrl(uri.getCellId());
@@ -162,7 +162,9 @@ public class PeerCellClient {
             }
 
             String targetPath;
-            if (uri.isEndpointUri()) {
+            if (uri.isResourceUri()) {
+                targetPath = buildResourceApiPath(uri, verb);
+            } else if (uri.isEndpointUri()) {
                 targetPath = "/endpoints" + uri.getEndpointPath();
             } else if (uri.getFunctionName() != null) {
                 targetPath = "/api/v1/logic/invoke/" + URLEncoder.encode(uri.getFunctionName(), StandardCharsets.UTF_8);
@@ -207,6 +209,30 @@ public class PeerCellClient {
         } catch (Exception e) {
             return raw;
         }
+    }
+
+    private static String buildResourceApiPath(CellUri uri, String verb) {
+        var segs = uri.getSegments();
+        if (segs.size() <= 1) {
+            return "/api/v1/resources";
+        }
+        String resName = URLEncoder.encode(segs.get(1), StandardCharsets.UTF_8);
+        if (segs.size() == 2) {
+            return "/api/v1/resources/" + resName;
+        }
+        if (segs.size() == 3 && "query".equalsIgnoreCase(segs.get(2)) && "POST".equalsIgnoreCase(verb)) {
+            return "/api/v1/resources/" + resName + "/query";
+        }
+        String table = URLEncoder.encode(segs.get(2), StandardCharsets.UTF_8);
+        if (segs.size() == 3) {
+            return "/api/v1/resources/" + resName + "/tables/" + table + "/rows";
+        }
+        String subOrPk = segs.get(3);
+        if ("schema".equalsIgnoreCase(subOrPk)) {
+            return "/api/v1/resources/" + resName + "/tables/" + table + "/schema";
+        }
+        return "/api/v1/resources/" + resName + "/tables/" + table + "/rows/"
+                + URLEncoder.encode(subOrPk, StandardCharsets.UTF_8);
     }
 
     private static String appendQuery(String url, Map<String, String> queryParams) {

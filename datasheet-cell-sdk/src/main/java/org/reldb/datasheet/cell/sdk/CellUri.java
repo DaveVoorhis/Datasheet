@@ -33,6 +33,7 @@ public final class CellUri {
 
     public static final String SCHEME = "ds";
     public static final String ENDPOINTS_SEGMENT = "endpoints";
+    public static final String RESOURCES_SEGMENT = "resources";
     public static final String REST_PREFIX = "rest:";
 
     private final String cellId;
@@ -79,6 +80,35 @@ public final class CellUri {
         return new CellUri(cellId, List.of(functionName), Collections.emptyMap());
     }
 
+    public static CellUri forResource(String cellId, String resourceName) {
+        return forResource(cellId, resourceName, Collections.emptyMap());
+    }
+
+    public static CellUri forResource(String cellId, String resourceName, Map<String, String> queryParams) {
+        if (resourceName == null || resourceName.isBlank()) {
+            throw new IllegalArgumentException("Resource name must not be blank");
+        }
+        return new CellUri(cellId, List.of(RESOURCES_SEGMENT, resourceName.trim()), queryParams);
+    }
+
+    public static CellUri forResourceTable(String cellId, String resourceName, String tableName) {
+        return forResourceTable(cellId, resourceName, tableName, Collections.emptyMap());
+    }
+
+    public static CellUri forResourceTable(
+            String cellId,
+            String resourceName,
+            String tableName,
+            Map<String, String> queryParams) {
+        if (resourceName == null || resourceName.isBlank()) {
+            throw new IllegalArgumentException("Resource name must not be blank");
+        }
+        if (tableName == null || tableName.isBlank()) {
+            throw new IllegalArgumentException("Table name must not be blank");
+        }
+        return new CellUri(cellId, List.of(RESOURCES_SEGMENT, resourceName.trim(), tableName.trim()), queryParams);
+    }
+
     public static CellUri forEndpoint(String cellId, String endpointPath) {
         return forEndpoint(cellId, endpointPath, Collections.emptyMap());
     }
@@ -106,6 +136,18 @@ public final class CellUri {
 
     public boolean isEndpointUri() {
         return !segments.isEmpty() && ENDPOINTS_SEGMENT.equalsIgnoreCase(segments.getFirst());
+    }
+
+    public boolean isResourceUri() {
+        return !segments.isEmpty() && RESOURCES_SEGMENT.equalsIgnoreCase(segments.getFirst());
+    }
+
+    public String getResourceName() {
+        return isResourceUri() && segments.size() >= 2 ? segments.get(1) : null;
+    }
+
+    public String getResourceTableName() {
+        return isResourceUri() && segments.size() >= 3 ? segments.get(2) : null;
     }
 
     public String getEndpointPath() {
@@ -140,10 +182,16 @@ public final class CellUri {
     }
 
     public String getDatasourceId() {
+        if (isResourceUri()) {
+            return getResourceName();
+        }
         return segments.size() >= 2 ? segments.getFirst() : null;
     }
 
     public String getTableName() {
+        if (isResourceUri()) {
+            return getResourceTableName();
+        }
         return segments.size() >= 2 ? segments.get(1) : null;
     }
 

@@ -22,9 +22,13 @@ import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.peer.PeerCellClient;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
+import org.reldb.datasheet.cell.engine.provider.DsGridDataProvider;
 import org.reldb.datasheet.cell.engine.provider.GitGridDataProvider;
 import org.reldb.datasheet.cell.engine.provider.JdbcGridDataProvider;
 import org.reldb.datasheet.cell.engine.provider.RestGridDataProvider;
+import org.reldb.datasheet.cell.engine.resource.ExposedResourceService;
+import org.reldb.datasheet.cell.engine.resource.ExternalDsCatalog;
+import org.reldb.datasheet.cell.engine.resource.ExternalDsDataService;
 import org.reldb.datasheet.cell.engine.rest.RestDataService;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
@@ -45,12 +49,18 @@ public class CellEngineServer implements AutoCloseable {
     @Getter
     private final RestDatasourceCatalog restCatalog;
     @Getter
+    private final ExternalDsCatalog externalDsCatalog;
+    @Getter
     private final HookRegistry hookRegistry;
     private final SchemaIntrospector introspector;
     @Getter
     private final JdbcDataService dataService;
     @Getter
     private final RestDataService restDataService;
+    @Getter
+    private final ExternalDsDataService externalDsDataService;
+    @Getter
+    private final ExposedResourceService exposedResourceService;
     @Getter
     private final GitRepositoryManager gitManager;
     private final LogicExecutor logicExecutor;
@@ -77,24 +87,29 @@ public class CellEngineServer implements AutoCloseable {
         this.vertx = Vertx.vertx();
         this.catalog = new DatasourceCatalog();
         this.restCatalog = new RestDatasourceCatalog();
+        this.externalDsCatalog = new ExternalDsCatalog();
         this.hookRegistry = new HookRegistry();
         this.introspector = new SchemaIntrospector(catalog, hookRegistry);
         this.dataService = new JdbcDataService(catalog, introspector);
         this.restDataService = new RestDataService(restCatalog, hookRegistry);
         this.gitManager = new GitRepositoryManager();
+        this.cellRegistry = new CellRegistry();
+        this.externalDsDataService = new ExternalDsDataService(externalDsCatalog, cellRegistry, hookRegistry);
 
         DataProviderRegistry providerRegistry = new DataProviderRegistry();
         providerRegistry.register(new JdbcGridDataProvider(catalog, introspector, dataService));
         providerRegistry.register(new GitGridDataProvider(gitManager));
         providerRegistry.register(new RestGridDataProvider(restCatalog, restDataService));
+        providerRegistry.register(new DsGridDataProvider(externalDsCatalog, externalDsDataService));
+
+        this.exposedResourceService = new ExposedResourceService(providerRegistry);
 
         this.logicExecutor = (config.workerBaseUrl() != null && !config.workerBaseUrl().isBlank())
                 ? new ContainerLogicExecutor(config.workerBaseUrl())
                 : new InProcessLogicExecutor();
-        this.cellRegistry = new CellRegistry();
         this.peerClient = new PeerCellClient(cellRegistry, config.cellId(), restDataService);
         this.mutationService = new GuardedMutationService(
-                config.cellId(), providerRegistry, dataService, hookRegistry, logicExecutor, peerClient);
+                config.cellId(), providerRegistry, dataService, hookRegistry, logicExecutor, peerClient, externalDsDataService);
 
         this.endpointRegistry = new EndpointRegistry();
         SqlTemplateExecutor sqlTemplateExecutor = new SqlTemplateExecutor(dataService);
@@ -115,7 +130,8 @@ public class CellEngineServer implements AutoCloseable {
         }
 
         CellRouter cellRouter = new CellRouter(
-                config, catalog, restCatalog, introspector, dataService, restDataService,
+                config, catalog, restCatalog, externalDsCatalog, introspector,
+                dataService, restDataService, externalDsDataService, exposedResourceService,
                 gitManager, hookRegistry, logicExecutor, mutationService,
                 endpointRegistry, endpointDispatcher, manifestLoader,
                 cellRegistry, peerClient, txCoordinator);

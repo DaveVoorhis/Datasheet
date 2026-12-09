@@ -5,6 +5,8 @@ import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
 import org.reldb.datasheet.cell.engine.peer.PeerCellClient;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
 import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
+import org.reldb.datasheet.cell.engine.resource.ExternalDsDataService;
+import org.reldb.datasheet.cell.engine.resource.RemoteRejectionException;
 import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
@@ -18,7 +20,7 @@ import java.util.Optional;
 /**
  * Single hook-enforced mutation gate shared across Grid UI REST calls,
  * {@link CellContext} plugin mutations, hosted {@code TABLE_RESOURCE} endpoints,
- * and external REST datasources.
+ * external REST datasources, and linked external {@code ds://} resources.
  */
 @RequiredArgsConstructor
 public class GuardedMutationService {
@@ -50,10 +52,11 @@ public class GuardedMutationService {
     private final HookRegistry hookRegistry;
     private final LogicExecutor logicExecutor;
     private final PeerCellClient peerClient;
+    private final ExternalDsDataService externalDsDataService;
 
     public CellContext createContext(String defaultDatasourceId, String txId) {
         LocalCellContext ctx = new LocalCellContext(
-                cellId, defaultDatasourceId, jdbcDataService, providerRegistry, this, peerClient);
+                cellId, defaultDatasourceId, jdbcDataService, externalDsDataService, providerRegistry, this, peerClient);
         if (txId != null && !txId.isBlank()) {
             ctx.joinTransaction(txId);
         }
@@ -83,8 +86,12 @@ public class GuardedMutationService {
             }
         }
 
-        Map<String, Object> inserted = provider.insertRow(datasourceId, tableName, effective, txId);
-        return MutationResult.approved(1, inserted);
+        try {
+            Map<String, Object> inserted = provider.insertRow(datasourceId, tableName, effective, txId);
+            return MutationResult.approved(1, inserted);
+        } catch (RemoteRejectionException ex) {
+            return MutationResult.rejected(ex.getRejectedColumn(), ex.getReason());
+        }
     }
 
     public MutationResult updateRow(
@@ -120,13 +127,17 @@ public class GuardedMutationService {
             approvedUpdates.put(col, verdict.isModified() ? verdict.getModifiedValue() : newVal);
         }
 
-        int affected = provider.updateRow(datasourceId, tableName, pk, approvedUpdates, methodOverride, txId);
-        Map<String, Object> updatedRow = provider.findByPrimaryKey(datasourceId, tableName, pk).orElseGet(() -> {
-            Map<String, Object> merged = new LinkedHashMap<>(existingRow);
-            merged.putAll(approvedUpdates);
-            return merged;
-        });
-        return MutationResult.approved(affected, updatedRow);
+        try {
+            int affected = provider.updateRow(datasourceId, tableName, pk, approvedUpdates, methodOverride, txId);
+            Map<String, Object> updatedRow = provider.findByPrimaryKey(datasourceId, tableName, pk).orElseGet(() -> {
+                Map<String, Object> merged = new LinkedHashMap<>(existingRow);
+                merged.putAll(approvedUpdates);
+                return merged;
+            });
+            return MutationResult.approved(affected, updatedRow);
+        } catch (RemoteRejectionException ex) {
+            return MutationResult.rejected(ex.getRejectedColumn(), ex.getReason());
+        }
     }
 
     public MutationResult deleteRow(
@@ -145,8 +156,12 @@ public class GuardedMutationService {
         if (verdict.isRejected()) {
             return MutationResult.rejected(null, verdict.getReason());
         }
-        int deleted = provider.deleteRow(datasourceId, tableName, pk, txId);
-        return MutationResult.approved(deleted, existingOpt.get());
+        try {
+            int deleted = provider.deleteRow(datasourceId, tableName, pk, txId);
+            return MutationResult.approved(deleted, existingOpt.get());
+        } catch (RemoteRejectionException ex) {
+            return MutationResult.rejected(ex.getRejectedColumn(), ex.getReason());
+        }
     }
 
     public ActionResponse runHooks(
@@ -193,9 +208,14 @@ public class GuardedMutationService {
 
     private List<PluginHook> findMatchingHooks(String datasourceId, String tableName, String columnName) {
         List<PluginHook> matching = new ArrayList<>(hookRegistry.findMatching(datasourceId, tableName, columnName));
-        // For external REST datasources, match hooks registered either with "rest:<id>" or "<id>"
+        // For external REST or external ds:// datasources, match hooks registered either with prefix or bare id
+        String bare = null;
         if (datasourceId != null && datasourceId.toLowerCase().startsWith("rest:")) {
-            String bare = datasourceId.substring("rest:".length());
+            bare = datasourceId.substring("rest:".length());
+        } else if (datasourceId != null && datasourceId.toLowerCase().startsWith("ds:")) {
+            bare = datasourceId.substring("ds:".length());
+        }
+        if (bare != null && !bare.isBlank()) {
             for (PluginHook hook : hookRegistry.findMatching(bare, tableName, columnName)) {
                 if (matching.stream().noneMatch(existing -> existing.hookId().equals(hook.hookId()))) {
                     matching.add(hook);

@@ -1,0 +1,328 @@
+package org.reldb.datasheet.cell.engine.resource;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
+import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
+import org.reldb.datasheet.cell.sdk.ColumnMetadata;
+import org.reldb.datasheet.cell.sdk.QueryResult;
+import org.reldb.datasheet.cell.sdk.TableMetadata;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
+
+/**
+ * Registry and policy-enforcement facade for datasources exposed by this Datasheet Cell
+ * as named {@code ds://<cellId>/resources/<resourceName>} URI resources.
+ *
+ * <p>Delegates uniformly to {@link DataProviderRegistry} so any registered {@link GridDataProvider}
+ * (SQL, REST, Git, linked {@code ds://}, or future custom providers) is exposable without
+ * provider-specific branching.</p>
+ */
+@Slf4j
+@RequiredArgsConstructor
+public class ExposedResourceService {
+
+    private static final Pattern SAFE_RESOURCE_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:-]*");
+
+    private final DataProviderRegistry providerRegistry;
+    private final Map<String, ExposedDatasourceResource> resources = new ConcurrentHashMap<>();
+
+    public ExposedDatasourceResource expose(String cellId, ExposedResourceRequest req) throws Exception {
+        if (req == null || req.datasourceId() == null || req.datasourceId().isBlank()) {
+            throw new IllegalArgumentException("datasourceId must not be blank");
+        }
+        String rawDsId = req.datasourceId().trim();
+        GridDataProvider provider = providerRegistry.resolve(rawDsId);
+        String canonicalDsId = provider.canonicalizeDatasourceId(rawDsId);
+        String sourceKind = provider.sourceKind();
+
+        String rawName = (req.resourceName() == null || req.resourceName().isBlank())
+                ? canonicalDsId.replace(':', '-')
+                : req.resourceName().trim();
+        if (!SAFE_RESOURCE_NAME.matcher(rawName).matches()) {
+            throw new IllegalArgumentException("Invalid resourceName: " + rawName);
+        }
+
+        List<String> includedTables = normalizeIncludedTables(provider, canonicalDsId, req.includedTables());
+        boolean readOnly = Boolean.TRUE.equals(req.readOnly());
+        boolean allowQuery = req.allowQuery() != null ? req.allowQuery() : provider.supportsQuery(canonicalDsId);
+        boolean enabled = req.enabled() == null || req.enabled();
+
+        ExposedDatasourceResource existing = resources.get(rawName);
+        ExposedDatasourceResource resource = new ExposedDatasourceResource(
+                rawName,
+                canonicalDsId,
+                sourceKind,
+                req.description() != null && !req.description().isBlank() ? req.description().trim() : null,
+                includedTables,
+                readOnly,
+                allowQuery,
+                enabled,
+                existing != null ? existing.createdAt() : null);
+        resources.put(rawName, resource);
+        log.info("Exposed datasource '{}' ({}) as {}",
+                resource.datasourceId(), resource.sourceKind(), resource.uriForCell(cellId));
+        return resource;
+    }
+
+    public ExposedDatasourceResource patch(String resourceName, Map<String, Object> updates) throws Exception {
+        ExposedDatasourceResource current = requireExisting(resourceName);
+        String nextDescription = updates.containsKey("description")
+                ? (updates.get("description") == null || String.valueOf(updates.get("description")).isBlank()
+                        ? null : String.valueOf(updates.get("description")).trim())
+                : current.description();
+        boolean nextReadOnly = updates.containsKey("readOnly")
+                ? Boolean.parseBoolean(String.valueOf(updates.get("readOnly")))
+                : current.readOnly();
+        boolean nextAllowQuery = updates.containsKey("allowQuery")
+                ? Boolean.parseBoolean(String.valueOf(updates.get("allowQuery")))
+                : current.allowQuery();
+        boolean nextEnabled = updates.containsKey("enabled")
+                ? Boolean.parseBoolean(String.valueOf(updates.get("enabled")))
+                : current.enabled();
+
+        List<String> nextIncludedTables = current.includedTables();
+        if (updates.containsKey("includedTables")) {
+            Object rawTables = updates.get("includedTables");
+            List<String> requested = new ArrayList<>();
+            if (rawTables instanceof List<?> list) {
+                for (Object item : list) {
+                    if (item != null && !String.valueOf(item).isBlank()) {
+                        requested.add(String.valueOf(item).trim());
+                    }
+                }
+            }
+            GridDataProvider provider = providerRegistry.resolve(current.datasourceId());
+            nextIncludedTables = normalizeIncludedTables(provider, current.datasourceId(), requested);
+        }
+
+        ExposedDatasourceResource updated = new ExposedDatasourceResource(
+                current.resourceName(),
+                current.datasourceId(),
+                current.sourceKind(),
+                nextDescription,
+                nextIncludedTables,
+                nextReadOnly,
+                nextAllowQuery,
+                nextEnabled,
+                current.createdAt());
+        resources.put(current.resourceName(), updated);
+        return updated;
+    }
+
+    public boolean unexpose(String resourceName) {
+        return resources.remove(resourceName) != null;
+    }
+
+    public List<Map<String, Object>> listSummaries(String cellId) {
+        return resources.values().stream()
+                .sorted((a, b) -> a.resourceName().compareToIgnoreCase(b.resourceName()))
+                .map(res -> toSummary(cellId, res, false))
+                .toList();
+    }
+
+    public Map<String, Object> describeResource(String cellId, String resourceName) {
+        ExposedDatasourceResource res = requireEnabled(resourceName);
+        return toSummary(cellId, res, true);
+    }
+
+    public List<String> listTables(String resourceName) throws Exception {
+        ExposedDatasourceResource res = requireEnabled(resourceName);
+        GridDataProvider provider = providerRegistry.resolve(res.datasourceId());
+        return filterIncludedTables(res, provider.listTables(res.datasourceId()));
+    }
+
+    public TableMetadata inspectTable(String resourceName, String tableName) throws Exception {
+        ExposedDatasourceResource res = requireEnabled(resourceName);
+        GridDataProvider provider = providerRegistry.resolve(res.datasourceId());
+        String canonicalTable = requireIncludedTable(res, provider, tableName);
+        TableMetadata meta = provider.inspectTable(res.datasourceId(), canonicalTable);
+
+        boolean effectiveReadOnly = isEffectiveReadOnly(res, provider);
+        List<ColumnMetadata> cols = effectiveReadOnly
+                ? meta.columns().stream()
+                        .map(c -> new ColumnMetadata(
+                                c.name(), c.nativeType(), c.datasheetType(), c.nullable(),
+                                c.primaryKey(), false, c.maxLength(), c.defaultValue()))
+                        .toList()
+                : meta.columns();
+
+        return new TableMetadata(
+                meta.datasourceId(),
+                meta.tableName(),
+                meta.tableType(),
+                meta.primaryKeyColumns(),
+                cols,
+                meta.attachedPlugins(),
+                false);
+    }
+
+    public QueryResult listRows(
+            String resourceName,
+            String tableName,
+            Map<String, String> queryParams,
+            int limit,
+            int offset,
+            String rawCursor,
+            String sortBy,
+            String sortDir,
+            String filter,
+            String filterColumn,
+            boolean includeTotal) throws Exception {
+        ExposedDatasourceResource res = requireEnabled(resourceName);
+        GridDataProvider provider = providerRegistry.resolve(res.datasourceId());
+        String canonicalTable = requireIncludedTable(res, provider, tableName);
+        return provider.listRows(
+                res.datasourceId(), canonicalTable, queryParams, limit, offset,
+                rawCursor, sortBy, sortDir, filter, filterColumn, includeTotal);
+    }
+
+    public Optional<Map<String, Object>> findByPrimaryKey(String resourceName, String tableName, String pk) throws Exception {
+        ExposedDatasourceResource res = requireEnabled(resourceName);
+        GridDataProvider provider = providerRegistry.resolve(res.datasourceId());
+        String canonicalTable = requireIncludedTable(res, provider, tableName);
+        return provider.findByPrimaryKey(res.datasourceId(), canonicalTable, pk);
+    }
+
+    public ExposedDatasourceResource requireWritable(String resourceName, String tableName) throws Exception {
+        ExposedDatasourceResource res = requireEnabled(resourceName);
+        GridDataProvider provider = providerRegistry.resolve(res.datasourceId());
+        requireIncludedTable(res, provider, tableName);
+        if (isEffectiveReadOnly(res, provider)) {
+            throw new SecurityException("Exposed resource '" + res.resourceName() + "' is read-only");
+        }
+        return res;
+    }
+
+    public QueryResult executeQuery(String resourceName, String sql, Object... params) throws Exception {
+        ExposedDatasourceResource res = requireEnabled(resourceName);
+        if (!res.allowQuery()) {
+            throw new SecurityException("SQL queries are disabled on exposed resource '" + res.resourceName() + "'");
+        }
+        GridDataProvider provider = providerRegistry.resolve(res.datasourceId());
+        return provider.executeQuery(res.datasourceId(), sql, params);
+    }
+
+    public Map<String, Object> toSummary(String cellId, ExposedDatasourceResource res, boolean throwOnTableError) {
+        GridDataProvider provider = resolveQuietly(res.datasourceId());
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("resourceName", res.resourceName());
+        map.put("resourceUri", res.uriForCell(cellId));
+        map.put("datasourceId", res.datasourceId());
+        map.put("sourceKind", res.sourceKind());
+        map.put("description", res.description());
+        map.put("includedTables", res.includedTables());
+        map.put("readOnly", provider != null ? isEffectiveReadOnly(res, provider) : res.readOnly());
+        map.put("configuredReadOnly", res.readOnly());
+        map.put("allowQuery", provider != null && isEffectiveAllowQuery(res, provider));
+        map.put("configuredAllowQuery", res.allowQuery());
+        map.put("supportsQuery", provider != null && provider.supportsQuery(res.datasourceId()));
+        map.put("enabled", res.enabled());
+        map.put("createdAt", res.createdAt());
+        if (res.enabled() && provider != null) {
+            try {
+                map.put("tables", filterIncludedTables(res, provider.listTables(res.datasourceId())));
+            } catch (Exception e) {
+                if (throwOnTableError) {
+                    throw new IllegalStateException(
+                            "Failed listing tables for exposed resource '" + res.resourceName() + "': " + e.getMessage(), e);
+                }
+                map.put("tables", res.includedTables());
+            }
+        } else {
+            map.put("tables", List.of());
+        }
+        return map;
+    }
+
+    private GridDataProvider resolveQuietly(String datasourceId) {
+        try {
+            return providerRegistry.resolve(datasourceId);
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+    }
+
+    private ExposedDatasourceResource requireExisting(String resourceName) {
+        if (resourceName == null || resourceName.isBlank()) {
+            throw new IllegalArgumentException("Resource name must not be blank");
+        }
+        ExposedDatasourceResource direct = resources.get(resourceName);
+        if (direct != null) {
+            return direct;
+        }
+        return resources.values().stream()
+                .filter(r -> r.resourceName().equalsIgnoreCase(resourceName))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Unknown exposed resource: " + resourceName));
+    }
+
+    private ExposedDatasourceResource requireEnabled(String resourceName) {
+        ExposedDatasourceResource res = requireExisting(resourceName);
+        if (!res.enabled()) {
+            throw new IllegalStateException("Exposed resource '" + res.resourceName() + "' is disabled");
+        }
+        return res;
+    }
+
+    private static boolean isEffectiveReadOnly(ExposedDatasourceResource res, GridDataProvider provider) {
+        return res.readOnly() || provider.isReadOnly(res.datasourceId());
+    }
+
+    private static boolean isEffectiveAllowQuery(ExposedDatasourceResource res, GridDataProvider provider) {
+        return res.allowQuery() && provider.supportsQuery(res.datasourceId());
+    }
+
+    private static List<String> normalizeIncludedTables(
+            GridDataProvider provider,
+            String canonicalDsId,
+            List<String> requestedTables) throws Exception {
+        if (requestedTables == null || requestedTables.isEmpty()) {
+            return List.of();
+        }
+        List<String> allTables = provider.listTables(canonicalDsId);
+        List<String> canonical = new ArrayList<>();
+        for (String req : requestedTables) {
+            if (req == null || req.isBlank()) {
+                continue;
+            }
+            String trimmed = req.trim();
+            String match = allTables.stream()
+                    .filter(t -> t.equalsIgnoreCase(trimmed))
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException(
+                            "Table '" + trimmed + "' not found in datasource '" + canonicalDsId + "'"));
+            if (canonical.stream().noneMatch(existing -> existing.equalsIgnoreCase(match))) {
+                canonical.add(match);
+            }
+        }
+        return canonical;
+    }
+
+    private static List<String> filterIncludedTables(ExposedDatasourceResource res, List<String> allTables) {
+        if (res.includedTables().isEmpty()) {
+            return allTables;
+        }
+        return allTables.stream()
+                .filter(res::isTableIncluded)
+                .toList();
+    }
+
+    private static String requireIncludedTable(
+            ExposedDatasourceResource res,
+            GridDataProvider provider,
+            String tableName) throws Exception {
+        List<String> available = filterIncludedTables(res, provider.listTables(res.datasourceId()));
+        return available.stream()
+                .filter(t -> t.equalsIgnoreCase(tableName))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Table '" + tableName + "' is not exposed in resource '" + res.resourceName() + "'"));
+    }
+}

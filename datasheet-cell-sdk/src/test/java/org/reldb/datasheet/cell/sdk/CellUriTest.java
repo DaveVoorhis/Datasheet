@@ -61,6 +61,32 @@ class CellUriTest {
     }
 
     @Test
+    void parsesExposedResourceUris() {
+        CellUri dsUri = CellUri.parse("ds://warehouse-cell/resources/inventory-feed");
+        assertEquals("warehouse-cell", dsUri.getCellId());
+        assertTrue(dsUri.isResourceUri());
+        assertFalse(dsUri.isEndpointUri());
+        assertFalse(dsUri.isRestResourceUri());
+        assertEquals("inventory-feed", dsUri.getResourceName());
+        assertNull(dsUri.getResourceTableName());
+        assertEquals("inventory-feed", dsUri.getDatasourceId());
+        assertNull(dsUri.getTableName());
+        assertEquals(dsUri, CellUri.forResource("warehouse-cell", "inventory-feed"));
+        assertEquals("ds://warehouse-cell/resources/inventory-feed", dsUri.toString());
+
+        CellUri tableUri = CellUri.parse("ds://warehouse-cell/resources/inventory-feed/Inventory?region=EU");
+        assertTrue(tableUri.isResourceUri());
+        assertEquals("inventory-feed", tableUri.getResourceName());
+        assertEquals("Inventory", tableUri.getResourceTableName());
+        assertEquals("inventory-feed", tableUri.getDatasourceId());
+        assertEquals("Inventory", tableUri.getTableName());
+        assertEquals("EU", tableUri.getQueryParams().get("region"));
+        assertEquals("ds://warehouse-cell/resources/inventory-feed/Inventory",
+                CellUri.forResourceTable("warehouse-cell", "inventory-feed", "Inventory").toString());
+        assertEquals(tableUri, CellUri.forResourceTable("warehouse-cell", "inventory-feed", "Inventory", Map.of("region", "EU")));
+    }
+
+    @Test
     void rejectsNonDatasheetScheme() {
         assertThrows(IllegalArgumentException.class, () -> CellUri.parse("http://localhost/table"));
     }

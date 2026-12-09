@@ -31,6 +31,13 @@ import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.peer.PeerCellClient;
+import org.reldb.datasheet.cell.engine.resource.ExposedDatasourceResource;
+import org.reldb.datasheet.cell.engine.resource.ExposedResourceRequest;
+import org.reldb.datasheet.cell.engine.resource.ExposedResourceService;
+import org.reldb.datasheet.cell.engine.resource.ExternalDsCatalog;
+import org.reldb.datasheet.cell.engine.resource.ExternalDsConfig;
+import org.reldb.datasheet.cell.engine.resource.ExternalDsDataService;
+import org.reldb.datasheet.cell.engine.resource.RemoteRejectionException;
 import org.reldb.datasheet.cell.engine.rest.OpenApiImporter;
 import org.reldb.datasheet.cell.engine.rest.RestActionMapping;
 import org.reldb.datasheet.cell.engine.rest.RestDataService;
@@ -42,6 +49,7 @@ import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
 import org.reldb.datasheet.cell.sdk.CellResponse;
+import org.reldb.datasheet.cell.sdk.CellUri;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
@@ -54,12 +62,14 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
  * Central REST Router for the Cell Engine ("Cell API").
  *
  * <p>Exposes unified endpoints for SQL datasources, external REST-as-a-Datasheet connectors,
+ * exposed {@code ds://} datasource resources, linked external {@code ds://} datasources,
  * hosted custom REST endpoints ({@code /endpoints/*}), Git-as-a-Database virtual tables,
  * Cell Logic plugin hooks, peer Cell communication, OpenAPI 3.1 export, and 2PC transactions.</p>
  */
@@ -70,9 +80,12 @@ public class CellRouter {
     private final CellConfig config;
     private final DatasourceCatalog catalog;
     private final RestDatasourceCatalog restCatalog;
+    private final ExternalDsCatalog externalDsCatalog;
     private final SchemaIntrospector introspector;
     private final JdbcDataService dataService;
     private final RestDataService restDataService;
+    private final ExternalDsDataService externalDsDataService;
+    private final ExposedResourceService exposedResourceService;
     private final GitRepositoryManager gitManager;
     private final HookRegistry hookRegistry;
     private final LogicExecutor logicExecutor;
@@ -130,6 +143,38 @@ public class CellRouter {
         router.delete("/api/v1/rest/:id/resources/:resource/rows/:pk").blockingHandler(this::handleDeleteRestRow, false);
         router.post("/api/v1/rest/:id/resources/:resource/actions/:action").blockingHandler(this::handleInvokeRestAction, false);
         router.post("/api/v1/rest/:id/proxy").blockingHandler(this::handleProxyRestRequest, false);
+
+        // --- Exposed ds:// Resources Surface ---
+        router.get("/api/v1/resources").blockingHandler(this::handleListExposedResources, false);
+        router.post("/api/v1/resources").blockingHandler(this::handleExposeResource, false);
+        router.patch("/api/v1/resources/:name").blockingHandler(this::handlePatchExposedResource, false);
+        router.delete("/api/v1/resources/:name").blockingHandler(this::handleUnexposeResource, false);
+        router.get("/api/v1/resources/:name").blockingHandler(this::handleGetExposedResource, false);
+        router.get("/api/v1/resources/:name/tables").blockingHandler(this::handleListExposedResourceTables, false);
+        router.get("/api/v1/resources/:name/tables/:table/schema").blockingHandler(this::handleExposedResourceSchema, false);
+        router.get("/api/v1/resources/:name/tables/:table/rows").blockingHandler(this::handleListExposedResourceRows, false);
+        router.get("/api/v1/resources/:name/tables/:table/rows/:pk").blockingHandler(this::handleGetExposedResourceRow, false);
+        router.post("/api/v1/resources/:name/tables/:table/rows").blockingHandler(this::handleInsertExposedResourceRow, false);
+        router.patch("/api/v1/resources/:name/tables/:table/rows/:pk").blockingHandler(this::handleUpdateExposedResourceRow, false);
+        router.put("/api/v1/resources/:name/tables/:table/rows/:pk").blockingHandler(this::handleUpdateExposedResourceRow, false);
+        router.delete("/api/v1/resources/:name/tables/:table/rows/:pk").blockingHandler(this::handleDeleteExposedResourceRow, false);
+        router.post("/api/v1/resources/:name/query").blockingHandler(this::handleQueryExposedResource, false);
+
+        // --- External ds:// Linked Resources Surface ---
+        router.get("/api/v1/ds").blockingHandler(this::handleListExternalDs, false);
+        router.post("/api/v1/ds/discover").blockingHandler(this::handleDiscoverPeerResources, false);
+        router.post("/api/v1/ds/preview").blockingHandler(this::handlePreviewExternalDs, false);
+        router.post("/api/v1/ds").blockingHandler(this::handleLinkExternalDs, false);
+        router.post("/api/v1/ds/:id/refresh").blockingHandler(this::handleRefreshExternalDs, false);
+        router.delete("/api/v1/ds/:id").blockingHandler(this::handleUnregisterExternalDs, false);
+        router.get("/api/v1/ds/:id/tables").blockingHandler(this::handleListExternalDsTables, false);
+        router.get("/api/v1/ds/:id/tables/:table/schema").blockingHandler(this::handleExternalDsSchema, false);
+        router.get("/api/v1/ds/:id/tables/:table/rows").blockingHandler(this::handleListExternalDsRows, false);
+        router.post("/api/v1/ds/:id/tables/:table/rows").blockingHandler(this::handleInsertExternalDsRow, false);
+        router.patch("/api/v1/ds/:id/tables/:table/rows/:pk").blockingHandler(this::handleUpdateExternalDsRow, false);
+        router.put("/api/v1/ds/:id/tables/:table/rows/:pk").blockingHandler(this::handleUpdateExternalDsRow, false);
+        router.delete("/api/v1/ds/:id/tables/:table/rows/:pk").blockingHandler(this::handleDeleteExternalDsRow, false);
+        router.post("/api/v1/ds/:id/query").blockingHandler(this::handleQueryExternalDs, false);
 
         // --- Hosted REST Endpoints Control Plane ---
         router.get("/api/v1/endpoints").blockingHandler(this::handleListEndpoints, false);
@@ -197,6 +242,8 @@ public class CellRouter {
         info.put("runtimeMode", config.workerBaseUrl() == null ? "jvm-inprocess" : "jvm-container");
         info.put("datasources", catalog.listSummaries());
         info.put("restDatasources", restCatalog.listSummaries());
+        info.put("exposedResources", exposedResourceService.listSummaries(config.cellId()));
+        info.put("dsDatasources", externalDsCatalog.listSummaries());
         info.put("endpoints", endpointRegistry.listAll());
         info.put("openapiUrl", "/api/v1/endpoints/openapi.json");
         info.put("gitRepos", gitManager.listRepositories());
@@ -588,6 +635,395 @@ public class CellRouter {
         }
     }
 
+    // ==================== Exposed ds:// Resources ====================
+
+    private void handleListExposedResources(RoutingContext ctx) {
+        JsonSupport.sendJson(ctx, 200, Map.of(
+                "cellId", config.cellId(),
+                "resources", exposedResourceService.listSummaries(config.cellId())));
+    }
+
+    private void handleExposeResource(RoutingContext ctx) {
+        try {
+            ExposedResourceRequest req = JsonSupport.readBody(ctx, ExposedResourceRequest.class);
+            ExposedDatasourceResource saved = exposedResourceService.expose(config.cellId(), req);
+            JsonSupport.sendJson(ctx, 201, exposedResourceService.toSummary(config.cellId(), saved, false));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handlePatchExposedResource(RoutingContext ctx) {
+        String name = ctx.pathParam("name");
+        try {
+            Map<String, Object> updates = JsonSupport.MAPPER.readValue(
+                    ctx.body().asString(), new TypeReference<>() {});
+            ExposedDatasourceResource updated = exposedResourceService.patch(name, updates);
+            JsonSupport.sendJson(ctx, 200, exposedResourceService.toSummary(config.cellId(), updated, false));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleUnexposeResource(RoutingContext ctx) {
+        String name = ctx.pathParam("name");
+        if (!exposedResourceService.unexpose(name)) {
+            JsonSupport.sendError(ctx, 404, "Exposed resource not found: " + name);
+            return;
+        }
+        JsonSupport.sendJson(ctx, 200, Map.of("status", "unexposed", "resourceName", name));
+    }
+
+    private void handleGetExposedResource(RoutingContext ctx) {
+        String name = ctx.pathParam("name");
+        try {
+            JsonSupport.sendJson(ctx, 200, exposedResourceService.describeResource(config.cellId(), name));
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 500);
+        }
+    }
+
+    private void handleListExposedResourceTables(RoutingContext ctx) {
+        String name = ctx.pathParam("name");
+        try {
+            List<String> tables = exposedResourceService.listTables(name);
+            JsonSupport.sendJson(ctx, 200, Map.of(
+                    "resourceName", name,
+                    "resourceUri", CellUri.forResource(config.cellId(), name).toString(),
+                    "tables", tables));
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 500);
+        }
+    }
+
+    private void handleExposedResourceSchema(RoutingContext ctx) {
+        String name = ctx.pathParam("name");
+        String table = ctx.pathParam("table");
+        try {
+            TableMetadata meta = exposedResourceService.inspectTable(name, table);
+            JsonSupport.sendJson(ctx, 200, meta);
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 500);
+        }
+    }
+
+    private record RowPageQuery(
+            int limit,
+            int offset,
+            String cursor,
+            String sortBy,
+            String sortDir,
+            String filter,
+            String filterColumn,
+            boolean includeTotal) {
+
+        static RowPageQuery from(RoutingContext ctx) {
+            return new RowPageQuery(
+                    parseIntParam(ctx, "limit", 100),
+                    parseIntParam(ctx, "offset", 0),
+                    ctx.queryParams().get("cursor"),
+                    ctx.queryParams().get("sortBy"),
+                    ctx.queryParams().get("sortDir"),
+                    ctx.queryParams().get("filter"),
+                    ctx.queryParams().get("filterColumn"),
+                    !"false".equalsIgnoreCase(ctx.queryParams().get("includeTotal")));
+        }
+    }
+
+    private void handleListExposedResourceRows(RoutingContext ctx) {
+        String name = ctx.pathParam("name");
+        String table = ctx.pathParam("table");
+        RowPageQuery q = RowPageQuery.from(ctx);
+        try {
+            QueryResult result = exposedResourceService.listRows(
+                    name, table, collectQueryParams(ctx), q.limit(), q.offset(),
+                    q.cursor(), q.sortBy(), q.sortDir(), q.filter(), q.filterColumn(), q.includeTotal());
+            JsonSupport.sendJson(ctx, 200, result);
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 500);
+        }
+    }
+
+    private void handleGetExposedResourceRow(RoutingContext ctx) {
+        String name = ctx.pathParam("name");
+        String table = ctx.pathParam("table");
+        String pk = ctx.pathParam("pk");
+        try {
+            Optional<Map<String, Object>> row = exposedResourceService.findByPrimaryKey(name, table, pk);
+            if (row.isEmpty()) {
+                JsonSupport.sendError(ctx, 404, "Row not found for primary key: " + pk);
+                return;
+            }
+            JsonSupport.sendJson(ctx, 200, Map.of("row", row.get()));
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 500);
+        }
+    }
+
+    private Optional<ExposedDatasourceResource> resolveWritableResource(RoutingContext ctx, String name, String table) {
+        try {
+            return Optional.of(exposedResourceService.requireWritable(name, table));
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 500);
+            return Optional.empty();
+        }
+    }
+
+    private void handleInsertExposedResourceRow(RoutingContext ctx) {
+        String table = ctx.pathParam("table");
+        resolveWritableResource(ctx, ctx.pathParam("name"), table)
+                .ifPresent(res -> executeGuardedInsert(ctx, res.datasourceId(), table));
+    }
+
+    private void handleUpdateExposedResourceRow(RoutingContext ctx) {
+        String table = ctx.pathParam("table");
+        String pk = ctx.pathParam("pk");
+        String override = HttpMethod.PUT.equals(ctx.request().method()) ? "PUT" : null;
+        resolveWritableResource(ctx, ctx.pathParam("name"), table)
+                .ifPresent(res -> executeGuardedUpdate(ctx, res.datasourceId(), table, pk, override));
+    }
+
+    private void handleDeleteExposedResourceRow(RoutingContext ctx) {
+        String table = ctx.pathParam("table");
+        String pk = ctx.pathParam("pk");
+        resolveWritableResource(ctx, ctx.pathParam("name"), table)
+                .ifPresent(res -> executeGuardedDelete(ctx, res.datasourceId(), table, pk));
+    }
+
+    private void handleQueryExposedResource(RoutingContext ctx) {
+        String name = ctx.pathParam("name");
+        try {
+            Map<String, Object> body = JsonSupport.MAPPER.readValue(
+                    ctx.body().asString(), new TypeReference<>() {});
+            String sql = (String) body.get("sql");
+            if (sql == null || sql.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Missing 'sql' field");
+                return;
+            }
+            @SuppressWarnings("unchecked")
+            List<Object> params = (List<Object>) body.getOrDefault("params", List.of());
+            QueryResult result = exposedResourceService.executeQuery(name, sql, params.toArray());
+            JsonSupport.sendJson(ctx, 200, result);
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 500);
+        }
+    }
+
+    // ==================== External ds:// Linked Resources ====================
+
+    private void handleListExternalDs(RoutingContext ctx) {
+        JsonSupport.sendJson(ctx, 200, Map.of("dsDatasources", externalDsCatalog.listSummaries()));
+    }
+
+    private void handleDiscoverPeerResources(RoutingContext ctx) {
+        try {
+            JsonNode body = JsonSupport.MAPPER.readTree(ctx.body().asString());
+            String target = firstText(body, "peerBaseUrl", "baseUrl", "cellId", "peer", "resourceUri", "uri");
+            if (target == null || target.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Provide 'peerBaseUrl', 'cellId', or 'resourceUri' to discover peer resources");
+                return;
+            }
+            ExternalDsDataService.PeerDiscoveryResult discovered = externalDsDataService.discoverPeer(target);
+            JsonSupport.sendJson(ctx, 200, discovered);
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 502);
+        }
+    }
+
+    private void handlePreviewExternalDs(RoutingContext ctx) {
+        try {
+            JsonNode body = JsonSupport.MAPPER.readTree(ctx.body().asString());
+            String rawUri = firstText(body, "resourceUri", "uri");
+            if (rawUri == null || rawUri.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Missing 'resourceUri' field");
+                return;
+            }
+            String peerBaseUrl = textOrNull(body, "peerBaseUrl");
+            JsonSupport.sendJson(ctx, 200, externalDsDataService.preview(rawUri, peerBaseUrl));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 502);
+        }
+    }
+
+    private void handleLinkExternalDs(RoutingContext ctx) {
+        try {
+            JsonNode body = JsonSupport.MAPPER.readTree(ctx.body().asString());
+            String rawUri = firstText(body, "resourceUri", "uri");
+            if (rawUri == null || rawUri.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Missing 'resourceUri' field");
+                return;
+            }
+            String id = textOrNull(body, "id");
+            String peerBaseUrl = textOrNull(body, "peerBaseUrl");
+            boolean readOnly = body.path("readOnly").asBoolean(false);
+            String description = textOrNull(body, "description");
+
+            ExternalDsConfig cfg = externalDsDataService.link(id, rawUri, peerBaseUrl, readOnly, description);
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("status", "linked");
+            out.put("id", cfg.id());
+            out.put("datasourceId", cfg.fullDatasourceId());
+            out.put("resourceUri", cfg.resourceUri());
+            out.put("cellId", cfg.cellId());
+            out.put("peerBaseUrl", cfg.peerBaseUrl());
+            out.put("targetKind", cfg.targetKind());
+            out.put("tables", cfg.tables());
+            out.put("readOnly", cfg.effectiveReadOnly());
+            out.put("allowQuery", cfg.allowQuery());
+            out.put("description", cfg.description());
+            JsonSupport.sendJson(ctx, 201, out);
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 502);
+        }
+    }
+
+    private void handleRefreshExternalDs(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        try {
+            ExternalDsConfig cfg = externalDsDataService.refresh(id);
+            JsonSupport.sendJson(ctx, 200, Map.of(
+                    "status", "refreshed",
+                    "id", cfg.id(),
+                    "datasourceId", cfg.fullDatasourceId(),
+                    "tables", cfg.tables(),
+                    "readOnly", cfg.effectiveReadOnly(),
+                    "allowQuery", cfg.allowQuery()));
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 502);
+        }
+    }
+
+    private void handleUnregisterExternalDs(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        if (!externalDsCatalog.unregister(id)) {
+            JsonSupport.sendError(ctx, 404, "External ds:// datasource not found: " + id);
+            return;
+        }
+        JsonSupport.sendJson(ctx, 200, Map.of("status", "unregistered", "id", id));
+    }
+
+    private void handleListExternalDsTables(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        try {
+            List<String> tables = externalDsDataService.listTables(id);
+            JsonSupport.sendJson(ctx, 200, Map.of(
+                    "datasourceId", "ds:" + ExternalDsCatalog.normalizeId(id),
+                    "tables", tables));
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 502);
+        }
+    }
+
+    private void handleExternalDsSchema(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String table = ctx.pathParam("table");
+        try {
+            TableMetadata meta = externalDsDataService.inspectTable(id, table);
+            JsonSupport.sendJson(ctx, 200, meta);
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 502);
+        }
+    }
+
+    private void handleListExternalDsRows(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String table = ctx.pathParam("table");
+        RowPageQuery q = RowPageQuery.from(ctx);
+        try {
+            QueryResult result = externalDsDataService.listRows(
+                    id, table, collectQueryParams(ctx), q.limit(), q.offset(),
+                    q.cursor(), q.sortBy(), q.sortDir(), q.filter(), q.filterColumn(), q.includeTotal());
+            JsonSupport.sendJson(ctx, 200, result);
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 502);
+        }
+    }
+
+    private void handleInsertExternalDsRow(RoutingContext ctx) {
+        String dsId = "ds:" + ExternalDsCatalog.normalizeId(ctx.pathParam("id"));
+        executeGuardedInsert(ctx, dsId, ctx.pathParam("table"));
+    }
+
+    private void handleUpdateExternalDsRow(RoutingContext ctx) {
+        String dsId = "ds:" + ExternalDsCatalog.normalizeId(ctx.pathParam("id"));
+        String override = HttpMethod.PUT.equals(ctx.request().method()) ? "PUT" : null;
+        executeGuardedUpdate(ctx, dsId, ctx.pathParam("table"), ctx.pathParam("pk"), override);
+    }
+
+    private void handleDeleteExternalDsRow(RoutingContext ctx) {
+        String dsId = "ds:" + ExternalDsCatalog.normalizeId(ctx.pathParam("id"));
+        executeGuardedDelete(ctx, dsId, ctx.pathParam("table"), ctx.pathParam("pk"));
+    }
+
+    private void handleQueryExternalDs(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        try {
+            Map<String, Object> body = JsonSupport.MAPPER.readValue(
+                    ctx.body().asString(), new TypeReference<>() {});
+            String sql = (String) body.get("sql");
+            if (sql == null || sql.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Missing 'sql' field");
+                return;
+            }
+            @SuppressWarnings("unchecked")
+            List<Object> params = (List<Object>) body.getOrDefault("params", List.of());
+            QueryResult result = externalDsDataService.executeQuery(id, sql, params.toArray());
+            JsonSupport.sendJson(ctx, 200, result);
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 502);
+        }
+    }
+
+    private static String firstText(JsonNode node, String... fields) {
+        for (String f : fields) {
+            String val = textOrNull(node, f);
+            if (val != null) {
+                return val;
+            }
+        }
+        return null;
+    }
+
+    private static void sendResourceException(RoutingContext ctx, Exception e, int defaultStatus) {
+        if (e instanceof RemoteRejectionException rej) {
+            Map<String, Object> err = new LinkedHashMap<>();
+            err.put("status", "REJECTED");
+            if (rej.getRejectedColumn() != null) err.put("column", rej.getRejectedColumn());
+            err.put("reason", rej.getReason());
+            JsonSupport.sendJson(ctx, 422, err);
+            return;
+        }
+        if (e instanceof SecurityException) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+            return;
+        }
+        if (e instanceof UnsupportedOperationException) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+            return;
+        }
+        if (e instanceof IllegalStateException) {
+            int code = (e.getMessage() != null && e.getMessage().toLowerCase().contains("disabled"))
+                    ? 409 : defaultStatus;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+            return;
+        }
+        if (e instanceof IllegalArgumentException) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+            return;
+        }
+        JsonSupport.sendError(ctx, defaultStatus, e.getMessage());
+    }
+
     // ==================== Hosted REST Endpoints ====================
 
     private void handleListEndpoints(RoutingContext ctx) {
@@ -937,6 +1373,11 @@ public class CellRouter {
                 return;
             }
             JsonSupport.sendJson(ctx, 201, Map.of("status", "APPROVED", "row", res.row()));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalStateException e) {
+            int code = (e.getMessage() != null && e.getMessage().toLowerCase().contains("disabled")) ? 409 : 500;
+            JsonSupport.sendError(ctx, code, e.getMessage());
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         } catch (Exception e) {
@@ -972,6 +1413,11 @@ public class CellRouter {
                     "status", "APPROVED",
                     "updated", res.affected(),
                     "row", res.row()));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalStateException e) {
+            int code = (e.getMessage() != null && e.getMessage().toLowerCase().contains("disabled")) ? 409 : 500;
+            JsonSupport.sendError(ctx, code, e.getMessage());
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         } catch (Exception e) {
@@ -992,6 +1438,11 @@ public class CellRouter {
                 return;
             }
             JsonSupport.sendJson(ctx, 200, Map.of("status", "APPROVED", "deleted", res.affected()));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalStateException e) {
+            int code = (e.getMessage() != null && e.getMessage().toLowerCase().contains("disabled")) ? 409 : 500;
+            JsonSupport.sendError(ctx, code, e.getMessage());
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         } catch (Exception e) {

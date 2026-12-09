@@ -12,7 +12,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Configuration for an external RESTful API mounted into a Cell as a virtual Datasheet datasource.
+ * Configuration for an external RESTful API linked into a Cell as a virtual Datasheet datasource.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 @JsonIgnoreProperties(ignoreUnknown = true)

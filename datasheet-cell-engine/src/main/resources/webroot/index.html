@@ -28,9 +28,25 @@
         <section class="nav-section">
             <div class="nav-section-header">
                 <h2>REST Datasources</h2>
-                <button id="mount-rest-btn" class="btn-mini" title="Import OpenAPI spec or mount external REST API">+ Mount</button>
+                <button id="link-rest-btn" class="btn-mini" title="Link an external REST API via OpenAPI spec or JSON config">+ Link</button>
             </div>
             <div id="rest-nav" class="nav-list"></div>
+        </section>
+
+        <section class="nav-section">
+            <div class="nav-section-header">
+                <h2>Linked ds://</h2>
+                <button id="link-ds-btn" class="btn-mini" title="Discover and link an external ds:// resource">+ Link</button>
+            </div>
+            <div id="ds-nav" class="nav-list"></div>
+        </section>
+
+        <section class="nav-section">
+            <div class="nav-section-header">
+                <h2>Shared via ds://</h2>
+                <button id="expose-resource-btn" class="btn-mini" title="Expose a datasource as a named ds:// URI resource">+ Share</button>
+            </div>
+            <div id="exposed-resources-nav" class="nav-list"></div>
         </section>
 
         <section class="nav-section">
@@ -51,11 +67,12 @@
 
     <main class="workspace">
         <header class="toolbar">
-            <div>
+            <div class="toolbar-heading">
                 <h2 id="grid-title">Select a table</h2>
                 <div id="grid-subtitle" class="subtitle">Uniform Cell Grid · Schema-Driven View</div>
             </div>
             <div class="toolbar-actions">
+                <button id="share-active-ds-btn" class="btn btn-secondary hidden" title="Share this datasource via ds:// or manage its exposed URI">Share ds://</button>
                 <button id="add-column-btn" class="btn btn-secondary hidden" title="Add a new column via ALTER TABLE">+ Add Column</button>
                 <button id="add-row-btn" class="btn btn-secondary hidden" title="Insert a new row inline in the grid">+ Add Row</button>
                 <button id="openapi-btn" class="btn btn-secondary hidden">OpenAPI 3.1</button>
@@ -208,7 +225,7 @@
             </div>
             <label class="form-check">
                 <input id="sql-readonly" type="checkbox">
-                <span>Mount as read-only datasource</span>
+                <span>Connect as read-only datasource</span>
             </label>
             <div id="sql-test-result" class="inline-status hidden"></div>
         </div>
@@ -293,19 +310,19 @@
     </div>
 </div>
 
-<!-- Mount External REST API / Import OpenAPI Spec Modal -->
+<!-- Link External REST API / OpenAPI Spec Modal -->
 <div id="rest-modal" class="modal hidden">
     <div class="modal-card modal-card-lg">
         <div class="modal-header">
-            <h3>Mount External REST API</h3>
+            <h3>Link External REST API</h3>
             <button id="rest-modal-close" class="btn btn-secondary">Close</button>
         </div>
         <div class="tab-bar">
-            <button type="button" id="rest-tab-btn-openapi" class="tab-btn active">Import OpenAPI Spec (JSON / YAML / URL)</button>
+            <button type="button" id="rest-tab-btn-openapi" class="tab-btn active">From OpenAPI Spec (JSON / YAML / URL)</button>
             <button type="button" id="rest-tab-btn-manual" class="tab-btn">Manual JSON Config</button>
         </div>
 
-        <!-- Tab 1: OpenAPI Import -->
+        <!-- Tab 1: OpenAPI Spec -->
         <div id="rest-tab-openapi" class="modal-form modal-scroll">
             <div class="preset-row">
                 <span class="form-hint">Templates:</span>
@@ -374,7 +391,138 @@
 
         <div class="modal-footer">
             <button id="oa-preview-btn" class="btn btn-secondary">Preview Spec</button>
-            <button id="rest-mount-submit" class="btn btn-primary">Import &amp; Mount REST API</button>
+            <button id="rest-link-submit" class="btn btn-primary">Link REST API</button>
+        </div>
+    </div>
+</div>
+
+<!-- Share / Edit ds:// Resource Modal -->
+<div id="expose-resource-modal" class="modal hidden">
+    <div class="modal-card modal-card-md">
+        <div class="modal-header">
+            <h3 id="expose-modal-title">Share Datasource via ds://</h3>
+            <button id="expose-modal-close" class="btn btn-secondary">Close</button>
+        </div>
+        <div class="modal-form modal-scroll">
+            <div class="form-grid">
+                <label class="form-field">
+                    <span>Source Datasource</span>
+                    <select id="expose-datasource-select"></select>
+                </label>
+                <label class="form-field">
+                    <span>Resource Name</span>
+                    <input id="expose-resource-name" type="text" placeholder="inventory-feed">
+                </label>
+            </div>
+
+            <div class="form-field">
+                <span>Published ds:// URI</span>
+                <div class="uri-preview-bar">
+                    <code id="expose-uri-preview" class="uri-preview-code">ds://cell/resources/…</code>
+                    <button type="button" id="expose-copy-uri-btn" class="btn-mini" title="Copy URI">Copy</button>
+                </div>
+                <div id="expose-scoped-hint" class="form-hint hidden"></div>
+            </div>
+
+            <div class="form-field">
+                <span>Included Tables</span>
+                <div id="expose-tables-picker" class="table-chips"></div>
+            </div>
+
+            <div class="policy-grid">
+                <div class="form-field">
+                    <span>Access Mode</span>
+                    <div class="segmented-control" role="group" aria-label="Resource access mode">
+                        <button type="button" id="expose-mode-rw" class="seg-btn active">Read &amp; Write</button>
+                        <button type="button" id="expose-mode-ro" class="seg-btn">Read-Only</button>
+                    </div>
+                </div>
+                <div class="policy-toggles">
+                    <label id="expose-allow-query-wrap" class="form-check">
+                        <input id="expose-allow-query" type="checkbox" checked>
+                        <span>Allow SQL queries</span>
+                    </label>
+                    <label class="form-check">
+                        <input id="expose-enabled" type="checkbox" checked>
+                        <span>Active (discoverable &amp; addressable)</span>
+                    </label>
+                </div>
+            </div>
+
+            <label class="form-field">
+                <span>Description (optional)</span>
+                <input id="expose-description" type="text" placeholder="Short note for consumers of this ds:// resource">
+            </label>
+
+            <div id="expose-error" class="inline-status error hidden"></div>
+        </div>
+        <div class="modal-footer">
+            <button type="button" id="expose-delete-btn" class="btn btn-danger hidden">Unshare</button>
+            <span id="expose-footer-hint" class="form-hint">Other Datasheet Cells can discover and link this URI.</span>
+            <button id="expose-submit" class="btn btn-primary">Share Resource</button>
+        </div>
+    </div>
+</div>
+
+<!-- Link External ds:// Resource Modal -->
+<div id="link-ds-modal" class="modal hidden">
+    <div class="modal-card modal-card-md">
+        <div class="modal-header">
+            <h3>Link External ds:// Resource</h3>
+            <button id="ds-modal-close" class="btn btn-secondary">Close</button>
+        </div>
+        <div class="modal-form modal-scroll">
+            <div class="ds-discover-panel">
+                <div class="ds-discover-header">
+                    <span class="ds-section-label">Browse Peer Cell</span>
+                    <div id="ds-peer-pills" class="peer-pills"></div>
+                </div>
+                <div class="input-action-row">
+                    <input id="ds-discover-input" type="text" aria-label="Peer Cell URL or ID" placeholder="Peer Cell URL (e.g. http://127.0.0.1:8080) or registered cellId">
+                    <button type="button" id="ds-discover-btn" class="btn btn-secondary">Discover</button>
+                </div>
+                <div id="ds-discovered-list" class="discovered-list hidden"></div>
+            </div>
+
+            <div class="form-field">
+                <label for="ds-resource-uri">ds:// Resource URI</label>
+                <div class="input-action-row">
+                    <input id="ds-resource-uri" type="text" placeholder="ds://cell-a/resources/inventory-feed">
+                    <button type="button" id="ds-preview-btn" class="btn btn-secondary">Preview</button>
+                </div>
+            </div>
+
+            <label class="form-field">
+                <span id="ds-peer-url-label">Peer Cell Base URL (optional if peer cellId is known)</span>
+                <input id="ds-peer-base-url" type="text" placeholder="http://127.0.0.1:8080">
+            </label>
+
+            <div id="ds-preview-box" class="ds-preview-card hidden"></div>
+
+            <div class="form-grid">
+                <div class="form-field">
+                    <label for="ds-local-id">Local Datasource Alias</label>
+                    <div class="input-prefix-wrap">
+                        <span class="input-prefix">ds:</span>
+                        <input id="ds-local-id" type="text" placeholder="auto-from-uri">
+                    </div>
+                </div>
+                <label class="form-field">
+                    <span>Description (optional)</span>
+                    <input id="ds-description" type="text" placeholder="Uses remote description if blank">
+                </label>
+            </div>
+
+            <label class="form-check">
+                <input id="ds-readonly" type="checkbox">
+                <span>Link as locally read-only in this datasheet</span>
+            </label>
+
+            <div id="ds-error" class="inline-status error hidden"></div>
+        </div>
+        <div class="modal-footer">
+            <span class="form-hint">Supports <code>ds://cell/resources/name</code>, <code>ds://cell/rest:id</code>, or <code>ds://cell/ds/table</code>.</span>
+            <button id="ds-link-submit" class="btn btn-primary">Link Resource</button>
         </div>
     </div>
 </div>

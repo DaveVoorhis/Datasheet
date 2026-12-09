@@ -450,4 +450,112 @@ class WebUiPlaywrightTest {
                 "Expected top/bottom virtual spacer row(s) when scrolled deep into 150 rows");
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
     }
+
+    @Test
+    void sharesDatasourceAndLinksExternalDsResourceViaUi() {
+        // 1. Share active datasource (demo-sqlite) via toolbar Share ds:// button + interactive table chip
+        Locator toolbarShareBtn = page.locator("#share-active-ds-btn");
+        assertThat(toolbarShareBtn).isVisible();
+        assertThat(toolbarShareBtn).hasText("Share ds://");
+        toolbarShareBtn.click();
+
+        assertThat(page.locator("#expose-resource-modal")).isVisible();
+        assertThat(page.locator("#expose-datasource-select")).hasValue("demo-sqlite");
+        page.locator("#expose-resource-name").fill("inv-shared");
+        Locator inventoryChip = page.locator("#expose-tables-picker .table-chip[data-table=\"Inventory\"]");
+        assertThat(inventoryChip).isVisible();
+        inventoryChip.click();
+        assertThat(page.locator("#expose-uri-preview")).hasText("ds://ui-test-cell/resources/inv-shared");
+        assertThat(page.locator("#expose-scoped-hint")).containsText("ds://ui-test-cell/resources/inv-shared/Inventory");
+
+        page.locator("#expose-submit").click();
+        assertThat(page.locator("#expose-resource-modal")).not().isVisible();
+
+        // Verify toolbar button, inline SQL share pill, and Shared via ds:// card all reflect active sharing
+        assertThat(toolbarShareBtn).containsText("Shared ds://");
+        assertThat(toolbarShareBtn).hasClass(Pattern.compile(".*\\bis-shared\\b.*"));
+        assertThat(page.locator("#sql-nav .share-pill.is-shared")).isVisible();
+
+        Locator resourceCard = page.locator("#exposed-resources-nav .resource-card[data-resource-name=\"inv-shared\"]");
+        assertThat(resourceCard).isVisible();
+        assertThat(resourceCard).containsText("ds://ui-test-cell/resources/inv-shared");
+        assertThat(resourceCard).containsText("SQL · RW");
+        assertThat(resourceCard.locator("button[data-action=\"toggle\"]")).hasText("Disable");
+
+        // 2. Discover & link the shared ds:// resource via peer discovery in + Link modal
+        page.locator("#link-ds-btn").click();
+        assertThat(page.locator("#link-ds-modal")).isVisible();
+        Locator selfPeerPill = page.locator("#ds-peer-pills .peer-pill[data-peer-id=\"ui-test-cell\"]");
+        assertThat(selfPeerPill).isVisible();
+        selfPeerPill.click();
+
+        Locator discoveredCard = page.locator("#ds-discovered-list .discovered-card[data-resource-uri=\"ds://ui-test-cell/resources/inv-shared\"]");
+        assertThat(discoveredCard).isVisible();
+        assertThat(discoveredCard).containsText("Inventory");
+        discoveredCard.click();
+
+        // Clicking a discovered resource auto-fills the URI and triggers live preview
+        assertThat(page.locator("#ds-resource-uri")).hasValue("ds://ui-test-cell/resources/inv-shared");
+        assertThat(page.locator("#ds-preview-box")).isVisible();
+        assertThat(page.locator("#ds-preview-box")).containsText("RESOURCE");
+        assertThat(page.locator("#ds-preview-box")).containsText("Inventory");
+
+        page.locator("#ds-link-submit").click();
+        assertThat(page.locator("#link-ds-modal")).not().isVisible();
+
+        // 3. Verify linked ds:// source appears in sidebar and opens in the grid with clickable URI chip
+        Locator dsNavItem = page.locator("#ds-nav .nav-item[data-nav-key=\"ds:inv-shared:Inventory\"]");
+        assertThat(dsNavItem).isVisible();
+        assertThat(page.locator("#grid-title")).hasText("ds:inv-shared / Inventory");
+        assertThat(page.locator("#grid-subtitle")).containsText("External ds:// from ui-test-cell");
+        assertThat(page.locator("#grid-subtitle .subtitle-uri-chip")).hasText("ds://ui-test-cell/resources/inv-shared");
+        assertThat(page.locator("#grid-body tr:not(.new-row):not(.grid-empty-row)")).hasCount(4);
+
+        // 4. Remote PriceGuardPlugin 422 rejection propagates to linked ds:// grid
+        Locator row1Price = page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"price\"]");
+        row1Price.fill("100");
+        assertThat(page.locator("#commit-btn")).hasText("Commit Changes (1)");
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("Blocked by Cell Logic");
+        assertThat(page.locator("#banner")).containsText("20%");
+
+        // 5. Revert price with Escape and commit a valid stock update through the ds:// grid
+        row1Price.press("Escape");
+        assertEquals("45", row1Price.inputValue());
+        Locator row1Stock = page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"stock\"]");
+        row1Stock.fill("99");
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("Committed 1 row update(s)");
+        assertEquals("99", page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"stock\"]").inputValue());
+
+        // 6. Edit exposed resource policy (RW -> RO -> RW) via the Edit modal
+        resourceCard.locator("button", new Locator.LocatorOptions().setHasText("Edit")).click();
+        assertThat(page.locator("#expose-resource-modal")).isVisible();
+        assertThat(page.locator("#expose-modal-title")).containsText("Edit ds:// Resource");
+        assertThat(page.locator("#expose-delete-btn")).isVisible();
+        page.locator("#expose-mode-ro").click();
+        page.locator("#expose-submit").click();
+        assertThat(page.locator("#expose-resource-modal")).not().isVisible();
+        assertThat(resourceCard).containsText("SQL · RO");
+
+        resourceCard.locator("button", new Locator.LocatorOptions().setHasText("Edit")).click();
+        assertThat(page.locator("#expose-resource-modal")).isVisible();
+        page.locator("#expose-mode-rw").click();
+        page.locator("#expose-submit").click();
+        assertThat(page.locator("#expose-resource-modal")).not().isVisible();
+        assertThat(resourceCard).containsText("SQL · RW");
+
+        // 7. Disable then re-enable exposed resource, and verify original SQL grid reflects persisted stock=99
+        Locator toggleBtn = resourceCard.locator("button[data-action=\"toggle\"]");
+        toggleBtn.click();
+        assertThat(toggleBtn).hasText("Enable");
+        toggleBtn.click();
+        assertThat(toggleBtn).hasText("Disable");
+
+        page.locator("#sql-nav .nav-item[data-nav-key=\"sql:demo-sqlite:Inventory\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("demo-sqlite / Inventory");
+        assertEquals("99", page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"stock\"]").inputValue());
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
 }

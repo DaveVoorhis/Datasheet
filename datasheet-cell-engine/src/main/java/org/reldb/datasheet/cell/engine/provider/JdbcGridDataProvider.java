@@ -7,6 +7,7 @@ import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -26,6 +27,31 @@ public class JdbcGridDataProvider implements GridDataProvider {
     }
 
     @Override
+    public String sourceKind() {
+        return "SQL";
+    }
+
+    @Override
+    public List<String> listTables(String datasourceId) throws Exception {
+        return introspector.listTables(datasourceId);
+    }
+
+    @Override
+    public boolean isReadOnly(String datasourceId) {
+        return catalog.getConfig(datasourceId).readOnly();
+    }
+
+    @Override
+    public boolean supportsQuery(String datasourceId) {
+        return true;
+    }
+
+    @Override
+    public QueryResult executeQuery(String datasourceId, String sql, Object... params) throws Exception {
+        return dataService.executeQuery(datasourceId, sql, params);
+    }
+
+    @Override
     public TableMetadata inspectTable(String datasourceId, String tableName) throws Exception {
         return introspector.inspectTable(datasourceId, tableName);
     }
@@ -40,6 +66,23 @@ public class JdbcGridDataProvider implements GridDataProvider {
             String sortBy,
             String sortDir) throws Exception {
         return dataService.listRows(datasourceId, tableName, limit, offset, sortBy, sortDir);
+    }
+
+    @Override
+    public QueryResult listRows(
+            String datasourceId,
+            String tableName,
+            Map<String, String> queryParams,
+            int limit,
+            int offset,
+            String rawCursor,
+            String sortBy,
+            String sortDir,
+            String filter,
+            String filterColumn,
+            boolean includeTotal) throws Exception {
+        return dataService.listRows(
+                datasourceId, tableName, limit, offset, rawCursor, sortBy, sortDir, filter, filterColumn, includeTotal);
     }
 
     @Override

@@ -5,6 +5,7 @@ import lombok.RequiredArgsConstructor;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
 import org.reldb.datasheet.cell.engine.peer.PeerCellClient;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
+import org.reldb.datasheet.cell.engine.resource.ExternalDsDataService;
 import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
 import org.reldb.datasheet.cell.sdk.CellResponse;
@@ -25,6 +26,7 @@ public class LocalCellContext implements CellContext {
     private final String cellId;
     private final String defaultDatasourceId;
     private final JdbcDataService dataService;
+    private final ExternalDsDataService externalDsDataService;
     private final DataProviderRegistry providerRegistry;
     private final GuardedMutationService mutationService;
     private final PeerCellClient peerClient;
@@ -37,6 +39,9 @@ public class LocalCellContext implements CellContext {
 
     @Override
     public QueryResult executeQuery(String datasourceId, String sql, Object... params) {
+        if (datasourceId != null && datasourceId.toLowerCase().startsWith("ds:") && externalDsDataService != null) {
+            return externalDsDataService.executeQuery(datasourceId, sql, params);
+        }
         try {
             return dataService.executeQuery(datasourceId, sql, params);
         } catch (SQLException e) {

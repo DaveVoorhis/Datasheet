@@ -91,7 +91,7 @@ public interface CellContext {
     CellResponse callRemoteCell(String cellUri, String function, Object payload);
 
     /**
-     * Invokes a RESTful endpoint on a local or peer Cell (or mounted external REST connector)
+     * Invokes a RESTful endpoint on a local or peer Cell (or linked external REST connector)
      * addressed by a {@code ds://} URI with explicit HTTP verb semantics.
      *
      * @param method      HTTP verb ({@code GET}, {@code POST}, {@code PUT}, {@code PATCH}, {@code DELETE})

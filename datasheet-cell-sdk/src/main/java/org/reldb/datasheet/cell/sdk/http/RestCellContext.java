@@ -66,7 +66,9 @@ public class RestCellContext implements CellContext {
                 body.put("transactionId", activeTransactionId);
             }
             String json = objectMapper.writeValueAsString(body);
-            URI uri = URI.create(cellApiBaseUrl + "/api/v1/datasources/" + encode(datasourceId) + "/query");
+            URI uri = isExternalDsDatasource(datasourceId)
+                    ? URI.create(cellApiBaseUrl + "/api/v1/ds/" + encode(stripDsPrefix(datasourceId)) + "/query")
+                    : URI.create(cellApiBaseUrl + "/api/v1/datasources/" + encode(datasourceId) + "/query");
             HttpRequest.Builder req = HttpRequest.newBuilder(uri)
                     .header("Content-Type", "application/json")
                     .timeout(Duration.ofSeconds(15))
@@ -93,11 +95,17 @@ public class RestCellContext implements CellContext {
     @Override
     public TableMetadata getTableMetadata(String datasourceId, String tableName) {
         try {
-            URI uri = isRestDatasource(datasourceId)
-                    ? URI.create(cellApiBaseUrl + "/api/v1/rest/" + encode(stripRestPrefix(datasourceId))
-                    + "/resources/" + encode(tableName) + "/schema")
-                    : URI.create(cellApiBaseUrl + "/api/v1/datasources/" + encode(datasourceId)
-                    + "/tables/" + encode(tableName) + "/schema");
+            URI uri;
+            if (isRestDatasource(datasourceId)) {
+                uri = URI.create(cellApiBaseUrl + "/api/v1/rest/" + encode(stripRestPrefix(datasourceId))
+                        + "/resources/" + encode(tableName) + "/schema");
+            } else if (isExternalDsDatasource(datasourceId)) {
+                uri = URI.create(cellApiBaseUrl + "/api/v1/ds/" + encode(stripDsPrefix(datasourceId))
+                        + "/tables/" + encode(tableName) + "/schema");
+            } else {
+                uri = URI.create(cellApiBaseUrl + "/api/v1/datasources/" + encode(datasourceId)
+                        + "/tables/" + encode(tableName) + "/schema");
+            }
             HttpRequest request = HttpRequest.newBuilder(uri)
                     .timeout(Duration.ofSeconds(10))
                     .GET()
@@ -268,6 +276,10 @@ public class RestCellContext implements CellContext {
             return cellApiBaseUrl + "/api/v1/rest/" + encode(stripRestPrefix(datasourceId))
                     + "/resources/" + encode(tableName) + "/rows";
         }
+        if (isExternalDsDatasource(datasourceId)) {
+            return cellApiBaseUrl + "/api/v1/ds/" + encode(stripDsPrefix(datasourceId))
+                    + "/tables/" + encode(tableName) + "/rows";
+        }
         return cellApiBaseUrl + "/api/v1/datasources/" + encode(datasourceId)
                 + "/tables/" + encode(tableName) + "/rows";
     }
@@ -291,6 +303,14 @@ public class RestCellContext implements CellContext {
 
     private static String stripRestPrefix(String datasourceId) {
         return datasourceId.substring("rest:".length());
+    }
+
+    private static boolean isExternalDsDatasource(String datasourceId) {
+        return datasourceId != null && datasourceId.toLowerCase().startsWith("ds:");
+    }
+
+    private static String stripDsPrefix(String datasourceId) {
+        return datasourceId.substring("ds:".length());
     }
 
     private static String stripTrailingSlash(String url) {

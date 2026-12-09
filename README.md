@@ -40,6 +40,21 @@ mvn test
 mvn package
 ```
 
+`mvn test` executes the JVM unit/integration tests as well as headless Chromium browser UI tests (`WebUiPlaywrightTest`) via **Playwright for Java**. On a fresh machine where Playwright browsers are not yet cached, install headless Chromium once:
+
+```bash
+mvn -pl datasheet-cell-engine test-compile exec:java \
+  -Dexec.classpathScope=test \
+  -Dexec.mainClass=com.microsoft.playwright.CLI \
+  -Dexec.args="install chromium"
+```
+
+To run only the browser UI suite:
+
+```bash
+mvn -pl datasheet-cell-engine test -Dtest=WebUiPlaywrightTest
+```
+
 ## Run the Vertical Slice Prototype
 
 Start a local Cell Engine (automatically seeds a SQLite `Inventory` table, a JGit `cell-logic` repository containing `PriceGuardPlugin.java` and a versioned `endpoints.json` route manifest, attaches `PriceGuardPlugin` to `Inventory.price`, and mounts 8 hosted REST endpoints):
@@ -49,11 +64,16 @@ java -jar datasheet-cell-engine/target/datasheet-cell-engine-0.1.0-SNAPSHOT-all.
 ```
 
 Open **http://localhost:8080/** to explore the **Single Pane of Glass** Grid UI:
-- Edit a `price` cell in `demo-sqlite / Inventory` by <= 20% and click **Commit Changes** (approved and saved to SQLite).
-- Try increasing a `price` by > 20% (intercepted by `PriceGuardPlugin` and rejected with HTTP `422`).
-- Open **Hosted REST Endpoints (`cell:system / Endpoints`)** to view, toggle, register, or live-invoke `/endpoints/*` routes (`PLUGIN`, `SQL`, and `TABLE_RESOURCE`) and inspect the generated **OpenAPI 3.1** specification.
-- Click **+ Mount REST API** in the sidebar to mount any external JSON REST API (manually or by importing an OpenAPI 3.0/3.1 spec) as an editable virtual Datasheet with JSON cell editing, parameterized query filters, custom actions, and the exact same `HookRegistry` write guards.
-- Browse `git:cell-logic / Commits`, `Branches`, and `Source_Files` in the same grid; editing and committing `endpoints.json` automatically hot-reloads the Cell's hosted REST routes.
+- **Edit & Validate Live:** Edit a `price` cell in `demo-sqlite / Inventory` by <= 20% and click **Commit Changes** (or press `Enter` / `Cmd+S`) to save to SQLite; increasing `price` by > 20% is intercepted by `PriceGuardPlugin` and rejected with HTTP `422`. Use **Discard (N)** to revert staged changes, or `Escape` inside a cell to revert that cell.
+- **Insert Rows Inline:** Click **+ Add Row** to add an editable row directly at the bottom of the grid with typed inputs, boolean checkboxes, and JSON modal support—commit a single row with `✓`, remove it with `×`, or batch it with cell edits via **Commit Changes (N)**.
+- **Spreadsheet Grid Controls:**
+  - **Sort:** Click any column header (`ASC` → `DESC` → unsorted) or `Shift+Click` for multi-column sorting (type-aware for numbers, booleans, dates, and natural strings, keeping blanks at the bottom).
+  - **Filter:** Press `/` (or use the search bar) to filter across all columns, or toggle the per-column **Filters** row for substrings, `!exclude`, `=null`/`!null`, comparisons (`>`, `>=`, `<`, `<=`, `=`, `!=`), `min..max` ranges, and boolean dropdowns.
+  - **Navigate & Inspect:** Sticky header and `#` row gutter (click to select a row), draggable column resizers (double-click to reset), `ArrowUp`/`ArrowDown` and `Shift+Enter` cell navigation, and live numeric `Sum`/`Avg` stats for the active column.
+- **Manage Schemas & Datasources:** Click **+ Connect** to mount SQL/JDBC databases, **+ Table** to create tables, or **+ Column** to evolve existing SQL tables via `ALTER TABLE ... ADD COLUMN`.
+- **Hosted REST Endpoints (`cell:system / Endpoints`):** View, toggle, register, or live-invoke `/endpoints/*` routes (`PLUGIN`, `SQL`, and `TABLE_RESOURCE`) in the inline **Try** drawer and inspect the generated **OpenAPI 3.1** specification.
+- **External REST Datasources:** Click **+ Mount** in the sidebar to mount any external JSON REST API (manually or by importing an OpenAPI 3.0/3.1 spec) as an editable virtual Datasheet with JSON cell editing, parameterized query filters, custom actions, and the exact same `HookRegistry` write guards.
+- **Git-as-a-Database:** Browse `git:cell-logic / Commits`, `Branches`, and `Source_Files` in the same grid; editing and committing `endpoints.json` automatically hot-reloads the Cell's hosted REST routes.
 
 ### Example `curl` Commands
 

@@ -10,7 +10,7 @@ Three design principles govern the codebase:
    Every host—whether a developer's laptop or a shared enterprise server—runs the same **Cell Engine** exposing the same **Cell API**. Resources—SQL tables, Git repositories, hosted REST endpoints, and mounted external REST APIs—are addressed uniformly with `ds://<cell-id>/<resource>` URIs (including optional `?query=params`).
 2. **Unified Virtual Grid Layer (JDBC + Git + External REST):**
    `DataProviderRegistry` unifies three `GridDataProvider` implementations behind one schema (`TableMetadata` / `DatasheetType`, including `JSON`) and mutation model:
-   - `JdbcGridDataProvider` (`DatasourceCatalog`, `SchemaIntrospector`, `JdbcDataService`) for relational databases via JDBC/ODBC.
+   - `JdbcGridDataProvider` (`DatasourceCatalog`, `SchemaIntrospector`, `JdbcDataService`) for relational databases via JDBC/ODBC, including live `CREATE TABLE` and `ALTER TABLE ... ADD COLUMN` schema evolution.
    - `GitGridDataProvider` (`GitRepositoryManager`) projecting Git repos as `Commits`, `Branches`, and `Source_Files` grids.
    - `RestGridDataProvider` (`RestDatasourceCatalog`, `RestDataService`, `JsonPointerExtractor`, `OpenApiImporter`) projecting external REST APIs (`rest:<id>`) into editable virtual tables with parameterized queries, `GET`/`POST`/`PUT`/`PATCH`/`DELETE` mapping, imperative non-CRUD actions, and OpenAPI 3.0/3.1 import.
 3. **Code, Routes, and Version Control as First-Class Data:**
@@ -22,6 +22,7 @@ Three design principles govern the codebase:
                    +-----------------------------------------------+
                    |          Dynamic Grid UI (Browser)            |
                    |  SQL Tables | External REST | Git | Endpoints |
+                   |  Sort/Filter | Resize | Inline Insert | Try   |
                    +-----------------------+-----------------------+
                                            | REST / HTTP(S)
                                            v

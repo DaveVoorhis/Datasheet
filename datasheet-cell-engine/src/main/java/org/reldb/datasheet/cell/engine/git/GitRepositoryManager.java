@@ -1,6 +1,6 @@
 package org.reldb.datasheet.cell.engine.git;
 
-import org.reldb.datasheet.cell.sdk.QueryResult;
+import lombok.extern.slf4j.Slf4j;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.lib.Constants;
@@ -12,8 +12,7 @@ import org.eclipse.jgit.revwalk.RevCommit;
 import org.eclipse.jgit.revwalk.RevTree;
 import org.eclipse.jgit.revwalk.RevWalk;
 import org.eclipse.jgit.treewalk.TreeWalk;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.reldb.datasheet.cell.sdk.QueryResult;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -33,16 +32,15 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>Allows the Dynamic Grid UI to browse commits, branches, and source files identically
  * to SQL tables, and translates cell edits in {@code Source_Files} directly into Git commits.</p>
  */
+@Slf4j
 public class GitRepositoryManager implements AutoCloseable {
-
-    private static final Logger log = LoggerFactory.getLogger(GitRepositoryManager.class);
 
     private final Map<String, Path> repoPaths = new ConcurrentHashMap<>();
 
     public synchronized void registerOrInitRepo(String repoName, Path directory) throws IOException, GitAPIException {
         Files.createDirectories(directory);
         if (!Files.exists(directory.resolve(".git"))) {
-            try (Git git = Git.init().setDirectory(directory.toFile()).setInitialBranch("main").call()) {
+            try (Git ignored = Git.init().setDirectory(directory.toFile()).setInitialBranch("main").call()) {
                 log.info("Initialized Git logic repository '{}' at {}", repoName, directory);
             }
         } else {
@@ -70,7 +68,7 @@ public class GitRepositoryManager implements AutoCloseable {
             if (git.getRepository().resolve(Constants.HEAD) == null) {
                 return new QueryResult(columns, rows);
             }
-            int max = Math.max(1, Math.min(limit, 500));
+            int max = Math.clamp(limit, 1, 500);
             Iterable<RevCommit> commits = git.log().setMaxCount(max).call();
             for (RevCommit commit : commits) {
                 Map<String, Object> row = new LinkedHashMap<>();
@@ -139,6 +137,30 @@ public class GitRepositoryManager implements AutoCloseable {
     }
 
     /**
+     * Reads a single UTF-8 file from the repository at {@code HEAD}, if present.
+     */
+    public Optional<String> readFile(String repoName, String relativePath) throws IOException {
+        String sanitized = normalizeRelativePath(relativePath);
+        try (Git git = openGit(repoName)) {
+            Repository repo = git.getRepository();
+            ObjectId commitId = repo.resolve(Constants.HEAD);
+            if (commitId == null) {
+                return Optional.empty();
+            }
+            try (RevWalk revWalk = new RevWalk(repo)) {
+                RevCommit commit = revWalk.parseCommit(commitId);
+                try (TreeWalk treeWalk = TreeWalk.forPath(repo, sanitized, commit.getTree())) {
+                    if (treeWalk == null) {
+                        return Optional.empty();
+                    }
+                    ObjectLoader loader = repo.open(treeWalk.getObjectId(0));
+                    return Optional.of(new String(loader.getBytes(), StandardCharsets.UTF_8));
+                }
+            }
+        }
+    }
+
+    /**
      * Writes or updates a file in the repository and immediately records a Git commit.
      *
      * @return the resulting commit hash
@@ -150,21 +172,51 @@ public class GitRepositoryManager implements AutoCloseable {
             String commitMessage,
             String authorName,
             String authorEmail) throws IOException, GitAPIException {
+        return upsertFilesAndCommit(
+                repoName,
+                Map.of(relativePath, content == null ? "" : content),
+                commitMessage,
+                authorName,
+                authorEmail);
+    }
+
+    /**
+     * Writes or updates multiple files in a single atomic Git commit.
+     *
+     * @return the resulting commit hash
+     */
+    public synchronized String upsertFilesAndCommit(
+            String repoName,
+            Map<String, String> files,
+            String commitMessage,
+            String authorName,
+            String authorEmail) throws IOException, GitAPIException {
+        if (files == null || files.isEmpty()) {
+            throw new IllegalArgumentException("At least one file must be provided");
+        }
         Path repoDir = requireRepoPath(repoName);
-        String sanitized = normalizeRelativePath(relativePath);
-        Path targetFile = repoDir.resolve(sanitized).normalize();
-        if (!targetFile.startsWith(repoDir.normalize())) {
-            throw new IllegalArgumentException("Path traversal rejected: " + relativePath);
+        List<String> sanitizedPaths = new ArrayList<>();
+        for (Map.Entry<String, String> entry : files.entrySet()) {
+            String sanitized = normalizeRelativePath(entry.getKey());
+            Path targetFile = repoDir.resolve(sanitized).normalize();
+            if (!targetFile.startsWith(repoDir.normalize())) {
+                throw new IllegalArgumentException("Path traversal rejected: " + entry.getKey());
+            }
+            if (targetFile.getParent() != null) {
+                Files.createDirectories(targetFile.getParent());
+            }
+            Files.writeString(targetFile, entry.getValue() == null ? "" : entry.getValue(), StandardCharsets.UTF_8);
+            sanitizedPaths.add(sanitized);
         }
-        if (targetFile.getParent() != null) {
-            Files.createDirectories(targetFile.getParent());
-        }
-        Files.writeString(targetFile, content == null ? "" : content, StandardCharsets.UTF_8);
 
         try (Git git = openGit(repoName)) {
-            git.add().addFilepattern(sanitized).call();
+            var addCmd = git.add();
+            for (String p : sanitizedPaths) {
+                addCmd.addFilepattern(p);
+            }
+            addCmd.call();
             String msg = (commitMessage == null || commitMessage.isBlank())
-                    ? "Update " + sanitized + " via Datasheet Grid"
+                    ? "Update " + String.join(", ", sanitizedPaths) + " via Datasheet Grid"
                     : commitMessage;
             String author = (authorName == null || authorName.isBlank()) ? "Datasheet User" : authorName;
             String email = (authorEmail == null || authorEmail.isBlank()) ? "user@datasheet.local" : authorEmail;
@@ -173,7 +225,7 @@ public class GitRepositoryManager implements AutoCloseable {
                     .setAuthor(author, email)
                     .setCommitter(author, email)
                     .call();
-            log.info("Committed '{}' to repo '{}' -> {}", sanitized, repoName, commit.getName());
+            log.info("Committed {} to repo '{}' -> {}", sanitizedPaths, repoName, commit.getName());
             return commit.getName();
         }
     }

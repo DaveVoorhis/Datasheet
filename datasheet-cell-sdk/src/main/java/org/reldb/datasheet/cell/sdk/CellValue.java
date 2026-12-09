@@ -2,23 +2,21 @@ package org.reldb.datasheet.cell.sdk;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
+import lombok.EqualsAndHashCode;
+import lombok.RequiredArgsConstructor;
 
 import java.math.BigDecimal;
-import java.util.Objects;
 
 /**
  * Typed wrapper around a grid cell value, providing safe conversions for plugin logic.
  */
+@EqualsAndHashCode
+@RequiredArgsConstructor(onConstructor_ = @JsonCreator)
 public final class CellValue {
 
     private static final CellValue NULL = new CellValue(null);
 
     private final Object value;
-
-    @JsonCreator
-    public CellValue(Object value) {
-        this.value = value;
-    }
 
     public static CellValue of(Object value) {
         return value == null ? NULL : new CellValue(value);
@@ -72,16 +70,12 @@ public final class CellValue {
     }
 
     public BigDecimal asDecimal() {
-        if (value == null) {
-            throw new IllegalStateException("Cell value is null");
-        }
-        if (value instanceof BigDecimal bd) {
-            return bd;
-        }
-        if (value instanceof Number n) {
-            return BigDecimal.valueOf(n.doubleValue());
-        }
-        return new BigDecimal(value.toString().trim());
+        return switch (value) {
+            case null -> throw new IllegalStateException("Cell value is null");
+            case BigDecimal bd -> bd;
+            case Number n -> BigDecimal.valueOf(n.doubleValue());
+            default -> new BigDecimal(value.toString().trim());
+        };
     }
 
     public boolean asBoolean() {
@@ -92,18 +86,6 @@ public final class CellValue {
             return b;
         }
         return Boolean.parseBoolean(value.toString().trim());
-    }
-
-    @Override
-    public boolean equals(Object o) {
-        if (this == o) return true;
-        if (!(o instanceof CellValue other)) return false;
-        return Objects.equals(value, other.value);
-    }
-
-    @Override
-    public int hashCode() {
-        return Objects.hashCode(value);
     }
 
     @Override

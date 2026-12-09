@@ -1,0 +1,516 @@
+package org.reldb.datasheet.cell.engine.rest;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.cell.engine.execution.HookRegistry;
+import org.reldb.datasheet.cell.engine.execution.PluginHook;
+import org.reldb.datasheet.cell.sdk.CellResponse;
+import org.reldb.datasheet.cell.sdk.ColumnMetadata;
+import org.reldb.datasheet.cell.sdk.DatasheetType;
+import org.reldb.datasheet.cell.sdk.PluginMetadata;
+import org.reldb.datasheet.cell.sdk.QueryResult;
+import org.reldb.datasheet.cell.sdk.TableMetadata;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * Projects external RESTful APIs into unified Datasheet {@link TableMetadata} schemas,
+ * {@link QueryResult} grids, CRUD operations, and imperative actions.
+ */
+@Slf4j
+public class RestDataService {
+
+    private final RestDatasourceCatalog catalog;
+    private final HookRegistry hookRegistry;
+    private final HttpClient httpClient;
+    private final ObjectMapper mapper;
+
+    public RestDataService(RestDatasourceCatalog catalog, HookRegistry hookRegistry) {
+        this.catalog = catalog;
+        this.hookRegistry = hookRegistry;
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(5))
+                .build();
+        this.mapper = new ObjectMapper().registerModule(new JavaTimeModule());
+    }
+
+    public List<String> listResources(String restId) {
+        return catalog.get(restId).resources().stream()
+                .map(RestResourceMapping::name)
+                .toList();
+    }
+
+    public TableMetadata inspectResource(String restId, String resourceName) {
+        RestDatasourceConfig cfg = catalog.get(restId);
+        RestResourceMapping mapping = requireResource(cfg, resourceName);
+        boolean readOnly = cfg.readOnly() || mapping.readOnly();
+        String fullDatasourceId = "rest:" + cfg.id();
+
+        List<ColumnMetadata> columns;
+        if (!mapping.columns().isEmpty()) {
+            columns = mapping.columns();
+        } else {
+            columns = inferColumns(cfg, mapping, readOnly);
+        }
+
+        List<String> pkCols = columns.stream()
+                .filter(ColumnMetadata::primaryKey)
+                .map(ColumnMetadata::name)
+                .toList();
+        if (pkCols.isEmpty() && mapping.primaryKeyField() != null && !mapping.primaryKeyField().isBlank()) {
+            pkCols = List.of(mapping.primaryKeyField());
+        }
+
+        // Match hooks registered either against "rest:<id>" or "<id>"
+        List<PluginHook> hooks = new ArrayList<>(hookRegistry.findForTable(fullDatasourceId, mapping.name()));
+        for (PluginHook h : hookRegistry.findForTable(cfg.id(), mapping.name())) {
+            if (hooks.stream().noneMatch(existing -> existing.hookId().equals(h.hookId()))) {
+                hooks.add(h);
+            }
+        }
+        List<PluginMetadata> plugins = hooks.stream()
+                .map(h -> new PluginMetadata(
+                        h.pluginName(), h.className(), h.gitRepo(), h.gitCommitHash(), h.runtime(), h.columnName()))
+                .toList();
+
+        return new TableMetadata(
+                fullDatasourceId,
+                mapping.name(),
+                "REST_VIRTUAL",
+                pkCols,
+                columns,
+                plugins);
+    }
+
+    public QueryResult listRows(
+            String restId,
+            String resourceName,
+            Map<String, String> queryParams,
+            int limit,
+            int offset,
+            String sortBy,
+            String sortDir) {
+        RestDatasourceConfig cfg = catalog.get(restId);
+        RestResourceMapping mapping = requireResource(cfg, resourceName);
+
+        Map<String, String> effectiveParams = new LinkedHashMap<>();
+        for (RestQueryParamSpec spec : mapping.queryParams()) {
+            if (spec.defaultValue() != null) {
+                effectiveParams.put(spec.name(), spec.defaultValue());
+            }
+        }
+        if (queryParams != null) {
+            queryParams.forEach((k, v) -> {
+                if (!"limit".equals(k) && !"offset".equals(k) && !"sortBy".equals(k) && !"sortDir".equals(k)) {
+                    if (v != null && !v.isBlank()) {
+                        effectiveParams.put(k, v);
+                    }
+                }
+            });
+        }
+
+        HttpResponse<String> response = send(cfg, "GET", mapping.listPath(), effectiveParams, null, null);
+        if (response.statusCode() >= 400) {
+            throw new IllegalStateException("External REST GET failed (" + response.statusCode() + "): " + response.body());
+        }
+
+        List<Map<String, Object>> rows = extractRows(response.body(), mapping.itemsPointer());
+
+        if (sortBy != null && !sortBy.isBlank()) {
+            boolean desc = "DESC".equalsIgnoreCase(sortDir);
+            rows = new ArrayList<>(rows);
+            Comparator<String> order = desc ? Comparator.reverseOrder() : Comparator.naturalOrder();
+            rows.sort(Comparator.comparing(
+                    r -> r.get(sortBy) == null ? "" : String.valueOf(r.get(sortBy)),
+                    order));
+        }
+
+        int boundedOffset = Math.max(0, offset);
+        int boundedLimit = Math.clamp(limit, 1, 1000);
+        if (boundedOffset < rows.size()) {
+            rows = rows.subList(boundedOffset, Math.min(rows.size(), boundedOffset + boundedLimit));
+        } else {
+            rows = List.of();
+        }
+
+        Set<String> columnSet = new LinkedHashSet<>();
+        for (ColumnMetadata col : mapping.columns()) {
+            columnSet.add(col.name());
+        }
+        for (Map<String, Object> row : rows) {
+            columnSet.addAll(row.keySet());
+        }
+        return new QueryResult(new ArrayList<>(columnSet), rows);
+    }
+
+    public Optional<Map<String, Object>> findByPrimaryKey(String restId, String resourceName, String pk) {
+        RestDatasourceConfig cfg = catalog.get(restId);
+        RestResourceMapping mapping = requireResource(cfg, resourceName);
+        String resolvedPath = resolveItemPath(mapping.itemPath(), mapping.primaryKeyField(), pk);
+        HttpResponse<String> response = send(cfg, "GET", resolvedPath, Collections.emptyMap(), null, null);
+        if (response.statusCode() == 404) {
+            return Optional.empty();
+        }
+        if (response.statusCode() == 405) {
+            // Upstream does not support single-item GET; fall back to scanning list
+            QueryResult all = listRows(restId, resourceName, Collections.emptyMap(), 1000, 0, null, null);
+            return all.getRows().stream()
+                    .filter(r -> pk.equals(String.valueOf(r.get(mapping.primaryKeyField()))))
+                    .findFirst();
+        }
+        if (response.statusCode() >= 400) {
+            throw new IllegalStateException("External REST GET item failed (" + response.statusCode() + "): " + response.body());
+        }
+        return extractSingleRow(response.body(), mapping.itemPointer());
+    }
+
+    public Map<String, Object> insertRow(String restId, String resourceName, Map<String, Object> values, String txId) {
+        RestDatasourceConfig cfg = catalog.get(restId);
+        RestResourceMapping mapping = requireResource(cfg, resourceName);
+        if (cfg.readOnly() || mapping.readOnly()) {
+            throw new IllegalArgumentException("REST resource is read-only: " + restId + "/" + resourceName);
+        }
+        HttpResponse<String> response = send(cfg, mapping.createMethod(), mapping.listPath(), Collections.emptyMap(), values, txId);
+        if (response.statusCode() >= 400) {
+            throw new IllegalStateException("External REST " + mapping.createMethod() + " failed ("
+                    + response.statusCode() + "): " + response.body());
+        }
+        return extractSingleRow(response.body(), mapping.itemPointer()).orElse(values);
+    }
+
+    public int updateRow(
+            String restId,
+            String resourceName,
+            String pk,
+            Map<String, Object> updates,
+            String methodOverride,
+            String txId) {
+        RestDatasourceConfig cfg = catalog.get(restId);
+        RestResourceMapping mapping = requireResource(cfg, resourceName);
+        if (cfg.readOnly() || mapping.readOnly()) {
+            throw new IllegalArgumentException("REST resource is read-only: " + restId + "/" + resourceName);
+        }
+        String verb = (methodOverride != null && !methodOverride.isBlank())
+                ? methodOverride.toUpperCase()
+                : mapping.updateMethod();
+
+        Map<String, Object> payload = updates;
+        if ("PUT".equalsIgnoreCase(verb)) {
+            Optional<Map<String, Object>> existing = findByPrimaryKey(restId, resourceName, pk);
+            if (existing.isPresent()) {
+                Map<String, Object> merged = new LinkedHashMap<>(existing.get());
+                merged.putAll(updates);
+                payload = merged;
+            }
+        }
+
+        String resolvedPath = resolveItemPath(mapping.itemPath(), mapping.primaryKeyField(), pk);
+        HttpResponse<String> response = send(cfg, verb, resolvedPath, Collections.emptyMap(), payload, txId);
+        if (response.statusCode() == 404) {
+            return 0;
+        }
+        if (response.statusCode() >= 400) {
+            throw new IllegalStateException("External REST " + verb + " failed ("
+                    + response.statusCode() + "): " + response.body());
+        }
+        return 1;
+    }
+
+    public int deleteRow(String restId, String resourceName, String pk, String txId) {
+        RestDatasourceConfig cfg = catalog.get(restId);
+        RestResourceMapping mapping = requireResource(cfg, resourceName);
+        if (cfg.readOnly() || mapping.readOnly()) {
+            throw new IllegalArgumentException("REST resource is read-only: " + restId + "/" + resourceName);
+        }
+        String resolvedPath = resolveItemPath(mapping.itemPath(), mapping.primaryKeyField(), pk);
+        HttpResponse<String> response = send(cfg, mapping.deleteMethod(), resolvedPath, Collections.emptyMap(), null, txId);
+        if (response.statusCode() == 404) {
+            return 0;
+        }
+        if (response.statusCode() >= 400) {
+            throw new IllegalStateException("External REST " + mapping.deleteMethod() + " failed ("
+                    + response.statusCode() + "): " + response.body());
+        }
+        return 1;
+    }
+
+    public CellResponse invokeAction(
+            String restId,
+            String resourceName,
+            String actionName,
+            Map<String, String> pathParams,
+            Map<String, String> queryParams,
+            Object payload,
+            String txId) {
+        RestDatasourceConfig cfg = catalog.get(restId);
+        RestResourceMapping mapping = requireResource(cfg, resourceName);
+        RestActionMapping action = mapping.actions().stream()
+                .filter(a -> a.name().equalsIgnoreCase(actionName))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Unknown REST action '" + actionName + "' on " + restId + "/" + resourceName));
+        String resolvedPath = substituteTemplate(action.pathTemplate(), pathParams);
+        return rawRequest(restId, action.method(), resolvedPath, queryParams, payload, txId);
+    }
+
+    public CellResponse rawRequest(
+            String restId,
+            String method,
+            String relativePath,
+            Map<String, String> queryParams,
+            Object payload,
+            String txId) {
+        RestDatasourceConfig cfg = catalog.get(restId);
+        String normalizedPath = (relativePath == null || relativePath.isBlank())
+                ? "/"
+                : (relativePath.startsWith("/") ? relativePath : "/" + relativePath);
+        try {
+            HttpResponse<String> response = send(cfg, method, normalizedPath, queryParams, payload, txId);
+            Object parsed = parseJsonOrString(response.body());
+            if (response.statusCode() >= 400) {
+                return new CellResponse(response.statusCode(), false, parsed, response.body());
+            }
+            return new CellResponse(response.statusCode(), true, parsed, null);
+        } catch (Exception e) {
+            return CellResponse.failure(502, "External REST request failed: " + e.getMessage());
+        }
+    }
+
+    private List<ColumnMetadata> inferColumns(RestDatasourceConfig cfg, RestResourceMapping mapping, boolean readOnly) {
+        try {
+            QueryResult sample = listRows(cfg.id(), mapping.name(), Collections.emptyMap(), 25, 0, null, null);
+            Map<String, DatasheetType> types = new LinkedHashMap<>();
+            for (Map<String, Object> row : sample.getRows()) {
+                for (Map.Entry<String, Object> entry : row.entrySet()) {
+                    DatasheetType inferred = inferType(entry.getValue());
+                    types.merge(entry.getKey(), inferred, (existing, next) -> {
+                        if (existing == DatasheetType.UNKNOWN) return next;
+                        if (next == DatasheetType.UNKNOWN || existing == next) return existing;
+                        if (existing == DatasheetType.INTEGER && next == DatasheetType.DECIMAL) return DatasheetType.DECIMAL;
+                        if (existing == DatasheetType.DECIMAL && next == DatasheetType.INTEGER) return DatasheetType.DECIMAL;
+                        return DatasheetType.STRING;
+                    });
+                }
+            }
+            List<ColumnMetadata> cols = new ArrayList<>();
+            for (Map.Entry<String, DatasheetType> entry : types.entrySet()) {
+                String name = entry.getKey();
+                boolean isPk = name.equalsIgnoreCase(mapping.primaryKeyField());
+                cols.add(new ColumnMetadata(
+                        name,
+                        entry.getValue().name(),
+                        entry.getValue(),
+                        !isPk,
+                        isPk,
+                        !readOnly && !isPk,
+                        null,
+                        null));
+            }
+            return cols;
+        } catch (Exception e) {
+            log.warn("Unable to infer schema for REST resource {}/{}: {}", cfg.id(), mapping.name(), e.getMessage());
+            return List.of();
+        }
+    }
+
+    private static DatasheetType inferType(Object value) {
+        if (value == null) return DatasheetType.UNKNOWN;
+        if (value instanceof Boolean) return DatasheetType.BOOLEAN;
+        if (value instanceof Integer || value instanceof Long) return DatasheetType.INTEGER;
+        if (value instanceof Number) return DatasheetType.DECIMAL;
+        if (value instanceof Map<?, ?> || value instanceof List<?>) return DatasheetType.JSON;
+        return DatasheetType.STRING;
+    }
+
+    private HttpResponse<String> send(
+            RestDatasourceConfig cfg,
+            String method,
+            String path,
+            Map<String, String> queryParams,
+            Object body,
+            String txId) {
+        try {
+            String fullUrl = buildUrl(cfg.baseUrl(), path, queryParams);
+            HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(fullUrl))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("Accept", "application/json");
+
+            cfg.defaultHeaders().forEach(req::header);
+            applyAuth(cfg, req);
+            if (txId != null && !txId.isBlank()) {
+                req.header("X-Datasheet-Tx", txId);
+            }
+
+            String upperMethod = (method == null || method.isBlank()) ? "GET" : method.toUpperCase();
+            if (body != null && !"GET".equals(upperMethod) && !"HEAD".equals(upperMethod)) {
+                String json = mapper.writeValueAsString(body);
+                req.header("Content-Type", "application/json");
+                req.method(upperMethod, HttpRequest.BodyPublishers.ofString(json));
+            } else {
+                req.method(upperMethod, HttpRequest.BodyPublishers.noBody());
+            }
+
+            return httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            throw new IllegalStateException("External REST HTTP call failed: " + e.getMessage(), e);
+        }
+    }
+
+    private static void applyAuth(RestDatasourceConfig cfg, HttpRequest.Builder req) {
+        if (cfg.authToken() == null || cfg.authToken().isBlank()) {
+            return;
+        }
+        switch (cfg.authType()) {
+            case "BEARER" -> req.header("Authorization", "Bearer " + cfg.authToken());
+            case "API_KEY" -> {
+                String header = (cfg.authHeader() == null || cfg.authHeader().isBlank())
+                        ? "X-API-Key"
+                        : cfg.authHeader();
+                req.header(header, cfg.authToken());
+            }
+            case "BASIC" -> {
+                String encoded = Base64.getEncoder().encodeToString(cfg.authToken().getBytes(StandardCharsets.UTF_8));
+                req.header("Authorization", "Basic " + encoded);
+            }
+            default -> {
+                // NONE
+            }
+        }
+    }
+
+    private List<Map<String, Object>> extractRows(String responseBody, String itemsPointer) {
+        if (responseBody == null || responseBody.isBlank()) {
+            return List.of();
+        }
+        try {
+            JsonNode root = mapper.readTree(responseBody);
+            JsonNode target = JsonPointerExtractor.extract(root, itemsPointer);
+            if (target == null || target.isNull() || target.isMissingNode()) {
+                return List.of();
+            }
+            if (target.isArray()) {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                for (JsonNode item : target) {
+                    if (item.isObject()) {
+                        rows.add(mapper.convertValue(item, new TypeReference<>() {}));
+                    } else {
+                        rows.add(Map.of("value", mapper.convertValue(item, Object.class)));
+                    }
+                }
+                return rows;
+            }
+            if (target.isObject()) {
+                // If an object wraps a common array key like "rows" or "items" and no pointer was given, unwrap it
+                if (itemsPointer == null || itemsPointer.isBlank()) {
+                    for (String key : List.of("rows", "items", "data", "results")) {
+                        if (target.has(key) && target.get(key).isArray()) {
+                            return extractRows(target.get(key).toString(), null);
+                        }
+                    }
+                }
+                Map<String, Object> single = mapper.convertValue(target, new TypeReference<>() {});
+                return List.of(single);
+            }
+            return List.of(Map.of("value", mapper.convertValue(target, Object.class)));
+        } catch (IOException e) {
+            throw new IllegalStateException("Failed to parse JSON from external REST endpoint: " + e.getMessage(), e);
+        }
+    }
+
+    private Optional<Map<String, Object>> extractSingleRow(String responseBody, String itemPointer) {
+        if (responseBody == null || responseBody.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            JsonNode root = mapper.readTree(responseBody);
+            JsonNode target = JsonPointerExtractor.extract(root, itemPointer);
+            if (target == null || target.isNull() || target.isMissingNode()) {
+                return Optional.empty();
+            }
+            if (target.isObject()) {
+                return Optional.of(mapper.convertValue(target, new TypeReference<>() {}));
+            }
+            return Optional.empty();
+        } catch (IOException e) {
+            return Optional.empty();
+        }
+    }
+
+    private Object parseJsonOrString(String body) {
+        if (body == null || body.isBlank()) {
+            return null;
+        }
+        try {
+            return mapper.readValue(body, Object.class);
+        } catch (Exception e) {
+            return body;
+        }
+    }
+
+    private static RestResourceMapping requireResource(RestDatasourceConfig cfg, String resourceName) {
+        return cfg.findResource(resourceName)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Resource '" + resourceName + "' not found in REST datasource '" + cfg.id() + "'"));
+    }
+
+    private static String resolveItemPath(String itemPath, String pkField, String pk) {
+        String encodedPk = URLEncoder.encode(pk, StandardCharsets.UTF_8);
+        return itemPath
+                .replace("{id}", encodedPk)
+                .replace(":id", encodedPk)
+                .replace("{" + pkField + "}", encodedPk)
+                .replace(":" + pkField, encodedPk);
+    }
+
+    private static String substituteTemplate(String template, Map<String, String> params) {
+        String result = template;
+        if (params != null) {
+            for (Map.Entry<String, String> entry : params.entrySet()) {
+                String encoded = URLEncoder.encode(entry.getValue(), StandardCharsets.UTF_8);
+                result = result.replace("{" + entry.getKey() + "}", encoded)
+                        .replace(":" + entry.getKey(), encoded);
+            }
+        }
+        return result;
+    }
+
+    private static String buildUrl(String baseUrl, String path, Map<String, String> queryParams) {
+        String normalizedPath = path.startsWith("/") ? path : "/" + path;
+        StringBuilder sb = new StringBuilder(baseUrl).append(normalizedPath);
+        if (queryParams != null && !queryParams.isEmpty()) {
+            sb.append(normalizedPath.contains("?") ? '&' : '?');
+            boolean first = true;
+            for (Map.Entry<String, String> entry : queryParams.entrySet()) {
+                if (!first) sb.append('&');
+                first = false;
+                sb.append(URLEncoder.encode(entry.getKey(), StandardCharsets.UTF_8))
+                        .append('=')
+                        .append(URLEncoder.encode(entry.getValue() == null ? "" : entry.getValue(), StandardCharsets.UTF_8));
+            }
+        }
+        return sb.toString();
+    }
+}

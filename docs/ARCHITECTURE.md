@@ -7,56 +7,73 @@
 Three design principles govern the codebase:
 
 1. **Uniform Cell Architecture (Location Transparency):**
-   Every host—whether a developer's laptop or a shared enterprise server—runs the same **Cell Engine** exposing the same **Cell API**. Resources are addressed uniformly with `ds://<cell-id>/<resource>` URIs.
-2. **DBMS Agnosticism via JDBC/ODBC:**
-   A Cell encapsulates driver details and connection pools behind a virtual data layer (`DatasourceCatalog`, `SchemaIntrospector`, `JdbcDataService`), projecting any compliant relational database into unified `TableMetadata` schemas and JSON result sets.
-3. **Code and Version Control as First-Class Data:**
-   Application logic ("Cell Logic") is versioned in Git and projected through JGit (`GitRepositoryManager`) as virtual relational tables (`Commits`, `Branches`, `Source_Files`) rendered by the exact same Dynamic Grid UI as SQL tables.
+   Every host—whether a developer's laptop or a shared enterprise server—runs the same **Cell Engine** exposing the same **Cell API**. Resources—SQL tables, Git repositories, hosted REST endpoints, and mounted external REST APIs—are addressed uniformly with `ds://<cell-id>/<resource>` URIs (including optional `?query=params`).
+2. **Unified Virtual Grid Layer (JDBC + Git + External REST):**
+   `DataProviderRegistry` unifies three `GridDataProvider` implementations behind one schema (`TableMetadata` / `DatasheetType`, including `JSON`) and mutation model:
+   - `JdbcGridDataProvider` (`DatasourceCatalog`, `SchemaIntrospector`, `JdbcDataService`) for relational databases via JDBC/ODBC.
+   - `GitGridDataProvider` (`GitRepositoryManager`) projecting Git repos as `Commits`, `Branches`, and `Source_Files` grids.
+   - `RestGridDataProvider` (`RestDatasourceCatalog`, `RestDataService`, `JsonPointerExtractor`, `OpenApiImporter`) projecting external REST APIs (`rest:<id>`) into editable virtual tables with parameterized queries, `GET`/`POST`/`PUT`/`PATCH`/`DELETE` mapping, imperative non-CRUD actions, and OpenAPI 3.0/3.1 import.
+3. **Code, Routes, and Version Control as First-Class Data:**
+   Application logic ("Cell Logic") and hosted REST route manifests (`endpoints.json`) are versioned in Git. Committing `endpoints.json` through the Grid UI or REST API automatically hot-reloads the Cell's hosted `/endpoints/*` table (`EndpointRegistry`) via `GitEndpointManifestLoader` and updates the live OpenAPI 3.1.0 document (`/api/v1/endpoints/openapi.json`).
 
 ## 2. System Topology
 
 ```
-                   +-----------------------------------+
-                   |     Dynamic Grid UI (Browser)     |
-                   |  Schema-driven editable grids for |
-                   |   SQL tables & Git virtual views  |
-                   +-----------------+-----------------+
-                                     | REST / HTTP(S)
-                                     v
-+-----------------------------------------------------------------------+
-|                        Datasheet Cell Engine                          |
-|  +-------------+   +------------------+   +------------------------+  |
-|  | CellRouter  |-->| HookRegistry &   |-->| LogicExecutor          |  |
-|  | (Vert.x)    |   | CellRegistry     |   | - InProcess (dev)      |  |
-|  +------+------+   +------------------+   | - Container (HTTP/JVM) |  |
-|         |                                 +-----------+------------+  |
-|         +--------------------+                        |               |
-|         v                    v                        | REST callback |
-|  +---------------+   +------------------+             | (RestCellCtx) |
-|  | JDBC Catalog  |   | Git Repo Manager |             v               |
-|  | (HikariCP +   |   | (JGit Virtual    |   +----------------------+  |
-|  |  Introspector)|   |  Grid Tables)    |   | Cell Worker Container|  |
-|  +-------+-------+   +------------------+   | (ds-runtime-jvm)     |  |
-|          |                                  |  - CellPlugin JARs   |  |
-|          v                                  +----------------------+  |
-|   SQLite / Postgres / Oracle / SQL Server / ODBC-bridged DBMS         |
-+-----------------------------------------------------------------------+
+                   +-----------------------------------------------+
+                   |          Dynamic Grid UI (Browser)            |
+                   |  SQL Tables | External REST | Git | Endpoints |
+                   +-----------------------+-----------------------+
+                                           | REST / HTTP(S)
+                                           v
++-------------------------------------------------------------------------------+
+|                            Datasheet Cell Engine                              |
+|  +-----------------+   +----------------------+   +------------------------+  |
+|  | CellRouter      |-->| GuardedMutationSvc   |-->| LogicExecutor          |  |
+|  | (Vert.x)        |   | & HookRegistry       |   | - InProcess (dev)      |  |
+|  |  /api/v1/*      |   +----------+-----------+   | - Container (HTTP/JVM) |  |
+|  |  /endpoints/*   |              |               +-----------+------------+  |
+|  +--------+--------+              |                           |               |
+|           |                       v                           | REST callback |
+|           |            +----------------------+               | (RestCellCtx) |
+|           +----------->| EndpointDispatcher   |               v               |
+|           |            | PLUGIN / SQL / TABLE |   +------------------------+  |
+|           |            | + OpenApiGenerator   |   | Cell Worker Container  |  |
+|           |            +----------+-----------+   | (ds-runtime-jvm)       |  |
+|           |                       |               |  - CellPlugin JARs     |  |
+|           v                       v               |  - RestEndpointPlugins |  |
+|  +-------------------------------------------+    +------------------------+  |
+|  |           DataProviderRegistry            |                                |
+|  |  JdbcGridProvider | GitGrid | RestGrid    |                                |
+|  +---------+-------------+-------------+-----+                                |
+|            |             |             |                                      |
+|            v             v             v                                      |
+|     SQLite / SQL       JGit       External JSON REST APIs                     |
+|     (HikariCP)      (endpoints)   (Bearer / API Key / Basic)                  |
++-------------------------------------------------------------------------------+
 ```
 
-## 3. Write Interception Flow
+## 3. Guarded Write Membrane & Hosted REST Flow
 
-When a user edits a cell in the Grid UI and commits:
+All mutations—whether triggered from the Grid UI (`PATCH`/`PUT`/`POST`/`DELETE`), a `RestEndpointPlugin` calling `CellContext.insertRow`/`updateRow`/`deleteRow`, a hosted `TABLE_RESOURCE` endpoint under `/endpoints/*`, or an edit to a mounted external REST datasource (`rest:<id>`)—pass through a single gate: **`GuardedMutationService`**.
 
-1. UI sends `PATCH /api/v1/datasources/{id}/tables/{table}/rows/{pk}` with `{ "price": 99.99 }`.
-2. `CellRouter` reads the current row via `JdbcDataService` and queries `HookRegistry` for plugins bound to `(datasource, table, column)`.
-3. For each matching hook, `CellRouter` builds a `TriggerEvent` containing the old value, proposed new value, full row context, and optional transaction ID, and invokes the plugin via `LogicExecutor`.
-4. The `CellPlugin` can inspect the event, query local or remote datasources via `CellContext`, and return `ActionResponse.approve()`, `ActionResponse.modify(value)`, or `ActionResponse.reject(reason)`.
-5. If any plugin rejects, the Cell Engine aborts with HTTP `422 Unprocessable Entity` and leaves the underlying database untouched. Otherwise, approved (or modified) values are committed via JDBC.
+1. `GuardedMutationService` fetches the existing row (for `UPDATE`/`DELETE`) via the resolved `GridDataProvider` and looks up matching hooks in `HookRegistry` for `(datasource, table, column)`.
+2. For each matching hook, it builds a `TriggerEvent` containing the old value, proposed new value, full row context, and optional `X-Datasheet-Tx` transaction ID, and invokes the plugin via `LogicExecutor`.
+3. If any plugin returns `ActionResponse.reject(reason)`, the engine aborts with HTTP `422 Unprocessable Entity` before touching the underlying SQL database or external REST API.
+4. Otherwise, approved (or `ActionResponse.modify(value)`) changes are committed through the resolved `GridDataProvider`.
+
+### Hosted REST Endpoints (`/endpoints/*`)
+
+`EndpointRegistry` stores routes as a first-class virtual grid (`cell:system / Endpoints`) supporting three handler kinds via `EndpointDispatcher`:
+- **`PLUGIN`**: Invokes a `RestEndpointPlugin` (in-process or in `datasheet-cell-worker` via `POST /endpoint/{plugin}`) with full `EndpointRequest` (verb, path/query params, headers, parsed JSON body, `CellContext`).
+- **`SQL`**: Executes zero-code parameterized SQL templates (`SqlTemplateExecutor`) binding `:param` placeholders from path, query, body, and default parameters.
+- **`TABLE_RESOURCE`**: Exposes any JDBC or external REST table directly as a hook-guarded REST resource (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`).
+
+All enabled endpoints are projected to **OpenAPI 3.1.0** at `GET /api/v1/endpoints/openapi.json` (with `x-datasheet` metadata) and can be imported directly into another Cell via `POST /api/v1/rest/import-openapi`.
 
 ## 4. Planned Next Milestones
 
-- **Dynamic Git Artifact Compilation / Loading:** Automatically compile or pull versioned plugin JARs from the exact Git commit hash pinned on a `PluginHook` and mount them into a container pool.
-- **Polyglot Workers:** Add `ds-runtime-python` and `ds-runtime-js` worker images implementing the same `/health` and `/invoke/{plugin}` HTTP worker contract.
-- **Identity & Access Management (IAM):** Offline-capable JWT verification so local and shared Cells enforce identical per-table and per-plugin permissions.
+- **Dynamic Git Artifact Compilation / Loading:** Automatically compile or pull versioned plugin JARs from the exact Git commit hash pinned on a `PluginHook` or `EndpointDefinition` and mount them into a container pool.
+- **Polyglot Workers:** Add `ds-runtime-python` and `ds-runtime-js` worker images implementing the same `/health`, `/invoke/{plugin}`, and `/endpoint/{plugin}` HTTP worker contract.
+- **Identity & Access Management (IAM):** Offline-capable JWT verification so local and shared Cells enforce identical per-table, per-endpoint, and per-plugin permissions.
 - **Full 2PC Participant Callbacks:** Extend `TransactionCoordinator` to issue remote `/prepare`, `/commit`, and `/rollback` calls across enlisted peer Cells and JDBC XA resources.
 - **Streaming & Binary Payloads:** Add SSE/WebSocket live grid push updates and optional MessagePack/CBOR encoding when high-volume datasets demand it.

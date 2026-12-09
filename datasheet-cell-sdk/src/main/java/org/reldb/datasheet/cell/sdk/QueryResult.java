@@ -4,6 +4,9 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import lombok.EqualsAndHashCode;
+import lombok.Getter;
+import lombok.ToString;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -14,6 +17,9 @@ import java.util.Optional;
 /**
  * Serializable, location-transparent tabular result set returned by {@link CellContext#executeQuery}.
  */
+@Getter
+@EqualsAndHashCode
+@ToString
 @JsonIgnoreProperties(ignoreUnknown = true)
 public final class QueryResult {
 
@@ -34,14 +40,6 @@ public final class QueryResult {
         return new QueryResult(List.of(), List.of());
     }
 
-    public List<String> getColumns() {
-        return columns;
-    }
-
-    public List<Map<String, Object>> getRows() {
-        return rows;
-    }
-
     public int rowCount() {
         return rows.size();
     }
@@ -52,7 +50,7 @@ public final class QueryResult {
     }
 
     public Optional<Map<String, Object>> firstRow() {
-        return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
+        return rows.isEmpty() ? Optional.empty() : Optional.of(rows.getFirst());
     }
 
     public CellValue getValue(int rowIndex, String columnName) {

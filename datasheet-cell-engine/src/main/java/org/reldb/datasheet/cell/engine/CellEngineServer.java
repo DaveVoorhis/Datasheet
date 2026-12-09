@@ -1,22 +1,33 @@
 package org.reldb.datasheet.cell.engine;
 
+import io.vertx.core.Vertx;
+import io.vertx.core.http.HttpServer;
+import lombok.Getter;
+import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.engine.api.CellRouter;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
 import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
+import org.reldb.datasheet.cell.engine.endpoint.EndpointDispatcher;
+import org.reldb.datasheet.cell.engine.endpoint.EndpointRegistry;
+import org.reldb.datasheet.cell.engine.endpoint.GitEndpointManifestLoader;
+import org.reldb.datasheet.cell.engine.endpoint.SqlTemplateExecutor;
 import org.reldb.datasheet.cell.engine.execution.ContainerLogicExecutor;
+import org.reldb.datasheet.cell.engine.execution.GuardedMutationService;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.engine.execution.InProcessLogicExecutor;
 import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.peer.PeerCellClient;
+import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
+import org.reldb.datasheet.cell.engine.provider.GitGridDataProvider;
+import org.reldb.datasheet.cell.engine.provider.JdbcGridDataProvider;
+import org.reldb.datasheet.cell.engine.provider.RestGridDataProvider;
+import org.reldb.datasheet.cell.engine.rest.RestDataService;
+import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
-import io.vertx.core.Vertx;
-import io.vertx.core.http.HttpServer;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -24,38 +35,73 @@ import java.util.concurrent.TimeUnit;
 /**
  * Lifecycle manager for a Datasheet Cell Engine instance.
  */
+@Slf4j
 public class CellEngineServer implements AutoCloseable {
-
-    private static final Logger log = LoggerFactory.getLogger(CellEngineServer.class);
 
     private final CellConfig config;
     private final Vertx vertx;
+    @Getter
     private final DatasourceCatalog catalog;
+    @Getter
+    private final RestDatasourceCatalog restCatalog;
+    @Getter
     private final HookRegistry hookRegistry;
     private final SchemaIntrospector introspector;
+    @Getter
     private final JdbcDataService dataService;
+    @Getter
+    private final RestDataService restDataService;
+    @Getter
     private final GitRepositoryManager gitManager;
     private final LogicExecutor logicExecutor;
+    @Getter
     private final CellRegistry cellRegistry;
     private final PeerCellClient peerClient;
+    private final GuardedMutationService mutationService;
+    @Getter
+    private final EndpointRegistry endpointRegistry;
+    private final EndpointDispatcher endpointDispatcher;
+    private final GitEndpointManifestLoader manifestLoader;
     private final TransactionCoordinator txCoordinator;
 
     private HttpServer httpServer;
+    @Getter
     private int actualPort;
 
     public CellEngineServer(CellConfig config) {
         this.config = config;
+        String runtimeMode = (config.workerBaseUrl() == null || config.workerBaseUrl().isBlank())
+                ? "jvm-inprocess"
+                : "jvm-container";
+
         this.vertx = Vertx.vertx();
         this.catalog = new DatasourceCatalog();
+        this.restCatalog = new RestDatasourceCatalog();
         this.hookRegistry = new HookRegistry();
         this.introspector = new SchemaIntrospector(catalog, hookRegistry);
         this.dataService = new JdbcDataService(catalog, introspector);
+        this.restDataService = new RestDataService(restCatalog, hookRegistry);
         this.gitManager = new GitRepositoryManager();
+
+        DataProviderRegistry providerRegistry = new DataProviderRegistry();
+        providerRegistry.register(new JdbcGridDataProvider(catalog, introspector, dataService));
+        providerRegistry.register(new GitGridDataProvider(gitManager));
+        providerRegistry.register(new RestGridDataProvider(restCatalog, restDataService));
+
         this.logicExecutor = (config.workerBaseUrl() != null && !config.workerBaseUrl().isBlank())
                 ? new ContainerLogicExecutor(config.workerBaseUrl())
                 : new InProcessLogicExecutor();
         this.cellRegistry = new CellRegistry();
-        this.peerClient = new PeerCellClient(cellRegistry);
+        this.peerClient = new PeerCellClient(cellRegistry, config.cellId(), restDataService);
+        this.mutationService = new GuardedMutationService(
+                config.cellId(), providerRegistry, dataService, hookRegistry, logicExecutor, peerClient);
+
+        this.endpointRegistry = new EndpointRegistry();
+        SqlTemplateExecutor sqlTemplateExecutor = new SqlTemplateExecutor(dataService);
+        this.endpointDispatcher = new EndpointDispatcher(
+                endpointRegistry, logicExecutor, sqlTemplateExecutor, providerRegistry, mutationService);
+        this.peerClient.setLocalEndpointDispatcher(this.endpointDispatcher);
+        this.manifestLoader = new GitEndpointManifestLoader(gitManager, endpointRegistry, runtimeMode);
         this.txCoordinator = new TransactionCoordinator(config.cellId());
     }
 
@@ -63,12 +109,16 @@ public class CellEngineServer implements AutoCloseable {
         String runtimeMode = config.workerBaseUrl() == null ? "jvm-inprocess" : "jvm-container";
         if (config.bootstrapDemo()) {
             DemoBootstrapper.bootstrap(
-                    config.dataDir(), catalog, dataService, gitManager, hookRegistry, runtimeMode);
+                    config.dataDir(), catalog, dataService, gitManager, hookRegistry, manifestLoader, runtimeMode);
+        } else {
+            manifestLoader.loadAllRepos();
         }
 
         CellRouter cellRouter = new CellRouter(
-                config, catalog, introspector, dataService, gitManager,
-                hookRegistry, logicExecutor, cellRegistry, peerClient, txCoordinator);
+                config, catalog, restCatalog, introspector, dataService, restDataService,
+                gitManager, hookRegistry, logicExecutor, mutationService,
+                endpointRegistry, endpointDispatcher, manifestLoader,
+                cellRegistry, peerClient, txCoordinator);
 
         CompletableFuture<HttpServer> started = new CompletableFuture<>();
         vertx.createHttpServer()
@@ -85,26 +135,6 @@ public class CellEngineServer implements AutoCloseable {
 
         log.info("Datasheet Cell Engine '{}' listening on http://{}:{} (runtime={})",
                 config.cellId(), displayHost, actualPort, runtimeMode);
-    }
-
-    public int getActualPort() {
-        return actualPort;
-    }
-
-    public DatasourceCatalog getCatalog() {
-        return catalog;
-    }
-
-    public GitRepositoryManager getGitManager() {
-        return gitManager;
-    }
-
-    public HookRegistry getHookRegistry() {
-        return hookRegistry;
-    }
-
-    public JdbcDataService getDataService() {
-        return dataService;
     }
 
     @Override

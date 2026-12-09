@@ -1,23 +1,26 @@
 package org.reldb.datasheet.cell.engine;
 
+import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+
+import java.util.concurrent.CountDownLatch;
 
 /**
  * Main entry point for starting a standalone Datasheet Cell Engine.
  */
+@Slf4j
 public final class CellEngineMain {
-
-    private static final Logger log = LoggerFactory.getLogger(CellEngineMain.class);
 
     public static void main(String[] args) throws Exception {
         CellConfig config = CellConfig.fromEnvironment();
-        CellEngineServer server = new CellEngineServer(config);
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            log.info("Shutting down Datasheet Cell Engine '{}'...", config.cellId());
-            server.close();
-        }));
-        server.start();
+        CountDownLatch shutdownLatch = new CountDownLatch(1);
+        try (CellEngineServer server = new CellEngineServer(config)) {
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                log.info("Shutting down Datasheet Cell Engine '{}'...", config.cellId());
+                shutdownLatch.countDown();
+            }));
+            server.start();
+            shutdownLatch.await();
+        }
     }
 }

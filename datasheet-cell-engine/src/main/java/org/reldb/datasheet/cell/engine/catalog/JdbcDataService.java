@@ -1,5 +1,6 @@
 package org.reldb.datasheet.cell.engine.catalog;
 
+import lombok.RequiredArgsConstructor;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
 import org.reldb.datasheet.cell.sdk.QueryResult;
@@ -21,17 +22,13 @@ import java.util.regex.Pattern;
 /**
  * Generic, DBMS-agnostic CRUD and parameterized query service over JDBC.
  */
+@RequiredArgsConstructor
 public class JdbcDataService {
 
     private static final Pattern SAFE_IDENTIFIER = Pattern.compile("[A-Za-z_][A-Za-z0-9_$-]*");
 
     private final DatasourceCatalog catalog;
     private final SchemaIntrospector introspector;
-
-    public JdbcDataService(DatasourceCatalog catalog, SchemaIntrospector introspector) {
-        this.catalog = catalog;
-        this.introspector = introspector;
-    }
 
     public QueryResult listRows(
             String datasourceId,
@@ -50,7 +47,7 @@ public class JdbcDataService {
             sql.append(" ORDER BY ").append(quoteId(col.name())).append(' ').append(direction);
         }
 
-        int boundedLimit = Math.max(1, Math.min(limit, 1000));
+        int boundedLimit = Math.clamp(limit, 1, 1000);
         int boundedOffset = Math.max(0, offset);
         sql.append(" LIMIT ? OFFSET ?");
 
@@ -100,7 +97,7 @@ public class JdbcDataService {
             Map<String, Object> inserted = new LinkedHashMap<>(values);
             try (ResultSet keys = ps.getGeneratedKeys()) {
                 if (keys.next() && meta.primaryKeyColumns().size() == 1) {
-                    String pkCol = meta.primaryKeyColumns().get(0);
+                    String pkCol = meta.primaryKeyColumns().getFirst();
                     if (!inserted.containsKey(pkCol)) {
                         inserted.put(pkCol, keys.getObject(1));
                     }
@@ -217,7 +214,7 @@ public class JdbcDataService {
             throw new IllegalArgumentException(
                     "Table '" + meta.tableName() + "' has no primary key; row-level addressing requires a primary key");
         }
-        return meta.primaryKeyColumns().get(0);
+        return meta.primaryKeyColumns().getFirst();
     }
 
     private static Object coerceValue(ColumnMetadata col, Object value) {

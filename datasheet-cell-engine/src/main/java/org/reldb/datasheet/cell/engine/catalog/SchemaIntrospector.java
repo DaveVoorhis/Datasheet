@@ -1,5 +1,6 @@
 package org.reldb.datasheet.cell.engine.catalog;
 
+import lombok.RequiredArgsConstructor;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
@@ -20,15 +21,11 @@ import java.util.Set;
  * Reflects physical JDBC database schemas via {@link DatabaseMetaData} and merges them
  * with active {@link HookRegistry} bindings to produce unified {@link TableMetadata} objects.
  */
+@RequiredArgsConstructor
 public class SchemaIntrospector {
 
     private final DatasourceCatalog catalog;
     private final HookRegistry hookRegistry;
-
-    public SchemaIntrospector(DatasourceCatalog catalog, HookRegistry hookRegistry) {
-        this.catalog = catalog;
-        this.hookRegistry = hookRegistry;
-    }
 
     public List<String> listTables(String datasourceId) throws SQLException {
         List<String> tables = new ArrayList<>();
@@ -52,7 +49,7 @@ public class SchemaIntrospector {
             DatabaseMetaData meta = conn.getMetaData();
 
             String tableType = "TABLE";
-            String resolvedTableName = tableName;
+            String resolvedTableName;
             try (ResultSet rs = meta.getTables(null, null, tableName, new String[]{"TABLE", "VIEW"})) {
                 if (rs.next()) {
                     resolvedTableName = rs.getString("TABLE_NAME");

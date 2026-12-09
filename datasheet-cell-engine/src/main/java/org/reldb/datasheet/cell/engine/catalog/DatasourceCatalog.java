@@ -2,8 +2,7 @@ package org.reldb.datasheet.cell.engine.catalog;
 
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -15,11 +14,13 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Manages the Cell's registry of JDBC/ODBC-backed {@link HikariDataSource} connection pools.
  */
+@Slf4j
 public class DatasourceCatalog implements AutoCloseable {
 
-    private static final Logger log = LoggerFactory.getLogger(DatasourceCatalog.class);
-
     private record Entry(DatasourceConfig config, HikariDataSource pool, String databaseProduct) {
+        Connection openConnection() throws SQLException {
+            return pool.getConnection();
+        }
     }
 
     private final Map<String, Entry> entries = new ConcurrentHashMap<>();
@@ -51,7 +52,7 @@ public class DatasourceCatalog implements AutoCloseable {
         hikari.setReadOnly(config.readOnly());
 
         HikariDataSource pool = new HikariDataSource(hikari);
-        String product = "Unknown";
+        String product;
         try (Connection conn = pool.getConnection()) {
             product = conn.getMetaData().getDatabaseProductName();
         } catch (SQLException e) {
@@ -77,8 +78,7 @@ public class DatasourceCatalog implements AutoCloseable {
     }
 
     public Connection getConnection(String datasourceId) throws SQLException {
-        Entry entry = requireEntry(datasourceId);
-        return entry.pool().getConnection();
+        return requireEntry(datasourceId).openConnection();
     }
 
     public DatasourceConfig getConfig(String datasourceId) {

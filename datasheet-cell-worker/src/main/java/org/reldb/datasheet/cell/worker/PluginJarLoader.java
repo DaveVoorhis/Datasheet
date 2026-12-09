@@ -1,8 +1,9 @@
 package org.reldb.datasheet.cell.worker;
 
+import lombok.AccessLevel;
+import lombok.NoArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.sdk.CellPlugin;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.net.URL;
@@ -20,12 +21,9 @@ import java.util.stream.Stream;
  * Loads {@link CellPlugin} implementations from JAR files mounted into the worker's
  * plugin directory via {@link URLClassLoader} and {@link ServiceLoader}.
  */
+@Slf4j
+@NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class PluginJarLoader {
-
-    private static final Logger log = LoggerFactory.getLogger(PluginJarLoader.class);
-
-    private PluginJarLoader() {
-    }
 
     public static Map<String, CellPlugin> loadFromDirectory(Path pluginDir) throws IOException {
         Map<String, CellPlugin> plugins = new LinkedHashMap<>();

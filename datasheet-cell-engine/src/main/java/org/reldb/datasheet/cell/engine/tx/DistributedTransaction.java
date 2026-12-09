@@ -1,6 +1,8 @@
 package org.reldb.datasheet.cell.engine.tx;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import lombok.Getter;
+import lombok.RequiredArgsConstructor;
 
 import java.time.Instant;
 import java.util.Collections;
@@ -10,6 +12,7 @@ import java.util.Set;
 /**
  * Represents a distributed Two-Phase Commit (2PC) transaction coordinated by a Cell.
  */
+@RequiredArgsConstructor
 public final class DistributedTransaction {
 
     public enum State {
@@ -19,37 +22,23 @@ public final class DistributedTransaction {
         ROLLED_BACK
     }
 
-    private final String txId;
-    private final String coordinatorCellId;
-    private final Instant createdAt;
-    private final Set<String> participants = Collections.synchronizedSet(new LinkedHashSet<>());
-    private volatile State state = State.ACTIVE;
-
-    public DistributedTransaction(String txId, String coordinatorCellId) {
-        this.txId = txId;
-        this.coordinatorCellId = coordinatorCellId;
-        this.createdAt = Instant.now();
-    }
-
+    @Getter
     @JsonProperty("txId")
-    public String getTxId() {
-        return txId;
-    }
+    private final String txId;
 
+    @Getter
     @JsonProperty("coordinatorCellId")
-    public String getCoordinatorCellId() {
-        return coordinatorCellId;
-    }
+    private final String coordinatorCellId;
 
+    @Getter
     @JsonProperty("createdAt")
-    public Instant getCreatedAt() {
-        return createdAt;
-    }
+    private final Instant createdAt = Instant.now();
 
+    private final Set<String> participants = Collections.synchronizedSet(new LinkedHashSet<>());
+
+    @Getter
     @JsonProperty("state")
-    public State getState() {
-        return state;
-    }
+    private volatile State state = State.ACTIVE;
 
     @JsonProperty("participants")
     public Set<String> getParticipants() {

@@ -1,7 +1,10 @@
 package org.reldb.datasheet.cell.sdk.http;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import lombok.Getter;
+import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
 import org.reldb.datasheet.cell.sdk.CellResponse;
 import org.reldb.datasheet.cell.sdk.QueryResult;
@@ -16,6 +19,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -29,6 +33,7 @@ import java.util.Optional;
  */
 public class RestCellContext implements CellContext {
 
+    @Getter
     private final String cellId;
     private final String cellApiBaseUrl;
     private final String defaultDatasourceId;
@@ -47,16 +52,8 @@ public class RestCellContext implements CellContext {
     }
 
     @Override
-    public String getCellId() {
-        return cellId;
-    }
-
-    @Override
     public QueryResult executeQuery(String sql, Object... params) {
-        if (defaultDatasourceId == null || defaultDatasourceId.isBlank()) {
-            throw new IllegalStateException("No default datasource configured for this execution context");
-        }
-        return executeQuery(defaultDatasourceId, sql, params);
+        return executeQuery(requireDefaultDatasource(), sql, params);
     }
 
     @Override
@@ -70,12 +67,12 @@ public class RestCellContext implements CellContext {
             }
             String json = objectMapper.writeValueAsString(body);
             URI uri = URI.create(cellApiBaseUrl + "/api/v1/datasources/" + encode(datasourceId) + "/query");
-            HttpRequest request = HttpRequest.newBuilder(uri)
+            HttpRequest.Builder req = HttpRequest.newBuilder(uri)
                     .header("Content-Type", "application/json")
                     .timeout(Duration.ofSeconds(15))
-                    .POST(HttpRequest.BodyPublishers.ofString(json))
-                    .build();
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+                    .POST(HttpRequest.BodyPublishers.ofString(json));
+            applyTxHeader(req);
+            HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() >= 400) {
                 throw new RuntimeException("Cell API query failed (" + response.statusCode() + "): " + response.body());
             }
@@ -90,17 +87,17 @@ public class RestCellContext implements CellContext {
 
     @Override
     public TableMetadata getTableMetadata(String tableName) {
-        if (defaultDatasourceId == null || defaultDatasourceId.isBlank()) {
-            throw new IllegalStateException("No default datasource configured for this execution context");
-        }
-        return getTableMetadata(defaultDatasourceId, tableName);
+        return getTableMetadata(requireDefaultDatasource(), tableName);
     }
 
     @Override
     public TableMetadata getTableMetadata(String datasourceId, String tableName) {
         try {
-            URI uri = URI.create(cellApiBaseUrl + "/api/v1/datasources/"
-                    + encode(datasourceId) + "/tables/" + encode(tableName) + "/schema");
+            URI uri = isRestDatasource(datasourceId)
+                    ? URI.create(cellApiBaseUrl + "/api/v1/rest/" + encode(stripRestPrefix(datasourceId))
+                    + "/resources/" + encode(tableName) + "/schema")
+                    : URI.create(cellApiBaseUrl + "/api/v1/datasources/" + encode(datasourceId)
+                    + "/tables/" + encode(tableName) + "/schema");
             HttpRequest request = HttpRequest.newBuilder(uri)
                     .timeout(Duration.ofSeconds(10))
                     .GET()
@@ -119,6 +116,39 @@ public class RestCellContext implements CellContext {
     }
 
     @Override
+    public ActionResponse insertRow(String tableName, Map<String, Object> values) {
+        return insertRow(requireDefaultDatasource(), tableName, values);
+    }
+
+    @Override
+    public ActionResponse insertRow(String datasourceId, String tableName, Map<String, Object> values) {
+        String basePath = rowCollectionUrl(datasourceId, tableName);
+        return sendGuardedMutation("POST", basePath, values == null ? Collections.emptyMap() : values);
+    }
+
+    @Override
+    public ActionResponse updateRow(String tableName, String rowKey, Map<String, Object> updates) {
+        return updateRow(requireDefaultDatasource(), tableName, rowKey, updates);
+    }
+
+    @Override
+    public ActionResponse updateRow(String datasourceId, String tableName, String rowKey, Map<String, Object> updates) {
+        String url = rowCollectionUrl(datasourceId, tableName) + "/" + encode(rowKey);
+        return sendGuardedMutation("PATCH", url, updates == null ? Collections.emptyMap() : updates);
+    }
+
+    @Override
+    public ActionResponse deleteRow(String tableName, String rowKey) {
+        return deleteRow(requireDefaultDatasource(), tableName, rowKey);
+    }
+
+    @Override
+    public ActionResponse deleteRow(String datasourceId, String tableName, String rowKey) {
+        String url = rowCollectionUrl(datasourceId, tableName) + "/" + encode(rowKey);
+        return sendGuardedMutation("DELETE", url, null);
+    }
+
+    @Override
     public CellResponse callRemoteCell(String cellUri, String function, Object payload) {
         try {
             Map<String, Object> body = new LinkedHashMap<>();
@@ -130,12 +160,12 @@ public class RestCellContext implements CellContext {
             }
             String json = objectMapper.writeValueAsString(body);
             URI uri = URI.create(cellApiBaseUrl + "/api/v1/peers/call");
-            HttpRequest request = HttpRequest.newBuilder(uri)
+            HttpRequest.Builder req = HttpRequest.newBuilder(uri)
                     .header("Content-Type", "application/json")
                     .timeout(Duration.ofSeconds(15))
-                    .POST(HttpRequest.BodyPublishers.ofString(json))
-                    .build();
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+                    .POST(HttpRequest.BodyPublishers.ofString(json));
+            applyTxHeader(req);
+            HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() >= 400) {
                 return CellResponse.failure(response.statusCode(), response.body());
             }
@@ -149,6 +179,48 @@ public class RestCellContext implements CellContext {
     }
 
     @Override
+    public CellResponse callEndpoint(String method, String cellUri, Map<String, String> queryParams, Object payload) {
+        try {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("method", method == null ? "GET" : method.toUpperCase());
+            body.put("cellUri", cellUri);
+            if (queryParams != null && !queryParams.isEmpty()) {
+                body.put("queryParams", queryParams);
+            }
+            if (payload != null) {
+                body.put("payload", payload);
+            }
+            if (activeTransactionId != null) {
+                body.put("transactionId", activeTransactionId);
+            }
+            String json = objectMapper.writeValueAsString(body);
+            URI uri = URI.create(cellApiBaseUrl + "/api/v1/peers/request");
+            HttpRequest.Builder req = HttpRequest.newBuilder(uri)
+                    .header("Content-Type", "application/json")
+                    .timeout(Duration.ofSeconds(15))
+                    .POST(HttpRequest.BodyPublishers.ofString(json));
+            applyTxHeader(req);
+            HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
+            if (response.body() != null && !response.body().isBlank()) {
+                try {
+                    return objectMapper.readValue(response.body(), CellResponse.class);
+                } catch (Exception ignored) {
+                    // Fall through to status-based wrapping
+                }
+            }
+            if (response.statusCode() >= 400) {
+                return CellResponse.failure(response.statusCode(), response.body());
+            }
+            return CellResponse.ok(null);
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            return CellResponse.failure(500, "Failed calling Cell endpoint: " + e.getMessage());
+        }
+    }
+
+    @Override
     public void joinTransaction(String txId) {
         this.activeTransactionId = txId;
     }
@@ -156,6 +228,69 @@ public class RestCellContext implements CellContext {
     @Override
     public Optional<String> getActiveTransactionId() {
         return Optional.ofNullable(activeTransactionId);
+    }
+
+    private ActionResponse sendGuardedMutation(String method, String url, Map<String, Object> payload) {
+        try {
+            HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(url))
+                    .timeout(Duration.ofSeconds(15));
+            applyTxHeader(req);
+            if (payload != null) {
+                req.header("Content-Type", "application/json");
+                String json = objectMapper.writeValueAsString(payload);
+                req.method(method, HttpRequest.BodyPublishers.ofString(json));
+            } else {
+                req.method(method, HttpRequest.BodyPublishers.noBody());
+            }
+            HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
+            Map<String, Object> parsed = (response.body() == null || response.body().isBlank())
+                    ? Collections.emptyMap()
+                    : objectMapper.readValue(response.body(), new TypeReference<>() {});
+            if (response.statusCode() == 422 || "REJECTED".equalsIgnoreCase(String.valueOf(parsed.get("status")))) {
+                String reason = parsed.get("reason") != null ? String.valueOf(parsed.get("reason")) : response.body();
+                return ActionResponse.reject(reason);
+            }
+            if (response.statusCode() >= 400) {
+                String error = parsed.get("error") != null ? String.valueOf(parsed.get("error")) : response.body();
+                return ActionResponse.reject("Mutation failed (" + response.statusCode() + "): " + error);
+            }
+            return new ActionResponse(ActionResponse.Status.APPROVED, null, parsed.get("row"), parsed);
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            return ActionResponse.reject("Failed executing guarded mutation via Cell API: " + e.getMessage());
+        }
+    }
+
+    private String rowCollectionUrl(String datasourceId, String tableName) {
+        if (isRestDatasource(datasourceId)) {
+            return cellApiBaseUrl + "/api/v1/rest/" + encode(stripRestPrefix(datasourceId))
+                    + "/resources/" + encode(tableName) + "/rows";
+        }
+        return cellApiBaseUrl + "/api/v1/datasources/" + encode(datasourceId)
+                + "/tables/" + encode(tableName) + "/rows";
+    }
+
+    private void applyTxHeader(HttpRequest.Builder builder) {
+        if (activeTransactionId != null && !activeTransactionId.isBlank()) {
+            builder.header("X-Datasheet-Tx", activeTransactionId);
+        }
+    }
+
+    private String requireDefaultDatasource() {
+        if (defaultDatasourceId == null || defaultDatasourceId.isBlank()) {
+            throw new IllegalStateException("No default datasource configured for this execution context");
+        }
+        return defaultDatasourceId;
+    }
+
+    private static boolean isRestDatasource(String datasourceId) {
+        return datasourceId != null && datasourceId.toLowerCase().startsWith("rest:");
+    }
+
+    private static String stripRestPrefix(String datasourceId) {
+        return datasourceId.substring("rest:".length());
     }
 
     private static String stripTrailingSlash(String url) {

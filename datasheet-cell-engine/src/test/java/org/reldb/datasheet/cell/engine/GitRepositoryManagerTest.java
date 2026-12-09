@@ -48,7 +48,9 @@ class GitRepositoryManagerTest {
             QueryResult files = git.listFiles("logic", null);
             assertEquals(1, files.rowCount());
             assertEquals("plugins/TaxRule.java", files.getValue(0, "path").asString());
-            assertTrue(files.getValue(0, "content").asString().contains("0.2"));
+            String content = files.getValue(0, "content").asString();
+            assertNotNull(content);
+            assertTrue(content.contains("0.2"));
 
             // Time-travel query against previous commit hash
             QueryResult oldFiles = git.listFiles("logic", hash1);

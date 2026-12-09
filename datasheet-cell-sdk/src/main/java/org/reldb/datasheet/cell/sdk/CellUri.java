@@ -1,32 +1,53 @@
 package org.reldb.datasheet.cell.sdk;
 
+import lombok.EqualsAndHashCode;
+import lombok.Getter;
+
 import java.net.URI;
+import java.net.URLDecoder;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
- * Uniform Resource Identifier for addressing data and logic across Cells.
+ * Uniform Resource Identifier for addressing data, logic, hosted REST endpoints,
+ * and external REST resources across Cells.
  *
  * <p>Examples:</p>
  * <ul>
  *     <li>{@code ds://local-cell/inventory/products} (table resource)</li>
  *     <li>{@code ds://central-cell/PriceGuardPlugin} (logic function resource)</li>
+ *     <li>{@code ds://pricing-cell/endpoints/quotes/SKU-1001?qty=10} (hosted REST endpoint)</li>
+ *     <li>{@code ds://local-cell/rest:partner/items} (external REST datasource resource)</li>
  * </ul>
  */
+@Getter
+@EqualsAndHashCode
 public final class CellUri {
 
     public static final String SCHEME = "ds";
+    public static final String ENDPOINTS_SEGMENT = "endpoints";
+    public static final String REST_PREFIX = "rest:";
 
     private final String cellId;
     private final List<String> segments;
+    private final Map<String, String> queryParams;
 
-    private CellUri(String cellId, List<String> segments) {
+    private CellUri(String cellId, List<String> segments, Map<String, String> queryParams) {
         if (cellId == null || cellId.isBlank()) {
             throw new IllegalArgumentException("Cell ID must not be blank");
         }
         this.cellId = cellId;
         this.segments = List.copyOf(segments);
+        this.queryParams = queryParams == null || queryParams.isEmpty()
+                ? Collections.emptyMap()
+                : Collections.unmodifiableMap(new LinkedHashMap<>(queryParams));
     }
 
     public static CellUri parse(String raw) {
@@ -47,27 +68,79 @@ public final class CellUri {
         List<String> segments = (path == null || path.isEmpty() || "/".equals(path))
                 ? List.of()
                 : Arrays.stream(path.split("/")).filter(s -> !s.isEmpty()).toList();
-        return new CellUri(cellId, segments);
+        return new CellUri(cellId, segments, parseQuery(uri.getRawQuery()));
     }
 
     public static CellUri forTable(String cellId, String datasourceId, String tableName) {
-        return new CellUri(cellId, List.of(datasourceId, tableName));
+        return new CellUri(cellId, List.of(datasourceId, tableName), Collections.emptyMap());
     }
 
     public static CellUri forFunction(String cellId, String functionName) {
-        return new CellUri(cellId, List.of(functionName));
+        return new CellUri(cellId, List.of(functionName), Collections.emptyMap());
     }
 
-    public String getCellId() {
-        return cellId;
+    public static CellUri forEndpoint(String cellId, String endpointPath) {
+        return forEndpoint(cellId, endpointPath, Collections.emptyMap());
     }
 
-    public List<String> getSegments() {
-        return segments;
+    public static CellUri forEndpoint(String cellId, String endpointPath, Map<String, String> queryParams) {
+        List<String> segs = new ArrayList<>();
+        segs.add(ENDPOINTS_SEGMENT);
+        if (endpointPath != null && !endpointPath.isBlank()) {
+            Arrays.stream(endpointPath.split("/")).filter(s -> !s.isEmpty()).forEach(segs::add);
+        }
+        return new CellUri(cellId, segs, queryParams);
+    }
+
+    public static CellUri forRestResource(String cellId, String restDatasourceId, String resourcePath) {
+        List<String> segs = new ArrayList<>();
+        String normalizedId = restDatasourceId.toLowerCase().startsWith(REST_PREFIX)
+                ? restDatasourceId
+                : REST_PREFIX + restDatasourceId;
+        segs.add(normalizedId);
+        if (resourcePath != null && !resourcePath.isBlank()) {
+            Arrays.stream(resourcePath.split("/")).filter(s -> !s.isEmpty()).forEach(segs::add);
+        }
+        return new CellUri(cellId, segs, Collections.emptyMap());
+    }
+
+    public boolean isEndpointUri() {
+        return !segments.isEmpty() && ENDPOINTS_SEGMENT.equalsIgnoreCase(segments.getFirst());
+    }
+
+    public String getEndpointPath() {
+        if (!isEndpointUri()) {
+            return null;
+        }
+        if (segments.size() == 1) {
+            return "/";
+        }
+        return "/" + String.join("/", segments.subList(1, segments.size()));
+    }
+
+    public boolean isRestResourceUri() {
+        return !segments.isEmpty() && segments.getFirst().toLowerCase().startsWith(REST_PREFIX);
+    }
+
+    public String getRestDatasourceId() {
+        if (!isRestResourceUri()) {
+            return null;
+        }
+        return segments.getFirst().substring(REST_PREFIX.length());
+    }
+
+    public String getRestRelativePath() {
+        if (!isRestResourceUri()) {
+            return null;
+        }
+        if (segments.size() == 1) {
+            return "/";
+        }
+        return "/" + String.join("/", segments.subList(1, segments.size()));
     }
 
     public String getDatasourceId() {
-        return segments.size() >= 2 ? segments.get(0) : null;
+        return segments.size() >= 2 ? segments.getFirst() : null;
     }
 
     public String getTableName() {
@@ -75,26 +148,49 @@ public final class CellUri {
     }
 
     public String getFunctionName() {
-        return segments.size() == 1 ? segments.get(0) : null;
+        return segments.size() == 1 ? segments.getFirst() : null;
     }
 
     @Override
     public String toString() {
-        if (segments.isEmpty()) {
-            return SCHEME + "://" + cellId;
+        StringBuilder sb = new StringBuilder(SCHEME).append("://").append(cellId);
+        if (!segments.isEmpty()) {
+            sb.append('/').append(String.join("/", segments));
         }
-        return SCHEME + "://" + cellId + "/" + String.join("/", segments);
+        if (!queryParams.isEmpty()) {
+            sb.append('?');
+            boolean first = true;
+            for (Map.Entry<String, String> entry : queryParams.entrySet()) {
+                if (!first) {
+                    sb.append('&');
+                }
+                first = false;
+                sb.append(URLEncoder.encode(entry.getKey(), StandardCharsets.UTF_8))
+                        .append('=')
+                        .append(URLEncoder.encode(entry.getValue() == null ? "" : entry.getValue(), StandardCharsets.UTF_8));
+            }
+        }
+        return sb.toString();
     }
 
-    @Override
-    public boolean equals(Object o) {
-        if (this == o) return true;
-        if (!(o instanceof CellUri other)) return false;
-        return cellId.equals(other.cellId) && segments.equals(other.segments);
-    }
-
-    @Override
-    public int hashCode() {
-        return Objects.hash(cellId, segments);
+    private static Map<String, String> parseQuery(String rawQuery) {
+        if (rawQuery == null || rawQuery.isBlank()) {
+            return Collections.emptyMap();
+        }
+        Map<String, String> params = new LinkedHashMap<>();
+        for (String pair : rawQuery.split("&")) {
+            if (pair.isEmpty()) {
+                continue;
+            }
+            int idx = pair.indexOf('=');
+            if (idx < 0) {
+                params.put(URLDecoder.decode(pair, StandardCharsets.UTF_8), "");
+            } else {
+                String k = URLDecoder.decode(pair.substring(0, idx), StandardCharsets.UTF_8);
+                String v = URLDecoder.decode(pair.substring(idx + 1), StandardCharsets.UTF_8);
+                params.put(k, v);
+            }
+        }
+        return params;
     }
 }

@@ -3,11 +3,12 @@ package org.reldb.datasheet.cell.engine.execution;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
+import org.reldb.datasheet.cell.sdk.EndpointRequest;
+import org.reldb.datasheet.cell.sdk.EndpointResponse;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.net.URI;
@@ -21,12 +22,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Delegates {@link org.reldb.datasheet.cell.sdk.CellPlugin} execution over HTTP(S) to an isolated
- * {@code datasheet-cell-worker} container ({@code ds-runtime-jvm}).
+ * Delegates {@link org.reldb.datasheet.cell.sdk.CellPlugin} and
+ * {@link org.reldb.datasheet.cell.sdk.RestEndpointPlugin} execution over HTTP(S)
+ * to an isolated {@code datasheet-cell-worker} container ({@code ds-runtime-jvm}).
  */
+@Slf4j
 public class ContainerLogicExecutor implements LogicExecutor {
-
-    private static final Logger log = LoggerFactory.getLogger(ContainerLogicExecutor.class);
 
     private final String workerBaseUrl;
     private final HttpClient httpClient;
@@ -65,6 +66,35 @@ public class ContainerLogicExecutor implements LogicExecutor {
             }
             log.error("Failed communicating with Cell Worker at {}", workerBaseUrl, e);
             return ActionResponse.reject("Cell Worker unreachable: " + e.getMessage());
+        }
+    }
+
+    @Override
+    public EndpointResponse executeEndpoint(String pluginName, EndpointRequest request, CellContext context) {
+        try {
+            String payload = mapper.writeValueAsString(request);
+            URI uri = URI.create(workerBaseUrl + "/endpoint/" + URLEncoder.encode(pluginName, StandardCharsets.UTF_8));
+            HttpRequest httpRequest = HttpRequest.newBuilder(uri)
+                    .header("Content-Type", "application/json")
+                    .timeout(Duration.ofSeconds(20))
+                    .POST(HttpRequest.BodyPublishers.ofString(payload))
+                    .build();
+
+            HttpResponse<String> response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString());
+            if (response.body() != null && !response.body().isBlank()) {
+                try {
+                    return mapper.readValue(response.body(), EndpointResponse.class);
+                } catch (Exception ignored) {
+                    // Fall through to generic error
+                }
+            }
+            return EndpointResponse.error(response.statusCode(), "Worker error: " + response.body());
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            log.error("Failed communicating with Cell Worker at {}", workerBaseUrl, e);
+            return EndpointResponse.error(502, "Cell Worker unreachable: " + e.getMessage());
         }
     }
 

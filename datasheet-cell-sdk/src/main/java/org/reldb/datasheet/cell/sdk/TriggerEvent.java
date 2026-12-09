@@ -3,6 +3,9 @@ package org.reldb.datasheet.cell.sdk;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import lombok.EqualsAndHashCode;
+import lombok.Getter;
+import lombok.ToString;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -11,6 +14,9 @@ import java.util.Map;
 /**
  * Describes a data or grid event dispatched to a {@link CellPlugin}.
  */
+@Getter
+@EqualsAndHashCode
+@ToString
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public final class TriggerEvent {
 
@@ -54,47 +60,11 @@ public final class TriggerEvent {
         this.transactionId = transactionId;
     }
 
-    public static Builder builder() {
-        return new Builder();
+    public static TriggerEventBuilder builder() {
+        return new TriggerEventBuilder();
     }
 
-    public EventType getEventType() {
-        return eventType;
-    }
-
-    public String getDatasourceId() {
-        return datasourceId;
-    }
-
-    public String getTableName() {
-        return tableName;
-    }
-
-    public String getRowKey() {
-        return rowKey;
-    }
-
-    public String getColumnName() {
-        return columnName;
-    }
-
-    public CellValue getOldValue() {
-        return oldValue;
-    }
-
-    public CellValue getNewValue() {
-        return newValue;
-    }
-
-    public Map<String, Object> getRow() {
-        return row;
-    }
-
-    public String getTransactionId() {
-        return transactionId;
-    }
-
-    public static final class Builder {
+    public static final class TriggerEventBuilder {
         private EventType eventType = EventType.UPDATE;
         private String datasourceId;
         private String tableName;
@@ -105,55 +75,55 @@ public final class TriggerEvent {
         private Map<String, Object> row = Collections.emptyMap();
         private String transactionId;
 
-        public Builder eventType(EventType eventType) {
+        public TriggerEventBuilder eventType(EventType eventType) {
             this.eventType = eventType;
             return this;
         }
 
-        public Builder datasourceId(String datasourceId) {
+        public TriggerEventBuilder datasourceId(String datasourceId) {
             this.datasourceId = datasourceId;
             return this;
         }
 
-        public Builder tableName(String tableName) {
+        public TriggerEventBuilder tableName(String tableName) {
             this.tableName = tableName;
             return this;
         }
 
-        public Builder rowKey(String rowKey) {
+        public TriggerEventBuilder rowKey(String rowKey) {
             this.rowKey = rowKey;
             return this;
         }
 
-        public Builder columnName(String columnName) {
+        public TriggerEventBuilder columnName(String columnName) {
             this.columnName = columnName;
             return this;
         }
 
-        public Builder oldValue(Object value) {
-            this.oldValue = CellValue.of(value);
+        public TriggerEventBuilder oldValue(Object value) {
+            this.oldValue = value instanceof CellValue cv ? cv : CellValue.of(value);
             return this;
         }
 
-        public Builder newValue(Object value) {
-            this.newValue = CellValue.of(value);
+        public TriggerEventBuilder newValue(Object value) {
+            this.newValue = value instanceof CellValue cv ? cv : CellValue.of(value);
             return this;
         }
 
-        public Builder row(Map<String, Object> row) {
+        public TriggerEventBuilder row(Map<String, Object> row) {
             this.row = row;
             return this;
         }
 
-        public Builder transactionId(String transactionId) {
+        public TriggerEventBuilder transactionId(String transactionId) {
             this.transactionId = transactionId;
             return this;
         }
 
         public TriggerEvent build() {
             return new TriggerEvent(
-                    eventType, datasourceId, tableName, rowKey,
-                    columnName, oldValue, newValue, row, transactionId);
+                    eventType, datasourceId, tableName, rowKey, columnName,
+                    oldValue, newValue, row, transactionId);
         }
     }
 }

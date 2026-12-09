@@ -1,27 +1,7 @@
 package org.reldb.datasheet.cell.engine.api;
 
 import com.fasterxml.jackson.core.type.TypeReference;
-import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
-import org.reldb.datasheet.cell.engine.catalog.DatasourceConfig;
-import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
-import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
-import org.reldb.datasheet.cell.engine.config.CellConfig;
-import org.reldb.datasheet.cell.engine.execution.HookRegistry;
-import org.reldb.datasheet.cell.engine.execution.LocalCellContext;
-import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
-import org.reldb.datasheet.cell.engine.execution.PluginHook;
-import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
-import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
-import org.reldb.datasheet.cell.engine.peer.CellRegistry;
-import org.reldb.datasheet.cell.engine.peer.PeerCellClient;
-import org.reldb.datasheet.cell.engine.tx.DistributedTransaction;
-import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
-import org.reldb.datasheet.cell.sdk.ActionResponse;
-import org.reldb.datasheet.cell.sdk.CellContext;
-import org.reldb.datasheet.cell.sdk.CellResponse;
-import org.reldb.datasheet.cell.sdk.QueryResult;
-import org.reldb.datasheet.cell.sdk.TableMetadata;
-import org.reldb.datasheet.cell.sdk.TriggerEvent;
+import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.ext.web.Router;
@@ -29,60 +9,74 @@ import io.vertx.ext.web.RoutingContext;
 import io.vertx.ext.web.handler.BodyHandler;
 import io.vertx.ext.web.handler.CorsHandler;
 import io.vertx.ext.web.handler.StaticHandler;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
+import org.reldb.datasheet.cell.engine.catalog.DatasourceConfig;
+import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
+import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
+import org.reldb.datasheet.cell.engine.config.CellConfig;
+import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
+import org.reldb.datasheet.cell.engine.endpoint.EndpointDispatcher;
+import org.reldb.datasheet.cell.engine.endpoint.EndpointRegistry;
+import org.reldb.datasheet.cell.engine.endpoint.GitEndpointManifestLoader;
+import org.reldb.datasheet.cell.engine.endpoint.OpenApiGenerator;
+import org.reldb.datasheet.cell.engine.execution.GuardedMutationService;
+import org.reldb.datasheet.cell.engine.execution.HookRegistry;
+import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
+import org.reldb.datasheet.cell.engine.execution.PluginHook;
+import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
+import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
+import org.reldb.datasheet.cell.engine.peer.CellRegistry;
+import org.reldb.datasheet.cell.engine.peer.PeerCellClient;
+import org.reldb.datasheet.cell.engine.rest.OpenApiImporter;
+import org.reldb.datasheet.cell.engine.rest.RestDataService;
+import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
+import org.reldb.datasheet.cell.engine.rest.RestDatasourceConfig;
+import org.reldb.datasheet.cell.engine.tx.DistributedTransaction;
+import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
+import org.reldb.datasheet.cell.sdk.ActionResponse;
+import org.reldb.datasheet.cell.sdk.CellContext;
+import org.reldb.datasheet.cell.sdk.CellResponse;
+import org.reldb.datasheet.cell.sdk.EndpointResponse;
+import org.reldb.datasheet.cell.sdk.QueryResult;
+import org.reldb.datasheet.cell.sdk.TableMetadata;
+import org.reldb.datasheet.cell.sdk.TriggerEvent;
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 
 /**
  * Central REST Router for the Cell Engine ("Cell API").
  *
- * <p>Exposes unified endpoints for SQL datasources, Git-as-a-Database virtual tables,
- * Cell Logic plugin hooks, peer Cell communication, and optional 2PC transactions.</p>
+ * <p>Exposes unified endpoints for SQL datasources, external REST-as-a-Datasheet connectors,
+ * hosted custom REST endpoints ({@code /endpoints/*}), Git-as-a-Database virtual tables,
+ * Cell Logic plugin hooks, peer Cell communication, OpenAPI 3.1 export, and 2PC transactions.</p>
  */
+@Slf4j
+@RequiredArgsConstructor
 public class CellRouter {
-
-    private static final Logger log = LoggerFactory.getLogger(CellRouter.class);
 
     private final CellConfig config;
     private final DatasourceCatalog catalog;
+    private final RestDatasourceCatalog restCatalog;
     private final SchemaIntrospector introspector;
     private final JdbcDataService dataService;
+    private final RestDataService restDataService;
     private final GitRepositoryManager gitManager;
     private final HookRegistry hookRegistry;
     private final LogicExecutor logicExecutor;
+    private final GuardedMutationService mutationService;
+    private final EndpointRegistry endpointRegistry;
+    private final EndpointDispatcher endpointDispatcher;
+    private final GitEndpointManifestLoader manifestLoader;
     private final CellRegistry cellRegistry;
     private final PeerCellClient peerClient;
     private final TransactionCoordinator txCoordinator;
-
-    public CellRouter(
-            CellConfig config,
-            DatasourceCatalog catalog,
-            SchemaIntrospector introspector,
-            JdbcDataService dataService,
-            GitRepositoryManager gitManager,
-            HookRegistry hookRegistry,
-            LogicExecutor logicExecutor,
-            CellRegistry cellRegistry,
-            PeerCellClient peerClient,
-            TransactionCoordinator txCoordinator) {
-        this.config = config;
-        this.catalog = catalog;
-        this.introspector = introspector;
-        this.dataService = dataService;
-        this.gitManager = gitManager;
-        this.hookRegistry = hookRegistry;
-        this.logicExecutor = logicExecutor;
-        this.cellRegistry = cellRegistry;
-        this.peerClient = peerClient;
-        this.txCoordinator = txCoordinator;
-    }
 
     public Router build(Vertx vertx) {
         Router router = Router.router(vertx);
@@ -92,52 +86,83 @@ public class CellRouter {
                 .allowedMethods(Set.of(
                         HttpMethod.GET, HttpMethod.POST, HttpMethod.PUT,
                         HttpMethod.PATCH, HttpMethod.DELETE, HttpMethod.OPTIONS))
-                .allowedHeaders(Set.of("Content-Type", "Authorization", "X-Datasheet-Tx")));
+                .allowedHeaders(Set.of("Content-Type", "Authorization", "X-Datasheet-Tx", "X-API-Key")));
         router.route().handler(BodyHandler.create());
 
         // --- Cell Health & Identity ---
         router.get("/api/v1/health").handler(this::handleHealth);
-        router.get("/api/v1/cell/info").blockingHandler(this::handleCellInfo);
+        router.get("/api/v1/cell/info").blockingHandler(this::handleCellInfo, false);
 
-        // --- Datasource & Grid Surface ---
-        router.get("/api/v1/datasources").blockingHandler(this::handleListDatasources);
-        router.post("/api/v1/datasources").blockingHandler(this::handleRegisterDatasource);
-        router.delete("/api/v1/datasources/:id").blockingHandler(this::handleUnregisterDatasource);
-        router.get("/api/v1/datasources/:id/tables").blockingHandler(this::handleListTables);
-        router.get("/api/v1/datasources/:id/tables/:table/schema").blockingHandler(this::handleTableSchema);
-        router.get("/api/v1/datasources/:id/tables/:table/rows").blockingHandler(this::handleListRows);
-        router.post("/api/v1/datasources/:id/tables/:table/rows").blockingHandler(this::handleInsertRow);
-        router.patch("/api/v1/datasources/:id/tables/:table/rows/:pk").blockingHandler(this::handlePatchRow);
-        router.delete("/api/v1/datasources/:id/tables/:table/rows/:pk").blockingHandler(this::handleDeleteRow);
-        router.post("/api/v1/datasources/:id/query").blockingHandler(this::handleQuery);
+        // --- SQL Datasource & Grid Surface ---
+        router.get("/api/v1/datasources").blockingHandler(this::handleListDatasources, false);
+        router.post("/api/v1/datasources").blockingHandler(this::handleRegisterDatasource, false);
+        router.delete("/api/v1/datasources/:id").blockingHandler(this::handleUnregisterDatasource, false);
+        router.get("/api/v1/datasources/:id/tables").blockingHandler(this::handleListTables, false);
+        router.get("/api/v1/datasources/:id/tables/:table/schema").blockingHandler(this::handleTableSchema, false);
+        router.get("/api/v1/datasources/:id/tables/:table/rows").blockingHandler(this::handleListRows, false);
+        router.post("/api/v1/datasources/:id/tables/:table/rows").blockingHandler(this::handleInsertRow, false);
+        router.patch("/api/v1/datasources/:id/tables/:table/rows/:pk").blockingHandler(this::handleUpdateRow, false);
+        router.put("/api/v1/datasources/:id/tables/:table/rows/:pk").blockingHandler(this::handleUpdateRow, false);
+        router.delete("/api/v1/datasources/:id/tables/:table/rows/:pk").blockingHandler(this::handleDeleteRow, false);
+        router.post("/api/v1/datasources/:id/query").blockingHandler(this::handleQuery, false);
+
+        // --- External REST-as-a-Datasheet Surface ---
+        router.get("/api/v1/rest").blockingHandler(this::handleListRestDatasources, false);
+        router.post("/api/v1/rest").blockingHandler(this::handleRegisterRestDatasource, false);
+        router.post("/api/v1/rest/import-openapi").blockingHandler(this::handleImportOpenApiRestDatasource, false);
+        router.delete("/api/v1/rest/:id").blockingHandler(this::handleUnregisterRestDatasource, false);
+        router.get("/api/v1/rest/:id/resources").blockingHandler(this::handleListRestResources, false);
+        router.get("/api/v1/rest/:id/resources/:resource/schema").blockingHandler(this::handleRestResourceSchema, false);
+        router.get("/api/v1/rest/:id/resources/:resource/rows").blockingHandler(this::handleListRestRows, false);
+        router.post("/api/v1/rest/:id/resources/:resource/rows").blockingHandler(this::handleInsertRestRow, false);
+        router.patch("/api/v1/rest/:id/resources/:resource/rows/:pk").blockingHandler(this::handleUpdateRestRow, false);
+        router.put("/api/v1/rest/:id/resources/:resource/rows/:pk").blockingHandler(this::handleUpdateRestRow, false);
+        router.delete("/api/v1/rest/:id/resources/:resource/rows/:pk").blockingHandler(this::handleDeleteRestRow, false);
+        router.post("/api/v1/rest/:id/resources/:resource/actions/:action").blockingHandler(this::handleInvokeRestAction, false);
+        router.post("/api/v1/rest/:id/proxy").blockingHandler(this::handleProxyRestRequest, false);
+
+        // --- Hosted REST Endpoints Control Plane ---
+        router.get("/api/v1/endpoints").blockingHandler(this::handleListEndpoints, false);
+        router.get("/api/v1/endpoints/schema").blockingHandler(this::handleEndpointsSchema, false);
+        router.get("/api/v1/endpoints/rows").blockingHandler(this::handleEndpointsRows, false);
+        router.get("/api/v1/endpoints/openapi.json").blockingHandler(this::handleOpenApi, false);
+        router.post("/api/v1/endpoints/reload/:repo").blockingHandler(this::handleReloadEndpointsManifest, false);
+        router.post("/api/v1/endpoints").blockingHandler(this::handleRegisterEndpoint, false);
+        router.patch("/api/v1/endpoints/:endpointId").blockingHandler(this::handlePatchEndpoint, false);
+        router.delete("/api/v1/endpoints/:endpointId").blockingHandler(this::handleDeleteEndpoint, false);
 
         // --- Logic & Git-as-a-Database Surface ---
-        router.get("/api/v1/logic/plugins").blockingHandler(this::handleListPlugins);
-        router.get("/api/v1/logic/hooks").blockingHandler(this::handleListHooks);
-        router.post("/api/v1/logic/hooks").blockingHandler(this::handleRegisterHook);
-        router.delete("/api/v1/logic/hooks/:hookId").blockingHandler(this::handleDeleteHook);
-        router.post("/api/v1/logic/invoke/:plugin").blockingHandler(this::handleInvokePlugin);
+        router.get("/api/v1/logic/plugins").blockingHandler(this::handleListPlugins, false);
+        router.get("/api/v1/logic/hooks").blockingHandler(this::handleListHooks, false);
+        router.post("/api/v1/logic/hooks").blockingHandler(this::handleRegisterHook, false);
+        router.delete("/api/v1/logic/hooks/:hookId").blockingHandler(this::handleDeleteHook, false);
+        router.post("/api/v1/logic/invoke/:plugin").blockingHandler(this::handleInvokePlugin, false);
 
-        router.get("/api/v1/logic/repos").blockingHandler(this::handleListRepos);
-        router.get("/api/v1/logic/repos/:repo/tables").blockingHandler(this::handleListGitTables);
-        router.get("/api/v1/logic/repos/:repo/tables/:table/schema").blockingHandler(this::handleGitTableSchema);
-        router.get("/api/v1/logic/repos/:repo/commits").blockingHandler(this::handleListCommits);
-        router.get("/api/v1/logic/repos/:repo/branches").blockingHandler(this::handleListBranches);
-        router.get("/api/v1/logic/repos/:repo/files").blockingHandler(this::handleListFiles);
-        router.put("/api/v1/logic/repos/:repo/files/*").blockingHandler(this::handleUpsertGitFile);
+        router.get("/api/v1/logic/repos").blockingHandler(this::handleListRepos, false);
+        router.get("/api/v1/logic/repos/:repo/tables").blockingHandler(this::handleListGitTables, false);
+        router.get("/api/v1/logic/repos/:repo/tables/:table/schema").blockingHandler(this::handleGitTableSchema, false);
+        router.get("/api/v1/logic/repos/:repo/commits").blockingHandler(this::handleListCommits, false);
+        router.get("/api/v1/logic/repos/:repo/branches").blockingHandler(this::handleListBranches, false);
+        router.get("/api/v1/logic/repos/:repo/files").blockingHandler(this::handleListFiles, false);
+        router.put("/api/v1/logic/repos/:repo/files/*").blockingHandler(this::handleUpsertGitFile, false);
 
         // --- Peer Cells ---
-        router.get("/api/v1/peers").blockingHandler(this::handleListPeers);
-        router.post("/api/v1/peers").blockingHandler(this::handleRegisterPeer);
-        router.post("/api/v1/peers/call").blockingHandler(this::handleCallPeer);
+        router.get("/api/v1/peers").blockingHandler(this::handleListPeers, false);
+        router.post("/api/v1/peers").blockingHandler(this::handleRegisterPeer, false);
+        router.post("/api/v1/peers/call").blockingHandler(this::handleCallPeer, false);
+        router.post("/api/v1/peers/request").blockingHandler(this::handlePeerRequest, false);
 
         // --- Distributed Transactions (2PC) ---
-        router.get("/api/v1/transactions").blockingHandler(this::handleListTransactions);
-        router.post("/api/v1/transactions").blockingHandler(this::handleBeginTransaction);
-        router.post("/api/v1/transactions/:txId/enlist").blockingHandler(this::handleEnlistTransaction);
-        router.post("/api/v1/transactions/:txId/prepare").blockingHandler(this::handlePrepareTransaction);
-        router.post("/api/v1/transactions/:txId/commit").blockingHandler(this::handleCommitTransaction);
-        router.post("/api/v1/transactions/:txId/rollback").blockingHandler(this::handleRollbackTransaction);
+        router.get("/api/v1/transactions").blockingHandler(this::handleListTransactions, false);
+        router.post("/api/v1/transactions").blockingHandler(this::handleBeginTransaction, false);
+        router.post("/api/v1/transactions/:txId/enlist").blockingHandler(this::handleEnlistTransaction, false);
+        router.post("/api/v1/transactions/:txId/prepare").blockingHandler(this::handlePrepareTransaction, false);
+        router.post("/api/v1/transactions/:txId/commit").blockingHandler(this::handleCommitTransaction, false);
+        router.post("/api/v1/transactions/:txId/rollback").blockingHandler(this::handleRollbackTransaction, false);
+
+        // --- Hosted Custom REST Endpoints Data Plane ---
+        router.route("/endpoints").blockingHandler(this::handleHostedEndpoint, false);
+        router.route("/endpoints/*").blockingHandler(this::handleHostedEndpoint, false);
 
         // --- Dynamic Grid UI (Single Pane of Glass) ---
         router.route("/*").handler(StaticHandler.create("webroot").setCachingEnabled(false));
@@ -158,9 +183,12 @@ public class CellRouter {
     private void handleCellInfo(RoutingContext ctx) {
         Map<String, Object> info = new LinkedHashMap<>();
         info.put("cellId", config.cellId());
-        info.put("baseUrl", config.selfBaseUrl());
+        info.put("baseUrl", resolveRequestBaseUrl(ctx));
         info.put("runtimeMode", config.workerBaseUrl() == null ? "jvm-inprocess" : "jvm-container");
         info.put("datasources", catalog.listSummaries());
+        info.put("restDatasources", restCatalog.listSummaries());
+        info.put("endpoints", endpointRegistry.listAll());
+        info.put("openapiUrl", "/api/v1/endpoints/openapi.json");
         info.put("gitRepos", gitManager.listRepositories());
         info.put("plugins", logicExecutor.listAvailablePlugins());
         info.put("hooks", hookRegistry.listAll());
@@ -168,7 +196,7 @@ public class CellRouter {
         JsonSupport.sendJson(ctx, 200, info);
     }
 
-    // ==================== Datasources ====================
+    // ==================== SQL Datasources ====================
 
     private void handleListDatasources(RoutingContext ctx) {
         JsonSupport.sendJson(ctx, 200, Map.of("datasources", catalog.listSummaries()));
@@ -239,121 +267,16 @@ public class CellRouter {
     }
 
     private void handleInsertRow(RoutingContext ctx) {
-        String id = ctx.pathParam("id");
-        String table = ctx.pathParam("table");
-        String txId = ctx.request().getHeader("X-Datasheet-Tx");
-        try {
-            Map<String, Object> values = JsonSupport.MAPPER.readValue(
-                    ctx.body().asString(), new TypeReference<>() {});
-            Map<String, Object> effective = new LinkedHashMap<>(values);
-
-            // Run registered hooks for each provided column on INSERT
-            for (Map.Entry<String, Object> entry : values.entrySet()) {
-                ActionResponse verdict = runHooks(
-                        TriggerEvent.EventType.INSERT, id, table, null,
-                        entry.getKey(), null, entry.getValue(), effective, txId);
-                if (verdict.isRejected()) {
-                    JsonSupport.sendJson(ctx, 422, Map.of(
-                            "status", "REJECTED",
-                            "column", entry.getKey(),
-                            "reason", verdict.getReason()));
-                    return;
-                }
-                if (verdict.isModified()) {
-                    effective.put(entry.getKey(), verdict.getModifiedValue());
-                }
-            }
-
-            Map<String, Object> inserted = dataService.insertRow(id, table, effective);
-            JsonSupport.sendJson(ctx, 201, Map.of("status", "APPROVED", "row", inserted));
-        } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 400, e.getMessage());
-        } catch (Exception e) {
-            JsonSupport.sendError(ctx, 500, e.getMessage());
-        }
+        executeGuardedInsert(ctx, ctx.pathParam("id"), ctx.pathParam("table"));
     }
 
-    /**
-     * Core Cell Router write path: intercepts a cell/row PATCH, executes bound CellPlugins,
-     * and only commits to the underlying JDBC datasource upon approval.
-     */
-    private void handlePatchRow(RoutingContext ctx) {
-        String id = ctx.pathParam("id");
-        String table = ctx.pathParam("table");
-        String pk = ctx.pathParam("pk");
-        String txId = ctx.request().getHeader("X-Datasheet-Tx");
-        try {
-            Map<String, Object> updates = JsonSupport.MAPPER.readValue(
-                    ctx.body().asString(), new TypeReference<>() {});
-            if (updates == null || updates.isEmpty()) {
-                JsonSupport.sendError(ctx, 400, "PATCH body must include at least one column update");
-                return;
-            }
-
-            Optional<Map<String, Object>> existingOpt = dataService.findByPrimaryKey(id, table, pk);
-            if (existingOpt.isEmpty()) {
-                JsonSupport.sendError(ctx, 404, "Row not found for primary key: " + pk);
-                return;
-            }
-            Map<String, Object> existingRow = existingOpt.get();
-            Map<String, Object> approvedUpdates = new LinkedHashMap<>();
-
-            for (Map.Entry<String, Object> entry : updates.entrySet()) {
-                String col = entry.getKey();
-                Object oldVal = findCaseInsensitive(existingRow, col);
-                Object newVal = entry.getValue();
-
-                ActionResponse verdict = runHooks(
-                        TriggerEvent.EventType.UPDATE, id, table, pk,
-                        col, oldVal, newVal, existingRow, txId);
-                if (verdict.isRejected()) {
-                    JsonSupport.sendJson(ctx, 422, Map.of(
-                            "status", "REJECTED",
-                            "column", col,
-                            "reason", verdict.getReason()));
-                    return;
-                }
-                approvedUpdates.put(col, verdict.isModified() ? verdict.getModifiedValue() : newVal);
-            }
-
-            int affected = dataService.updateRow(id, table, pk, approvedUpdates);
-            Map<String, Object> updatedRow = dataService.findByPrimaryKey(id, table, pk).orElse(existingRow);
-            JsonSupport.sendJson(ctx, 200, Map.of(
-                    "status", "APPROVED",
-                    "updated", affected,
-                    "row", updatedRow));
-        } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 400, e.getMessage());
-        } catch (Exception e) {
-            JsonSupport.sendError(ctx, 500, e.getMessage());
-        }
+    private void handleUpdateRow(RoutingContext ctx) {
+        executeGuardedUpdate(ctx, ctx.pathParam("id"), ctx.pathParam("table"), ctx.pathParam("pk"),
+                ctx.request().method().name());
     }
 
     private void handleDeleteRow(RoutingContext ctx) {
-        String id = ctx.pathParam("id");
-        String table = ctx.pathParam("table");
-        String pk = ctx.pathParam("pk");
-        String txId = ctx.request().getHeader("X-Datasheet-Tx");
-        try {
-            Optional<Map<String, Object>> existingOpt = dataService.findByPrimaryKey(id, table, pk);
-            if (existingOpt.isEmpty()) {
-                JsonSupport.sendError(ctx, 404, "Row not found for primary key: " + pk);
-                return;
-            }
-            ActionResponse verdict = runHooks(
-                    TriggerEvent.EventType.DELETE, id, table, pk,
-                    null, null, null, existingOpt.get(), txId);
-            if (verdict.isRejected()) {
-                JsonSupport.sendJson(ctx, 422, Map.of("status", "REJECTED", "reason", verdict.getReason()));
-                return;
-            }
-            int deleted = dataService.deleteRow(id, table, pk);
-            JsonSupport.sendJson(ctx, 200, Map.of("status", "APPROVED", "deleted", deleted));
-        } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 400, e.getMessage());
-        } catch (Exception e) {
-            JsonSupport.sendError(ctx, 500, e.getMessage());
-        }
+        executeGuardedDelete(ctx, ctx.pathParam("id"), ctx.pathParam("table"), ctx.pathParam("pk"));
     }
 
     private void handleQuery(RoutingContext ctx) {
@@ -374,6 +297,256 @@ public class CellRouter {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    // ==================== External REST-as-a-Datasheet ====================
+
+    private void handleListRestDatasources(RoutingContext ctx) {
+        JsonSupport.sendJson(ctx, 200, Map.of("restDatasources", restCatalog.listSummaries()));
+    }
+
+    private void handleRegisterRestDatasource(RoutingContext ctx) {
+        try {
+            RestDatasourceConfig cfg = JsonSupport.readBody(ctx, RestDatasourceConfig.class);
+            restCatalog.register(cfg);
+            JsonSupport.sendJson(ctx, 201, Map.of(
+                    "status", "registered",
+                    "id", cfg.id(),
+                    "datasourceId", "rest:" + cfg.id(),
+                    "resources", cfg.resources().stream().map(org.reldb.datasheet.cell.engine.rest.RestResourceMapping::name).toList()));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleImportOpenApiRestDatasource(RoutingContext ctx) {
+        try {
+            JsonNode body = JsonSupport.MAPPER.readTree(ctx.body().asString());
+            String id = body.path("id").asText();
+            String baseUrl = body.has("baseUrl") ? body.get("baseUrl").asText(null) : null;
+            String authType = body.has("authType") ? body.get("authType").asText(null) : null;
+            String authToken = body.has("authToken") ? body.get("authToken").asText(null) : null;
+            String authHeader = body.has("authHeader") ? body.get("authHeader").asText(null) : null;
+            JsonNode spec = body.has("spec") ? body.get("spec") : body.get("openapi");
+            RestDatasourceConfig cfg = OpenApiImporter.fromOpenApi(id, baseUrl, authType, authToken, authHeader, spec);
+            restCatalog.register(cfg);
+            JsonSupport.sendJson(ctx, 201, Map.of(
+                    "status", "imported",
+                    "id", cfg.id(),
+                    "datasourceId", "rest:" + cfg.id(),
+                    "resources", cfg.resources().stream().map(org.reldb.datasheet.cell.engine.rest.RestResourceMapping::name).toList()));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleUnregisterRestDatasource(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        if (!restCatalog.unregister(id)) {
+            JsonSupport.sendError(ctx, 404, "REST datasource not found: " + id);
+            return;
+        }
+        JsonSupport.sendJson(ctx, 200, Map.of("status", "unregistered", "id", id));
+    }
+
+    private void handleListRestResources(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        try {
+            JsonSupport.sendJson(ctx, 200, Map.of(
+                    "datasourceId", "rest:" + RestDatasourceCatalog.normalizeId(id),
+                    "resources", restDataService.listResources(id)));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        }
+    }
+
+    private void handleRestResourceSchema(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String resource = ctx.pathParam("resource");
+        try {
+            TableMetadata meta = restDataService.inspectResource(id, resource);
+            JsonSupport.sendJson(ctx, 200, meta);
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 502, e.getMessage());
+        }
+    }
+
+    private void handleListRestRows(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String resource = ctx.pathParam("resource");
+        int limit = parseIntParam(ctx, "limit", 100);
+        int offset = parseIntParam(ctx, "offset", 0);
+        String sortBy = ctx.queryParams().get("sortBy");
+        String sortDir = ctx.queryParams().get("sortDir");
+        try {
+            QueryResult result = restDataService.listRows(
+                    id, resource, collectQueryParams(ctx), limit, offset, sortBy, sortDir);
+            JsonSupport.sendJson(ctx, 200, result);
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 502, e.getMessage());
+        }
+    }
+
+    private void handleInsertRestRow(RoutingContext ctx) {
+        String dsId = "rest:" + RestDatasourceCatalog.normalizeId(ctx.pathParam("id"));
+        executeGuardedInsert(ctx, dsId, ctx.pathParam("resource"));
+    }
+
+    private void handleUpdateRestRow(RoutingContext ctx) {
+        String dsId = "rest:" + RestDatasourceCatalog.normalizeId(ctx.pathParam("id"));
+        // Only pass explicit methodOverride when PUT is explicitly requested; PATCH defers to resource mapping default
+        String override = HttpMethod.PUT.equals(ctx.request().method()) ? "PUT" : null;
+        executeGuardedUpdate(ctx, dsId, ctx.pathParam("resource"), ctx.pathParam("pk"), override);
+    }
+
+    private void handleDeleteRestRow(RoutingContext ctx) {
+        String dsId = "rest:" + RestDatasourceCatalog.normalizeId(ctx.pathParam("id"));
+        executeGuardedDelete(ctx, dsId, ctx.pathParam("resource"), ctx.pathParam("pk"));
+    }
+
+    private void handleInvokeRestAction(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String resource = ctx.pathParam("resource");
+        String action = ctx.pathParam("action");
+        String txId = ctx.request().getHeader("X-Datasheet-Tx");
+        try {
+            Map<String, Object> reqBody = readOptionalJsonMap(ctx);
+            @SuppressWarnings("unchecked")
+            Map<String, String> pathParams = toStringMap((Map<String, Object>) reqBody.get("pathParams"));
+            @SuppressWarnings("unchecked")
+            Map<String, String> queryParams = toStringMap((Map<String, Object>) reqBody.get("queryParams"));
+            Object payload = reqBody.containsKey("body") ? reqBody.get("body") : reqBody.get("payload");
+            CellResponse response = restDataService.invokeAction(id, resource, action, pathParams, queryParams, payload, txId);
+            JsonSupport.sendJson(ctx, response.statusCode(), response);
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 502, e.getMessage());
+        }
+    }
+
+    private void handleProxyRestRequest(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String txId = ctx.request().getHeader("X-Datasheet-Tx");
+        try {
+            Map<String, Object> reqBody = readOptionalJsonMap(ctx);
+            String method = String.valueOf(reqBody.getOrDefault("method", "GET"));
+            String path = String.valueOf(reqBody.getOrDefault("path", "/"));
+            @SuppressWarnings("unchecked")
+            Map<String, String> queryParams = toStringMap((Map<String, Object>) reqBody.get("queryParams"));
+            Object payload = reqBody.containsKey("body") ? reqBody.get("body") : reqBody.get("payload");
+            CellResponse response = restDataService.rawRequest(id, method, path, queryParams, payload, txId);
+            JsonSupport.sendJson(ctx, response.statusCode(), response);
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 502, e.getMessage());
+        }
+    }
+
+    // ==================== Hosted REST Endpoints ====================
+
+    private void handleListEndpoints(RoutingContext ctx) {
+        JsonSupport.sendJson(ctx, 200, Map.of("endpoints", endpointRegistry.listAll()));
+    }
+
+    private void handleEndpointsSchema(RoutingContext ctx) {
+        JsonSupport.sendJson(ctx, 200, EndpointRegistry.gridSchema());
+    }
+
+    private void handleEndpointsRows(RoutingContext ctx) {
+        JsonSupport.sendJson(ctx, 200, endpointRegistry.toGridRows());
+    }
+
+    private void handleRegisterEndpoint(RoutingContext ctx) {
+        try {
+            EndpointDefinition def = JsonSupport.readBody(ctx, EndpointDefinition.class);
+            EndpointDefinition saved = endpointRegistry.register(def);
+            JsonSupport.sendJson(ctx, 201, saved);
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handlePatchEndpoint(RoutingContext ctx) {
+        String endpointId = ctx.pathParam("endpointId");
+        try {
+            Map<String, Object> updates = JsonSupport.MAPPER.readValue(
+                    ctx.body().asString(), new TypeReference<>() {});
+            EndpointDefinition updated = endpointRegistry.patch(endpointId, updates);
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "UPDATED", "endpoint", updated));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleDeleteEndpoint(RoutingContext ctx) {
+        String endpointId = ctx.pathParam("endpointId");
+        if (!endpointRegistry.remove(endpointId)) {
+            JsonSupport.sendError(ctx, 404, "Endpoint not found: " + endpointId);
+            return;
+        }
+        JsonSupport.sendJson(ctx, 200, Map.of("status", "deleted", "endpointId", endpointId));
+    }
+
+    private void handleReloadEndpointsManifest(RoutingContext ctx) {
+        String repo = ctx.pathParam("repo");
+        try {
+            int loaded = manifestLoader.reloadRepo(repo);
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "RELOADED", "repo", repo, "endpointsLoaded", loaded));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleOpenApi(RoutingContext ctx) {
+        Map<String, Object> spec = OpenApiGenerator.generate(
+                config.cellId(), resolveRequestBaseUrl(ctx), endpointRegistry.listAll());
+        JsonSupport.sendJson(ctx, 200, spec);
+    }
+
+    private void handleHostedEndpoint(RoutingContext ctx) {
+        String fullPath = ctx.request().path();
+        String relativePath = fullPath.length() > "/endpoints".length()
+                ? fullPath.substring("/endpoints".length())
+                : "/";
+        String method = ctx.request().method().name();
+        String txId = ctx.request().getHeader("X-Datasheet-Tx");
+
+        String rawBody = ctx.body() == null ? null : ctx.body().asString();
+        Object parsedBody = null;
+        if (rawBody != null && !rawBody.isBlank()) {
+            try {
+                parsedBody = JsonSupport.MAPPER.readValue(rawBody, Object.class);
+            } catch (Exception e) {
+                parsedBody = rawBody;
+            }
+        }
+
+        Map<String, String> headers = new LinkedHashMap<>();
+        ctx.request().headers().forEach(entry -> headers.put(entry.getKey(), entry.getValue()));
+
+        EndpointResponse response = endpointDispatcher.dispatch(
+                method, relativePath, collectQueryParams(ctx), headers, parsedBody, rawBody, txId);
+
+        response.getHeaders().forEach((k, v) -> ctx.response().putHeader(k, v));
+        if (response.getStatusCode() == 204 || response.getBody() == null) {
+            ctx.response().setStatusCode(response.getStatusCode()).end();
+        } else {
+            JsonSupport.sendJson(ctx, response.getStatusCode(), response.getBody());
         }
     }
 
@@ -410,11 +583,7 @@ public class CellRouter {
         String pluginName = ctx.pathParam("plugin");
         try {
             TriggerEvent event = JsonSupport.readBody(ctx, TriggerEvent.class);
-            CellContext cellContext = new LocalCellContext(
-                    config.cellId(), event.getDatasourceId(), dataService, introspector, peerClient);
-            if (event.getTransactionId() != null) {
-                cellContext.joinTransaction(event.getTransactionId());
-            }
+            CellContext cellContext = mutationService.createContext(event.getDatasourceId(), event.getTransactionId());
             ActionResponse response = logicExecutor.execute(pluginName, event, cellContext);
             JsonSupport.sendJson(ctx, 200, response);
         } catch (Exception e) {
@@ -493,11 +662,18 @@ public class CellRouter {
             String email = body.get("email") == null ? null : String.valueOf(body.get("email"));
 
             String commitHash = gitManager.upsertFileAndCommit(repo, filePath, content, message, author, email);
-            JsonSupport.sendJson(ctx, 200, Map.of(
-                    "status", "COMMITTED",
-                    "repo", repo,
-                    "path", filePath,
-                    "commitHash", commitHash));
+            Map<String, Object> response = new LinkedHashMap<>();
+            response.put("status", "COMMITTED");
+            response.put("repo", repo);
+            response.put("path", filePath);
+            response.put("commitHash", commitHash);
+
+            // Phase 4: hot-reload hosted REST endpoints when endpoints.json is committed
+            if (GitEndpointManifestLoader.isManifestPath(filePath)) {
+                int reloaded = manifestLoader.reloadRepo(repo);
+                response.put("endpointsReloaded", reloaded);
+            }
+            JsonSupport.sendJson(ctx, 200, response);
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         } catch (Exception e) {
@@ -530,6 +706,25 @@ public class CellRouter {
             Object payload = body.get("payload");
             CellResponse response = peerClient.invokeFunction(cellUri, function, payload);
             JsonSupport.sendJson(ctx, response.success() ? 200 : response.statusCode(), response);
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handlePeerRequest(RoutingContext ctx) {
+        try {
+            Map<String, Object> body = JsonSupport.MAPPER.readValue(
+                    ctx.body().asString(), new TypeReference<>() {});
+            String method = String.valueOf(body.getOrDefault("method", "GET"));
+            String cellUri = (String) body.get("cellUri");
+            @SuppressWarnings("unchecked")
+            Map<String, String> queryParams = toStringMap((Map<String, Object>) body.get("queryParams"));
+            Object payload = body.get("payload");
+            String txId = body.get("transactionId") != null
+                    ? String.valueOf(body.get("transactionId"))
+                    : ctx.request().getHeader("X-Datasheet-Tx");
+            CellResponse response = peerClient.callEndpoint(method, cellUri, queryParams, payload, txId);
+            JsonSupport.sendJson(ctx, response.statusCode(), response);
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         }
@@ -590,64 +785,115 @@ public class CellRouter {
         }
     }
 
-    // ==================== Helpers ====================
+    // ==================== Shared Guarded Mutation Helpers ====================
 
-    private ActionResponse runHooks(
-            TriggerEvent.EventType type,
-            String datasourceId,
-            String tableName,
-            String rowKey,
-            String columnName,
-            Object oldValue,
-            Object newValue,
-            Map<String, Object> row,
-            String txId) {
-        List<PluginHook> matching = hookRegistry.findMatching(datasourceId, tableName, columnName);
-        if (matching.isEmpty()) {
-            return ActionResponse.approve();
-        }
-        Object currentValue = newValue;
-        boolean modified = false;
-        CellContext cellContext = new LocalCellContext(
-                config.cellId(), datasourceId, dataService, introspector, peerClient);
-        if (txId != null && !txId.isBlank()) {
-            cellContext.joinTransaction(txId);
-        }
-
-        for (PluginHook hook : matching) {
-            TriggerEvent event = TriggerEvent.builder()
-                    .eventType(type)
-                    .datasourceId(datasourceId)
-                    .tableName(tableName)
-                    .rowKey(rowKey)
-                    .columnName(columnName)
-                    .oldValue(oldValue)
-                    .newValue(currentValue)
-                    .row(row)
-                    .transactionId(txId)
-                    .build();
-            ActionResponse response = logicExecutor.execute(hook.pluginName(), event, cellContext);
-            if (response.isRejected()) {
-                return response;
+    private void executeGuardedInsert(RoutingContext ctx, String datasourceId, String table) {
+        String txId = ctx.request().getHeader("X-Datasheet-Tx");
+        try {
+            Map<String, Object> values = JsonSupport.MAPPER.readValue(
+                    ctx.body().asString(), new TypeReference<>() {});
+            GuardedMutationService.MutationResult res = mutationService.insertRow(datasourceId, table, values, txId);
+            if (!res.approved()) {
+                Map<String, Object> err = new LinkedHashMap<>();
+                err.put("status", "REJECTED");
+                if (res.rejectedColumn() != null) err.put("column", res.rejectedColumn());
+                err.put("reason", res.rejectionReason());
+                JsonSupport.sendJson(ctx, 422, err);
+                return;
             }
-            if (response.isModified()) {
-                currentValue = response.getModifiedValue();
-                modified = true;
-            }
+            JsonSupport.sendJson(ctx, 201, Map.of("status", "APPROVED", "row", res.row()));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
         }
-        return modified ? ActionResponse.modify(currentValue) : ActionResponse.approve();
     }
 
-    private static Object findCaseInsensitive(Map<String, Object> map, String key) {
-        if (map.containsKey(key)) {
-            return map.get(key);
-        }
-        for (Map.Entry<String, Object> entry : map.entrySet()) {
-            if (entry.getKey().equalsIgnoreCase(key)) {
-                return entry.getValue();
+    private void executeGuardedUpdate(
+            RoutingContext ctx,
+            String datasourceId,
+            String table,
+            String pk,
+            String methodOverride) {
+        String txId = ctx.request().getHeader("X-Datasheet-Tx");
+        try {
+            Map<String, Object> updates = JsonSupport.MAPPER.readValue(
+                    ctx.body().asString(), new TypeReference<>() {});
+            GuardedMutationService.MutationResult res =
+                    mutationService.updateRow(datasourceId, table, pk, updates, methodOverride, txId);
+            if (res.notFound()) {
+                JsonSupport.sendError(ctx, 404, res.rejectionReason());
+                return;
             }
+            if (!res.approved()) {
+                Map<String, Object> err = new LinkedHashMap<>();
+                err.put("status", "REJECTED");
+                if (res.rejectedColumn() != null) err.put("column", res.rejectedColumn());
+                err.put("reason", res.rejectionReason());
+                JsonSupport.sendJson(ctx, 422, err);
+                return;
+            }
+            JsonSupport.sendJson(ctx, 200, Map.of(
+                    "status", "APPROVED",
+                    "updated", res.affected(),
+                    "row", res.row()));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
         }
-        return null;
+    }
+
+    private void executeGuardedDelete(RoutingContext ctx, String datasourceId, String table, String pk) {
+        String txId = ctx.request().getHeader("X-Datasheet-Tx");
+        try {
+            GuardedMutationService.MutationResult res = mutationService.deleteRow(datasourceId, table, pk, txId);
+            if (res.notFound()) {
+                JsonSupport.sendError(ctx, 404, res.rejectionReason());
+                return;
+            }
+            if (!res.approved()) {
+                JsonSupport.sendJson(ctx, 422, Map.of("status", "REJECTED", "reason", res.rejectionReason()));
+                return;
+            }
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "APPROVED", "deleted", res.affected()));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private String resolveRequestBaseUrl(RoutingContext ctx) {
+        String scheme = ctx.request().scheme() != null ? ctx.request().scheme() : "http";
+        String host = ctx.request().authority() != null ? ctx.request().authority().toString() : null;
+        if (host != null && !host.isBlank()) {
+            return scheme + "://" + host;
+        }
+        return config.selfBaseUrl();
+    }
+
+    private static Map<String, String> collectQueryParams(RoutingContext ctx) {
+        Map<String, String> params = new LinkedHashMap<>();
+        ctx.queryParams().forEach(entry -> params.put(entry.getKey(), entry.getValue()));
+        return params;
+    }
+
+    private static Map<String, Object> readOptionalJsonMap(RoutingContext ctx) throws Exception {
+        String raw = ctx.body() == null ? null : ctx.body().asString();
+        if (raw == null || raw.isBlank()) {
+            return Map.of();
+        }
+        return JsonSupport.MAPPER.readValue(raw, new TypeReference<>() {});
+    }
+
+    private static Map<String, String> toStringMap(Map<String, Object> source) {
+        if (source == null || source.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, String> out = new LinkedHashMap<>();
+        source.forEach((k, v) -> out.put(k, v == null ? "" : String.valueOf(v)));
+        return out;
     }
 
     private static int parseIntParam(RoutingContext ctx, String name, int defaultValue) {

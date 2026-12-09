@@ -5,6 +5,9 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import lombok.EqualsAndHashCode;
+import lombok.Getter;
+import lombok.ToString;
 
 import java.util.Collections;
 import java.util.Map;
@@ -12,6 +15,9 @@ import java.util.Map;
 /**
  * Outcome returned by a {@link CellPlugin#handleTrigger(TriggerEvent)} invocation.
  */
+@Getter
+@EqualsAndHashCode
+@ToString
 @JsonInclude(JsonInclude.Include.NON_NULL)
 @JsonIgnoreProperties(ignoreUnknown = true)
 public final class ActionResponse {
@@ -55,10 +61,6 @@ public final class ActionResponse {
         return new ActionResponse(Status.MODIFIED, reason, modifiedValue, Collections.emptyMap());
     }
 
-    public Status getStatus() {
-        return status;
-    }
-
     @JsonIgnore
     public boolean isApproved() {
         return status == Status.APPROVED || status == Status.MODIFIED;
@@ -72,17 +74,5 @@ public final class ActionResponse {
     @JsonIgnore
     public boolean isModified() {
         return status == Status.MODIFIED;
-    }
-
-    public String getReason() {
-        return reason;
-    }
-
-    public Object getModifiedValue() {
-        return modifiedValue;
-    }
-
-    public Map<String, Object> getMetadata() {
-        return metadata;
     }
 }

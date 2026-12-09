@@ -24,10 +24,10 @@ class CellEngineIntegrationTest {
     @Test
     void fullVerticalSliceRestPatchPluginGitAndTransactions(@TempDir Path tempDir) throws Exception {
         CellConfig config = new CellConfig("test-cell", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config)) {
+        try (CellEngineServer server = new CellEngineServer(config);
+             HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
-            HttpClient http = HttpClient.newHttpClient();
 
             // 1. Verify schema introspection + attached plugin metadata
             HttpResponse<String> schemaRes = http.send(
@@ -38,7 +38,7 @@ class CellEngineIntegrationTest {
             TableMetadata schema = JsonSupport.MAPPER.readValue(schemaRes.body(), TableMetadata.class);
             assertEquals("Inventory", schema.tableName());
             assertEquals(1, schema.attachedPlugins().size());
-            assertEquals("PriceGuardPlugin", schema.attachedPlugins().get(0).pluginId());
+            assertEquals("PriceGuardPlugin", schema.attachedPlugins().getFirst().pluginId());
 
             // 2. Verify valid price update (+11% -> approved)
             HttpResponse<String> okPatch = http.send(

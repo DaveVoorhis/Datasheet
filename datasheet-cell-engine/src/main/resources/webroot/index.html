@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>The Datasheet — Uniform Cell Workbench</title>
-    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <div class="app-shell">
@@ -20,6 +20,19 @@
         <section class="nav-section">
             <h2>SQL Datasources</h2>
             <div id="sql-nav" class="nav-list"></div>
+        </section>
+
+        <section class="nav-section">
+            <div class="nav-section-header">
+                <h2>REST Datasources</h2>
+                <button id="mount-rest-btn" class="btn-mini" title="Mount external REST API">+ Mount</button>
+            </div>
+            <div id="rest-nav" class="nav-list"></div>
+        </section>
+
+        <section class="nav-section">
+            <h2>Hosted REST Endpoints</h2>
+            <div id="endpoints-nav" class="nav-list"></div>
         </section>
 
         <section class="nav-section">
@@ -40,6 +53,8 @@
                 <div id="grid-subtitle" class="subtitle">Uniform Cell Grid · Schema-Driven View</div>
             </div>
             <div class="toolbar-actions">
+                <button id="openapi-btn" class="btn btn-secondary hidden">OpenAPI 3.1</button>
+                <button id="new-endpoint-btn" class="btn btn-secondary hidden">+ New Endpoint</button>
                 <button id="refresh-btn" class="btn btn-secondary">Refresh</button>
                 <button id="commit-btn" class="btn btn-primary" disabled>Commit Changes (0)</button>
             </div>
@@ -47,6 +62,7 @@
 
         <div id="banner" class="banner hidden"></div>
         <div id="plugin-strip" class="plugin-strip hidden"></div>
+        <div id="params-bar" class="params-bar hidden"></div>
 
         <div class="grid-container">
             <table id="data-grid" class="data-grid">
@@ -54,24 +70,67 @@
                 <tbody id="grid-body"></tbody>
             </table>
         </div>
+
+        <!-- Inline REST Endpoint Try / Invoke Drawer -->
+        <section id="try-drawer" class="try-drawer hidden">
+            <div class="try-header">
+                <div class="try-title-row">
+                    <span id="try-method-badge" class="method-badge">GET</span>
+                    <input id="try-url-input" class="try-url-input" type="text" aria-label="Endpoint request URL" placeholder="/endpoints/quotes/SKU-1001?qty=2">
+                    <button id="try-send-btn" class="btn btn-primary">Send Request</button>
+                    <button id="try-close-btn" class="btn btn-secondary">Close</button>
+                </div>
+            </div>
+            <div class="try-body">
+                <div class="try-pane">
+                    <label for="try-request-body">Request JSON Body</label>
+                    <textarea id="try-request-body" aria-label="Request JSON Body" spellcheck="false" placeholder="{}"></textarea>
+                </div>
+                <div class="try-pane">
+                    <div class="try-resp-header">
+                        <label>Response</label>
+                        <span id="try-status-badge" class="status-badge">Ready</span>
+                    </div>
+                    <pre id="try-response-body" class="try-response-pre">Click "Send Request" to invoke this hosted Cell endpoint.</pre>
+                </div>
+            </div>
+        </section>
     </main>
 </div>
 
-<!-- Code editor modal for Git Source_Files cells -->
+<!-- Code / Git / OpenAPI / JSON Editor Modal -->
 <div id="code-modal" class="modal hidden">
     <div class="modal-card">
         <div class="modal-header">
-            <h3 id="modal-file-path">Edit Source File</h3>
+            <h3 id="modal-file-path">Editor</h3>
             <button id="modal-close" class="btn btn-secondary">Close</button>
         </div>
-        <textarea id="modal-code-editor" spellcheck="false"></textarea>
-        <div class="modal-footer">
-            <input id="modal-commit-msg" type="text" placeholder="Commit message…">
-            <button id="modal-commit-btn" class="btn btn-primary">Commit to Git</button>
+        <textarea id="modal-code-editor" aria-label="Code and JSON editor" spellcheck="false"></textarea>
+        <div id="modal-footer" class="modal-footer">
+            <input id="modal-commit-msg" type="text" aria-label="Commit message" placeholder="Commit message…">
+            <button id="modal-commit-btn" class="btn btn-primary">Save</button>
         </div>
     </div>
 </div>
 
-<script type="module" src="/app.js"></script>
+<!-- Mount External REST Datasource Modal -->
+<div id="rest-modal" class="modal hidden">
+    <div class="modal-card modal-card-sm">
+        <div class="modal-header">
+            <h3>Mount External REST API</h3>
+            <button id="rest-modal-close" class="btn btn-secondary">Close</button>
+        </div>
+        <div class="modal-form">
+            <p class="form-hint">Paste a <code>RestDatasourceConfig</code> JSON (or point at this Cell's own <code>/endpoints</code> to see REST-as-a-Datasheet live).</p>
+            <textarea id="rest-config-editor" aria-label="REST datasource configuration JSON" spellcheck="false"></textarea>
+        </div>
+        <div class="modal-footer">
+            <span class="form-hint">Registered immediately into <code>rest:&lt;id&gt;</code></span>
+            <button id="rest-mount-submit" class="btn btn-primary">Mount REST Datasource</button>
+        </div>
+    </div>
+</div>
+
+<script type="module" src="app.js"></script>
 </body>
 </html>

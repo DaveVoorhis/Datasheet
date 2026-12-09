@@ -1,28 +1,33 @@
 package org.reldb.datasheet.cell.engine;
 
+import lombok.AccessLevel;
+import lombok.NoArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceConfig;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
+import org.reldb.datasheet.cell.engine.endpoint.GitEndpointManifestLoader;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.engine.execution.PluginHook;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * Seeds the prototype vertical slice described in the Datasheet architecture discussion:
  * <ul>
  *     <li>A local SQLite datasource ({@code demo-sqlite}) with an {@code Inventory} table.</li>
- *     <li>A local Git logic repository ({@code cell-logic}) containing {@code PriceGuardPlugin.java}.</li>
- *     <li>An active {@link PluginHook} pinning {@code PriceGuardPlugin} to {@code Inventory.Price}.</li>
+ *     <li>A local Git logic repository ({@code cell-logic}) containing {@code PriceGuardPlugin.java}
+ *         and a versioned {@code endpoints.json} REST manifest.</li>
+ *     <li>An active {@link PluginHook} pinning {@code PriceGuardPlugin} to {@code Inventory.price}.</li>
  * </ul>
  */
+@Slf4j
+@NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class DemoBootstrapper {
-
-    private static final Logger log = LoggerFactory.getLogger(DemoBootstrapper.class);
 
     public static final String DEMO_DATASOURCE_ID = "demo-sqlite";
     public static final String DEMO_TABLE_NAME = "Inventory";
@@ -58,8 +63,93 @@ public final class DemoBootstrapper {
             }
             """;
 
-    private DemoBootstrapper() {
-    }
+    private static final String DEMO_ENDPOINTS_MANIFEST = """
+            {
+              "endpoints": [
+                {
+                  "endpointId": "ep-get-quote",
+                  "method": "GET",
+                  "pathTemplate": "/quotes/:sku",
+                  "handlerKind": "PLUGIN",
+                  "pluginName": "InventoryQuotePlugin",
+                  "datasourceId": "demo-sqlite",
+                  "defaultParams": { "qty": "1", "discount": "0" },
+                  "description": "Compute itemized quote for a SKU using InventoryQuotePlugin"
+                },
+                {
+                  "endpointId": "ep-patch-quote-price",
+                  "method": "PATCH",
+                  "pathTemplate": "/quotes/:sku/price",
+                  "handlerKind": "PLUGIN",
+                  "pluginName": "InventoryQuotePlugin",
+                  "datasourceId": "demo-sqlite",
+                  "description": "Update SKU price through hook-guarded CellContext.updateRow",
+                  "requestSchema": {
+                    "type": "object",
+                    "required": ["price"],
+                    "properties": {
+                      "price": { "type": "number" }
+                    }
+                  }
+                },
+                {
+                  "endpointId": "ep-low-stock",
+                  "method": "GET",
+                  "pathTemplate": "/inventory/low-stock",
+                  "handlerKind": "SQL",
+                  "datasourceId": "demo-sqlite",
+                  "sqlTemplate": "SELECT id, sku, name, category, price, stock, status FROM Inventory WHERE stock <= :threshold ORDER BY stock ASC",
+                  "defaultParams": { "threshold": 50 },
+                  "description": "Declarative SQL endpoint returning items with stock <= :threshold"
+                },
+                {
+                  "endpointId": "ep-inventory-list",
+                  "method": "GET",
+                  "pathTemplate": "/inventory/items",
+                  "handlerKind": "TABLE_RESOURCE",
+                  "datasourceId": "demo-sqlite",
+                  "tableName": "Inventory",
+                  "description": "List Inventory rows as a REST collection"
+                },
+                {
+                  "endpointId": "ep-inventory-get",
+                  "method": "GET",
+                  "pathTemplate": "/inventory/items/:id",
+                  "handlerKind": "TABLE_RESOURCE",
+                  "datasourceId": "demo-sqlite",
+                  "tableName": "Inventory",
+                  "description": "Fetch a single Inventory row by primary key"
+                },
+                {
+                  "endpointId": "ep-inventory-create",
+                  "method": "POST",
+                  "pathTemplate": "/inventory/items",
+                  "handlerKind": "TABLE_RESOURCE",
+                  "datasourceId": "demo-sqlite",
+                  "tableName": "Inventory",
+                  "description": "Create an Inventory item through hook-guarded INSERT"
+                },
+                {
+                  "endpointId": "ep-inventory-put",
+                  "method": "PUT",
+                  "pathTemplate": "/inventory/items/:id",
+                  "handlerKind": "TABLE_RESOURCE",
+                  "datasourceId": "demo-sqlite",
+                  "tableName": "Inventory",
+                  "description": "Update an Inventory item through hook-guarded PUT"
+                },
+                {
+                  "endpointId": "ep-inventory-delete",
+                  "method": "DELETE",
+                  "pathTemplate": "/inventory/items/:id",
+                  "handlerKind": "TABLE_RESOURCE",
+                  "datasourceId": "demo-sqlite",
+                  "tableName": "Inventory",
+                  "description": "Delete an Inventory item through hook-guarded DELETE"
+                }
+              ]
+            }
+            """;
 
     public static void bootstrap(
             Path dataDir,
@@ -67,6 +157,7 @@ public final class DemoBootstrapper {
             JdbcDataService dataService,
             GitRepositoryManager gitManager,
             HookRegistry hookRegistry,
+            GitEndpointManifestLoader manifestLoader,
             String runtimeMode) throws Exception {
         Files.createDirectories(dataDir);
 
@@ -104,16 +195,18 @@ public final class DemoBootstrapper {
             log.info("Seeded sample Inventory rows in {}", dbFile);
         }
 
-        // 2. Seed Git-as-a-Database logic repository
+        // 2. Seed Git-as-a-Database logic repository (single initial commit with plugin + REST manifest)
         Path repoDir = dataDir.resolve("repos").resolve(DEMO_REPO_NAME);
         gitManager.registerOrInitRepo(DEMO_REPO_NAME, repoDir);
         String commitHash = gitManager.getHeadCommitHash(DEMO_REPO_NAME).orElse(null);
         if (commitHash == null) {
-            commitHash = gitManager.upsertFileAndCommit(
+            Map<String, String> initialFiles = new LinkedHashMap<>();
+            initialFiles.put("plugins/PriceGuardPlugin.java", PRICE_GUARD_SOURCE);
+            initialFiles.put(GitEndpointManifestLoader.DEFAULT_MANIFEST_PATH, DEMO_ENDPOINTS_MANIFEST);
+            commitHash = gitManager.upsertFilesAndCommit(
                     DEMO_REPO_NAME,
-                    "plugins/PriceGuardPlugin.java",
-                    PRICE_GUARD_SOURCE,
-                    "Initial commit: add PriceGuardPlugin (20% price hike guard)",
+                    initialFiles,
+                    "Initial commit: add PriceGuardPlugin and REST endpoints.json manifest",
                     "Datasheet System",
                     "system@datasheet.local");
         }
@@ -129,6 +222,11 @@ public final class DemoBootstrapper {
                 DEMO_REPO_NAME,
                 commitHash,
                 runtimeMode));
+
+        // 4. Load hosted REST endpoints from Git manifest
+        if (manifestLoader != null) {
+            manifestLoader.loadAllRepos();
+        }
 
         log.info("Demo vertical slice ready: datasource='{}', table='{}', gitRepo='{}' @ {}",
                 DEMO_DATASOURCE_ID, DEMO_TABLE_NAME, DEMO_REPO_NAME, commitHash.substring(0, 8));

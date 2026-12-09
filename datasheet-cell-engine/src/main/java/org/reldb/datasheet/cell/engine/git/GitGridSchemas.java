@@ -1,5 +1,7 @@
 package org.reldb.datasheet.cell.engine.git;
 
+import lombok.AccessLevel;
+import lombok.NoArgsConstructor;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
@@ -9,14 +11,12 @@ import java.util.List;
 /**
  * Virtual relational schemas projecting Git repositories as Datasheet grids.
  */
+@NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class GitGridSchemas {
 
     public static final String TABLE_COMMITS = "Commits";
     public static final String TABLE_BRANCHES = "Branches";
     public static final String TABLE_SOURCE_FILES = "Source_Files";
-
-    private GitGridSchemas() {
-    }
 
     public static List<String> virtualTables() {
         return List.of(TABLE_COMMITS, TABLE_BRANCHES, TABLE_SOURCE_FILES);

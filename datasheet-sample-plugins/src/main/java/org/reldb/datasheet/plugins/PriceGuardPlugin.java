@@ -1,5 +1,7 @@
 package org.reldb.datasheet.plugins;
 
+import lombok.AccessLevel;
+import lombok.Getter;
 import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
 import org.reldb.datasheet.cell.sdk.CellPlugin;
@@ -15,7 +17,8 @@ public class PriceGuardPlugin implements CellPlugin {
 
     private static final double MAX_INCREASE_FACTOR = 1.20;
 
-    private CellContext ctx;
+    @Getter(AccessLevel.PROTECTED)
+    private CellContext context;
 
     @Override
     public String getName() {
@@ -24,7 +27,7 @@ public class PriceGuardPlugin implements CellPlugin {
 
     @Override
     public void onAttach(CellContext context) {
-        this.ctx = context;
+        this.context = context;
     }
 
     @Override
@@ -55,9 +58,5 @@ public class PriceGuardPlugin implements CellPlugin {
             }
         }
         return ActionResponse.approve();
-    }
-
-    protected CellContext getContext() {
-        return ctx;
     }
 }

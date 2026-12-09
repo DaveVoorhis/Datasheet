@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import io.vertx.ext.web.RoutingContext;
+import lombok.AccessLevel;
+import lombok.NoArgsConstructor;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -11,14 +13,12 @@ import java.util.Map;
 /**
  * Shared Jackson serialization and HTTP JSON response helpers for Vert.x routes.
  */
+@NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class JsonSupport {
 
     public static final ObjectMapper MAPPER = new ObjectMapper()
             .registerModule(new JavaTimeModule())
             .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-
-    private JsonSupport() {
-    }
 
     public static void sendJson(RoutingContext ctx, int statusCode, Object payload) {
         try {

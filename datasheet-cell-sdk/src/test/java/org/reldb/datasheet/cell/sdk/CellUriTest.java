@@ -2,9 +2,13 @@ package org.reldb.datasheet.cell.sdk;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.Map;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CellUriTest {
 
@@ -15,7 +19,10 @@ class CellUriTest {
         assertEquals("inventory", uri.getDatasourceId());
         assertEquals("products", uri.getTableName());
         assertNull(uri.getFunctionName());
+        assertFalse(uri.isEndpointUri());
+        assertFalse(uri.isRestResourceUri());
         assertEquals("ds://local-cell/inventory/products", uri.toString());
+        assertEquals(uri, CellUri.forTable("local-cell", "inventory", "products"));
     }
 
     @Test
@@ -25,6 +32,32 @@ class CellUriTest {
         assertEquals("PriceGuardPlugin", uri.getFunctionName());
         assertNull(uri.getDatasourceId());
         assertEquals("ds://central-cell/PriceGuardPlugin", uri.toString());
+        assertEquals(uri, CellUri.forFunction("central-cell", "PriceGuardPlugin"));
+    }
+
+    @Test
+    void parsesEndpointUriWithQueryParams() {
+        CellUri uri = CellUri.parse("ds://pricing-cell/endpoints/quotes/SKU-1001?qty=10&discount=0.05");
+        assertEquals("pricing-cell", uri.getCellId());
+        assertTrue(uri.isEndpointUri());
+        assertEquals("/quotes/SKU-1001", uri.getEndpointPath());
+        assertEquals("10", uri.getQueryParams().get("qty"));
+        assertEquals("0.05", uri.getQueryParams().get("discount"));
+        assertEquals("ds://pricing-cell/endpoints/quotes/SKU-1001?qty=10&discount=0.05", uri.toString());
+        assertEquals("ds://pricing-cell/endpoints/quotes/SKU-1001",
+                CellUri.forEndpoint("pricing-cell", "/quotes/SKU-1001").toString());
+        assertEquals(uri, CellUri.forEndpoint("pricing-cell", "/quotes/SKU-1001",
+                Map.of("qty", "10", "discount", "0.05")));
+    }
+
+    @Test
+    void parsesRestResourceUri() {
+        CellUri uri = CellUri.parse("ds://local-cell/rest:partner-api/catalog/items/42");
+        assertEquals("local-cell", uri.getCellId());
+        assertTrue(uri.isRestResourceUri());
+        assertEquals("partner-api", uri.getRestDatasourceId());
+        assertEquals("/catalog/items/42", uri.getRestRelativePath());
+        assertEquals(uri, CellUri.forRestResource("local-cell", "partner-api", "/catalog/items/42"));
     }
 
     @Test

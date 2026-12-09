@@ -1,5 +1,7 @@
 package org.reldb.datasheet.cell.engine.tx;
 
+import lombok.RequiredArgsConstructor;
+
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -12,14 +14,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * eventual consistency across Cells, while enlisted operations coordinate prepare/commit/rollback
  * through this service.</p>
  */
+@RequiredArgsConstructor
 public class TransactionCoordinator {
 
     private final String cellId;
     private final Map<String, DistributedTransaction> transactions = new ConcurrentHashMap<>();
-
-    public TransactionCoordinator(String cellId) {
-        this.cellId = cellId;
-    }
 
     public DistributedTransaction begin() {
         String txId = "tx-" + UUID.randomUUID();

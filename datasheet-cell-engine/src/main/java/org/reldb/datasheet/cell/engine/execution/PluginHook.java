@@ -28,6 +28,6 @@ public record PluginHook(
             return false;
         }
         return columnName == null || columnName.isBlank()
-                || (column != null && columnName.equalsIgnoreCase(column));
+                || columnName.equalsIgnoreCase(column);
     }
 }

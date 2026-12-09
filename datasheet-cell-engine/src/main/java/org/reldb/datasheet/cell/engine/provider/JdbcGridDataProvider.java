@@ -1,0 +1,70 @@
+package org.reldb.datasheet.cell.engine.provider;
+
+import lombok.RequiredArgsConstructor;
+import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
+import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
+import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
+import org.reldb.datasheet.cell.sdk.QueryResult;
+import org.reldb.datasheet.cell.sdk.TableMetadata;
+
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * {@link GridDataProvider} implementation backed by JDBC/ODBC datasources.
+ */
+@RequiredArgsConstructor
+public class JdbcGridDataProvider implements GridDataProvider {
+
+    private final DatasourceCatalog catalog;
+    private final SchemaIntrospector introspector;
+    private final JdbcDataService dataService;
+
+    @Override
+    public boolean supportsDatasource(String datasourceId) {
+        return datasourceId != null && catalog.exists(datasourceId);
+    }
+
+    @Override
+    public TableMetadata inspectTable(String datasourceId, String tableName) throws Exception {
+        return introspector.inspectTable(datasourceId, tableName);
+    }
+
+    @Override
+    public QueryResult listRows(
+            String datasourceId,
+            String tableName,
+            Map<String, String> queryParams,
+            int limit,
+            int offset,
+            String sortBy,
+            String sortDir) throws Exception {
+        return dataService.listRows(datasourceId, tableName, limit, offset, sortBy, sortDir);
+    }
+
+    @Override
+    public Optional<Map<String, Object>> findByPrimaryKey(String datasourceId, String tableName, String primaryKey) throws Exception {
+        return dataService.findByPrimaryKey(datasourceId, tableName, primaryKey);
+    }
+
+    @Override
+    public Map<String, Object> insertRow(String datasourceId, String tableName, Map<String, Object> values, String txId) throws Exception {
+        return dataService.insertRow(datasourceId, tableName, values);
+    }
+
+    @Override
+    public int updateRow(
+            String datasourceId,
+            String tableName,
+            String primaryKey,
+            Map<String, Object> updates,
+            String methodOverride,
+            String txId) throws Exception {
+        return dataService.updateRow(datasourceId, tableName, primaryKey, updates);
+    }
+
+    @Override
+    public int deleteRow(String datasourceId, String tableName, String primaryKey, String txId) throws Exception {
+        return dataService.deleteRow(datasourceId, tableName, primaryKey);
+    }
+}

@@ -1,11 +1,13 @@
 package org.reldb.datasheet.cell.engine.execution;
 
+import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
 import org.reldb.datasheet.cell.sdk.CellPlugin;
+import org.reldb.datasheet.cell.sdk.EndpointRequest;
+import org.reldb.datasheet.cell.sdk.EndpointResponse;
+import org.reldb.datasheet.cell.sdk.RestEndpointPlugin;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.util.List;
 import java.util.Map;
@@ -13,12 +15,12 @@ import java.util.ServiceLoader;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Runs {@link CellPlugin} implementations in-process via Java's {@link ServiceLoader}
- * (plus programmatic registration). Ideal for local development and fast integration tests.
+ * Runs {@link CellPlugin} and {@link RestEndpointPlugin} implementations in-process via
+ * Java's {@link ServiceLoader} (plus programmatic registration). Ideal for local development
+ * and fast integration tests.
  */
+@Slf4j
 public class InProcessLogicExecutor implements LogicExecutor {
-
-    private static final Logger log = LoggerFactory.getLogger(InProcessLogicExecutor.class);
 
     private final Map<String, CellPlugin> plugins = new ConcurrentHashMap<>();
 
@@ -45,6 +47,19 @@ public class InProcessLogicExecutor implements LogicExecutor {
         }
         plugin.onAttach(context);
         return plugin.handleTrigger(event);
+    }
+
+    @Override
+    public EndpointResponse executeEndpoint(String pluginName, EndpointRequest request, CellContext context) {
+        CellPlugin plugin = plugins.get(pluginName);
+        if (plugin == null) {
+            return EndpointResponse.error(404, "CellPlugin not found: " + pluginName);
+        }
+        if (!(plugin instanceof RestEndpointPlugin restPlugin)) {
+            return EndpointResponse.error(400, "Plugin does not implement RestEndpointPlugin: " + pluginName);
+        }
+        restPlugin.onAttach(context);
+        return restPlugin.handleRequest(request);
     }
 
     @Override

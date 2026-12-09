@@ -36,6 +36,7 @@
         <logback.version>1.6.8</logback.version>
         <junit.version>5.11.4</junit.version>
         <lombok.version>1.18.48</lombok.version>
+        <playwright.version>1.65.2</playwright.version>
     </properties>
 
     <dependencyManagement>
@@ -121,6 +122,12 @@
                 <version>${junit.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>com.microsoft.playwright</groupId>
+                <artifactId>playwright</artifactId>
+                <version>${playwright.version}</version>
+                <scope>test</scope>
             </dependency>
         </dependencies>
     </dependencyManagement>

@@ -124,6 +124,13 @@ const state = {
     dirtyEdits: new Map(), // key: `${pk}::${col}` -> { pk, col, value }
     pendingInserts: [], // Array of { tempId: number, values: Record<string, any>, touched: Set<string> }
     nextTempRowId: 1,
+    sortSpecs: [], // Array of { col: string, dir: 'asc'|'desc' }
+    colFilters: {}, // Record<string, string>
+    globalFilter: "",
+    showFilterRow: true,
+    colWidths: {}, // Record<viewKey, Record<colName, number>>
+    activeCell: null, // { rowIdx: number, colName: string, isNew?: boolean }
+    selectedRowIdx: null,
     modalMode: null, // 'git' | 'json-cell' | 'openapi' | 'new-endpoint'
     /** @type {any} */
     modalContext: null,
@@ -145,14 +152,23 @@ const els = {
     hooksList: document.getElementById("hooks-list"),
     gridTitle: document.getElementById("grid-title"),
     gridSubtitle: document.getElementById("grid-subtitle"),
+    gridColgroup: document.getElementById("grid-colgroup"),
     gridHead: document.getElementById("grid-head"),
     gridBody: document.getElementById("grid-body"),
+    gridBar: document.getElementById("grid-bar"),
+    gridSearchInput: document.getElementById("grid-search-input"),
+    gridSearchClear: document.getElementById("grid-search-clear"),
+    toggleFiltersBtn: document.getElementById("toggle-filters-btn"),
+    clearFiltersBtn: document.getElementById("clear-filters-btn"),
+    gridStats: document.getElementById("grid-stats"),
+    gridActiveCell: document.getElementById("grid-active-cell"),
     banner: document.getElementById("banner"),
     pluginStrip: document.getElementById("plugin-strip"),
     paramsBar: document.getElementById("params-bar"),
     addColumnBtn: document.getElementById("add-column-btn"),
     addRowBtn: document.getElementById("add-row-btn"),
     refreshBtn: document.getElementById("refresh-btn"),
+    discardBtn: document.getElementById("discard-btn"),
     commitBtn: document.getElementById("commit-btn"),
     openapiBtn: document.getElementById("openapi-btn"),
     newEndpointBtn: document.getElementById("new-endpoint-btn"),
@@ -451,11 +467,22 @@ function resetPendingChanges() {
     updateCommitButton();
 }
 
+function resetViewGridState() {
+    state.sortSpecs = [];
+    state.colFilters = {};
+    state.globalFilter = "";
+    state.activeCell = null;
+    state.selectedRowIdx = null;
+    els.gridSearchInput.value = "";
+    updateFilterBarControls();
+}
+
 async function openSqlTable(datasourceId, tableName) {
     clearBanner();
     state.activeView = { kind: "sql", id: datasourceId, table: tableName };
     state.schema = null;
     resetPendingChanges();
+    resetViewGridState();
     highlightActiveNav();
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
@@ -467,6 +494,7 @@ async function openRestResource(restId, resourceMeta) {
     clearBanner();
     state.activeView = { kind: "rest", id: restId, table: resourceMeta.name, meta: resourceMeta };
     resetPendingChanges();
+    resetViewGridState();
     highlightActiveNav();
     updateContextualControls();
 
@@ -540,6 +568,30 @@ async function reloadActiveViewRows() {
         els.gridSubtitle.textContent = `ds://${state.cellInfo.cellId}/endpoints/* · ${state.rows.length} hosted REST route(s)`;
         renderPluginStrip([]);
         renderGrid();
+    } else if (kind === "git") {
+        const endpointMap = {
+            Commits: "commits",
+            Branches: "branches",
+            Source_Files: "files"
+        };
+        const [schemaRes, rowsRes] = await Promise.all([
+            apiJson(`/api/v1/logic/repos/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/schema`),
+            apiJson(`/api/v1/logic/repos/${encodeURIComponent(id)}/${endpointMap[table]}`)
+        ]);
+
+        if (!schemaRes.ok || !rowsRes.ok) {
+            showBanner("error", "Failed to load Git virtual table.");
+            return;
+        }
+
+        state.schema = schemaRes.data;
+        state.rows = rowsRes.data.rows || [];
+        els.gridTitle.textContent = `git:${id} / ${table}`;
+        els.gridSubtitle.textContent = `Git-as-a-Database · ${state.rows.length} rows`;
+        renderPluginStrip([]);
+        renderGrid();
+    } else if (kind === "rest-ops") {
+        renderGrid();
     }
 }
 
@@ -547,6 +599,7 @@ function openRestOperationsGrid(restSource) {
     clearBanner();
     state.activeView = { kind: "rest-ops", id: restSource.id, table: "Operations", meta: restSource };
     resetPendingChanges();
+    resetViewGridState();
     highlightActiveNav();
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
@@ -619,57 +672,24 @@ async function openEndpointsGrid() {
     clearBanner();
     state.activeView = { kind: "endpoints", id: "cell:system", table: "Endpoints" };
     resetPendingChanges();
+    resetViewGridState();
     highlightActiveNav();
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    const [schemaRes, rowsRes] = await Promise.all([
-        apiJson("/api/v1/endpoints/schema"),
-        apiJson("/api/v1/endpoints/rows")
-    ]);
-
-    if (!schemaRes.ok || !rowsRes.ok) {
-        showBanner("error", "Failed to load Hosted Endpoints grid.");
-        return;
-    }
-
-    state.schema = schemaRes.data;
-    state.rows = rowsRes.data.rows || [];
-    els.gridTitle.textContent = "cell:system / Endpoints";
-    els.gridSubtitle.textContent = `ds://${state.cellInfo.cellId}/endpoints/* · ${state.rows.length} hosted REST route(s)`;
-    renderPluginStrip([]);
-    renderGrid();
+    await reloadActiveViewRows();
 }
 
 async function openGitTable(repoName, virtualTable) {
     clearBanner();
     state.activeView = { kind: "git", id: repoName, table: virtualTable };
     resetPendingChanges();
+    resetViewGridState();
     highlightActiveNav();
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    const endpointMap = {
-        Commits: "commits",
-        Branches: "branches",
-        Source_Files: "files"
-    };
-    const [schemaRes, rowsRes] = await Promise.all([
-        apiJson(`/api/v1/logic/repos/${encodeURIComponent(repoName)}/tables/${encodeURIComponent(virtualTable)}/schema`),
-        apiJson(`/api/v1/logic/repos/${encodeURIComponent(repoName)}/${endpointMap[virtualTable]}`)
-    ]);
-
-    if (!schemaRes.ok || !rowsRes.ok) {
-        showBanner("error", "Failed to load Git virtual table.");
-        return;
-    }
-
-    state.schema = schemaRes.data;
-    state.rows = rowsRes.data.rows || [];
-    els.gridTitle.textContent = `git:${repoName} / ${virtualTable}`;
-    els.gridSubtitle.textContent = `Git-as-a-Database · ${state.rows.length} rows`;
-    renderPluginStrip([]);
-    renderGrid();
+    await reloadActiveViewRows();
 }
 
 function renderPluginStrip(plugins) {
@@ -692,8 +712,372 @@ function isEditableView() {
     );
 }
 
+function activeViewKey() {
+    if (!state.activeView) return "";
+    return `${state.activeView.kind}:${state.activeView.id}:${state.activeView.table}`;
+}
+
+function isNumericType(dsType) {
+    return dsType === "INTEGER" || dsType === "DECIMAL";
+}
+
+function defaultColWidth(col) {
+    if (col.datasheetType === "BOOLEAN") return 92;
+    if (col.datasheetType === "INTEGER") return 105;
+    if (col.datasheetType === "DECIMAL") return 115;
+    if (col.datasheetType === "JSON") return 210;
+    if (col.name === "description" || col.name === "sqlTemplate" || col.name === "content") return 260;
+    if (col.name === "name" || col.name === "pathTemplate" || col.name === "path") return 195;
+    return 155;
+}
+
+function getColWidth(col) {
+    const viewWidths = state.colWidths[activeViewKey()];
+    if (viewWidths && typeof viewWidths[col.name] === "number") {
+        return viewWidths[col.name];
+    }
+    return defaultColWidth(col);
+}
+
+function setColWidth(colName, widthPx) {
+    const key = activeViewKey();
+    if (!key) return;
+    if (!state.colWidths[key]) {
+        state.colWidths[key] = {};
+    }
+    state.colWidths[key][colName] = Math.max(70, Math.round(widthPx));
+}
+
+function getEffectiveCellValue(row, colName, pkCol) {
+    const pkVal = pkCol ? row[pkCol] : null;
+    if (pkVal !== null) {
+        const edit = state.dirtyEdits.get(`${pkVal}::${colName}`);
+        if (edit) return edit.value;
+    }
+    return row[colName];
+}
+
+function valueToFilterString(val) {
+    if (val == null) return "";
+    if (typeof val === "object") return JSON.stringify(val);
+    return String(val);
+}
+
+function matchesColumnFilter(val, rawExpr, col) {
+    const expr = String(rawExpr ?? "").trim();
+    if (!expr) return true;
+
+    if (col.datasheetType === "BOOLEAN") {
+        const boolVal = val === true || val === 1 || String(val).toLowerCase() === "true";
+        if (expr === "true") return boolVal;
+        if (expr === "false") return !boolVal;
+    }
+
+    const lower = expr.toLowerCase();
+    const isEmptyVal = val == null || String(val).trim() === "";
+    if (lower === "=null" || lower === "is:null" || lower === "=empty") {
+        return isEmptyVal;
+    }
+    if (lower === "!null" || lower === "not:null" || lower === "!empty") {
+        return !isEmptyVal;
+    }
+
+    // Range syntax: min..max (supports decimals and dates)
+    const rangeIdx = expr.indexOf("..");
+    if (rangeIdx > 0 && rangeIdx < expr.length - 2 && expr.indexOf("..", rangeIdx + 2) === -1) {
+        const loRaw = expr.slice(0, rangeIdx).trim();
+        const hiRaw = expr.slice(rangeIdx + 2).trim();
+        if (loRaw && hiRaw) {
+            if (isEmptyVal) return false;
+            if (isNumericType(col.datasheetType) || (!Number.isNaN(Number(loRaw)) && !Number.isNaN(Number(hiRaw)) && !Number.isNaN(Number(val)))) {
+                const num = Number(val);
+                const lo = Number(loRaw);
+                const hi = Number(hiRaw);
+                return Number.isFinite(num) && Number.isFinite(lo) && Number.isFinite(hi) && num >= lo && num <= hi;
+            }
+            const s = valueToFilterString(val).toLowerCase();
+            return s >= loRaw.toLowerCase() && s <= hiRaw.toLowerCase();
+        }
+    }
+
+    // Comparison operators: >=, <=, !=, >, <, =
+    const opMatch = expr.match(/^(>=|<=|!=|>|<|=)\s*(.+)$/);
+    if (opMatch) {
+        const [, op, operand] = opMatch;
+        const opLower = operand.trim().toLowerCase();
+        if (isNumericType(col.datasheetType) && !isEmptyVal && !Number.isNaN(Number(operand)) && !Number.isNaN(Number(val))) {
+            const left = Number(val);
+            const right = Number(operand);
+            switch (op) {
+                case ">": return left > right;
+                case ">=": return left >= right;
+                case "<": return left < right;
+                case "<=": return left <= right;
+                case "=": return left === right;
+                case "!=": return left !== right;
+            }
+        }
+        const leftStr = valueToFilterString(val).trim().toLowerCase();
+        switch (op) {
+            case "=": return leftStr === opLower;
+            case "!=": return leftStr !== opLower;
+            case ">": return leftStr > opLower;
+            case ">=": return leftStr >= opLower;
+            case "<": return leftStr < opLower;
+            case "<=": return leftStr <= opLower;
+        }
+    }
+
+    // Negation prefix: !term
+    if (expr.startsWith("!") && expr.length > 1) {
+        const term = expr.slice(1).trim().toLowerCase();
+        return !valueToFilterString(val).toLowerCase().includes(term);
+    }
+
+    return valueToFilterString(val).toLowerCase().includes(lower);
+}
+
+function matchesGlobalFilter(row, query, columns, pkCol) {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    for (const col of columns) {
+        const val = getEffectiveCellValue(row, col.name, pkCol);
+        if (valueToFilterString(val).toLowerCase().includes(q)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function compareGridValues(a, b, col, dir) {
+    const aEmpty = a == null || String(a).trim() === "";
+    const bEmpty = b == null || String(b).trim() === "";
+    if (aEmpty && bEmpty) return 0;
+    if (aEmpty) return 1; // Keep blanks at bottom regardless of sort direction
+    if (bEmpty) return -1;
+
+    let cmp;
+    if (isNumericType(col.datasheetType)) {
+        const na = Number(a);
+        const nb = Number(b);
+        if (Number.isFinite(na) && Number.isFinite(nb)) {
+            cmp = na - nb;
+        } else {
+            cmp = String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
+        }
+    } else if (col.datasheetType === "BOOLEAN") {
+        const ba = (a === true || a === 1 || String(a).toLowerCase() === "true") ? 1 : 0;
+        const bb = (b === true || b === 1 || String(b).toLowerCase() === "true") ? 1 : 0;
+        cmp = ba - bb;
+    } else if (col.datasheetType === "DATE" || col.datasheetType === "TIMESTAMP") {
+        const ta = Date.parse(String(a));
+        const tb = Date.parse(String(b));
+        if (!Number.isNaN(ta) && !Number.isNaN(tb)) {
+            cmp = ta - tb;
+        } else {
+            cmp = String(a).localeCompare(String(b));
+        }
+    } else {
+        cmp = valueToFilterString(a).localeCompare(valueToFilterString(b), undefined, { numeric: true, sensitivity: "base" });
+    }
+    return dir === "desc" ? -cmp : cmp;
+}
+
+function getProcessedRows() {
+    const schema = state.schema;
+    if (!schema) return [];
+    const columns = schema.columns || [];
+    const pkCol = (schema.primaryKeyColumns && schema.primaryKeyColumns[0]) || null;
+
+    let list = state.rows.filter(row => {
+        if (!matchesGlobalFilter(row, state.globalFilter, columns, pkCol)) {
+            return false;
+        }
+        for (const col of columns) {
+            const f = state.colFilters[col.name];
+            if (f && !matchesColumnFilter(getEffectiveCellValue(row, col.name, pkCol), f, col)) {
+                return false;
+            }
+        }
+        return true;
+    });
+
+    if (state.sortSpecs.length > 0) {
+        const colByName = new Map(columns.map(c => [c.name, c]));
+        list = [...list].sort((rowA, rowB) => {
+            for (const spec of state.sortSpecs) {
+                const col = colByName.get(spec.col);
+                if (!col) continue;
+                const cmp = compareGridValues(
+                    getEffectiveCellValue(rowA, col.name, pkCol),
+                    getEffectiveCellValue(rowB, col.name, pkCol),
+                    col,
+                    spec.dir
+                );
+                if (cmp !== 0) return cmp;
+            }
+            return 0;
+        });
+    }
+
+    return list;
+}
+
+function toggleColumnSort(colName, multi) {
+    const idx = state.sortSpecs.findIndex(s => s.col === colName);
+    if (!multi) {
+        if (idx === -1 || state.sortSpecs.length > 1) {
+            state.sortSpecs = [{ col: colName, dir: "asc" }];
+        } else if (state.sortSpecs[0].dir === "asc") {
+            state.sortSpecs = [{ col: colName, dir: "desc" }];
+        } else {
+            state.sortSpecs = [];
+        }
+    } else {
+        if (idx === -1) {
+            state.sortSpecs.push({ col: colName, dir: "asc" });
+        } else if (state.sortSpecs[idx].dir === "asc") {
+            state.sortSpecs[idx].dir = "desc";
+        } else {
+            state.sortSpecs.splice(idx, 1);
+        }
+    }
+    state.selectedRowIdx = null;
+    state.activeCell = null;
+    updateFilterBarControls();
+    renderGrid();
+}
+
+function hasActiveFiltersOrSort() {
+    if (state.globalFilter.trim() !== "") return true;
+    if (state.sortSpecs.length > 0) return true;
+    return Object.values(state.colFilters).some(v => String(v ?? "").trim() !== "");
+}
+
+function updateFilterBarControls() {
+    if (!els.gridBar) return;
+    els.gridSearchClear.classList.toggle("hidden", state.globalFilter === "");
+    els.clearFiltersBtn.classList.toggle("hidden", !hasActiveFiltersOrSort());
+    els.toggleFiltersBtn.classList.toggle("active", state.showFilterRow);
+}
+
+function clearAllFilters() {
+    state.globalFilter = "";
+    state.colFilters = {};
+    state.sortSpecs = [];
+    state.selectedRowIdx = null;
+    state.activeCell = null;
+    els.gridSearchInput.value = "";
+    updateFilterBarControls();
+    renderGrid();
+}
+
+function formatStatNum(n) {
+    if (!Number.isFinite(n)) return "";
+    return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/\.?0+$/, "");
+}
+
+function updateGridStats(visibleRows) {
+    if (!state.schema) return;
+    const total = state.rows.length;
+    const shown = visibleRows.length;
+    const parts = [];
+    if (shown !== total) {
+        parts.push(`${shown} of ${total} rows`);
+    } else {
+        parts.push(`${total} row${total === 1 ? "" : "s"}`);
+    }
+    if (state.pendingInserts.length > 0) {
+        parts.push(`${state.pendingInserts.length} new`);
+    }
+    if (state.sortSpecs.length > 0) {
+        const sortDesc = state.sortSpecs.map(s => `${s.col} ${s.dir === "asc" ? "▲" : "▼"}`).join(", ");
+        parts.push(`Sort: ${sortDesc}`);
+    }
+    els.gridStats.textContent = parts.join(" · ");
+
+    if (!state.activeCell) {
+        els.gridActiveCell.textContent = "";
+        return;
+    }
+
+    const { rowIdx, colName, isNew } = state.activeCell;
+    const col = (state.schema.columns || []).find(c => c.name === colName);
+    if (!col) {
+        els.gridActiveCell.textContent = "";
+        return;
+    }
+
+    const pkCol = (state.schema.primaryKeyColumns && state.schema.primaryKeyColumns[0]) || null;
+    let label = `${isNew ? "NEW" : `R${rowIdx + 1}`} · ${col.name} (${col.datasheetType})`;
+    if (isNumericType(col.datasheetType) && visibleRows.length > 0) {
+        let sum = 0;
+        let count = 0;
+        for (const r of visibleRows) {
+            const v = getEffectiveCellValue(r, col.name, pkCol);
+            if (v != null && String(v).trim() !== "") {
+                const num = Number(v);
+                if (Number.isFinite(num)) {
+                    sum += num;
+                    count++;
+                }
+            }
+        }
+        if (count > 0) {
+            label += ` · Sum ${formatStatNum(sum)} · Avg ${formatStatNum(sum / count)}`;
+        }
+    }
+    els.gridActiveCell.textContent = label;
+}
+
+function setActiveCell(tr, td, rowIdx, colName, isNew = false) {
+    els.gridBody.querySelectorAll("tr.is-active-row").forEach(el => el.classList.remove("is-active-row"));
+    els.gridBody.querySelectorAll("td.is-active-cell").forEach(el => el.classList.remove("is-active-cell"));
+    if (tr) tr.classList.add("is-active-row");
+    if (td) td.classList.add("is-active-cell");
+    state.activeCell = { rowIdx, colName, isNew };
+    updateGridStats(getProcessedRows());
+}
+
+function focusGridCell(rowIdx, colName) {
+    const escapedCol = CSS.escape(colName);
+    const target = els.gridBody.querySelector(`[data-row-idx="${rowIdx}"][data-col-name="${escapedCol}"]`);
+    if (!target) return;
+    target.focus();
+    if (typeof target.select === "function" && target.tagName === "INPUT" && target.type !== "checkbox") {
+        target.select();
+    }
+}
+
+function startColumnResize(e, colName, colEl, thEl) {
+    e.preventDefault();
+    e.stopPropagation();
+    const resizer = e.currentTarget;
+    resizer.classList.add("resizing");
+    const startX = e.clientX;
+    const startWidth = thEl.getBoundingClientRect().width;
+
+    const onMove = (moveEvent) => {
+        const nextWidth = Math.max(70, Math.round(startWidth + (moveEvent.clientX - startX)));
+        colEl.style.width = `${nextWidth}px`;
+        setColWidth(colName, nextWidth);
+    };
+
+    const onUp = () => {
+        resizer.classList.remove("resizing");
+        document.removeEventListener("mousemove", onMove);
+        document.removeEventListener("mouseup", onUp);
+    };
+
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", onUp);
+}
+
 function renderGrid() {
     const schema = state.schema;
+    if (!schema) return;
+    els.gridBar.classList.remove("hidden");
+
     const pkCol = (schema.primaryKeyColumns && schema.primaryKeyColumns[0]) || null;
     const isEndpoints = state.activeView && state.activeView.kind === "endpoints";
     const isRestOps = state.activeView && state.activeView.kind === "rest-ops";
@@ -702,18 +1086,101 @@ function renderGrid() {
     const showDeleteCol = canInsertOrDeleteRows() && pkCol !== null;
     const showRowActionCol = showDeleteCol || state.pendingInserts.length > 0;
 
+    // 1. Colgroup for predictable, resizable column widths
+    els.gridColgroup.innerHTML = "";
+    const colElements = new Map();
+
+    const colGutter = document.createElement("col");
+    colGutter.style.width = "44px";
+    els.gridColgroup.appendChild(colGutter);
+
+    if (showTryCol) {
+        const cTry = document.createElement("col");
+        cTry.style.width = "70px";
+        els.gridColgroup.appendChild(cTry);
+    }
+    for (const col of schema.columns) {
+        const c = document.createElement("col");
+        c.style.width = `${getColWidth(col)}px`;
+        els.gridColgroup.appendChild(c);
+        colElements.set(col.name, c);
+    }
+    if (showAddCol) {
+        const cAdd = document.createElement("col");
+        cAdd.style.width = "96px";
+        els.gridColgroup.appendChild(cAdd);
+    }
+    if (showRowActionCol) {
+        const cAct = document.createElement("col");
+        cAct.style.width = "76px";
+        els.gridColgroup.appendChild(cAct);
+    }
+
+    // 2. Table Header Row (with sort + column resizers)
     els.gridHead.innerHTML = "";
     const trHead = document.createElement("tr");
+    trHead.className = "header-row";
+
+    const thGutter = document.createElement("th");
+    thGutter.className = "row-gutter-th";
+    thGutter.innerHTML = `#<span class="col-type">ROW</span>`;
+    trHead.appendChild(thGutter);
+
     if (showTryCol) {
         const thAction = document.createElement("th");
         thAction.innerHTML = `Try<span class="col-type">ACTION</span>`;
         trHead.appendChild(thAction);
     }
+
     for (const col of schema.columns) {
         const th = document.createElement("th");
-        th.innerHTML = `${col.name}${col.primaryKey ? " (PK)" : ""}<span class="col-type">${col.datasheetType}</span>`;
+        th.className = "sortable-col";
+        const sortIdx = state.sortSpecs.findIndex(s => s.col === col.name);
+        const sortSpec = sortIdx >= 0 ? state.sortSpecs[sortIdx] : null;
+        if (sortSpec) {
+            th.classList.add("is-sorted");
+        }
+
+        const titleRow = document.createElement("div");
+        titleRow.className = "th-title-row";
+
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "th-name";
+        nameSpan.textContent = `${col.name}${col.primaryKey ? " (PK)" : ""}`;
+        nameSpan.title = `${col.name} (${col.datasheetType}) — Click to sort, Shift+Click for multi-sort`;
+
+        const sortSpan = document.createElement("span");
+        sortSpan.className = "sort-indicator";
+        if (sortSpec) {
+            const prefix = state.sortSpecs.length > 1 ? String(sortIdx + 1) : "";
+            sortSpan.textContent = `${prefix}${sortSpec.dir === "asc" ? "▲" : "▼"}`;
+        } else {
+            sortSpan.textContent = "⇅";
+        }
+
+        titleRow.append(nameSpan, sortSpan);
+
+        const typeSpan = document.createElement("span");
+        typeSpan.className = "col-type";
+        typeSpan.textContent = col.datasheetType;
+
+        const resizer = document.createElement("div");
+        resizer.className = "col-resizer";
+        resizer.title = "Drag to resize column (double-click to reset)";
+        resizer.addEventListener("mousedown", (e) => startColumnResize(e, col.name, colElements.get(col.name), th));
+        resizer.addEventListener("click", (e) => e.stopPropagation());
+        resizer.addEventListener("dblclick", (e) => {
+            e.stopPropagation();
+            const defWidth = defaultColWidth(col);
+            colElements.get(col.name).style.width = `${defWidth}px`;
+            setColWidth(col.name, defWidth);
+        });
+
+        th.append(titleRow, typeSpan, resizer);
+        th.addEventListener("click", (e) => toggleColumnSort(col.name, e.shiftKey));
         trHead.appendChild(th);
     }
+
     if (showAddCol) {
         const thAddCol = document.createElement("th");
         thAddCol.className = "th-add-col";
@@ -734,10 +1201,150 @@ function renderGrid() {
     }
     els.gridHead.appendChild(trHead);
 
+    // 3. Per-column Filter Row (preserved while typing into filter inputs)
+    if (state.showFilterRow && schema.columns.length > 0) {
+        const trFilter = document.createElement("tr");
+        trFilter.className = "filter-row";
+
+        const thGutterFilter = document.createElement("th");
+        thGutterFilter.className = "row-gutter-th";
+        thGutterFilter.title = "Per-column filter row";
+        thGutterFilter.textContent = "⌕";
+        trFilter.appendChild(thGutterFilter);
+
+        if (showTryCol) {
+            trFilter.appendChild(document.createElement("th"));
+        }
+
+        for (const col of schema.columns) {
+            const thF = document.createElement("th");
+            const currentVal = state.colFilters[col.name] ?? "";
+
+            if (col.datasheetType === "BOOLEAN") {
+                const sel = document.createElement("select");
+                sel.className = "col-filter-select";
+                sel.ariaLabel = `Filter ${col.name}`;
+                if (currentVal) sel.classList.add("has-filter");
+                for (const [val, label] of [["", "All"], ["true", "True"], ["false", "False"]]) {
+                    const opt = document.createElement("option");
+                    opt.value = val;
+                    opt.textContent = label;
+                    if (val === currentVal) opt.selected = true;
+                    sel.appendChild(opt);
+                }
+                sel.addEventListener("change", () => {
+                    if (sel.value) state.colFilters[col.name] = sel.value;
+                    else delete state.colFilters[col.name];
+                    state.selectedRowIdx = null;
+                    state.activeCell = null;
+                    sel.classList.toggle("has-filter", Boolean(sel.value));
+                    updateFilterBarControls();
+                    renderGridBody();
+                });
+                thF.appendChild(sel);
+            } else {
+                const fInput = document.createElement("input");
+                fInput.type = "text";
+                fInput.className = "col-filter-input";
+                fInput.ariaLabel = `Filter ${col.name}`;
+                fInput.placeholder = isNumericType(col.datasheetType) ? "e.g. >50, 10..99" : "Filter…";
+                fInput.title = "Filter by substring, !exclude, =null, !null, or > / >= / < / <= / min..max";
+                fInput.value = currentVal;
+                if (currentVal) fInput.classList.add("has-filter");
+                fInput.addEventListener("input", () => {
+                    if (fInput.value) state.colFilters[col.name] = fInput.value;
+                    else delete state.colFilters[col.name];
+                    state.selectedRowIdx = null;
+                    state.activeCell = null;
+                    fInput.classList.toggle("has-filter", fInput.value !== "");
+                    updateFilterBarControls();
+                    renderGridBody();
+                });
+                fInput.addEventListener("keydown", (e) => {
+                    if (e.key === "Escape") {
+                        if (fInput.value !== "") {
+                            fInput.value = "";
+                            delete state.colFilters[col.name];
+                            state.selectedRowIdx = null;
+                            state.activeCell = null;
+                            fInput.classList.remove("has-filter");
+                            updateFilterBarControls();
+                            renderGridBody();
+                        } else {
+                            fInput.blur();
+                        }
+                    }
+                });
+                thF.appendChild(fInput);
+            }
+            trFilter.appendChild(thF);
+        }
+
+        if (showAddCol) {
+            trFilter.appendChild(document.createElement("th"));
+        }
+        if (showRowActionCol) {
+            trFilter.appendChild(document.createElement("th"));
+        }
+        els.gridHead.appendChild(trFilter);
+    }
+
+    updateFilterBarControls();
+    renderGridBody();
+}
+
+function renderGridBody() {
+    const schema = state.schema;
+    if (!schema) return;
+
+    const pkCol = (schema.primaryKeyColumns && schema.primaryKeyColumns[0]) || null;
+    const isEndpoints = state.activeView && state.activeView.kind === "endpoints";
+    const isRestOps = state.activeView && state.activeView.kind === "rest-ops";
+    const showTryCol = isEndpoints || isRestOps;
+    const showAddCol = canAddColumns();
+    const showDeleteCol = canInsertOrDeleteRows() && pkCol !== null;
+    const showRowActionCol = showDeleteCol || state.pendingInserts.length > 0;
+
+    const visibleRows = getProcessedRows();
+    updateGridStats(visibleRows);
+
     els.gridBody.innerHTML = "";
-    for (const row of state.rows) {
+    if (visibleRows.length === 0 && state.pendingInserts.length === 0) {
+        const colSpan = 1 + (showTryCol ? 1 : 0) + schema.columns.length + (showAddCol ? 1 : 0) + (showRowActionCol ? 1 : 0);
+        const trEmpty = document.createElement("tr");
+        trEmpty.className = "grid-empty-row";
+        const tdEmpty = document.createElement("td");
+        tdEmpty.colSpan = colSpan;
+        tdEmpty.textContent = state.rows.length > 0
+            ? "No rows match the active filter(s). Click Clear to show all rows."
+            : (canInsertOrDeleteRows()
+                ? "No rows yet. Click + Add Row to insert a row inline."
+                : "No rows to display.");
+        trEmpty.appendChild(tdEmpty);
+        els.gridBody.appendChild(trEmpty);
+        return;
+    }
+
+    visibleRows.forEach((row, rowIdx) => {
         const tr = document.createElement("tr");
+        if (state.selectedRowIdx === rowIdx) {
+            tr.classList.add("row-selected");
+        }
         const pkVal = pkCol ? row[pkCol] : null;
+
+        // Sticky row number gutter
+        const tdGutter = document.createElement("td");
+        tdGutter.className = "row-gutter-td";
+        tdGutter.textContent = String(rowIdx + 1);
+        tdGutter.title = "Click to select row";
+        tdGutter.addEventListener("click", () => {
+            state.selectedRowIdx = state.selectedRowIdx === rowIdx ? null : rowIdx;
+            els.gridBody.querySelectorAll("tr.row-selected").forEach(el => el.classList.remove("row-selected"));
+            if (state.selectedRowIdx === rowIdx) {
+                tr.classList.add("row-selected");
+            }
+        });
+        tr.appendChild(tdGutter);
 
         if (showTryCol) {
             const tdAct = document.createElement("td");
@@ -757,12 +1364,19 @@ function renderGrid() {
 
         for (const col of schema.columns) {
             const td = document.createElement("td");
+            if (isNumericType(col.datasheetType)) {
+                td.classList.add("num-cell");
+            }
             const val = row[col.name];
             const editKey = pkVal !== null ? `${pkVal}::${col.name}` : null;
             const pendingEdit = editKey ? state.dirtyEdits.get(editKey) : null;
             const displayVal = pendingEdit ? pendingEdit.value : val;
             if (pendingEdit) {
                 td.classList.add("dirty");
+            }
+            if (state.activeCell && !state.activeCell.isNew && state.activeCell.rowIdx === rowIdx && state.activeCell.colName === col.name) {
+                tr.classList.add("is-active-row");
+                td.classList.add("is-active-cell");
             }
 
             if (state.activeView.kind === "git" && state.activeView.table === "Source_Files" && col.name === "content") {
@@ -779,15 +1393,20 @@ function renderGrid() {
                 chip.textContent = pretty.length > 60 ? pretty.slice(0, 60) + "…" : pretty;
                 chip.title = col.editable && isEditableView() ? "Click to edit JSON cell" : "Click to inspect JSON";
                 chip.addEventListener("click", () => {
+                    setActiveCell(tr, td, rowIdx, col.name, false);
                     const latest = editKey && state.dirtyEdits.has(editKey) ? state.dirtyEdits.get(editKey).value : val;
                     openJsonCellModal(pkVal, col, latest, td, chip);
                 });
                 td.appendChild(chip);
             } else if (col.datasheetType === "BOOLEAN" && col.editable && isEditableView() && pkVal !== null) {
+                td.classList.add("bool-cell");
                 const cb = document.createElement("input");
                 cb.type = "checkbox";
+                cb.dataset.rowIdx = String(rowIdx);
+                cb.dataset.colName = col.name;
                 const original = Boolean(val);
                 cb.checked = pendingEdit ? Boolean(pendingEdit.value) : original;
+                cb.addEventListener("focus", () => setActiveCell(tr, td, rowIdx, col.name, false));
                 cb.addEventListener("change", () => {
                     const key = `${pkVal}::${col.name}`;
                     if (cb.checked === original) {
@@ -798,13 +1417,35 @@ function renderGrid() {
                         td.classList.add("dirty");
                     }
                     updateCommitButton();
+                    updateGridStats(visibleRows);
+                });
+                cb.addEventListener("keydown", (e) => {
+                    if (e.key === "ArrowUp") {
+                        e.preventDefault();
+                        focusGridCell(rowIdx - 1, col.name);
+                    } else if (e.key === "ArrowDown") {
+                        e.preventDefault();
+                        focusGridCell(rowIdx + 1, col.name);
+                    }
+                });
+                td.addEventListener("click", (e) => {
+                    if (e.target !== cb) {
+                        cb.checked = !cb.checked;
+                        cb.dispatchEvent(new Event("change"));
+                        cb.focus();
+                    }
                 });
                 td.appendChild(cb);
             } else if (col.editable && isEditableView() && pkVal !== null) {
                 const input = document.createElement("input");
                 input.className = "cell-input";
+                input.dataset.rowIdx = String(rowIdx);
+                input.dataset.colName = col.name;
+                if (col.datasheetType === "INTEGER") input.inputMode = "numeric";
+                else if (col.datasheetType === "DECIMAL") input.inputMode = "decimal";
                 input.value = displayVal ?? "";
                 input.dataset.original = val ?? "";
+                input.addEventListener("focus", () => setActiveCell(tr, td, rowIdx, col.name, false));
                 input.addEventListener("input", () => {
                     const key = `${pkVal}::${col.name}`;
                     if (input.value === input.dataset.original) {
@@ -815,10 +1456,27 @@ function renderGrid() {
                         td.classList.add("dirty");
                     }
                     updateCommitButton();
+                    updateGridStats(visibleRows);
                 });
                 input.addEventListener("keydown", (e) => {
-                    if (e.key === "Enter") {
+                    if (e.key === "Enter" && e.shiftKey) {
+                        e.preventDefault();
+                        focusGridCell(rowIdx + 1, col.name);
+                    } else if (e.key === "Enter") {
                         void commitDirtyEdits();
+                    } else if (e.key === "ArrowUp") {
+                        e.preventDefault();
+                        focusGridCell(rowIdx - 1, col.name);
+                    } else if (e.key === "ArrowDown") {
+                        e.preventDefault();
+                        focusGridCell(rowIdx + 1, col.name);
+                    } else if (e.key === "Escape") {
+                        if (input.value !== input.dataset.original) {
+                            input.value = input.dataset.original;
+                            input.dispatchEvent(new Event("input"));
+                        } else {
+                            input.blur();
+                        }
                     }
                 });
                 td.appendChild(input);
@@ -828,7 +1486,11 @@ function renderGrid() {
                 badge.textContent = val || "GET";
                 td.appendChild(badge);
             } else {
-                td.textContent = val == null ? "" : (typeof val === "object" ? JSON.stringify(val) : String(val));
+                td.classList.add("cell-readonly");
+                const text = val == null ? "" : (typeof val === "object" ? JSON.stringify(val) : String(val));
+                td.textContent = text;
+                td.title = text;
+                td.addEventListener("click", () => setActiveCell(tr, td, rowIdx, col.name, false));
             }
             tr.appendChild(td);
         }
@@ -853,11 +1515,14 @@ function renderGrid() {
         }
 
         els.gridBody.appendChild(tr);
-    }
+    });
 
-    for (const pending of state.pendingInserts) {
-        els.gridBody.appendChild(renderPendingInsertRow(pending, schema, showTryCol, showAddCol, showRowActionCol));
-    }
+    state.pendingInserts.forEach((pending, idx) => {
+        const navRowIdx = visibleRows.length + idx;
+        els.gridBody.appendChild(
+            renderPendingInsertRow(pending, schema, showTryCol, showAddCol, showRowActionCol, navRowIdx, visibleRows)
+        );
+    });
 }
 
 function placeholderForNewCell(col) {
@@ -867,10 +1532,16 @@ function placeholderForNewCell(col) {
     return col.nullable ? "NULL" : "required";
 }
 
-function renderPendingInsertRow(pending, schema, showTryCol, showAddCol, showRowActionCol) {
+function renderPendingInsertRow(pending, schema, showTryCol, showAddCol, showRowActionCol, navRowIdx, visibleRows) {
     const tr = document.createElement("tr");
     tr.className = "new-row";
     tr.dataset.tempId = String(pending.tempId);
+
+    const tdGutter = document.createElement("td");
+    tdGutter.className = "row-gutter-td";
+    tdGutter.textContent = "+";
+    tdGutter.title = "Unsaved new row";
+    tr.appendChild(tdGutter);
 
     if (showTryCol) {
         tr.appendChild(document.createElement("td"));
@@ -879,6 +1550,9 @@ function renderPendingInsertRow(pending, schema, showTryCol, showAddCol, showRow
     for (const col of schema.columns) {
         const td = document.createElement("td");
         td.className = "new-row-cell";
+        if (isNumericType(col.datasheetType)) {
+            td.classList.add("num-cell");
+        }
         const val = pending.values[col.name];
         const isTouched = pending.touched.has(col.name);
         if (isTouched) {
@@ -891,21 +1565,45 @@ function renderPendingInsertRow(pending, schema, showTryCol, showAddCol, showRow
             const pretty = val == null ? "{}" : (typeof val === "string" ? val : JSON.stringify(val));
             chip.textContent = pretty.length > 60 ? pretty.slice(0, 60) + "…" : pretty;
             chip.title = "Click to edit JSON value for new row";
-            chip.addEventListener("click", () => openJsonCellModal(null, col, pending.values[col.name] ?? {}, td, chip, pending));
+            chip.addEventListener("click", () => {
+                setActiveCell(tr, td, navRowIdx, col.name, true);
+                openJsonCellModal(null, col, pending.values[col.name] ?? {}, td, chip, pending);
+            });
             td.appendChild(chip);
         } else if (col.datasheetType === "BOOLEAN") {
+            td.classList.add("bool-cell");
             const cb = document.createElement("input");
             cb.type = "checkbox";
+            cb.dataset.rowIdx = String(navRowIdx);
+            cb.dataset.colName = col.name;
             cb.checked = Boolean(val);
+            cb.addEventListener("focus", () => setActiveCell(tr, td, navRowIdx, col.name, true));
             cb.addEventListener("change", () => {
                 pending.values[col.name] = cb.checked;
                 pending.touched.add(col.name);
                 td.classList.add("dirty");
             });
+            cb.addEventListener("keydown", (e) => {
+                if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    focusGridCell(navRowIdx - 1, col.name);
+                } else if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    focusGridCell(navRowIdx + 1, col.name);
+                }
+            });
+            td.addEventListener("click", (e) => {
+                if (e.target !== cb) {
+                    cb.checked = !cb.checked;
+                    cb.dispatchEvent(new Event("change"));
+                    cb.focus();
+                }
+            });
             td.appendChild(cb);
         } else {
             const input = document.createElement("input");
             input.className = "cell-input";
+            input.dataset.rowIdx = String(navRowIdx);
             input.dataset.colName = col.name;
             input.dataset.autoPk = String(Boolean(col.primaryKey && col.datasheetType === "INTEGER"));
             if (col.datasheetType === "INTEGER") {
@@ -915,6 +1613,7 @@ function renderPendingInsertRow(pending, schema, showTryCol, showAddCol, showRow
             }
             input.placeholder = placeholderForNewCell(col);
             input.value = val ?? "";
+            input.addEventListener("focus", () => setActiveCell(tr, td, navRowIdx, col.name, true));
             input.addEventListener("input", () => {
                 pending.values[col.name] = input.value;
                 if (input.value !== "") {
@@ -923,11 +1622,28 @@ function renderPendingInsertRow(pending, schema, showTryCol, showAddCol, showRow
                     pending.touched.delete(col.name);
                 }
                 td.classList.toggle("dirty", input.value !== "");
+                updateGridStats(visibleRows);
             });
             input.addEventListener("keydown", (e) => {
-                if (e.key === "Enter") {
+                if (e.key === "Enter" && e.shiftKey) {
+                    e.preventDefault();
+                    focusGridCell(navRowIdx + 1, col.name);
+                } else if (e.key === "Enter") {
                     e.preventDefault();
                     void commitDirtyEdits();
+                } else if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    focusGridCell(navRowIdx - 1, col.name);
+                } else if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    focusGridCell(navRowIdx + 1, col.name);
+                } else if (e.key === "Escape") {
+                    if (input.value !== "") {
+                        input.value = "";
+                        input.dispatchEvent(new Event("input"));
+                    } else {
+                        input.blur();
+                    }
                 }
             });
             td.appendChild(input);
@@ -1016,6 +1732,13 @@ function discardPendingInsert(tempId) {
     updateCommitButton();
     renderGrid();
     clearBanner();
+}
+
+function discardAllPendingChanges() {
+    if (state.dirtyEdits.size === 0 && state.pendingInserts.length === 0) return;
+    resetPendingChanges();
+    clearBanner();
+    renderGrid();
 }
 
 function buildInsertPayload(pending, schema) {
@@ -1120,6 +1843,10 @@ function updateCommitButton() {
     const count = state.dirtyEdits.size + state.pendingInserts.length;
     els.commitBtn.textContent = `Commit Changes (${count})`;
     els.commitBtn.disabled = count === 0;
+    if (els.discardBtn) {
+        els.discardBtn.classList.toggle("hidden", count === 0);
+        els.discardBtn.textContent = `Discard (${count})`;
+    }
 }
 
 async function commitDirtyEdits() {
@@ -1857,21 +2584,89 @@ async function submitMountRest() {
 
 // ==================== Event Listeners ====================
 
-els.refreshBtn.addEventListener("click", () => {
+els.refreshBtn.addEventListener("click", async () => {
     if (!state.activeView) return;
-    if (state.activeView.kind === "sql") void openSqlTable(state.activeView.id, state.activeView.table);
-    else if (state.activeView.kind === "rest") void openRestResource(state.activeView.id, state.activeView.meta);
-    else if (state.activeView.kind === "rest-ops") openRestOperationsGrid(state.activeView.meta);
-    else if (state.activeView.kind === "endpoints") void openEndpointsGrid();
-    else void openGitTable(state.activeView.id, state.activeView.table);
+    clearBanner();
+    resetPendingChanges();
+    if (state.activeView.kind === "rest-ops") {
+        await loadCellInfo();
+        const updated = (state.cellInfo?.restDatasources || []).find(r => r.id === state.activeView.id);
+        if (updated) {
+            state.activeView.meta = updated;
+            state.rows = updated.operations || [];
+            els.gridSubtitle.textContent = `${updated.baseUrl} · ${state.rows.length} callable operation(s) (${updated.authType})`;
+        }
+        renderGrid();
+        return;
+    }
+    await reloadActiveViewRows();
 });
 els.addColumnBtn.addEventListener("click", openAddColumnModal);
 els.addRowBtn.addEventListener("click", addPendingRow);
+els.discardBtn.addEventListener("click", discardAllPendingChanges);
 els.commitBtn.addEventListener("click", commitDirtyEdits);
 els.openapiBtn.addEventListener("click", openOpenApiModal);
 els.newEndpointBtn.addEventListener("click", openNewEndpointModal);
 els.connectSqlBtn.addEventListener("click", openConnectSqlModal);
 els.mountRestBtn.addEventListener("click", openMountRestModal);
+
+// Grid search & filter bar events
+els.gridSearchInput.addEventListener("input", () => {
+    state.globalFilter = els.gridSearchInput.value;
+    state.selectedRowIdx = null;
+    state.activeCell = null;
+    updateFilterBarControls();
+    renderGridBody();
+});
+els.gridSearchInput.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+        if (els.gridSearchInput.value !== "") {
+            els.gridSearchInput.value = "";
+            state.globalFilter = "";
+            state.selectedRowIdx = null;
+            state.activeCell = null;
+            updateFilterBarControls();
+            renderGridBody();
+        } else {
+            els.gridSearchInput.blur();
+        }
+    }
+});
+els.gridSearchClear.addEventListener("click", () => {
+    els.gridSearchInput.value = "";
+    state.globalFilter = "";
+    state.selectedRowIdx = null;
+    state.activeCell = null;
+    updateFilterBarControls();
+    renderGridBody();
+    els.gridSearchInput.focus();
+});
+els.toggleFiltersBtn.addEventListener("click", () => {
+    state.showFilterRow = !state.showFilterRow;
+    renderGrid();
+});
+els.clearFiltersBtn.addEventListener("click", clearAllFilters);
+
+// Global keyboard shortcuts (Cmd/Ctrl+S commit, '/' focus search)
+document.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (isEditableView() && (state.dirtyEdits.size + state.pendingInserts.length) > 0) {
+            void commitDirtyEdits();
+        }
+        return;
+    }
+    const target = e.target;
+    const tag = target && target.tagName ? target.tagName.toUpperCase() : "";
+    const inEditable = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(target && target.isContentEditable);
+    const anyModalOpen = [els.codeModal, els.sqlModal, els.tableModal, els.addColModal, els.restModal]
+        .some(m => m && !m.classList.contains("hidden"));
+    if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !inEditable && !anyModalOpen && !els.gridBar.classList.contains("hidden")) {
+        e.preventDefault();
+        els.gridSearchInput.focus();
+        els.gridSearchInput.select();
+    }
+});
 
 els.modalClose.addEventListener("click", () => els.codeModal.classList.add("hidden"));
 els.modalCommitBtn.addEventListener("click", handleModalSave);

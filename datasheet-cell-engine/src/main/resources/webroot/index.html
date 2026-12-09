@@ -61,6 +61,7 @@
                 <button id="openapi-btn" class="btn btn-secondary hidden">OpenAPI 3.1</button>
                 <button id="new-endpoint-btn" class="btn btn-secondary hidden">+ New Endpoint</button>
                 <button id="refresh-btn" class="btn btn-secondary">Refresh</button>
+                <button id="discard-btn" class="btn btn-secondary hidden" title="Discard all unsaved edits and new rows">Discard</button>
                 <button id="commit-btn" class="btn btn-primary" disabled>Commit Changes (0)</button>
             </div>
         </header>
@@ -69,8 +70,24 @@
         <div id="plugin-strip" class="plugin-strip hidden"></div>
         <div id="params-bar" class="params-bar hidden"></div>
 
+        <div id="grid-bar" class="grid-bar hidden">
+            <div class="grid-bar-left">
+                <div class="grid-search-wrap">
+                    <input id="grid-search-input" class="grid-search-input" type="text" aria-label="Filter all columns" placeholder="Filter all columns… ( / )">
+                    <button id="grid-search-clear" class="grid-search-clear hidden" type="button" title="Clear global filter">×</button>
+                </div>
+                <button id="toggle-filters-btn" class="btn-mini active" type="button" title="Toggle per-column filter row">Filters</button>
+                <button id="clear-filters-btn" class="btn-mini hidden" type="button" title="Clear active filters and sorting">Clear</button>
+            </div>
+            <div class="grid-bar-right">
+                <span id="grid-stats" class="grid-stats"></span>
+                <span id="grid-active-cell" class="grid-active-cell"></span>
+            </div>
+        </div>
+
         <div class="grid-container">
             <table id="data-grid" class="data-grid">
+                <colgroup id="grid-colgroup"></colgroup>
                 <thead id="grid-head"></thead>
                 <tbody id="grid-body"></tbody>
             </table>

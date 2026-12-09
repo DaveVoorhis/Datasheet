@@ -122,7 +122,9 @@ const state = {
     schema: null,
     rows: [],
     dirtyEdits: new Map(), // key: `${pk}::${col}` -> { pk, col, value }
-    modalMode: null, // 'git' | 'json-cell' | 'openapi' | 'new-endpoint' | 'add-row'
+    pendingInserts: [], // Array of { tempId: number, values: Record<string, any>, touched: Set<string> }
+    nextTempRowId: 1,
+    modalMode: null, // 'git' | 'json-cell' | 'openapi' | 'new-endpoint'
     /** @type {any} */
     modalContext: null,
     /** @type {any} */
@@ -443,76 +445,108 @@ function updateContextualControls() {
     }
 }
 
+function resetPendingChanges() {
+    state.dirtyEdits.clear();
+    state.pendingInserts = [];
+    updateCommitButton();
+}
+
 async function openSqlTable(datasourceId, tableName) {
     clearBanner();
     state.activeView = { kind: "sql", id: datasourceId, table: tableName };
     state.schema = null;
-    state.dirtyEdits.clear();
-    updateCommitButton();
+    resetPendingChanges();
     highlightActiveNav();
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    const [schemaRes, rowsRes] = await Promise.all([
-        apiJson(`/api/v1/datasources/${encodeURIComponent(datasourceId)}/tables/${encodeURIComponent(tableName)}/schema`),
-        apiJson(`/api/v1/datasources/${encodeURIComponent(datasourceId)}/tables/${encodeURIComponent(tableName)}/rows`)
-    ]);
-
-    if (!schemaRes.ok || !rowsRes.ok) {
-        showBanner("error", "Failed to load SQL table.");
-        return;
-    }
-
-    state.schema = schemaRes.data;
-    state.rows = rowsRes.data.rows || [];
-    updateContextualControls();
-    els.gridTitle.textContent = `${datasourceId} / ${tableName}`;
-    els.gridSubtitle.textContent = `ds://${state.cellInfo.cellId}/${datasourceId}/${tableName} · ${state.rows.length} rows`;
-    renderPluginStrip(state.schema.attachedPlugins || []);
-    renderGrid();
+    await reloadActiveViewRows();
 }
 
 async function openRestResource(restId, resourceMeta) {
     clearBanner();
     state.activeView = { kind: "rest", id: restId, table: resourceMeta.name, meta: resourceMeta };
-    state.dirtyEdits.clear();
-    updateCommitButton();
+    resetPendingChanges();
     highlightActiveNav();
     updateContextualControls();
 
-    const params = new URLSearchParams();
-    for (const qp of resourceMeta.queryParams || []) {
-        const val = state.restParamValues[qp.name] ?? qp.defaultValue ?? "";
-        if (val !== "") {
-            params.set(qp.name, val);
+    await reloadActiveViewRows();
+}
+
+async function reloadActiveViewRows() {
+    if (!state.activeView) return;
+    const { kind, id, table, meta } = state.activeView;
+
+    if (kind === "sql") {
+        const [schemaRes, rowsRes] = await Promise.all([
+            apiJson(`/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/schema`),
+            apiJson(`/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows`)
+        ]);
+
+        if (!schemaRes.ok || !rowsRes.ok) {
+            showBanner("error", "Failed to load SQL table.");
+            return;
         }
+
+        state.schema = schemaRes.data;
+        state.rows = rowsRes.data.rows || [];
+        updateContextualControls();
+        els.gridTitle.textContent = `${id} / ${table}`;
+        els.gridSubtitle.textContent = `ds://${state.cellInfo.cellId}/${id}/${table} · ${state.rows.length} rows`;
+        renderPluginStrip(state.schema.attachedPlugins || []);
+        renderGrid();
+    } else if (kind === "rest") {
+        const params = new URLSearchParams();
+        for (const qp of meta.queryParams || []) {
+            const val = state.restParamValues[qp.name] ?? qp.defaultValue ?? "";
+            if (val !== "") {
+                params.set(qp.name, val);
+            }
+        }
+        const qs = params.toString() ? `?${params.toString()}` : "";
+
+        const [schemaRes, rowsRes] = await Promise.all([
+            apiJson(`/api/v1/rest/${encodeURIComponent(id)}/resources/${encodeURIComponent(meta.name)}/schema`),
+            apiJson(`/api/v1/rest/${encodeURIComponent(id)}/resources/${encodeURIComponent(meta.name)}/rows${qs}`)
+        ]);
+
+        if (!schemaRes.ok || !rowsRes.ok) {
+            showBanner("error", `Failed to load REST resource: ${rowsRes.data.error || schemaRes.data.error || rowsRes.status}`);
+            return;
+        }
+
+        state.schema = schemaRes.data;
+        state.rows = rowsRes.data.rows || [];
+        els.gridTitle.textContent = `rest:${id} / ${meta.name}`;
+        els.gridSubtitle.textContent = `ds://${state.cellInfo.cellId}/rest:${id}/${meta.name} · ${state.rows.length} rows (${meta.updateMethod || "PATCH"})`;
+        renderPluginStrip(state.schema.attachedPlugins || []);
+        renderRestParamsBar(id, meta);
+        renderGrid();
+    } else if (kind === "endpoints") {
+        await loadCellInfo();
+        const [schemaRes, rowsRes] = await Promise.all([
+            apiJson("/api/v1/endpoints/schema"),
+            apiJson("/api/v1/endpoints/rows")
+        ]);
+
+        if (!schemaRes.ok || !rowsRes.ok) {
+            showBanner("error", "Failed to load Hosted Endpoints grid.");
+            return;
+        }
+
+        state.schema = schemaRes.data;
+        state.rows = rowsRes.data.rows || [];
+        els.gridTitle.textContent = "cell:system / Endpoints";
+        els.gridSubtitle.textContent = `ds://${state.cellInfo.cellId}/endpoints/* · ${state.rows.length} hosted REST route(s)`;
+        renderPluginStrip([]);
+        renderGrid();
     }
-    const qs = params.toString() ? `?${params.toString()}` : "";
-
-    const [schemaRes, rowsRes] = await Promise.all([
-        apiJson(`/api/v1/rest/${encodeURIComponent(restId)}/resources/${encodeURIComponent(resourceMeta.name)}/schema`),
-        apiJson(`/api/v1/rest/${encodeURIComponent(restId)}/resources/${encodeURIComponent(resourceMeta.name)}/rows${qs}`)
-    ]);
-
-    if (!schemaRes.ok || !rowsRes.ok) {
-        showBanner("error", `Failed to load REST resource: ${rowsRes.data.error || schemaRes.data.error || rowsRes.status}`);
-        return;
-    }
-
-    state.schema = schemaRes.data;
-    state.rows = rowsRes.data.rows || [];
-    els.gridTitle.textContent = `rest:${restId} / ${resourceMeta.name}`;
-    els.gridSubtitle.textContent = `ds://${state.cellInfo.cellId}/rest:${restId}/${resourceMeta.name} · ${state.rows.length} rows (${resourceMeta.updateMethod || "PATCH"})`;
-    renderPluginStrip(state.schema.attachedPlugins || []);
-    renderRestParamsBar(restId, resourceMeta);
-    renderGrid();
 }
 
 function openRestOperationsGrid(restSource) {
     clearBanner();
     state.activeView = { kind: "rest-ops", id: restSource.id, table: "Operations", meta: restSource };
-    state.dirtyEdits.clear();
-    updateCommitButton();
+    resetPendingChanges();
     highlightActiveNav();
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
@@ -584,8 +618,7 @@ function renderRestParamsBar(restId, resourceMeta) {
 async function openEndpointsGrid() {
     clearBanner();
     state.activeView = { kind: "endpoints", id: "cell:system", table: "Endpoints" };
-    state.dirtyEdits.clear();
-    updateCommitButton();
+    resetPendingChanges();
     highlightActiveNav();
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
@@ -611,8 +644,7 @@ async function openEndpointsGrid() {
 async function openGitTable(repoName, virtualTable) {
     clearBanner();
     state.activeView = { kind: "git", id: repoName, table: virtualTable };
-    state.dirtyEdits.clear();
-    updateCommitButton();
+    resetPendingChanges();
     highlightActiveNav();
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
@@ -668,6 +700,7 @@ function renderGrid() {
     const showTryCol = isEndpoints || isRestOps;
     const showAddCol = canAddColumns();
     const showDeleteCol = canInsertOrDeleteRows() && pkCol !== null;
+    const showRowActionCol = showDeleteCol || state.pendingInserts.length > 0;
 
     els.gridHead.innerHTML = "";
     const trHead = document.createElement("tr");
@@ -693,9 +726,10 @@ function renderGrid() {
         thAddCol.appendChild(addColBtn);
         trHead.appendChild(thAddCol);
     }
-    if (showDeleteCol) {
+    if (showRowActionCol) {
         const thDel = document.createElement("th");
-        thDel.innerHTML = `Row<span class="col-type">DELETE</span>`;
+        const sub = state.pendingInserts.length > 0 ? (showDeleteCol ? "ACTION" : "NEW") : "DELETE";
+        thDel.innerHTML = `Row<span class="col-type">${sub}</span>`;
         trHead.appendChild(thDel);
     }
     els.gridHead.appendChild(trHead);
@@ -724,6 +758,12 @@ function renderGrid() {
         for (const col of schema.columns) {
             const td = document.createElement("td");
             const val = row[col.name];
+            const editKey = pkVal !== null ? `${pkVal}::${col.name}` : null;
+            const pendingEdit = editKey ? state.dirtyEdits.get(editKey) : null;
+            const displayVal = pendingEdit ? pendingEdit.value : val;
+            if (pendingEdit) {
+                td.classList.add("dirty");
+            }
 
             if (state.activeView.kind === "git" && state.activeView.table === "Source_Files" && col.name === "content") {
                 const pre = document.createElement("div");
@@ -735,16 +775,19 @@ function renderGrid() {
             } else if (col.datasheetType === "JSON") {
                 const chip = document.createElement("div");
                 chip.className = "json-chip";
-                const pretty = val == null ? "{}" : (typeof val === "string" ? val : JSON.stringify(val));
+                const pretty = displayVal == null ? "{}" : (typeof displayVal === "string" ? displayVal : JSON.stringify(displayVal));
                 chip.textContent = pretty.length > 60 ? pretty.slice(0, 60) + "…" : pretty;
                 chip.title = col.editable && isEditableView() ? "Click to edit JSON cell" : "Click to inspect JSON";
-                chip.addEventListener("click", () => openJsonCellModal(pkVal, col, val, td, chip));
+                chip.addEventListener("click", () => {
+                    const latest = editKey && state.dirtyEdits.has(editKey) ? state.dirtyEdits.get(editKey).value : val;
+                    openJsonCellModal(pkVal, col, latest, td, chip);
+                });
                 td.appendChild(chip);
             } else if (col.datasheetType === "BOOLEAN" && col.editable && isEditableView() && pkVal !== null) {
                 const cb = document.createElement("input");
                 cb.type = "checkbox";
-                cb.checked = Boolean(val);
                 const original = Boolean(val);
+                cb.checked = pendingEdit ? Boolean(pendingEdit.value) : original;
                 cb.addEventListener("change", () => {
                     const key = `${pkVal}::${col.name}`;
                     if (cb.checked === original) {
@@ -760,7 +803,7 @@ function renderGrid() {
             } else if (col.editable && isEditableView() && pkVal !== null) {
                 const input = document.createElement("input");
                 input.className = "cell-input";
-                input.value = val ?? "";
+                input.value = displayVal ?? "";
                 input.dataset.original = val ?? "";
                 input.addEventListener("input", () => {
                     const key = `${pkVal}::${col.name}`;
@@ -796,19 +839,263 @@ function renderGrid() {
             tr.appendChild(tdSpacer);
         }
 
-        if (showDeleteCol && pkVal !== null) {
+        if (showRowActionCol) {
             const tdDel = document.createElement("td");
-            const delBtn = document.createElement("button");
-            delBtn.className = "btn-danger-mini";
-            delBtn.textContent = "×";
-            delBtn.title = `Delete row ${pkVal}`;
-            delBtn.addEventListener("click", () => void deleteRow(pkVal));
-            tdDel.appendChild(delBtn);
+            if (showDeleteCol && pkVal !== null) {
+                const delBtn = document.createElement("button");
+                delBtn.className = "btn-danger-mini";
+                delBtn.textContent = "×";
+                delBtn.title = `Delete row ${pkVal}`;
+                delBtn.addEventListener("click", () => void deleteRow(pkVal));
+                tdDel.appendChild(delBtn);
+            }
             tr.appendChild(tdDel);
         }
 
         els.gridBody.appendChild(tr);
     }
+
+    for (const pending of state.pendingInserts) {
+        els.gridBody.appendChild(renderPendingInsertRow(pending, schema, showTryCol, showAddCol, showRowActionCol));
+    }
+}
+
+function placeholderForNewCell(col) {
+    if (col.primaryKey && col.datasheetType === "INTEGER") return "(auto)";
+    if (col.primaryKey) return "PK (required)";
+    if (col.defaultValue != null && col.defaultValue !== "") return `default: ${col.defaultValue}`;
+    return col.nullable ? "NULL" : "required";
+}
+
+function renderPendingInsertRow(pending, schema, showTryCol, showAddCol, showRowActionCol) {
+    const tr = document.createElement("tr");
+    tr.className = "new-row";
+    tr.dataset.tempId = String(pending.tempId);
+
+    if (showTryCol) {
+        tr.appendChild(document.createElement("td"));
+    }
+
+    for (const col of schema.columns) {
+        const td = document.createElement("td");
+        td.className = "new-row-cell";
+        const val = pending.values[col.name];
+        const isTouched = pending.touched.has(col.name);
+        if (isTouched) {
+            td.classList.add("dirty");
+        }
+
+        if (col.datasheetType === "JSON") {
+            const chip = document.createElement("div");
+            chip.className = "json-chip";
+            const pretty = val == null ? "{}" : (typeof val === "string" ? val : JSON.stringify(val));
+            chip.textContent = pretty.length > 60 ? pretty.slice(0, 60) + "…" : pretty;
+            chip.title = "Click to edit JSON value for new row";
+            chip.addEventListener("click", () => openJsonCellModal(null, col, pending.values[col.name] ?? {}, td, chip, pending));
+            td.appendChild(chip);
+        } else if (col.datasheetType === "BOOLEAN") {
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.checked = Boolean(val);
+            cb.addEventListener("change", () => {
+                pending.values[col.name] = cb.checked;
+                pending.touched.add(col.name);
+                td.classList.add("dirty");
+            });
+            td.appendChild(cb);
+        } else {
+            const input = document.createElement("input");
+            input.className = "cell-input";
+            input.dataset.colName = col.name;
+            input.dataset.autoPk = String(Boolean(col.primaryKey && col.datasheetType === "INTEGER"));
+            if (col.datasheetType === "INTEGER") {
+                input.inputMode = "numeric";
+            } else if (col.datasheetType === "DECIMAL") {
+                input.inputMode = "decimal";
+            }
+            input.placeholder = placeholderForNewCell(col);
+            input.value = val ?? "";
+            input.addEventListener("input", () => {
+                pending.values[col.name] = input.value;
+                if (input.value !== "") {
+                    pending.touched.add(col.name);
+                } else {
+                    pending.touched.delete(col.name);
+                }
+                td.classList.toggle("dirty", input.value !== "");
+            });
+            input.addEventListener("keydown", (e) => {
+                if (e.key === "Enter") {
+                    e.preventDefault();
+                    void commitDirtyEdits();
+                }
+            });
+            td.appendChild(input);
+        }
+
+        tr.appendChild(td);
+    }
+
+    if (showAddCol) {
+        const tdSpacer = document.createElement("td");
+        tdSpacer.className = "td-add-col-spacer";
+        tr.appendChild(tdSpacer);
+    }
+
+    if (showRowActionCol) {
+        const tdAct = document.createElement("td");
+        const actions = document.createElement("div");
+        actions.className = "row-actions";
+
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "button";
+        saveBtn.className = "btn-ok-mini";
+        saveBtn.textContent = "✓";
+        saveBtn.title = "Insert this row now";
+        saveBtn.addEventListener("click", () => void commitSingleInsert(pending.tempId));
+
+        const discardBtn = document.createElement("button");
+        discardBtn.type = "button";
+        discardBtn.className = "btn-danger-mini";
+        discardBtn.textContent = "×";
+        discardBtn.title = "Discard unsaved row";
+        discardBtn.addEventListener("click", () => discardPendingInsert(pending.tempId));
+
+        actions.append(saveBtn, discardBtn);
+        tdAct.appendChild(actions);
+        tr.appendChild(tdAct);
+    }
+
+    return tr;
+}
+
+function addPendingRow() {
+    if (!state.activeView || !state.schema || !canInsertOrDeleteRows()) return;
+    if (!state.schema.columns || state.schema.columns.length === 0) {
+        showBanner("error", "Cannot insert row: no columns are defined for this table.");
+        return;
+    }
+    clearBanner();
+
+    const values = {};
+    for (const col of state.schema.columns) {
+        if (col.datasheetType === "BOOLEAN") {
+            const def = String(col.defaultValue ?? "").trim().toLowerCase();
+            values[col.name] = def === "true" || def === "1";
+        } else if (col.datasheetType === "JSON") {
+            values[col.name] = undefined;
+        } else {
+            values[col.name] = "";
+        }
+    }
+
+    const pending = {
+        tempId: state.nextTempRowId++,
+        values,
+        touched: new Set()
+    };
+    state.pendingInserts.push(pending);
+    updateCommitButton();
+    renderGrid();
+
+    const tr = els.gridBody.querySelector(`tr.new-row[data-temp-id="${pending.tempId}"]`);
+    if (tr) {
+        tr.scrollIntoView({ block: "nearest" });
+        const focusTarget =
+            tr.querySelector('input.cell-input[data-auto-pk="false"]') ||
+            tr.querySelector("input.cell-input") ||
+            tr.querySelector('input[type="checkbox"]');
+        if (focusTarget) {
+            focusTarget.focus();
+        }
+    }
+}
+
+function discardPendingInsert(tempId) {
+    state.pendingInserts = state.pendingInserts.filter(p => p.tempId !== tempId);
+    updateCommitButton();
+    renderGrid();
+    clearBanner();
+}
+
+function buildInsertPayload(pending, schema) {
+    const payload = {};
+    for (const col of schema.columns || []) {
+        const raw = pending.values[col.name];
+        const isTouched = pending.touched.has(col.name);
+
+        if (col.datasheetType === "BOOLEAN") {
+            if (isTouched || !col.nullable || col.defaultValue != null) {
+                payload[col.name] = Boolean(raw);
+            }
+            continue;
+        }
+
+        if (col.datasheetType === "JSON") {
+            if (isTouched && raw !== undefined) {
+                payload[col.name] = raw;
+            } else if (!col.nullable && col.defaultValue == null) {
+                payload[col.name] = raw ?? {};
+            }
+            continue;
+        }
+
+        const str = raw == null ? "" : String(raw);
+        if (str.trim() === "") {
+            continue;
+        }
+
+        if (col.datasheetType === "INTEGER") {
+            const parsed = Number(str.trim());
+            if (!Number.isInteger(parsed)) {
+                throw new Error(`Column '${col.name}' must be an integer.`);
+            }
+            payload[col.name] = parsed;
+        } else if (col.datasheetType === "DECIMAL") {
+            const parsed = Number(str.trim());
+            if (!Number.isFinite(parsed)) {
+                throw new Error(`Column '${col.name}' must be a number.`);
+            }
+            payload[col.name] = parsed;
+        } else {
+            payload[col.name] = str;
+        }
+    }
+
+    if (Object.keys(payload).length === 0) {
+        throw new Error("Enter at least one column value before inserting the row.");
+    }
+    return payload;
+}
+
+async function commitSingleInsert(tempId) {
+    if (!state.activeView || !state.schema) return;
+    const pending = state.pendingInserts.find(p => p.tempId === tempId);
+    if (!pending) return;
+
+    clearBanner();
+    let payload;
+    try {
+        payload = buildInsertPayload(pending, state.schema);
+    } catch (err) {
+        showBanner("error", err.message);
+        return;
+    }
+
+    const { kind, id, table } = state.activeView;
+    const url = kind === "sql"
+        ? `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows`
+        : `/api/v1/rest/${encodeURIComponent(id)}/resources/${encodeURIComponent(table)}/rows`;
+    const res = await apiJson(url, { method: "POST", body: JSON.stringify(payload) });
+    if (!res.ok) {
+        showBanner("error", `Insert rejected: ${res.data.reason || res.data.error || res.status}`);
+        return;
+    }
+
+    state.pendingInserts = state.pendingInserts.filter(p => p.tempId !== tempId);
+    updateCommitButton();
+    await reloadActiveViewRows();
+    showBanner("ok", `Inserted row into ${id} / ${table}.`);
 }
 
 async function deleteRow(pkVal) {
@@ -816,7 +1103,7 @@ async function deleteRow(pkVal) {
     if (!window.confirm(`Delete row '${pkVal}' from ${state.activeView.table}?`)) {
         return;
     }
-    const { kind, id, table, meta } = state.activeView;
+    const { kind, id, table } = state.activeView;
     const url = kind === "sql"
         ? `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows/${encodeURIComponent(pkVal)}`
         : `/api/v1/rest/${encodeURIComponent(id)}/resources/${encodeURIComponent(table)}/rows/${encodeURIComponent(pkVal)}`;
@@ -825,34 +1112,48 @@ async function deleteRow(pkVal) {
         showBanner("error", `Delete rejected: ${res.data.reason || res.data.error || res.status}`);
         return;
     }
-    if (kind === "sql") await openSqlTable(id, table);
-    else await openRestResource(id, meta);
+    await reloadActiveViewRows();
     showBanner("ok", `Deleted row '${pkVal}'.`);
 }
 
 function updateCommitButton() {
-    const count = state.dirtyEdits.size;
+    const count = state.dirtyEdits.size + state.pendingInserts.length;
     els.commitBtn.textContent = `Commit Changes (${count})`;
     els.commitBtn.disabled = count === 0;
 }
 
 async function commitDirtyEdits() {
-    if (state.dirtyEdits.size === 0 || !isEditableView()) {
+    if ((state.dirtyEdits.size === 0 && state.pendingInserts.length === 0) || !isEditableView()) {
         return;
     }
     clearBanner();
 
-    const byPk = new Map();
-    for (const edit of state.dirtyEdits.values()) {
-        if (!byPk.has(edit.pk)) {
-            byPk.set(edit.pk, {});
+    const preparedInserts = [];
+    for (const pending of state.pendingInserts) {
+        try {
+            preparedInserts.push({ pending, payload: buildInsertPayload(pending, state.schema) });
+        } catch (err) {
+            showBanner("error", err.message);
+            return;
         }
-        byPk.get(edit.pk)[edit.col] = edit.value;
     }
 
-    const { kind, id, table, meta } = state.activeView;
+    const byPk = new Map();
+    for (const [key, edit] of state.dirtyEdits.entries()) {
+        if (!byPk.has(edit.pk)) {
+            byPk.set(edit.pk, { patch: {}, keys: [] });
+        }
+        const entry = byPk.get(edit.pk);
+        entry.patch[edit.col] = edit.value;
+        entry.keys.push(key);
+    }
+
+    const { kind, id, table } = state.activeView;
     const errors = [];
-    for (const [pk, patch] of byPk.entries()) {
+    let updatedCount = 0;
+    let insertedCount = 0;
+
+    for (const [pk, entry] of byPk.entries()) {
         let url;
         if (kind === "sql") {
             url = `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows/${encodeURIComponent(pk)}`;
@@ -861,22 +1162,41 @@ async function commitDirtyEdits() {
         } else if (kind === "endpoints") {
             url = `/api/v1/endpoints/${encodeURIComponent(pk)}`;
         }
-        const res = await apiJson(url, { method: "PATCH", body: JSON.stringify(patch) });
+        const res = await apiJson(url, { method: "PATCH", body: JSON.stringify(entry.patch) });
         if (!res.ok) {
             errors.push(`Row ${pk}: ${res.data.reason || res.data.error || "Rejected"}`);
+        } else {
+            updatedCount++;
+            for (const key of entry.keys) {
+                state.dirtyEdits.delete(key);
+            }
         }
     }
+
+    for (const { pending, payload } of preparedInserts) {
+        const url = kind === "sql"
+            ? `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows`
+            : `/api/v1/rest/${encodeURIComponent(id)}/resources/${encodeURIComponent(table)}/rows`;
+        const res = await apiJson(url, { method: "POST", body: JSON.stringify(payload) });
+        if (!res.ok) {
+            errors.push(`New row: ${res.data.reason || res.data.error || res.status}`);
+        } else {
+            insertedCount++;
+            state.pendingInserts = state.pendingInserts.filter(p => p.tempId !== pending.tempId);
+        }
+    }
+
+    updateCommitButton();
+    await reloadActiveViewRows();
 
     if (errors.length > 0) {
         showBanner("error", `Blocked by Cell Logic — ${errors.join("; ")}`);
     } else {
-        if (kind === "sql") await openSqlTable(id, table);
-        else if (kind === "rest") await openRestResource(id, meta);
-        else if (kind === "endpoints") {
-            await loadCellInfo();
-            await openEndpointsGrid();
-        }
-        showBanner("ok", `Committed ${byPk.size} row update(s) through Cell Router.`);
+        const parts = [];
+        if (updatedCount > 0) parts.push(`committed ${updatedCount} row update(s)`);
+        if (insertedCount > 0) parts.push(`inserted ${insertedCount} row(s)`);
+        const summary = parts.join(" and ");
+        showBanner("ok", `${summary.charAt(0).toUpperCase() + summary.slice(1)} through Cell Router.`);
     }
 }
 
@@ -1000,7 +1320,7 @@ async function sendTryRequest() {
     els.tryResponseBody.textContent = JSON.stringify(res.data, null, 2);
 }
 
-// ==================== Code / JSON / Add-Row / Endpoint Modals ====================
+// ==================== Code / JSON / Endpoint Modals ====================
 
 function openGitEditor(filePath, content) {
     state.modalMode = "git";
@@ -1015,47 +1335,19 @@ function openGitEditor(filePath, content) {
     els.codeModal.classList.remove("hidden");
 }
 
-function openJsonCellModal(pkVal, col, val, td, chip) {
+function openJsonCellModal(pkVal, col, val, td, chip, pendingInsert = null) {
     state.modalMode = "json-cell";
-    state.modalContext = { pkVal, col, td, chip };
-    const editable = col.editable && isEditableView() && pkVal !== null;
-    els.modalFilePath.textContent = `${col.name} (JSON · Row ${pkVal ?? "-"})`;
-    els.modalCodeEditor.value = val == null ? "{}" : JSON.stringify(val, null, 2);
+    state.modalContext = { pkVal, col, td, chip, pendingInsert };
+    const editable = pendingInsert ? true : (col.editable && isEditableView() && pkVal !== null);
+    els.modalFilePath.textContent = pendingInsert
+        ? `${col.name} (JSON · New Row)`
+        : `${col.name} (JSON · Row ${pkVal ?? "-"})`;
+    els.modalCodeEditor.value = val == null ? "{}" : (typeof val === "string" ? val : JSON.stringify(val, null, 2));
     els.modalCodeEditor.readOnly = !editable;
     els.modalCommitMsg.classList.add("hidden");
     els.modalCommitBtn.textContent = "Stage JSON Edit";
     els.modalCommitBtn.classList.toggle("hidden", !editable);
     els.codeModal.classList.remove("hidden");
-}
-
-function openAddRowModal() {
-    if (!state.activeView || !state.schema) return;
-    state.modalMode = "add-row";
-    state.modalContext = { ...state.activeView };
-    const template = {};
-    for (const col of state.schema.columns || []) {
-        if (col.primaryKey && col.datasheetType === "INTEGER") {
-            continue;
-        }
-        template[col.name] = defaultSampleForType(col.datasheetType);
-    }
-    els.modalFilePath.textContent = `Insert Row into ${state.activeView.id} / ${state.activeView.table}`;
-    els.modalCodeEditor.readOnly = false;
-    els.modalCodeEditor.value = JSON.stringify(template, null, 2);
-    els.modalCommitMsg.classList.add("hidden");
-    els.modalCommitBtn.textContent = "Insert Row";
-    els.modalCommitBtn.classList.remove("hidden");
-    els.codeModal.classList.remove("hidden");
-}
-
-function defaultSampleForType(dsType) {
-    switch (dsType) {
-        case "INTEGER": return 0;
-        case "DECIMAL": return 0.0;
-        case "BOOLEAN": return false;
-        case "JSON": return {};
-        default: return "";
-    }
 }
 
 async function openOpenApiModal() {
@@ -1111,11 +1403,16 @@ async function handleModalSave() {
         const extra = res.data.endpointsReloaded != null ? ` (hot-reloaded ${res.data.endpointsReloaded} endpoints)` : "";
         showBanner("ok", `Committed ${path} -> ${res.data.commitHash.slice(0, 8)}${extra}`);
     } else if (state.modalMode === "json-cell") {
-        const { pkVal, col, td, chip } = state.modalContext;
+        const { pkVal, col, td, chip, pendingInsert } = state.modalContext;
         try {
             const parsed = JSON.parse(els.modalCodeEditor.value);
-            const key = `${pkVal}::${col.name}`;
-            state.dirtyEdits.set(key, { pk: pkVal, col: col.name, value: parsed });
+            if (pendingInsert) {
+                pendingInsert.values[col.name] = parsed;
+                pendingInsert.touched.add(col.name);
+            } else {
+                const key = `${pkVal}::${col.name}`;
+                state.dirtyEdits.set(key, { pk: pkVal, col: col.name, value: parsed });
+            }
             td.classList.add("dirty");
             const summary = JSON.stringify(parsed);
             chip.textContent = summary.length > 60 ? summary.slice(0, 60) + "…" : summary;
@@ -1123,25 +1420,6 @@ async function handleModalSave() {
             els.codeModal.classList.add("hidden");
         } catch (err) {
             showBanner("error", `Invalid JSON: ${err.message}`);
-        }
-    } else if (state.modalMode === "add-row") {
-        const { kind, id, table, meta } = state.modalContext;
-        try {
-            const payload = JSON.parse(els.modalCodeEditor.value);
-            const url = kind === "sql"
-                ? `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows`
-                : `/api/v1/rest/${encodeURIComponent(id)}/resources/${encodeURIComponent(table)}/rows`;
-            const res = await apiJson(url, { method: "POST", body: JSON.stringify(payload) });
-            if (!res.ok) {
-                showBanner("error", `Insert failed: ${res.data.reason || res.data.error || res.status}`);
-                return;
-            }
-            els.codeModal.classList.add("hidden");
-            if (kind === "sql") await openSqlTable(id, table);
-            else await openRestResource(id, meta);
-            showBanner("ok", `Inserted row into ${id} / ${table}.`);
-        } catch (err) {
-            showBanner("error", `Invalid row JSON: ${err.message}`);
         }
     } else if (state.modalMode === "new-endpoint") {
         try {
@@ -1588,7 +1866,7 @@ els.refreshBtn.addEventListener("click", () => {
     else void openGitTable(state.activeView.id, state.activeView.table);
 });
 els.addColumnBtn.addEventListener("click", openAddColumnModal);
-els.addRowBtn.addEventListener("click", openAddRowModal);
+els.addRowBtn.addEventListener("click", addPendingRow);
 els.commitBtn.addEventListener("click", commitDirtyEdits);
 els.openapiBtn.addEventListener("click", openOpenApiModal);
 els.newEndpointBtn.addEventListener("click", openNewEndpointModal);

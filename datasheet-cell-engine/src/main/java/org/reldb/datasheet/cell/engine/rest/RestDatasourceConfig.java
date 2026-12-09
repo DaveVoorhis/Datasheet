@@ -24,6 +24,7 @@ public record RestDatasourceConfig(
         @JsonProperty("authHeader") String authHeader,
         @JsonProperty("defaultHeaders") Map<String, String> defaultHeaders,
         @JsonProperty("resources") List<RestResourceMapping> resources,
+        @JsonProperty("operations") List<RestActionMapping> operations,
         @JsonProperty("readOnly") boolean readOnly) {
 
     @JsonCreator
@@ -40,6 +41,19 @@ public record RestDatasourceConfig(
                 ? Collections.emptyMap()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(defaultHeaders));
         resources = resources == null ? List.of() : List.copyOf(resources);
+        operations = operations == null ? List.of() : List.copyOf(operations);
+    }
+
+    public RestDatasourceConfig(
+            String id,
+            String baseUrl,
+            String authType,
+            String authToken,
+            String authHeader,
+            Map<String, String> defaultHeaders,
+            List<RestResourceMapping> resources,
+            boolean readOnly) {
+        this(id, baseUrl, authType, authToken, authHeader, defaultHeaders, resources, List.of(), readOnly);
     }
 
     public Optional<RestResourceMapping> findResource(String name) {

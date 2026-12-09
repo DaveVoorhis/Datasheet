@@ -11,6 +11,8 @@ import io.vertx.ext.web.handler.CorsHandler;
 import io.vertx.ext.web.handler.StaticHandler;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.cell.engine.catalog.AddColumnRequest;
+import org.reldb.datasheet.cell.engine.catalog.CreateTableRequest;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceConfig;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
@@ -30,9 +32,11 @@ import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.peer.PeerCellClient;
 import org.reldb.datasheet.cell.engine.rest.OpenApiImporter;
+import org.reldb.datasheet.cell.engine.rest.RestActionMapping;
 import org.reldb.datasheet.cell.engine.rest.RestDataService;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceConfig;
+import org.reldb.datasheet.cell.engine.rest.RestResourceMapping;
 import org.reldb.datasheet.cell.engine.tx.DistributedTransaction;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 import org.reldb.datasheet.cell.sdk.ActionResponse;
@@ -45,6 +49,8 @@ import org.reldb.datasheet.cell.sdk.TriggerEvent;
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -95,10 +101,13 @@ public class CellRouter {
 
         // --- SQL Datasource & Grid Surface ---
         router.get("/api/v1/datasources").blockingHandler(this::handleListDatasources, false);
+        router.post("/api/v1/datasources/test").blockingHandler(this::handleTestDatasource, false);
         router.post("/api/v1/datasources").blockingHandler(this::handleRegisterDatasource, false);
         router.delete("/api/v1/datasources/:id").blockingHandler(this::handleUnregisterDatasource, false);
         router.get("/api/v1/datasources/:id/tables").blockingHandler(this::handleListTables, false);
+        router.post("/api/v1/datasources/:id/tables").blockingHandler(this::handleCreateTable, false);
         router.get("/api/v1/datasources/:id/tables/:table/schema").blockingHandler(this::handleTableSchema, false);
+        router.post("/api/v1/datasources/:id/tables/:table/columns").blockingHandler(this::handleAddColumn, false);
         router.get("/api/v1/datasources/:id/tables/:table/rows").blockingHandler(this::handleListRows, false);
         router.post("/api/v1/datasources/:id/tables/:table/rows").blockingHandler(this::handleInsertRow, false);
         router.patch("/api/v1/datasources/:id/tables/:table/rows/:pk").blockingHandler(this::handleUpdateRow, false);
@@ -109,6 +118,7 @@ public class CellRouter {
         // --- External REST-as-a-Datasheet Surface ---
         router.get("/api/v1/rest").blockingHandler(this::handleListRestDatasources, false);
         router.post("/api/v1/rest").blockingHandler(this::handleRegisterRestDatasource, false);
+        router.post("/api/v1/rest/preview-openapi").blockingHandler(this::handlePreviewOpenApi, false);
         router.post("/api/v1/rest/import-openapi").blockingHandler(this::handleImportOpenApiRestDatasource, false);
         router.delete("/api/v1/rest/:id").blockingHandler(this::handleUnregisterRestDatasource, false);
         router.get("/api/v1/rest/:id/resources").blockingHandler(this::handleListRestResources, false);
@@ -202,6 +212,16 @@ public class CellRouter {
         JsonSupport.sendJson(ctx, 200, Map.of("datasources", catalog.listSummaries()));
     }
 
+    private void handleTestDatasource(RoutingContext ctx) {
+        try {
+            DatasourceConfig ds = JsonSupport.readBody(ctx, DatasourceConfig.class);
+            Map<String, Object> result = catalog.testConnection(ds);
+            JsonSupport.sendJson(ctx, 200, result);
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
     private void handleRegisterDatasource(RoutingContext ctx) {
         try {
             DatasourceConfig ds = JsonSupport.readBody(ctx, DatasourceConfig.class);
@@ -236,6 +256,19 @@ public class CellRouter {
         }
     }
 
+    private void handleCreateTable(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        try {
+            CreateTableRequest req = JsonSupport.readBody(ctx, CreateTableRequest.class);
+            TableMetadata created = dataService.createTable(id, req);
+            JsonSupport.sendJson(ctx, 201, created);
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
     private void handleTableSchema(RoutingContext ctx) {
         String id = ctx.pathParam("id");
         String table = ctx.pathParam("table");
@@ -244,6 +277,29 @@ public class CellRouter {
             JsonSupport.sendJson(ctx, 200, metadata);
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleAddColumn(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String table = ctx.pathParam("table");
+        try {
+            AddColumnRequest req = JsonSupport.readBody(ctx, AddColumnRequest.class);
+            TableMetadata updated = dataService.addColumn(id, table, req);
+            JsonSupport.sendJson(ctx, 201, updated);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (SQLException e) {
+            String state = e.getSQLState() == null ? "" : e.getSQLState();
+            String msg = e.getMessage() == null ? "" : e.getMessage().toLowerCase();
+            int status = (state.startsWith("42501") || state.startsWith("28")
+                    || msg.contains("permission") || msg.contains("privilege") || msg.contains("denied"))
+                    ? 403 : 400;
+            JsonSupport.sendError(ctx, status, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
@@ -314,7 +370,8 @@ public class CellRouter {
                     "status", "registered",
                     "id", cfg.id(),
                     "datasourceId", "rest:" + cfg.id(),
-                    "resources", cfg.resources().stream().map(org.reldb.datasheet.cell.engine.rest.RestResourceMapping::name).toList()));
+                    "resources", cfg.resources().stream().map(RestResourceMapping::name).toList(),
+                    "operations", cfg.operations().stream().map(RestActionMapping::name).toList()));
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         } catch (Exception e) {
@@ -322,27 +379,97 @@ public class CellRouter {
         }
     }
 
+    private void handlePreviewOpenApi(RoutingContext ctx) {
+        try {
+            JsonNode body = JsonSupport.MAPPER.readTree(ctx.body().asString());
+            String baseUrl = textOrNull(body, "baseUrl");
+            JsonNode spec = resolveOpenApiSpec(body);
+            OpenApiImporter.ImportOptions options = parseImportOptions(body);
+            JsonSupport.sendJson(ctx, 200, OpenApiImporter.preview(spec, baseUrl, options));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 502, e.getMessage());
+        }
+    }
+
     private void handleImportOpenApiRestDatasource(RoutingContext ctx) {
         try {
             JsonNode body = JsonSupport.MAPPER.readTree(ctx.body().asString());
             String id = body.path("id").asText();
-            String baseUrl = body.has("baseUrl") ? body.get("baseUrl").asText(null) : null;
-            String authType = body.has("authType") ? body.get("authType").asText(null) : null;
-            String authToken = body.has("authToken") ? body.get("authToken").asText(null) : null;
-            String authHeader = body.has("authHeader") ? body.get("authHeader").asText(null) : null;
-            JsonNode spec = body.has("spec") ? body.get("spec") : body.get("openapi");
-            RestDatasourceConfig cfg = OpenApiImporter.fromOpenApi(id, baseUrl, authType, authToken, authHeader, spec);
+            String baseUrl = textOrNull(body, "baseUrl");
+            String authType = textOrNull(body, "authType");
+            String authToken = textOrNull(body, "authToken");
+            String authHeader = textOrNull(body, "authHeader");
+            JsonNode spec = resolveOpenApiSpec(body);
+            OpenApiImporter.ImportOptions options = parseImportOptions(body);
+            RestDatasourceConfig cfg = OpenApiImporter.fromOpenApi(
+                    id, baseUrl, authType, authToken, authHeader, spec, options);
             restCatalog.register(cfg);
             JsonSupport.sendJson(ctx, 201, Map.of(
                     "status", "imported",
                     "id", cfg.id(),
                     "datasourceId", "rest:" + cfg.id(),
-                    "resources", cfg.resources().stream().map(org.reldb.datasheet.cell.engine.rest.RestResourceMapping::name).toList()));
+                    "baseUrl", cfg.baseUrl(),
+                    "resources", cfg.resources().stream().map(RestResourceMapping::name).toList(),
+                    "operations", cfg.operations().stream().map(RestActionMapping::name).toList()));
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
+    }
+
+    private static JsonNode resolveOpenApiSpec(JsonNode body) {
+        if (body.has("spec") && !body.get("spec").isNull()) {
+            JsonNode specNode = body.get("spec");
+            return specNode.isTextual() ? OpenApiImporter.parseSpec(specNode.asText()) : specNode;
+        }
+        if (body.has("openapi") && !body.get("openapi").isNull()) {
+            JsonNode specNode = body.get("openapi");
+            return specNode.isTextual() ? OpenApiImporter.parseSpec(specNode.asText()) : specNode;
+        }
+        String specText = textOrNull(body, "specText");
+        if (specText != null && !specText.isBlank()) {
+            return OpenApiImporter.parseSpec(specText);
+        }
+        String specUrl = textOrNull(body, "specUrl");
+        if (specUrl != null && !specUrl.isBlank()) {
+            return OpenApiImporter.fetchSpec(
+                    specUrl,
+                    textOrNull(body, "specAuthType"),
+                    textOrNull(body, "specAuthToken"),
+                    textOrNull(body, "specAuthHeader"));
+        }
+        throw new IllegalArgumentException("Provide 'spec', 'specText' (JSON/YAML), or 'specUrl'");
+    }
+
+    private static OpenApiImporter.ImportOptions parseImportOptions(JsonNode body) {
+        return new OpenApiImporter.ImportOptions(
+                readStringList(body, "includePaths"),
+                readStringList(body, "includeTags"));
+    }
+
+    private static List<String> readStringList(JsonNode body, String field) {
+        if (!body.has(field) || !body.get(field).isArray()) {
+            return List.of();
+        }
+        List<String> list = new ArrayList<>();
+        for (JsonNode n : body.get(field)) {
+            String s = n.asText("");
+            if (!s.isBlank()) {
+                list.add(s.trim());
+            }
+        }
+        return list;
+    }
+
+    private static String textOrNull(JsonNode body, String field) {
+        if (!body.has(field) || body.get(field).isNull()) {
+            return null;
+        }
+        String text = body.get(field).asText();
+        return text.isBlank() ? null : text;
     }
 
     private void handleUnregisterRestDatasource(RoutingContext ctx) {

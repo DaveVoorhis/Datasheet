@@ -59,6 +59,7 @@ public class RestDatasourceCatalog {
                         rm.put("actions", r.actions());
                         return rm;
                     }).toList());
+                    summary.put("operations", cfg.operations());
                     return summary;
                 })
                 .toList();

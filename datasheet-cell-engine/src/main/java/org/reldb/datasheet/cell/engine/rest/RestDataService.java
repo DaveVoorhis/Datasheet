@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.cell.engine.config.EnvPlaceholderResolver;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.engine.execution.PluginHook;
 import org.reldb.datasheet.cell.sdk.CellResponse;
@@ -355,7 +356,7 @@ public class RestDataService {
                     .timeout(Duration.ofSeconds(15))
                     .header("Accept", "application/json");
 
-            cfg.defaultHeaders().forEach(req::header);
+            cfg.defaultHeaders().forEach((k, v) -> req.header(k, EnvPlaceholderResolver.resolve(v)));
             applyAuth(cfg, req);
             if (txId != null && !txId.isBlank()) {
                 req.header("X-Datasheet-Tx", txId);
@@ -383,16 +384,20 @@ public class RestDataService {
         if (cfg.authToken() == null || cfg.authToken().isBlank()) {
             return;
         }
+        String resolvedToken = EnvPlaceholderResolver.resolve(cfg.authToken());
+        if (resolvedToken == null || resolvedToken.isBlank()) {
+            return;
+        }
         switch (cfg.authType()) {
-            case "BEARER" -> req.header("Authorization", "Bearer " + cfg.authToken());
+            case "BEARER" -> req.header("Authorization", "Bearer " + resolvedToken);
             case "API_KEY" -> {
                 String header = (cfg.authHeader() == null || cfg.authHeader().isBlank())
                         ? "X-API-Key"
                         : cfg.authHeader();
-                req.header(header, cfg.authToken());
+                req.header(header, resolvedToken);
             }
             case "BASIC" -> {
-                String encoded = Base64.getEncoder().encodeToString(cfg.authToken().getBytes(StandardCharsets.UTF_8));
+                String encoded = Base64.getEncoder().encodeToString(resolvedToken.getBytes(StandardCharsets.UTF_8));
                 req.header("Authorization", "Basic " + encoded);
             }
             default -> {

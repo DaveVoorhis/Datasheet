@@ -107,14 +107,126 @@ public class SchemaIntrospector {
                             h.columnName()))
                     .toList();
 
+            boolean canAddColumns = canAlterTable(conn, meta, resolvedTableName, tableType, readOnly);
+
             return new TableMetadata(
                     datasourceId,
                     resolvedTableName,
                     tableType,
                     List.copyOf(primaryKeys),
                     columns,
-                    plugins);
+                    plugins,
+                    canAddColumns);
         }
+    }
+
+    /**
+     * Determines whether the current JDBC connection can run {@code ALTER TABLE ... ADD COLUMN}
+     * against the specified table.
+     */
+    static boolean canAlterTable(
+            Connection conn,
+            DatabaseMetaData meta,
+            String resolvedTableName,
+            String tableType,
+            boolean readOnly) {
+        if (readOnly || "VIEW".equalsIgnoreCase(tableType)) {
+            return false;
+        }
+        try {
+            if (conn.isReadOnly()) {
+                return false;
+            }
+            String product = meta.getDatabaseProductName();
+            String lowerProduct = product == null ? "" : product.toLowerCase();
+
+            // PostgreSQL grants ALTER TABLE to the table owner (or role members) and superusers.
+            if (lowerProduct.contains("postgresql")) {
+                Boolean pgCanAlter = checkPostgresAlterPrivilege(conn, resolvedTableName);
+                if (pgCanAlter != null) {
+                    return pgCanAlter;
+                }
+            }
+
+            // Standard JDBC privilege introspection (MySQL/MariaDB, Oracle, SQL Server, H2, etc.).
+            // Embedded engines like SQLite have no GRANT table and return 0 rows, so only enforce
+            // explicit privilege rows when the driver reports them.
+            String currentUser = meta.getUserName();
+            boolean sawAnyPrivilegeRow = false;
+            try (ResultSet privRs = meta.getTablePrivileges(null, null, resolvedTableName)) {
+                while (privRs.next()) {
+                    sawAnyPrivilegeRow = true;
+                    String grantee = privRs.getString("GRANTEE");
+                    String privilege = privRs.getString("PRIVILEGE");
+                    if (isAlterPrivilege(privilege) && granteeMatchesUser(grantee, currentUser)) {
+                        return true;
+                    }
+                }
+            } catch (SQLException ignored) {
+                // Some JDBC drivers do not implement getTablePrivileges; fall back to readOnly check.
+                return true;
+            }
+            return !sawAnyPrivilegeRow;
+        } catch (SQLException ignored) {
+            return false;
+        }
+    }
+
+    private static Boolean checkPostgresAlterPrivilege(Connection conn, String tableName) {
+        String sql = """
+                SELECT pg_has_role(current_user, c.relowner, 'MEMBER')
+                    OR COALESCE((SELECT rolsuper FROM pg_roles WHERE rolname = current_user), false)
+                FROM pg_class c
+                WHERE c.relname = ? AND pg_table_is_visible(c.oid)
+                """;
+        try (var ps = conn.prepareStatement(sql)) {
+            ps.setString(1, tableName);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    return rs.getBoolean(1);
+                }
+            }
+        } catch (SQLException ignored) {
+            // Fall through to standard JDBC privilege introspection
+        }
+        return null;
+    }
+
+    static boolean isAlterPrivilege(String privilege) {
+        if (privilege == null) {
+            return false;
+        }
+        String upper = privilege.trim().toUpperCase();
+        return "ALTER".equals(upper)
+                || "ALL".equals(upper)
+                || "ALL PRIVILEGES".equals(upper)
+                || "CONTROL".equals(upper)
+                || "OWNERSHIP".equals(upper);
+    }
+
+    static boolean granteeMatchesUser(String grantee, String currentUser) {
+        if (grantee == null || grantee.isBlank()) {
+            return true;
+        }
+        String cleanGrantee = grantee.trim().replace("'", "").replace("\"", "");
+        if ("PUBLIC".equalsIgnoreCase(cleanGrantee) || "*".equals(cleanGrantee)) {
+            return true;
+        }
+        if (currentUser == null || currentUser.isBlank()) {
+            return true;
+        }
+        String cleanUser = currentUser.trim().replace("'", "").replace("\"", "");
+        if (cleanGrantee.equalsIgnoreCase(cleanUser)) {
+            return true;
+        }
+        // Handle MySQL/MariaDB user@host format (e.g. 'alice'@'%' vs alice@localhost)
+        String granteeBase = cleanGrantee.contains("@")
+                ? cleanGrantee.substring(0, cleanGrantee.indexOf('@'))
+                : cleanGrantee;
+        String userBase = cleanUser.contains("@")
+                ? cleanUser.substring(0, cleanUser.indexOf('@'))
+                : cleanUser;
+        return granteeBase.equalsIgnoreCase(userBase);
     }
 
     public static DatasheetType mapType(int jdbcType, String nativeType) {

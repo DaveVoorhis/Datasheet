@@ -17,13 +17,24 @@ public record TableMetadata(
         @JsonProperty("tableType") String tableType,
         @JsonProperty("primaryKeyColumns") List<String> primaryKeyColumns,
         @JsonProperty("columns") List<ColumnMetadata> columns,
-        @JsonProperty("attachedPlugins") List<PluginMetadata> attachedPlugins) {
+        @JsonProperty("attachedPlugins") List<PluginMetadata> attachedPlugins,
+        @JsonProperty("canAddColumns") boolean canAddColumns) {
 
     @JsonCreator
     public TableMetadata {
         primaryKeyColumns = primaryKeyColumns == null ? List.of() : List.copyOf(primaryKeyColumns);
         columns = columns == null ? List.of() : List.copyOf(columns);
         attachedPlugins = attachedPlugins == null ? List.of() : List.copyOf(attachedPlugins);
+    }
+
+    public TableMetadata(
+            String datasourceId,
+            String tableName,
+            String tableType,
+            List<String> primaryKeyColumns,
+            List<ColumnMetadata> columns,
+            List<PluginMetadata> attachedPlugins) {
+        this(datasourceId, tableName, tableType, primaryKeyColumns, columns, attachedPlugins, false);
     }
 
     public Optional<ColumnMetadata> findColumn(String columnName) {

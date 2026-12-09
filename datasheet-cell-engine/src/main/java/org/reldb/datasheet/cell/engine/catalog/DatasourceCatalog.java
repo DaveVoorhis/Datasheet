@@ -3,9 +3,14 @@ package org.reldb.datasheet.cell.engine.catalog;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.cell.engine.config.EnvPlaceholderResolver;
 
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -30,28 +35,7 @@ public class DatasourceCatalog implements AutoCloseable {
         if (config.id() == null || config.id().isBlank()) {
             throw new IllegalArgumentException("Datasource id must not be blank");
         }
-        if (config.jdbcUrl() == null || config.jdbcUrl().isBlank()) {
-            throw new IllegalArgumentException("Datasource jdbcUrl must not be blank");
-        }
-
-        HikariConfig hikari = new HikariConfig();
-        hikari.setPoolName("ds-pool-" + config.id());
-        hikari.setJdbcUrl(config.jdbcUrl());
-        if (config.username() != null && !config.username().isBlank()) {
-            hikari.setUsername(config.username());
-        }
-        if (config.password() != null) {
-            hikari.setPassword(config.password());
-        }
-        if (config.driverClassName() != null && !config.driverClassName().isBlank()) {
-            hikari.setDriverClassName(config.driverClassName());
-        }
-        hikari.setMaximumPoolSize(config.maxPoolSize() != null && config.maxPoolSize() > 0
-                ? config.maxPoolSize()
-                : (config.jdbcUrl().startsWith("jdbc:sqlite:") ? 1 : 10));
-        hikari.setReadOnly(config.readOnly());
-
-        HikariDataSource pool = new HikariDataSource(hikari);
+        HikariDataSource pool = createPool(config, "ds-pool-" + config.id());
         String product;
         try (Connection conn = pool.getConnection()) {
             product = conn.getMetaData().getDatabaseProductName();
@@ -65,6 +49,69 @@ public class DatasourceCatalog implements AutoCloseable {
             previous.pool().close();
         }
         log.info("Registered datasource '{}' ({})", config.id(), product);
+    }
+
+    public Map<String, Object> testConnection(DatasourceConfig config) {
+        Objects.requireNonNull(config, "config must not be null");
+        String poolName = "ds-test-" + (config.id() == null || config.id().isBlank() ? "probe" : config.id());
+        try (HikariDataSource pool = createPool(config, poolName);
+             Connection conn = pool.getConnection()) {
+            DatabaseMetaData meta = conn.getMetaData();
+            String product = meta.getDatabaseProductName();
+            String version = meta.getDatabaseProductVersion();
+            List<String> tables = new ArrayList<>();
+            try (ResultSet rs = meta.getTables(conn.getCatalog(), null, "%", new String[]{"TABLE", "VIEW"})) {
+                while (rs.next()) {
+                    String name = rs.getString("TABLE_NAME");
+                    if (name != null && !name.startsWith("sqlite_")) {
+                        tables.add(name);
+                    }
+                }
+            }
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("ok", true);
+            result.put("databaseProduct", product);
+            result.put("databaseVersion", version);
+            result.put("tableCount", tables.size());
+            result.put("tables", tables);
+            return result;
+        } catch (SQLException e) {
+            throw new IllegalStateException("Connection test failed: " + e.getMessage(), e);
+        }
+    }
+
+    private static HikariDataSource createPool(DatasourceConfig config, String poolName) {
+        if (config.jdbcUrl() == null || config.jdbcUrl().isBlank()) {
+            throw new IllegalArgumentException("Datasource jdbcUrl must not be blank");
+        }
+        String resolvedUrl = EnvPlaceholderResolver.resolve(config.jdbcUrl());
+        String resolvedUser = EnvPlaceholderResolver.resolve(config.username());
+        String resolvedPassword = EnvPlaceholderResolver.resolve(config.password());
+
+        HikariConfig hikari = new HikariConfig();
+        hikari.setPoolName(poolName);
+        hikari.setJdbcUrl(resolvedUrl);
+        if (resolvedUser != null && !resolvedUser.isBlank()) {
+            hikari.setUsername(resolvedUser);
+        }
+        if (resolvedPassword != null) {
+            hikari.setPassword(resolvedPassword);
+        }
+        if (config.driverClassName() != null && !config.driverClassName().isBlank()) {
+            hikari.setDriverClassName(config.driverClassName());
+        }
+        boolean isSqlite = resolvedUrl.startsWith("jdbc:sqlite:");
+        hikari.setMaximumPoolSize(config.maxPoolSize() != null && config.maxPoolSize() > 0
+                ? config.maxPoolSize()
+                : (isSqlite ? 1 : 10));
+        if (config.readOnly()) {
+            if (isSqlite) {
+                hikari.setConnectionInitSql("PRAGMA query_only = ON");
+            } else {
+                hikari.setReadOnly(true);
+            }
+        }
+        return new HikariDataSource(hikari);
     }
 
     public boolean unregister(String datasourceId) {

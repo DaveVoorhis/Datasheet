@@ -1,15 +1,137 @@
+const OPENAI_OPENAPI_PRESET_YAML = `openapi: 3.1.0
+info:
+  title: OpenAI API (Starter Spec)
+  version: "1.0"
+servers:
+  - url: https://api.openai.com/v1
+paths:
+  /models:
+    get:
+      operationId: listModels
+      summary: List available OpenAI models
+      tags: [Models]
+      responses:
+        "200":
+          description: Model list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object:
+                    type: string
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        object:
+                          type: string
+                        created:
+                          type: integer
+                        owned_by:
+                          type: string
+  /responses:
+    post:
+      operationId: createResponse
+      summary: Create a model response
+      tags: [Responses]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              model: gpt-4.1-mini
+              input: "Summarize why a uniform cell architecture simplifies enterprise data apps."
+            schema:
+              type: object
+              required: [model, input]
+              properties:
+                model:
+                  type: string
+                input:
+                  type: string
+      responses:
+        "200":
+          description: Response object
+  /chat/completions:
+    post:
+      operationId: createChatCompletion
+      summary: Create a chat completion
+      tags: [Chat]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              model: gpt-4o-mini
+              messages:
+                - role: user
+                  content: "Hello from The Datasheet!"
+            schema:
+              type: object
+              required: [model, messages]
+              properties:
+                model:
+                  type: string
+                messages:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      role:
+                        type: string
+                      content:
+                        type: string
+      responses:
+        "200":
+          description: Chat completion
+  /embeddings:
+    post:
+      operationId: createEmbedding
+      summary: Create vector embeddings for input text
+      tags: [Embeddings]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              model: text-embedding-3-small
+              input: "The Datasheet uniform cell model"
+            schema:
+              type: object
+              required: [model, input]
+              properties:
+                model:
+                  type: string
+                input:
+                  type: string
+      responses:
+        "200":
+          description: Embedding vectors
+`;
+
 const state = {
     /** @type {any} */
     cellInfo: null,
-    activeView: null, // { kind: 'sql'|'rest'|'endpoints'|'git', id, table, meta }
+    /** @type {any} */
+    activeView: null, // { kind: 'sql'|'rest'|'rest-ops'|'endpoints'|'git', id, table, meta }
     /** @type {any} */
     schema: null,
     rows: [],
     dirtyEdits: new Map(), // key: `${pk}::${col}` -> { pk, col, value }
-    modalMode: null, // 'git' | 'json-cell' | 'openapi' | 'new-endpoint'
+    modalMode: null, // 'git' | 'json-cell' | 'openapi' | 'new-endpoint' | 'add-row'
+    /** @type {any} */
     modalContext: null,
-    tryEndpoint: null,
-    restParamValues: {}
+    /** @type {any} */
+    tryTarget: null, // { mode: 'hosted'|'rest-proxy', restId?, method, pathTemplate, defaultParams?, sampleBody? }
+    restParamValues: {},
+    restModalTab: "openapi", // 'openapi' | 'manual'
+    tableTargetDatasource: null,
+    /** @type {Set<string>|null} */
+    selectedPreviewPaths: null
 };
 
 const els = {
@@ -26,10 +148,13 @@ const els = {
     banner: document.getElementById("banner"),
     pluginStrip: document.getElementById("plugin-strip"),
     paramsBar: document.getElementById("params-bar"),
+    addColumnBtn: document.getElementById("add-column-btn"),
+    addRowBtn: document.getElementById("add-row-btn"),
     refreshBtn: document.getElementById("refresh-btn"),
     commitBtn: document.getElementById("commit-btn"),
     openapiBtn: document.getElementById("openapi-btn"),
     newEndpointBtn: document.getElementById("new-endpoint-btn"),
+    connectSqlBtn: document.getElementById("connect-sql-btn"),
     mountRestBtn: document.getElementById("mount-rest-btn"),
     codeModal: document.getElementById("code-modal"),
     modalFilePath: document.getElementById("modal-file-path"),
@@ -38,10 +163,64 @@ const els = {
     modalCommitMsg: document.getElementById("modal-commit-msg"),
     modalClose: document.getElementById("modal-close"),
     modalCommitBtn: document.getElementById("modal-commit-btn"),
+    // SQL Connect Modal
+    sqlModal: document.getElementById("sql-modal"),
+    sqlModalClose: document.getElementById("sql-modal-close"),
+    sqlPresetSqlite: document.getElementById("sql-preset-sqlite"),
+    sqlPresetPg: document.getElementById("sql-preset-pg"),
+    sqlPresetMysql: document.getElementById("sql-preset-mysql"),
+    sqlId: document.getElementById("sql-id"),
+    sqlDriver: document.getElementById("sql-driver"),
+    sqlJdbcUrl: document.getElementById("sql-jdbc-url"),
+    sqlUser: document.getElementById("sql-user"),
+    sqlPass: document.getElementById("sql-pass"),
+    sqlReadonly: document.getElementById("sql-readonly"),
+    sqlTestResult: document.getElementById("sql-test-result"),
+    sqlTestBtn: document.getElementById("sql-test-btn"),
+    sqlConnectSubmit: document.getElementById("sql-connect-submit"),
+    // Create Table Modal
+    tableModal: document.getElementById("table-modal"),
+    tableModalTitle: document.getElementById("table-modal-title"),
+    tableModalClose: document.getElementById("table-modal-close"),
+    tableNameInput: document.getElementById("table-name-input"),
+    tableAddColBtn: document.getElementById("table-add-col-btn"),
+    tableColumnsList: document.getElementById("table-columns-list"),
+    tableCreateSubmit: document.getElementById("table-create-submit"),
+    // Add Column Modal
+    addColModal: document.getElementById("add-column-modal"),
+    addColModalTitle: document.getElementById("add-col-modal-title"),
+    addColModalClose: document.getElementById("add-col-modal-close"),
+    addColName: document.getElementById("add-col-name"),
+    addColType: document.getElementById("add-col-type"),
+    addColNullable: document.getElementById("add-col-nullable"),
+    addColDefault: document.getElementById("add-col-default"),
+    addColDdlPreview: document.getElementById("add-col-ddl-preview"),
+    addColError: document.getElementById("add-col-error"),
+    addColSubmit: document.getElementById("add-col-submit"),
+    // REST / OpenAPI Modal
     restModal: document.getElementById("rest-modal"),
     restModalClose: document.getElementById("rest-modal-close"),
+    restTabBtnOpenApi: document.getElementById("rest-tab-btn-openapi"),
+    restTabBtnManual: document.getElementById("rest-tab-btn-manual"),
+    restTabOpenApi: document.getElementById("rest-tab-openapi"),
+    restTabManual: document.getElementById("rest-tab-manual"),
+    oaPresetOpenAi: document.getElementById("oa-preset-openai"),
+    oaPresetSelf: document.getElementById("oa-preset-self"),
+    oaFileInput: document.getElementById("oa-file-input"),
+    oaId: document.getElementById("oa-id"),
+    oaBaseUrl: document.getElementById("oa-base-url"),
+    oaAuthType: document.getElementById("oa-auth-type"),
+    oaAuthToken: document.getElementById("oa-auth-token"),
+    oaAuthHeader: document.getElementById("oa-auth-header"),
+    oaSpecUrl: document.getElementById("oa-spec-url"),
+    oaSpecText: document.getElementById("oa-spec-text"),
+    oaIncludeTags: document.getElementById("oa-include-tags"),
+    oaIncludePaths: document.getElementById("oa-include-paths"),
+    oaPreviewBox: document.getElementById("oa-preview-box"),
+    oaPreviewBtn: document.getElementById("oa-preview-btn"),
     restConfigEditor: document.getElementById("rest-config-editor"),
     restMountSubmit: document.getElementById("rest-mount-submit"),
+    // Try Drawer
     tryDrawer: document.getElementById("try-drawer"),
     tryMethodBadge: document.getElementById("try-method-badge"),
     tryUrlInput: document.getElementById("try-url-input"),
@@ -106,13 +285,33 @@ async function renderSidebar(info) {
     els.sqlNav.innerHTML = "";
     for (const ds of info.datasources || []) {
         const group = document.createElement("div");
+        const header = document.createElement("div");
+        header.className = "nav-group-header";
+
         const title = document.createElement("div");
         title.className = "nav-group-title";
         title.textContent = `${ds.id} (${ds.databaseProduct})`;
-        group.appendChild(title);
+        header.appendChild(title);
+
+        if (!ds.readOnly) {
+            const addTableBtn = document.createElement("button");
+            addTableBtn.className = "btn-mini";
+            addTableBtn.textContent = "+ Table";
+            addTableBtn.title = `Create a new table in ${ds.id}`;
+            addTableBtn.addEventListener("click", () => openCreateTableModal(ds.id));
+            header.appendChild(addTableBtn);
+        }
+        group.appendChild(header);
 
         const tRes = await apiJson(`/api/v1/datasources/${encodeURIComponent(ds.id)}/tables`);
-        for (const table of (tRes.data.tables || [])) {
+        const tables = (tRes.ok && tRes.data.tables) ? tRes.data.tables : [];
+        if (tables.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "nav-empty";
+            empty.textContent = "No tables yet — click + Table";
+            group.appendChild(empty);
+        }
+        for (const table of tables) {
             const btn = document.createElement("button");
             btn.className = "nav-item";
             btn.dataset.navKey = `sql:${ds.id}:${table}`;
@@ -146,6 +345,15 @@ async function renderSidebar(info) {
                 btn.innerHTML = `<span>${res.name}</span><span class="col-type">REST</span>`;
                 btn.addEventListener("click", () => openRestResource(rs.id, res));
                 group.appendChild(btn);
+            }
+
+            if ((rs.operations || []).length > 0) {
+                const opsBtn = document.createElement("button");
+                opsBtn.className = "nav-item";
+                opsBtn.dataset.navKey = `rest-ops:${rs.id}:Operations`;
+                opsBtn.innerHTML = `<span>Operations</span><span class="col-type">${rs.operations.length} ops</span>`;
+                opsBtn.addEventListener("click", () => openRestOperationsGrid(rs));
+                group.appendChild(opsBtn);
             }
             els.restNav.appendChild(group);
         }
@@ -205,11 +413,32 @@ function highlightActiveNav() {
     });
 }
 
+function canInsertOrDeleteRows() {
+    if (!state.activeView) return false;
+    if (state.activeView.kind === "sql") {
+        const ds = (state.cellInfo?.datasources || []).find(d => d.id === state.activeView.id);
+        if (ds && ds.readOnly) return false;
+        return !(state.schema && String(state.schema.tableType || "").toUpperCase() === "VIEW");
+    }
+    if (state.activeView.kind === "rest") {
+        return !state.activeView.meta?.readOnly;
+    }
+    return false;
+}
+
+function canAddColumns() {
+    return Boolean(state.activeView && state.activeView.kind === "sql" && state.schema && state.schema.canAddColumns);
+}
+
 function updateContextualControls() {
     const isEndpoints = state.activeView && state.activeView.kind === "endpoints";
+    const isRestOps = state.activeView && state.activeView.kind === "rest-ops";
+    const isRest = state.activeView && state.activeView.kind === "rest";
     els.openapiBtn.classList.toggle("hidden", !isEndpoints);
     els.newEndpointBtn.classList.toggle("hidden", !isEndpoints);
-    if (!isEndpoints) {
+    els.addColumnBtn.classList.toggle("hidden", !canAddColumns());
+    els.addRowBtn.classList.toggle("hidden", !canInsertOrDeleteRows());
+    if (!isEndpoints && !isRestOps && !isRest) {
         els.tryDrawer.classList.add("hidden");
     }
 }
@@ -217,6 +446,7 @@ function updateContextualControls() {
 async function openSqlTable(datasourceId, tableName) {
     clearBanner();
     state.activeView = { kind: "sql", id: datasourceId, table: tableName };
+    state.schema = null;
     state.dirtyEdits.clear();
     updateCommitButton();
     highlightActiveNav();
@@ -235,6 +465,7 @@ async function openSqlTable(datasourceId, tableName) {
 
     state.schema = schemaRes.data;
     state.rows = rowsRes.data.rows || [];
+    updateContextualControls();
     els.gridTitle.textContent = `${datasourceId} / ${tableName}`;
     els.gridSubtitle.textContent = `ds://${state.cellInfo.cellId}/${datasourceId}/${tableName} · ${state.rows.length} rows`;
     renderPluginStrip(state.schema.attachedPlugins || []);
@@ -274,6 +505,32 @@ async function openRestResource(restId, resourceMeta) {
     els.gridSubtitle.textContent = `ds://${state.cellInfo.cellId}/rest:${restId}/${resourceMeta.name} · ${state.rows.length} rows (${resourceMeta.updateMethod || "PATCH"})`;
     renderPluginStrip(state.schema.attachedPlugins || []);
     renderRestParamsBar(restId, resourceMeta);
+    renderGrid();
+}
+
+function openRestOperationsGrid(restSource) {
+    clearBanner();
+    state.activeView = { kind: "rest-ops", id: restSource.id, table: "Operations", meta: restSource };
+    state.dirtyEdits.clear();
+    updateCommitButton();
+    highlightActiveNav();
+    updateContextualControls();
+    els.paramsBar.classList.add("hidden");
+
+    state.schema = {
+        primaryKeyColumns: ["name"],
+        columns: [
+            { name: "method", datasheetType: "STRING", primaryKey: false, editable: false },
+            { name: "pathTemplate", datasheetType: "STRING", primaryKey: false, editable: false },
+            { name: "name", datasheetType: "STRING", primaryKey: true, editable: false },
+            { name: "description", datasheetType: "STRING", primaryKey: false, editable: false },
+            { name: "sampleBody", datasheetType: "JSON", primaryKey: false, editable: false }
+        ]
+    };
+    state.rows = restSource.operations || [];
+    els.gridTitle.textContent = `rest:${restSource.id} / Operations`;
+    els.gridSubtitle.textContent = `${restSource.baseUrl} · ${state.rows.length} callable operation(s) (${restSource.authType})`;
+    renderPluginStrip([]);
     renderGrid();
 }
 
@@ -318,18 +575,8 @@ function renderRestParamsBar(restId, resourceMeta) {
         const btn = document.createElement("button");
         btn.className = "btn btn-secondary";
         btn.textContent = `${act.method} ${act.name}`;
-        btn.addEventListener("click", async () => {
-            const res = await apiJson(
-                `/api/v1/rest/${encodeURIComponent(restId)}/resources/${encodeURIComponent(resourceMeta.name)}/actions/${encodeURIComponent(act.name)}`,
-                { method: "POST", body: JSON.stringify({}) }
-            );
-            if (res.ok) {
-                showBanner("ok", `Action '${act.name}' succeeded (${res.status}).`);
-                await openRestResource(restId, resourceMeta);
-            } else {
-                showBanner("error", `Action '${act.name}' failed: ${res.data.error || res.status}`);
-            }
-        });
+        btn.title = act.description || act.pathTemplate;
+        btn.addEventListener("click", () => openRestProxyTryDrawer(restId, act));
         els.paramsBar.appendChild(btn);
     }
 }
@@ -417,10 +664,14 @@ function renderGrid() {
     const schema = state.schema;
     const pkCol = (schema.primaryKeyColumns && schema.primaryKeyColumns[0]) || null;
     const isEndpoints = state.activeView && state.activeView.kind === "endpoints";
+    const isRestOps = state.activeView && state.activeView.kind === "rest-ops";
+    const showTryCol = isEndpoints || isRestOps;
+    const showAddCol = canAddColumns();
+    const showDeleteCol = canInsertOrDeleteRows() && pkCol !== null;
 
     els.gridHead.innerHTML = "";
     const trHead = document.createElement("tr");
-    if (isEndpoints) {
+    if (showTryCol) {
         const thAction = document.createElement("th");
         thAction.innerHTML = `Try<span class="col-type">ACTION</span>`;
         trHead.appendChild(thAction);
@@ -430,6 +681,23 @@ function renderGrid() {
         th.innerHTML = `${col.name}${col.primaryKey ? " (PK)" : ""}<span class="col-type">${col.datasheetType}</span>`;
         trHead.appendChild(th);
     }
+    if (showAddCol) {
+        const thAddCol = document.createElement("th");
+        thAddCol.className = "th-add-col";
+        const addColBtn = document.createElement("button");
+        addColBtn.type = "button";
+        addColBtn.className = "btn-add-col-header";
+        addColBtn.textContent = "+ Column";
+        addColBtn.title = `Add a new column to ${state.activeView.table}`;
+        addColBtn.addEventListener("click", openAddColumnModal);
+        thAddCol.appendChild(addColBtn);
+        trHead.appendChild(thAddCol);
+    }
+    if (showDeleteCol) {
+        const thDel = document.createElement("th");
+        thDel.innerHTML = `Row<span class="col-type">DELETE</span>`;
+        trHead.appendChild(thDel);
+    }
     els.gridHead.appendChild(trHead);
 
     els.gridBody.innerHTML = "";
@@ -437,12 +705,18 @@ function renderGrid() {
         const tr = document.createElement("tr");
         const pkVal = pkCol ? row[pkCol] : null;
 
-        if (isEndpoints) {
+        if (showTryCol) {
             const tdAct = document.createElement("td");
             const tryBtn = document.createElement("button");
             tryBtn.className = "btn-mini";
             tryBtn.textContent = "Try";
-            tryBtn.addEventListener("click", () => openTryDrawer(row));
+            tryBtn.addEventListener("click", () => {
+                if (isRestOps) {
+                    openRestProxyTryDrawer(state.activeView.id, row);
+                } else {
+                    openHostedTryDrawer(row);
+                }
+            });
             tdAct.appendChild(tryBtn);
             tr.appendChild(tdAct);
         }
@@ -505,7 +779,7 @@ function renderGrid() {
                     }
                 });
                 td.appendChild(input);
-            } else if (isEndpoints && col.name === "method") {
+            } else if ((isEndpoints || isRestOps) && col.name === "method") {
                 const badge = document.createElement("span");
                 badge.className = `method-badge ${val || "GET"}`;
                 badge.textContent = val || "GET";
@@ -515,8 +789,45 @@ function renderGrid() {
             }
             tr.appendChild(td);
         }
+
+        if (showAddCol) {
+            const tdSpacer = document.createElement("td");
+            tdSpacer.className = "td-add-col-spacer";
+            tr.appendChild(tdSpacer);
+        }
+
+        if (showDeleteCol && pkVal !== null) {
+            const tdDel = document.createElement("td");
+            const delBtn = document.createElement("button");
+            delBtn.className = "btn-danger-mini";
+            delBtn.textContent = "×";
+            delBtn.title = `Delete row ${pkVal}`;
+            delBtn.addEventListener("click", () => void deleteRow(pkVal));
+            tdDel.appendChild(delBtn);
+            tr.appendChild(tdDel);
+        }
+
         els.gridBody.appendChild(tr);
     }
+}
+
+async function deleteRow(pkVal) {
+    if (!state.activeView) return;
+    if (!window.confirm(`Delete row '${pkVal}' from ${state.activeView.table}?`)) {
+        return;
+    }
+    const { kind, id, table, meta } = state.activeView;
+    const url = kind === "sql"
+        ? `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows/${encodeURIComponent(pkVal)}`
+        : `/api/v1/rest/${encodeURIComponent(id)}/resources/${encodeURIComponent(table)}/rows/${encodeURIComponent(pkVal)}`;
+    const res = await apiJson(url, { method: "DELETE" });
+    if (!res.ok) {
+        showBanner("error", `Delete rejected: ${res.data.reason || res.data.error || res.status}`);
+        return;
+    }
+    if (kind === "sql") await openSqlTable(id, table);
+    else await openRestResource(id, meta);
+    showBanner("ok", `Deleted row '${pkVal}'.`);
 }
 
 function updateCommitButton() {
@@ -569,11 +880,11 @@ async function commitDirtyEdits() {
     }
 }
 
-// ==================== Try / Invoke Drawer ====================
+// ==================== Try / Invoke Drawer (Hosted & External REST Proxy) ====================
 
-function openTryDrawer(endpointRow) {
-    state.tryEndpoint = endpointRow;
+function openHostedTryDrawer(endpointRow) {
     const method = (endpointRow.method || "GET").toUpperCase();
+    state.tryTarget = { mode: "hosted", method, row: endpointRow };
     els.tryMethodBadge.textContent = method;
     els.tryMethodBadge.className = `method-badge ${method}`;
 
@@ -605,21 +916,91 @@ function openTryDrawer(endpointRow) {
     els.tryDrawer.classList.remove("hidden");
 }
 
+function openRestProxyTryDrawer(restId, operation) {
+    const method = (operation.method || "POST").toUpperCase();
+    state.tryTarget = { mode: "rest-proxy", restId, method, operation };
+    els.tryMethodBadge.textContent = method;
+    els.tryMethodBadge.className = `method-badge ${method}`;
+
+    let path = operation.pathTemplate || "/";
+    let qs = "";
+    if (Array.isArray(operation.queryParams) && operation.queryParams.length > 0) {
+        const sp = new URLSearchParams();
+        for (const qp of operation.queryParams) {
+            if (qp.defaultValue != null) {
+                sp.set(qp.name, String(qp.defaultValue));
+            }
+        }
+        if (sp.toString()) qs = "?" + sp.toString();
+    }
+    els.tryUrlInput.value = `${path}${qs}`;
+    if (operation.sampleBody != null) {
+        els.tryRequestBody.value = JSON.stringify(operation.sampleBody, null, 2);
+    } else if (method === "POST" || method === "PUT" || method === "PATCH") {
+        els.tryRequestBody.value = "{}";
+    } else {
+        els.tryRequestBody.value = "";
+    }
+    els.tryStatusBadge.textContent = `Proxy via rest:${restId}`;
+    els.tryStatusBadge.className = "status-badge";
+    els.tryResponseBody.textContent = `Click "Send Request" to proxy ${method} via rest:${restId} (server-side auth applied automatically).`;
+    els.tryDrawer.classList.remove("hidden");
+}
+
 async function sendTryRequest() {
-    if (!state.tryEndpoint) return;
-    const method = (state.tryEndpoint.method || "GET").toUpperCase();
-    const url = els.tryUrlInput.value.trim();
+    if (!state.tryTarget) return;
+    const method = state.tryTarget.method;
+    const rawInput = els.tryUrlInput.value.trim();
+
+    if (state.tryTarget.mode === "rest-proxy") {
+        const [pathPart, queryPart] = rawInput.split("?", 2);
+        const queryParams = {};
+        if (queryPart) {
+            for (const [k, v] of new URLSearchParams(queryPart).entries()) {
+                queryParams[k] = v;
+            }
+        }
+        let bodyPayload = null;
+        if (method !== "GET" && method !== "HEAD" && els.tryRequestBody.value.trim()) {
+            try {
+                bodyPayload = JSON.parse(els.tryRequestBody.value);
+            } catch (err) {
+                els.tryStatusBadge.textContent = "Invalid JSON";
+                els.tryStatusBadge.className = "status-badge err";
+                els.tryResponseBody.textContent = err.message;
+                return;
+            }
+        }
+        els.tryStatusBadge.textContent = "Sending…";
+        els.tryStatusBadge.className = "status-badge";
+        const res = await apiJson(`/api/v1/rest/${encodeURIComponent(state.tryTarget.restId)}/proxy`, {
+            method: "POST",
+            body: JSON.stringify({
+                method,
+                path: pathPart || "/",
+                queryParams,
+                body: bodyPayload
+            })
+        });
+        const upstreamStatus = res.data?.statusCode ?? res.status;
+        const ok = res.data?.success ?? res.ok;
+        els.tryStatusBadge.textContent = `HTTP ${upstreamStatus}`;
+        els.tryStatusBadge.className = `status-badge ${ok ? "ok" : "err"}`;
+        els.tryResponseBody.textContent = JSON.stringify(res.data?.body ?? res.data, null, 2);
+        return;
+    }
+
     const opts = { method };
     if (method !== "GET" && method !== "HEAD" && els.tryRequestBody.value.trim()) {
         opts.body = els.tryRequestBody.value;
     }
-    const res = await apiJson(url, opts);
+    const res = await apiJson(rawInput, opts);
     els.tryStatusBadge.textContent = `HTTP ${res.status}`;
     els.tryStatusBadge.className = `status-badge ${res.ok ? "ok" : "err"}`;
     els.tryResponseBody.textContent = JSON.stringify(res.data, null, 2);
 }
 
-// ==================== Modals (Git, JSON Cell, OpenAPI, New Endpoint, Mount REST) ====================
+// ==================== Code / JSON / Add-Row / Endpoint Modals ====================
 
 function openGitEditor(filePath, content) {
     state.modalMode = "git";
@@ -645,6 +1026,36 @@ function openJsonCellModal(pkVal, col, val, td, chip) {
     els.modalCommitBtn.textContent = "Stage JSON Edit";
     els.modalCommitBtn.classList.toggle("hidden", !editable);
     els.codeModal.classList.remove("hidden");
+}
+
+function openAddRowModal() {
+    if (!state.activeView || !state.schema) return;
+    state.modalMode = "add-row";
+    state.modalContext = { ...state.activeView };
+    const template = {};
+    for (const col of state.schema.columns || []) {
+        if (col.primaryKey && col.datasheetType === "INTEGER") {
+            continue;
+        }
+        template[col.name] = defaultSampleForType(col.datasheetType);
+    }
+    els.modalFilePath.textContent = `Insert Row into ${state.activeView.id} / ${state.activeView.table}`;
+    els.modalCodeEditor.readOnly = false;
+    els.modalCodeEditor.value = JSON.stringify(template, null, 2);
+    els.modalCommitMsg.classList.add("hidden");
+    els.modalCommitBtn.textContent = "Insert Row";
+    els.modalCommitBtn.classList.remove("hidden");
+    els.codeModal.classList.remove("hidden");
+}
+
+function defaultSampleForType(dsType) {
+    switch (dsType) {
+        case "INTEGER": return 0;
+        case "DECIMAL": return 0.0;
+        case "BOOLEAN": return false;
+        case "JSON": return {};
+        default: return "";
+    }
 }
 
 async function openOpenApiModal() {
@@ -713,6 +1124,25 @@ async function handleModalSave() {
         } catch (err) {
             showBanner("error", `Invalid JSON: ${err.message}`);
         }
+    } else if (state.modalMode === "add-row") {
+        const { kind, id, table, meta } = state.modalContext;
+        try {
+            const payload = JSON.parse(els.modalCodeEditor.value);
+            const url = kind === "sql"
+                ? `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows`
+                : `/api/v1/rest/${encodeURIComponent(id)}/resources/${encodeURIComponent(table)}/rows`;
+            const res = await apiJson(url, { method: "POST", body: JSON.stringify(payload) });
+            if (!res.ok) {
+                showBanner("error", `Insert failed: ${res.data.reason || res.data.error || res.status}`);
+                return;
+            }
+            els.codeModal.classList.add("hidden");
+            if (kind === "sql") await openSqlTable(id, table);
+            else await openRestResource(id, meta);
+            showBanner("ok", `Inserted row into ${id} / ${table}.`);
+        } catch (err) {
+            showBanner("error", `Invalid row JSON: ${err.message}`);
+        }
     } else if (state.modalMode === "new-endpoint") {
         try {
             const payload = JSON.parse(els.modalCodeEditor.value);
@@ -729,6 +1159,271 @@ async function handleModalSave() {
             showBanner("error", `Invalid endpoint JSON: ${err.message}`);
         }
     }
+}
+
+// ==================== Connect SQL Database Modal ====================
+
+function openConnectSqlModal() {
+    els.sqlId.value = "";
+    els.sqlJdbcUrl.value = "";
+    els.sqlDriver.value = "";
+    els.sqlUser.value = "";
+    els.sqlPass.value = "";
+    els.sqlReadonly.checked = false;
+    els.sqlTestResult.className = "inline-status hidden";
+    els.sqlTestResult.textContent = "";
+    els.sqlModal.classList.remove("hidden");
+}
+
+function readSqlModalPayload() {
+    return {
+        id: els.sqlId.value.trim(),
+        jdbcUrl: els.sqlJdbcUrl.value.trim(),
+        driverClassName: els.sqlDriver.value.trim() || null,
+        username: els.sqlUser.value.trim() || null,
+        password: els.sqlPass.value || null,
+        readOnly: els.sqlReadonly.checked
+    };
+}
+
+async function testSqlConnection() {
+    const payload = readSqlModalPayload();
+    els.sqlTestResult.className = "inline-status";
+    els.sqlTestResult.textContent = "Testing connection…";
+    const res = await apiJson("/api/v1/datasources/test", {
+        method: "POST",
+        body: JSON.stringify(payload)
+    });
+    if (res.ok) {
+        els.sqlTestResult.className = "inline-status ok";
+        els.sqlTestResult.textContent = `Connected to ${res.data.databaseProduct} (${res.data.tableCount} existing table(s)).`;
+    } else {
+        els.sqlTestResult.className = "inline-status error";
+        els.sqlTestResult.textContent = res.data.error || `Connection failed (${res.status})`;
+    }
+}
+
+async function submitConnectSql() {
+    const payload = readSqlModalPayload();
+    const res = await apiJson("/api/v1/datasources", {
+        method: "POST",
+        body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+        els.sqlTestResult.className = "inline-status error";
+        els.sqlTestResult.textContent = res.data.error || `Failed to connect (${res.status})`;
+        return;
+    }
+    els.sqlModal.classList.add("hidden");
+    await loadCellInfo();
+    showBanner("ok", `Connected SQL datasource '${payload.id}'.`);
+}
+
+// ==================== Create SQL Table Modal ====================
+
+function openCreateTableModal(datasourceId) {
+    state.tableTargetDatasource = datasourceId;
+    els.tableModalTitle.textContent = `Create Table in '${datasourceId}'`;
+    els.tableNameInput.value = "";
+    els.tableColumnsList.innerHTML = "";
+    addTableColumnRow({ name: "id", datasheetType: "INTEGER", primaryKey: true, autoIncrement: true, nullable: false });
+    addTableColumnRow({ name: "name", datasheetType: "STRING", primaryKey: false, autoIncrement: false, nullable: false });
+    els.tableModal.classList.remove("hidden");
+}
+
+function addTableColumnRow(defaults = {}) {
+    const row = document.createElement("div");
+    row.className = "col-spec-row";
+
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.className = "col-name";
+    nameInput.placeholder = "column_name";
+    nameInput.value = defaults.name || "";
+
+    const typeSelect = document.createElement("select");
+    typeSelect.className = "col-type-select";
+    for (const t of ["STRING", "TEXT", "INTEGER", "DECIMAL", "BOOLEAN", "DATE", "TIMESTAMP", "JSON"]) {
+        const opt = document.createElement("option");
+        opt.value = t;
+        opt.textContent = t;
+        if (t === (defaults.datasheetType || "STRING")) opt.selected = true;
+        typeSelect.appendChild(opt);
+    }
+
+    const pkLabel = document.createElement("label");
+    const pkCb = document.createElement("input");
+    pkCb.type = "checkbox";
+    pkCb.className = "col-pk";
+    pkCb.checked = Boolean(defaults.primaryKey);
+    pkLabel.append(pkCb, "PK");
+
+    const aiLabel = document.createElement("label");
+    const aiCb = document.createElement("input");
+    aiCb.type = "checkbox";
+    aiCb.className = "col-ai";
+    aiCb.checked = Boolean(defaults.autoIncrement);
+    aiLabel.append(aiCb, "AutoInc");
+
+    const nullLabel = document.createElement("label");
+    const nullCb = document.createElement("input");
+    nullCb.type = "checkbox";
+    nullCb.className = "col-nullable";
+    nullCb.checked = defaults.nullable !== undefined ? Boolean(defaults.nullable) : true;
+    nullLabel.append(nullCb, "Null");
+
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "btn-danger-mini";
+    removeBtn.textContent = "×";
+    removeBtn.title = "Remove column";
+    removeBtn.addEventListener("click", () => row.remove());
+
+    row.append(nameInput, typeSelect, pkLabel, aiLabel, nullLabel, removeBtn);
+    els.tableColumnsList.appendChild(row);
+}
+
+async function submitCreateTable() {
+    const dsId = state.tableTargetDatasource;
+    const tableName = els.tableNameInput.value.trim();
+    const columns = [];
+    for (const row of els.tableColumnsList.querySelectorAll(".col-spec-row")) {
+        const name = row.querySelector(".col-name").value.trim();
+        if (!name) continue;
+        columns.push({
+            name,
+            datasheetType: row.querySelector(".col-type-select").value,
+            primaryKey: row.querySelector(".col-pk").checked,
+            autoIncrement: row.querySelector(".col-ai").checked,
+            nullable: row.querySelector(".col-nullable").checked
+        });
+    }
+    const res = await apiJson(`/api/v1/datasources/${encodeURIComponent(dsId)}/tables`, {
+        method: "POST",
+        body: JSON.stringify({ tableName, columns })
+    });
+    if (!res.ok) {
+        showBanner("error", `Create table failed: ${res.data.error || res.status}`);
+        return;
+    }
+    els.tableModal.classList.add("hidden");
+    await loadCellInfo();
+    await openSqlTable(dsId, tableName);
+    showBanner("ok", `Created table '${tableName}' in '${dsId}'.`);
+}
+
+// ==================== Add Column (ALTER TABLE) Modal ====================
+
+function openAddColumnModal() {
+    if (!canAddColumns()) return;
+    const { id, table } = state.activeView;
+    els.addColModalTitle.textContent = `Add Column to '${id} / ${table}'`;
+    els.addColName.value = "";
+    els.addColType.value = "STRING";
+    els.addColNullable.checked = true;
+    els.addColDefault.value = "";
+    els.addColError.classList.add("hidden");
+    els.addColError.textContent = "";
+    updateAddColumnPreview();
+    els.addColModal.classList.remove("hidden");
+    els.addColName.focus();
+}
+
+function previewSqlTypeForActiveDatasource(datasheetType) {
+    const ds = (state.cellInfo?.datasources || []).find(d => d.id === state.activeView?.id);
+    const product = String(ds?.databaseProduct || "").toLowerCase();
+    const sqlite = product.includes("sqlite");
+    const postgres = product.includes("postgresql");
+    switch (datasheetType) {
+        case "INTEGER": return sqlite ? "INTEGER" : "BIGINT";
+        case "DECIMAL": return sqlite ? "REAL" : "DOUBLE PRECISION";
+        case "BOOLEAN": return sqlite ? "INTEGER" : "BOOLEAN";
+        case "DATE": return sqlite ? "TEXT" : "DATE";
+        case "TIMESTAMP": return sqlite ? "TEXT" : "TIMESTAMP";
+        case "TEXT": return "TEXT";
+        case "JSON": return postgres ? "JSONB" : "TEXT";
+        case "BINARY": return postgres ? "BYTEA" : "BLOB";
+        default: return sqlite ? "TEXT" : "VARCHAR(255)";
+    }
+}
+
+function updateAddColumnPreview() {
+    const table = state.activeView?.table || "";
+    const colName = els.addColName.value.trim() || "<column_name>";
+    const dsType = els.addColType.value;
+    const sqlType = previewSqlTypeForActiveDatasource(dsType);
+    const nullable = els.addColNullable.checked;
+    const defVal = els.addColDefault.value.trim();
+
+    let ddl = `ALTER TABLE "${table}" ADD COLUMN "${colName}" ${sqlType}`;
+    if (!nullable) {
+        ddl += " NOT NULL";
+    }
+    if (defVal !== "") {
+        const literal = (dsType === "INTEGER" || dsType === "DECIMAL")
+            ? defVal
+            : `'${defVal.replace(/'/g, "''")}'`;
+        ddl += ` DEFAULT ${literal}`;
+    }
+    els.addColDdlPreview.textContent = ddl;
+}
+
+async function submitAddColumn() {
+    if (!canAddColumns()) return;
+    const { id, table } = state.activeView;
+    const name = els.addColName.value.trim();
+    const datasheetType = els.addColType.value;
+    const nullable = els.addColNullable.checked;
+    const defaultValue = els.addColDefault.value.trim();
+
+    els.addColError.classList.add("hidden");
+    els.addColError.textContent = "";
+
+    if (!name) {
+        els.addColError.textContent = "Column name is required.";
+        els.addColError.classList.remove("hidden");
+        return;
+    }
+    if (!nullable && !defaultValue) {
+        els.addColError.textContent = "A default value is required when adding a NOT NULL column.";
+        els.addColError.classList.remove("hidden");
+        return;
+    }
+
+    const res = await apiJson(
+        `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/columns`,
+        {
+            method: "POST",
+            body: JSON.stringify({
+                name,
+                datasheetType,
+                nullable,
+                defaultValue: defaultValue || null
+            })
+        }
+    );
+    if (!res.ok) {
+        els.addColError.textContent = res.data.error || `Add column failed (${res.status})`;
+        els.addColError.classList.remove("hidden");
+        return;
+    }
+
+    els.addColModal.classList.add("hidden");
+    await openSqlTable(id, table);
+    showBanner("ok", `Added column '${name}' (${datasheetType}) to ${id} / ${table}.`);
+}
+
+// ==================== Mount REST / Import OpenAPI Modal ====================
+
+function switchRestModalTab(tab) {
+    state.restModalTab = tab;
+    const isOpenApi = tab === "openapi";
+    els.restTabBtnOpenApi.classList.toggle("active", isOpenApi);
+    els.restTabBtnManual.classList.toggle("active", !isOpenApi);
+    els.restTabOpenApi.classList.toggle("hidden", !isOpenApi);
+    els.restTabManual.classList.toggle("hidden", isOpenApi);
+    els.oaPreviewBtn.classList.toggle("hidden", !isOpenApi);
+    els.restMountSubmit.textContent = isOpenApi ? "Import & Mount REST API" : "Mount REST Datasource";
 }
 
 function openMountRestModal() {
@@ -757,10 +1452,116 @@ function openMountRestModal() {
             }
         ]
     }, null, 2);
+    els.oaPreviewBox.classList.add("hidden");
+    els.oaPreviewBox.innerHTML = "";
+    state.selectedPreviewPaths = null;
+    switchRestModalTab("openapi");
     els.restModal.classList.remove("hidden");
 }
 
+function parseCommaList(text) {
+    return text.split(",").map(s => s.trim()).filter(Boolean);
+}
+
+function buildOpenApiRequestPayload() {
+    const includePaths = state.selectedPreviewPaths
+        ? Array.from(state.selectedPreviewPaths)
+        : parseCommaList(els.oaIncludePaths.value);
+    const payload = {
+        id: els.oaId.value.trim(),
+        baseUrl: els.oaBaseUrl.value.trim() || null,
+        authType: els.oaAuthType.value,
+        authToken: els.oaAuthToken.value.trim() || null,
+        authHeader: els.oaAuthHeader.value.trim() || null,
+        includeTags: parseCommaList(els.oaIncludeTags.value),
+        includePaths
+    };
+    const specText = els.oaSpecText.value.trim();
+    const specUrl = els.oaSpecUrl.value.trim();
+    if (specText) {
+        payload.specText = specText;
+    } else if (specUrl) {
+        payload.specUrl = specUrl;
+    }
+    return payload;
+}
+
+async function previewOpenApiSpec() {
+    state.selectedPreviewPaths = null;
+    const payload = buildOpenApiRequestPayload();
+    els.oaPreviewBox.classList.remove("hidden");
+    els.oaPreviewBox.textContent = "Parsing OpenAPI specification…";
+    const res = await apiJson("/api/v1/rest/preview-openapi", {
+        method: "POST",
+        body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+        els.oaPreviewBox.textContent = `Preview failed: ${res.data.error || res.status}`;
+        return;
+    }
+    const { title, version, baseUrl, tags, resources, operations } = res.data;
+    const allPaths = new Set();
+    for (const op of operations || []) {
+        allPaths.add(op.pathTemplate);
+    }
+    state.selectedPreviewPaths = new Set(allPaths);
+
+    els.oaPreviewBox.innerHTML = "";
+    const summary = document.createElement("div");
+    summary.innerHTML = `<strong>${title}</strong> ${version ? `v${version}` : ""} · Base: <code>${baseUrl || "(specify override)"}</code> · ${(resources || []).length} virtual table(s), ${(operations || []).length} callable operation(s)`;
+    els.oaPreviewBox.appendChild(summary);
+
+    if ((tags || []).length > 0) {
+        const tagLine = document.createElement("div");
+        tagLine.className = "form-hint";
+        tagLine.textContent = `Tags: ${tags.join(", ")}`;
+        els.oaPreviewBox.appendChild(tagLine);
+    }
+
+    const list = document.createElement("div");
+    list.className = "preview-list";
+    for (const op of operations || []) {
+        const item = document.createElement("label");
+        item.className = "preview-item";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = true;
+        cb.addEventListener("change", () => {
+            if (cb.checked) state.selectedPreviewPaths.add(op.pathTemplate);
+            else state.selectedPreviewPaths.delete(op.pathTemplate);
+        });
+        const badge = document.createElement("span");
+        badge.className = `method-badge ${op.method}`;
+        badge.textContent = op.method;
+        const text = document.createElement("span");
+        text.textContent = `${op.pathTemplate}${op.description ? " — " + op.description : ""}`;
+        item.append(cb, badge, text);
+        list.appendChild(item);
+    }
+    els.oaPreviewBox.appendChild(list);
+}
+
 async function submitMountRest() {
+    if (state.restModalTab === "openapi") {
+        const payload = buildOpenApiRequestPayload();
+        const res = await apiJson("/api/v1/rest/import-openapi", {
+            method: "POST",
+            body: JSON.stringify(payload)
+        });
+        if (!res.ok) {
+            showBanner("error", `OpenAPI import failed: ${res.data.error || res.status}`);
+            return;
+        }
+        els.restModal.classList.add("hidden");
+        await loadCellInfo();
+        const mounted = (state.cellInfo?.restDatasources || []).find(r => r.id === res.data.id);
+        if (mounted && (mounted.operations || []).length > 0) {
+            openRestOperationsGrid(mounted);
+        }
+        showBanner("ok", `Imported '${res.data.datasourceId}' (${(res.data.resources || []).length} table(s), ${(res.data.operations || []).length} callable operation(s)).`);
+        return;
+    }
+
     try {
         const cfg = JSON.parse(els.restConfigEditor.value);
         const res = await apiJson("/api/v1/rest", { method: "POST", body: JSON.stringify(cfg) });
@@ -782,17 +1583,104 @@ els.refreshBtn.addEventListener("click", () => {
     if (!state.activeView) return;
     if (state.activeView.kind === "sql") void openSqlTable(state.activeView.id, state.activeView.table);
     else if (state.activeView.kind === "rest") void openRestResource(state.activeView.id, state.activeView.meta);
+    else if (state.activeView.kind === "rest-ops") openRestOperationsGrid(state.activeView.meta);
     else if (state.activeView.kind === "endpoints") void openEndpointsGrid();
     else void openGitTable(state.activeView.id, state.activeView.table);
 });
+els.addColumnBtn.addEventListener("click", openAddColumnModal);
+els.addRowBtn.addEventListener("click", openAddRowModal);
 els.commitBtn.addEventListener("click", commitDirtyEdits);
 els.openapiBtn.addEventListener("click", openOpenApiModal);
 els.newEndpointBtn.addEventListener("click", openNewEndpointModal);
+els.connectSqlBtn.addEventListener("click", openConnectSqlModal);
 els.mountRestBtn.addEventListener("click", openMountRestModal);
+
 els.modalClose.addEventListener("click", () => els.codeModal.classList.add("hidden"));
 els.modalCommitBtn.addEventListener("click", handleModalSave);
+
+// SQL Connect modal events
+els.sqlModalClose.addEventListener("click", () => els.sqlModal.classList.add("hidden"));
+els.sqlPresetSqlite.addEventListener("click", () => {
+    els.sqlId.value = "extra-sqlite";
+    els.sqlJdbcUrl.value = "jdbc:sqlite:./data/extra.db";
+    els.sqlDriver.value = "org.sqlite.JDBC";
+});
+els.sqlPresetPg.addEventListener("click", () => {
+    els.sqlId.value = "analytics-pg";
+    els.sqlJdbcUrl.value = "jdbc:postgresql://localhost:5432/analytics";
+    els.sqlDriver.value = "org.postgresql.Driver";
+    els.sqlUser.value = "postgres";
+    els.sqlPass.value = "${PG_PASSWORD}";
+});
+els.sqlPresetMysql.addEventListener("click", () => {
+    els.sqlId.value = "orders-mysql";
+    els.sqlJdbcUrl.value = "jdbc:mysql://localhost:3306/orders";
+    els.sqlDriver.value = "com.mysql.cj.jdbc.Driver";
+    els.sqlUser.value = "root";
+    els.sqlPass.value = "${MYSQL_PASSWORD}";
+});
+els.sqlTestBtn.addEventListener("click", testSqlConnection);
+els.sqlConnectSubmit.addEventListener("click", submitConnectSql);
+
+// Create Table modal events
+els.tableModalClose.addEventListener("click", () => els.tableModal.classList.add("hidden"));
+els.tableAddColBtn.addEventListener("click", () => addTableColumnRow());
+els.tableCreateSubmit.addEventListener("click", submitCreateTable);
+
+// Add Column modal events
+els.addColModalClose.addEventListener("click", () => els.addColModal.classList.add("hidden"));
+els.addColName.addEventListener("input", updateAddColumnPreview);
+els.addColType.addEventListener("change", updateAddColumnPreview);
+els.addColNullable.addEventListener("change", updateAddColumnPreview);
+els.addColDefault.addEventListener("input", updateAddColumnPreview);
+els.addColName.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") void submitAddColumn();
+});
+els.addColDefault.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") void submitAddColumn();
+});
+els.addColSubmit.addEventListener("click", submitAddColumn);
+
+// REST / OpenAPI modal events
 els.restModalClose.addEventListener("click", () => els.restModal.classList.add("hidden"));
+els.restTabBtnOpenApi.addEventListener("click", () => switchRestModalTab("openapi"));
+els.restTabBtnManual.addEventListener("click", () => switchRestModalTab("manual"));
+els.oaPresetOpenAi.addEventListener("click", () => {
+    els.oaId.value = "openai";
+    els.oaBaseUrl.value = "";
+    els.oaAuthType.value = "BEARER";
+    els.oaAuthToken.value = "${OPENAI_API_KEY}";
+    els.oaSpecUrl.value = "";
+    els.oaSpecText.value = OPENAI_OPENAPI_PRESET_YAML;
+    els.oaIncludeTags.value = "";
+    els.oaIncludePaths.value = "";
+    state.selectedPreviewPaths = null;
+});
+els.oaPresetSelf.addEventListener("click", () => {
+    els.oaId.value = "self-openapi";
+    els.oaBaseUrl.value = "";
+    els.oaAuthType.value = "NONE";
+    els.oaAuthToken.value = "";
+    els.oaSpecText.value = "";
+    els.oaSpecUrl.value = `${window.location.origin}/api/v1/endpoints/openapi.json`;
+    els.oaIncludeTags.value = "";
+    els.oaIncludePaths.value = "";
+    state.selectedPreviewPaths = null;
+});
+els.oaFileInput.addEventListener("change", async () => {
+    const file = els.oaFileInput.files && els.oaFileInput.files[0];
+    if (!file) return;
+    els.oaSpecText.value = await file.text();
+    els.oaSpecUrl.value = "";
+    if (!els.oaId.value.trim()) {
+        els.oaId.value = file.name.replace(/\.(json|ya?ml)$/i, "").replace(/[^a-zA-Z0-9_-]/g, "-");
+    }
+    state.selectedPreviewPaths = null;
+});
+els.oaPreviewBtn.addEventListener("click", previewOpenApiSpec);
 els.restMountSubmit.addEventListener("click", submitMountRest);
+
+// Try drawer events
 els.tryCloseBtn.addEventListener("click", () => els.tryDrawer.classList.add("hidden"));
 els.trySendBtn.addEventListener("click", sendTryRequest);
 

@@ -18,14 +18,17 @@
         </div>
 
         <section class="nav-section">
-            <h2>SQL Datasources</h2>
+            <div class="nav-section-header">
+                <h2>SQL Datasources</h2>
+                <button id="connect-sql-btn" class="btn-mini" title="Connect an additional SQL/JDBC database">+ Connect</button>
+            </div>
             <div id="sql-nav" class="nav-list"></div>
         </section>
 
         <section class="nav-section">
             <div class="nav-section-header">
                 <h2>REST Datasources</h2>
-                <button id="mount-rest-btn" class="btn-mini" title="Mount external REST API">+ Mount</button>
+                <button id="mount-rest-btn" class="btn-mini" title="Import OpenAPI spec or mount external REST API">+ Mount</button>
             </div>
             <div id="rest-nav" class="nav-list"></div>
         </section>
@@ -53,6 +56,8 @@
                 <div id="grid-subtitle" class="subtitle">Uniform Cell Grid · Schema-Driven View</div>
             </div>
             <div class="toolbar-actions">
+                <button id="add-column-btn" class="btn btn-secondary hidden" title="Add a new column via ALTER TABLE">+ Add Column</button>
+                <button id="add-row-btn" class="btn btn-secondary hidden">+ Add Row</button>
                 <button id="openapi-btn" class="btn btn-secondary hidden">OpenAPI 3.1</button>
                 <button id="new-endpoint-btn" class="btn btn-secondary hidden">+ New Endpoint</button>
                 <button id="refresh-btn" class="btn btn-secondary">Refresh</button>
@@ -71,7 +76,7 @@
             </table>
         </div>
 
-        <!-- Inline REST Endpoint Try / Invoke Drawer -->
+        <!-- Inline REST Endpoint / External API Try Drawer -->
         <section id="try-drawer" class="try-drawer hidden">
             <div class="try-header">
                 <div class="try-title-row">
@@ -91,14 +96,14 @@
                         <label>Response</label>
                         <span id="try-status-badge" class="status-badge">Ready</span>
                     </div>
-                    <pre id="try-response-body" class="try-response-pre">Click "Send Request" to invoke this hosted Cell endpoint.</pre>
+                    <pre id="try-response-body" class="try-response-pre">Click "Send Request" to invoke this endpoint.</pre>
                 </div>
             </div>
         </section>
     </main>
 </div>
 
-<!-- Code / Git / OpenAPI / JSON Editor Modal -->
+<!-- Code / Git / OpenAPI / JSON / Add-Row Editor Modal -->
 <div id="code-modal" class="modal hidden">
     <div class="modal-card">
         <div class="modal-header">
@@ -113,20 +118,213 @@
     </div>
 </div>
 
-<!-- Mount External REST Datasource Modal -->
-<div id="rest-modal" class="modal hidden">
+<!-- Connect SQL Database Modal -->
+<div id="sql-modal" class="modal hidden">
     <div class="modal-card modal-card-sm">
+        <div class="modal-header">
+            <h3>Connect SQL / JDBC Database</h3>
+            <button id="sql-modal-close" class="btn btn-secondary">Close</button>
+        </div>
+        <div class="modal-form modal-scroll">
+            <div class="preset-row">
+                <span class="form-hint">Quick presets:</span>
+                <button type="button" id="sql-preset-sqlite" class="btn-mini">SQLite File</button>
+                <button type="button" id="sql-preset-pg" class="btn-mini">PostgreSQL</button>
+                <button type="button" id="sql-preset-mysql" class="btn-mini">MySQL</button>
+            </div>
+            <div class="form-grid">
+                <label class="form-field">
+                    <span>Datasource ID</span>
+                    <input id="sql-id" type="text" placeholder="analytics-db">
+                </label>
+                <label class="form-field">
+                    <span>Driver Class (optional)</span>
+                    <input id="sql-driver" type="text" placeholder="org.sqlite.JDBC">
+                </label>
+            </div>
+            <label class="form-field">
+                <span>JDBC URL (supports <code>${ENV_VAR}</code>)</span>
+                <input id="sql-jdbc-url" type="text" placeholder="jdbc:sqlite:./data/analytics.db">
+            </label>
+            <div class="form-grid">
+                <label class="form-field">
+                    <span>Username</span>
+                    <input id="sql-user" type="text" placeholder="Optional">
+                </label>
+                <label class="form-field">
+                    <span>Password (or <code>${DB_PASSWORD}</code>)</span>
+                    <input id="sql-pass" type="password" placeholder="Optional">
+                </label>
+            </div>
+            <label class="form-check">
+                <input id="sql-readonly" type="checkbox">
+                <span>Mount as read-only datasource</span>
+            </label>
+            <div id="sql-test-result" class="inline-status hidden"></div>
+        </div>
+        <div class="modal-footer">
+            <button id="sql-test-btn" class="btn btn-secondary">Test Connection</button>
+            <button id="sql-connect-submit" class="btn btn-primary">Connect Database</button>
+        </div>
+    </div>
+</div>
+
+<!-- Create SQL Table Modal -->
+<div id="table-modal" class="modal hidden">
+    <div class="modal-card modal-card-sm">
+        <div class="modal-header">
+            <h3 id="table-modal-title">Create Table</h3>
+            <button id="table-modal-close" class="btn btn-secondary">Close</button>
+        </div>
+        <div class="modal-form modal-scroll">
+            <label class="form-field">
+                <span>Table Name</span>
+                <input id="table-name-input" type="text" placeholder="Customers">
+            </label>
+            <div class="nav-section-header">
+                <span class="form-hint">Columns</span>
+                <button type="button" id="table-add-col-btn" class="btn-mini">+ Add Column</button>
+            </div>
+            <div id="table-columns-list" class="columns-editor"></div>
+        </div>
+        <div class="modal-footer">
+            <span class="form-hint">Generates portable DDL and introspects the new table immediately.</span>
+            <button id="table-create-submit" class="btn btn-primary">Create Table</button>
+        </div>
+    </div>
+</div>
+
+<!-- Add Column (ALTER TABLE) Modal -->
+<div id="add-column-modal" class="modal hidden">
+    <div class="modal-card modal-card-sm">
+        <div class="modal-header">
+            <h3 id="add-col-modal-title">Add Column</h3>
+            <button id="add-col-modal-close" class="btn btn-secondary">Close</button>
+        </div>
+        <div class="modal-form modal-scroll">
+            <div class="form-grid">
+                <label class="form-field">
+                    <span>Column Name</span>
+                    <input id="add-col-name" type="text" placeholder="notes">
+                </label>
+                <label class="form-field">
+                    <span>Datasheet Type</span>
+                    <select id="add-col-type">
+                        <option value="STRING">STRING</option>
+                        <option value="TEXT">TEXT</option>
+                        <option value="INTEGER">INTEGER</option>
+                        <option value="DECIMAL">DECIMAL</option>
+                        <option value="BOOLEAN">BOOLEAN</option>
+                        <option value="DATE">DATE</option>
+                        <option value="TIMESTAMP">TIMESTAMP</option>
+                        <option value="JSON">JSON</option>
+                        <option value="BINARY">BINARY</option>
+                    </select>
+                </label>
+            </div>
+            <label class="form-check">
+                <input id="add-col-nullable" type="checkbox" checked>
+                <span>Allow NULL values (unchecking requires a default value)</span>
+            </label>
+            <label class="form-field">
+                <span>Default Value (optional when nullable; required when NOT NULL)</span>
+                <input id="add-col-default" type="text" placeholder="Optional default literal">
+            </label>
+            <div class="form-field">
+                <span>DDL Preview</span>
+                <pre id="add-col-ddl-preview" class="ddl-preview">ALTER TABLE "" ADD COLUMN "" TEXT</pre>
+            </div>
+            <div id="add-col-error" class="inline-status error hidden"></div>
+        </div>
+        <div class="modal-footer">
+            <span class="form-hint">Executes <code>ALTER TABLE ... ADD COLUMN</code> and refreshes the grid.</span>
+            <button id="add-col-submit" class="btn btn-primary">Add Column</button>
+        </div>
+    </div>
+</div>
+
+<!-- Mount External REST API / Import OpenAPI Spec Modal -->
+<div id="rest-modal" class="modal hidden">
+    <div class="modal-card modal-card-lg">
         <div class="modal-header">
             <h3>Mount External REST API</h3>
             <button id="rest-modal-close" class="btn btn-secondary">Close</button>
         </div>
-        <div class="modal-form">
+        <div class="tab-bar">
+            <button type="button" id="rest-tab-btn-openapi" class="tab-btn active">Import OpenAPI Spec (JSON / YAML / URL)</button>
+            <button type="button" id="rest-tab-btn-manual" class="tab-btn">Manual JSON Config</button>
+        </div>
+
+        <!-- Tab 1: OpenAPI Import -->
+        <div id="rest-tab-openapi" class="modal-form modal-scroll">
+            <div class="preset-row">
+                <span class="form-hint">Templates:</span>
+                <button type="button" id="oa-preset-openai" class="btn-mini">OpenAI API Spec (YAML)</button>
+                <button type="button" id="oa-preset-self" class="btn-mini">This Cell's OpenAPI 3.1</button>
+                <label class="btn-mini file-upload-label">
+                    Load .json/.yaml File
+                    <input id="oa-file-input" type="file" accept=".json,.yaml,.yml,application/json,text/yaml" class="hidden">
+                </label>
+            </div>
+            <div class="form-grid">
+                <label class="form-field">
+                    <span>Datasource ID</span>
+                    <input id="oa-id" type="text" placeholder="openai">
+                </label>
+                <label class="form-field">
+                    <span>Base URL Override (optional)</span>
+                    <input id="oa-base-url" type="text" placeholder="Uses spec servers[0].url if blank">
+                </label>
+            </div>
+            <div class="form-grid-3">
+                <label class="form-field">
+                    <span>Auth Type</span>
+                    <select id="oa-auth-type">
+                        <option value="NONE">NONE</option>
+                        <option value="BEARER">BEARER</option>
+                        <option value="API_KEY">API_KEY</option>
+                        <option value="BASIC">BASIC</option>
+                    </select>
+                </label>
+                <label class="form-field">
+                    <span>Auth Token (supports <code>${ENV_VAR}</code>)</span>
+                    <input id="oa-auth-token" type="text" placeholder="${OPENAI_API_KEY}">
+                </label>
+                <label class="form-field">
+                    <span>API Key Header</span>
+                    <input id="oa-auth-header" type="text" value="X-API-Key" placeholder="X-API-Key">
+                </label>
+            </div>
+            <label class="form-field">
+                <span>OpenAPI Spec URL (fetched server-side — JSON or YAML)</span>
+                <input id="oa-spec-url" type="text" placeholder="https://example.com/openapi.yaml (leave blank if pasting below)">
+            </label>
+            <label class="form-field">
+                <span>Or Paste OpenAPI 3.x Spec (JSON or YAML)</span>
+                <textarea id="oa-spec-text" class="spec-textarea" spellcheck="false" placeholder="openapi: 3.1.0&#10;servers:&#10;  - url: https://api.openai.com/v1&#10;paths: ..."></textarea>
+            </label>
+            <div class="form-grid">
+                <label class="form-field">
+                    <span>Filter Tags (comma-separated, optional)</span>
+                    <input id="oa-include-tags" type="text" placeholder="e.g. Models, Chat, Responses">
+                </label>
+                <label class="form-field">
+                    <span>Filter Paths (comma-separated prefixes, optional)</span>
+                    <input id="oa-include-paths" type="text" placeholder="e.g. /models, /chat/completions">
+                </label>
+            </div>
+            <div id="oa-preview-box" class="preview-box hidden"></div>
+        </div>
+
+        <!-- Tab 2: Manual JSON Config -->
+        <div id="rest-tab-manual" class="modal-form hidden">
             <p class="form-hint">Paste a <code>RestDatasourceConfig</code> JSON (or point at this Cell's own <code>/endpoints</code> to see REST-as-a-Datasheet live).</p>
             <textarea id="rest-config-editor" aria-label="REST datasource configuration JSON" spellcheck="false"></textarea>
         </div>
+
         <div class="modal-footer">
-            <span class="form-hint">Registered immediately into <code>rest:&lt;id&gt;</code></span>
-            <button id="rest-mount-submit" class="btn btn-primary">Mount REST Datasource</button>
+            <button id="oa-preview-btn" class="btn btn-secondary">Preview Spec</button>
+            <button id="rest-mount-submit" class="btn btn-primary">Import &amp; Mount REST API</button>
         </div>
     </div>
 </div>

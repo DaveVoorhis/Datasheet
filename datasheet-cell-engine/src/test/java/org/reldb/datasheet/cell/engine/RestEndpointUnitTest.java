@@ -3,11 +3,13 @@ package org.reldb.datasheet.cell.engine;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
+import org.reldb.datasheet.cell.engine.config.EnvPlaceholderResolver;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
 import org.reldb.datasheet.cell.engine.endpoint.OpenApiGenerator;
 import org.reldb.datasheet.cell.engine.endpoint.PathTemplateMatcher;
 import org.reldb.datasheet.cell.engine.rest.JsonPointerExtractor;
 import org.reldb.datasheet.cell.engine.rest.OpenApiImporter;
+import org.reldb.datasheet.cell.engine.rest.RestActionMapping;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceConfig;
 
 import java.util.List;
@@ -15,7 +17,9 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RestEndpointUnitTest {
@@ -117,5 +121,116 @@ class RestEndpointUnitTest {
         assertEquals("POST", productRes.createMethod());
         assertEquals("PATCH", productRes.updateMethod());
         assertEquals("DELETE", productRes.deleteMethod());
+        assertEquals(4, imported.operations().size());
+    }
+
+    @Test
+    void openApiImporterParsesYamlDetectsEnvelopesExtractsRpcOperationsAndFilters() {
+        String openAiYaml = """
+                openapi: 3.1.0
+                info:
+                  title: OpenAI API
+                  version: "2.0"
+                servers:
+                  - url: https://api.openai.com/v1
+                paths:
+                  /models:
+                    get:
+                      operationId: listModels
+                      summary: List models
+                      tags: [Models]
+                      responses:
+                        "200":
+                          description: OK
+                          content:
+                            application/json:
+                              schema:
+                                type: object
+                                properties:
+                                  object:
+                                    type: string
+                                  data:
+                                    type: array
+                                    items:
+                                      type: object
+                                      properties:
+                                        id:
+                                          type: string
+                                        owned_by:
+                                          type: string
+                  /chat/completions:
+                    post:
+                      operationId: createChatCompletion
+                      summary: Create chat completion
+                      tags: [Chat]
+                      requestBody:
+                        content:
+                          application/json:
+                            schema:
+                              type: object
+                              required: [model, messages]
+                              properties:
+                                model:
+                                  type: string
+                                  default: gpt-4o-mini
+                                messages:
+                                  type: array
+                                  items:
+                                    type: object
+                                    properties:
+                                      role:
+                                        type: string
+                                        enum: [user, system]
+                                      content:
+                                        type: string
+                      responses:
+                        "200":
+                          description: OK
+                """;
+
+        JsonNode spec = OpenApiImporter.parseSpec(openAiYaml);
+        RestDatasourceConfig full = OpenApiImporter.fromOpenApi(
+                "openai", null, "BEARER", "${OPENAI_API_KEY}", null, spec);
+
+        assertEquals("https://api.openai.com/v1", full.baseUrl());
+        // Only /models is a GET list resource; /chat/completions is an RPC operation
+        assertEquals(1, full.resources().size());
+        assertEquals("Models", full.resources().getFirst().name());
+        assertEquals("$.data", full.resources().getFirst().itemsPointer());
+        assertEquals(2, full.resources().getFirst().columns().size());
+
+        assertEquals(2, full.operations().size());
+        RestActionMapping chatOp = full.operations().stream()
+                .filter(op -> "createChatCompletion".equals(op.name()))
+                .findFirst()
+                .orElseThrow();
+        assertEquals("POST", chatOp.method());
+        assertEquals("/chat/completions", chatOp.pathTemplate());
+        Map<?, ?> sampleMap = assertInstanceOf(Map.class, chatOp.sampleBody());
+        assertEquals("gpt-4o-mini", sampleMap.get("model"));
+
+        // Tag filter keeps only Chat operations
+        Map<String, Object> preview = OpenApiImporter.preview(
+                spec, null, new OpenApiImporter.ImportOptions(List.of(), List.of("Chat")));
+        assertEquals("OpenAI API", preview.get("title"));
+        @SuppressWarnings("unchecked")
+        List<RestActionMapping> filteredOps = (List<RestActionMapping>) preview.get("operations");
+        assertEquals(1, filteredOps.size());
+        assertEquals("createChatCompletion", filteredOps.getFirst().name());
+    }
+
+    @Test
+    void envPlaceholderResolverExpandsSystemPropertiesAndDefaults() {
+        String key = "DATASHEET_TEST_TOKEN_98765";
+        System.setProperty(key, "secret-xyz");
+        try {
+            assertEquals("Bearer secret-xyz", EnvPlaceholderResolver.resolve("Bearer ${" + key + "}"));
+            assertEquals("fallback-val", EnvPlaceholderResolver.resolve("${DATASHEET_UNSET_KEY:fallback-val}"));
+            assertEquals("plain", EnvPlaceholderResolver.resolve("plain"));
+            assertThrows(IllegalStateException.class,
+                    () -> EnvPlaceholderResolver.resolve("${DATASHEET_UNSET_NO_DEFAULT}"));
+        } finally {
+            System.clearProperty(key);
+        }
     }
 }

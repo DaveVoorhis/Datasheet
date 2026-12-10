@@ -1,8 +1,10 @@
 package org.reldb.datasheet.cell.engine.endpoint;
 
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import org.reldb.datasheet.cell.engine.execution.GuardedMutationService;
 import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
+import org.reldb.datasheet.cell.engine.iam.IamService;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
 import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
 import org.reldb.datasheet.cell.sdk.CellContext;
@@ -26,6 +28,8 @@ public class EndpointDispatcher {
     private final SqlTemplateExecutor sqlTemplateExecutor;
     private final DataProviderRegistry providerRegistry;
     private final GuardedMutationService mutationService;
+    @Setter
+    private volatile IamService iamService;
 
     public EndpointResponse dispatch(
             String method,
@@ -41,6 +45,13 @@ public class EndpointDispatcher {
         }
         EndpointRegistry.MatchedEndpoint matched = matchedOpt.get();
         EndpointDefinition def = matched.definition();
+        if (iamService != null && iamService.isAuthEnabled()) {
+            try {
+                iamService.requireEndpointPermission(def, method, relativePath);
+            } catch (SecurityException e) {
+                return EndpointResponse.error(403, e.getMessage());
+            }
+        }
 
         EndpointRequest request = EndpointRequest.builder()
                 .method(method)
@@ -67,7 +78,7 @@ public class EndpointDispatcher {
             return EndpointResponse.error(500, "PLUGIN endpoint missing pluginName: " + def.endpointId());
         }
         CellContext context = mutationService.createContext(def.datasourceId(), request.getTransactionId());
-        return logicExecutor.executeEndpoint(def.pluginName(), request, context);
+        return logicExecutor.executeEndpoint(def, request, context);
     }
 
     private EndpointResponse dispatchTableResource(EndpointDefinition def, EndpointRequest request) {

@@ -1,8 +1,9 @@
 package org.reldb.datasheet.cell.engine.api;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import io.vertx.core.buffer.Buffer;
 import io.vertx.ext.web.RoutingContext;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
@@ -11,22 +12,22 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Shared Jackson serialization and HTTP JSON response helpers for Vert.x routes.
+ * Shared Jackson serialization and content-negotiated HTTP response helpers
+ * (JSON by default, plus binary CBOR and MessagePack when requested).
  */
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class JsonSupport {
 
-    public static final ObjectMapper MAPPER = new ObjectMapper()
-            .registerModule(new JavaTimeModule())
-            .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+    public static final ObjectMapper MAPPER = PayloadCodec.JSON_MAPPER;
 
     public static void sendJson(RoutingContext ctx, int statusCode, Object payload) {
+        PayloadCodec.Format format = PayloadCodec.detectResponseFormat(ctx);
         try {
-            String json = MAPPER.writeValueAsString(payload);
+            byte[] encoded = PayloadCodec.encode(format, payload);
             ctx.response()
                     .setStatusCode(statusCode)
-                    .putHeader("Content-Type", "application/json; charset=utf-8")
-                    .end(json);
+                    .putHeader("Content-Type", format.contentType())
+                    .end(Buffer.buffer(encoded));
         } catch (Exception e) {
             ctx.response()
                     .setStatusCode(500)
@@ -43,10 +44,26 @@ public final class JsonSupport {
     }
 
     public static <T> T readBody(RoutingContext ctx, Class<T> type) throws Exception {
-        String raw = ctx.body().asString();
-        if (raw == null || raw.isBlank()) {
+        byte[] bytes = PayloadCodec.readRawBytes(ctx);
+        if (bytes.length == 0) {
             throw new IllegalArgumentException("Request body must not be empty");
         }
-        return MAPPER.readValue(raw, type);
+        return PayloadCodec.decode(PayloadCodec.detectRequestFormat(ctx), bytes, type);
+    }
+
+    public static JsonNode readBodyTree(RoutingContext ctx) throws Exception {
+        byte[] bytes = PayloadCodec.readRawBytes(ctx);
+        if (bytes.length == 0) {
+            return MAPPER.createObjectNode();
+        }
+        return PayloadCodec.decodeTree(PayloadCodec.detectRequestFormat(ctx), bytes);
+    }
+
+    public static Map<String, Object> readBodyMap(RoutingContext ctx) throws Exception {
+        byte[] bytes = PayloadCodec.readRawBytes(ctx);
+        if (bytes.length == 0) {
+            return Map.of();
+        }
+        return PayloadCodec.decode(PayloadCodec.detectRequestFormat(ctx), bytes, new TypeReference<>() {});
     }
 }

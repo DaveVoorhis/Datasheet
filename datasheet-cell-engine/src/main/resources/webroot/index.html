@@ -13,7 +13,10 @@
             <div class="brand-logo">DS</div>
             <div>
                 <h1>The Datasheet</h1>
-                <div id="cell-badge" class="badge">Connecting…</div>
+                <div class="brand-badges">
+                    <div id="cell-badge" class="badge">Connecting…</div>
+                    <button id="auth-status-btn" class="btn-mini auth-pill" type="button" title="View IAM status or sign in with a Bearer JWT token">IAM</button>
+                </div>
             </div>
         </div>
 
@@ -80,7 +83,10 @@
         </section>
 
         <section class="nav-section">
-            <h2>Active Cell Logic</h2>
+            <div class="nav-section-header">
+                <h2>Active Cell Logic</h2>
+                <button id="logic-runtime-btn" class="btn-mini" type="button" title="Inspect polyglot workers and build/load Git plugin artifacts">Runtimes</button>
+            </div>
             <div id="hooks-list" class="hooks-list"></div>
         </section>
 
@@ -128,6 +134,7 @@
                 <button id="clear-filters-btn" class="btn-mini hidden" type="button" title="Clear active filters and sorting">Clear</button>
             </div>
             <div class="grid-bar-right">
+                <button id="stream-status-pill" class="btn-mini stream-pill" type="button" title="Live WebSocket/SSE grid sync — click to pause/resume">Live: Connecting…</button>
                 <span id="grid-stats" class="grid-stats"></span>
                 <span id="grid-active-cell" class="grid-active-cell"></span>
                 <div id="pagination-mode-toggle" class="mode-toggle hidden" role="group" aria-label="Row pagination mode">
@@ -881,6 +888,99 @@
                 <button id="conn-reload-btn" type="button" class="btn btn-secondary" title="Reload the entire browser page">Reload Page</button>
                 <button id="conn-retry-btn" type="button" class="btn btn-primary">Retry</button>
             </div>
+        </div>
+    </div>
+</div>
+
+<!-- IAM Authentication / JWT Modal -->
+<div id="auth-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
+    <div class="modal-card modal-card-sm">
+        <div class="modal-header">
+            <h3 id="auth-modal-title">Identity &amp; Access Management (IAM)</h3>
+            <button id="auth-modal-close" class="btn btn-secondary" type="button">Close</button>
+        </div>
+        <div class="modal-form modal-scroll">
+            <div id="auth-status-summary" class="conn-details-box"></div>
+            <label class="form-field">
+                <span>Bearer JWT Token</span>
+                <textarea id="auth-token-input" class="spec-textarea" spellcheck="false" placeholder="eyJhbGciOi..."></textarea>
+            </label>
+            <div id="auth-modal-status" class="inline-status hidden"></div>
+        </div>
+        <div class="modal-footer">
+            <button id="auth-signout-btn" class="btn btn-danger" type="button">Clear Token</button>
+            <button id="auth-save-btn" class="btn btn-primary" type="button">Apply JWT Token</button>
+        </div>
+    </div>
+</div>
+
+<!-- Polyglot Runtimes & Git Artifact Builder Modal -->
+<div id="logic-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="logic-modal-title">
+    <div class="modal-card modal-card-lg">
+        <div class="modal-header">
+            <h3 id="logic-modal-title">Cell Logic Runtimes, Workers &amp; Git Artifacts</h3>
+            <button id="logic-modal-close" class="btn btn-secondary" type="button">Close</button>
+        </div>
+        <div class="modal-form modal-scroll">
+            <div class="subpanel">
+                <span class="ds-section-label">Available Plugins &amp; Runtimes</span>
+                <div id="logic-plugins-list" class="columns-editor"></div>
+            </div>
+            <div class="subpanel">
+                <span class="ds-section-label">Registered Workers (jvm-container · python · js)</span>
+                <div id="logic-workers-list" class="columns-editor"></div>
+                <div class="form-grid-3" style="margin-top:8px;">
+                    <label class="form-field">
+                        <span>Runtime</span>
+                        <select id="worker-reg-runtime">
+                            <option value="jvm-container">jvm-container</option>
+                            <option value="python">python</option>
+                            <option value="js">js</option>
+                        </select>
+                    </label>
+                    <label class="form-field">
+                        <span>Worker ID (optional)</span>
+                        <input id="worker-reg-id" type="text" placeholder="py-worker-1">
+                    </label>
+                    <label class="form-field">
+                        <span>Worker Base URL</span>
+                        <input id="worker-reg-url" type="text" placeholder="http://127.0.0.1:9001">
+                    </label>
+                </div>
+                <div class="modal-inline-actions">
+                    <button id="worker-reg-submit" class="btn btn-secondary" type="button">+ Register Worker</button>
+                </div>
+            </div>
+            <div class="subpanel">
+                <span class="ds-section-label">Compile / Load Git Commit Artifact</span>
+                <div class="form-grid-3">
+                    <label class="form-field">
+                        <span>Git Repo</span>
+                        <input id="artifact-git-repo" type="text" value="cell-logic" placeholder="cell-logic">
+                    </label>
+                    <label class="form-field">
+                        <span>Commit Hash or Ref</span>
+                        <input id="artifact-git-ref" type="text" value="HEAD" placeholder="HEAD">
+                    </label>
+                    <label class="form-field">
+                        <span>Target Runtime</span>
+                        <select id="artifact-runtime">
+                            <option value="jvm-inprocess">jvm-inprocess</option>
+                            <option value="jvm-container">jvm-container</option>
+                            <option value="python">python</option>
+                            <option value="js">js</option>
+                        </select>
+                    </label>
+                </div>
+                <div class="modal-inline-actions">
+                    <button id="artifact-build-submit" class="btn btn-primary" type="button">Build &amp; Load Artifact</button>
+                </div>
+            </div>
+            <div id="logic-modal-status" class="inline-status hidden"></div>
+        </div>
+        <div class="modal-footer">
+            <span class="form-hint">Supports commit-pinned Java compilation, .jar/.py/.js extraction, and worker pool push.</span>
+            <button id="logic-refresh-btn" class="btn btn-secondary" type="button">Refresh</button>
         </div>
     </div>
 </div>

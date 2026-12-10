@@ -16,12 +16,14 @@ import org.reldb.datasheet.cell.engine.endpoint.EndpointDispatcher;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointRegistry;
 import org.reldb.datasheet.cell.engine.endpoint.GitEndpointManifestLoader;
 import org.reldb.datasheet.cell.engine.endpoint.SqlTemplateExecutor;
-import org.reldb.datasheet.cell.engine.execution.ContainerLogicExecutor;
+import org.reldb.datasheet.cell.engine.execution.CompositeLogicExecutor;
+import org.reldb.datasheet.cell.engine.execution.GitArtifactService;
 import org.reldb.datasheet.cell.engine.execution.GuardedMutationService;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
-import org.reldb.datasheet.cell.engine.execution.InProcessLogicExecutor;
 import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
+import org.reldb.datasheet.cell.engine.execution.WorkerPoolRegistry;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
+import org.reldb.datasheet.cell.engine.iam.IamService;
 import org.reldb.datasheet.cell.engine.mcp.McpServerService;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.peer.PeerCellClient;
@@ -37,7 +39,9 @@ import org.reldb.datasheet.cell.engine.resource.ExternalDsCatalog;
 import org.reldb.datasheet.cell.engine.resource.ExternalDsDataService;
 import org.reldb.datasheet.cell.engine.rest.RestDataService;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
+import org.reldb.datasheet.cell.engine.stream.GridEventBus;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
+import org.reldb.datasheet.cell.engine.tx.TxBranchManager;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -77,6 +81,11 @@ public class CellEngineServer implements AutoCloseable {
     private final DataProviderRegistry providerRegistry;
     @Getter
     private final GitRepositoryManager gitManager;
+    @Getter
+    private final GitArtifactService gitArtifactService;
+    @Getter
+    private final WorkerPoolRegistry workerPool;
+    @Getter
     private final LogicExecutor logicExecutor;
     @Getter
     private final CellRegistry cellRegistry;
@@ -86,11 +95,18 @@ public class CellEngineServer implements AutoCloseable {
     private final EndpointRegistry endpointRegistry;
     private final EndpointDispatcher endpointDispatcher;
     private final GitEndpointManifestLoader manifestLoader;
+    @Getter
+    private final TxBranchManager txBranchManager;
+    @Getter
     private final TransactionCoordinator txCoordinator;
     @Getter
     private final DatasheetManager datasheetManager;
     @Getter
     private final McpServerService mcpService;
+    @Getter
+    private final GridEventBus eventBus;
+    @Getter
+    private final IamService iamService;
 
     private HttpServer httpServer;
     @Getter
@@ -103,6 +119,8 @@ public class CellEngineServer implements AutoCloseable {
                 : "jvm-container";
 
         this.vertx = Vertx.vertx();
+        this.eventBus = new GridEventBus(config.cellId());
+        this.iamService = new IamService(config);
         this.catalog = new DatasourceCatalog();
         this.restCatalog = new RestDatasourceCatalog();
         this.externalDsCatalog = new ExternalDsCatalog();
@@ -110,8 +128,12 @@ public class CellEngineServer implements AutoCloseable {
         this.hookRegistry = new HookRegistry();
         this.introspector = new SchemaIntrospector(catalog, hookRegistry);
         this.dataService = new JdbcDataService(catalog, introspector);
+        this.txBranchManager = new TxBranchManager(catalog);
         this.restDataService = new RestDataService(restCatalog, hookRegistry);
         this.gitManager = new GitRepositoryManager();
+        this.gitArtifactService = new GitArtifactService(config.dataDir(), gitManager);
+        this.workerPool = new WorkerPoolRegistry(
+                config.workerBaseUrl(), config.pythonWorkerBaseUrl(), config.jsWorkerBaseUrl());
         this.cellRegistry = new CellRegistry();
         this.externalDsDataService = new ExternalDsDataService(externalDsCatalog, cellRegistry, hookRegistry);
 
@@ -127,21 +149,31 @@ public class CellEngineServer implements AutoCloseable {
         providerRegistry.register(new DerivedGridDataProvider(derivedCatalog, derivedDataService));
 
         this.exposedResourceService = new ExposedResourceService(providerRegistry);
+        this.exposedResourceService.setIamService(iamService);
 
-        this.logicExecutor = (config.workerBaseUrl() != null && !config.workerBaseUrl().isBlank())
-                ? new ContainerLogicExecutor(config.workerBaseUrl())
-                : new InProcessLogicExecutor();
+        this.logicExecutor = new CompositeLogicExecutor(runtimeMode, workerPool, gitArtifactService);
         this.peerClient = new PeerCellClient(cellRegistry, config.cellId(), restDataService);
         this.mutationService = new GuardedMutationService(
                 config.cellId(), providerRegistry, dataService, hookRegistry, logicExecutor, peerClient, externalDsDataService);
+        this.mutationService.setEventBus(eventBus);
 
         this.endpointRegistry = new EndpointRegistry();
         SqlTemplateExecutor sqlTemplateExecutor = new SqlTemplateExecutor(dataService);
         this.endpointDispatcher = new EndpointDispatcher(
                 endpointRegistry, logicExecutor, sqlTemplateExecutor, providerRegistry, mutationService);
+        this.endpointDispatcher.setIamService(iamService);
         this.peerClient.setLocalEndpointDispatcher(this.endpointDispatcher);
         this.manifestLoader = new GitEndpointManifestLoader(gitManager, endpointRegistry, runtimeMode);
         this.txCoordinator = new TransactionCoordinator(config.cellId());
+        this.txCoordinator.setPeerClient(peerClient);
+        this.txCoordinator.setBranchManager(txBranchManager);
+        this.txCoordinator.setEventBus(eventBus);
+
+        this.dataService.setTxBranchManager(txBranchManager);
+        this.dataService.setTransactionCoordinator(txCoordinator);
+        this.externalDsDataService.setTransactionCoordinator(txCoordinator);
+        this.peerClient.setTransactionCoordinator(txCoordinator);
+
         this.datasheetManager = new DatasheetManager(
                 config, catalog, restCatalog, externalDsCatalog, derivedCatalog, derivedDataService,
                 dataService, gitManager, hookRegistry, endpointRegistry, manifestLoader,
@@ -155,6 +187,10 @@ public class CellEngineServer implements AutoCloseable {
                 dataService, restDataService, externalDsDataService, derivedDataService, exposedResourceService,
                 providerRegistry, gitManager, hookRegistry, logicExecutor, mutationService,
                 endpointRegistry, endpointDispatcher, manifestLoader, cellRegistry, datasheetManager);
+        this.mcpService.setIamService(iamService);
+        this.mcpService.setArtifactService(gitArtifactService);
+        this.mcpService.setWorkerPool(workerPool);
+        this.mcpService.setTxCoordinator(txCoordinator);
     }
 
     public void start() throws Exception {
@@ -166,7 +202,8 @@ public class CellEngineServer implements AutoCloseable {
                 dataService, restDataService, externalDsDataService, derivedDataService, exposedResourceService,
                 providerRegistry, gitManager, hookRegistry, logicExecutor, mutationService,
                 endpointRegistry, endpointDispatcher, manifestLoader,
-                cellRegistry, peerClient, txCoordinator, datasheetManager, mcpService);
+                cellRegistry, peerClient, txCoordinator, datasheetManager, mcpService,
+                eventBus, iamService, gitArtifactService, workerPool);
 
         CompletableFuture<HttpServer> started = new CompletableFuture<>();
         vertx.createHttpServer()
@@ -179,11 +216,15 @@ public class CellEngineServer implements AutoCloseable {
         this.actualPort = httpServer.actualPort();
 
         String displayHost = "0.0.0.0".equals(config.host()) ? "localhost" : config.host();
-        cellRegistry.register(config.cellId(), "http://" + displayHost + ":" + actualPort);
+        String selfUrl = "http://" + displayHost + ":" + actualPort;
+        cellRegistry.register(config.cellId(), selfUrl);
+        if (logicExecutor instanceof CompositeLogicExecutor composite) {
+            composite.setCellApiBaseUrl(selfUrl);
+        }
         preloadShutdownClasses();
 
-        log.info("Datasheet Cell Engine '{}' listening on http://{}:{} (runtime={}, datasheet='{}')",
-                config.cellId(), displayHost, actualPort, runtimeMode, datasheetManager.getActiveId());
+        log.info("Datasheet Cell Engine '{}' listening on {} (runtime={}, datasheet='{}', auth={})",
+                config.cellId(), selfUrl, runtimeMode, datasheetManager.getActiveId(), iamService.isAuthEnabled());
     }
 
     private static final AtomicBoolean SHUTDOWN_CLASSES_PRELOADED = new AtomicBoolean(false);
@@ -249,6 +290,18 @@ public class CellEngineServer implements AutoCloseable {
             vertx.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
         } catch (Throwable e) {
             log.warn("Error closing Vert.x instance", e);
+        }
+        if (logicExecutor instanceof AutoCloseable closeable) {
+            try {
+                closeable.close();
+            } catch (Throwable e) {
+                log.warn("Error closing logic executor on shutdown", e);
+            }
+        }
+        try {
+            txBranchManager.close();
+        } catch (Throwable e) {
+            log.warn("Error closing transaction branches on shutdown", e);
         }
         try {
             derivedDataService.close();

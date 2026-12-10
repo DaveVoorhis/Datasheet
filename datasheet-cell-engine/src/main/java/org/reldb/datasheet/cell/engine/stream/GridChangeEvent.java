@@ -1,0 +1,33 @@
+package org.reldb.datasheet.cell.engine.stream;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+
+import java.time.Instant;
+import java.util.Map;
+
+/**
+ * Event emitted over SSE ({@code /api/v1/stream/events}) and WebSocket
+ * ({@code /api/v1/ws/grid}) whenever grid data, schemas, endpoints, hooks,
+ * datasheets, or transactions change.
+ */
+@JsonInclude(JsonInclude.Include.NON_NULL)
+public record GridChangeEvent(
+        long seq,
+        String cellId,
+        String eventType,
+        String datasourceId,
+        String tableName,
+        String rowKey,
+        Map<String, Object> row,
+        String txId,
+        Instant timestamp) {
+
+    public boolean matchesFilter(String dsFilter, String tableFilter) {
+        if (dsFilter != null && !dsFilter.isBlank()
+                && (datasourceId == null || !datasourceId.equalsIgnoreCase(dsFilter.trim()))) {
+            return false;
+        }
+        return tableFilter == null || tableFilter.isBlank()
+                || (tableName != null && tableName.equalsIgnoreCase(tableFilter.trim()));
+    }
+}

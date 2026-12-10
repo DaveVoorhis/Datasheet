@@ -1,0 +1,224 @@
+package org.reldb.datasheet.cell.engine.execution;
+
+import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
+import org.reldb.datasheet.cell.sdk.ActionResponse;
+import org.reldb.datasheet.cell.sdk.CellContext;
+import org.reldb.datasheet.cell.sdk.EndpointRequest;
+import org.reldb.datasheet.cell.sdk.EndpointResponse;
+import org.reldb.datasheet.cell.sdk.TriggerEvent;
+
+import java.io.Closeable;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Polyglot {@link LogicExecutor} routing hook and endpoint invocations across
+ * in-process JVM ({@code jvm-inprocess}), containerized JVM ({@code jvm-container}),
+ * Python ({@code python}), and JavaScript/Node.js ({@code js}) worker runtimes.
+ */
+public class CompositeLogicExecutor implements LogicExecutor, Closeable {
+
+    private final String defaultJvmRuntime;
+    private final WorkerPoolRegistry workerPool;
+    private final InProcessLogicExecutor inProcessExecutor;
+    private final ContainerLogicExecutor containerExecutor;
+
+    public CompositeLogicExecutor(
+            String defaultJvmRuntime,
+            WorkerPoolRegistry workerPool,
+            GitArtifactService artifactService) {
+        this.defaultJvmRuntime = (defaultJvmRuntime == null || defaultJvmRuntime.isBlank())
+                ? "jvm-inprocess"
+                : defaultJvmRuntime;
+        this.workerPool = workerPool;
+        this.inProcessExecutor = new InProcessLogicExecutor(artifactService);
+        this.containerExecutor = new ContainerLogicExecutor(
+                "jvm-container", workerPool, artifactService);
+    }
+
+    public void setCellApiBaseUrl(String cellApiBaseUrl) {
+        this.containerExecutor.setCellApiBaseUrl(cellApiBaseUrl);
+    }
+
+    @Override
+    public ActionResponse execute(String pluginName, TriggerEvent event, CellContext context) {
+        return executeWithRuntime(null, null, null, pluginName, event, context);
+    }
+
+    @Override
+    public ActionResponse executeHook(PluginHook hook, TriggerEvent event, CellContext context) {
+        String runtime = normalizeTargetRuntime(hook.runtime());
+        if ("python".equals(runtime) || "js".equals(runtime) || "jvm-container".equals(runtime)) {
+            return containerExecutor.executeHook(hook, event, context);
+        }
+        return inProcessExecutor.executeHook(hook, event, context);
+    }
+
+    @Override
+    public EndpointResponse executeEndpoint(String pluginName, EndpointRequest request, CellContext context) {
+        if ("jvm-container".equals(defaultJvmRuntime) && workerPool.hasWorkers("jvm-container")) {
+            return containerExecutor.executeEndpoint(pluginName, request, context);
+        }
+        EndpointResponse inProc = inProcessExecutor.executeEndpoint(pluginName, request, context);
+        if (inProc.getStatusCode() != 404) {
+            return inProc;
+        }
+        for (String rt : List.of("python", "js", "jvm-container")) {
+            if (workerPool.hasWorkers(rt) && containerExecutor.listPluginsForRuntime(rt).contains(pluginName)) {
+                EndpointDefinition synthetic = new EndpointDefinition(
+                        null, request.getMethod(), request.getPath(),
+                        EndpointDefinition.HandlerKind.PLUGIN, pluginName,
+                        request.getDatasourceId(), null, null, null,
+                        null, null, rt, null, null, null, true, false);
+                return containerExecutor.executeEndpoint(synthetic, request, context);
+            }
+        }
+        return inProc;
+    }
+
+    @Override
+    public EndpointResponse executeEndpoint(
+            EndpointDefinition definition,
+            EndpointRequest request,
+            CellContext context) {
+        String runtime = normalizeTargetRuntime(definition.runtime());
+        if ("python".equals(runtime) || "js".equals(runtime) || "jvm-container".equals(runtime)) {
+            return containerExecutor.executeEndpoint(definition, request, context);
+        }
+        return inProcessExecutor.executeEndpoint(definition, request, context);
+    }
+
+    public ActionResponse executeWithRuntime(
+            String requestedRuntime,
+            String gitRepo,
+            String gitCommitHash,
+            String pluginName,
+            TriggerEvent event,
+            CellContext context) {
+        String runtime = normalizeTargetRuntime(requestedRuntime);
+        if ("python".equals(runtime) || "js".equals(runtime) || "jvm-container".equals(runtime)) {
+            return containerExecutor.executeHook(
+                    createSyntheticHook(event, pluginName, gitRepo, gitCommitHash, runtime), event, context);
+        }
+        if (gitRepo != null && !gitRepo.isBlank()) {
+            return inProcessExecutor.executeHook(
+                    createSyntheticHook(event, pluginName, gitRepo, gitCommitHash, runtime), event, context);
+        }
+        ActionResponse res = inProcessExecutor.execute(pluginName, event, context);
+        if (res.isRejected() && res.getReason() != null && res.getReason().startsWith("CellPlugin not found:")) {
+            for (String rt : List.of("python", "js", "jvm-container")) {
+                if (workerPool.hasWorkers(rt) && containerExecutor.listPluginsForRuntime(rt).contains(pluginName)) {
+                    return containerExecutor.executeHook(
+                            createSyntheticHook(event, pluginName, null, null, rt), event, context);
+                }
+            }
+        }
+        return res;
+    }
+
+    private static PluginHook createSyntheticHook(
+            TriggerEvent event,
+            String pluginName,
+            String gitRepo,
+            String gitCommitHash,
+            String runtime) {
+        return new PluginHook(
+                null, event.getDatasourceId(), event.getTableName(), event.getColumnName(),
+                pluginName, null, gitRepo, gitCommitHash, runtime);
+    }
+
+    public Map<String, Object> loadBuiltArtifact(GitArtifactService.BuiltArtifact artifact, String targetRuntime) {
+        String effectiveRuntime = (targetRuntime != null && !targetRuntime.isBlank())
+                ? targetRuntime
+                : artifact.runtimeKind();
+        String norm = normalizeTargetRuntime(effectiveRuntime);
+        if ("jvm-inprocess".equals(norm)) {
+            inProcessExecutor.ensureLoadedArtifact(artifact);
+            return Map.of(
+                    "artifactKey", artifact.artifactKey(),
+                    "runtime", "jvm-inprocess",
+                    "plugins", artifact.pluginNames());
+        }
+        return containerExecutor.pushArtifactToWorkers(artifact, norm);
+    }
+
+    @Override
+    public List<String> listAvailablePlugins() {
+        Set<String> all = new LinkedHashSet<>();
+        if ("jvm-container".equals(defaultJvmRuntime) && workerPool.hasWorkers("jvm-container")) {
+            all.addAll(containerExecutor.listPluginsForRuntime("jvm-container"));
+        } else {
+            all.addAll(inProcessExecutor.listAvailablePlugins());
+            if (workerPool.hasWorkers("jvm-container")) {
+                all.addAll(containerExecutor.listPluginsForRuntime("jvm-container"));
+            }
+        }
+        for (String rt : List.of("python", "js")) {
+            if (workerPool.hasWorkers(rt)) {
+                all.addAll(containerExecutor.listPluginsForRuntime(rt));
+            }
+        }
+        return all.stream().sorted(String::compareToIgnoreCase).toList();
+    }
+
+    @Override
+    public List<Map<String, Object>> listPluginDescriptors() {
+        Map<String, String> byName = new LinkedHashMap<>();
+        if ("jvm-container".equals(defaultJvmRuntime) && workerPool.hasWorkers("jvm-container")) {
+            for (String p : containerExecutor.listPluginsForRuntime("jvm-container")) {
+                byName.put(p, "jvm-container");
+            }
+        } else {
+            for (String p : inProcessExecutor.listAvailablePlugins()) {
+                byName.put(p, "jvm-inprocess");
+            }
+            if (workerPool.hasWorkers("jvm-container")) {
+                for (String p : containerExecutor.listPluginsForRuntime("jvm-container")) {
+                    byName.putIfAbsent(p, "jvm-container");
+                }
+            }
+        }
+        for (String rt : List.of("python", "js")) {
+            if (workerPool.hasWorkers(rt)) {
+                for (String p : containerExecutor.listPluginsForRuntime(rt)) {
+                    byName.put(p, rt);
+                }
+            }
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        byName.entrySet().stream()
+                .sorted(Map.Entry.comparingByKey(String::compareToIgnoreCase))
+                .forEach(e -> out.add(Map.of("pluginName", e.getKey(), "runtime", e.getValue())));
+        return out;
+    }
+
+    private String normalizeTargetRuntime(String requested) {
+        if (requested == null || requested.isBlank()) {
+            return defaultJvmRuntime;
+        }
+        String lower = requested.trim().toLowerCase(Locale.ROOT);
+        if (lower.contains("python")) {
+            return "python";
+        }
+        if (lower.equals("js") || lower.contains("javascript") || lower.contains("node") || lower.equals("ds-runtime-js")) {
+            return "js";
+        }
+        if (lower.contains("container")) {
+            return "jvm-container";
+        }
+        if (lower.contains("inprocess")) {
+            return "jvm-inprocess";
+        }
+        return defaultJvmRuntime;
+    }
+
+    @Override
+    public void close() {
+        inProcessExecutor.close();
+    }
+}

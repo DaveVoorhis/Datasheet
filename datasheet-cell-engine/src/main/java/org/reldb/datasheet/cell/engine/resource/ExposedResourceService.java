@@ -1,7 +1,10 @@
 package org.reldb.datasheet.cell.engine.resource;
 
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.cell.engine.iam.IamPrincipal;
+import org.reldb.datasheet.cell.engine.iam.IamService;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
 import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
@@ -32,6 +35,8 @@ public class ExposedResourceService {
 
     private final DataProviderRegistry providerRegistry;
     private final Map<String, ExposedDatasourceResource> resources = new ConcurrentHashMap<>();
+    @Setter
+    private volatile IamService iamService;
 
     public ExposedDatasourceResource expose(String cellId, ExposedResourceRequest req) throws Exception {
         if (req == null || req.datasourceId() == null || req.datasourceId().isBlank()) {
@@ -151,13 +156,23 @@ public class ExposedResourceService {
     public List<String> listTables(String resourceName) throws Exception {
         ExposedDatasourceResource res = requireEnabled(resourceName);
         GridDataProvider provider = providerRegistry.resolve(res.datasourceId());
-        return filterIncludedTables(res, provider.listTables(res.datasourceId()));
+        List<String> tables = filterIncludedTables(res, provider.listTables(res.datasourceId()));
+        if (iamService != null && iamService.isAuthEnabled()) {
+            IamPrincipal principal = iamService.currentPrincipalOrDefault();
+            return tables.stream()
+                    .filter(t -> iamService.hasTablePermission(principal, res.datasourceId(), t, "read"))
+                    .toList();
+        }
+        return tables;
     }
 
     public TableMetadata inspectTable(String resourceName, String tableName) throws Exception {
         ExposedDatasourceResource res = requireEnabled(resourceName);
         GridDataProvider provider = providerRegistry.resolve(res.datasourceId());
         String canonicalTable = requireIncludedTable(res, provider, tableName);
+        if (iamService != null) {
+            iamService.requireTablePermission(res.datasourceId(), canonicalTable, "read");
+        }
         TableMetadata meta = provider.inspectTable(res.datasourceId(), canonicalTable);
 
         boolean effectiveReadOnly = isEffectiveReadOnly(res, provider);
@@ -194,6 +209,9 @@ public class ExposedResourceService {
         ExposedDatasourceResource res = requireEnabled(resourceName);
         GridDataProvider provider = providerRegistry.resolve(res.datasourceId());
         String canonicalTable = requireIncludedTable(res, provider, tableName);
+        if (iamService != null) {
+            iamService.requireTablePermission(res.datasourceId(), canonicalTable, "read");
+        }
         return provider.listRows(
                 res.datasourceId(), canonicalTable, queryParams, limit, offset,
                 rawCursor, sortBy, sortDir, filter, filterColumn, includeTotal);
@@ -203,13 +221,23 @@ public class ExposedResourceService {
         ExposedDatasourceResource res = requireEnabled(resourceName);
         GridDataProvider provider = providerRegistry.resolve(res.datasourceId());
         String canonicalTable = requireIncludedTable(res, provider, tableName);
+        if (iamService != null) {
+            iamService.requireTablePermission(res.datasourceId(), canonicalTable, "read");
+        }
         return provider.findByPrimaryKey(res.datasourceId(), canonicalTable, pk);
     }
 
     public ExposedDatasourceResource requireWritable(String resourceName, String tableName) throws Exception {
+        return requireWritable(resourceName, tableName, "write");
+    }
+
+    public ExposedDatasourceResource requireWritable(String resourceName, String tableName, String action) throws Exception {
         ExposedDatasourceResource res = requireEnabled(resourceName);
         GridDataProvider provider = providerRegistry.resolve(res.datasourceId());
-        requireIncludedTable(res, provider, tableName);
+        String canonicalTable = requireIncludedTable(res, provider, tableName);
+        if (iamService != null) {
+            iamService.requireTablePermission(res.datasourceId(), canonicalTable, action);
+        }
         if (isEffectiveReadOnly(res, provider)) {
             throw new SecurityException("Exposed resource '" + res.resourceName() + "' is read-only");
         }
@@ -218,6 +246,9 @@ public class ExposedResourceService {
 
     public QueryResult executeQuery(String resourceName, String sql, Object... params) throws Exception {
         ExposedDatasourceResource res = requireEnabled(resourceName);
+        if (iamService != null) {
+            iamService.requireTablePermission(res.datasourceId(), "*", "read");
+        }
         if (!res.allowQuery()) {
             throw new SecurityException("SQL queries are disabled on exposed resource '" + res.resourceName() + "'");
         }

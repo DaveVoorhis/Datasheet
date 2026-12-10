@@ -4,10 +4,13 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import lombok.Setter;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.engine.execution.PluginHook;
 import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
+import org.reldb.datasheet.cell.engine.iam.IamContext;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
+import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 import org.reldb.datasheet.cell.sdk.CellUri;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.PluginMetadata;
@@ -65,6 +68,8 @@ public class ExternalDsDataService {
     private final HookRegistry hookRegistry;
     private final HttpClient httpClient;
     private final ObjectMapper mapper;
+    @Setter
+    private volatile TransactionCoordinator transactionCoordinator;
 
     public ExternalDsDataService(
             ExternalDsCatalog catalog,
@@ -366,6 +371,7 @@ public class ExternalDsDataService {
         String canonicalTable = requireAllowedTable(cfg, tableName);
         RemoteTargetKind target = RemoteTargetKind.fromConfig(cfg);
         String baseUrl = resolveBaseUrl(cfg);
+        maybeEnlistPeerTx(cfg, txId);
 
         if (target == RemoteTargetKind.GIT_TABLE) {
             requireGitSourceFilesWritable(canonicalTable);
@@ -399,6 +405,7 @@ public class ExternalDsDataService {
         String canonicalTable = requireAllowedTable(cfg, tableName);
         RemoteTargetKind target = RemoteTargetKind.fromConfig(cfg);
         String baseUrl = resolveBaseUrl(cfg);
+        maybeEnlistPeerTx(cfg, txId);
 
         if (target == RemoteTargetKind.GIT_TABLE) {
             requireGitSourceFilesWritable(canonicalTable);
@@ -425,6 +432,7 @@ public class ExternalDsDataService {
         String canonicalTable = requireAllowedTable(cfg, tableName);
         RemoteTargetKind target = RemoteTargetKind.fromConfig(cfg);
         String baseUrl = resolveBaseUrl(cfg);
+        maybeEnlistPeerTx(cfg, txId);
 
         if (target == RemoteTargetKind.GIT_TABLE) {
             throw new SecurityException("Delete is not supported on Git virtual table: " + canonicalTable);
@@ -438,6 +446,18 @@ public class ExternalDsDataService {
         throwIfError(response);
         Map<String, Object> parsed = parseJsonMap(response.body());
         return parsed.get("deleted") instanceof Number n ? n.intValue() : 1;
+    }
+
+    private void maybeEnlistPeerTx(ExternalDsConfig cfg, String txId) {
+        if (txId != null && !txId.isBlank() && transactionCoordinator != null) {
+            String baseUrl = resolveBaseUrl(cfg);
+            if (cfg.cellId() != null && !cfg.cellId().isBlank()) {
+                cellRegistry.register(cfg.cellId(), baseUrl);
+                transactionCoordinator.enlistIfManaged(txId, cfg.cellId());
+            } else {
+                transactionCoordinator.enlistIfManaged(txId, baseUrl);
+            }
+        }
     }
 
     public QueryResult executeQuery(String id, String sql, Object... params) {
@@ -646,6 +666,10 @@ public class ExternalDsDataService {
             HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(url))
                     .timeout(Duration.ofSeconds(15))
                     .header("Accept", "application/json");
+            String bearer = IamContext.currentBearerToken();
+            if (bearer != null && !bearer.isBlank()) {
+                req.header("Authorization", "Bearer " + bearer);
+            }
             if (txId != null && !txId.isBlank()) {
                 req.header("X-Datasheet-Tx", txId);
             }

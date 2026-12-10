@@ -14,10 +14,13 @@ import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDispatcher;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointRegistry;
 import org.reldb.datasheet.cell.engine.endpoint.GitEndpointManifestLoader;
+import org.reldb.datasheet.cell.engine.execution.GitArtifactService;
 import org.reldb.datasheet.cell.engine.execution.GuardedMutationService;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
+import org.reldb.datasheet.cell.engine.execution.WorkerPoolRegistry;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
+import org.reldb.datasheet.cell.engine.iam.IamService;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
 import org.reldb.datasheet.cell.engine.resource.ExposedResourceService;
@@ -25,6 +28,7 @@ import org.reldb.datasheet.cell.engine.resource.ExternalDsCatalog;
 import org.reldb.datasheet.cell.engine.resource.ExternalDsDataService;
 import org.reldb.datasheet.cell.engine.rest.RestDataService;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
+import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -50,6 +54,7 @@ public class McpServerService {
     public static final int ERR_INVALID_PARAMS = -32602;
     public static final int ERR_INTERNAL = -32603;
     public static final int ERR_RESOURCE_NOT_FOUND = -32002;
+    public static final int ERR_FORBIDDEN = -32003;
 
     public record DispatchResult(
             boolean notificationOnly,
@@ -64,6 +69,7 @@ public class McpServerService {
     private final McpResourceProvider resourceProvider;
     @Getter
     private final McpPromptProvider promptProvider;
+    private volatile IamService iamService;
 
     public McpServerService(
             CellConfig config,
@@ -99,6 +105,23 @@ public class McpServerService {
                 providerRegistry, gitManager, hookRegistry, logicExecutor,
                 endpointRegistry, cellRegistry, datasheetManager);
         this.promptProvider = new McpPromptProvider();
+    }
+
+    public void setIamService(IamService iamService) {
+        this.iamService = iamService;
+        this.toolRegistry.setIamService(iamService);
+    }
+
+    public void setArtifactService(GitArtifactService artifactService) {
+        this.toolRegistry.setArtifactService(artifactService);
+    }
+
+    public void setWorkerPool(WorkerPoolRegistry workerPool) {
+        this.toolRegistry.setWorkerPool(workerPool);
+    }
+
+    public void setTxCoordinator(TransactionCoordinator txCoordinator) {
+        this.toolRegistry.setTxCoordinator(txCoordinator);
     }
 
     public DispatchResult handleJsonRpc(String rawBody) {
@@ -181,6 +204,8 @@ public class McpServerService {
                 case "prompts/get" -> new SingleOutcome(false, resultObj(id, handlePromptsGet(params)));
                 default -> new SingleOutcome(false, errorObj(id, ERR_METHOD_NOT_FOUND, "Method not found: " + method));
             };
+        } catch (SecurityException e) {
+            return new SingleOutcome(false, errorObj(id, ERR_FORBIDDEN, e.getMessage()));
         } catch (InvalidParamsException e) {
             return new SingleOutcome(false, errorObj(id, ERR_INVALID_PARAMS, e.getMessage()));
         } catch (ResourceNotFoundException e) {
@@ -244,6 +269,18 @@ public class McpServerService {
         String uri = params.has("uri") && params.get("uri").isTextual() ? params.get("uri").asText() : null;
         if (uri == null || uri.isBlank()) {
             throw new InvalidParamsException("Missing resource 'uri'");
+        }
+        if (iamService != null && iamService.isAuthEnabled()) {
+            try {
+                org.reldb.datasheet.cell.sdk.CellUri parsed = org.reldb.datasheet.cell.sdk.CellUri.parse(uri);
+                if (parsed.getDatasourceId() != null && parsed.getTableName() != null) {
+                    iamService.requireTablePermission(parsed.getDatasourceId(), parsed.getTableName(), "read");
+                }
+            } catch (SecurityException se) {
+                throw se;
+            } catch (Exception ignored) {
+                // Other URI forms handled by resourceProvider
+            }
         }
         try {
             return Map.of("contents", resourceProvider.readResource(uri));

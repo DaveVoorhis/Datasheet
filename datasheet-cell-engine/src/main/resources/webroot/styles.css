@@ -2225,3 +2225,43 @@ tr.virtual-spacer td {
     color: var(--accent);
 }
 
+.brand-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.auth-pill {
+    font-size: 10px;
+    padding: 2px 7px;
+}
+
+.auth-pill.auth-protected {
+    background: rgba(245, 158, 11, 0.16);
+    border-color: rgba(245, 158, 11, 0.5);
+    color: #fde68a;
+}
+
+.auth-pill.auth-signed-in {
+    background: rgba(34, 197, 94, 0.16);
+    border-color: rgba(34, 197, 94, 0.5);
+    color: #bbf7d0;
+}
+
+.stream-pill {
+    font-size: 11px;
+    padding: 2px 8px;
+}
+
+.stream-pill.live {
+    background: rgba(34, 197, 94, 0.16);
+    border-color: rgba(34, 197, 94, 0.45);
+    color: #bbf7d0;
+}
+
+.stream-pill.paused {
+    background: rgba(148, 163, 184, 0.14);
+    border-color: rgba(148, 163, 184, 0.35);
+    color: var(--muted);
+}

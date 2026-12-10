@@ -40,15 +40,29 @@ public class RestCellContext implements CellContext {
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
     private volatile String activeTransactionId;
+    private volatile String authToken;
 
     public RestCellContext(String cellId, String cellApiBaseUrl, String defaultDatasourceId) {
+        this(cellId, cellApiBaseUrl, defaultDatasourceId, System.getenv("DATASHEET_AUTH_TOKEN"));
+    }
+
+    public RestCellContext(String cellId, String cellApiBaseUrl, String defaultDatasourceId, String authToken) {
         this.cellId = Objects.requireNonNull(cellId, "cellId must not be null");
         this.cellApiBaseUrl = stripTrailingSlash(Objects.requireNonNull(cellApiBaseUrl, "cellApiBaseUrl must not be null"));
         this.defaultDatasourceId = defaultDatasourceId;
+        this.authToken = (authToken == null || authToken.isBlank()) ? null : authToken.trim();
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(5))
                 .build();
         this.objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
+    }
+
+    public void setAuthToken(String authToken) {
+        this.authToken = (authToken == null || authToken.isBlank()) ? null : authToken.trim();
+    }
+
+    public Optional<String> getAuthToken() {
+        return Optional.ofNullable(authToken);
     }
 
     @Override
@@ -74,6 +88,7 @@ public class RestCellContext implements CellContext {
                     .timeout(Duration.ofSeconds(15))
                     .POST(HttpRequest.BodyPublishers.ofString(json));
             applyTxHeader(req);
+            applyAuthHeader(req);
             HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() >= 400) {
                 throw new RuntimeException("Cell API query failed (" + response.statusCode() + "): " + response.body());
@@ -106,11 +121,11 @@ public class RestCellContext implements CellContext {
                 uri = URI.create(cellApiBaseUrl + "/api/v1/datasources/" + encode(datasourceId)
                         + "/tables/" + encode(tableName) + "/schema");
             }
-            HttpRequest request = HttpRequest.newBuilder(uri)
+            HttpRequest.Builder req = HttpRequest.newBuilder(uri)
                     .timeout(Duration.ofSeconds(10))
-                    .GET()
-                    .build();
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+                    .GET();
+            applyAuthHeader(req);
+            HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() >= 400) {
                 throw new RuntimeException("Cell API schema lookup failed (" + response.statusCode() + "): " + response.body());
             }
@@ -173,6 +188,7 @@ public class RestCellContext implements CellContext {
                     .timeout(Duration.ofSeconds(15))
                     .POST(HttpRequest.BodyPublishers.ofString(json));
             applyTxHeader(req);
+            applyAuthHeader(req);
             HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() >= 400) {
                 return CellResponse.failure(response.statusCode(), response.body());
@@ -208,6 +224,7 @@ public class RestCellContext implements CellContext {
                     .timeout(Duration.ofSeconds(15))
                     .POST(HttpRequest.BodyPublishers.ofString(json));
             applyTxHeader(req);
+            applyAuthHeader(req);
             HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
             if (response.body() != null && !response.body().isBlank()) {
                 try {
@@ -243,6 +260,7 @@ public class RestCellContext implements CellContext {
             HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(url))
                     .timeout(Duration.ofSeconds(15));
             applyTxHeader(req);
+            applyAuthHeader(req);
             if (payload != null) {
                 req.header("Content-Type", "application/json");
                 String json = objectMapper.writeValueAsString(payload);
@@ -287,6 +305,13 @@ public class RestCellContext implements CellContext {
     private void applyTxHeader(HttpRequest.Builder builder) {
         if (activeTransactionId != null && !activeTransactionId.isBlank()) {
             builder.header("X-Datasheet-Tx", activeTransactionId);
+        }
+    }
+
+    private void applyAuthHeader(HttpRequest.Builder builder) {
+        String token = authToken;
+        if (token != null && !token.isBlank()) {
+            builder.header("Authorization", "Bearer " + token);
         }
     }
 

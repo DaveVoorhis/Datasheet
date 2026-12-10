@@ -2,6 +2,7 @@ package org.reldb.datasheet.cell.engine.mcp;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
+import lombok.Setter;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.catalog.AddColumnRequest;
 import org.reldb.datasheet.cell.engine.catalog.CreateTableRequest;
@@ -20,12 +21,16 @@ import org.reldb.datasheet.cell.engine.endpoint.EndpointDispatcher;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointRegistry;
 import org.reldb.datasheet.cell.engine.endpoint.GitEndpointManifestLoader;
 import org.reldb.datasheet.cell.engine.endpoint.OpenApiGenerator;
+import org.reldb.datasheet.cell.engine.execution.CompositeLogicExecutor;
+import org.reldb.datasheet.cell.engine.execution.GitArtifactService;
 import org.reldb.datasheet.cell.engine.execution.GuardedMutationService;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
 import org.reldb.datasheet.cell.engine.execution.PluginHook;
+import org.reldb.datasheet.cell.engine.execution.WorkerPoolRegistry;
 import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
+import org.reldb.datasheet.cell.engine.iam.IamService;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
 import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
@@ -41,6 +46,8 @@ import org.reldb.datasheet.cell.engine.rest.RestDataService;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceConfig;
 import org.reldb.datasheet.cell.engine.rest.RestResourceMapping;
+import org.reldb.datasheet.cell.engine.tx.DistributedTransaction;
+import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 import org.reldb.datasheet.cell.sdk.CellResponse;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
@@ -110,6 +117,14 @@ public class McpToolRegistry {
     private final GitEndpointManifestLoader manifestLoader;
     private final CellRegistry cellRegistry;
     private final DatasheetManager datasheetManager;
+    @Setter
+    private volatile IamService iamService;
+    @Setter
+    private volatile GitArtifactService artifactService;
+    @Setter
+    private volatile WorkerPoolRegistry workerPool;
+    @Setter
+    private volatile TransactionCoordinator txCoordinator;
 
     private final Map<String, ToolSpec> tools = new LinkedHashMap<>();
 
@@ -179,6 +194,8 @@ public class McpToolRegistry {
         try {
             Map<String, Object> data = spec.handler().execute(safeArgs);
             return successResult(data);
+        } catch (SecurityException e) {
+            throw e;
         } catch (ToolExecutionException e) {
             return errorResult(e.getMessage(), e.details());
         } catch (Exception e) {
@@ -725,6 +742,45 @@ public class McpToolRegistry {
                 ), List.of("action")),
                 writeHints(false),
                 this::handleGitFile));
+
+        // ---- 6. Git Artifacts, Polyglot Workers & 2PC Transactions ----
+        register(new ToolSpec(
+                "build_git_artifact",
+                "Build Git Plugin Artifact",
+                "Compile .java sources or extract .jar/.py/.js plugin artifacts from an exact Git commit hash and optionally load them into the target runtime/workers.",
+                schema(Map.of(
+                        "repo", prop("string", "Git repository name (default: 'cell-logic')"),
+                        "commitHash", prop("string", "Git commit hash or ref (default: 'HEAD')"),
+                        "runtime", prop("string", "Target runtime: jvm-inprocess, jvm-container, python, or js"),
+                        "load", prop("boolean", "Immediately load/push the built artifact into the target runtime (default: true)")
+                ), List.of()),
+                writeHints(false),
+                this::handleBuildGitArtifact));
+
+        register(new ToolSpec(
+                "manage_workers",
+                "Manage Polyglot Runtime Workers",
+                "List, register, or remove polyglot worker nodes (jvm-container, python, js) in this Cell's worker pool.",
+                schema(Map.of(
+                        "action", Map.of("type", "string", "enum", List.of("list", "register", "remove"), "description", "Operation to perform (default: list)"),
+                        "id", prop("string", "Worker ID (required for remove; optional for register)"),
+                        "runtime", prop("string", "Worker runtime: jvm-container, python, or js"),
+                        "baseUrl", prop("string", "Worker HTTP base URL (required for register)")
+                ), List.of("action")),
+                writeHints(false),
+                this::handleManageWorkers));
+
+        register(new ToolSpec(
+                "manage_transactions",
+                "Manage 2PC Distributed Transactions",
+                "Begin, enlist participants, prepare, commit, rollback, inspect, or list Two-Phase Commit (2PC) distributed transactions.",
+                schema(Map.of(
+                        "action", Map.of("type", "string", "enum", List.of("begin", "enlist", "prepare", "commit", "rollback", "get", "list"), "description", "2PC coordinator operation"),
+                        "txId", prop("string", "Transaction ID (required for enlist/prepare/commit/rollback/get)"),
+                        "participantUri", prop("string", "Participant Cell base URL or local:<dsId> branch (required for enlist)")
+                ), List.of("action")),
+                writeHints(false),
+                this::handleManageTransactions));
     }
 
     // ==================== Handlers ====================
@@ -737,6 +793,7 @@ public class McpToolRegistry {
     }
 
     private Map<String, Object> handleCreateDatasheet(JsonNode args) {
+        requireAdmin();
         String id = requireText(args, "id");
         String name = optText(args, "name");
         String description = optText(args, "description");
@@ -750,6 +807,7 @@ public class McpToolRegistry {
     }
 
     private Map<String, Object> handleSwitchDatasheet(JsonNode args) {
+        requireAdmin();
         String id = requireText(args, "id");
         DatasheetManifest active = datasheetManager.switchDatasheet(id);
         return Map.of(
@@ -775,6 +833,9 @@ public class McpToolRegistry {
         info.put("plugins", logicExecutor.listAvailablePlugins());
         info.put("hooks", hookRegistry.listAll());
         info.put("peers", cellRegistry.listPeers());
+        if (workerPool != null) {
+            info.put("workers", workerPool.listAll());
+        }
         return info;
     }
 
@@ -791,7 +852,7 @@ public class McpToolRegistry {
             item.put("databaseProduct", s.databaseProduct());
             if (includeTables) {
                 try {
-                    item.put("tables", introspector.listTables(s.id()));
+                    item.put("tables", filterReadableTables(s.id(), introspector.listTables(s.id())));
                 } catch (Exception e) {
                     item.put("tablesError", e.getMessage());
                 }
@@ -810,15 +871,16 @@ public class McpToolRegistry {
             item.put("readOnly", r.get("readOnly"));
             item.put("supportsQuery", false);
             if (includeTables) {
-                item.put("tables", restDataService.listResources(shortId));
+                item.put("tables", filterReadableTables(fullId, restDataService.listResources(shortId)));
             }
             items.add(item);
         }
 
         for (Map<String, Object> d : derivedCatalog.listSummaries()) {
             String shortId = String.valueOf(d.get("id"));
+            String fullId = String.valueOf(d.get("datasourceId"));
             Map<String, Object> item = new LinkedHashMap<>();
-            item.put("id", String.valueOf(d.get("datasourceId")));
+            item.put("id", fullId);
             item.put("shortId", shortId);
             item.put("kind", "DERIVED");
             item.put("derivationKind", d.get("kind"));
@@ -827,35 +889,42 @@ public class McpToolRegistry {
             item.put("readOnly", d.get("readOnly"));
             item.put("supportsQuery", true);
             if (includeTables) {
-                item.put("tables", derivedDataService.listTables(shortId));
+                item.put("tables", filterReadableTables(fullId, derivedDataService.listTables(shortId)));
             }
             items.add(item);
         }
 
         for (String repo : gitManager.listRepositories()) {
+            String fullId = "git:" + repo;
             Map<String, Object> item = new LinkedHashMap<>();
-            item.put("id", "git:" + repo);
+            item.put("id", fullId);
             item.put("repo", repo);
             item.put("kind", "GIT");
             item.put("readOnly", false);
             item.put("supportsQuery", false);
             if (includeTables) {
-                item.put("tables", GitGridSchemas.virtualTables());
+                item.put("tables", filterReadableTables(fullId, GitGridSchemas.virtualTables()));
             }
             items.add(item);
         }
 
         for (Map<String, Object> ds : externalDsCatalog.listSummaries()) {
             String shortId = String.valueOf(ds.get("id"));
+            String fullId = "ds:" + shortId;
             Map<String, Object> item = new LinkedHashMap<>();
-            item.put("id", "ds:" + shortId);
+            item.put("id", fullId);
             item.put("shortId", shortId);
             item.put("kind", "DS");
             item.put("resourceUri", ds.get("resourceUri"));
             item.put("readOnly", ds.get("readOnly"));
             item.put("supportsQuery", ds.get("allowQuery"));
             if (includeTables) {
-                item.put("tables", ds.get("tables"));
+                Object rawTables = ds.get("tables");
+                if (rawTables instanceof List<?> list) {
+                    item.put("tables", filterReadableTables(fullId, list.stream().map(String::valueOf).toList()));
+                } else {
+                    item.put("tables", rawTables);
+                }
             }
             items.add(item);
         }
@@ -869,7 +938,9 @@ public class McpToolRegistry {
         sys.put("supportsQuery", sysProvider.supportsQuery(EndpointRegistry.SYSTEM_DATASOURCE_ID));
         if (includeTables) {
             try {
-                sys.put("tables", sysProvider.listTables(EndpointRegistry.SYSTEM_DATASOURCE_ID));
+                sys.put("tables", filterReadableTables(
+                        EndpointRegistry.SYSTEM_DATASOURCE_ID,
+                        sysProvider.listTables(EndpointRegistry.SYSTEM_DATASOURCE_ID)));
             } catch (Exception e) {
                 sys.put("tablesError", e.getMessage());
             }
@@ -883,6 +954,7 @@ public class McpToolRegistry {
     }
 
     private Map<String, Object> handleCreateSqliteDatasource(JsonNode args) throws Exception {
+        requireAdmin();
         String id = requireText(args, "id");
         if (!SAFE_DS_ID.matcher(id).matches()) {
             throw new IllegalArgumentException("Invalid datasource id: " + id);
@@ -917,6 +989,7 @@ public class McpToolRegistry {
     }
 
     private Map<String, Object> handleRegisterSqlDatasource(JsonNode args) throws Exception {
+        requireAdmin();
         String id = requireText(args, "id");
         String jdbcUrl = requireText(args, "jdbcUrl");
         String username = optText(args, "username");
@@ -943,6 +1016,7 @@ public class McpToolRegistry {
     }
 
     private Map<String, Object> handleRegisterRestDatasource(JsonNode args) {
+        requireAdmin();
         RestDatasourceConfig cfg = JsonSupport.MAPPER.convertValue(args, RestDatasourceConfig.class);
         restCatalog.register(cfg);
         datasheetManager.persistActive();
@@ -957,12 +1031,15 @@ public class McpToolRegistry {
     }
 
     private Map<String, Object> handleImportOpenApiDatasource(JsonNode args) {
+        boolean previewOnly = args.path("previewOnly").asBoolean(false);
+        if (!previewOnly) {
+            requireAdmin();
+        }
         String baseUrl = optText(args, "baseUrl");
         JsonNode spec = resolveOpenApiSpec(args);
         OpenApiImporter.ImportOptions options = new OpenApiImporter.ImportOptions(
                 readStringList(args, "includePaths"),
                 readStringList(args, "includeTags"));
-        boolean previewOnly = args.path("previewOnly").asBoolean(false);
         if (previewOnly) {
             return OpenApiImporter.preview(spec, baseUrl, options);
         }
@@ -989,6 +1066,9 @@ public class McpToolRegistry {
 
     private Map<String, Object> handleCreateDerivedDatasource(JsonNode args) throws Exception {
         boolean previewOnly = args.path("previewOnly").asBoolean(false);
+        if (!previewOnly) {
+            requireAdmin();
+        }
         DerivedDatasourceConfig cfg = JsonSupport.MAPPER.convertValue(args, DerivedDatasourceConfig.class);
         if (previewOnly) {
             return derivedDataService.preview(cfg);
@@ -1002,6 +1082,7 @@ public class McpToolRegistry {
     }
 
     private Map<String, Object> handleUpdateDerivedDatasource(JsonNode args) throws Exception {
+        requireAdmin();
         String id = requireText(args, "id");
         DerivedDatasourceConfig existing = derivedCatalog.get(id);
 
@@ -1038,6 +1119,7 @@ public class McpToolRegistry {
     }
 
     private Map<String, Object> handleRefreshDerivedDatasource(JsonNode args) throws Exception {
+        requireAdmin();
         String id = requireText(args, "id");
         DerivedDatasourceCatalog.Entry entry = derivedDataService.refresh(id);
         datasheetManager.persistActive();
@@ -1047,6 +1129,7 @@ public class McpToolRegistry {
     }
 
     private Map<String, Object> handleDeleteDerivedDatasource(JsonNode args) {
+        requireAdmin();
         String id = requireText(args, "id");
         if (!derivedDataService.delete(id)) {
             throw new IllegalArgumentException("Derived datasource not found: " + id);
@@ -1056,6 +1139,7 @@ public class McpToolRegistry {
     }
 
     private Map<String, Object> handleEditDatasource(JsonNode args) {
+        requireAdmin();
         String dsId = requireText(args, "datasourceId");
         String lower = dsId.toLowerCase();
         if (lower.startsWith("rest:")) {
@@ -1124,6 +1208,7 @@ public class McpToolRegistry {
     }
 
     private Map<String, Object> handleUnregisterDatasource(JsonNode args) {
+        requireAdmin();
         String dsId = requireText(args, "datasourceId");
         boolean removed;
         if (dsId.toLowerCase().startsWith("derived:")) {
@@ -1146,7 +1231,7 @@ public class McpToolRegistry {
         String dsId = requireText(args, "datasourceId");
         GridDataProvider provider = providerRegistry.resolve(dsId);
         String canonical = provider.canonicalizeDatasourceId(dsId);
-        List<String> tables = provider.listTables(canonical);
+        List<String> tables = filterReadableTables(canonical, provider.listTables(canonical));
         return Map.of("datasourceId", canonical, "sourceKind", provider.sourceKind(), "tables", tables);
     }
 
@@ -1155,11 +1240,13 @@ public class McpToolRegistry {
         String table = requireText(args, "tableName");
         GridDataProvider provider = providerRegistry.resolve(dsId);
         String canonical = provider.canonicalizeDatasourceId(dsId);
+        requireTablePermission(canonical, table, "read");
         TableMetadata meta = provider.inspectTable(canonical, table);
         return JsonSupport.MAPPER.convertValue(meta, new TypeReference<>() {});
     }
 
     private Map<String, Object> handleCreateTable(JsonNode args) throws Exception {
+        requireAdmin();
         String dsId = requireText(args, "datasourceId");
         String tableName = requireText(args, "tableName");
         JsonNode colsNode = args.get("columns");
@@ -1183,6 +1270,7 @@ public class McpToolRegistry {
     }
 
     private Map<String, Object> handleAddColumn(JsonNode args) throws Exception {
+        requireAdmin();
         String dsId = requireText(args, "datasourceId");
         String tableName = requireText(args, "tableName");
         String name = requireText(args, "name");
@@ -1198,6 +1286,7 @@ public class McpToolRegistry {
     }
 
     private Map<String, Object> handleManageTableSchema(JsonNode args) throws Exception {
+        requireAdmin();
         String action = requireText(args, "action").toLowerCase();
         String dsId = requireText(args, "datasourceId");
         String tableName = requireText(args, "tableName");
@@ -1238,6 +1327,7 @@ public class McpToolRegistry {
 
         GridDataProvider provider = providerRegistry.resolve(dsId);
         String canonical = provider.canonicalizeDatasourceId(dsId);
+        requireTablePermission(canonical, tableName, "read");
         QueryResult result = provider.listRows(
                 canonical, tableName, queryParams, limit, offset,
                 cursor, sortBy, sortDir, filter, filterColumn, includeTotal);
@@ -1261,6 +1351,7 @@ public class McpToolRegistry {
 
         GridDataProvider provider = providerRegistry.resolve(dsId);
         String canonical = provider.canonicalizeDatasourceId(dsId);
+        requireTablePermission(canonical, tableName, "read");
         Optional<Map<String, Object>> rowOpt = provider.findByPrimaryKey(canonical, tableName, pk);
         if (rowOpt.isEmpty()) {
             throw new IllegalArgumentException("Row not found for primary key: " + pk);
@@ -1275,6 +1366,7 @@ public class McpToolRegistry {
     private Map<String, Object> handleInsertRow(JsonNode args) throws Exception {
         String dsId = requireText(args, "datasourceId");
         String tableName = requireText(args, "tableName");
+        requireTablePermission(dsId, tableName, "insert");
         Map<String, Object> values = readObjectMap(args, "values");
         if (values.isEmpty()) {
             throw new IllegalArgumentException("'values' must be a non-empty object");
@@ -1300,6 +1392,7 @@ public class McpToolRegistry {
     private Map<String, Object> handleUpdateRow(JsonNode args) throws Exception {
         String dsId = requireText(args, "datasourceId");
         String tableName = requireText(args, "tableName");
+        requireTablePermission(dsId, tableName, "update");
         String pk = requireText(args, "primaryKey");
         Map<String, Object> updates = readObjectMap(args, "updates");
         if (updates.isEmpty()) {
@@ -1331,6 +1424,7 @@ public class McpToolRegistry {
     private Map<String, Object> handleDeleteRow(JsonNode args) throws Exception {
         String dsId = requireText(args, "datasourceId");
         String tableName = requireText(args, "tableName");
+        requireTablePermission(dsId, tableName, "delete");
         String pk = requireText(args, "primaryKey");
         String txId = optText(args, "txId");
 
@@ -1365,6 +1459,7 @@ public class McpToolRegistry {
         }
         GridDataProvider provider = providerRegistry.resolve(dsId);
         String canonical = provider.canonicalizeDatasourceId(dsId);
+        requireTablePermission(canonical, "*", "read");
         if (!provider.supportsQuery(canonical)) {
             throw new UnsupportedOperationException(
                     "SQL queries are not supported on datasource '" + canonical + "' (" + provider.sourceKind() + ")");
@@ -1381,6 +1476,7 @@ public class McpToolRegistry {
         String dsId = requireText(args, "datasourceId");
         String resourceName = optText(args, "resourceName");
         String actionName = requireText(args, "actionName");
+        requireTablePermission(dsId, resourceName != null ? resourceName : actionName, "write");
         Map<String, String> pathParams = readStringMap(args, "pathParams");
         Map<String, String> queryParams = readStringMap(args, "queryParams");
         Object body = args.has("body") && !args.get("body").isNull()
@@ -1409,6 +1505,7 @@ public class McpToolRegistry {
                         "resources", exposedResourceService.listSummaries(config.cellId()));
             }
             case "expose" -> {
+                requireAdmin();
                 String dsId = requireText(args, "datasourceId");
                 String resourceName = optText(args, "resourceName");
                 String description = optText(args, "description");
@@ -1426,6 +1523,7 @@ public class McpToolRegistry {
                 return exposedResourceService.toSummary(config.cellId(), saved, false);
             }
             case "update" -> {
+                requireAdmin();
                 String resourceName = requireText(args, "resourceName");
                 Map<String, Object> updates = JsonSupport.MAPPER.convertValue(args, new TypeReference<>() {});
                 updates.remove("action");
@@ -1435,6 +1533,7 @@ public class McpToolRegistry {
                 return exposedResourceService.toSummary(config.cellId(), updated, false);
             }
             case "unexpose" -> {
+                requireAdmin();
                 String resourceName = requireText(args, "resourceName");
                 boolean removed = exposedResourceService.unexpose(resourceName);
                 if (!removed) {
@@ -1454,6 +1553,7 @@ public class McpToolRegistry {
     }
 
     private Map<String, Object> handleLinkDsResource(JsonNode args) {
+        requireAdmin();
         String resourceUri = requireText(args, "resourceUri");
         String id = optText(args, "id");
         String peerBaseUrl = optText(args, "peerBaseUrl");
@@ -1489,6 +1589,7 @@ public class McpToolRegistry {
     }
 
     private Map<String, Object> handleManageEndpoint(JsonNode args) {
+        requireAdmin();
         String action = requireText(args, "action").toLowerCase();
         switch (action) {
             case "register" -> {
@@ -1557,6 +1658,7 @@ public class McpToolRegistry {
                         "hooks", hookRegistry.listAll());
             }
             case "register" -> {
+                requireAdmin();
                 String dsId = requireText(args, "datasourceId");
                 String tableName = requireText(args, "tableName");
                 String pluginName = requireText(args, "pluginName");
@@ -1575,6 +1677,7 @@ public class McpToolRegistry {
                 return Map.of("status", "registered", "hook", saved);
             }
             case "delete" -> {
+                requireAdmin();
                 String hookId = requireText(args, "hookId");
                 if (!hookRegistry.remove(hookId)) {
                     throw new IllegalArgumentException("Hook not found: " + hookId);
@@ -1592,16 +1695,19 @@ public class McpToolRegistry {
         String repo = (rawRepo == null) ? "cell-logic" : rawRepo;
         switch (action) {
             case "list" -> {
+                requireTablePermission("git:" + repo, "commits", "read");
                 QueryResult files = gitManager.listFiles(repo, optText(args, "ref"));
                 return Map.of("repo", repo, "files", files.getRows());
             }
             case "read" -> {
+                requireTablePermission("git:" + repo, "commits", "read");
                 String path = requireText(args, "path");
                 String content = gitManager.readFile(repo, path)
                         .orElseThrow(() -> new IllegalArgumentException("File not found in repo '" + repo + "': " + path));
                 return Map.of("repo", repo, "path", path, "content", content);
             }
             case "commit" -> {
+                requireAdmin();
                 String path = requireText(args, "path");
                 String content = args.has("content") && !args.get("content").isNull()
                         ? args.get("content").asText()
@@ -1623,7 +1729,109 @@ public class McpToolRegistry {
         }
     }
 
+    private Map<String, Object> handleBuildGitArtifact(JsonNode args) throws Exception {
+        requireAdmin();
+        if (artifactService == null) {
+            throw new IllegalStateException("GitArtifactService is not configured on this Cell");
+        }
+        String rawRepo = optText(args, "repo");
+        String repo = rawRepo == null ? "cell-logic" : rawRepo;
+        String commitHash = optText(args, "commitHash");
+        String runtime = optText(args, "runtime");
+        boolean load = !args.has("load") || args.path("load").asBoolean(true);
+
+        GitArtifactService.BuiltArtifact artifact = artifactService.buildArtifact(repo, commitHash, runtime);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("status", "BUILT");
+        out.put("artifact", artifact);
+        if (load && logicExecutor instanceof CompositeLogicExecutor composite) {
+            out.put("loaded", composite.loadBuiltArtifact(artifact, runtime));
+        }
+        return out;
+    }
+
+    private Map<String, Object> handleManageWorkers(JsonNode args) {
+        if (workerPool == null) {
+            throw new IllegalStateException("WorkerPoolRegistry is not configured on this Cell");
+        }
+        String action = requireText(args, "action").toLowerCase();
+        return switch (action) {
+            case "list" -> Map.of("workers", workerPool.listAll());
+            case "register" -> {
+                requireAdmin();
+                String runtime = optText(args, "runtime");
+                String baseUrl = requireText(args, "baseUrl");
+                String id = optText(args, "id");
+                yield Map.of("status", "registered", "worker", workerPool.register(id, runtime, baseUrl));
+            }
+            case "remove" -> {
+                requireAdmin();
+                String id = optText(args, "id");
+                String baseUrl = optText(args, "baseUrl");
+                String target = id != null ? id : baseUrl;
+                if (target == null) {
+                    throw new IllegalArgumentException("Provide 'id' or 'baseUrl' to remove worker");
+                }
+                boolean removed = workerPool.remove(target);
+                yield Map.of("status", removed ? "removed" : "not_found", "target", target);
+            }
+            default -> throw new IllegalArgumentException("Unknown manage_workers action: " + action);
+        };
+    }
+
+    private Map<String, Object> handleManageTransactions(JsonNode args) {
+        if (txCoordinator == null) {
+            throw new IllegalStateException("TransactionCoordinator is not configured on this Cell");
+        }
+        String action = requireText(args, "action").toLowerCase();
+        return switch (action) {
+            case "begin" -> Map.of("status", "ACTIVE", "transaction", txCoordinator.begin());
+            case "list" -> Map.of("transactions", txCoordinator.listAll());
+            case "get" -> Map.of("transaction", txCoordinator.get(requireText(args, "txId")));
+            case "enlist" -> {
+                DistributedTransaction tx = txCoordinator.enlist(
+                        requireText(args, "txId"), requireText(args, "participantUri"));
+                yield Map.of("status", "ENLISTED", "transaction", tx);
+            }
+            case "prepare" -> {
+                DistributedTransaction tx = txCoordinator.prepare(requireText(args, "txId"));
+                yield Map.of("status", tx.getState().name(), "transaction", tx);
+            }
+            case "commit" -> {
+                DistributedTransaction tx = txCoordinator.commit(requireText(args, "txId"));
+                yield Map.of("status", tx.getState().name(), "transaction", tx);
+            }
+            case "rollback" -> {
+                DistributedTransaction tx = txCoordinator.rollback(requireText(args, "txId"));
+                yield Map.of("status", tx.getState().name(), "transaction", tx);
+            }
+            default -> throw new IllegalArgumentException("Unknown manage_transactions action: " + action);
+        };
+    }
+
     // ==================== Helpers ====================
+
+    private void requireAdmin() {
+        if (iamService != null) {
+            iamService.requireAdmin();
+        }
+    }
+
+    private void requireTablePermission(String dsId, String tableName, String action) {
+        if (iamService != null) {
+            iamService.requireTablePermission(dsId, tableName, action);
+        }
+    }
+
+    private List<String> filterReadableTables(String dsId, List<String> tables) {
+        if (iamService == null || !iamService.isAuthEnabled() || tables == null) {
+            return tables;
+        }
+        var principal = iamService.currentPrincipalOrDefault();
+        return tables.stream()
+                .filter(t -> iamService.hasTablePermission(principal, dsId, t, "read"))
+                .toList();
+    }
 
     private static Map<String, Object> successResult(Map<String, Object> data) {
         Map<String, Object> result = new LinkedHashMap<>();

@@ -5,6 +5,9 @@ import com.zaxxer.hikari.HikariDataSource;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.engine.config.EnvPlaceholderResolver;
 
+import javax.sql.XAConnection;
+import javax.sql.XADataSource;
+import java.lang.reflect.Method;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
@@ -12,17 +15,24 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Manages the Cell's registry of JDBC/ODBC-backed {@link HikariDataSource} connection pools.
+ * Manages the Cell's registry of JDBC/ODBC-backed {@link HikariDataSource} connection pools
+ * and optional {@link XADataSource} connectors for 2PC transactions.
  */
 @Slf4j
 public class DatasourceCatalog implements AutoCloseable {
 
-    private record Entry(DatasourceConfig config, HikariDataSource pool, String databaseProduct) {
+    private record Entry(
+            DatasourceConfig config,
+            HikariDataSource pool,
+            String databaseProduct,
+            XADataSource xaDataSource) {
         Connection openConnection() throws SQLException {
             return pool.getConnection();
         }
@@ -44,11 +54,12 @@ public class DatasourceCatalog implements AutoCloseable {
             throw new IllegalStateException("Failed to verify JDBC connection for datasource " + config.id(), e);
         }
 
-        Entry previous = entries.put(config.id(), new Entry(config, pool, product));
+        XADataSource xaDataSource = buildXaDataSource(config);
+        Entry previous = entries.put(config.id(), new Entry(config, pool, product, xaDataSource));
         if (previous != null) {
             previous.pool().close();
         }
-        log.info("Registered datasource '{}' ({})", config.id(), product);
+        log.info("Registered datasource '{}' ({}, xa={})", config.id(), product, xaDataSource != null);
     }
 
     public Map<String, Object> testConnection(DatasourceConfig config) {
@@ -103,15 +114,86 @@ public class DatasourceCatalog implements AutoCloseable {
         boolean isSqlite = resolvedUrl.startsWith("jdbc:sqlite:");
         hikari.setMaximumPoolSize(config.maxPoolSize() != null && config.maxPoolSize() > 0
                 ? config.maxPoolSize()
-                : (isSqlite ? 1 : 10));
-        if (config.readOnly()) {
-            if (isSqlite) {
-                hikari.setConnectionInitSql("PRAGMA query_only = ON");
-            } else {
-                hikari.setReadOnly(true);
+                : (isSqlite ? 4 : 10));
+        if (isSqlite) {
+            boolean isMemory = resolvedUrl.contains(":memory:");
+            StringBuilder initSql = new StringBuilder("PRAGMA busy_timeout = 5000;");
+            if (!isMemory && !config.readOnly()) {
+                initSql.append(" PRAGMA journal_mode = WAL;");
             }
+            if (config.readOnly()) {
+                initSql.append(" PRAGMA query_only = ON;");
+            }
+            hikari.setConnectionInitSql(initSql.toString());
+        } else if (config.readOnly()) {
+            hikari.setReadOnly(true);
         }
         return new HikariDataSource(hikari);
+    }
+
+    private static XADataSource buildXaDataSource(DatasourceConfig config) {
+        if (config.xaDataSourceClassName() == null || config.xaDataSourceClassName().isBlank()) {
+            return null;
+        }
+        try {
+            Class<?> cls = Class.forName(config.xaDataSourceClassName().trim());
+            Object instance = cls.getDeclaredConstructor().newInstance();
+            if (!(instance instanceof XADataSource xa)) {
+                throw new IllegalArgumentException(
+                        config.xaDataSourceClassName() + " does not implement javax.sql.XADataSource");
+            }
+            Map<String, Object> props = new LinkedHashMap<>();
+            if (config.jdbcUrl() != null) {
+                props.put("url", EnvPlaceholderResolver.resolve(config.jdbcUrl()));
+            }
+            if (config.username() != null) {
+                props.put("user", EnvPlaceholderResolver.resolve(config.username()));
+            }
+            if (config.password() != null) {
+                props.put("password", EnvPlaceholderResolver.resolve(config.password()));
+            }
+            if (config.xaProperties() != null) {
+                props.putAll(config.xaProperties());
+            }
+            for (Map.Entry<String, Object> entry : props.entrySet()) {
+                applyXaProperty(xa, entry.getKey(), entry.getValue());
+            }
+            return xa;
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed configuring XADataSource '"
+                    + config.xaDataSourceClassName() + "': " + e.getMessage(), e);
+        }
+    }
+
+    private static void applyXaProperty(XADataSource xa, String propName, Object val) {
+        if (propName == null || propName.isBlank() || val == null) {
+            return;
+        }
+        String setterName = "set" + Character.toUpperCase(propName.charAt(0)) + propName.substring(1);
+        for (Method m : xa.getClass().getMethods()) {
+            if (!m.getName().equalsIgnoreCase(setterName) || m.getParameterCount() != 1) {
+                continue;
+            }
+            Class<?> paramType = m.getParameterTypes()[0];
+            try {
+                if (paramType == String.class) {
+                    m.invoke(xa, EnvPlaceholderResolver.resolve(String.valueOf(val)));
+                    return;
+                }
+                if (paramType == int.class || paramType == Integer.class) {
+                    m.invoke(xa, Integer.parseInt(String.valueOf(val)));
+                    return;
+                }
+                if (paramType == boolean.class || paramType == Boolean.class) {
+                    m.invoke(xa, Boolean.parseBoolean(String.valueOf(val).toLowerCase(Locale.ROOT)));
+                    return;
+                }
+            } catch (Exception e) {
+                log.debug("Could not set XA property {} on {}: {}", propName, xa.getClass().getName(), e.getMessage());
+            }
+        }
     }
 
     public boolean unregister(String datasourceId) {
@@ -126,6 +208,14 @@ public class DatasourceCatalog implements AutoCloseable {
 
     public Connection getConnection(String datasourceId) throws SQLException {
         return requireEntry(datasourceId).openConnection();
+    }
+
+    public Optional<XAConnection> openXAConnection(String datasourceId) throws SQLException {
+        Entry entry = requireEntry(datasourceId);
+        if (entry.xaDataSource() == null) {
+            return Optional.empty();
+        }
+        return Optional.of(entry.xaDataSource().getXAConnection());
     }
 
     public DatasourceConfig getConfig(String datasourceId) {

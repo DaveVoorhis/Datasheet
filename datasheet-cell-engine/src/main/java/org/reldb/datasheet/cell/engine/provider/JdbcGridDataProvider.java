@@ -91,8 +91,14 @@ public class JdbcGridDataProvider implements GridDataProvider {
     }
 
     @Override
+    public Optional<Map<String, Object>> findByPrimaryKey(
+            String datasourceId, String tableName, String primaryKey, String txId) throws Exception {
+        return dataService.findByPrimaryKey(datasourceId, tableName, primaryKey, txId);
+    }
+
+    @Override
     public Map<String, Object> insertRow(String datasourceId, String tableName, Map<String, Object> values, String txId) throws Exception {
-        return dataService.insertRow(datasourceId, tableName, values);
+        return dataService.insertRow(datasourceId, tableName, values, txId);
     }
 
     @Override
@@ -103,11 +109,11 @@ public class JdbcGridDataProvider implements GridDataProvider {
             Map<String, Object> updates,
             String methodOverride,
             String txId) throws Exception {
-        return dataService.updateRow(datasourceId, tableName, primaryKey, updates);
+        return dataService.updateRow(datasourceId, tableName, primaryKey, updates, txId);
     }
 
     @Override
     public int deleteRow(String datasourceId, String tableName, String primaryKey, String txId) throws Exception {
-        return dataService.deleteRow(datasourceId, tableName, primaryKey);
+        return dataService.deleteRow(datasourceId, tableName, primaryKey, txId);
     }
 }

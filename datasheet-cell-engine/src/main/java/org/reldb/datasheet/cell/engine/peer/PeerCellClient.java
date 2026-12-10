@@ -1,10 +1,13 @@
 package org.reldb.datasheet.cell.engine.peer;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import lombok.Setter;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDispatcher;
+import org.reldb.datasheet.cell.engine.iam.IamContext;
 import org.reldb.datasheet.cell.engine.rest.RestDataService;
+import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 import org.reldb.datasheet.cell.sdk.CellResponse;
 import org.reldb.datasheet.cell.sdk.CellUri;
 
@@ -22,9 +25,13 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * REST/HTTP client for Cell-to-Cell and Cell-to-REST invocations using {@code ds://} URIs.
+ * REST/HTTP client for Cell-to-Cell and Cell-to-REST invocations using {@code ds://} URIs,
+ * including 2PC participant phase callbacks and Bearer JWT propagation.
  */
 public class PeerCellClient {
+
+    public record ParticipantPhaseResponse(boolean ok, String vote, String message) {
+    }
 
     private final CellRegistry registry;
     private final HttpClient httpClient;
@@ -33,6 +40,8 @@ public class PeerCellClient {
     private final RestDataService localRestDataService;
     @Setter
     private volatile EndpointDispatcher localEndpointDispatcher;
+    @Setter
+    private volatile TransactionCoordinator transactionCoordinator;
 
     public PeerCellClient(CellRegistry registry, String localCellId, RestDataService localRestDataService) {
         this.registry = registry;
@@ -65,12 +74,12 @@ public class PeerCellClient {
             String json = mapper.writeValueAsString(payload == null ? Map.of() : payload);
             URI endpoint = URI.create(baseUrl.get() + "/api/v1/logic/invoke/"
                     + URLEncoder.encode(targetFunction, StandardCharsets.UTF_8));
-            HttpRequest request = HttpRequest.newBuilder(endpoint)
+            HttpRequest.Builder req = HttpRequest.newBuilder(endpoint)
                     .header("Content-Type", "application/json")
                     .timeout(Duration.ofSeconds(15))
-                    .POST(HttpRequest.BodyPublishers.ofString(json))
-                    .build();
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+                    .POST(HttpRequest.BodyPublishers.ofString(json));
+            applyAuth(req);
+            HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
             Object body = parseBody(response.body());
             if (response.statusCode() >= 400) {
                 return CellResponse.failure(response.statusCode(), response.body());
@@ -129,6 +138,10 @@ public class PeerCellClient {
             return CellResponse.failure(404, "Unknown peer Cell: " + uri.getCellId());
         }
 
+        if (txId != null && !txId.isBlank() && !isLocalCell && transactionCoordinator != null) {
+            transactionCoordinator.enlistIfManaged(txId, uri.getCellId());
+        }
+
         try {
             if (uri.isRestResourceUri()) {
                 String restDsId = uri.getRestDatasourceId();
@@ -147,6 +160,7 @@ public class PeerCellClient {
                         .header("Content-Type", "application/json")
                         .timeout(Duration.ofSeconds(15))
                         .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(proxyBody)));
+                applyAuth(req);
                 if (txId != null && !txId.isBlank()) {
                     req.header("X-Datasheet-Tx", txId);
                 }
@@ -176,6 +190,7 @@ public class PeerCellClient {
             HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(fullUrl))
                     .timeout(Duration.ofSeconds(15))
                     .header("Accept", "application/json");
+            applyAuth(req);
             if (txId != null && !txId.isBlank()) {
                 req.header("X-Datasheet-Tx", txId);
             }
@@ -197,6 +212,94 @@ public class PeerCellClient {
                 Thread.currentThread().interrupt();
             }
             return CellResponse.failure(502, "Peer Cell endpoint communication error: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Dispatches a 2PC participant phase callback ({@code prepare}, {@code commit}, or {@code rollback})
+     * to a remote Cell participant identified by {@code participantUri}.
+     */
+    public ParticipantPhaseResponse sendTxParticipantPhase(String participantUri, String txId, String phase) {
+        if (participantUri == null || participantUri.isBlank()) {
+            return new ParticipantPhaseResponse(false, "FAILED", "Blank participant URI");
+        }
+        String trimmed = participantUri.trim();
+        String baseUrl;
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            URI parsed = URI.create(trimmed);
+            baseUrl = parsed.getScheme() + "://" + parsed.getAuthority();
+        } else {
+            String cellId = trimmed.toLowerCase().startsWith("ds://")
+                    ? CellUri.parse(trimmed).getCellId()
+                    : trimmed;
+            if (localCellId != null && localCellId.equalsIgnoreCase(cellId)) {
+                return new ParticipantPhaseResponse(true, "LOCAL", "Local Cell handled via branch manager");
+            }
+            Optional<String> resolved = registry.resolveBaseUrl(cellId);
+            if (resolved.isEmpty()) {
+                return new ParticipantPhaseResponse(false, "FAILED", "Unknown peer Cell participant: " + participantUri);
+            }
+            baseUrl = resolved.get();
+        }
+        try {
+            String url = baseUrl + "/api/v1/transactions/participant/"
+                    + URLEncoder.encode(txId, StandardCharsets.UTF_8) + "/"
+                    + URLEncoder.encode(phase, StandardCharsets.UTF_8);
+            HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(url))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("Accept", "application/json")
+                    .POST(HttpRequest.BodyPublishers.noBody());
+            applyAuth(req);
+            HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() >= 400) {
+                String reason = extractErrorMessage(response.body(), "HTTP " + response.statusCode());
+                return new ParticipantPhaseResponse(false, "FAILED", reason);
+            }
+            String vote = phase.toUpperCase();
+            String msg = null;
+            if (response.body() != null && !response.body().isBlank()) {
+                try {
+                    JsonNode node = mapper.readTree(response.body());
+                    if (node.hasNonNull("vote")) {
+                        vote = node.get("vote").asText();
+                    } else if (node.hasNonNull("status")) {
+                        vote = node.get("status").asText();
+                    }
+                    if (node.hasNonNull("message")) {
+                        msg = node.get("message").asText();
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            return new ParticipantPhaseResponse(true, vote, msg);
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            return new ParticipantPhaseResponse(false, "FAILED", "Participant callback error: " + e.getMessage());
+        }
+    }
+
+    private String extractErrorMessage(String body, String fallback) {
+        if (body == null || body.isBlank()) {
+            return fallback;
+        }
+        try {
+            JsonNode node = mapper.readTree(body);
+            for (String field : new String[]{"error", "reason", "message", "failureReason"}) {
+                if (node.hasNonNull(field) && !node.get(field).asText().isBlank()) {
+                    return node.get(field).asText();
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return body;
+    }
+
+    private static void applyAuth(HttpRequest.Builder req) {
+        String token = IamContext.currentBearerToken();
+        if (token != null && !token.isBlank()) {
+            req.header("Authorization", "Bearer " + token);
         }
     }
 

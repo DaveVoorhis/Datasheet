@@ -42,6 +42,7 @@ class WebUiPlaywrightTest {
     private BrowserContext context;
     private Page page;
     private List<String> pageErrors;
+    private volatile boolean allowNetworkDisconnectErrors;
 
     @BeforeAll
     static void launchBrowser() {
@@ -59,8 +60,15 @@ class WebUiPlaywrightTest {
         }
     }
 
+    private static boolean isExpectedDisconnectConsoleError(String text) {
+        return text.contains("ERR_CONNECTION_")
+                || text.contains("Failed to load resource")
+                || text.contains("Failed to fetch");
+    }
+
     @BeforeEach
     void setUp() throws Exception {
+        allowNetworkDisconnectErrors = false;
         CellConfig config = new CellConfig("ui-test-cell", "127.0.0.1", 0, tempDir, true, null);
         server = new CellEngineServer(config);
         server.start();
@@ -72,6 +80,9 @@ class WebUiPlaywrightTest {
         page.onPageError(err -> pageErrors.add("pageerror: " + err));
         page.onConsoleMessage(msg -> {
             if ("error".equals(msg.type()) && !msg.text().contains("422")) {
+                if (allowNetworkDisconnectErrors && isExpectedDisconnectConsoleError(msg.text())) {
+                    return;
+                }
                 pageErrors.add("console.error: " + msg.text());
             }
         });
@@ -632,6 +643,118 @@ class WebUiPlaywrightTest {
         page.reload();
         assertThat(page.locator("#toggle-system-ds-btn")).hasText("Show");
         assertThat(page.locator("#system-nav")).not().isVisible();
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void showsConnectionLossModalPreservesEditsAndRecoversWhenServerReturns() throws Exception {
+        assertThat(page.locator("#cell-badge")).containsText("ui-test-cell");
+        assertThat(page.locator("#cell-badge")).not().hasClass(Pattern.compile(".*\\bbadge-error\\b.*"));
+
+        // Stage a local grid edit before the server drops out
+        Locator row1Stock = page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"stock\"]");
+        row1Stock.fill("111");
+        assertThat(page.locator("#commit-btn")).hasText("Commit Changes (1)");
+
+        int port = server.getActualPort();
+        allowNetworkDisconnectErrors = true;
+        server.close();
+        server = null;
+
+        // 1. Interacting while disconnected triggers the foreground dimmed modal
+        page.locator("#commit-btn").click();
+        Locator connModal = page.locator("#connection-modal");
+        assertThat(connModal).isVisible();
+        assertThat(connModal).hasClass(Pattern.compile(".*\\bmodal-connection\\b.*"));
+        assertThat(page.locator("#conn-modal-title")).hasText("Connection to Cell Engine Lost");
+        assertThat(page.locator("#conn-error-summary")).containsText("Commit changes to demo-sqlite / Inventory");
+        assertThat(page.locator("#conn-pending-warning")).isVisible();
+        assertThat(page.locator("#conn-pending-warning")).containsText("1 unsaved grid change(s)");
+        assertThat(page.locator("#conn-detail-request")).containsText("PATCH /api/v1/datasources/demo-sqlite/tables/Inventory/rows/");
+        assertThat(page.locator("#cell-badge")).containsText("Offline");
+        assertThat(page.locator("#cell-badge")).hasClass(Pattern.compile(".*\\bbadge-error\\b.*"));
+
+        // Verify dimmed backdrop and elevated foreground z-index
+        Number connZIndex = (Number) connModal.evaluate("el => Number(getComputedStyle(el).zIndex)");
+        assertNotNull(connZIndex);
+        assertTrue(connZIndex.intValue() >= 100, "Expected #connection-modal z-index >= 100, got " + connZIndex);
+
+        // Disable background 5s auto-check so manual retry/dismiss steps are deterministic
+        Locator autoRetryCheckbox = page.locator("#conn-auto-retry");
+        if (autoRetryCheckbox.isChecked()) {
+            autoRetryCheckbox.uncheck();
+        }
+
+        // 2. Retrying while server is still down keeps modal open and increments attempt count
+        page.locator("#conn-retry-btn").click();
+        assertThat(connModal).isVisible();
+        assertThat(page.locator("#conn-retry-status")).isVisible();
+        assertThat(page.locator("#conn-retry-status")).containsText("attempt #2");
+
+        // 3. Dismissing preserves unsaved edits and keeps visible offline indicators
+        page.locator("#conn-dismiss-btn").click();
+        assertThat(connModal).not().isVisible();
+        assertThat(page.locator("#banner")).isVisible();
+        assertThat(page.locator("#banner")).containsText("Disconnected from Cell Engine");
+        assertThat(page.locator("#banner button.banner-action-btn")).hasText("Reconnect");
+        assertThat(page.locator("#cell-badge")).containsText("Offline");
+        assertEquals("111", row1Stock.inputValue());
+        assertThat(page.locator("#commit-btn")).hasText("Commit Changes (1)");
+
+        // Clicking offline cell badge re-opens modal; Escape dismisses it
+        page.locator("#cell-badge").click();
+        assertThat(connModal).isVisible();
+        page.keyboard().press("Escape");
+        assertThat(connModal).not().isVisible();
+
+        // Clicking Reconnect on the banner re-opens the dialog
+        page.locator("#banner button.banner-action-btn").click();
+        assertThat(connModal).isVisible();
+        assertThat(page.locator("#conn-retry-status")).containsText("attempt #3");
+
+        // 4. Restart server on same port and click Retry -> pending commit succeeds & persists
+        server = new CellEngineServer(new CellConfig("ui-test-cell", "127.0.0.1", port, tempDir, true, null));
+        server.start();
+        allowNetworkDisconnectErrors = false;
+
+        page.locator("#conn-retry-btn").click();
+        assertThat(connModal).not().isVisible();
+        assertThat(page.locator("#cell-badge")).not().hasClass(Pattern.compile(".*\\bbadge-error\\b.*"));
+        assertThat(page.locator("#cell-badge")).containsText("ui-test-cell");
+        assertThat(page.locator("#banner")).containsText("Committed 1 row update(s)");
+        assertThat(page.locator("#commit-btn")).hasText("Commit Changes (0)");
+
+        page.reload();
+        assertEquals("111", page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"stock\"]").inputValue());
+
+        // 5. Connection modal stacks cleanly over another open modal and recovers on Retry
+        page.locator("#add-column-btn").click();
+        Locator addColModal = page.locator("#add-column-modal");
+        assertThat(addColModal).isVisible();
+        page.locator("#add-col-name").fill("notes");
+
+        allowNetworkDisconnectErrors = true;
+        server.close();
+        server = null;
+
+        page.locator("#add-col-submit").click();
+        assertThat(connModal).isVisible();
+        assertThat(addColModal).isVisible();
+        Number addColZIndex = (Number) addColModal.evaluate("el => Number(getComputedStyle(el).zIndex)");
+        assertNotNull(addColZIndex);
+        assertTrue(connZIndex.intValue() > addColZIndex.intValue(),
+                "Expected #connection-modal z-index (" + connZIndex + ") > #add-column-modal z-index (" + addColZIndex + ")");
+        assertThat(page.locator("#conn-error-summary")).containsText("Add column 'notes'");
+
+        server = new CellEngineServer(new CellConfig("ui-test-cell", "127.0.0.1", port, tempDir, true, null));
+        server.start();
+        allowNetworkDisconnectErrors = false;
+
+        page.locator("#conn-retry-btn").click();
+        assertThat(connModal).not().isVisible();
+        assertThat(addColModal).not().isVisible();
+        assertThat(page.locator("#grid-head tr.header-row")).containsText("notes");
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
     }

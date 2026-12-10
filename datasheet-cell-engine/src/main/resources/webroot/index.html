@@ -535,6 +535,55 @@
     </div>
 </div>
 
+<!-- Server Connection Lost / Error Dialog -->
+<div id="connection-modal" class="modal modal-connection hidden" role="dialog" aria-modal="true" aria-labelledby="conn-modal-title">
+    <div class="modal-card modal-card-conn">
+        <div class="modal-header conn-modal-header">
+            <div class="conn-title-wrap">
+                <span class="conn-indicator" aria-hidden="true">!</span>
+                <div>
+                    <h3 id="conn-modal-title">Connection to Cell Engine Lost</h3>
+                    <div id="conn-modal-subtitle" class="conn-subtitle">The server could not be reached.</div>
+                </div>
+            </div>
+        </div>
+        <div class="modal-form modal-scroll conn-modal-body">
+            <p id="conn-error-summary" class="conn-summary"></p>
+            <div id="conn-pending-warning" class="inline-status warn hidden"></div>
+            <div class="conn-details-box">
+                <div class="conn-detail-row">
+                    <span class="conn-detail-label">Server</span>
+                    <code id="conn-detail-origin" class="conn-detail-val"></code>
+                </div>
+                <div class="conn-detail-row">
+                    <span class="conn-detail-label">Request</span>
+                    <code id="conn-detail-request" class="conn-detail-val"></code>
+                </div>
+                <div class="conn-detail-row">
+                    <span class="conn-detail-label">Error</span>
+                    <span id="conn-detail-reason" class="conn-detail-val"></span>
+                </div>
+                <div class="conn-detail-row">
+                    <span class="conn-detail-label">Last Checked</span>
+                    <span id="conn-detail-time" class="conn-detail-val"></span>
+                </div>
+            </div>
+            <div id="conn-retry-status" class="inline-status error hidden"></div>
+            <label class="form-check conn-auto-check">
+                <input id="conn-auto-retry" type="checkbox" checked>
+                <span>Automatically check server availability every 5 seconds</span>
+            </label>
+        </div>
+        <div class="modal-footer conn-modal-footer">
+            <button id="conn-dismiss-btn" type="button" class="btn btn-secondary" title="Dismiss dialog and view cached screen data">Dismiss</button>
+            <div class="conn-footer-right">
+                <button id="conn-reload-btn" type="button" class="btn btn-secondary" title="Reload the entire browser page">Reload Page</button>
+                <button id="conn-retry-btn" type="button" class="btn btn-primary">Retry</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <script type="module" src="app.js"></script>
 </body>
 </html>

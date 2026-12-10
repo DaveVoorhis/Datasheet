@@ -350,7 +350,35 @@ const els = {
     tryResponseBody: document.getElementById("try-response-body"),
     tryStatusBadge: document.getElementById("try-status-badge"),
     trySendBtn: document.getElementById("try-send-btn"),
-    tryCloseBtn: document.getElementById("try-close-btn")
+    tryCloseBtn: document.getElementById("try-close-btn"),
+    // Server Connection Error Modal
+    connectionModal: document.getElementById("connection-modal"),
+    connModalTitle: document.getElementById("conn-modal-title"),
+    connModalSubtitle: document.getElementById("conn-modal-subtitle"),
+    connErrorSummary: document.getElementById("conn-error-summary"),
+    connPendingWarning: document.getElementById("conn-pending-warning"),
+    connDetailOrigin: document.getElementById("conn-detail-origin"),
+    connDetailRequest: document.getElementById("conn-detail-request"),
+    connDetailReason: document.getElementById("conn-detail-reason"),
+    connDetailTime: document.getElementById("conn-detail-time"),
+    connRetryStatus: document.getElementById("conn-retry-status"),
+    connAutoRetry: document.getElementById("conn-auto-retry"),
+    connDismissBtn: document.getElementById("conn-dismiss-btn"),
+    connReloadBtn: document.getElementById("conn-reload-btn"),
+    connRetryBtn: document.getElementById("conn-retry-btn")
+};
+
+const connectionState = {
+    disconnected: false,
+    modalOpen: false,
+    dismissed: false,
+    retrying: false,
+    serverOnline: false,
+    attemptCount: 0,
+    lastFailureAt: 0,
+    lastError: null,
+    pendingRetryFn: null,
+    autoRetryTimer: null
 };
 
 function escapeHtml(text) {
@@ -362,34 +390,433 @@ function escapeHtml(text) {
         .replace(/'/g, "&#39;");
 }
 
+function formatClockTime(date = new Date()) {
+    return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+function isConnectionModalOpen() {
+    return Boolean(els.connectionModal && !els.connectionModal.classList.contains("hidden"));
+}
+
 function showBanner(type, text) {
     els.banner.className = `banner ${type}`;
     els.banner.textContent = text;
 }
 
+function showDisconnectedBanner(reason = null) {
+    if (!els.banner) return;
+    els.banner.className = "banner error banner-with-action";
+    els.banner.innerHTML = "";
+    const msg = document.createElement("span");
+    const suffix = reason ? ` (${reason})` : "";
+    msg.textContent = `Disconnected from Cell Engine${suffix}. Server interactions are unavailable until connection is restored.`;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn-mini banner-action-btn";
+    btn.textContent = "Reconnect";
+    btn.addEventListener("click", () => {
+        renderConnectionModal();
+        openConnectionModal();
+        void retryConnection();
+    });
+    els.banner.append(msg, btn);
+}
+
 function clearBanner() {
+    if (connectionState.disconnected) {
+        showDisconnectedBanner(connectionState.lastError?.reason || null);
+        return;
+    }
     els.banner.className = "banner hidden";
     els.banner.textContent = "";
 }
 
+function updateCellBadgeConnectionState() {
+    if (!els.cellBadge) return;
+    if (connectionState.disconnected) {
+        els.cellBadge.textContent = state.cellInfo?.cellId
+            ? `${state.cellInfo.cellId} · Offline`
+            : "Server Unreachable";
+        els.cellBadge.classList.add("badge-error", "badge-clickable");
+        els.cellBadge.title = "Connection to Cell Engine lost — click to open retry dialog";
+        return;
+    }
+    els.cellBadge.classList.remove("badge-error", "badge-clickable");
+    els.cellBadge.title = "";
+    if (state.cellInfo) {
+        els.cellBadge.textContent = `${state.cellInfo.cellId} · ${state.cellInfo.runtimeMode}`;
+    } else {
+        els.cellBadge.textContent = "Connecting…";
+    }
+}
+
+function stopAutoRetryTimer() {
+    if (connectionState.autoRetryTimer !== null) {
+        window.clearInterval(connectionState.autoRetryTimer);
+        connectionState.autoRetryTimer = null;
+    }
+}
+
+function startAutoRetryTimer() {
+    stopAutoRetryTimer();
+    if (!els.connAutoRetry?.checked) return;
+    connectionState.autoRetryTimer = window.setInterval(() => {
+        void runBackgroundHealthCheck();
+    }, 5000);
+}
+
+function renderConnectionModal() {
+    if (!els.connectionModal) return;
+    const err = connectionState.lastError || {};
+    const hasConnectedBefore = Boolean(state.cellInfo);
+
+    els.connModalTitle.textContent = hasConnectedBefore
+        ? "Connection to Cell Engine Lost"
+        : "Unable to Reach Cell Engine";
+    els.connModalSubtitle.textContent = hasConnectedBefore
+        ? `Cell '${state.cellInfo.cellId}' is not responding.`
+        : "Could not establish a connection to the Cell Engine server.";
+
+    const actionText = err.actionLabel ? `"${err.actionLabel}"` : "the requested action";
+    els.connErrorSummary.textContent =
+        `Could not complete ${actionText} because the Cell Engine server did not respond. ` +
+        `Check that the server process is running and reachable, then retry.`;
+
+    const pendingGridCount = state.dirtyEdits.size + state.pendingInserts.length;
+    const hasOpenEditorEdits = (state.modalMode === "git" || state.modalMode === "new-endpoint")
+        && els.codeModal && !els.codeModal.classList.contains("hidden");
+    if (pendingGridCount > 0 || hasOpenEditorEdits) {
+        const parts = [];
+        if (pendingGridCount > 0) parts.push(`${pendingGridCount} unsaved grid change(s)`);
+        if (hasOpenEditorEdits) parts.push("unsaved editor content");
+        els.connPendingWarning.textContent =
+            `You have ${parts.join(" and ")}. They are preserved in your browser — click Retry once the server is back instead of reloading the page.`;
+        els.connPendingWarning.className = "inline-status warn";
+    } else {
+        els.connPendingWarning.className = "inline-status warn hidden";
+        els.connPendingWarning.textContent = "";
+    }
+
+    els.connDetailOrigin.textContent = window.location.origin;
+    els.connDetailRequest.textContent = `${err.method || "GET"} ${err.url || "/api/v1/health"}`;
+    els.connDetailReason.textContent = err.reason || "Connection failed";
+    els.connDetailTime.textContent = `${err.timestamp || formatClockTime()} (attempt #${Math.max(1, connectionState.attemptCount)})`;
+
+    if (connectionState.retrying) {
+        els.connRetryStatus.className = "inline-status info";
+        els.connRetryStatus.textContent = "Checking server availability…";
+    } else if (connectionState.serverOnline) {
+        els.connRetryStatus.className = "inline-status ok";
+        els.connRetryStatus.textContent = "Server is back online! Click Retry to re-run your action or Dismiss to continue.";
+    } else if (connectionState.attemptCount > 1) {
+        els.connRetryStatus.className = "inline-status error";
+        els.connRetryStatus.textContent = `Server is still unreachable at ${window.location.origin} (attempt #${connectionState.attemptCount}).`;
+    } else {
+        els.connRetryStatus.className = "inline-status error hidden";
+        els.connRetryStatus.textContent = "";
+    }
+
+    if (els.connRetryBtn) {
+        els.connRetryBtn.disabled = connectionState.retrying;
+        if (connectionState.retrying) {
+            els.connRetryBtn.textContent = "Checking…";
+        } else if (connectionState.serverOnline && connectionState.pendingRetryFn) {
+            els.connRetryBtn.textContent = "Retry Action";
+        } else if (connectionState.pendingRetryFn) {
+            els.connRetryBtn.textContent = "Retry";
+        } else {
+            els.connRetryBtn.textContent = "Reconnect";
+        }
+    }
+}
+
+function openConnectionModal() {
+    if (!els.connectionModal) return;
+    connectionState.modalOpen = true;
+    connectionState.dismissed = false;
+    els.connectionModal.classList.remove("hidden");
+    if (els.connRetryBtn && !els.connRetryBtn.disabled) {
+        els.connRetryBtn.focus();
+    }
+}
+
+function dismissConnectionModal() {
+    if (!els.connectionModal) return;
+    if (connectionState.serverOnline) {
+        markConnectionRestored({ showOkBanner: true });
+        return;
+    }
+    connectionState.modalOpen = false;
+    connectionState.dismissed = true;
+    els.connectionModal.classList.add("hidden");
+    showDisconnectedBanner(connectionState.lastError?.reason || null);
+}
+
+function markConnectionRestored({ showOkBanner = false } = {}) {
+    stopAutoRetryTimer();
+    connectionState.disconnected = false;
+    connectionState.modalOpen = false;
+    connectionState.dismissed = false;
+    connectionState.retrying = false;
+    connectionState.serverOnline = false;
+    connectionState.attemptCount = 0;
+    connectionState.lastError = null;
+    connectionState.pendingRetryFn = null;
+    if (els.connectionModal) {
+        els.connectionModal.classList.add("hidden");
+    }
+    updateCellBadgeConnectionState();
+    clearBanner();
+    if (showOkBanner) {
+        showBanner("ok", "Reconnected to Cell Engine.");
+    }
+}
+
+function reportConnectionFailure({ url, method = "GET", actionLabel = null, reason = "Unable to connect", retryFn = null, isMutation = false }) {
+    const now = Date.now();
+    // Deduplicate parallel requests (e.g. schema + rows) failing simultaneously
+    if (connectionState.disconnected && connectionState.modalOpen && (now - connectionState.lastFailureAt) < 500) {
+        if (!connectionState.pendingRetryFn && retryFn) {
+            connectionState.pendingRetryFn = retryFn;
+            renderConnectionModal();
+        }
+        return;
+    }
+
+    const wasDisconnected = connectionState.disconnected;
+    connectionState.disconnected = true;
+    connectionState.serverOnline = false;
+    connectionState.lastFailureAt = now;
+    if (!wasDisconnected) {
+        connectionState.attemptCount = 1;
+    } else if (!connectionState.modalOpen) {
+        connectionState.attemptCount += 1;
+    }
+    connectionState.lastError = {
+        url,
+        method: String(method || "GET").toUpperCase(),
+        actionLabel: actionLabel || `${String(method || "GET").toUpperCase()} ${url}`,
+        reason,
+        timestamp: formatClockTime(),
+        isMutation: Boolean(isMutation)
+    };
+    if (retryFn) {
+        connectionState.pendingRetryFn = retryFn;
+    }
+
+    updateCellBadgeConnectionState();
+    showDisconnectedBanner(reason);
+    renderConnectionModal();
+    openConnectionModal();
+    startAutoRetryTimer();
+}
+
+async function probeServerHealth() {
+    const res = await apiJson("/api/v1/health", {
+        method: "GET",
+        timeoutMs: 3500,
+        skipDisconnectModal: true
+    });
+    return { reachable: Boolean(res.ok && !res.networkError), res };
+}
+
+async function retryConnection() {
+    if (connectionState.retrying) return false;
+    connectionState.retrying = true;
+    renderConnectionModal();
+
+    const { reachable } = await probeServerHealth();
+    connectionState.retrying = false;
+
+    if (!reachable) {
+        connectionState.serverOnline = false;
+        connectionState.attemptCount += 1;
+        if (connectionState.lastError) {
+            connectionState.lastError.timestamp = formatClockTime();
+        }
+        renderConnectionModal();
+        startAutoRetryTimer();
+        return false;
+    }
+
+    const retryFn = connectionState.pendingRetryFn;
+    markConnectionRestored({ showOkBanner: true });
+    if (retryFn) {
+        await retryFn();
+        if (!connectionState.disconnected && !state.cellInfo) {
+            await loadCellInfo();
+        }
+    } else {
+        await loadCellInfo();
+        if (!connectionState.disconnected && state.activeView) {
+            await reloadActiveViewRows();
+        }
+    }
+    return true;
+}
+
+async function runBackgroundHealthCheck() {
+    if (!connectionState.disconnected || connectionState.retrying || !els.connAutoRetry?.checked) {
+        return;
+    }
+    const { reachable } = await probeServerHealth();
+    if (!connectionState.disconnected) return;
+
+    if (!reachable) {
+        connectionState.serverOnline = false;
+        if (connectionState.lastError) {
+            connectionState.lastError.timestamp = formatClockTime();
+        }
+        if (connectionState.modalOpen) {
+            els.connDetailTime.textContent = `${connectionState.lastError?.timestamp || formatClockTime()} (attempt #${Math.max(1, connectionState.attemptCount)})`;
+            els.connRetryStatus.className = "inline-status error";
+            els.connRetryStatus.textContent = `Auto-checked at ${formatClockTime()} — server is still unreachable.`;
+        }
+        return;
+    }
+
+    stopAutoRetryTimer();
+    if (connectionState.modalOpen && connectionState.lastError?.isMutation) {
+        connectionState.serverOnline = true;
+        renderConnectionModal();
+        return;
+    }
+
+    const retryFn = connectionState.pendingRetryFn;
+    markConnectionRestored({ showOkBanner: true });
+    if (retryFn) {
+        await retryFn();
+        if (!connectionState.disconnected && !state.cellInfo) {
+            await loadCellInfo();
+        }
+    } else if (!state.cellInfo) {
+        await loadCellInfo();
+    }
+}
+
 /**
  * @param {string} url
- * @param {RequestInit} [options]
- * @returns {Promise<{ok: boolean, status: number, data: any}>}
+ * @param {RequestInit & {timeoutMs?: number, actionLabel?: string, retryFn?: (() => Promise<any>), isMutation?: boolean, skipDisconnectModal?: boolean}} [options]
+ * @returns {Promise<{ok: boolean, status: number, networkError?: boolean, data: any}>}
  */
 async function apiJson(url, options = {}) {
-    const res = await fetch(url, {
-        headers: { "Content-Type": "application/json", ...(options.headers || {}) },
-        ...options
-    });
-    const text = await res.text();
+    const {
+        timeoutMs = 0,
+        actionLabel = null,
+        retryFn = null,
+        isMutation = null,
+        skipDisconnectModal = false,
+        headers = {},
+        ...fetchOptions
+    } = options;
+
+    const method = String(fetchOptions.method || "GET").toUpperCase();
+    const effectiveIsMutation = isMutation !== null
+        ? Boolean(isMutation)
+        : (method !== "GET" && method !== "HEAD");
+
+    let controller = null;
+    let timerId = null;
+    const effectiveSignal = fetchOptions.signal || (() => {
+        if (timeoutMs > 0 && typeof AbortController !== "undefined") {
+            controller = new AbortController();
+            timerId = window.setTimeout(() => controller.abort(), timeoutMs);
+            return controller.signal;
+        }
+        return undefined;
+    })();
+
+    let res;
+    try {
+        res = await fetch(url, {
+            headers: { "Content-Type": "application/json", ...headers },
+            ...fetchOptions,
+            ...(effectiveSignal ? { signal: effectiveSignal } : {})
+        });
+    } catch (err) {
+        if (timerId !== null) window.clearTimeout(timerId);
+        const reason = err?.name === "AbortError"
+            ? "Request timed out"
+            : (err?.message || "Network connection failed");
+        if (!skipDisconnectModal) {
+            reportConnectionFailure({
+                url,
+                method,
+                actionLabel,
+                reason,
+                retryFn,
+                isMutation: effectiveIsMutation
+            });
+        }
+        return {
+            ok: false,
+            status: 0,
+            networkError: true,
+            data: { error: `Unable to reach Cell Engine server (${reason})` }
+        };
+    }
+
+    if (timerId !== null) {
+        window.clearTimeout(timerId);
+    }
+
+    let text = "";
+    try {
+        text = await res.text();
+    } catch (err) {
+        const reason = err?.message || "Connection interrupted while reading response";
+        if (!skipDisconnectModal) {
+            reportConnectionFailure({
+                url,
+                method,
+                actionLabel,
+                reason,
+                retryFn,
+                isMutation: effectiveIsMutation
+            });
+        }
+        return {
+            ok: false,
+            status: 0,
+            networkError: true,
+            data: { error: `Unable to reach Cell Engine server (${reason})` }
+        };
+    }
+
     let data;
+    let parsedJson = false;
     try {
         data = text ? JSON.parse(text) : {};
+        parsedJson = Boolean(text);
     } catch {
         data = { raw: text };
     }
-    return { ok: res.ok, status: res.status, data };
+
+    if ((res.status === 502 || res.status === 503 || res.status === 504) && !parsedJson) {
+        const reason = `HTTP ${res.status}${res.statusText ? " " + res.statusText : ""}`;
+        if (!skipDisconnectModal) {
+            reportConnectionFailure({
+                url,
+                method,
+                actionLabel,
+                reason,
+                retryFn,
+                isMutation: effectiveIsMutation
+            });
+        }
+        return {
+            ok: false,
+            status: res.status,
+            networkError: true,
+            data: { error: `Cell Engine server unavailable (${reason})` }
+        };
+    }
+
+    if (res.ok && connectionState.disconnected && !skipDisconnectModal) {
+        markConnectionRestored({ showOkBanner: false });
+    }
+
+    return { ok: res.ok, status: res.status, networkError: false, data };
 }
 
 async function copyText(text) {
@@ -442,13 +869,19 @@ function createSharePill(datasourceId) {
 }
 
 async function loadCellInfo() {
-    const { ok, data } = await apiJson("/api/v1/cell/info");
+    const { ok, networkError, data } = await apiJson("/api/v1/cell/info", {
+        actionLabel: "Load Cell Engine info",
+        retryFn: () => loadCellInfo(),
+        isMutation: false
+    });
     if (!ok) {
-        showBanner("error", "Unable to reach Cell Engine API.");
-        return;
+        if (!networkError) {
+            showBanner("error", "Unable to reach Cell Engine API.");
+        }
+        return false;
     }
     state.cellInfo = data;
-    els.cellBadge.textContent = `${data.cellId} · ${data.runtimeMode}`;
+    updateCellBadgeConnectionState();
     await renderSidebar(data);
     updateContextualControls();
     if (state.activeView) {
@@ -457,11 +890,16 @@ async function loadCellInfo() {
 
     if (!state.activeView && data.datasources && data.datasources.length > 0) {
         const firstDs = data.datasources[0].id;
-        const tRes = await apiJson(`/api/v1/datasources/${encodeURIComponent(firstDs)}/tables`);
+        const tRes = await apiJson(`/api/v1/datasources/${encodeURIComponent(firstDs)}/tables`, {
+            actionLabel: `Load tables for ${firstDs}`,
+            retryFn: () => loadCellInfo(),
+            isMutation: false
+        });
         if (tRes.ok && tRes.data.tables.length > 0) {
             await openSqlTable(firstDs, tRes.data.tables[0]);
         }
     }
+    return true;
 }
 
 async function renderSidebar(info) {
@@ -492,12 +930,16 @@ async function renderSidebar(info) {
         header.appendChild(actions);
         group.appendChild(header);
 
-        const tRes = await apiJson(`/api/v1/datasources/${encodeURIComponent(ds.id)}/tables`);
+        const tRes = await apiJson(`/api/v1/datasources/${encodeURIComponent(ds.id)}/tables`, {
+            actionLabel: `List tables for ${ds.id}`,
+            retryFn: () => loadCellInfo(),
+            isMutation: false
+        });
         const tables = (tRes.ok && tRes.data.tables) ? tRes.data.tables : [];
         if (tables.length === 0) {
             const empty = document.createElement("div");
             empty.className = "nav-empty";
-            empty.textContent = "No tables yet — click + Table";
+            empty.textContent = tRes.networkError ? "Unavailable (offline)" : "No tables yet — click + Table";
             group.appendChild(empty);
         }
         for (const table of tables) {
@@ -1219,24 +1661,28 @@ async function openDsTable(dsSummary, tableName) {
 }
 
 async function reloadActiveViewRows(options = {}) {
-    if (!state.activeView) return;
+    if (!state.activeView) return false;
     const { kind, id, table, meta } = state.activeView;
     const { cursor = state.currentCursor, preserveSchema = false, preserveFilterFocus = false } = options;
     const reqSeq = ++state.fetchSeq;
+    const retryAction = () => reloadActiveViewRows(options);
+    const reqMeta = (label) => ({ actionLabel: label, retryFn: retryAction, isMutation: false });
 
     if (kind === "sql") {
         const qs = buildServerRowsQuery(cursor, true);
-        const rowsPromise = apiJson(`/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${qs}`);
+        const rowsPromise = apiJson(`/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${qs}`, reqMeta(`Load ${id} / ${table}`));
         const schemaPromise = (preserveSchema && state.schema)
             ? Promise.resolve({ ok: true, data: state.schema })
-            : apiJson(`/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/schema`);
+            : apiJson(`/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/schema`, reqMeta(`Load schema for ${id} / ${table}`));
 
         const [schemaRes, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
-        if (reqSeq !== state.fetchSeq) return;
+        if (reqSeq !== state.fetchSeq) return false;
 
         if (!schemaRes.ok || !rowsRes.ok) {
-            showBanner("error", `Failed to load SQL table: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
-            return;
+            if (!schemaRes.networkError && !rowsRes.networkError) {
+                showBanner("error", `Failed to load SQL table: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
+            }
+            return false;
         }
 
         state.schema = schemaRes.data;
@@ -1258,19 +1704,22 @@ async function reloadActiveViewRows(options = {}) {
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
+        return true;
     } else if (kind === "ds") {
         const qs = buildServerRowsQuery(cursor, true);
-        const rowsPromise = apiJson(`/api/v1/ds/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${qs}`);
+        const rowsPromise = apiJson(`/api/v1/ds/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${qs}`, reqMeta(`Load ds:${id} / ${table}`));
         const schemaPromise = (preserveSchema && state.schema)
             ? Promise.resolve({ ok: true, data: state.schema })
-            : apiJson(`/api/v1/ds/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/schema`);
+            : apiJson(`/api/v1/ds/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/schema`, reqMeta(`Load schema for ds:${id} / ${table}`));
 
         const [schemaRes, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
-        if (reqSeq !== state.fetchSeq) return;
+        if (reqSeq !== state.fetchSeq) return false;
 
         if (!schemaRes.ok || !rowsRes.ok) {
-            showBanner("error", `Failed to load ds:// resource: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
-            return;
+            if (!schemaRes.networkError && !rowsRes.networkError) {
+                showBanner("error", `Failed to load ds:// resource: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
+            }
+            return false;
         }
 
         state.schema = schemaRes.data;
@@ -1292,19 +1741,22 @@ async function reloadActiveViewRows(options = {}) {
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
+        return true;
     } else if (kind === "rest") {
         const qs = buildServerRowsQuery(cursor, true, meta);
-        const rowsPromise = apiJson(`/api/v1/rest/${encodeURIComponent(id)}/resources/${encodeURIComponent(meta.name)}/rows${qs}`);
+        const rowsPromise = apiJson(`/api/v1/rest/${encodeURIComponent(id)}/resources/${encodeURIComponent(meta.name)}/rows${qs}`, reqMeta(`Load rest:${id} / ${meta.name}`));
         const schemaPromise = (preserveSchema && state.schema)
             ? Promise.resolve({ ok: true, data: state.schema })
-            : apiJson(`/api/v1/rest/${encodeURIComponent(id)}/resources/${encodeURIComponent(meta.name)}/schema`);
+            : apiJson(`/api/v1/rest/${encodeURIComponent(id)}/resources/${encodeURIComponent(meta.name)}/schema`, reqMeta(`Load schema for rest:${id} / ${meta.name}`));
 
         const [schemaRes, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
-        if (reqSeq !== state.fetchSeq) return;
+        if (reqSeq !== state.fetchSeq) return false;
 
         if (!schemaRes.ok || !rowsRes.ok) {
-            showBanner("error", `Failed to load REST resource: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
-            return;
+            if (!schemaRes.networkError && !rowsRes.networkError) {
+                showBanner("error", `Failed to load REST resource: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
+            }
+            return false;
         }
 
         state.schema = schemaRes.data;
@@ -1326,19 +1778,22 @@ async function reloadActiveViewRows(options = {}) {
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
+        return true;
     } else if (kind === "endpoints") {
         const qs = buildServerRowsQuery(cursor, true);
-        const rowsPromise = apiJson(`/api/v1/system/tables/Endpoints/rows${qs}`);
+        const rowsPromise = apiJson(`/api/v1/system/tables/Endpoints/rows${qs}`, reqMeta("Load Hosted Endpoints"));
         const schemaPromise = (preserveSchema && state.schema)
             ? Promise.resolve({ ok: true, data: state.schema })
-            : apiJson("/api/v1/system/tables/Endpoints/schema");
+            : apiJson("/api/v1/system/tables/Endpoints/schema", reqMeta("Load Endpoints schema"));
 
         const [schemaRes, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
-        if (reqSeq !== state.fetchSeq) return;
+        if (reqSeq !== state.fetchSeq) return false;
 
         if (!schemaRes.ok || !rowsRes.ok) {
-            showBanner("error", `Failed to load Hosted Endpoints grid: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
-            return;
+            if (!schemaRes.networkError && !rowsRes.networkError) {
+                showBanner("error", `Failed to load Hosted Endpoints grid: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
+            }
+            return false;
         }
 
         state.schema = schemaRes.data;
@@ -1360,19 +1815,22 @@ async function reloadActiveViewRows(options = {}) {
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
+        return true;
     } else if (kind === "system") {
         const qs = buildServerRowsQuery(cursor, true);
-        const rowsPromise = apiJson(`/api/v1/system/tables/${encodeURIComponent(table)}/rows${qs}`);
+        const rowsPromise = apiJson(`/api/v1/system/tables/${encodeURIComponent(table)}/rows${qs}`, reqMeta(`Load cell:system / ${table}`));
         const schemaPromise = (preserveSchema && state.schema)
             ? Promise.resolve({ ok: true, data: state.schema })
-            : apiJson(`/api/v1/system/tables/${encodeURIComponent(table)}/schema`);
+            : apiJson(`/api/v1/system/tables/${encodeURIComponent(table)}/schema`, reqMeta(`Load schema for cell:system / ${table}`));
 
         const [schemaRes, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
-        if (reqSeq !== state.fetchSeq) return;
+        if (reqSeq !== state.fetchSeq) return false;
 
         if (!schemaRes.ok || !rowsRes.ok) {
-            showBanner("error", `Failed to load system table: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
-            return;
+            if (!schemaRes.networkError && !rowsRes.networkError) {
+                showBanner("error", `Failed to load system table: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
+            }
+            return false;
         }
 
         state.schema = schemaRes.data;
@@ -1394,6 +1852,7 @@ async function reloadActiveViewRows(options = {}) {
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
+        return true;
     } else if (kind === "git") {
         const endpointMap = {
             Commits: "commits",
@@ -1401,14 +1860,16 @@ async function reloadActiveViewRows(options = {}) {
             Source_Files: "files"
         };
         const [schemaRes, rowsRes] = await Promise.all([
-            apiJson(`/api/v1/logic/repos/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/schema`),
-            apiJson(`/api/v1/logic/repos/${encodeURIComponent(id)}/${endpointMap[table]}`)
+            apiJson(`/api/v1/logic/repos/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/schema`, reqMeta(`Load git:${id} / ${table}`)),
+            apiJson(`/api/v1/logic/repos/${encodeURIComponent(id)}/${endpointMap[table]}`, reqMeta(`Load git:${id} / ${table}`))
         ]);
-        if (reqSeq !== state.fetchSeq) return;
+        if (reqSeq !== state.fetchSeq) return false;
 
         if (!schemaRes.ok || !rowsRes.ok) {
-            showBanner("error", "Failed to load Git virtual table.");
-            return;
+            if (!schemaRes.networkError && !rowsRes.networkError) {
+                showBanner("error", "Failed to load Git virtual table.");
+            }
+            return false;
         }
 
         state.schema = schemaRes.data;
@@ -1419,38 +1880,58 @@ async function reloadActiveViewRows(options = {}) {
         renderPluginStrip([]);
         renderGrid();
         updatePaginationBar();
+        return true;
     } else if (kind === "rest-ops") {
         state.pageInfo = null;
         renderGrid();
         updatePaginationBar();
+        return true;
     }
+    return false;
 }
 
 async function navigatePage(direction) {
     if (!isServerPaginatedView() || state.paginationMode !== "pages") return;
     const pi = state.pageInfo;
+    const prevPageIndex = state.currentPageIndex;
+    const prevCursor = state.currentCursor;
+    let nextPageIndex = prevPageIndex;
+    let nextCursor = prevCursor;
+
     if (direction === "first") {
-        state.currentPageIndex = 1;
-        state.currentCursor = null;
+        nextPageIndex = 1;
+        nextCursor = null;
     } else if (direction === "next") {
         if (!pi?.hasMore || !pi.nextCursor) return;
-        state.currentPageIndex += 1;
-        state.currentCursor = pi.nextCursor;
+        nextPageIndex = prevPageIndex + 1;
+        nextCursor = pi.nextCursor;
     } else if (direction === "prev") {
         if (!pi?.hasPrev || !pi.prevCursor) return;
-        state.currentPageIndex = Math.max(1, state.currentPageIndex - 1);
-        state.currentCursor = pi.prevCursor;
+        nextPageIndex = Math.max(1, prevPageIndex - 1);
+        nextCursor = pi.prevCursor;
+    }
+
+    state.currentPageIndex = nextPageIndex;
+    state.currentCursor = nextCursor;
+    const loaded = await reloadActiveViewRows({ cursor: nextCursor, preserveSchema: true });
+    if (!loaded) {
+        state.currentPageIndex = prevPageIndex;
+        state.currentCursor = prevCursor;
+        if (connectionState.disconnected) {
+            connectionState.pendingRetryFn = () => navigatePage(direction);
+        }
+        return;
     }
     state.activeCell = null;
     state.selectedRowIdx = null;
     if (els.gridContainer) {
         els.gridContainer.scrollTop = 0;
     }
-    await reloadActiveViewRows({ cursor: state.currentCursor, preserveSchema: true });
 }
 
 async function loadNextInfiniteChunk() {
     if (!isServerPaginatedView() || state.paginationMode !== "infinite") return;
+    if (isConnectionModalOpen()) return;
     if (state.loadingMore || !state.pageInfo?.hasMore || !state.pageInfo?.nextCursor) return;
 
     const { kind, id, table, meta } = state.activeView;
@@ -1472,11 +1953,17 @@ async function loadNextInfiniteChunk() {
         } else {
             url = `/api/v1/rest/${encodeURIComponent(id)}/resources/${encodeURIComponent(meta.name)}/rows${qs}`;
         }
-        const rowsRes = await apiJson(url);
+        const rowsRes = await apiJson(url, {
+            actionLabel: `Load more rows for ${table}`,
+            retryFn: () => loadNextInfiniteChunk(),
+            isMutation: false
+        });
         if (reqSeq !== state.fetchSeq) return;
 
         if (!rowsRes.ok) {
-            showBanner("error", `Failed to load next chunk: ${rowsRes.data?.error || rowsRes.status}`);
+            if (!rowsRes.networkError) {
+                showBanner("error", `Failed to load next chunk: ${rowsRes.data?.error || rowsRes.status}`);
+            }
             return;
         }
         const nextRows = rowsRes.data.rows || [];
@@ -2898,9 +3385,17 @@ async function commitSingleInsert(tempId) {
 
     const { kind, id, table } = state.activeView;
     const url = buildMutationRowUrl(kind, id, table);
-    const res = await apiJson(url, { method: "POST", body: JSON.stringify(payload) });
+    const res = await apiJson(url, {
+        method: "POST",
+        body: JSON.stringify(payload),
+        actionLabel: `Insert row into ${id} / ${table}`,
+        retryFn: () => commitSingleInsert(tempId),
+        isMutation: true
+    });
     if (!res.ok) {
-        showBanner("error", `Insert rejected: ${res.data.reason || res.data.error || res.status}`);
+        if (!res.networkError) {
+            showBanner("error", `Insert rejected: ${res.data.reason || res.data.error || res.status}`);
+        }
         return;
     }
 
@@ -2913,16 +3408,20 @@ async function commitSingleInsert(tempId) {
     showBanner("ok", `Inserted row into ${id} / ${table}.`);
 }
 
-async function deleteRow(pkVal) {
+async function executeDeleteRow(pkVal) {
     if (!state.activeView) return;
-    if (!window.confirm(`Delete row '${pkVal}' from ${state.activeView.table}?`)) {
-        return;
-    }
     const { kind, id, table } = state.activeView;
     const url = buildMutationRowUrl(kind, id, table, pkVal);
-    const res = await apiJson(url, { method: "DELETE" });
+    const res = await apiJson(url, {
+        method: "DELETE",
+        actionLabel: `Delete row '${pkVal}' from ${table}`,
+        retryFn: () => executeDeleteRow(pkVal),
+        isMutation: true
+    });
     if (!res.ok) {
-        showBanner("error", `Delete rejected: ${res.data.reason || res.data.error || res.status}`);
+        if (!res.networkError) {
+            showBanner("error", `Delete rejected: ${res.data.reason || res.data.error || res.status}`);
+        }
         return;
     }
     if (kind === "system" || kind === "endpoints") {
@@ -2930,6 +3429,14 @@ async function deleteRow(pkVal) {
     }
     await reloadActiveViewRows();
     showBanner("ok", `Deleted row '${pkVal}'.`);
+}
+
+async function deleteRow(pkVal) {
+    if (!state.activeView) return;
+    if (!window.confirm(`Delete row '${pkVal}' from ${state.activeView.table}?`)) {
+        return;
+    }
+    await executeDeleteRow(pkVal);
 }
 
 function updateCommitButton() {
@@ -2972,10 +3479,21 @@ async function commitDirtyEdits() {
     const errors = [];
     let updatedCount = 0;
     let insertedCount = 0;
+    let networkFailed = false;
 
     for (const [pk, entry] of byPk.entries()) {
         const url = buildMutationRowUrl(kind, id, table, pk);
-        const res = await apiJson(url, { method: "PATCH", body: JSON.stringify(entry.patch) });
+        const res = await apiJson(url, {
+            method: "PATCH",
+            body: JSON.stringify(entry.patch),
+            actionLabel: `Commit changes to ${id} / ${table}`,
+            retryFn: () => commitDirtyEdits(),
+            isMutation: true
+        });
+        if (res.networkError) {
+            networkFailed = true;
+            break;
+        }
         if (!res.ok) {
             errors.push(`Row ${pk}: ${res.data.reason || res.data.error || "Rejected"}`);
         } else {
@@ -2986,18 +3504,34 @@ async function commitDirtyEdits() {
         }
     }
 
-    for (const { pending, payload } of preparedInserts) {
-        const url = buildMutationRowUrl(kind, id, table);
-        const res = await apiJson(url, { method: "POST", body: JSON.stringify(payload) });
-        if (!res.ok) {
-            errors.push(`New row: ${res.data.reason || res.data.error || res.status}`);
-        } else {
-            insertedCount++;
-            state.pendingInserts = state.pendingInserts.filter(p => p.tempId !== pending.tempId);
+    if (!networkFailed) {
+        for (const { pending, payload } of preparedInserts) {
+            const url = buildMutationRowUrl(kind, id, table);
+            const res = await apiJson(url, {
+                method: "POST",
+                body: JSON.stringify(payload),
+                actionLabel: `Commit new row to ${id} / ${table}`,
+                retryFn: () => commitDirtyEdits(),
+                isMutation: true
+            });
+            if (res.networkError) {
+                networkFailed = true;
+                break;
+            }
+            if (!res.ok) {
+                errors.push(`New row: ${res.data.reason || res.data.error || res.status}`);
+            } else {
+                insertedCount++;
+                state.pendingInserts = state.pendingInserts.filter(p => p.tempId !== pending.tempId);
+            }
         }
     }
 
     updateCommitButton();
+    if (networkFailed) {
+        return;
+    }
+
     if ((kind === "system" || kind === "endpoints") && (updatedCount > 0 || insertedCount > 0)) {
         await loadCellInfo();
     }
@@ -3114,8 +3648,17 @@ async function sendTryRequest() {
                 path: pathPart || "/",
                 queryParams,
                 body: bodyPayload
-            })
+            }),
+            actionLabel: `Proxy ${method} ${pathPart || "/"}`,
+            retryFn: () => sendTryRequest(),
+            isMutation: method !== "GET" && method !== "HEAD"
         });
+        if (res.networkError) {
+            els.tryStatusBadge.textContent = "Disconnected";
+            els.tryStatusBadge.className = "status-badge err";
+            els.tryResponseBody.textContent = res.data?.error || "Unable to reach Cell Engine server.";
+            return;
+        }
         const upstreamStatus = res.data?.statusCode ?? res.status;
         const ok = res.data?.success ?? res.ok;
         els.tryStatusBadge.textContent = `HTTP ${upstreamStatus}`;
@@ -3124,11 +3667,22 @@ async function sendTryRequest() {
         return;
     }
 
-    const opts = { method };
+    const opts = {
+        method,
+        actionLabel: `Invoke ${method} ${rawInput}`,
+        retryFn: () => sendTryRequest(),
+        isMutation: method !== "GET" && method !== "HEAD"
+    };
     if (method !== "GET" && method !== "HEAD" && els.tryRequestBody.value.trim()) {
         opts.body = els.tryRequestBody.value;
     }
     const res = await apiJson(rawInput, opts);
+    if (res.networkError) {
+        els.tryStatusBadge.textContent = "Disconnected";
+        els.tryStatusBadge.className = "status-badge err";
+        els.tryResponseBody.textContent = res.data?.error || "Unable to reach Cell Engine server.";
+        return;
+    }
     els.tryStatusBadge.textContent = `HTTP ${res.status}`;
     els.tryStatusBadge.className = `status-badge ${res.ok ? "ok" : "err"}`;
     els.tryResponseBody.textContent = JSON.stringify(res.data, null, 2);
@@ -3165,7 +3719,17 @@ function openJsonCellModal(pkVal, col, val, td, chip, pendingInsert = null) {
 }
 
 async function openOpenApiModal() {
-    const res = await apiJson("/api/v1/endpoints/openapi.json");
+    const res = await apiJson("/api/v1/endpoints/openapi.json", {
+        actionLabel: "Load OpenAPI 3.1 specification",
+        retryFn: () => openOpenApiModal(),
+        isMutation: false
+    });
+    if (!res.ok) {
+        if (!res.networkError) {
+            showBanner("error", `Failed to load OpenAPI spec: ${res.data?.error || res.status}`);
+        }
+        return;
+    }
     state.modalMode = "openapi";
     state.modalContext = null;
     els.modalFilePath.textContent = "OpenAPI 3.1.0 Specification (/api/v1/endpoints/openapi.json)";
@@ -3205,13 +3769,19 @@ async function handleModalSave() {
             body: JSON.stringify({
                 content: els.modalCodeEditor.value,
                 message: els.modalCommitMsg.value
-            })
+            }),
+            actionLabel: `Commit ${path} to Git`,
+            retryFn: () => handleModalSave(),
+            isMutation: true
         });
-        els.codeModal.classList.add("hidden");
         if (!res.ok) {
-            showBanner("error", `Git commit failed: ${res.data.error || res.status}`);
+            if (!res.networkError) {
+                els.codeModal.classList.add("hidden");
+                showBanner("error", `Git commit failed: ${res.data.error || res.status}`);
+            }
             return;
         }
+        els.codeModal.classList.add("hidden");
         await loadCellInfo();
         await openGitTable(repo, "Source_Files");
         const extra = res.data.endpointsReloaded != null ? ` (hot-reloaded ${res.data.endpointsReloaded} endpoints)` : "";
@@ -3238,9 +3808,17 @@ async function handleModalSave() {
     } else if (state.modalMode === "new-endpoint") {
         try {
             const payload = JSON.parse(els.modalCodeEditor.value);
-            const res = await apiJson("/api/v1/endpoints", { method: "POST", body: JSON.stringify(payload) });
+            const res = await apiJson("/api/v1/endpoints", {
+                method: "POST",
+                body: JSON.stringify(payload),
+                actionLabel: "Register hosted endpoint",
+                retryFn: () => handleModalSave(),
+                isMutation: true
+            });
             if (!res.ok) {
-                showBanner("error", `Failed to register endpoint: ${res.data.error || res.status}`);
+                if (!res.networkError) {
+                    showBanner("error", `Failed to register endpoint: ${res.data.error || res.status}`);
+                }
                 return;
             }
             els.codeModal.classList.add("hidden");
@@ -3284,7 +3862,10 @@ async function testSqlConnection() {
     els.sqlTestResult.textContent = "Testing connection…";
     const res = await apiJson("/api/v1/datasources/test", {
         method: "POST",
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
+        actionLabel: "Test SQL connection",
+        retryFn: () => testSqlConnection(),
+        isMutation: false
     });
     if (res.ok) {
         els.sqlTestResult.className = "inline-status ok";
@@ -3299,7 +3880,10 @@ async function submitConnectSql() {
     const payload = readSqlModalPayload();
     const res = await apiJson("/api/v1/datasources", {
         method: "POST",
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
+        actionLabel: `Connect SQL datasource${payload.id ? ` '${payload.id}'` : ""}`,
+        retryFn: () => submitConnectSql(),
+        isMutation: true
     });
     if (!res.ok) {
         els.sqlTestResult.className = "inline-status error";
@@ -3392,10 +3976,15 @@ async function submitCreateTable() {
     }
     const res = await apiJson(`/api/v1/datasources/${encodeURIComponent(dsId)}/tables`, {
         method: "POST",
-        body: JSON.stringify({ tableName, columns })
+        body: JSON.stringify({ tableName, columns }),
+        actionLabel: `Create table '${tableName}' in '${dsId}'`,
+        retryFn: () => submitCreateTable(),
+        isMutation: true
     });
     if (!res.ok) {
-        showBanner("error", `Create table failed: ${res.data.error || res.status}`);
+        if (!res.networkError) {
+            showBanner("error", `Create table failed: ${res.data.error || res.status}`);
+        }
         return;
     }
     els.tableModal.classList.add("hidden");
@@ -3491,7 +4080,10 @@ async function submitAddColumn() {
                 datasheetType,
                 nullable,
                 defaultValue: defaultValue || null
-            })
+            }),
+            actionLabel: `Add column '${name}' to ${id} / ${table}`,
+            retryFn: () => submitAddColumn(),
+            isMutation: true
         }
     );
     if (!res.ok) {
@@ -3585,7 +4177,10 @@ async function previewOpenApiSpec() {
     els.oaPreviewBox.textContent = "Parsing OpenAPI specification…";
     const res = await apiJson("/api/v1/rest/preview-openapi", {
         method: "POST",
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
+        actionLabel: "Preview OpenAPI specification",
+        retryFn: () => previewOpenApiSpec(),
+        isMutation: false
     });
     if (!res.ok) {
         els.oaPreviewBox.textContent = `Preview failed: ${res.data.error || res.status}`;
@@ -3638,10 +4233,15 @@ async function submitLinkRest() {
         const payload = buildOpenApiRequestPayload();
         const res = await apiJson("/api/v1/rest/import-openapi", {
             method: "POST",
-            body: JSON.stringify(payload)
+            body: JSON.stringify(payload),
+            actionLabel: `Link OpenAPI datasource${payload.id ? ` '${payload.id}'` : ""}`,
+            retryFn: () => submitLinkRest(),
+            isMutation: true
         });
         if (!res.ok) {
-            showBanner("error", `OpenAPI link failed: ${res.data.error || res.status}`);
+            if (!res.networkError) {
+                showBanner("error", `OpenAPI link failed: ${res.data.error || res.status}`);
+            }
             return;
         }
         els.restModal.classList.add("hidden");
@@ -3656,9 +4256,17 @@ async function submitLinkRest() {
 
     try {
         const cfg = JSON.parse(els.restConfigEditor.value);
-        const res = await apiJson("/api/v1/rest", { method: "POST", body: JSON.stringify(cfg) });
+        const res = await apiJson("/api/v1/rest", {
+            method: "POST",
+            body: JSON.stringify(cfg),
+            actionLabel: `Link REST datasource${cfg?.id ? ` '${cfg.id}'` : ""}`,
+            retryFn: () => submitLinkRest(),
+            isMutation: true
+        });
         if (!res.ok) {
-            showBanner("error", `Link REST failed: ${res.data.error || res.status}`);
+            if (!res.networkError) {
+                showBanner("error", `Link REST failed: ${res.data.error || res.status}`);
+            }
             return;
         }
         els.restModal.classList.add("hidden");
@@ -3728,7 +4336,7 @@ function updateExposeUriPreview() {
     }
 }
 
-async function fetchTablesForDatasource(datasourceId) {
+async function fetchTablesForDatasource(datasourceId, preselectedTables = []) {
     if (!datasourceId) return [];
     const lower = datasourceId.toLowerCase();
     if (lower === "cell:system") {
@@ -3747,7 +4355,11 @@ async function fetchTablesForDatasource(datasourceId) {
     if (lower.startsWith("git:")) {
         return ["Commits", "Branches", "Source_Files"];
     }
-    const res = await apiJson(`/api/v1/datasources/${encodeURIComponent(datasourceId)}/tables`);
+    const res = await apiJson(`/api/v1/datasources/${encodeURIComponent(datasourceId)}/tables`, {
+        actionLabel: `Load tables for '${datasourceId}'`,
+        retryFn: () => loadExposeTables(datasourceId, preselectedTables),
+        isMutation: false
+    });
     return (res.ok && Array.isArray(res.data?.tables)) ? res.data.tables : [];
 }
 
@@ -3793,7 +4405,7 @@ async function loadExposeTables(datasourceId, preselectedTables = []) {
     if (els.exposeTablesPicker) {
         els.exposeTablesPicker.innerHTML = `<span class="form-hint">Loading tables…</span>`;
     }
-    const tables = await fetchTablesForDatasource(datasourceId);
+    const tables = await fetchTablesForDatasource(datasourceId, preselectedTables);
     state.exposeAvailableTables = tables;
     state.exposeSelectedTables = new Set(
         (preselectedTables || [])
@@ -3920,7 +4532,10 @@ async function submitExposeResource() {
     const res = isEditing
         ? await apiJson(`/api/v1/resources/${encodeURIComponent(state.exposeEditingName)}`, {
             method: "PATCH",
-            body: JSON.stringify({ description, includedTables, readOnly, allowQuery, enabled })
+            body: JSON.stringify({ description, includedTables, readOnly, allowQuery, enabled }),
+            actionLabel: `Update ds:// resource '${state.exposeEditingName}'`,
+            retryFn: () => submitExposeResource(),
+            isMutation: true
         })
         : await apiJson("/api/v1/resources", {
             method: "POST",
@@ -3932,7 +4547,10 @@ async function submitExposeResource() {
                 readOnly,
                 allowQuery,
                 enabled
-            })
+            }),
+            actionLabel: `Share '${datasourceId}' via ds://`,
+            retryFn: () => submitExposeResource(),
+            isMutation: true
         });
 
     if (!res.ok) {
@@ -3951,10 +4569,15 @@ async function submitExposeResource() {
 async function toggleExposedResourceEnabled(resourceSummary) {
     const res = await apiJson(`/api/v1/resources/${encodeURIComponent(resourceSummary.resourceName)}`, {
         method: "PATCH",
-        body: JSON.stringify({ enabled: !resourceSummary.enabled })
+        body: JSON.stringify({ enabled: !resourceSummary.enabled }),
+        actionLabel: `${resourceSummary.enabled ? "Disable" : "Enable"} ds:// resource '${resourceSummary.resourceName}'`,
+        retryFn: () => toggleExposedResourceEnabled(resourceSummary),
+        isMutation: true
     });
     if (!res.ok) {
-        showBanner("error", `Failed to update exposed resource: ${res.data?.error || res.status}`);
+        if (!res.networkError) {
+            showBanner("error", `Failed to update exposed resource: ${res.data?.error || res.status}`);
+        }
         return;
     }
     await loadCellInfo();
@@ -3963,10 +4586,15 @@ async function toggleExposedResourceEnabled(resourceSummary) {
 
 async function unexposeResource(resourceName) {
     const res = await apiJson(`/api/v1/resources/${encodeURIComponent(resourceName)}`, {
-        method: "DELETE"
+        method: "DELETE",
+        actionLabel: `Unshare ds:// resource '${resourceName}'`,
+        retryFn: () => unexposeResource(resourceName),
+        isMutation: true
     });
     if (!res.ok) {
-        showBanner("error", `Failed to unshare resource: ${res.data?.error || res.status}`);
+        if (!res.networkError) {
+            showBanner("error", `Failed to unshare resource: ${res.data?.error || res.status}`);
+        }
         return;
     }
     if (els.exposeModal && !els.exposeModal.classList.contains("hidden") && state.exposeEditingName === resourceName) {
@@ -4045,7 +4673,10 @@ async function discoverPeerResources(explicitTarget = null) {
 
     const res = await apiJson("/api/v1/ds/discover", {
         method: "POST",
-        body: JSON.stringify({ peerBaseUrl: target })
+        body: JSON.stringify({ peerBaseUrl: target }),
+        actionLabel: `Discover ds:// resources on ${target}`,
+        retryFn: () => discoverPeerResources(explicitTarget),
+        isMutation: false
     });
     if (!res.ok) {
         els.dsDiscoveredList.classList.add("hidden");
@@ -4135,7 +4766,10 @@ async function previewExternalDs() {
     els.dsPreviewBox.innerHTML = `<span class="form-hint">Resolving ${escapeHtml(resourceUri)}…</span>`;
     const res = await apiJson("/api/v1/ds/preview", {
         method: "POST",
-        body: JSON.stringify({ resourceUri, peerBaseUrl })
+        body: JSON.stringify({ resourceUri, peerBaseUrl }),
+        actionLabel: `Preview ${resourceUri}`,
+        retryFn: () => previewExternalDs(),
+        isMutation: false
     });
     if (!res.ok) {
         els.dsPreviewBox.classList.add("hidden");
@@ -4185,7 +4819,10 @@ async function submitLinkExternalDs() {
 
     const res = await apiJson("/api/v1/ds", {
         method: "POST",
-        body: JSON.stringify({ resourceUri, peerBaseUrl, id, description, readOnly })
+        body: JSON.stringify({ resourceUri, peerBaseUrl, id, description, readOnly }),
+        actionLabel: `Link ${resourceUri}`,
+        retryFn: () => submitLinkExternalDs(),
+        isMutation: true
     });
     if (!res.ok) {
         els.dsError.textContent = res.data?.error || `Link failed (${res.status})`;
@@ -4203,9 +4840,16 @@ async function submitLinkExternalDs() {
 }
 
 async function refreshExternalDs(id) {
-    const res = await apiJson(`/api/v1/ds/${encodeURIComponent(id)}/refresh`, { method: "POST" });
+    const res = await apiJson(`/api/v1/ds/${encodeURIComponent(id)}/refresh`, {
+        method: "POST",
+        actionLabel: `Refresh ds:${id}`,
+        retryFn: () => refreshExternalDs(id),
+        isMutation: true
+    });
     if (!res.ok) {
-        showBanner("error", `Failed to refresh ds:${id}: ${res.data?.error || res.status}`);
+        if (!res.networkError) {
+            showBanner("error", `Failed to refresh ds:${id}: ${res.data?.error || res.status}`);
+        }
         return;
     }
     await loadCellInfo();
@@ -4220,9 +4864,16 @@ async function refreshExternalDs(id) {
 }
 
 async function unlinkExternalDs(id) {
-    const res = await apiJson(`/api/v1/ds/${encodeURIComponent(id)}`, { method: "DELETE" });
+    const res = await apiJson(`/api/v1/ds/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        actionLabel: `Unlink ds:${id}`,
+        retryFn: () => unlinkExternalDs(id),
+        isMutation: true
+    });
     if (!res.ok) {
-        showBanner("error", `Failed to unlink ds:${id}: ${res.data?.error || res.status}`);
+        if (!res.networkError) {
+            showBanner("error", `Failed to unlink ds:${id}: ${res.data?.error || res.status}`);
+        }
         return;
     }
     if (state.activeView && state.activeView.kind === "ds" && state.activeView.id === id) {
@@ -4243,11 +4894,16 @@ async function unlinkExternalDs(id) {
 // ==================== Event Listeners ====================
 
 els.refreshBtn.addEventListener("click", async () => {
-    if (!state.activeView) return;
     clearBanner();
-    resetPendingChanges();
-    if (state.activeView.kind === "rest-ops") {
+    if (!state.activeView) {
         await loadCellInfo();
+        return;
+    }
+    const hadPending = (state.dirtyEdits.size + state.pendingInserts.length) > 0;
+    if (state.activeView.kind === "rest-ops") {
+        const loaded = await loadCellInfo();
+        if (!loaded) return;
+        resetPendingChanges();
         const updated = (state.cellInfo?.restDatasources || []).find(r => r.id === state.activeView.id);
         if (updated) {
             state.activeView.meta = updated;
@@ -4258,13 +4914,27 @@ els.refreshBtn.addEventListener("click", async () => {
         return;
     }
     if (state.activeView.kind === "system" || state.activeView.kind === "endpoints") {
-        await loadCellInfo();
+        const loaded = await loadCellInfo();
+        if (!loaded) return;
     }
+    let ok;
     if (isServerPaginatedView() && state.paginationMode === "infinite") {
+        const prevCursor = state.currentCursor;
+        const prevPageIdx = state.currentPageIndex;
+        const prevPageInfo = state.pageInfo;
         resetPaginationState();
-        await reloadActiveViewRows();
+        ok = await reloadActiveViewRows();
+        if (!ok) {
+            state.currentCursor = prevCursor;
+            state.currentPageIndex = prevPageIdx;
+            state.pageInfo = prevPageInfo;
+        }
     } else {
-        await reloadActiveViewRows({ cursor: state.currentCursor });
+        ok = await reloadActiveViewRows({ cursor: state.currentCursor });
+    }
+    if (ok && hadPending) {
+        resetPendingChanges();
+        renderGrid();
     }
 });
 if (els.shareActiveDsBtn) {
@@ -4375,8 +5045,15 @@ els.toggleFiltersBtn.addEventListener("click", () => {
 });
 els.clearFiltersBtn.addEventListener("click", clearAllFilters);
 
-// Global keyboard shortcuts (Cmd/Ctrl+S commit, '/' focus search)
+// Global keyboard shortcuts (Escape dismisses connection modal, Cmd/Ctrl+S commit, '/' focus search)
 document.addEventListener("keydown", (e) => {
+    if (isConnectionModalOpen()) {
+        if (e.key === "Escape") {
+            e.preventDefault();
+            dismissConnectionModal();
+        }
+        return;
+    }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
         if (isEditableView() && (state.dirtyEdits.size + state.pendingInserts.length) > 0) {
@@ -4387,7 +5064,7 @@ document.addEventListener("keydown", (e) => {
     const target = e.target;
     const tag = target && target.tagName ? target.tagName.toUpperCase() : "";
     const inEditable = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(target && target.isContentEditable);
-    const anyModalOpen = [els.codeModal, els.sqlModal, els.tableModal, els.addColModal, els.restModal, els.exposeModal, els.dsModal]
+    const anyModalOpen = [els.codeModal, els.sqlModal, els.tableModal, els.addColModal, els.restModal, els.exposeModal, els.dsModal, els.connectionModal]
         .some(m => m && !m.classList.contains("hidden"));
     if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !inEditable && !anyModalOpen && !els.gridBar.classList.contains("hidden")) {
         e.preventDefault();
@@ -4564,5 +5241,50 @@ if (els.toggleSystemDsBtn) {
     });
 }
 syncSystemDatasourcesVisibility();
+
+// Connection Recovery Modal & Offline Indicators
+if (els.connRetryBtn) {
+    els.connRetryBtn.addEventListener("click", () => void retryConnection());
+}
+if (els.connDismissBtn) {
+    els.connDismissBtn.addEventListener("click", dismissConnectionModal);
+}
+if (els.connReloadBtn) {
+    els.connReloadBtn.addEventListener("click", () => window.location.reload());
+}
+if (els.connAutoRetry) {
+    els.connAutoRetry.addEventListener("change", () => {
+        if (els.connAutoRetry.checked && connectionState.disconnected) {
+            startAutoRetryTimer();
+        } else {
+            stopAutoRetryTimer();
+        }
+    });
+}
+if (els.cellBadge) {
+    els.cellBadge.addEventListener("click", () => {
+        if (!connectionState.disconnected) return;
+        renderConnectionModal();
+        openConnectionModal();
+    });
+}
+window.addEventListener("offline", async () => {
+    const { reachable } = await probeServerHealth();
+    if (!reachable) {
+        reportConnectionFailure({
+            url: "/api/v1/health",
+            method: "GET",
+            actionLabel: "Network connection",
+            reason: "Browser reported offline",
+            retryFn: null,
+            isMutation: false
+        });
+    }
+});
+window.addEventListener("online", () => {
+    if (connectionState.disconnected) {
+        void runBackgroundHealthCheck();
+    }
+});
 
 void loadCellInfo();

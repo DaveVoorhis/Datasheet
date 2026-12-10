@@ -1888,6 +1888,156 @@ tr.virtual-spacer td {
     outline: none;
 }
 
+/* ==================== Server Connection Lost Dialog & Indicators ==================== */
 
+.badge.badge-error {
+    background: rgba(239, 68, 68, 0.18);
+    color: #fca5a5;
+    border-color: rgba(239, 68, 68, 0.5);
+}
 
+.badge.badge-clickable {
+    cursor: pointer;
+}
 
+.badge.badge-clickable:hover {
+    background: rgba(239, 68, 68, 0.28);
+}
+
+.banner.banner-with-action {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.banner-action-btn {
+    flex-shrink: 0;
+    background: rgba(239, 68, 68, 0.22);
+    border-color: rgba(239, 68, 68, 0.55);
+    color: #fee2e2;
+}
+
+.banner-action-btn:hover {
+    background: rgba(239, 68, 68, 0.36);
+}
+
+.modal.modal-connection {
+    z-index: 100;
+    background: rgba(2, 6, 23, 0.82);
+    backdrop-filter: blur(3px);
+}
+
+.modal-card-conn {
+    width: min(540px, 92vw);
+    height: auto;
+    max-height: 88vh;
+    border-color: rgba(239, 68, 68, 0.5);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+}
+
+.conn-modal-header {
+    border-bottom: 1px solid rgba(239, 68, 68, 0.25);
+}
+
+.conn-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.conn-title-wrap h3 {
+    margin: 0;
+    font-size: 16px;
+}
+
+.conn-indicator {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: rgba(239, 68, 68, 0.18);
+    border: 1px solid rgba(239, 68, 68, 0.55);
+    color: #fca5a5;
+    font-weight: 800;
+    font-size: 17px;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+}
+
+.conn-subtitle {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 2px;
+}
+
+.conn-modal-body {
+    gap: 10px;
+    padding: 14px 16px;
+}
+
+.conn-summary {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--text);
+}
+
+.inline-status.warn {
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid var(--warn);
+    color: #fde68a;
+}
+
+.inline-status.info {
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    color: #bae6fd;
+}
+
+.conn-details-box {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12px;
+}
+
+.conn-detail-row {
+    display: grid;
+    grid-template-columns: 92px 1fr;
+    gap: 8px;
+    align-items: baseline;
+}
+
+.conn-detail-label {
+    color: var(--muted);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.conn-detail-val {
+    color: var(--text);
+    word-break: break-word;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11.5px;
+}
+
+.conn-auto-check {
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.conn-modal-footer {
+    justify-content: space-between;
+}
+
+.conn-footer-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}

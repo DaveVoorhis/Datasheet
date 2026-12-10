@@ -49,14 +49,22 @@ body {
 }
 
 .brand-logo {
-    width: 38px;
-    height: 38px;
-    border-radius: 8px;
+    width: 42px;
+    height: 42px;
+    flex-shrink: 0;
+    padding: 2px;
+    border-radius: 9px;
     background: linear-gradient(135deg, var(--accent), var(--accent-dark));
     display: grid;
     place-items: center;
-    font-weight: 800;
-    color: #082f49;
+    overflow: hidden;
+}
+
+.brand-logo svg,
+.brand-logo img {
+    display: block;
+    width: 100%;
+    height: 100%;
 }
 
 .brand h1 {

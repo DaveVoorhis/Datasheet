@@ -17,6 +17,18 @@
             </div>
         </div>
 
+        <section class="datasheet-panel">
+            <div class="nav-section-header">
+                <h2>Datasheet</h2>
+                <div class="nav-group-actions">
+                    <button id="new-datasheet-btn" class="btn-mini" type="button" title="Create a new blank or cloned Datasheet workspace">+ New</button>
+                    <button id="manage-datasheet-btn" class="btn-mini" type="button" title="Manage, export, or import Datasheet workspaces">Manage</button>
+                </div>
+            </div>
+            <select id="datasheet-select" class="datasheet-select" aria-label="Active Datasheet"></select>
+            <div id="datasheet-meta-line" class="datasheet-meta-line"></div>
+        </section>
+
         <section class="nav-section">
             <div class="nav-section-header">
                 <h2>SQL Datasources</h2>
@@ -39,6 +51,14 @@
                 <button id="link-ds-btn" class="btn-mini" title="Discover and link an external ds:// resource">+ Link</button>
             </div>
             <div id="ds-nav" class="nav-list"></div>
+        </section>
+
+        <section class="nav-section">
+            <div class="nav-section-header">
+                <h2>Derived Datasources</h2>
+                <button id="derive-ds-btn" class="btn-mini" type="button" title="Create a live or materialized derived datasource from existing datasources">+ Derive</button>
+            </div>
+            <div id="derived-nav" class="nav-list"></div>
         </section>
 
         <section class="nav-section">
@@ -81,6 +101,9 @@
             </div>
             <div class="toolbar-actions">
                 <button id="share-active-ds-btn" class="btn btn-secondary hidden" title="Share this datasource via ds:// or manage its exposed URI">Share ds://</button>
+                <button id="refresh-derived-btn" class="btn btn-secondary hidden" title="Recompute materialized derived datasource from inputs">Refresh Derived</button>
+                <button id="edit-derived-btn" class="btn btn-secondary hidden" title="Edit derived datasource query and materialization settings">Edit Derivation</button>
+                <button id="manage-schema-btn" class="btn btn-secondary hidden" title="Rename/drop table or rename/drop columns">Schema</button>
                 <button id="add-column-btn" class="btn btn-secondary hidden" title="Add a new column via ALTER TABLE">+ Add Column</button>
                 <button id="add-row-btn" class="btn btn-secondary hidden" title="Insert a new row inline in the grid">+ Add Row</button>
                 <button id="openapi-btn" class="btn btn-secondary hidden">OpenAPI 3.1</button>
@@ -193,15 +216,15 @@
     </div>
 </div>
 
-<!-- Connect SQL Database Modal -->
+<!-- Connect / Edit SQL Database Modal -->
 <div id="sql-modal" class="modal hidden">
     <div class="modal-card modal-card-sm">
         <div class="modal-header">
-            <h3>Connect SQL / JDBC Database</h3>
+            <h3 id="sql-modal-title">Connect SQL / JDBC Database</h3>
             <button id="sql-modal-close" class="btn btn-secondary">Close</button>
         </div>
         <div class="modal-form modal-scroll">
-            <div class="preset-row">
+            <div id="sql-preset-row" class="preset-row">
                 <span class="form-hint">Quick presets:</span>
                 <button type="button" id="sql-preset-sqlite" class="btn-mini">SQLite File</button>
                 <button type="button" id="sql-preset-pg" class="btn-mini">PostgreSQL</button>
@@ -238,6 +261,7 @@
             <div id="sql-test-result" class="inline-status hidden"></div>
         </div>
         <div class="modal-footer">
+            <button type="button" id="sql-delete-btn" class="btn btn-danger hidden">Disconnect</button>
             <button id="sql-test-btn" class="btn btn-secondary">Test Connection</button>
             <button id="sql-connect-submit" class="btn btn-primary">Connect Database</button>
         </div>
@@ -531,6 +555,283 @@
         <div class="modal-footer">
             <span class="form-hint">Supports <code>ds://cell/resources/name</code>, <code>ds://cell/rest:id</code>, or <code>ds://cell/ds/table</code>.</span>
             <button id="ds-link-submit" class="btn btn-primary">Link Resource</button>
+        </div>
+    </div>
+</div>
+
+<!-- Datasheet Workspace Manager Modal -->
+<div id="datasheet-modal" class="modal hidden">
+    <div class="modal-card modal-card-md">
+        <div class="modal-header">
+            <h3 id="ds-ws-modal-title">Datasheet Workspaces</h3>
+            <button id="ds-ws-modal-close" class="btn btn-secondary">Close</button>
+        </div>
+        <div class="tab-bar">
+            <button type="button" id="ds-ws-tab-btn-workspaces" class="tab-btn active">Workspaces &amp; Active Settings</button>
+            <button type="button" id="ds-ws-tab-btn-create" class="tab-btn">+ New / Clone</button>
+            <button type="button" id="ds-ws-tab-btn-import" class="tab-btn">Import / Export JSON</button>
+        </div>
+        <div id="ds-ws-tab-workspaces" class="modal-form modal-scroll">
+            <div class="subpanel">
+                <div class="nav-section-header">
+                    <span class="ds-section-label">Active Datasheet Settings</span>
+                    <button type="button" id="ds-ws-save-snapshot-btn" class="btn-mini">Save Snapshot</button>
+                </div>
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Name</span>
+                        <input id="ds-ws-edit-name" type="text" placeholder="Datasheet name">
+                    </label>
+                    <label class="form-field">
+                        <span>Description</span>
+                        <input id="ds-ws-edit-desc" type="text" placeholder="Optional description">
+                    </label>
+                </div>
+                <div class="modal-inline-actions">
+                    <button type="button" id="ds-ws-save-meta-btn" class="btn btn-secondary">Update Settings</button>
+                </div>
+            </div>
+            <div class="form-field">
+                <span>All Persisted Datasheets</span>
+                <div id="ds-ws-list" class="discovered-list"></div>
+            </div>
+        </div>
+        <div id="ds-ws-tab-create" class="modal-form modal-scroll hidden">
+            <div class="form-grid">
+                <label class="form-field">
+                    <span>Datasheet ID</span>
+                    <input id="ds-ws-create-id" type="text" placeholder="finance-q1">
+                </label>
+                <label class="form-field">
+                    <span>Display Name</span>
+                    <input id="ds-ws-create-name" type="text" placeholder="Finance Q1">
+                </label>
+            </div>
+            <label class="form-field">
+                <span>Description (optional)</span>
+                <input id="ds-ws-create-desc" type="text" placeholder="Q1 budget, actuals, and derived KPIs">
+            </label>
+            <label class="form-check">
+                <input id="ds-ws-clone-active" type="checkbox">
+                <span>Clone active Datasheet definitions (SQL, REST, ds://, derived, hooks, endpoints)</span>
+            </label>
+            <div class="modal-inline-actions">
+                <button type="button" id="ds-ws-create-submit" class="btn btn-primary">Create &amp; Switch</button>
+            </div>
+        </div>
+        <div id="ds-ws-tab-import" class="modal-form modal-scroll hidden">
+            <div class="preset-row">
+                <button type="button" id="ds-ws-export-btn" class="btn btn-secondary">Export Active Datasheet JSON</button>
+                <span class="form-hint">Secrets are redacted as <code>***</code> on export.</span>
+            </div>
+            <label class="form-field">
+                <span>Import Datasheet Manifest JSON</span>
+                <textarea id="ds-ws-import-json" class="spec-textarea" spellcheck="false" placeholder='{"id":"imported-ws","name":"Imported Datasheet",...}'></textarea>
+            </label>
+            <label class="form-check">
+                <input id="ds-ws-import-overwrite" type="checkbox">
+                <span>Overwrite if Datasheet ID already exists</span>
+            </label>
+            <div class="modal-inline-actions">
+                <button type="button" id="ds-ws-import-submit" class="btn btn-primary">Import &amp; Activate</button>
+            </div>
+        </div>
+        <div id="ds-ws-error" class="inline-status error modal-status-pad hidden"></div>
+    </div>
+</div>
+
+<!-- Create / Edit Derived Datasource Modal -->
+<div id="derive-modal" class="modal hidden">
+    <div class="modal-card modal-card-lg">
+        <div class="modal-header">
+            <h3 id="derive-modal-title">Create Derived Datasource</h3>
+            <button id="derive-modal-close" class="btn btn-secondary">Close</button>
+        </div>
+        <div class="modal-form modal-scroll">
+            <div class="form-grid-3">
+                <label class="form-field">
+                    <span>Derived ID</span>
+                    <input id="derive-id" type="text" placeholder="low-stock-summary">
+                </label>
+                <label class="form-field">
+                    <span>Output Table Name</span>
+                    <input id="derive-table" type="text" value="Results" placeholder="Results">
+                </label>
+                <label class="form-field">
+                    <span>Derivation Kind</span>
+                    <select id="derive-kind">
+                        <option value="CROSS_SOURCE_SQL">CROSS_SOURCE_SQL (Join any sources)</option>
+                        <option value="SQL_QUERY">SQL_QUERY (Single queryable source)</option>
+                    </select>
+                </label>
+            </div>
+
+            <label id="derive-single-source-wrap" class="form-field hidden">
+                <span>Source Datasource (SQL, ds:// with query, derived:*, or cell:system)</span>
+                <select id="derive-source-ds"></select>
+            </label>
+
+            <div id="derive-inputs-wrap" class="subpanel">
+                <div class="nav-section-header">
+                    <span class="ds-section-label">Input Tables (exposed as SQLite tables in the derivation query)</span>
+                    <button type="button" id="derive-add-input-btn" class="btn-mini">+ Add Input</button>
+                </div>
+                <div id="derive-inputs-list" class="columns-editor"></div>
+            </div>
+
+            <label class="form-field">
+                <span>SQL Query (read-only <code>SELECT</code> / <code>WITH</code> / <code>VALUES</code>)</span>
+                <textarea id="derive-sql" class="spec-textarea" spellcheck="false" placeholder="SELECT * FROM inv WHERE stock < 100"></textarea>
+            </label>
+
+            <div class="form-grid">
+                <label class="form-field">
+                    <span>Primary Key Column (optional)</span>
+                    <input id="derive-pk" type="text" placeholder="Auto-detected or e.g. id">
+                </label>
+                <label class="form-field">
+                    <span>Description (optional)</span>
+                    <input id="derive-description" type="text" placeholder="Notes about this derived view">
+                </label>
+            </div>
+
+            <div class="preset-row">
+                <label class="form-check">
+                    <input id="derive-materialized" type="checkbox">
+                    <span>Materialize to SQLite snapshot</span>
+                </label>
+                <label id="derive-editable-wrap" class="form-check is-disabled">
+                    <input id="derive-editable" type="checkbox" disabled>
+                    <span>Allow grid edits on materialized table</span>
+                </label>
+                <label class="form-check">
+                    <input id="derive-readonly" type="checkbox">
+                    <span>Force read-only</span>
+                </label>
+            </div>
+
+            <div id="derive-preview-box" class="preview-box hidden"></div>
+            <div id="derive-error" class="inline-status error hidden"></div>
+        </div>
+        <div class="modal-footer">
+            <button type="button" id="derive-delete-btn" class="btn btn-danger hidden">Delete Derived</button>
+            <button type="button" id="derive-preview-btn" class="btn btn-secondary">Preview Query</button>
+            <button type="button" id="derive-submit" class="btn btn-primary">Create Derived Datasource</button>
+        </div>
+    </div>
+</div>
+
+<!-- SQL Table Schema Management Modal -->
+<div id="schema-modal" class="modal hidden">
+    <div class="modal-card modal-card-md">
+        <div class="modal-header">
+            <h3 id="schema-modal-title">Manage Table Schema</h3>
+            <button id="schema-modal-close" class="btn btn-secondary">Close</button>
+        </div>
+        <div class="modal-form modal-scroll">
+            <div class="subpanel">
+                <span class="ds-section-label">Rename Table</span>
+                <div class="input-action-row">
+                    <input id="schema-rename-table-input" type="text" aria-label="New table name" placeholder="NewTableName">
+                    <button type="button" id="schema-rename-table-submit" class="btn btn-secondary">Rename Table</button>
+                </div>
+            </div>
+            <div class="form-field">
+                <span>Columns (Rename or Drop)</span>
+                <div id="schema-columns-list" class="columns-editor"></div>
+            </div>
+            <div id="schema-error" class="inline-status error hidden"></div>
+        </div>
+        <div class="modal-footer">
+            <button type="button" id="schema-drop-table-btn" class="btn btn-danger">Drop Table</button>
+            <span class="form-hint">Primary key &amp; last remaining column cannot be dropped.</span>
+        </div>
+    </div>
+</div>
+
+<!-- Edit REST Datasource Modal -->
+<div id="edit-rest-modal" class="modal hidden">
+    <div class="modal-card modal-card-md">
+        <div class="modal-header">
+            <h3 id="edit-rest-title">Edit REST Datasource</h3>
+            <button id="edit-rest-close" class="btn btn-secondary">Close</button>
+        </div>
+        <div class="modal-form modal-scroll">
+            <div class="form-grid">
+                <label class="form-field">
+                    <span>Base URL</span>
+                    <input id="edit-rest-base-url" type="text" placeholder="https://api.example.com">
+                </label>
+                <label class="form-field">
+                    <span>Auth Type</span>
+                    <select id="edit-rest-auth-type">
+                        <option value="NONE">NONE</option>
+                        <option value="BEARER">BEARER</option>
+                        <option value="API_KEY">API_KEY</option>
+                        <option value="BASIC">BASIC</option>
+                    </select>
+                </label>
+            </div>
+            <div class="form-grid">
+                <label class="form-field">
+                    <span>Auth Token (<code>***</code> keeps existing)</span>
+                    <input id="edit-rest-auth-token" type="password" placeholder="Leave *** to keep existing">
+                </label>
+                <label class="form-field">
+                    <span>Auth Header</span>
+                    <input id="edit-rest-auth-header" type="text" placeholder="X-API-Key">
+                </label>
+            </div>
+            <label class="form-check">
+                <input id="edit-rest-readonly" type="checkbox">
+                <span>Read-only REST datasource</span>
+            </label>
+            <label class="form-field">
+                <span>Resources &amp; Operations JSON</span>
+                <textarea id="edit-rest-resources-json" class="spec-textarea" spellcheck="false"></textarea>
+            </label>
+            <div id="edit-rest-error" class="inline-status error hidden"></div>
+        </div>
+        <div class="modal-footer">
+            <button type="button" id="edit-rest-delete-btn" class="btn btn-danger">Unlink REST</button>
+            <button type="button" id="edit-rest-submit" class="btn btn-primary">Save REST Changes</button>
+        </div>
+    </div>
+</div>
+
+<!-- Edit Linked ds:// Datasource Modal -->
+<div id="edit-ds-modal" class="modal hidden">
+    <div class="modal-card modal-card-sm">
+        <div class="modal-header">
+            <h3 id="edit-ds-title">Edit Linked ds:// Source</h3>
+            <button id="edit-ds-close" class="btn btn-secondary">Close</button>
+        </div>
+        <div class="modal-form modal-scroll">
+            <label class="form-field">
+                <span>Resource URI</span>
+                <input id="edit-ds-uri" type="text" disabled>
+            </label>
+            <label class="form-field">
+                <span>Peer Base URL</span>
+                <input id="edit-ds-peer-url" type="text" placeholder="http://127.0.0.1:8080">
+            </label>
+            <label class="form-field">
+                <span>Description</span>
+                <input id="edit-ds-description" type="text" placeholder="Description">
+            </label>
+            <label class="form-check">
+                <input id="edit-ds-readonly" type="checkbox">
+                <span>Locally read-only in this datasheet</span>
+            </label>
+            <label class="form-check">
+                <input id="edit-ds-refresh" type="checkbox" checked>
+                <span>Refresh remote schema on save</span>
+            </label>
+            <div id="edit-ds-error" class="inline-status error hidden"></div>
+        </div>
+        <div class="modal-footer">
+            <button type="button" id="edit-ds-delete-btn" class="btn btn-danger">Unlink ds://</button>
+            <button type="button" id="edit-ds-submit" class="btn btn-primary">Save ds:// Changes</button>
         </div>
     </div>
 </div>

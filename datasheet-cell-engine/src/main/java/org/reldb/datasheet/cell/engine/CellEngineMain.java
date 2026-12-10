@@ -48,14 +48,24 @@ public final class CellEngineMain {
         }
 
         CountDownLatch shutdownLatch = new CountDownLatch(1);
+        CountDownLatch closedLatch = new CountDownLatch(1);
         try (CellEngineServer server = new CellEngineServer(config)) {
             CellConfig finalConfig = config;
             Runtime.getRuntime().addShutdownHook(new Thread(() -> {
                 log.info("Shutting down Datasheet Cell Engine '{}'...", finalConfig.cellId());
                 shutdownLatch.countDown();
-            }));
+                try {
+                    if (!closedLatch.await(15, java.util.concurrent.TimeUnit.SECONDS)) {
+                        log.warn("Timed out waiting for Datasheet Cell Engine '{}' to finish shutting down", finalConfig.cellId());
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }, "cell-engine-shutdown"));
             server.start();
             shutdownLatch.await();
+        } finally {
+            closedLatch.countDown();
         }
     }
 

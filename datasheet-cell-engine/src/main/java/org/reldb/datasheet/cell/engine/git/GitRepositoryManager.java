@@ -53,6 +53,14 @@ public class GitRepositoryManager implements AutoCloseable {
         return repoPaths.keySet().stream().sorted(String::compareToIgnoreCase).toList();
     }
 
+    public Map<String, Path> listRepoEntries() {
+        return Map.copyOf(repoPaths);
+    }
+
+    public void clear() {
+        repoPaths.clear();
+    }
+
     public Optional<String> getHeadCommitHash(String repoName) throws IOException {
         try (Git git = openGit(repoName)) {
             ObjectId head = git.getRepository().resolve(Constants.HEAD);

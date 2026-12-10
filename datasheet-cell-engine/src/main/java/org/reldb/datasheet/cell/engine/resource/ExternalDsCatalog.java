@@ -45,6 +45,10 @@ public class ExternalDsCatalog {
         return configs.remove(normalizeId(id)) != null;
     }
 
+    public void clear() {
+        configs.clear();
+    }
+
     public boolean contains(String id) {
         return configs.containsKey(normalizeId(id));
     }

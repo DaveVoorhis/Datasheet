@@ -182,14 +182,25 @@ const state = {
     /** @type {Set<string>} */
     exposeSelectedTables: new Set(),
     /** @type {any} */
-    dsDiscoveredPeer: null
+    dsDiscoveredPeer: null,
+    // Datasheet, Derived, Edit & Schema state
+    sqlEditingId: null,
+    restEditingId: null,
+    dsEditingId: null,
+    deriveEditingId: null,
+    dsWsTab: "workspaces"
 };
 
 const els = {
     cellBadge: document.getElementById("cell-badge"),
+    datasheetSelect: document.getElementById("datasheet-select"),
+    datasheetMetaLine: document.getElementById("datasheet-meta-line"),
+    newDatasheetBtn: document.getElementById("new-datasheet-btn"),
+    manageDatasheetBtn: document.getElementById("manage-datasheet-btn"),
     sqlNav: document.getElementById("sql-nav"),
     restNav: document.getElementById("rest-nav"),
     dsNav: document.getElementById("ds-nav"),
+    derivedNav: document.getElementById("derived-nav"),
     exposedResourcesNav: document.getElementById("exposed-resources-nav"),
     endpointsNav: document.getElementById("endpoints-nav"),
     gitNav: document.getElementById("git-nav"),
@@ -230,6 +241,9 @@ const els = {
     pluginStrip: document.getElementById("plugin-strip"),
     paramsBar: document.getElementById("params-bar"),
     shareActiveDsBtn: document.getElementById("share-active-ds-btn"),
+    refreshDerivedBtn: document.getElementById("refresh-derived-btn"),
+    editDerivedBtn: document.getElementById("edit-derived-btn"),
+    manageSchemaBtn: document.getElementById("manage-schema-btn"),
     addColumnBtn: document.getElementById("add-column-btn"),
     addRowBtn: document.getElementById("add-row-btn"),
     refreshBtn: document.getElementById("refresh-btn"),
@@ -240,6 +254,7 @@ const els = {
     connectSqlBtn: document.getElementById("connect-sql-btn"),
     linkRestBtn: document.getElementById("link-rest-btn"),
     linkDsBtn: document.getElementById("link-ds-btn"),
+    deriveDsBtn: document.getElementById("derive-ds-btn"),
     exposeResourceBtn: document.getElementById("expose-resource-btn"),
     codeModal: document.getElementById("code-modal"),
     modalFilePath: document.getElementById("modal-file-path"),
@@ -248,8 +263,10 @@ const els = {
     modalCommitMsg: document.getElementById("modal-commit-msg"),
     modalClose: document.getElementById("modal-close"),
     modalCommitBtn: document.getElementById("modal-commit-btn"),
-    // SQL Connect Modal
+    // SQL Connect / Edit Modal
     sqlModal: document.getElementById("sql-modal"),
+    sqlModalTitle: document.getElementById("sql-modal-title"),
+    sqlPresetRow: document.getElementById("sql-preset-row"),
     sqlModalClose: document.getElementById("sql-modal-close"),
     sqlPresetSqlite: document.getElementById("sql-preset-sqlite"),
     sqlPresetPg: document.getElementById("sql-preset-pg"),
@@ -261,6 +278,7 @@ const els = {
     sqlPass: document.getElementById("sql-pass"),
     sqlReadonly: document.getElementById("sql-readonly"),
     sqlTestResult: document.getElementById("sql-test-result"),
+    sqlDeleteBtn: document.getElementById("sql-delete-btn"),
     sqlTestBtn: document.getElementById("sql-test-btn"),
     sqlConnectSubmit: document.getElementById("sql-connect-submit"),
     // Create Table Modal
@@ -342,6 +360,88 @@ const els = {
     dsError: document.getElementById("ds-error"),
     dsPreviewBtn: document.getElementById("ds-preview-btn"),
     dsLinkSubmit: document.getElementById("ds-link-submit"),
+    // Datasheet Workspaces Modal
+    datasheetModal: document.getElementById("datasheet-modal"),
+    dsWsModalClose: document.getElementById("ds-ws-modal-close"),
+    dsWsTabBtnWorkspaces: document.getElementById("ds-ws-tab-btn-workspaces"),
+    dsWsTabBtnCreate: document.getElementById("ds-ws-tab-btn-create"),
+    dsWsTabBtnImport: document.getElementById("ds-ws-tab-btn-import"),
+    dsWsTabWorkspaces: document.getElementById("ds-ws-tab-workspaces"),
+    dsWsTabCreate: document.getElementById("ds-ws-tab-create"),
+    dsWsTabImport: document.getElementById("ds-ws-tab-import"),
+    dsWsSaveSnapshotBtn: document.getElementById("ds-ws-save-snapshot-btn"),
+    dsWsEditName: document.getElementById("ds-ws-edit-name"),
+    dsWsEditDesc: document.getElementById("ds-ws-edit-desc"),
+    dsWsSaveMetaBtn: document.getElementById("ds-ws-save-meta-btn"),
+    dsWsList: document.getElementById("ds-ws-list"),
+    dsWsCreateId: document.getElementById("ds-ws-create-id"),
+    dsWsCreateName: document.getElementById("ds-ws-create-name"),
+    dsWsCreateDesc: document.getElementById("ds-ws-create-desc"),
+    dsWsCloneActive: document.getElementById("ds-ws-clone-active"),
+    dsWsCreateSubmit: document.getElementById("ds-ws-create-submit"),
+    dsWsExportBtn: document.getElementById("ds-ws-export-btn"),
+    dsWsImportJson: document.getElementById("ds-ws-import-json"),
+    dsWsImportOverwrite: document.getElementById("ds-ws-import-overwrite"),
+    dsWsImportSubmit: document.getElementById("ds-ws-import-submit"),
+    dsWsError: document.getElementById("ds-ws-error"),
+    // Derived Datasource Modal
+    deriveModal: document.getElementById("derive-modal"),
+    deriveModalTitle: document.getElementById("derive-modal-title"),
+    deriveModalClose: document.getElementById("derive-modal-close"),
+    deriveId: document.getElementById("derive-id"),
+    deriveTable: document.getElementById("derive-table"),
+    deriveKind: document.getElementById("derive-kind"),
+    deriveSingleSourceWrap: document.getElementById("derive-single-source-wrap"),
+    deriveSourceDs: document.getElementById("derive-source-ds"),
+    deriveInputsWrap: document.getElementById("derive-inputs-wrap"),
+    deriveAddInputBtn: document.getElementById("derive-add-input-btn"),
+    deriveInputsList: document.getElementById("derive-inputs-list"),
+    deriveSql: document.getElementById("derive-sql"),
+    derivePk: document.getElementById("derive-pk"),
+    deriveDescription: document.getElementById("derive-description"),
+    deriveMaterialized: document.getElementById("derive-materialized"),
+    deriveEditableWrap: document.getElementById("derive-editable-wrap"),
+    deriveEditable: document.getElementById("derive-editable"),
+    deriveReadonly: document.getElementById("derive-readonly"),
+    derivePreviewBox: document.getElementById("derive-preview-box"),
+    deriveError: document.getElementById("derive-error"),
+    deriveDeleteBtn: document.getElementById("derive-delete-btn"),
+    derivePreviewBtn: document.getElementById("derive-preview-btn"),
+    deriveSubmit: document.getElementById("derive-submit"),
+    // Schema Management Modal
+    schemaModal: document.getElementById("schema-modal"),
+    schemaModalTitle: document.getElementById("schema-modal-title"),
+    schemaModalClose: document.getElementById("schema-modal-close"),
+    schemaRenameTableInput: document.getElementById("schema-rename-table-input"),
+    schemaRenameTableSubmit: document.getElementById("schema-rename-table-submit"),
+    schemaColumnsList: document.getElementById("schema-columns-list"),
+    schemaError: document.getElementById("schema-error"),
+    schemaDropTableBtn: document.getElementById("schema-drop-table-btn"),
+    // Edit REST Modal
+    editRestModal: document.getElementById("edit-rest-modal"),
+    editRestTitle: document.getElementById("edit-rest-title"),
+    editRestClose: document.getElementById("edit-rest-close"),
+    editRestBaseUrl: document.getElementById("edit-rest-base-url"),
+    editRestAuthType: document.getElementById("edit-rest-auth-type"),
+    editRestAuthToken: document.getElementById("edit-rest-auth-token"),
+    editRestAuthHeader: document.getElementById("edit-rest-auth-header"),
+    editRestReadonly: document.getElementById("edit-rest-readonly"),
+    editRestResourcesJson: document.getElementById("edit-rest-resources-json"),
+    editRestError: document.getElementById("edit-rest-error"),
+    editRestDeleteBtn: document.getElementById("edit-rest-delete-btn"),
+    editRestSubmit: document.getElementById("edit-rest-submit"),
+    // Edit Linked ds:// Modal
+    editDsModal: document.getElementById("edit-ds-modal"),
+    editDsTitle: document.getElementById("edit-ds-title"),
+    editDsClose: document.getElementById("edit-ds-close"),
+    editDsUri: document.getElementById("edit-ds-uri"),
+    editDsPeerUrl: document.getElementById("edit-ds-peer-url"),
+    editDsDescription: document.getElementById("edit-ds-description"),
+    editDsReadonly: document.getElementById("edit-ds-readonly"),
+    editDsRefresh: document.getElementById("edit-ds-refresh"),
+    editDsError: document.getElementById("edit-ds-error"),
+    editDsDeleteBtn: document.getElementById("edit-ds-delete-btn"),
+    editDsSubmit: document.getElementById("edit-ds-submit"),
     // Try Drawer
     tryDrawer: document.getElementById("try-drawer"),
     tryMethodBadge: document.getElementById("try-method-badge"),
@@ -837,9 +937,58 @@ function getActiveDatasourceId() {
     if (kind === "sql") return id;
     if (kind === "rest" || kind === "rest-ops") return `rest:${id}`;
     if (kind === "ds") return `ds:${id}`;
+    if (kind === "derived") return `derived:${id}`;
     if (kind === "git") return `git:${id}`;
     if (kind === "endpoints" || kind === "system") return "cell:system";
     return null;
+}
+
+function clearWorkspaceGrid() {
+    state.activeView = null;
+    state.schema = null;
+    state.rows = [];
+    resetPendingChanges();
+    resetViewGridState();
+    highlightActiveNav();
+    const wsName = state.cellInfo?.activeDatasheet?.name;
+    els.gridTitle.textContent = wsName ? `${wsName} — Select a datasource` : "Select a table";
+    els.gridSubtitle.textContent = "Uniform Cell Grid · Connect or derive a datasource to get started";
+    els.gridHead.innerHTML = "";
+    els.gridBody.innerHTML = "";
+    els.gridBar.classList.add("hidden");
+    els.paramsBar.classList.add("hidden");
+    els.pluginStrip.classList.add("hidden");
+    updateContextualControls();
+    updatePaginationBar();
+}
+
+function renderDatasheetSwitcher(info) {
+    if (!els.datasheetSelect) return;
+    const active = info.activeDatasheet || null;
+    const list = info.datasheets || [];
+    els.datasheetSelect.innerHTML = "";
+    for (const item of list) {
+        const opt = document.createElement("option");
+        opt.value = item.id;
+        opt.textContent = item.name && item.name !== item.id ? `${item.name} (${item.id})` : item.id;
+        els.datasheetSelect.appendChild(opt);
+    }
+    const activeId = active?.id || list.find(d => d.active)?.id || "default";
+    if (activeId) {
+        els.datasheetSelect.value = activeId;
+    }
+    if (els.datasheetMetaLine) {
+        const sqlN = (info.datasources || []).length;
+        const restN = (info.restDatasources || []).length;
+        const dsN = (info.dsDatasources || []).length;
+        const derN = (info.derivedDatasources || []).length;
+        const parts = [`${sqlN} SQL`, `${restN} REST`];
+        if (dsN > 0) parts.push(`${dsN} ds://`);
+        parts.push(`${derN} Derived`);
+        const desc = active?.description ? ` · ${active.description}` : "";
+        els.datasheetMetaLine.textContent = `${parts.join(" · ")}${desc}`;
+        els.datasheetMetaLine.title = `${parts.join(" · ")}${desc}`;
+    }
 }
 
 function findExposedForDatasource(datasourceId) {
@@ -883,29 +1032,65 @@ async function loadCellInfo() {
     state.cellInfo = data;
     updateCellBadgeConnectionState();
     await renderSidebar(data);
+
+    if (state.activeView && state.activeView.kind === "derived") {
+        const updated = (data.derivedDatasources || []).find(d => d.id === state.activeView.id);
+        if (updated) {
+            state.activeView.meta = updated;
+            state.activeView.table = updated.tableName;
+        }
+    }
+
     updateContextualControls();
     if (state.activeView) {
         updateActiveSubtitle();
     }
 
-    if (!state.activeView && data.datasources && data.datasources.length > 0) {
-        const firstDs = data.datasources[0].id;
-        const tRes = await apiJson(`/api/v1/datasources/${encodeURIComponent(firstDs)}/tables`, {
-            actionLabel: `Load tables for ${firstDs}`,
-            retryFn: () => loadCellInfo(),
-            isMutation: false
-        });
-        if (tRes.ok && tRes.data.tables.length > 0) {
-            await openSqlTable(firstDs, tRes.data.tables[0]);
+    if (!state.activeView) {
+        let opened = false;
+        if (data.datasources && data.datasources.length > 0) {
+            const firstDs = data.datasources[0].id;
+            const tRes = await apiJson(`/api/v1/datasources/${encodeURIComponent(firstDs)}/tables`, {
+                actionLabel: `Load tables for ${firstDs}`,
+                retryFn: () => loadCellInfo(),
+                isMutation: false
+            });
+            if (tRes.ok && tRes.data.tables.length > 0) {
+                await openSqlTable(firstDs, tRes.data.tables[0]);
+                opened = true;
+            }
+        }
+        if (!opened && data.derivedDatasources && data.derivedDatasources.length > 0) {
+            await openDerivedTable(data.derivedDatasources[0]);
+            opened = true;
+        }
+        if (!opened && data.restDatasources && data.restDatasources.length > 0) {
+            const firstRest = data.restDatasources[0];
+            if (firstRest.resources && firstRest.resources.length > 0) {
+                await openRestResource(firstRest.id, firstRest.resources[0]);
+                opened = true;
+            }
+        }
+        if (!opened) {
+            clearWorkspaceGrid();
         }
     }
     return true;
 }
 
 async function renderSidebar(info) {
+    renderDatasheetSwitcher(info);
+
     // 1. SQL Datasources
     els.sqlNav.innerHTML = "";
-    for (const ds of info.datasources || []) {
+    const sqlSources = info.datasources || [];
+    if (sqlSources.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "nav-empty";
+        empty.textContent = "No SQL databases connected — click + Connect";
+        els.sqlNav.appendChild(empty);
+    }
+    for (const ds of sqlSources) {
         const group = document.createElement("div");
         const header = document.createElement("div");
         header.className = "nav-group-header";
@@ -926,6 +1111,15 @@ async function renderSidebar(info) {
             addTableBtn.addEventListener("click", () => openCreateTableModal(ds.id));
             actions.appendChild(addTableBtn);
         }
+        const editSqlBtn = document.createElement("button");
+        editSqlBtn.type = "button";
+        editSqlBtn.className = "btn-icon";
+        editSqlBtn.dataset.editSql = ds.id;
+        editSqlBtn.textContent = "✎";
+        editSqlBtn.title = `Edit connection settings or disconnect ${ds.id}`;
+        editSqlBtn.addEventListener("click", () => void openEditSqlModal(ds.id));
+        actions.appendChild(editSqlBtn);
+
         actions.appendChild(createSharePill(ds.id));
         header.appendChild(actions);
         group.appendChild(header);
@@ -974,6 +1168,15 @@ async function renderSidebar(info) {
 
             const actions = document.createElement("div");
             actions.className = "nav-group-actions";
+            const editRestBtn = document.createElement("button");
+            editRestBtn.type = "button";
+            editRestBtn.className = "btn-icon";
+            editRestBtn.dataset.editRest = rs.id;
+            editRestBtn.textContent = "✎";
+            editRestBtn.title = `Edit or unlink rest:${rs.id}`;
+            editRestBtn.addEventListener("click", () => void openEditRestModal(rs.id));
+            actions.appendChild(editRestBtn);
+
             actions.appendChild(createSharePill(`rest:${rs.id}`));
             header.appendChild(actions);
             group.appendChild(header);
@@ -1028,6 +1231,15 @@ async function renderSidebar(info) {
                     roBadge.textContent = "RO";
                     actions.appendChild(roBadge);
                 }
+                const editDsBtn = document.createElement("button");
+                editDsBtn.type = "button";
+                editDsBtn.className = "btn-icon";
+                editDsBtn.dataset.editDs = ds.id;
+                editDsBtn.textContent = "✎";
+                editDsBtn.title = `Edit settings for ds:${ds.id}`;
+                editDsBtn.addEventListener("click", () => openEditDsModal(ds));
+                actions.appendChild(editDsBtn);
+
                 const refreshDsBtn = document.createElement("button");
                 refreshDsBtn.type = "button";
                 refreshDsBtn.className = "btn-icon";
@@ -1078,6 +1290,79 @@ async function renderSidebar(info) {
                     group.appendChild(btn);
                 }
                 els.dsNav.appendChild(group);
+            }
+        }
+    }
+
+    // 3b. Derived Datasources (derived:<id>)
+    if (els.derivedNav) {
+        els.derivedNav.innerHTML = "";
+        const derivedSources = info.derivedDatasources || [];
+        if (derivedSources.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "nav-empty";
+            empty.textContent = "No derived datasources — click + Derive";
+            els.derivedNav.appendChild(empty);
+        } else {
+            for (const d of derivedSources) {
+                const group = document.createElement("div");
+                const header = document.createElement("div");
+                header.className = "nav-group-header";
+
+                const title = document.createElement("div");
+                title.className = "nav-group-title";
+                title.textContent = d.datasourceId || `derived:${d.id}`;
+                title.title = d.description || d.sql || d.datasourceId;
+                header.appendChild(title);
+
+                const actions = document.createElement("div");
+                actions.className = "nav-group-actions";
+
+                const modeBadge = document.createElement("span");
+                modeBadge.className = `ds-badge${d.materialized && d.editable && !d.readOnly ? " ok" : ""}`;
+                modeBadge.textContent = d.materialized
+                    ? (d.editable && !d.readOnly ? "MAT·RW" : "MAT")
+                    : "LIVE";
+                actions.appendChild(modeBadge);
+
+                const refreshDerBtn = document.createElement("button");
+                refreshDerBtn.type = "button";
+                refreshDerBtn.className = "btn-icon";
+                refreshDerBtn.textContent = "↻";
+                refreshDerBtn.title = `Recompute derived:${d.id}`;
+                refreshDerBtn.addEventListener("click", () => void refreshDerivedDatasource(d.id));
+                actions.appendChild(refreshDerBtn);
+
+                const editDerBtn = document.createElement("button");
+                editDerBtn.type = "button";
+                editDerBtn.className = "btn-icon";
+                editDerBtn.dataset.editDerived = d.id;
+                editDerBtn.textContent = "✎";
+                editDerBtn.title = `Edit derivation for derived:${d.id}`;
+                editDerBtn.addEventListener("click", () => openEditDerivedModal(d));
+                actions.appendChild(editDerBtn);
+
+                actions.appendChild(createSharePill(d.datasourceId || `derived:${d.id}`));
+
+                const delDerBtn = document.createElement("button");
+                delDerBtn.type = "button";
+                delDerBtn.className = "btn-icon danger";
+                delDerBtn.textContent = "×";
+                delDerBtn.title = `Delete derived:${d.id}`;
+                delDerBtn.addEventListener("click", () => void deleteDerivedDatasource(d.id));
+                actions.appendChild(delDerBtn);
+
+                header.appendChild(actions);
+                group.appendChild(header);
+
+                const btn = document.createElement("button");
+                btn.className = "nav-item";
+                btn.dataset.navKey = `derived:${d.id}:${d.tableName}`;
+                btn.innerHTML = `<span>${escapeHtml(d.tableName)}</span><span class="col-type">${d.kind === "CROSS_SOURCE_SQL" ? "X-SQL" : "DER"}</span>`;
+                btn.addEventListener("click", () => void openDerivedTable(d));
+                group.appendChild(btn);
+
+                els.derivedNav.appendChild(group);
             }
         }
     }
@@ -1318,6 +1603,11 @@ function canInsertOrDeleteRows() {
         if (ds && ds.readOnly) return false;
         return !(state.schema && String(state.schema.tableType || "").toUpperCase() === "VIEW");
     }
+    if (state.activeView.kind === "derived") {
+        const meta = state.activeView.meta;
+        if (!meta || !meta.materialized || !meta.editable || meta.readOnly) return false;
+        return Boolean(state.schema && Array.isArray(state.schema.primaryKeyColumns) && state.schema.primaryKeyColumns.length > 0);
+    }
     if (state.activeView.kind === "rest") {
         return !state.activeView.meta?.readOnly;
     }
@@ -1349,8 +1639,18 @@ function updateContextualControls() {
     const isEndpoints = state.activeView && state.activeView.kind === "endpoints";
     const isRestOps = state.activeView && state.activeView.kind === "rest-ops";
     const isRest = state.activeView && state.activeView.kind === "rest";
+    const isDerived = Boolean(state.activeView && state.activeView.kind === "derived");
     els.openapiBtn.classList.toggle("hidden", !isEndpoints);
     els.newEndpointBtn.classList.toggle("hidden", !isEndpoints);
+    if (els.refreshDerivedBtn) {
+        els.refreshDerivedBtn.classList.toggle("hidden", !isDerived);
+    }
+    if (els.editDerivedBtn) {
+        els.editDerivedBtn.classList.toggle("hidden", !isDerived);
+    }
+    if (els.manageSchemaBtn) {
+        els.manageSchemaBtn.classList.toggle("hidden", !canAddColumns());
+    }
     els.addColumnBtn.classList.toggle("hidden", !canAddColumns());
     els.addRowBtn.classList.toggle("hidden", !canInsertOrDeleteRows());
 
@@ -1386,6 +1686,7 @@ function resetPendingChanges() {
 function isServerPaginatedView() {
     return Boolean(state.activeView && (
         state.activeView.kind === "sql" ||
+        state.activeView.kind === "derived" ||
         state.activeView.kind === "rest" ||
         state.activeView.kind === "ds" ||
         state.activeView.kind === "endpoints" ||
@@ -1582,6 +1883,26 @@ function updateActiveSubtitle() {
         const directUri = `ds://${state.cellInfo.cellId}/${id}/${table}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${table}` : directUri));
         appendText(`· ${countText}`);
+        const ds = (state.cellInfo?.datasources || []).find(d => d.id === id);
+        if (ds?.readOnly) {
+            const ro = document.createElement("span");
+            ro.className = "ds-badge ro";
+            ro.textContent = "Read-Only";
+            els.gridSubtitle.appendChild(ro);
+        }
+    } else if (kind === "derived") {
+        const exposed = findExposedForDatasource(`derived:${id}`).find(r => r.enabled);
+        const directUri = `ds://${state.cellInfo.cellId}/derived:${id}/${table}`;
+        els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${table}` : directUri));
+        appendText(`· ${countText}`);
+        const modeBadge = document.createElement("span");
+        modeBadge.className = "ds-badge";
+        modeBadge.textContent = meta?.materialized ? "Materialized" : "Live Virtual";
+        els.gridSubtitle.appendChild(modeBadge);
+        const rwBadge = document.createElement("span");
+        rwBadge.className = `ds-badge ${meta?.readOnly ? "ro" : "ok"}`;
+        rwBadge.textContent = meta?.readOnly ? "Read-Only" : "Editable";
+        els.gridSubtitle.appendChild(rwBadge);
     } else if (kind === "rest") {
         const exposed = findExposedForDatasource(`rest:${id}`).find(r => r.enabled);
         const directUri = `ds://${state.cellInfo.cellId}/rest:${id}/${meta.name}`;
@@ -1625,6 +1946,24 @@ function updateActiveSubtitle() {
 async function openSqlTable(datasourceId, tableName) {
     clearBanner();
     state.activeView = { kind: "sql", id: datasourceId, table: tableName };
+    state.schema = null;
+    resetPendingChanges();
+    resetViewGridState();
+    highlightActiveNav();
+    updateContextualControls();
+    els.paramsBar.classList.add("hidden");
+
+    await reloadActiveViewRows();
+}
+
+async function openDerivedTable(derivedSummary) {
+    clearBanner();
+    state.activeView = {
+        kind: "derived",
+        id: derivedSummary.id,
+        table: derivedSummary.tableName,
+        meta: derivedSummary
+    };
     state.schema = null;
     resetPendingChanges();
     resetViewGridState();
@@ -1693,6 +2032,43 @@ async function reloadActiveViewRows(options = {}) {
         state.virtualEnd = 0;
         updateContextualControls();
         els.gridTitle.textContent = `${id} / ${table}`;
+        updateActiveSubtitle();
+        renderPluginStrip(state.schema.attachedPlugins || []);
+        if (preserveFilterFocus) {
+            renderGridBody();
+        } else {
+            renderGrid();
+        }
+        updatePaginationBar();
+        if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
+            window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
+        }
+        return true;
+    } else if (kind === "derived") {
+        const qs = buildServerRowsQuery(cursor, true);
+        const rowsPromise = apiJson(`/api/v1/derived/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${qs}`, reqMeta(`Load derived:${id} / ${table}`));
+        const schemaPromise = (preserveSchema && state.schema)
+            ? Promise.resolve({ ok: true, data: state.schema })
+            : apiJson(`/api/v1/derived/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/schema`, reqMeta(`Load schema for derived:${id} / ${table}`));
+
+        const [schemaRes, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
+        if (reqSeq !== state.fetchSeq) return false;
+
+        if (!schemaRes.ok || !rowsRes.ok) {
+            if (!schemaRes.networkError && !rowsRes.networkError) {
+                showBanner("error", `Failed to load derived datasource: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
+            }
+            return false;
+        }
+
+        state.schema = schemaRes.data;
+        state.rows = rowsRes.data.rows || [];
+        state.pageInfo = rowsRes.data.pageInfo || null;
+        state.loadingMore = false;
+        state.virtualStart = 0;
+        state.virtualEnd = 0;
+        updateContextualControls();
+        els.gridTitle.textContent = `derived:${id} / ${table}`;
         updateActiveSubtitle();
         renderPluginStrip(state.schema.attachedPlugins || []);
         if (preserveFilterFocus) {
@@ -1946,6 +2322,8 @@ async function loadNextInfiniteChunk() {
         let url;
         if (kind === "sql") {
             url = `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${qs}`;
+        } else if (kind === "derived") {
+            url = `/api/v1/derived/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${qs}`;
         } else if (kind === "ds") {
             url = `/api/v1/ds/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${qs}`;
         } else if (kind === "endpoints" || kind === "system") {
@@ -2173,8 +2551,16 @@ function renderPluginStrip(plugins) {
 }
 
 function isEditableView() {
-    return state.activeView && (
-        state.activeView.kind === "sql" ||
+    if (!state.activeView) return false;
+    if (state.activeView.kind === "sql") {
+        const ds = (state.cellInfo?.datasources || []).find(d => d.id === state.activeView.id);
+        return !(ds && ds.readOnly);
+    }
+    if (state.activeView.kind === "derived") {
+        const meta = state.activeView.meta;
+        return Boolean(meta && meta.materialized && meta.editable && !meta.readOnly);
+    }
+    return (
         state.activeView.kind === "rest" ||
         (state.activeView.kind === "ds" && !state.activeView.meta?.readOnly) ||
         state.activeView.kind === "endpoints" ||
@@ -3357,6 +3743,9 @@ function buildMutationRowUrl(kind, id, table, pk = null) {
     if (kind === "sql") {
         return `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${pkSuffix}`;
     }
+    if (kind === "derived") {
+        return `/api/v1/derived/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${pkSuffix}`;
+    }
     if (kind === "ds") {
         return `/api/v1/ds/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${pkSuffix}`;
     }
@@ -3831,29 +4220,72 @@ async function handleModalSave() {
     }
 }
 
-// ==================== Connect SQL Database Modal ====================
+// ==================== Connect / Edit SQL Database Modal ====================
 
 function openConnectSqlModal() {
+    state.sqlEditingId = null;
+    if (els.sqlModalTitle) els.sqlModalTitle.textContent = "Connect SQL / JDBC Database";
+    if (els.sqlPresetRow) els.sqlPresetRow.classList.remove("hidden");
+    if (els.sqlDeleteBtn) els.sqlDeleteBtn.classList.add("hidden");
+    els.sqlConnectSubmit.textContent = "Connect Database";
+    els.sqlId.disabled = false;
     els.sqlId.value = "";
     els.sqlJdbcUrl.value = "";
     els.sqlDriver.value = "";
     els.sqlUser.value = "";
     els.sqlPass.value = "";
+    els.sqlPass.placeholder = "Optional";
     els.sqlReadonly.checked = false;
     els.sqlTestResult.className = "inline-status hidden";
     els.sqlTestResult.textContent = "";
     els.sqlModal.classList.remove("hidden");
 }
 
+async function openEditSqlModal(datasourceId) {
+    const res = await apiJson(`/api/v1/datasources/${encodeURIComponent(datasourceId)}/config`, {
+        actionLabel: `Load config for '${datasourceId}'`,
+        retryFn: () => openEditSqlModal(datasourceId),
+        isMutation: false
+    });
+    if (!res.ok) {
+        if (!res.networkError) {
+            showBanner("error", `Failed to load SQL config: ${res.data?.error || res.status}`);
+        }
+        return;
+    }
+    const cfg = res.data;
+    state.sqlEditingId = cfg.id;
+    if (els.sqlModalTitle) els.sqlModalTitle.textContent = `Edit SQL Datasource · ${cfg.id}`;
+    if (els.sqlPresetRow) els.sqlPresetRow.classList.add("hidden");
+    if (els.sqlDeleteBtn) els.sqlDeleteBtn.classList.remove("hidden");
+    els.sqlConnectSubmit.textContent = "Save Changes";
+    els.sqlId.value = cfg.id || "";
+    els.sqlId.disabled = true;
+    els.sqlJdbcUrl.value = cfg.jdbcUrl || "";
+    els.sqlDriver.value = cfg.driverClassName || "";
+    els.sqlUser.value = cfg.username || "";
+    els.sqlPass.value = "";
+    els.sqlPass.placeholder = cfg.hasPassword ? "(unchanged — enter to replace)" : "Optional";
+    els.sqlReadonly.checked = Boolean(cfg.readOnly);
+    els.sqlTestResult.className = "inline-status hidden";
+    els.sqlTestResult.textContent = "";
+    els.sqlModal.classList.remove("hidden");
+}
+
 function readSqlModalPayload() {
-    return {
+    const payload = {
         id: els.sqlId.value.trim(),
         jdbcUrl: els.sqlJdbcUrl.value.trim(),
         driverClassName: els.sqlDriver.value.trim() || null,
         username: els.sqlUser.value.trim() || null,
-        password: els.sqlPass.value || null,
         readOnly: els.sqlReadonly.checked
     };
+    if (els.sqlPass.value) {
+        payload.password = els.sqlPass.value;
+    } else if (!state.sqlEditingId) {
+        payload.password = null;
+    }
+    return payload;
 }
 
 async function testSqlConnection() {
@@ -3878,21 +4310,57 @@ async function testSqlConnection() {
 
 async function submitConnectSql() {
     const payload = readSqlModalPayload();
-    const res = await apiJson("/api/v1/datasources", {
-        method: "POST",
-        body: JSON.stringify(payload),
-        actionLabel: `Connect SQL datasource${payload.id ? ` '${payload.id}'` : ""}`,
-        retryFn: () => submitConnectSql(),
-        isMutation: true
-    });
+    const editingId = state.sqlEditingId;
+    const res = editingId
+        ? await apiJson(`/api/v1/datasources/${encodeURIComponent(editingId)}`, {
+            method: "PATCH",
+            body: JSON.stringify(payload),
+            actionLabel: `Update SQL datasource '${editingId}'`,
+            retryFn: () => submitConnectSql(),
+            isMutation: true
+        })
+        : await apiJson("/api/v1/datasources", {
+            method: "POST",
+            body: JSON.stringify(payload),
+            actionLabel: `Connect SQL datasource${payload.id ? ` '${payload.id}'` : ""}`,
+            retryFn: () => submitConnectSql(),
+            isMutation: true
+        });
     if (!res.ok) {
         els.sqlTestResult.className = "inline-status error";
-        els.sqlTestResult.textContent = res.data.error || `Failed to connect (${res.status})`;
+        els.sqlTestResult.textContent = res.data.error || `Failed to save (${res.status})`;
         return;
     }
     els.sqlModal.classList.add("hidden");
     await loadCellInfo();
-    showBanner("ok", `Connected SQL datasource '${payload.id}'.`);
+    if (editingId && state.activeView && state.activeView.kind === "sql" && state.activeView.id === editingId) {
+        await reloadActiveViewRows();
+    }
+    showBanner("ok", editingId
+        ? `Updated SQL datasource '${editingId}'.`
+        : `Connected SQL datasource '${payload.id}'.`);
+}
+
+async function disconnectSqlDatasource() {
+    const editingId = state.sqlEditingId;
+    if (!editingId) return;
+    const res = await apiJson(`/api/v1/datasources/${encodeURIComponent(editingId)}`, {
+        method: "DELETE",
+        actionLabel: `Disconnect SQL datasource '${editingId}'`,
+        retryFn: () => disconnectSqlDatasource(),
+        isMutation: true
+    });
+    if (!res.ok) {
+        els.sqlTestResult.className = "inline-status error";
+        els.sqlTestResult.textContent = res.data?.error || `Disconnect failed (${res.status})`;
+        return;
+    }
+    els.sqlModal.classList.add("hidden");
+    if (state.activeView && state.activeView.kind === "sql" && state.activeView.id === editingId) {
+        clearWorkspaceGrid();
+    }
+    await loadCellInfo();
+    showBanner("ok", `Disconnected SQL datasource '${editingId}'.`);
 }
 
 // ==================== Create SQL Table Modal ====================
@@ -4290,7 +4758,7 @@ function setExposeReadOnly(readOnly) {
 }
 
 function datasourceSupportsSqlQuery(datasourceId, kind) {
-    if (kind === "SQL") return true;
+    if (kind === "SQL" || kind === "DERIVED") return true;
     if (kind === "DS") {
         const bare = String(datasourceId || "").replace(/^ds:/i, "");
         const ds = (state.cellInfo?.dsDatasources || []).find(
@@ -4341,6 +4809,11 @@ async function fetchTablesForDatasource(datasourceId, preselectedTables = []) {
     const lower = datasourceId.toLowerCase();
     if (lower === "cell:system") {
         return (state.cellInfo?.systemDatasource?.tables || []).map(t => t.name);
+    }
+    if (lower.startsWith("derived:")) {
+        const bare = datasourceId.slice(8);
+        const d = (state.cellInfo?.derivedDatasources || []).find(x => x.id.toLowerCase() === bare.toLowerCase());
+        return d && d.tableName ? [d.tableName] : [];
     }
     if (lower.startsWith("rest:")) {
         const bare = datasourceId.slice(5);
@@ -4430,6 +4903,13 @@ function populateExposeDatasourceSelect(defaultDatasourceId = null) {
             value: ds.datasourceId || `ds:${ds.id}`,
             label: `${ds.datasourceId || "ds:" + ds.id} (ds:// · ${ds.cellId})`,
             kind: "DS"
+        });
+    }
+    for (const d of info.derivedDatasources || []) {
+        options.push({
+            value: d.datasourceId || `derived:${d.id}`,
+            label: `${d.datasourceId || "derived:" + d.id} (Derived · ${d.materialized ? "MAT" : "LIVE"})`,
+            kind: "DERIVED"
         });
     }
     for (const repo of info.gitRepos || []) {
@@ -4891,6 +5371,1001 @@ async function unlinkExternalDs(id) {
     showBanner("ok", `Unlinked external datasource ds:${id}.`);
 }
 
+// ==================== Datasheet Workspace Manager ====================
+
+function switchDsWsTab(tab) {
+    state.dsWsTab = tab;
+    const isWs = tab === "workspaces";
+    const isCreate = tab === "create";
+    const isImport = tab === "import";
+    if (els.dsWsTabBtnWorkspaces) els.dsWsTabBtnWorkspaces.classList.toggle("active", isWs);
+    if (els.dsWsTabBtnCreate) els.dsWsTabBtnCreate.classList.toggle("active", isCreate);
+    if (els.dsWsTabBtnImport) els.dsWsTabBtnImport.classList.toggle("active", isImport);
+    if (els.dsWsTabWorkspaces) els.dsWsTabWorkspaces.classList.toggle("hidden", !isWs);
+    if (els.dsWsTabCreate) els.dsWsTabCreate.classList.toggle("hidden", !isCreate);
+    if (els.dsWsTabImport) els.dsWsTabImport.classList.toggle("hidden", !isImport);
+}
+
+function setDsWsError(msg = "") {
+    if (!els.dsWsError) return;
+    if (!msg) {
+        els.dsWsError.textContent = "";
+        els.dsWsError.classList.add("hidden");
+    } else {
+        els.dsWsError.textContent = msg;
+        els.dsWsError.classList.remove("hidden");
+    }
+}
+
+function renderDatasheetModalList() {
+    if (!els.dsWsList) return;
+    const info = state.cellInfo || {};
+    const active = info.activeDatasheet || {};
+    if (els.dsWsEditName) els.dsWsEditName.value = active.name || active.id || "";
+    if (els.dsWsEditDesc) els.dsWsEditDesc.value = active.description || "";
+
+    els.dsWsList.innerHTML = "";
+    const list = info.datasheets || [];
+    for (const item of list) {
+        const card = document.createElement("div");
+        card.className = `ws-card${item.active ? " is-active" : ""}`;
+        card.dataset.datasheetId = item.id;
+
+        const infoDiv = document.createElement("div");
+        infoDiv.className = "ws-card-info";
+        const titleDiv = document.createElement("div");
+        titleDiv.className = "ws-card-title";
+        titleDiv.innerHTML = `${escapeHtml(item.name || item.id)} <code>${escapeHtml(item.id)}</code>${item.active ? `<span class="ds-badge ok">Active</span>` : ""}`;
+        infoDiv.appendChild(titleDiv);
+
+        const metaDiv = document.createElement("div");
+        metaDiv.className = "ws-card-meta";
+        const descPart = item.description ? ` · ${item.description}` : "";
+        metaDiv.textContent = `${item.sqlCount || 0} SQL · ${item.restCount || 0} REST · ${item.dsCount || 0} ds:// · ${item.derivedCount || 0} Derived${descPart}`;
+        infoDiv.appendChild(metaDiv);
+        card.appendChild(infoDiv);
+
+        const actionsDiv = document.createElement("div");
+        actionsDiv.className = "ws-card-actions";
+        if (!item.active) {
+            const actBtn = document.createElement("button");
+            actBtn.type = "button";
+            actBtn.className = "btn-mini";
+            actBtn.textContent = "Activate";
+            actBtn.addEventListener("click", () => void activateDatasheet(item.id));
+            actionsDiv.appendChild(actBtn);
+        }
+        const expBtn = document.createElement("button");
+        expBtn.type = "button";
+        expBtn.className = "btn-mini";
+        expBtn.textContent = "Export";
+        expBtn.addEventListener("click", () => void exportDatasheetManifest(item.id));
+        actionsDiv.appendChild(expBtn);
+
+        if (!item.active) {
+            const delBtn = document.createElement("button");
+            delBtn.type = "button";
+            delBtn.className = "btn-danger-mini";
+            delBtn.textContent = "Delete";
+            delBtn.addEventListener("click", () => void deleteDatasheetById(item.id));
+            actionsDiv.appendChild(delBtn);
+        }
+        card.appendChild(actionsDiv);
+        els.dsWsList.appendChild(card);
+    }
+}
+
+async function openDatasheetModal(initialTab = "workspaces") {
+    if (!els.datasheetModal) return;
+    setDsWsError("");
+    if (els.dsWsCreateId) els.dsWsCreateId.value = "";
+    if (els.dsWsCreateName) els.dsWsCreateName.value = "";
+    if (els.dsWsCreateDesc) els.dsWsCreateDesc.value = "";
+    if (els.dsWsCloneActive) els.dsWsCloneActive.checked = false;
+    if (els.dsWsImportOverwrite) els.dsWsImportOverwrite.checked = false;
+    renderDatasheetModalList();
+    switchDsWsTab(initialTab);
+    els.datasheetModal.classList.remove("hidden");
+    if (initialTab === "create" && els.dsWsCreateId) {
+        els.dsWsCreateId.focus();
+    }
+}
+
+async function activateDatasheet(id) {
+    if (!id) return;
+    setDsWsError("");
+    const res = await apiJson(`/api/v1/datasheets/${encodeURIComponent(id)}/activate`, {
+        method: "POST",
+        actionLabel: `Activate Datasheet '${id}'`,
+        retryFn: () => activateDatasheet(id),
+        isMutation: true
+    });
+    if (!res.ok) {
+        const msg = res.data?.error || `Failed to switch Datasheet (${res.status})`;
+        setDsWsError(msg);
+        showBanner("error", msg);
+        await loadCellInfo();
+        return;
+    }
+    if (els.datasheetModal && !els.datasheetModal.classList.contains("hidden")) {
+        els.datasheetModal.classList.add("hidden");
+    }
+    clearWorkspaceGrid();
+    await loadCellInfo();
+    showBanner("ok", `Switched active Datasheet to '${res.data.datasheet?.name || id}'.`);
+}
+
+async function submitCreateDatasheet() {
+    const id = (els.dsWsCreateId?.value || "").trim();
+    const name = (els.dsWsCreateName?.value || "").trim() || null;
+    const description = (els.dsWsCreateDesc?.value || "").trim() || null;
+    const cloneActive = Boolean(els.dsWsCloneActive?.checked);
+
+    setDsWsError("");
+    if (!id) {
+        setDsWsError("Datasheet ID is required (letters, numbers, '-', '_').");
+        return;
+    }
+
+    const res = await apiJson("/api/v1/datasheets", {
+        method: "POST",
+        body: JSON.stringify({ id, name, description, cloneActive, activate: true }),
+        actionLabel: `Create Datasheet '${id}'`,
+        retryFn: () => submitCreateDatasheet(),
+        isMutation: true
+    });
+    if (!res.ok) {
+        setDsWsError(res.data?.error || `Create Datasheet failed (${res.status})`);
+        return;
+    }
+    els.datasheetModal.classList.add("hidden");
+    clearWorkspaceGrid();
+    await loadCellInfo();
+    showBanner("ok", `${cloneActive ? "Cloned into" : "Created"} Datasheet '${res.data.datasheet?.name || id}'.`);
+}
+
+async function submitUpdateDatasheetMeta() {
+    const activeId = state.cellInfo?.activeDatasheet?.id || "default";
+    const name = (els.dsWsEditName?.value || "").trim();
+    const description = els.dsWsEditDesc?.value ?? "";
+    setDsWsError("");
+    if (!name) {
+        setDsWsError("Datasheet name must not be blank.");
+        return;
+    }
+    const res = await apiJson(`/api/v1/datasheets/${encodeURIComponent(activeId)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ name, description }),
+        actionLabel: `Update Datasheet '${activeId}' metadata`,
+        retryFn: () => submitUpdateDatasheetMeta(),
+        isMutation: true
+    });
+    if (!res.ok) {
+        setDsWsError(res.data?.error || `Update failed (${res.status})`);
+        return;
+    }
+    await loadCellInfo();
+    renderDatasheetModalList();
+    showBanner("ok", `Updated Datasheet '${activeId}' settings.`);
+}
+
+async function saveActiveDatasheetSnapshot() {
+    setDsWsError("");
+    const res = await apiJson("/api/v1/datasheets/active/save", {
+        method: "POST",
+        actionLabel: "Save Datasheet snapshot",
+        retryFn: () => saveActiveDatasheetSnapshot(),
+        isMutation: true
+    });
+    if (!res.ok) {
+        setDsWsError(res.data?.error || `Save failed (${res.status})`);
+        return;
+    }
+    await loadCellInfo();
+    renderDatasheetModalList();
+    showBanner("ok", `Saved Datasheet '${res.data.datasheet?.id || "active"}' to disk.`);
+}
+
+async function exportDatasheetManifest(targetId = null) {
+    const id = targetId || state.cellInfo?.activeDatasheet?.id || "default";
+    setDsWsError("");
+    const res = await apiJson(`/api/v1/datasheets/${encodeURIComponent(id)}/export`, {
+        actionLabel: `Export Datasheet '${id}'`,
+        retryFn: () => exportDatasheetManifest(targetId),
+        isMutation: false
+    });
+    if (!res.ok) {
+        setDsWsError(res.data?.error || `Export failed (${res.status})`);
+        return;
+    }
+    const jsonText = JSON.stringify(res.data, null, 2);
+    if (els.dsWsImportJson) {
+        els.dsWsImportJson.value = jsonText;
+    }
+    switchDsWsTab("import");
+    await copyText(jsonText);
+    showBanner("ok", `Exported Datasheet '${id}' manifest (secrets redacted).`);
+}
+
+async function importDatasheetJson() {
+    setDsWsError("");
+    const raw = (els.dsWsImportJson?.value || "").trim();
+    if (!raw) {
+        setDsWsError("Paste a Datasheet manifest JSON before importing.");
+        return;
+    }
+    let parsed;
+    try {
+        parsed = JSON.parse(raw);
+    } catch (err) {
+        setDsWsError(`Invalid JSON: ${err.message}`);
+        return;
+    }
+    const overwrite = Boolean(els.dsWsImportOverwrite?.checked);
+    const res = await apiJson("/api/v1/datasheets/import", {
+        method: "POST",
+        body: JSON.stringify({ datasheet: parsed, overwrite, activate: true }),
+        actionLabel: "Import Datasheet manifest",
+        retryFn: () => importDatasheetJson(),
+        isMutation: true
+    });
+    if (!res.ok) {
+        setDsWsError(res.data?.error || `Import failed (${res.status})`);
+        return;
+    }
+    els.datasheetModal.classList.add("hidden");
+    clearWorkspaceGrid();
+    await loadCellInfo();
+    showBanner("ok", `Imported and activated Datasheet '${res.data.datasheet?.name || res.data.activeDatasheetId}'.`);
+}
+
+async function deleteDatasheetById(id) {
+    setDsWsError("");
+    const res = await apiJson(`/api/v1/datasheets/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        actionLabel: `Delete Datasheet '${id}'`,
+        retryFn: () => deleteDatasheetById(id),
+        isMutation: true
+    });
+    if (!res.ok) {
+        setDsWsError(res.data?.error || `Delete failed (${res.status})`);
+        return;
+    }
+    await loadCellInfo();
+    renderDatasheetModalList();
+    showBanner("ok", `Deleted Datasheet '${id}'.`);
+}
+
+// ==================== Derived Datasources Modal ====================
+
+function listAllDatasourcesForDerivation(excludeDerivedId = null) {
+    const info = state.cellInfo || {};
+    const items = [];
+    for (const ds of info.datasources || []) {
+        items.push({ id: ds.id, label: `${ds.id} (SQL)`, queryable: true });
+    }
+    for (const rs of info.restDatasources || []) {
+        items.push({ id: `rest:${rs.id}`, label: `rest:${rs.id} (REST)`, queryable: false });
+    }
+    for (const ds of info.dsDatasources || []) {
+        items.push({
+            id: ds.datasourceId || `ds:${ds.id}`,
+            label: `${ds.datasourceId || "ds:" + ds.id} (ds://)`,
+            queryable: Boolean(ds.allowQuery)
+        });
+    }
+    for (const d of info.derivedDatasources || []) {
+        if (excludeDerivedId && d.id.toLowerCase() === excludeDerivedId.toLowerCase()) continue;
+        items.push({
+            id: d.datasourceId || `derived:${d.id}`,
+            label: `${d.datasourceId || "derived:" + d.id} (Derived)`,
+            queryable: true
+        });
+    }
+    for (const repo of info.gitRepos || []) {
+        items.push({ id: `git:${repo}`, label: `git:${repo} (Git)`, queryable: false });
+    }
+    if (info.systemDatasource) {
+        items.push({ id: info.systemDatasource.id || "cell:system", label: "cell:system (System)", queryable: true });
+    }
+    return items;
+}
+
+function populateDeriveSingleSourceSelect(selectedId = null) {
+    if (!els.deriveSourceDs) return;
+    const sources = listAllDatasourcesForDerivation(state.deriveEditingId).filter(s => s.queryable);
+    els.deriveSourceDs.innerHTML = "";
+    for (const s of sources) {
+        const opt = document.createElement("option");
+        opt.value = s.id;
+        opt.textContent = s.label;
+        els.deriveSourceDs.appendChild(opt);
+    }
+    if (selectedId && sources.some(s => s.id === selectedId)) {
+        els.deriveSourceDs.value = selectedId;
+    }
+}
+
+function syncDeriveKindAndEditableUi() {
+    const kind = els.deriveKind?.value || "CROSS_SOURCE_SQL";
+    const isSingle = kind === "SQL_QUERY";
+    if (els.deriveSingleSourceWrap) els.deriveSingleSourceWrap.classList.toggle("hidden", !isSingle);
+    if (els.deriveInputsWrap) els.deriveInputsWrap.classList.toggle("hidden", isSingle);
+
+    const mat = Boolean(els.deriveMaterialized?.checked);
+    const ro = Boolean(els.deriveReadonly?.checked);
+    const canEdit = mat && !ro;
+    if (els.deriveEditable) {
+        els.deriveEditable.disabled = !canEdit;
+        if (!canEdit) els.deriveEditable.checked = false;
+    }
+    if (els.deriveEditableWrap) {
+        els.deriveEditableWrap.classList.toggle("is-disabled", !canEdit);
+    }
+}
+
+function setDeriveError(msg = "") {
+    if (!els.deriveError) return;
+    if (!msg) {
+        els.deriveError.textContent = "";
+        els.deriveError.classList.add("hidden");
+    } else {
+        els.deriveError.textContent = msg;
+        els.deriveError.classList.remove("hidden");
+    }
+}
+
+async function addDeriveInputRow(defaults = {}) {
+    if (!els.deriveInputsList) return;
+    const row = document.createElement("div");
+    row.className = "derive-input-row";
+
+    const aliasInput = document.createElement("input");
+    aliasInput.type = "text";
+    aliasInput.className = "derive-in-alias";
+    aliasInput.placeholder = "alias";
+    aliasInput.value = defaults.alias || "";
+
+    const dsSelect = document.createElement("select");
+    dsSelect.className = "derive-in-ds";
+    const sources = listAllDatasourcesForDerivation(state.deriveEditingId);
+    for (const s of sources) {
+        const opt = document.createElement("option");
+        opt.value = s.id;
+        opt.textContent = s.label;
+        dsSelect.appendChild(opt);
+    }
+    if (defaults.datasourceId && sources.some(s => s.id === defaults.datasourceId)) {
+        dsSelect.value = defaults.datasourceId;
+    }
+
+    const tableSelect = document.createElement("select");
+    tableSelect.className = "derive-in-table";
+
+    const loadTablesForRow = async (preferredTable = null) => {
+        const dsId = dsSelect.value;
+        const tables = await fetchTablesForDatasource(dsId, []);
+        tableSelect.innerHTML = "";
+        for (const t of tables) {
+            const opt = document.createElement("option");
+            opt.value = t;
+            opt.textContent = t;
+            tableSelect.appendChild(opt);
+        }
+        if (preferredTable && tables.includes(preferredTable)) {
+            tableSelect.value = preferredTable;
+        }
+        if (!aliasInput.value.trim() || aliasInput.dataset.autoAlias === aliasInput.value.trim()) {
+            const chosen = tableSelect.value || "src";
+            const slug = chosen.toLowerCase().replace(/[^a-z0-9_]+/g, "_");
+            aliasInput.value = slug;
+            aliasInput.dataset.autoAlias = slug;
+        }
+    };
+
+    dsSelect.addEventListener("change", () => void loadTablesForRow(null));
+    tableSelect.addEventListener("change", () => {
+        if (!aliasInput.value.trim() || aliasInput.dataset.autoAlias === aliasInput.value.trim()) {
+            const slug = (tableSelect.value || "src").toLowerCase().replace(/[^a-z0-9_]+/g, "_");
+            aliasInput.value = slug;
+            aliasInput.dataset.autoAlias = slug;
+        }
+    });
+
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "btn-danger-mini";
+    removeBtn.textContent = "×";
+    removeBtn.title = "Remove input";
+    removeBtn.addEventListener("click", () => row.remove());
+
+    row.append(aliasInput, dsSelect, tableSelect, removeBtn);
+    els.deriveInputsList.appendChild(row);
+    await loadTablesForRow(defaults.tableName || null);
+}
+
+async function openCreateDerivedModal() {
+    if (!els.deriveModal) return;
+    state.deriveEditingId = null;
+    if (els.deriveModalTitle) els.deriveModalTitle.textContent = "Create Derived Datasource";
+    els.deriveId.value = "";
+    els.deriveId.disabled = false;
+    els.deriveTable.value = "Results";
+    els.deriveKind.value = "CROSS_SOURCE_SQL";
+    populateDeriveSingleSourceSelect(getActiveDatasourceId() || null);
+    els.deriveInputsList.innerHTML = "";
+
+    const defaultDs = getActiveDatasourceId() || (state.cellInfo?.datasources?.[0]?.id || "");
+    const defaultTable = state.activeView?.table || null;
+    if (defaultDs) {
+        await addDeriveInputRow({
+            alias: defaultTable ? defaultTable.toLowerCase().replace(/[^a-z0-9_]+/g, "_") : "src",
+            datasourceId: defaultDs,
+            tableName: defaultTable
+        });
+    } else {
+        await addDeriveInputRow({});
+    }
+    const firstAlias = els.deriveInputsList.querySelector(".derive-in-alias")?.value || "src";
+    els.deriveSql.value = `SELECT * FROM ${firstAlias}`;
+    els.derivePk.value = "";
+    els.deriveDescription.value = "";
+    els.deriveMaterialized.checked = false;
+    els.deriveEditable.checked = false;
+    els.deriveReadonly.checked = false;
+    if (els.deriveDeleteBtn) els.deriveDeleteBtn.classList.add("hidden");
+    els.deriveSubmit.textContent = "Create Derived Datasource";
+    els.derivePreviewBox.classList.add("hidden");
+    els.derivePreviewBox.innerHTML = "";
+    setDeriveError("");
+    syncDeriveKindAndEditableUi();
+    els.deriveModal.classList.remove("hidden");
+    els.deriveId.focus();
+}
+
+async function openEditDerivedModal(derivedSummary) {
+    if (!els.deriveModal || !derivedSummary) return;
+    state.deriveEditingId = derivedSummary.id;
+    if (els.deriveModalTitle) els.deriveModalTitle.textContent = `Edit Derived Datasource · derived:${derivedSummary.id}`;
+    els.deriveId.value = derivedSummary.id;
+    els.deriveId.disabled = true;
+    els.deriveTable.value = derivedSummary.tableName || "Results";
+    els.deriveKind.value = derivedSummary.kind || "CROSS_SOURCE_SQL";
+    populateDeriveSingleSourceSelect(derivedSummary.sourceDatasourceId || null);
+    els.deriveInputsList.innerHTML = "";
+    for (const inp of derivedSummary.inputs || []) {
+        await addDeriveInputRow(inp);
+    }
+    if ((derivedSummary.inputs || []).length === 0 && els.deriveKind.value === "CROSS_SOURCE_SQL") {
+        await addDeriveInputRow({});
+    }
+    els.deriveSql.value = derivedSummary.sql || "";
+    els.derivePk.value = derivedSummary.primaryKeyColumn || "";
+    els.deriveDescription.value = derivedSummary.description || "";
+    els.deriveMaterialized.checked = Boolean(derivedSummary.materialized);
+    els.deriveReadonly.checked = Boolean(derivedSummary.configuredReadOnly);
+    els.deriveEditable.checked = Boolean(derivedSummary.editable);
+    if (els.deriveDeleteBtn) els.deriveDeleteBtn.classList.remove("hidden");
+    els.deriveSubmit.textContent = "Save Derived Changes";
+    els.derivePreviewBox.classList.add("hidden");
+    els.derivePreviewBox.innerHTML = "";
+    setDeriveError("");
+    syncDeriveKindAndEditableUi();
+    els.deriveModal.classList.remove("hidden");
+}
+
+function readDerivedPayload() {
+    const id = els.deriveId.value.trim();
+    const tableName = els.deriveTable.value.trim() || "Results";
+    const kind = els.deriveKind.value;
+    const sourceDatasourceId = kind === "SQL_QUERY" ? (els.deriveSourceDs.value || null) : null;
+    const inputs = [];
+    if (kind === "CROSS_SOURCE_SQL") {
+        for (const row of els.deriveInputsList.querySelectorAll(".derive-input-row")) {
+            const alias = row.querySelector(".derive-in-alias").value.trim();
+            const datasourceId = row.querySelector(".derive-in-ds").value;
+            const table = row.querySelector(".derive-in-table").value;
+            if (alias && datasourceId && table) {
+                inputs.push({ alias, datasourceId, tableName: table });
+            }
+        }
+    }
+    return {
+        id: id || (state.deriveEditingId || ""),
+        tableName,
+        kind,
+        sourceDatasourceId,
+        inputs,
+        sql: els.deriveSql.value.trim(),
+        primaryKeyColumn: els.derivePk.value.trim() || null,
+        materialized: Boolean(els.deriveMaterialized.checked),
+        editable: Boolean(els.deriveMaterialized.checked && els.deriveEditable.checked && !els.deriveReadonly.checked),
+        readOnly: Boolean(els.deriveReadonly.checked),
+        description: els.deriveDescription.value.trim() || null
+    };
+}
+
+async function previewDerivedDatasource() {
+    setDeriveError("");
+    const payload = readDerivedPayload();
+    if (!payload.id) payload.id = "preview-temp";
+    if (!payload.sql) {
+        setDeriveError("SQL query is required.");
+        return;
+    }
+    els.derivePreviewBox.classList.remove("hidden");
+    els.derivePreviewBox.innerHTML = `<span class="form-hint">Running derivation preview…</span>`;
+    const res = await apiJson("/api/v1/derived/preview", {
+        method: "POST",
+        body: JSON.stringify(payload),
+        actionLabel: "Preview derived datasource",
+        retryFn: () => previewDerivedDatasource(),
+        isMutation: false
+    });
+    if (!res.ok) {
+        els.derivePreviewBox.classList.add("hidden");
+        setDeriveError(res.data?.error || `Preview failed (${res.status})`);
+        return;
+    }
+    const schemaCols = Array.isArray(res.data.schema?.columns) ? res.data.schema.columns : [];
+    const cols = schemaCols.length > 0
+        ? schemaCols.map(c => ({ name: c.name, datasheetType: c.datasheetType || "" }))
+        : (res.data.columns || []).map(c => typeof c === "string"
+            ? { name: c, datasheetType: "" }
+            : { name: c?.name || "", datasheetType: c?.datasheetType || "" });
+    const rows = res.data.rows || [];
+    const total = res.data.rowCount ?? rows.length;
+    const headHtml = cols.map(c =>
+        `<th>${escapeHtml(c.name)}${c.datasheetType ? ` <small>(${escapeHtml(c.datasheetType)})</small>` : ""}</th>`
+    ).join("");
+    const sample = rows.slice(0, 5);
+    const bodyHtml = sample.map(r =>
+        `<tr>${cols.map(c => `<td>${escapeHtml(r[c.name] == null ? "" : String(r[c.name]))}</td>`).join("")}</tr>`
+    ).join("");
+    els.derivePreviewBox.innerHTML = `
+        <div><strong>Preview:</strong> ${total} row(s), ${cols.length} column(s)${rows.length > 5 ? " (showing first 5)" : ""}</div>
+        <div style="overflow-x:auto"><table class="preview-mini-table"><thead><tr>${headHtml}</tr></thead><tbody>${bodyHtml}</tbody></table></div>
+    `;
+}
+
+async function submitDerivedDatasource() {
+    setDeriveError("");
+    const payload = readDerivedPayload();
+    const editingId = state.deriveEditingId;
+    if (!editingId && !payload.id) {
+        setDeriveError("Derived ID is required.");
+        return;
+    }
+    if (!payload.sql) {
+        setDeriveError("SQL query is required.");
+        return;
+    }
+    const res = editingId
+        ? await apiJson(`/api/v1/derived/${encodeURIComponent(editingId)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ ...payload, refresh: true }),
+            actionLabel: `Update derived:${editingId}`,
+            retryFn: () => submitDerivedDatasource(),
+            isMutation: true
+        })
+        : await apiJson("/api/v1/derived", {
+            method: "POST",
+            body: JSON.stringify({ ...payload, refresh: true }),
+            actionLabel: `Create derived:${payload.id}`,
+            retryFn: () => submitDerivedDatasource(),
+            isMutation: true
+        });
+    if (!res.ok) {
+        setDeriveError(res.data?.error || `Save derived datasource failed (${res.status})`);
+        return;
+    }
+    els.deriveModal.classList.add("hidden");
+    await loadCellInfo();
+    const saved = (state.cellInfo?.derivedDatasources || []).find(d => d.id === res.data.id);
+    if (saved) {
+        await openDerivedTable(saved);
+    }
+    showBanner("ok", editingId
+        ? `Updated derived:${editingId}.`
+        : `Created derived:${res.data.id} (${res.data.tableName}).`);
+}
+
+async function refreshDerivedDatasource(id) {
+    const res = await apiJson(`/api/v1/derived/${encodeURIComponent(id)}/refresh`, {
+        method: "POST",
+        actionLabel: `Refresh derived:${id}`,
+        retryFn: () => refreshDerivedDatasource(id),
+        isMutation: true
+    });
+    if (!res.ok) {
+        if (!res.networkError) {
+            showBanner("error", `Failed to refresh derived:${id}: ${res.data?.error || res.status}`);
+        }
+        return;
+    }
+    await loadCellInfo();
+    if (state.activeView && state.activeView.kind === "derived" && state.activeView.id === id) {
+        const updated = (state.cellInfo?.derivedDatasources || []).find(d => d.id === id);
+        if (updated) {
+            state.activeView.meta = updated;
+            state.activeView.table = updated.tableName;
+        }
+        await reloadActiveViewRows();
+    }
+    showBanner("ok", `Refreshed derived:${id} (${res.data.lastRowCount ?? 0} row(s)).`);
+}
+
+async function deleteDerivedDatasource(id) {
+    const res = await apiJson(`/api/v1/derived/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        actionLabel: `Delete derived:${id}`,
+        retryFn: () => deleteDerivedDatasource(id),
+        isMutation: true
+    });
+    if (!res.ok) {
+        if (!res.networkError) {
+            showBanner("error", `Failed to delete derived:${id}: ${res.data?.error || res.status}`);
+        }
+        return;
+    }
+    if (els.deriveModal && !els.deriveModal.classList.contains("hidden") && state.deriveEditingId === id) {
+        els.deriveModal.classList.add("hidden");
+    }
+    if (state.activeView && state.activeView.kind === "derived" && state.activeView.id === id) {
+        clearWorkspaceGrid();
+    }
+    await loadCellInfo();
+    showBanner("ok", `Deleted derived datasource derived:${id}.`);
+}
+
+// ==================== SQL Schema Management Modal ====================
+
+function setSchemaError(msg = "") {
+    if (!els.schemaError) return;
+    if (!msg) {
+        els.schemaError.textContent = "";
+        els.schemaError.classList.add("hidden");
+    } else {
+        els.schemaError.textContent = msg;
+        els.schemaError.classList.remove("hidden");
+    }
+}
+
+function renderSchemaColumnsEditor() {
+    if (!els.schemaColumnsList || !state.schema) return;
+    els.schemaColumnsList.innerHTML = "";
+    const cols = state.schema.columns || [];
+    for (const col of cols) {
+        const row = document.createElement("div");
+        row.className = "schema-col-row";
+        row.dataset.columnName = col.name;
+
+        const nameSpan = document.createElement("div");
+        nameSpan.className = "schema-col-name";
+        nameSpan.textContent = col.name;
+        nameSpan.title = col.name;
+
+        const typeSpan = document.createElement("span");
+        typeSpan.className = "ds-badge";
+        typeSpan.textContent = col.primaryKey ? `${col.datasheetType}·PK` : col.datasheetType;
+
+        const renameInput = document.createElement("input");
+        renameInput.type = "text";
+        renameInput.className = "schema-col-rename-input";
+        renameInput.value = col.name;
+        renameInput.setAttribute("aria-label", `New name for column ${col.name}`);
+
+        const renameBtn = document.createElement("button");
+        renameBtn.type = "button";
+        renameBtn.className = "btn-mini";
+        renameBtn.textContent = "Rename";
+        renameBtn.addEventListener("click", () => void submitRenameColumn(col.name, renameInput.value));
+
+        const dropBtn = document.createElement("button");
+        dropBtn.type = "button";
+        dropBtn.className = "btn-danger-mini";
+        dropBtn.textContent = "Drop";
+        dropBtn.disabled = Boolean(col.primaryKey || cols.length <= 1);
+        dropBtn.title = col.primaryKey ? "Cannot drop primary key column" : "Drop column";
+        dropBtn.addEventListener("click", () => void submitDropColumn(col.name));
+
+        row.append(nameSpan, typeSpan, renameInput, renameBtn, dropBtn);
+        els.schemaColumnsList.appendChild(row);
+    }
+}
+
+function openSchemaModal() {
+    if (!canAddColumns() || !els.schemaModal) return;
+    const { id, table } = state.activeView;
+    setSchemaError("");
+    if (els.schemaModalTitle) els.schemaModalTitle.textContent = `Manage Schema · ${id} / ${table}`;
+    if (els.schemaRenameTableInput) els.schemaRenameTableInput.value = table;
+    renderSchemaColumnsEditor();
+    els.schemaModal.classList.remove("hidden");
+}
+
+async function submitRenameTable() {
+    if (!canAddColumns()) return;
+    const { id, table } = state.activeView;
+    const newTableName = (els.schemaRenameTableInput?.value || "").trim();
+    setSchemaError("");
+    if (!newTableName) {
+        setSchemaError("New table name is required.");
+        return;
+    }
+    const res = await apiJson(
+        `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}`,
+        {
+            method: "PATCH",
+            body: JSON.stringify({ newTableName }),
+            actionLabel: `Rename table '${table}' to '${newTableName}'`,
+            retryFn: () => submitRenameTable(),
+            isMutation: true
+        }
+    );
+    if (!res.ok) {
+        setSchemaError(res.data?.error || `Rename table failed (${res.status})`);
+        return;
+    }
+    const finalName = res.data.tableName || newTableName;
+    els.schemaModal.classList.add("hidden");
+    await loadCellInfo();
+    await openSqlTable(id, finalName);
+    showBanner("ok", `Renamed table '${table}' to '${finalName}'.`);
+}
+
+async function submitRenameColumn(oldName, newNameRaw) {
+    if (!canAddColumns()) return;
+    const { id, table } = state.activeView;
+    const newName = String(newNameRaw || "").trim();
+    setSchemaError("");
+    if (!newName || newName === oldName) {
+        setSchemaError("Enter a different column name before renaming.");
+        return;
+    }
+    const res = await apiJson(
+        `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/columns/${encodeURIComponent(oldName)}`,
+        {
+            method: "PATCH",
+            body: JSON.stringify({ newName }),
+            actionLabel: `Rename column '${oldName}' to '${newName}'`,
+            retryFn: () => submitRenameColumn(oldName, newNameRaw),
+            isMutation: true
+        }
+    );
+    if (!res.ok) {
+        setSchemaError(res.data?.error || `Rename column failed (${res.status})`);
+        return;
+    }
+    await reloadActiveViewRows();
+    renderSchemaColumnsEditor();
+    showBanner("ok", `Renamed column '${oldName}' to '${newName}'.`);
+}
+
+async function submitDropColumn(colName) {
+    if (!canAddColumns()) return;
+    const { id, table } = state.activeView;
+    setSchemaError("");
+    const res = await apiJson(
+        `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/columns/${encodeURIComponent(colName)}`,
+        {
+            method: "DELETE",
+            actionLabel: `Drop column '${colName}' from ${table}`,
+            retryFn: () => submitDropColumn(colName),
+            isMutation: true
+        }
+    );
+    if (!res.ok) {
+        setSchemaError(res.data?.error || `Drop column failed (${res.status})`);
+        return;
+    }
+    await reloadActiveViewRows();
+    renderSchemaColumnsEditor();
+    showBanner("ok", `Dropped column '${colName}' from ${table}.`);
+}
+
+async function submitDropTable() {
+    if (!canAddColumns()) return;
+    const { id, table } = state.activeView;
+    setSchemaError("");
+    const res = await apiJson(
+        `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}`,
+        {
+            method: "DELETE",
+            actionLabel: `Drop table '${table}' from '${id}'`,
+            retryFn: () => submitDropTable(),
+            isMutation: true
+        }
+    );
+    if (!res.ok) {
+        setSchemaError(res.data?.error || `Drop table failed (${res.status})`);
+        return;
+    }
+    els.schemaModal.classList.add("hidden");
+    clearWorkspaceGrid();
+    await loadCellInfo();
+    showBanner("ok", `Dropped table '${table}' from '${id}'.`);
+}
+
+// ==================== Edit REST & Edit ds:// Modals ====================
+
+function setEditRestError(msg = "") {
+    if (!els.editRestError) return;
+    if (!msg) {
+        els.editRestError.textContent = "";
+        els.editRestError.classList.add("hidden");
+    } else {
+        els.editRestError.textContent = msg;
+        els.editRestError.classList.remove("hidden");
+    }
+}
+
+async function openEditRestModal(restId) {
+    if (!els.editRestModal) return;
+    const res = await apiJson(`/api/v1/rest/${encodeURIComponent(restId)}/config`, {
+        actionLabel: `Load config for rest:${restId}`,
+        retryFn: () => openEditRestModal(restId),
+        isMutation: false
+    });
+    if (!res.ok) {
+        if (!res.networkError) {
+            showBanner("error", `Failed to load REST config: ${res.data?.error || res.status}`);
+        }
+        return;
+    }
+    const cfg = res.data;
+    state.restEditingId = cfg.id;
+    if (els.editRestTitle) els.editRestTitle.textContent = `Edit REST Datasource · rest:${cfg.id}`;
+    els.editRestBaseUrl.value = cfg.baseUrl || "";
+    els.editRestAuthType.value = cfg.authType || "NONE";
+    els.editRestAuthToken.value = cfg.hasAuthToken ? "***" : "";
+    els.editRestAuthHeader.value = cfg.authHeader || "";
+    els.editRestReadonly.checked = Boolean(cfg.readOnly);
+    els.editRestResourcesJson.value = JSON.stringify({
+        resources: cfg.resources || [],
+        operations: cfg.operations || []
+    }, null, 2);
+    setEditRestError("");
+    els.editRestModal.classList.remove("hidden");
+}
+
+async function submitEditRest() {
+    const restId = state.restEditingId;
+    if (!restId) return;
+    setEditRestError("");
+
+    let parsed;
+    try {
+        parsed = JSON.parse(els.editRestResourcesJson.value);
+    } catch (err) {
+        setEditRestError(`Invalid JSON: ${err.message}`);
+        return;
+    }
+    const resources = Array.isArray(parsed) ? parsed : (parsed.resources || []);
+    const operations = Array.isArray(parsed) ? undefined : parsed.operations;
+    const tokenVal = els.editRestAuthToken.value;
+    const payload = {
+        baseUrl: els.editRestBaseUrl.value.trim(),
+        authType: els.editRestAuthType.value,
+        authHeader: els.editRestAuthHeader.value.trim() || null,
+        readOnly: Boolean(els.editRestReadonly.checked),
+        resources
+    };
+    if (operations !== undefined) {
+        payload.operations = operations;
+    }
+    if (tokenVal === "") {
+        payload.clearAuthToken = true;
+    } else if (tokenVal !== "***") {
+        payload.authToken = tokenVal;
+    }
+
+    const res = await apiJson(`/api/v1/rest/${encodeURIComponent(restId)}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+        actionLabel: `Update rest:${restId}`,
+        retryFn: () => submitEditRest(),
+        isMutation: true
+    });
+    if (!res.ok) {
+        setEditRestError(res.data?.error || `Update REST failed (${res.status})`);
+        return;
+    }
+    els.editRestModal.classList.add("hidden");
+    await loadCellInfo();
+    if (state.activeView && (state.activeView.kind === "rest" || state.activeView.kind === "rest-ops") && state.activeView.id === restId) {
+        const updated = (state.cellInfo?.restDatasources || []).find(r => r.id === restId);
+        if (state.activeView.kind === "rest" && updated) {
+            const matchRes = (updated.resources || []).find(r => r.name === state.activeView.table);
+            if (matchRes) {
+                state.activeView.meta = matchRes;
+                await reloadActiveViewRows();
+            } else {
+                clearWorkspaceGrid();
+            }
+        } else if (updated) {
+            openRestOperationsGrid(updated);
+        }
+    }
+    showBanner("ok", `Updated REST datasource rest:${restId}.`);
+}
+
+async function deleteRestDatasource() {
+    const restId = state.restEditingId;
+    if (!restId) return;
+    setEditRestError("");
+    const res = await apiJson(`/api/v1/rest/${encodeURIComponent(restId)}`, {
+        method: "DELETE",
+        actionLabel: `Unlink rest:${restId}`,
+        retryFn: () => deleteRestDatasource(),
+        isMutation: true
+    });
+    if (!res.ok) {
+        setEditRestError(res.data?.error || `Unlink failed (${res.status})`);
+        return;
+    }
+    els.editRestModal.classList.add("hidden");
+    if (state.activeView && (state.activeView.kind === "rest" || state.activeView.kind === "rest-ops") && state.activeView.id === restId) {
+        clearWorkspaceGrid();
+    }
+    await loadCellInfo();
+    showBanner("ok", `Unlinked REST datasource rest:${restId}.`);
+}
+
+function setEditDsError(msg = "") {
+    if (!els.editDsError) return;
+    if (!msg) {
+        els.editDsError.textContent = "";
+        els.editDsError.classList.add("hidden");
+    } else {
+        els.editDsError.textContent = msg;
+        els.editDsError.classList.remove("hidden");
+    }
+}
+
+function openEditDsModal(dsSummary) {
+    if (!els.editDsModal || !dsSummary) return;
+    state.dsEditingId = dsSummary.id;
+    if (els.editDsTitle) els.editDsTitle.textContent = `Edit Linked ds:// · ${dsSummary.datasourceId || "ds:" + dsSummary.id}`;
+    els.editDsUri.value = dsSummary.resourceUri || "";
+    els.editDsPeerUrl.value = dsSummary.peerBaseUrl || "";
+    els.editDsDescription.value = dsSummary.description || "";
+    els.editDsReadonly.checked = Boolean(dsSummary.configuredReadOnly ?? dsSummary.readOnly);
+    els.editDsRefresh.checked = true;
+    setEditDsError("");
+    els.editDsModal.classList.remove("hidden");
+}
+
+async function submitEditDs() {
+    const id = state.dsEditingId;
+    if (!id) return;
+    setEditDsError("");
+    const res = await apiJson(`/api/v1/ds/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+            peerBaseUrl: els.editDsPeerUrl.value.trim() || null,
+            description: els.editDsDescription.value.trim(),
+            readOnly: Boolean(els.editDsReadonly.checked),
+            refresh: Boolean(els.editDsRefresh.checked)
+        }),
+        actionLabel: `Update ds:${id}`,
+        retryFn: () => submitEditDs(),
+        isMutation: true
+    });
+    if (!res.ok) {
+        setEditDsError(res.data?.error || `Update ds:// failed (${res.status})`);
+        return;
+    }
+    els.editDsModal.classList.add("hidden");
+    await loadCellInfo();
+    if (state.activeView && state.activeView.kind === "ds" && state.activeView.id === id) {
+        const updated = (state.cellInfo?.dsDatasources || []).find(d => d.id === id);
+        if (updated) state.activeView.meta = updated;
+        await reloadActiveViewRows();
+    }
+    showBanner("ok", `Updated linked resource ds:${id}.`);
+}
+
 // ==================== Event Listeners ====================
 
 els.refreshBtn.addEventListener("click", async () => {
@@ -4950,6 +6425,24 @@ if (els.shareActiveDsBtn) {
         }
     });
 }
+if (els.refreshDerivedBtn) {
+    els.refreshDerivedBtn.addEventListener("click", () => {
+        if (state.activeView && state.activeView.kind === "derived") {
+            void refreshDerivedDatasource(state.activeView.id);
+        }
+    });
+}
+if (els.editDerivedBtn) {
+    els.editDerivedBtn.addEventListener("click", () => {
+        if (state.activeView && state.activeView.kind === "derived") {
+            const current = (state.cellInfo?.derivedDatasources || []).find(d => d.id === state.activeView.id) || state.activeView.meta;
+            if (current) void openEditDerivedModal(current);
+        }
+    });
+}
+if (els.manageSchemaBtn) {
+    els.manageSchemaBtn.addEventListener("click", openSchemaModal);
+}
 els.addColumnBtn.addEventListener("click", openAddColumnModal);
 els.addRowBtn.addEventListener("click", addPendingRow);
 els.discardBtn.addEventListener("click", discardAllPendingChanges);
@@ -4961,9 +6454,40 @@ els.linkRestBtn.addEventListener("click", openLinkRestModal);
 if (els.linkDsBtn) {
     els.linkDsBtn.addEventListener("click", openLinkDsModal);
 }
+if (els.deriveDsBtn) {
+    els.deriveDsBtn.addEventListener("click", () => void openCreateDerivedModal());
+}
 if (els.exposeResourceBtn) {
     els.exposeResourceBtn.addEventListener("click", () => void openExposeResourceModal());
 }
+
+// Datasheet switcher & Workspace Modal events
+if (els.datasheetSelect) {
+    els.datasheetSelect.addEventListener("change", () => {
+        const chosen = els.datasheetSelect.value;
+        const current = state.cellInfo?.activeDatasheet?.id;
+        if (chosen && chosen !== current) {
+            void activateDatasheet(chosen);
+        }
+    });
+}
+if (els.newDatasheetBtn) {
+    els.newDatasheetBtn.addEventListener("click", () => void openDatasheetModal("create"));
+}
+if (els.manageDatasheetBtn) {
+    els.manageDatasheetBtn.addEventListener("click", () => void openDatasheetModal("workspaces"));
+}
+if (els.dsWsModalClose) {
+    els.dsWsModalClose.addEventListener("click", () => els.datasheetModal.classList.add("hidden"));
+}
+if (els.dsWsTabBtnWorkspaces) els.dsWsTabBtnWorkspaces.addEventListener("click", () => switchDsWsTab("workspaces"));
+if (els.dsWsTabBtnCreate) els.dsWsTabBtnCreate.addEventListener("click", () => switchDsWsTab("create"));
+if (els.dsWsTabBtnImport) els.dsWsTabBtnImport.addEventListener("click", () => switchDsWsTab("import"));
+if (els.dsWsSaveMetaBtn) els.dsWsSaveMetaBtn.addEventListener("click", () => void submitUpdateDatasheetMeta());
+if (els.dsWsSaveSnapshotBtn) els.dsWsSaveSnapshotBtn.addEventListener("click", () => void saveActiveDatasheetSnapshot());
+if (els.dsWsCreateSubmit) els.dsWsCreateSubmit.addEventListener("click", () => void submitCreateDatasheet());
+if (els.dsWsExportBtn) els.dsWsExportBtn.addEventListener("click", () => void exportDatasheetManifest());
+if (els.dsWsImportSubmit) els.dsWsImportSubmit.addEventListener("click", () => void importDatasheetJson());
 
 // Pagination mode toggle & cursor navigation events
 els.modePagesBtn.addEventListener("click", () => void setPaginationMode("pages"));
@@ -5064,8 +6588,12 @@ document.addEventListener("keydown", (e) => {
     const target = e.target;
     const tag = target && target.tagName ? target.tagName.toUpperCase() : "";
     const inEditable = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(target && target.isContentEditable);
-    const anyModalOpen = [els.codeModal, els.sqlModal, els.tableModal, els.addColModal, els.restModal, els.exposeModal, els.dsModal, els.connectionModal]
-        .some(m => m && !m.classList.contains("hidden"));
+    const anyModalOpen = [
+        els.codeModal, els.sqlModal, els.tableModal, els.addColModal,
+        els.restModal, els.exposeModal, els.dsModal,
+        els.datasheetModal, els.deriveModal, els.schemaModal,
+        els.editRestModal, els.editDsModal, els.connectionModal
+    ].some(m => m && !m.classList.contains("hidden"));
     if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !inEditable && !anyModalOpen && !els.gridBar.classList.contains("hidden")) {
         e.preventDefault();
         els.gridSearchInput.focus();
@@ -5076,7 +6604,7 @@ document.addEventListener("keydown", (e) => {
 els.modalClose.addEventListener("click", () => els.codeModal.classList.add("hidden"));
 els.modalCommitBtn.addEventListener("click", handleModalSave);
 
-// SQL Connect modal events
+// SQL Connect / Edit modal events
 els.sqlModalClose.addEventListener("click", () => els.sqlModal.classList.add("hidden"));
 els.sqlPresetSqlite.addEventListener("click", () => {
     els.sqlId.value = "extra-sqlite";
@@ -5097,6 +6625,9 @@ els.sqlPresetMysql.addEventListener("click", () => {
     els.sqlUser.value = "root";
     els.sqlPass.value = "${MYSQL_PASSWORD}";
 });
+if (els.sqlDeleteBtn) {
+    els.sqlDeleteBtn.addEventListener("click", () => void disconnectSqlDatasource());
+}
 els.sqlTestBtn.addEventListener("click", testSqlConnection);
 els.sqlConnectSubmit.addEventListener("click", submitConnectSql);
 
@@ -5118,6 +6649,43 @@ els.addColDefault.addEventListener("keydown", (e) => {
     if (e.key === "Enter") void submitAddColumn();
 });
 els.addColSubmit.addEventListener("click", submitAddColumn);
+
+// Derived Datasource modal events
+if (els.deriveModalClose) els.deriveModalClose.addEventListener("click", () => els.deriveModal.classList.add("hidden"));
+if (els.deriveKind) els.deriveKind.addEventListener("change", syncDeriveKindAndEditableUi);
+if (els.deriveMaterialized) els.deriveMaterialized.addEventListener("change", syncDeriveKindAndEditableUi);
+if (els.deriveReadonly) els.deriveReadonly.addEventListener("change", syncDeriveKindAndEditableUi);
+if (els.deriveAddInputBtn) els.deriveAddInputBtn.addEventListener("click", () => void addDeriveInputRow({}));
+if (els.derivePreviewBtn) els.derivePreviewBtn.addEventListener("click", () => void previewDerivedDatasource());
+if (els.deriveSubmit) els.deriveSubmit.addEventListener("click", () => void submitDerivedDatasource());
+if (els.deriveDeleteBtn) {
+    els.deriveDeleteBtn.addEventListener("click", () => {
+        if (state.deriveEditingId) void deleteDerivedDatasource(state.deriveEditingId);
+    });
+}
+
+// SQL Schema Management modal events
+if (els.schemaModalClose) els.schemaModalClose.addEventListener("click", () => els.schemaModal.classList.add("hidden"));
+if (els.schemaRenameTableSubmit) els.schemaRenameTableSubmit.addEventListener("click", () => void submitRenameTable());
+if (els.schemaDropTableBtn) els.schemaDropTableBtn.addEventListener("click", () => void submitDropTable());
+
+// Edit REST modal events
+if (els.editRestClose) els.editRestClose.addEventListener("click", () => els.editRestModal.classList.add("hidden"));
+if (els.editRestSubmit) els.editRestSubmit.addEventListener("click", () => void submitEditRest());
+if (els.editRestDeleteBtn) els.editRestDeleteBtn.addEventListener("click", () => void deleteRestDatasource());
+
+// Edit Linked ds:// modal events
+if (els.editDsClose) els.editDsClose.addEventListener("click", () => els.editDsModal.classList.add("hidden"));
+if (els.editDsSubmit) els.editDsSubmit.addEventListener("click", () => void submitEditDs());
+if (els.editDsDeleteBtn) {
+    els.editDsDeleteBtn.addEventListener("click", () => {
+        if (state.dsEditingId) {
+            const id = state.dsEditingId;
+            els.editDsModal.classList.add("hidden");
+            void unlinkExternalDs(id);
+        }
+    });
+}
 
 // REST / OpenAPI modal events
 els.restModalClose.addEventListener("click", () => els.restModal.classList.add("hidden"));

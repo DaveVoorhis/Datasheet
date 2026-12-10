@@ -52,15 +52,15 @@ public class McpPromptProvider {
             case "design-datasheet" -> {
                 String purpose = requireArg(arguments, "purpose");
                 String targetHint = (dsId == null || dsId.isBlank())
-                        ? "First call `list_datasources` to inspect existing datasources; if none fits, create a new one with `create_sqlite_datasource`."
+                        ? "First call `list_datasheets` and `list_datasources` to inspect existing workspaces and datasources; create a blank workspace with `create_datasheet` or a local SQLite datasource with `create_sqlite_datasource`."
                         : "Use datasource `" + dsId + "` (inspect it first with `list_tables`, or create it via `create_sqlite_datasource` if missing).";
                 String text = """
                         Create a new Datasheet for the following purpose: %s
 
                         Steps:
                         1. %s
-                        2. Design a clean table schema using DatasheetType values (STRING, TEXT, INTEGER, DECIMAL, BOOLEAN, DATE, TIMESTAMP, JSON) and an auto-increment primary key column (e.g. `id`).
-                        3. Call `create_table` to create the table.
+                        2. Design a clean table schema using DatasheetType values (STRING, TEXT, INTEGER, DECIMAL, BOOLEAN, DATE, TIMESTAMP, JSON) and an auto-increment primary key column (e.g. `id`), OR combine existing datasources with `create_derived_datasource` (kind=`SQL_QUERY` or `CROSS_SOURCE_SQL`, materialized/editable if needed).
+                        3. Call `create_table` (and `manage_table_schema` / `edit_datasource` to evolve schemas/settings) or `create_derived_datasource`.
                         4. Optionally seed starter rows via `insert_row` and expose CRUD routes via `manage_endpoint` (TABLE_RESOURCE) or share via `expose_resource`.
                         """.formatted(purpose, targetHint);
                 yield promptResponse("Design and create a new datasheet for: " + purpose, text);

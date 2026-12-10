@@ -8,6 +8,9 @@ import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
 import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
+import org.reldb.datasheet.cell.engine.datasheet.DatasheetManager;
+import org.reldb.datasheet.cell.engine.derived.DerivedDataService;
+import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDispatcher;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointRegistry;
 import org.reldb.datasheet.cell.engine.endpoint.GitEndpointManifestLoader;
@@ -33,7 +36,7 @@ import java.util.Set;
  * Transport-agnostic Model Context Protocol (MCP) JSON-RPC 2.0 server for a Datasheet Cell.
  *
  * <p>Exposes tools, resources, resource templates, and prompts allowing AI assistants to create,
- * evolve, query, mutate (through {@link GuardedMutationService}), share, and host Datasheets.</p>
+ * evolve, derive, query, mutate (through {@link GuardedMutationService}), share, and host Datasheets.</p>
  */
 @Slf4j
 public class McpServerService {
@@ -67,10 +70,12 @@ public class McpServerService {
             DatasourceCatalog catalog,
             RestDatasourceCatalog restCatalog,
             ExternalDsCatalog externalDsCatalog,
+            DerivedDatasourceCatalog derivedCatalog,
             SchemaIntrospector introspector,
             JdbcDataService dataService,
             RestDataService restDataService,
             ExternalDsDataService externalDsDataService,
+            DerivedDataService derivedDataService,
             ExposedResourceService exposedResourceService,
             DataProviderRegistry providerRegistry,
             GitRepositoryManager gitManager,
@@ -80,18 +85,19 @@ public class McpServerService {
             EndpointRegistry endpointRegistry,
             EndpointDispatcher endpointDispatcher,
             GitEndpointManifestLoader manifestLoader,
-            CellRegistry cellRegistry) {
+            CellRegistry cellRegistry,
+            DatasheetManager datasheetManager) {
         this.config = config;
         this.toolRegistry = new McpToolRegistry(
-                config, catalog, restCatalog, externalDsCatalog, introspector,
-                dataService, restDataService, externalDsDataService, exposedResourceService,
+                config, catalog, restCatalog, externalDsCatalog, derivedCatalog, introspector,
+                dataService, restDataService, externalDsDataService, derivedDataService, exposedResourceService,
                 providerRegistry, gitManager, hookRegistry, logicExecutor, mutationService,
-                endpointRegistry, endpointDispatcher, manifestLoader, cellRegistry);
+                endpointRegistry, endpointDispatcher, manifestLoader, cellRegistry, datasheetManager);
         this.resourceProvider = new McpResourceProvider(
-                config, catalog, restCatalog, externalDsCatalog, introspector,
-                restDataService, externalDsDataService, exposedResourceService,
+                config, catalog, restCatalog, externalDsCatalog, derivedCatalog, introspector,
+                restDataService, externalDsDataService, derivedDataService, exposedResourceService,
                 providerRegistry, gitManager, hookRegistry, logicExecutor,
-                endpointRegistry, cellRegistry);
+                endpointRegistry, cellRegistry, datasheetManager);
         this.promptProvider = new McpPromptProvider();
     }
 

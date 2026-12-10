@@ -365,6 +365,9 @@ public class JdbcDataService {
             String datasourceId,
             String tableName,
             Map<String, Object> values) throws SQLException {
+        if (catalog.getConfig(datasourceId).readOnly()) {
+            throw new SecurityException("Datasource '" + datasourceId + "' is read-only");
+        }
         TableMetadata meta = introspector.inspectTable(datasourceId, tableName);
         if (values == null || values.isEmpty()) {
             throw new IllegalArgumentException("Insert payload must contain at least one column");
@@ -407,6 +410,9 @@ public class JdbcDataService {
             String tableName,
             String primaryKeyValue,
             Map<String, Object> updates) throws SQLException {
+        if (catalog.getConfig(datasourceId).readOnly()) {
+            throw new SecurityException("Datasource '" + datasourceId + "' is read-only");
+        }
         TableMetadata meta = introspector.inspectTable(datasourceId, tableName);
         String pkCol = requireSinglePrimaryKey(meta);
         if (updates == null || updates.isEmpty()) {
@@ -438,6 +444,9 @@ public class JdbcDataService {
             String datasourceId,
             String tableName,
             String primaryKeyValue) throws SQLException {
+        if (catalog.getConfig(datasourceId).readOnly()) {
+            throw new SecurityException("Datasource '" + datasourceId + "' is read-only");
+        }
         TableMetadata meta = introspector.inspectTable(datasourceId, tableName);
         String pkCol = requireSinglePrimaryKey(meta);
         Object typedPk = coerceValue(meta.findColumn(pkCol).orElse(null), primaryKeyValue);
@@ -601,6 +610,96 @@ public class JdbcDataService {
         }
 
         executeUpdate(datasourceId, ddl.toString());
+        return introspector.inspectTable(datasourceId, schema.tableName());
+    }
+
+    /**
+     * Renames an existing modifiable SQL table and returns the freshly introspected {@link TableMetadata}.
+     */
+    public TableMetadata renameTable(String datasourceId, String tableName, String newTableName) throws SQLException {
+        if (catalog.getConfig(datasourceId).readOnly()) {
+            throw new SecurityException("Datasource '" + datasourceId + "' is read-only");
+        }
+        if (newTableName == null || newTableName.isBlank()) {
+            throw new IllegalArgumentException("newTableName must not be blank");
+        }
+        TableMetadata schema = introspector.inspectTable(datasourceId, tableName);
+        if (!schema.canAddColumns()) {
+            throw new SecurityException("Table '" + schema.tableName() + "' does not allow schema modification");
+        }
+        String target = newTableName.trim();
+        for (String existing : introspector.listTables(datasourceId)) {
+            if (existing.equalsIgnoreCase(target)) {
+                throw new IllegalArgumentException("Target table already exists: " + target);
+            }
+        }
+        String ddl = "ALTER TABLE " + quoteId(schema.tableName()) + " RENAME TO " + quoteId(target);
+        executeUpdate(datasourceId, ddl);
+        return introspector.inspectTable(datasourceId, target);
+    }
+
+    /**
+     * Drops an existing modifiable SQL table.
+     */
+    public void dropTable(String datasourceId, String tableName) throws SQLException {
+        if (catalog.getConfig(datasourceId).readOnly()) {
+            throw new SecurityException("Datasource '" + datasourceId + "' is read-only");
+        }
+        TableMetadata schema = introspector.inspectTable(datasourceId, tableName);
+        if (!schema.canAddColumns()) {
+            throw new SecurityException("Table '" + schema.tableName() + "' does not allow schema modification");
+        }
+        executeUpdate(datasourceId, "DROP TABLE " + quoteId(schema.tableName()));
+    }
+
+    /**
+     * Renames a column on an existing modifiable SQL table.
+     */
+    public TableMetadata renameColumn(String datasourceId, String tableName, String columnName, String newColumnName)
+            throws SQLException {
+        if (catalog.getConfig(datasourceId).readOnly()) {
+            throw new SecurityException("Datasource '" + datasourceId + "' is read-only");
+        }
+        if (newColumnName == null || newColumnName.isBlank()) {
+            throw new IllegalArgumentException("newColumnName must not be blank");
+        }
+        TableMetadata schema = introspector.inspectTable(datasourceId, tableName);
+        if (!schema.canAddColumns()) {
+            throw new SecurityException("Table '" + schema.tableName() + "' does not allow schema modification");
+        }
+        ColumnMetadata existing = schema.findColumn(columnName)
+                .orElseThrow(() -> new IllegalArgumentException("Unknown column: " + columnName));
+        String target = newColumnName.trim();
+        if (schema.findColumn(target).isPresent()) {
+            throw new IllegalArgumentException("Column already exists: " + target);
+        }
+        String ddl = "ALTER TABLE " + quoteId(schema.tableName())
+                + " RENAME COLUMN " + quoteId(existing.name()) + " TO " + quoteId(target);
+        executeUpdate(datasourceId, ddl);
+        return introspector.inspectTable(datasourceId, schema.tableName());
+    }
+
+    /**
+     * Drops a non-primary-key column from an existing modifiable SQL table.
+     */
+    public TableMetadata dropColumn(String datasourceId, String tableName, String columnName) throws SQLException {
+        if (catalog.getConfig(datasourceId).readOnly()) {
+            throw new SecurityException("Datasource '" + datasourceId + "' is read-only");
+        }
+        TableMetadata schema = introspector.inspectTable(datasourceId, tableName);
+        if (!schema.canAddColumns()) {
+            throw new SecurityException("Table '" + schema.tableName() + "' does not allow schema modification");
+        }
+        ColumnMetadata existing = schema.findColumn(columnName)
+                .orElseThrow(() -> new IllegalArgumentException("Unknown column: " + columnName));
+        if (existing.primaryKey()) {
+            throw new IllegalArgumentException("Cannot drop primary key column: " + existing.name());
+        }
+        if (schema.columns().size() <= 1) {
+            throw new IllegalArgumentException("Cannot drop the last remaining column of table: " + schema.tableName());
+        }
+        String ddl = "ALTER TABLE " + quoteId(schema.tableName()) + " DROP COLUMN " + quoteId(existing.name());
+        executeUpdate(datasourceId, ddl);
         return introspector.inspectTable(datasourceId, schema.tableName());
     }
 

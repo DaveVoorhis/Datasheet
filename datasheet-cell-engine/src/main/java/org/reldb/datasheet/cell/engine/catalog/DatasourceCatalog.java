@@ -136,11 +136,22 @@ public class DatasourceCatalog implements AutoCloseable {
         return entries.containsKey(datasourceId);
     }
 
+    public List<DatasourceConfig> listConfigs() {
+        return entries.values().stream()
+                .map(Entry::config)
+                .sorted((a, b) -> a.id().compareToIgnoreCase(b.id()))
+                .toList();
+    }
+
     public List<DatasourceConfig.Summary> listSummaries() {
         return entries.values().stream()
                 .map(e -> new DatasourceConfig.Summary(e.config().id(), e.config().readOnly(), e.databaseProduct()))
                 .sorted((a, b) -> a.id().compareToIgnoreCase(b.id()))
                 .toList();
+    }
+
+    public void clear() {
+        close();
     }
 
     private Entry requireEntry(String datasourceId) {

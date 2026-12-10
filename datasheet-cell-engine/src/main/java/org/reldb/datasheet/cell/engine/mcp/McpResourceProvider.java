@@ -6,6 +6,9 @@ import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceConfig;
 import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
+import org.reldb.datasheet.cell.engine.datasheet.DatasheetManager;
+import org.reldb.datasheet.cell.engine.derived.DerivedDataService;
+import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointRegistry;
 import org.reldb.datasheet.cell.engine.endpoint.OpenApiGenerator;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
@@ -34,7 +37,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Exposes Cell metadata, datasheet schemas, row previews, OpenAPI 3.1 specs,
+ * Exposes Cell metadata, active Datasheet manifest, datasheet schemas, row previews, OpenAPI 3.1 specs,
  * and Git source files as MCP Resources and Resource Templates using {@code ds://} URIs.
  */
 @RequiredArgsConstructor
@@ -44,9 +47,11 @@ public class McpResourceProvider {
     private final DatasourceCatalog catalog;
     private final RestDatasourceCatalog restCatalog;
     private final ExternalDsCatalog externalDsCatalog;
+    private final DerivedDatasourceCatalog derivedCatalog;
     private final SchemaIntrospector introspector;
     private final RestDataService restDataService;
     private final ExternalDsDataService externalDsDataService;
+    private final DerivedDataService derivedDataService;
     private final ExposedResourceService exposedResourceService;
     private final DataProviderRegistry providerRegistry;
     private final GitRepositoryManager gitManager;
@@ -54,6 +59,7 @@ public class McpResourceProvider {
     private final LogicExecutor logicExecutor;
     private final EndpointRegistry endpointRegistry;
     private final CellRegistry cellRegistry;
+    private final DatasheetManager datasheetManager;
 
     public List<Map<String, Object>> listResources() {
         String cellId = config.cellId();
@@ -62,7 +68,12 @@ public class McpResourceProvider {
         resources.add(jsonResourceEntry(
                 "ds://" + cellId + "/info",
                 cellId + " Cell Info",
-                "Identity, connected datasources, hosted endpoints, plugins, hooks, and peers."));
+                "Identity, active datasheet, connected datasources, hosted endpoints, plugins, hooks, and peers."));
+
+        resources.add(jsonResourceEntry(
+                "ds://" + cellId + "/datasheet",
+                "Active Datasheet Manifest (" + datasheetManager.getActiveId() + ")",
+                "Full redacted persisted Datasheet manifest (datasources, derived definitions, hooks, endpoints, peers)."));
 
         resources.add(jsonResourceEntry(
                 "ds://" + cellId + "/endpoints/openapi.json",
@@ -96,6 +107,17 @@ public class McpResourceProvider {
             try {
                 for (String table : externalDsDataService.listTables(String.valueOf(ds.get("id")))) {
                     addTableResources(resources, cellId, fullId, table, "DS");
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        // Derived datasources
+        for (Map<String, Object> d : derivedCatalog.listSummaries()) {
+            String fullId = String.valueOf(d.get("datasourceId"));
+            try {
+                for (String table : derivedDataService.listTables(String.valueOf(d.get("id")))) {
+                    addTableResources(resources, cellId, fullId, table, "DERIVED");
                 }
             } catch (Exception ignored) {
             }
@@ -168,8 +190,11 @@ public class McpResourceProvider {
             info.put("cellId", config.cellId());
             info.put("baseUrl", config.selfBaseUrl());
             info.put("runtimeMode", config.workerBaseUrl() == null ? "jvm-inprocess" : "jvm-container");
+            info.put("activeDatasheet", datasheetManager.getActiveSummary());
+            info.put("datasheets", datasheetManager.listSummaries());
             info.put("datasources", catalog.listSummaries());
             info.put("restDatasources", restCatalog.listSummaries());
+            info.put("derivedDatasources", derivedCatalog.listSummaries());
             info.put("exposedResources", exposedResourceService.listSummaries(config.cellId()));
             info.put("dsDatasources", externalDsCatalog.listSummaries());
             info.put("endpoints", endpointRegistry.listAll());
@@ -178,6 +203,10 @@ public class McpResourceProvider {
             info.put("hooks", hookRegistry.listAll());
             info.put("peers", cellRegistry.listPeers());
             return List.of(jsonContent(rawUri, info));
+        }
+
+        if (segments.size() == 1 && "datasheet".equalsIgnoreCase(segments.getFirst())) {
+            return List.of(jsonContent(rawUri, datasheetManager.getActiveManifest().redactedCopy()));
         }
 
         if (segments.size() == 2

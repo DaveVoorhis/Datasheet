@@ -186,6 +186,43 @@ public class ExternalDsDataService {
         return catalog.register(updated);
     }
 
+    public ExternalDsConfig updateConfig(
+            String id,
+            String peerBaseUrl,
+            Boolean readOnly,
+            String description,
+            Map<String, String> defaultQueryParams) {
+        ExternalDsConfig existing = catalog.get(id);
+        String nextPeerUrl = (peerBaseUrl != null && !peerBaseUrl.isBlank())
+                ? stripTrailingSlash(peerBaseUrl.trim())
+                : existing.peerBaseUrl();
+        if (nextPeerUrl != null && !nextPeerUrl.isBlank()) {
+            cellRegistry.register(existing.cellId(), nextPeerUrl);
+        }
+        boolean nextReadOnly = readOnly != null ? readOnly : existing.readOnly();
+        String nextDescription = description != null
+                ? (description.isBlank() ? null : description.trim())
+                : existing.description();
+        Map<String, String> nextParams = defaultQueryParams != null
+                ? defaultQueryParams
+                : existing.defaultQueryParams();
+        ExternalDsConfig updated = new ExternalDsConfig(
+                existing.id(),
+                existing.resourceUri(),
+                existing.cellId(),
+                nextPeerUrl,
+                existing.targetKind(),
+                existing.remoteResourceName(),
+                existing.scopedTableName(),
+                existing.tables(),
+                nextParams,
+                nextReadOnly,
+                existing.remoteReadOnly(),
+                existing.allowQuery(),
+                nextDescription);
+        return catalog.register(updated);
+    }
+
     public List<String> listTables(String id) {
         ExternalDsConfig cfg = catalog.get(id);
         if (cfg.scopedTableName() != null && !cfg.scopedTableName().isBlank()) {

@@ -115,6 +115,16 @@ public class EndpointRegistry {
         return endpoints.remove(endpointId) != null;
     }
 
+    public void clear() {
+        endpoints.clear();
+    }
+
+    public List<EndpointDefinition> listNonGitManaged() {
+        return listAll().stream()
+                .filter(ep -> !ep.isManagedByGit())
+                .toList();
+    }
+
     public synchronized void replaceGitManagedForRepo(
             String repoName,
             String commitHash,

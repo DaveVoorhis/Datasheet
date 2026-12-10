@@ -120,6 +120,22 @@ public class ExposedResourceService {
         return resources.remove(resourceName) != null;
     }
 
+    public void clear() {
+        resources.clear();
+    }
+
+    public List<ExposedDatasourceResource> listAll() {
+        return resources.values().stream()
+                .sorted((a, b) -> a.resourceName().compareToIgnoreCase(b.resourceName()))
+                .toList();
+    }
+
+    public void restore(ExposedDatasourceResource resource) {
+        if (resource != null && resource.resourceName() != null) {
+            resources.put(resource.resourceName(), resource);
+        }
+    }
+
     public List<Map<String, Object>> listSummaries(String cellId) {
         return resources.values().stream()
                 .sorted((a, b) -> a.resourceName().compareToIgnoreCase(b.resourceName()))

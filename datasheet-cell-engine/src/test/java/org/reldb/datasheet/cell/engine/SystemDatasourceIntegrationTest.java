@@ -77,23 +77,28 @@ class SystemDatasourceIntegrationTest {
             assertEquals("cell:system", sysSummary.path("id").asText());
             assertEquals("SYSTEM", sysSummary.path("kind").asText());
             assertTrue(sysSummary.path("system").asBoolean());
-            assertEquals(8, sysSummary.path("tables").size());
+            assertEquals(9, sysSummary.path("tables").size());
 
-            // 2. /api/v1/system/tables lists all 8 virtual tables
+            // 2. /api/v1/system/tables lists all 9 virtual tables
             HttpResponse<String> tablesRes = sendGet(http, baseA + "/api/v1/system/tables");
             assertEquals(200, tablesRes.statusCode());
             JsonNode tablesJson = JsonSupport.MAPPER.readTree(tablesRes.body());
             assertEquals("cell:system", tablesJson.path("datasourceId").asText());
             assertEquals("SYSTEM", tablesJson.path("sourceKind").asText());
-            assertEquals(8, tablesJson.path("tables").size());
+            assertEquals(9, tablesJson.path("tables").size());
 
-            // 3. Read all 8 virtual tables via uniform REST grid API and verify secret redaction
+            // 3. Read virtual tables via uniform REST grid API and verify secret redaction
             String dsBody = sendGet(http, baseA + "/api/v1/system/tables/Datasources/rows").body();
             assertTrue(dsBody.contains("demo-sqlite"));
             assertTrue(dsBody.contains("rest:ext-api"));
             assertTrue(dsBody.contains("git:cell-logic"));
             assertTrue(dsBody.contains("cell:system"));
             assertFalse(dsBody.contains("super-secret-token-value"), "Secrets must never appear in Datasources table");
+
+            String datasheetsBody = sendGet(http, baseA + "/api/v1/system/tables/Datasheets/rows").body();
+            assertTrue(datasheetsBody.contains("\"id\":\"default\""));
+            assertTrue(datasheetsBody.contains("\"active\":true"));
+            assertFalse(datasheetsBody.contains("super-secret-token-value"), "Secrets must never appear in Datasheets table");
 
             String opsBody = sendGet(http, baseA + "/api/v1/system/tables/Rest_Operations/rows").body();
             assertTrue(opsBody.contains("rest:ext-api:POST:createItem"));
@@ -138,7 +143,7 @@ class SystemDatasourceIntegrationTest {
             assertTrue(filtered.rowCount() >= 1);
             assertTrue(filtered.getRows().stream().allMatch(r -> r.toString().toLowerCase().contains("quotes")));
 
-            // 6. CRUD on writable system tables: Peers, Hooks, Exposed_Resources, Endpoints
+            // 6. CRUD on writable system tables: Peers, Hooks, Exposed_Resources, Endpoints, Datasheets
             HttpResponse<String> addPeer = sendJson(http, "POST", baseA + "/api/v1/system/tables/Peers/rows", Map.of(
                     "cellId", "peer-alpha",
                     "baseUrl", "http://127.0.0.1:18080"));
@@ -158,6 +163,35 @@ class SystemDatasourceIntegrationTest {
             HttpResponse<String> delPeer = sendDelete(http, baseA + "/api/v1/system/tables/Peers/rows/peer-alpha");
             assertEquals(200, delPeer.statusCode());
             assertTrue(cellA.getCellRegistry().resolveBaseUrl("peer-alpha").isEmpty());
+
+            // Datasheets CRUD via cell:system
+            HttpResponse<String> addSheet = sendJson(http, "POST", baseA + "/api/v1/system/tables/Datasheets/rows", Map.of(
+                    "id", "sys-sheet",
+                    "name", "System Created Sheet",
+                    "description", "Created through cell:system/Datasheets",
+                    "active", false));
+            assertEquals(201, addSheet.statusCode());
+
+            HttpResponse<String> updSheet = sendJson(http, "PATCH", baseA + "/api/v1/system/tables/Datasheets/rows/sys-sheet", Map.of(
+                    "name", "Renamed Sheet",
+                    "active", true));
+            assertEquals(200, updSheet.statusCode());
+            assertEquals("Renamed Sheet",
+                    JsonSupport.MAPPER.readTree(updSheet.body()).path("row").path("name").asText());
+            assertTrue(JsonSupport.MAPPER.readTree(updSheet.body()).path("row").path("active").asBoolean());
+            assertEquals("sys-sheet", cellA.getDatasheetManager().getActiveId());
+
+            // Switch back to 'default' so 'sys-sheet' can be deleted
+            HttpResponse<String> switchBack = sendJson(http, "PATCH", baseA + "/api/v1/system/tables/Datasheets/rows/default", Map.of(
+                    "active", true));
+            assertEquals(200, switchBack.statusCode());
+            assertEquals("default", cellA.getDatasheetManager().getActiveId());
+
+            HttpResponse<String> delActiveSheet = sendDelete(http, baseA + "/api/v1/system/tables/Datasheets/rows/default");
+            assertTrue(delActiveSheet.statusCode() >= 400);
+
+            HttpResponse<String> delSheet = sendDelete(http, baseA + "/api/v1/system/tables/Datasheets/rows/sys-sheet");
+            assertEquals(200, delSheet.statusCode());
 
             // Hooks CRUD via cell:system + verify schema reflects attachedPlugins on cell:system!
             HttpResponse<String> addHook = sendJson(http, "POST", baseA + "/api/v1/system/tables/Hooks/rows", Map.of(
@@ -182,7 +216,7 @@ class SystemDatasourceIntegrationTest {
                     "resourceName", "cell-system-feed",
                     "datasourceId", "cell:system",
                     "description", "System metadata feed",
-                    "includedTables", List.of("Datasources", "Endpoints", "Peers"),
+                    "includedTables", List.of("Datasources", "Datasheets", "Endpoints", "Peers"),
                     "readOnly", true,
                     "enabled", true));
             assertEquals(201, addExp.statusCode());
@@ -239,11 +273,11 @@ class SystemDatasourceIntegrationTest {
             }
             assertNotNull(sysEntry, "list_datasources must include cell:system");
             assertTrue(sysEntry.path("system").asBoolean());
-            assertEquals(8, sysEntry.path("tables").size());
+            assertEquals(9, sysEntry.path("tables").size());
 
             JsonNode listTables = callTool(http, mcpUrl, sessionId, 3, "list_tables", Map.of("datasourceId", "cell:system"));
             assertFalse(listTables.path("isError").asBoolean());
-            assertEquals(8, listTables.path("structuredContent").path("tables").size());
+            assertEquals(9, listTables.path("structuredContent").path("tables").size());
 
             JsonNode mcpInsPeer = callTool(http, mcpUrl, sessionId, 4, "insert_row", Map.of(
                     "datasourceId", "cell:system",
@@ -276,6 +310,8 @@ class SystemDatasourceIntegrationTest {
             String resListStr = resList.path("result").path("resources").toString();
             assertTrue(resListStr.contains("ds://sys-cell-a/cell:system/Datasources/schema"));
             assertTrue(resListStr.contains("ds://sys-cell-a/cell:system/Datasources/rows"));
+            assertTrue(resListStr.contains("ds://sys-cell-a/cell:system/Datasheets/schema"));
+            assertTrue(resListStr.contains("ds://sys-cell-a/cell:system/Datasheets/rows"));
 
             JsonNode readSysRows = rpcCall(http, mcpUrl, sessionId, 9, "resources/read", Map.of(
                     "uri", "ds://sys-cell-a/cell:system/Datasources/rows"));

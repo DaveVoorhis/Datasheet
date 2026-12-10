@@ -581,19 +581,19 @@ class WebUiPlaywrightTest {
         assertThat(toggleBtn).hasAttribute("aria-expanded", "false");
         assertThat(systemNav).not().isVisible();
 
-        // 2. Toggle to Show -> reveals cell:system and all 8 virtual tables, persists across reload
+        // 2. Toggle to Show -> reveals cell:system and all 9 virtual tables, persists across reload
         toggleBtn.click();
         assertThat(toggleBtn).hasText("Hide");
         assertThat(toggleBtn).hasAttribute("aria-expanded", "true");
         assertThat(systemNav).isVisible();
         assertThat(systemNav.locator(".nav-group-title")).hasText("cell:system");
-        assertThat(systemNav.locator(".nav-item")).hasCount(8);
+        assertThat(systemNav.locator(".nav-item")).hasCount(9);
 
         page.reload();
         assertThat(page.locator("#toggle-system-ds-btn")).hasText("Hide");
         assertThat(page.locator("#toggle-system-ds-btn")).hasAttribute("aria-expanded", "true");
         assertThat(page.locator("#system-nav")).isVisible();
-        assertThat(page.locator("#system-nav .nav-item")).hasCount(8);
+        assertThat(page.locator("#system-nav .nav-item")).hasCount(9);
 
         // 3. Open read-only system table (Datasources) -> Read-Only badge, + Add Row hidden
         page.locator("#system-nav .nav-item[data-nav-key=\"system:cell:system:Datasources\"]").click();
@@ -602,6 +602,31 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#add-row-btn")).not().isVisible();
         assertThat(page.locator("#grid-body")).containsText("demo-sqlite");
         assertThat(page.locator("#grid-body")).containsText("cell:system");
+
+        // 3b. Open writable Datasheets system table -> create, rename, and delete a Datasheet row
+        page.locator("#system-nav .nav-item[data-nav-key=\"system:cell:system:Datasheets\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("cell:system / Datasheets");
+        assertThat(page.locator("#add-row-btn")).isVisible();
+        assertThat(page.locator("#grid-body")).containsText("default");
+
+        page.locator("#add-row-btn").click();
+        Locator newSheetRow = page.locator("#grid-body tr.new-row");
+        newSheetRow.locator("input[data-col-name=\"id\"]").fill("sys-ui-sheet");
+        newSheetRow.locator("input[data-col-name=\"name\"]").fill("UI System Sheet");
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("Inserted 1 row(s)");
+        assertThat(page.locator("#datasheet-select option[value=\"sys-ui-sheet\"]")).hasCount(1);
+
+        Locator sheetRow = page.locator("#grid-body tr", new Page.LocatorOptions().setHasText("sys-ui-sheet"));
+        sheetRow.locator("input[data-col-name=\"name\"]").fill("Renamed UI Sheet");
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("Committed 1 row update(s)");
+
+        page.onceDialog(Dialog::accept);
+        page.locator("#grid-body tr", new Page.LocatorOptions().setHasText("sys-ui-sheet"))
+                .locator("button.btn-danger-mini").click();
+        assertThat(page.locator("#banner")).containsText("Deleted row 'sys-ui-sheet'");
+        assertThat(page.locator("#datasheet-select option[value=\"sys-ui-sheet\"]")).hasCount(0);
 
         // 4. Open writable system table (Peers) -> inline insert, edit, and delete
         page.locator("#system-nav .nav-item[data-nav-key=\"system:cell:system:Peers\"]").click();
@@ -755,6 +780,169 @@ class WebUiPlaywrightTest {
         assertThat(connModal).not().isVisible();
         assertThat(addColModal).not().isVisible();
         assertThat(page.locator("#grid-head tr.header-row")).containsText("notes");
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void createsSwitchesPersistsAndManagesDatasheetWorkspacesViaUi() {
+        // 1. Default workspace is active on boot
+        assertThat(page.locator("#datasheet-select")).hasValue("default");
+        assertThat(page.locator("#datasheet-meta-line")).containsText("1 SQL");
+
+        // 2. Create a new blank Datasheet workspace via "+ New"
+        page.locator("#new-datasheet-btn").click();
+        assertThat(page.locator("#datasheet-modal")).isVisible();
+        page.locator("#ds-ws-create-id").fill("ops-ws");
+        page.locator("#ds-ws-create-name").fill("Ops Workspace");
+        page.locator("#ds-ws-create-desc").fill("Blank workspace created in UI");
+        page.locator("#ds-ws-create-submit").click();
+        assertThat(page.locator("#datasheet-modal")).not().isVisible();
+
+        assertThat(page.locator("#datasheet-select")).hasValue("ops-ws");
+        assertThat(page.locator("#grid-title")).hasText("Ops Workspace — Select a datasource");
+        assertThat(page.locator("#sql-nav")).containsText("No SQL databases connected");
+
+        // 3. Reload confirms active Datasheet persists on the server
+        page.reload();
+        assertThat(page.locator("#datasheet-select")).hasValue("ops-ws");
+        assertThat(page.locator("#grid-title")).hasText("Ops Workspace — Select a datasource");
+
+        // 4. Switch back to 'default' via sidebar dropdown
+        page.locator("#datasheet-select").selectOption("default");
+        assertThat(page.locator("#grid-title")).hasText("demo-sqlite / Inventory");
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(4);
+
+        // 5. Open Manage modal -> Export ops-ws -> Delete inactive ops-ws
+        page.locator("#manage-datasheet-btn").click();
+        assertThat(page.locator("#datasheet-modal")).isVisible();
+        Locator opsCard = page.locator("#ds-ws-list .ws-card[data-datasheet-id=\"ops-ws\"]");
+        assertThat(opsCard).isVisible();
+
+        opsCard.locator("button", new Locator.LocatorOptions().setHasText("Export")).click();
+        assertThat(page.locator("#ds-ws-import-json")).hasValue(Pattern.compile(".*\"id\"\\s*:\\s*\"ops-ws\".*", Pattern.DOTALL));
+
+        page.locator("#ds-ws-tab-btn-workspaces").click();
+        opsCard.locator("button", new Locator.LocatorOptions().setHasText("Delete")).click();
+        assertThat(page.locator("#ds-ws-list .ws-card[data-datasheet-id=\"ops-ws\"]")).hasCount(0);
+        page.locator("#ds-ws-modal-close").click();
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void createsPreviewsMaterializesEditsAndRefreshesDerivedDatasourceViaUi() {
+        // 1. Open + Derive modal and preview CROSS_SOURCE_SQL over Inventory
+        page.locator("#derive-ds-btn").click();
+        assertThat(page.locator("#derive-modal")).isVisible();
+        page.locator("#derive-id").fill("low-stock");
+        page.locator("#derive-table").fill("LowStock");
+        page.locator("#derive-sql").fill("SELECT id, sku, name, price, stock FROM inventory WHERE stock < 100 ORDER BY id ASC");
+
+        page.locator("#derive-preview-btn").click();
+        assertThat(page.locator("#derive-preview-box")).isVisible();
+        assertThat(page.locator("#derive-preview-box")).containsText("2 row(s)");
+        assertThat(page.locator("#derive-preview-box")).containsText("sku");
+
+        // 2. Enable Materialize + Editable with PK 'id' and create
+        page.locator("#derive-materialized").check();
+        assertThat(page.locator("#derive-editable")).isEnabled();
+        page.locator("#derive-editable").check();
+        page.locator("#derive-pk").fill("id");
+        page.locator("#derive-submit").click();
+        assertThat(page.locator("#derive-modal")).not().isVisible();
+
+        // 3. Verify derived:low-stock opens with MAT·RW badge and 2 rows
+        Locator derNav = page.locator("#derived-nav .nav-item[data-nav-key=\"derived:low-stock:LowStock\"]");
+        assertThat(derNav).isVisible();
+        assertThat(page.locator("#derived-nav")).containsText("MAT·RW");
+        assertThat(page.locator("#grid-title")).hasText("derived:low-stock / LowStock");
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(2);
+        assertThat(page.locator("#refresh-derived-btn")).isVisible();
+        assertThat(page.locator("#edit-derived-btn")).isVisible();
+
+        // 4. Edit stock on derived row 0 (48 -> 99), commit, verify reload persistence, then Refresh Derived back to 48
+        Locator derivedStock0 = page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"stock\"]");
+        assertThat(derivedStock0).hasValue("48");
+        derivedStock0.fill("99");
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("Committed 1 row update(s)");
+
+        page.reload();
+        page.locator("#derived-nav .nav-item[data-nav-key=\"derived:low-stock:LowStock\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("derived:low-stock / LowStock");
+        assertThat(page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"stock\"]")).hasValue("99");
+
+        page.locator("#refresh-derived-btn").click();
+        assertThat(page.locator("#banner")).containsText("Refreshed derived:low-stock");
+        assertThat(page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"stock\"]")).hasValue("48");
+
+        // 5. Edit derived datasource definition via toolbar Edit Derivation button
+        page.locator("#edit-derived-btn").click();
+        assertThat(page.locator("#derive-modal")).isVisible();
+        page.locator("#derive-description").fill("Items with stock below 100");
+        page.locator("#derive-submit").click();
+        assertThat(page.locator("#derive-modal")).not().isVisible();
+        assertThat(page.locator("#banner")).containsText("Updated derived:low-stock");
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void editsSqlConnectionAndManagesTableSchemaViaUi() {
+        // 1. Edit demo-sqlite connection -> toggle readOnly ON, save, verify Read-Only, then toggle OFF
+        page.locator("[data-edit-sql=\"demo-sqlite\"]").click();
+        assertThat(page.locator("#sql-modal")).isVisible();
+        assertThat(page.locator("#sql-modal-title")).containsText("Edit SQL Datasource · demo-sqlite");
+        assertThat(page.locator("#sql-id")).isDisabled();
+
+        page.locator("#sql-readonly").check();
+        page.locator("#sql-connect-submit").click();
+        assertThat(page.locator("#sql-modal")).not().isVisible();
+        assertThat(page.locator("#grid-subtitle")).containsText("Read-Only");
+        assertThat(page.locator("#add-row-btn")).not().isVisible();
+
+        page.locator("[data-edit-sql=\"demo-sqlite\"]").click();
+        page.locator("#sql-readonly").uncheck();
+        page.locator("#sql-connect-submit").click();
+        assertThat(page.locator("#add-row-btn")).isVisible();
+
+        // 2. Create a scratch table via "+ Table" so we can exercise rename/drop column & rename/drop table
+        page.locator("#sql-nav button", new Page.LocatorOptions().setHasText("+ Table")).click();
+        assertThat(page.locator("#table-modal")).isVisible();
+        page.locator("#table-name-input").fill("ScratchItems");
+        page.locator("#table-create-submit").click();
+        assertThat(page.locator("#table-modal")).not().isVisible();
+        assertThat(page.locator("#grid-title")).hasText("demo-sqlite / ScratchItems");
+        assertThat(page.locator("#manage-schema-btn")).isVisible();
+
+        // 3. Add a temporary column, then rename 'name' -> 'title' and drop 'temp_col' in Schema modal
+        page.locator("#add-column-btn").click();
+        page.locator("#add-col-name").fill("temp_col");
+        page.locator("#add-col-submit").click();
+        assertThat(page.locator("#grid-head tr.header-row")).containsText("temp_col");
+
+        page.locator("#manage-schema-btn").click();
+        assertThat(page.locator("#schema-modal")).isVisible();
+        Locator nameRow = page.locator("#schema-columns-list .schema-col-row[data-column-name=\"name\"]");
+        nameRow.locator("input.schema-col-rename-input").fill("title");
+        nameRow.locator("button", new Locator.LocatorOptions().setHasText("Rename")).click();
+        assertThat(page.locator("#grid-head tr.header-row")).containsText("title");
+
+        Locator tempColRow = page.locator("#schema-columns-list .schema-col-row[data-column-name=\"temp_col\"]");
+        tempColRow.locator("button.btn-danger-mini").click();
+        assertThat(page.locator("#grid-head tr.header-row")).not().containsText("temp_col");
+
+        // 4. Rename table ScratchItems -> RenamedItems, then Drop table
+        page.locator("#schema-rename-table-input").fill("RenamedItems");
+        page.locator("#schema-rename-table-submit").click();
+        assertThat(page.locator("#schema-modal")).not().isVisible();
+        assertThat(page.locator("#grid-title")).hasText("demo-sqlite / RenamedItems");
+
+        page.locator("#manage-schema-btn").click();
+        page.locator("#schema-drop-table-btn").click();
+        assertThat(page.locator("#schema-modal")).not().isVisible();
+        assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:demo-sqlite:RenamedItems\"]")).hasCount(0);
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
     }

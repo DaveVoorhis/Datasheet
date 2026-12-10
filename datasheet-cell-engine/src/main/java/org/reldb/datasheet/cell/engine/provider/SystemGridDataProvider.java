@@ -8,6 +8,9 @@ import org.reldb.datasheet.cell.engine.catalog.DatasourceConfig;
 import org.reldb.datasheet.cell.engine.catalog.PageCursor;
 import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
+import org.reldb.datasheet.cell.engine.datasheet.DatasheetManager;
+import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceCatalog;
+import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceConfig;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointRegistry;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
@@ -40,7 +43,7 @@ import java.util.Optional;
 
 /**
  * {@link GridDataProvider} exposing a Cell's internal structures (hosted endpoints,
- * plugin hooks, available plugins, datasources, REST operations, exposed {@code ds://}
+ * plugin hooks, available plugins, datasources, datasheets, REST operations, exposed {@code ds://}
  * resources, peers, and 2PC transactions) under the {@code cell:system} virtual datasource.
  */
 @RequiredArgsConstructor
@@ -50,6 +53,7 @@ public class SystemGridDataProvider implements GridDataProvider {
     private final DatasourceCatalog catalog;
     private final RestDatasourceCatalog restCatalog;
     private final ExternalDsCatalog externalDsCatalog;
+    private final DerivedDatasourceCatalog derivedCatalog;
     private final SchemaIntrospector introspector;
     private final RestDataService restDataService;
     private final ExposedResourceService exposedResourceService;
@@ -59,6 +63,7 @@ public class SystemGridDataProvider implements GridDataProvider {
     private final EndpointRegistry endpointRegistry;
     private final CellRegistry cellRegistry;
     private final TransactionCoordinator txCoordinator;
+    private final DatasheetManager datasheetManager;
 
     @Override
     public boolean supportsDatasource(String datasourceId) {
@@ -227,6 +232,15 @@ public class SystemGridDataProvider implements GridDataProvider {
                 yield findByPrimaryKey(SystemSchemas.SYSTEM_DATASOURCE_ID, canonical, cellId)
                         .orElse(Map.of("cellId", cellId, "baseUrl", baseUrl));
             }
+            case SystemSchemas.TABLE_DATASHEETS -> {
+                String id = requireString(values, "id");
+                String name = optString(values, "name");
+                String description = optString(values, "description");
+                boolean activate = Boolean.TRUE.equals(optBoolean(values, "active"));
+                datasheetManager.createDatasheet(id, name, description, false, activate);
+                yield findByPrimaryKey(SystemSchemas.SYSTEM_DATASOURCE_ID, canonical, id)
+                        .orElse(Map.of("id", id));
+            }
             default -> throw new SecurityException("System table '" + canonical + "' is read-only");
         };
     }
@@ -274,6 +288,32 @@ public class SystemGridDataProvider implements GridDataProvider {
                 cellRegistry.register(primaryKey, baseUrl);
                 return 1;
             }
+            case SystemSchemas.TABLE_DATASHEETS -> {
+                String cleanId = primaryKey == null ? "" : primaryKey.trim();
+                boolean updated = false;
+                if (updates.containsKey("name") || updates.containsKey("description")) {
+                    String name = updates.containsKey("name") ? optString(updates, "name") : null;
+                    String description = updates.containsKey("description")
+                            ? (updates.get("description") == null ? "" : String.valueOf(updates.get("description")).trim())
+                            : null;
+                    datasheetManager.updateMetadata(cleanId, name, description);
+                    updated = true;
+                }
+                if (updates.containsKey("active")) {
+                    Boolean desiredActive = optBoolean(updates, "active");
+                    if (Boolean.TRUE.equals(desiredActive)) {
+                        datasheetManager.switchDatasheet(cleanId);
+                        updated = true;
+                    } else if (Boolean.FALSE.equals(desiredActive) && cleanId.equals(datasheetManager.getActiveId())) {
+                        throw new IllegalArgumentException(
+                                "Cannot deactivate the active datasheet directly; set another datasheet's active=true to switch");
+                    }
+                }
+                if (!updated) {
+                    datasheetManager.exportDatasheet(cleanId, true);
+                }
+                return 1;
+            }
             default -> throw new SecurityException("System table '" + canonical + "' is read-only");
         }
     }
@@ -294,6 +334,10 @@ public class SystemGridDataProvider implements GridDataProvider {
                 }
                 yield cellRegistry.remove(primaryKey) ? 1 : 0;
             }
+            case SystemSchemas.TABLE_DATASHEETS -> {
+                datasheetManager.deleteDatasheet(primaryKey);
+                yield 1;
+            }
             default -> throw new SecurityException("System table '" + canonical + "' is read-only");
         };
     }
@@ -311,6 +355,7 @@ public class SystemGridDataProvider implements GridDataProvider {
             case SystemSchemas.TABLE_HOOKS -> loadHookRows();
             case SystemSchemas.TABLE_PLUGINS -> loadPluginRows();
             case SystemSchemas.TABLE_DATASOURCES -> loadDatasourceRows();
+            case SystemSchemas.TABLE_DATASHEETS -> loadDatasheetRows();
             case SystemSchemas.TABLE_REST_OPERATIONS -> loadRestOperationRows();
             case SystemSchemas.TABLE_EXPOSED_RESOURCES -> loadExposedResourceRows();
             case SystemSchemas.TABLE_PEERS -> loadPeerRows();
@@ -412,6 +457,17 @@ public class SystemGridDataProvider implements GridDataProvider {
                     tables));
         }
 
+        for (DerivedDatasourceConfig d : derivedCatalog.listConfigs()) {
+            rows.add(datasourceRow(
+                    d.fullDatasourceId(),
+                    "DERIVED",
+                    false,
+                    d.effectiveReadOnly(),
+                    true,
+                    d.kind().name() + (d.materialized() ? " (materialized)" : " (live)"),
+                    List.of(d.tableName())));
+        }
+
         rows.add(datasourceRow(
                 SystemSchemas.SYSTEM_DATASOURCE_ID,
                 "SYSTEM",
@@ -441,6 +497,28 @@ public class SystemGridDataProvider implements GridDataProvider {
         row.put("details", details);
         row.put("tables", tables);
         return row;
+    }
+
+    private List<Map<String, Object>> loadDatasheetRows() {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Map<String, Object> s : datasheetManager.listSummaries()) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", s.get("id"));
+            row.put("name", s.get("name"));
+            row.put("description", s.get("description"));
+            row.put("active", s.get("active"));
+            row.put("sqlCount", s.get("sqlCount"));
+            row.put("restCount", s.get("restCount"));
+            row.put("dsCount", s.get("dsCount"));
+            row.put("derivedCount", s.get("derivedCount"));
+            row.put("gitCount", s.get("gitCount"));
+            row.put("hookCount", s.get("hookCount"));
+            row.put("endpointCount", s.get("endpointCount"));
+            row.put("createdAt", s.get("createdAt"));
+            row.put("updatedAt", s.get("updatedAt"));
+            rows.add(row);
+        }
+        return rows;
     }
 
     private List<Map<String, Object>> loadRestOperationRows() {

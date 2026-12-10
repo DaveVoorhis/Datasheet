@@ -10,6 +10,11 @@ import org.reldb.datasheet.cell.engine.catalog.DatasourceConfig;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
 import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
+import org.reldb.datasheet.cell.engine.datasheet.DatasheetManager;
+import org.reldb.datasheet.cell.engine.datasheet.DatasheetManifest;
+import org.reldb.datasheet.cell.engine.derived.DerivedDataService;
+import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceCatalog;
+import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceConfig;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDispatcher;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointRegistry;
@@ -52,7 +57,7 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
- * Defines and executes all MCP tools for creating, managing, sharing, and querying Datasheets.
+ * Defines and executes all MCP tools for creating, deriving, editing, managing, sharing, and querying Datasheets.
  */
 public class McpToolRegistry {
 
@@ -88,10 +93,12 @@ public class McpToolRegistry {
     private final DatasourceCatalog catalog;
     private final RestDatasourceCatalog restCatalog;
     private final ExternalDsCatalog externalDsCatalog;
+    private final DerivedDatasourceCatalog derivedCatalog;
     private final SchemaIntrospector introspector;
     private final JdbcDataService dataService;
     private final RestDataService restDataService;
     private final ExternalDsDataService externalDsDataService;
+    private final DerivedDataService derivedDataService;
     private final ExposedResourceService exposedResourceService;
     private final DataProviderRegistry providerRegistry;
     private final GitRepositoryManager gitManager;
@@ -102,6 +109,7 @@ public class McpToolRegistry {
     private final EndpointDispatcher endpointDispatcher;
     private final GitEndpointManifestLoader manifestLoader;
     private final CellRegistry cellRegistry;
+    private final DatasheetManager datasheetManager;
 
     private final Map<String, ToolSpec> tools = new LinkedHashMap<>();
 
@@ -110,10 +118,12 @@ public class McpToolRegistry {
             DatasourceCatalog catalog,
             RestDatasourceCatalog restCatalog,
             ExternalDsCatalog externalDsCatalog,
+            DerivedDatasourceCatalog derivedCatalog,
             SchemaIntrospector introspector,
             JdbcDataService dataService,
             RestDataService restDataService,
             ExternalDsDataService externalDsDataService,
+            DerivedDataService derivedDataService,
             ExposedResourceService exposedResourceService,
             DataProviderRegistry providerRegistry,
             GitRepositoryManager gitManager,
@@ -123,15 +133,18 @@ public class McpToolRegistry {
             EndpointRegistry endpointRegistry,
             EndpointDispatcher endpointDispatcher,
             GitEndpointManifestLoader manifestLoader,
-            CellRegistry cellRegistry) {
+            CellRegistry cellRegistry,
+            DatasheetManager datasheetManager) {
         this.config = config;
         this.catalog = catalog;
         this.restCatalog = restCatalog;
         this.externalDsCatalog = externalDsCatalog;
+        this.derivedCatalog = derivedCatalog;
         this.introspector = introspector;
         this.dataService = dataService;
         this.restDataService = restDataService;
         this.externalDsDataService = externalDsDataService;
+        this.derivedDataService = derivedDataService;
         this.exposedResourceService = exposedResourceService;
         this.providerRegistry = providerRegistry;
         this.gitManager = gitManager;
@@ -142,6 +155,7 @@ public class McpToolRegistry {
         this.endpointDispatcher = endpointDispatcher;
         this.manifestLoader = manifestLoader;
         this.cellRegistry = cellRegistry;
+        this.datasheetManager = datasheetManager;
 
         registerAllTools();
     }
@@ -180,11 +194,44 @@ public class McpToolRegistry {
     }
 
     private void registerAllTools() {
+        // ---- 0. Datasheet Workspace Management ----
+        register(new ToolSpec(
+                "list_datasheets",
+                "List Datasheets",
+                "List all persisted Datasheet workspaces in this Cell and see which Datasheet is currently active.",
+                schema(Map.of(), List.of()),
+                readOnlyHints(),
+                this::handleListDatasheets));
+
+        register(new ToolSpec(
+                "create_datasheet",
+                "Create Datasheet Workspace",
+                "Create a new persisted Datasheet workspace (blank or cloned from the active Datasheet) and optionally activate it immediately.",
+                schema(Map.of(
+                        "id", prop("string", "Unique Datasheet ID (e.g. 'finance-q1', 'sales-ops')"),
+                        "name", prop("string", "Human-readable Datasheet name"),
+                        "description", prop("string", "Optional description"),
+                        "cloneActive", prop("boolean", "Clone the currently active Datasheet's datasources, derived definitions, hooks, and endpoints (default: false)"),
+                        "activate", prop("boolean", "Switch to the new Datasheet immediately (default: true)")
+                ), List.of("id")),
+                writeHints(false),
+                this::handleCreateDatasheet));
+
+        register(new ToolSpec(
+                "switch_datasheet",
+                "Switch Active Datasheet",
+                "Persist the current Datasheet and switch the Cell workspace to another persisted Datasheet ID.",
+                schema(Map.of(
+                        "id", prop("string", "Target Datasheet ID to activate")
+                ), List.of("id")),
+                writeHints(false),
+                this::handleSwitchDatasheet));
+
         // ---- 1. Discovery & Inspection ----
         register(new ToolSpec(
                 "get_cell_info",
                 "Get Cell Info",
-                "Inspect this Datasheet Cell's identity, connected SQL/REST/ds:// datasources, Git repositories, hosted REST endpoints, plugins, hooks, and peer Cells.",
+                "Inspect this Datasheet Cell's identity, active Datasheet, connected SQL/REST/ds:///derived datasources, Git repositories, hosted REST endpoints, plugins, hooks, and peer Cells.",
                 schema(Map.of(), List.of()),
                 readOnlyHints(),
                 this::handleGetCellInfo));
@@ -192,14 +239,14 @@ public class McpToolRegistry {
         register(new ToolSpec(
                 "list_datasources",
                 "List Datasources",
-                "List all unified datasources in this Cell across SQL (JDBC), external REST (rest:<id>), Git (git:<repo>), linked ds:// resources (ds:<id>), and system (cell:system), optionally including their table lists.",
+                "List all unified datasources in the active Datasheet across SQL (JDBC), external REST (rest:<id>), Derived (derived:<id>), Git (git:<repo>), linked ds:// resources (ds:<id>), and system (cell:system).",
                 schema(Map.of(
                         "includeTables", prop("boolean", "Whether to include table/resource names for each datasource (default: true)")
                 ), List.of()),
                 readOnlyHints(),
                 this::handleListDatasources));
 
-        // ---- 2. Creating & Managing Datasources ----
+        // ---- 2. Creating, Deriving & Editing Datasources ----
         register(new ToolSpec(
                 "create_sqlite_datasource",
                 "Create SQLite Datasource",
@@ -268,11 +315,100 @@ public class McpToolRegistry {
                 this::handleImportOpenApiDatasource));
 
         register(new ToolSpec(
+                "create_derived_datasource",
+                "Create Derived Datasource",
+                "Create or preview a derived datasource ('derived:<id>') from existing datasources via single-source SQL_QUERY or heterogeneous CROSS_SOURCE_SQL (joining SQL, REST, ds://, Git, derived, or system tables). Supports live virtual or materialized (and optionally editable) SQLite snapshots.",
+                schema(Map.ofEntries(
+                        Map.entry("id", prop("string", "Derived datasource ID (mounted as 'derived:<id>')")),
+                        Map.entry("tableName", prop("string", "Exposed table name (default: 'Data')")),
+                        Map.entry("kind", Map.of("type", "string", "enum", List.of("SQL_QUERY", "CROSS_SOURCE_SQL"), "description", "Derivation mode")),
+                        Map.entry("sourceDatasourceId", prop("string", "Query-capable datasource ID for SQL_QUERY")),
+                        Map.entry("inputs", prop("array", "Array of { alias, datasourceId, tableName, queryParams } inputs for CROSS_SOURCE_SQL")),
+                        Map.entry("sql", prop("string", "Read-only SELECT / WITH / VALUES SQL query producing the derived rows")),
+                        Map.entry("primaryKeyColumn", prop("string", "Optional primary key column name in result")),
+                        Map.entry("materialized", prop("boolean", "Persist result as refreshable SQLite snapshot (default: false)")),
+                        Map.entry("editable", prop("boolean", "Allow hook-guarded row edits when materialized (default: false)")),
+                        Map.entry("readOnly", prop("boolean", "Force read-only (default: false)")),
+                        Map.entry("description", prop("string", "Optional description")),
+                        Map.entry("previewOnly", prop("boolean", "If true, evaluate and return schema/sample rows without saving (default: false)"))
+                ), List.of("id", "sql")),
+                writeHints(false),
+                this::handleCreateDerivedDatasource));
+
+        register(new ToolSpec(
+                "update_derived_datasource",
+                "Update Derived Datasource",
+                "Edit an existing derived datasource's query, inputs, tableName, materialization, or editability flags.",
+                schema(Map.ofEntries(
+                        Map.entry("id", prop("string", "Derived datasource ID (with or without 'derived:' prefix)")),
+                        Map.entry("tableName", prop("string", "Updated table name")),
+                        Map.entry("kind", Map.of("type", "string", "enum", List.of("SQL_QUERY", "CROSS_SOURCE_SQL"), "description", "Updated derivation kind")),
+                        Map.entry("sourceDatasourceId", prop("string", "Updated sourceDatasourceId")),
+                        Map.entry("inputs", prop("array", "Updated CROSS_SOURCE_SQL inputs")),
+                        Map.entry("sql", prop("string", "Updated SELECT / WITH / VALUES SQL")),
+                        Map.entry("primaryKeyColumn", prop("string", "Updated primary key column")),
+                        Map.entry("materialized", prop("boolean", "Toggle materialized SQLite persistence")),
+                        Map.entry("editable", prop("boolean", "Toggle row editing when materialized")),
+                        Map.entry("readOnly", prop("boolean", "Toggle readOnly")),
+                        Map.entry("description", prop("string", "Updated description")),
+                        Map.entry("refresh", prop("boolean", "Re-materialize immediately if materialized (default: true)"))
+                ), List.of("id")),
+                writeHints(false),
+                this::handleUpdateDerivedDatasource));
+
+        register(new ToolSpec(
+                "refresh_derived_datasource",
+                "Refresh Derived Datasource",
+                "Re-evaluate a derived datasource against its upstream sources and refresh its materialized SQLite table.",
+                schema(Map.of(
+                        "id", prop("string", "Derived datasource ID")
+                ), List.of("id")),
+                writeHints(false),
+                this::handleRefreshDerivedDatasource));
+
+        register(new ToolSpec(
+                "delete_derived_datasource",
+                "Delete Derived Datasource",
+                "Delete a derived datasource definition and any materialized storage.",
+                schema(Map.of(
+                        "id", prop("string", "Derived datasource ID")
+                ), List.of("id")),
+                writeHints(true),
+                this::handleDeleteDerivedDatasource));
+
+        register(new ToolSpec(
+                "edit_datasource",
+                "Edit Datasource Definition",
+                "Edit connection/configuration properties of an existing SQL datasource, external REST datasource ('rest:<id>'), or linked ds:// datasource ('ds:<id>').",
+                schema(Map.ofEntries(
+                        Map.entry("datasourceId", prop("string", "Target datasource ID (e.g. 'demo-sqlite', 'rest:partner', 'ds:feed')")),
+                        Map.entry("readOnly", prop("boolean", "Toggle read-only mode")),
+                        Map.entry("jdbcUrl", prop("string", "SQL: updated JDBC URL")),
+                        Map.entry("username", prop("string", "SQL: updated username")),
+                        Map.entry("password", prop("string", "SQL: updated password")),
+                        Map.entry("driverClassName", prop("string", "SQL: updated driver class name")),
+                        Map.entry("maxPoolSize", prop("integer", "SQL: updated pool size")),
+                        Map.entry("baseUrl", prop("string", "REST: updated API base URL")),
+                        Map.entry("authType", prop("string", "REST: authType (NONE, BEARER, API_KEY, BASIC)")),
+                        Map.entry("authToken", prop("string", "REST: updated auth token")),
+                        Map.entry("authHeader", prop("string", "REST: API key header name")),
+                        Map.entry("defaultHeaders", prop("object", "REST: updated default headers map")),
+                        Map.entry("resources", prop("array", "REST: updated resource mappings")),
+                        Map.entry("operations", prop("array", "REST: updated custom action mappings")),
+                        Map.entry("peerBaseUrl", prop("string", "ds://: updated peer HTTP base URL")),
+                        Map.entry("defaultQueryParams", prop("object", "ds://: updated default query params")),
+                        Map.entry("description", prop("string", "ds://: updated description")),
+                        Map.entry("refresh", prop("boolean", "ds://: refresh remote schema after updating (default: false)"))
+                ), List.of("datasourceId")),
+                writeHints(false),
+                this::handleEditDatasource));
+
+        register(new ToolSpec(
                 "unregister_datasource",
                 "Unregister Datasource",
-                "Detach/unregister a SQL datasource, external REST datasource ('rest:<id>'), or linked ds:// datasource ('ds:<id>') from this Cell.",
+                "Detach/unregister a SQL datasource, external REST datasource ('rest:<id>'), linked ds:// datasource ('ds:<id>'), or derived datasource ('derived:<id>') from the active Datasheet.",
                 schema(Map.of(
-                        "datasourceId", prop("string", "Datasource ID to unregister (e.g. 'crm', 'rest:partner', 'ds:remote-inv')")
+                        "datasourceId", prop("string", "Datasource ID to unregister (e.g. 'crm', 'rest:partner', 'ds:remote-inv', 'derived:report')")
                 ), List.of("datasourceId")),
                 writeHints(true),
                 this::handleUnregisterDatasource));
@@ -345,11 +481,28 @@ public class McpToolRegistry {
                 writeHints(false),
                 this::handleAddColumn));
 
+        register(new ToolSpec(
+                "manage_table_schema",
+                "Manage SQL Table Schema",
+                "Rename or drop a table, or rename or drop a column on an existing modifiable SQL table.",
+                schema(Map.of(
+                        "action", Map.of("type", "string",
+                                "enum", List.of("rename_table", "drop_table", "rename_column", "drop_column"),
+                                "description", "Schema modification action"),
+                        "datasourceId", prop("string", "Target writable SQL datasource ID"),
+                        "tableName", prop("string", "Target table name"),
+                        "newTableName", prop("string", "New table name (for rename_table)"),
+                        "columnName", prop("string", "Existing column name (for rename_column/drop_column)"),
+                        "newColumnName", prop("string", "New column name (for rename_column)")
+                ), List.of("action", "datasourceId", "tableName")),
+                writeHints(true),
+                this::handleManageTableSchema));
+
         // ---- 4. Using Datasheets (Query, Read, Hook-Guarded Write) ----
         register(new ToolSpec(
                 "list_rows",
                 "List Datasheet Rows",
-                "Query rows from any datasheet (SQL, 'rest:<id>', 'git:<repo>', 'ds:<id>', or 'cell:system') with pagination, sorting, and case-insensitive substring filtering.",
+                "Query rows from any datasheet (SQL, 'rest:<id>', 'derived:<id>', 'git:<repo>', 'ds:<id>', or 'cell:system') with pagination, sorting, and case-insensitive substring filtering.",
                 schema(Map.ofEntries(
                         Map.entry("datasourceId", prop("string", "Datasource ID")),
                         Map.entry("tableName", prop("string", "Table or virtual resource name")),
@@ -576,13 +729,45 @@ public class McpToolRegistry {
 
     // ==================== Handlers ====================
 
+    private Map<String, Object> handleListDatasheets(JsonNode args) {
+        return Map.of(
+                "activeDatasheetId", datasheetManager.getActiveId(),
+                "activeDatasheet", datasheetManager.getActiveSummary(),
+                "datasheets", datasheetManager.listSummaries());
+    }
+
+    private Map<String, Object> handleCreateDatasheet(JsonNode args) {
+        String id = requireText(args, "id");
+        String name = optText(args, "name");
+        String description = optText(args, "description");
+        boolean cloneActive = args.path("cloneActive").asBoolean(false);
+        boolean activate = !args.has("activate") || args.path("activate").asBoolean(true);
+        DatasheetManifest created = datasheetManager.createDatasheet(id, name, description, cloneActive, activate);
+        return Map.of(
+                "status", "created",
+                "activeDatasheetId", datasheetManager.getActiveId(),
+                "datasheet", created.redactedCopy());
+    }
+
+    private Map<String, Object> handleSwitchDatasheet(JsonNode args) {
+        String id = requireText(args, "id");
+        DatasheetManifest active = datasheetManager.switchDatasheet(id);
+        return Map.of(
+                "status", "activated",
+                "activeDatasheetId", active.id(),
+                "datasheet", active.redactedCopy());
+    }
+
     private Map<String, Object> handleGetCellInfo(JsonNode args) {
         Map<String, Object> info = new LinkedHashMap<>();
         info.put("cellId", config.cellId());
         info.put("baseUrl", config.selfBaseUrl());
         info.put("runtimeMode", config.workerBaseUrl() == null ? "jvm-inprocess" : "jvm-container");
+        info.put("activeDatasheet", datasheetManager.getActiveSummary());
+        info.put("datasheets", datasheetManager.listSummaries());
         info.put("datasources", catalog.listSummaries());
         info.put("restDatasources", restCatalog.listSummaries());
+        info.put("derivedDatasources", derivedCatalog.listSummaries());
         info.put("exposedResources", exposedResourceService.listSummaries(config.cellId()));
         info.put("dsDatasources", externalDsCatalog.listSummaries());
         info.put("endpoints", endpointRegistry.listAll());
@@ -626,6 +811,23 @@ public class McpToolRegistry {
             item.put("supportsQuery", false);
             if (includeTables) {
                 item.put("tables", restDataService.listResources(shortId));
+            }
+            items.add(item);
+        }
+
+        for (Map<String, Object> d : derivedCatalog.listSummaries()) {
+            String shortId = String.valueOf(d.get("id"));
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", String.valueOf(d.get("datasourceId")));
+            item.put("shortId", shortId);
+            item.put("kind", "DERIVED");
+            item.put("derivationKind", d.get("kind"));
+            item.put("materialized", d.get("materialized"));
+            item.put("editable", d.get("editable"));
+            item.put("readOnly", d.get("readOnly"));
+            item.put("supportsQuery", true);
+            if (includeTables) {
+                item.put("tables", derivedDataService.listTables(shortId));
             }
             items.add(item);
         }
@@ -674,7 +876,10 @@ public class McpToolRegistry {
         }
         items.add(sys);
 
-        return Map.of("cellId", config.cellId(), "datasources", items);
+        return Map.of(
+                "cellId", config.cellId(),
+                "activeDatasheetId", datasheetManager.getActiveId(),
+                "datasources", items);
     }
 
     private Map<String, Object> handleCreateSqliteDatasource(JsonNode args) throws Exception {
@@ -700,6 +905,7 @@ public class McpToolRegistry {
         DatasourceConfig cfg = new DatasourceConfig(
                 id, "jdbc:sqlite:" + dbPath, null, null, "org.sqlite.JDBC", readOnly, 5);
         catalog.register(cfg);
+        datasheetManager.persistActive();
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("status", "created");
@@ -727,6 +933,7 @@ public class McpToolRegistry {
             return catalog.testConnection(cfg);
         }
         catalog.register(cfg);
+        datasheetManager.persistActive();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("status", "registered");
         out.put("id", cfg.id());
@@ -738,6 +945,7 @@ public class McpToolRegistry {
     private Map<String, Object> handleRegisterRestDatasource(JsonNode args) {
         RestDatasourceConfig cfg = JsonSupport.MAPPER.convertValue(args, RestDatasourceConfig.class);
         restCatalog.register(cfg);
+        datasheetManager.persistActive();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("status", "registered");
         out.put("id", cfg.id());
@@ -768,6 +976,7 @@ public class McpToolRegistry {
                 spec,
                 options);
         restCatalog.register(cfg);
+        datasheetManager.persistActive();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("status", "imported");
         out.put("id", cfg.id());
@@ -778,10 +987,148 @@ public class McpToolRegistry {
         return out;
     }
 
+    private Map<String, Object> handleCreateDerivedDatasource(JsonNode args) throws Exception {
+        boolean previewOnly = args.path("previewOnly").asBoolean(false);
+        DerivedDatasourceConfig cfg = JsonSupport.MAPPER.convertValue(args, DerivedDatasourceConfig.class);
+        if (previewOnly) {
+            return derivedDataService.preview(cfg);
+        }
+        derivedDataService.createOrUpdate(cfg, true);
+        datasheetManager.persistActive();
+        Map<String, Object> out = new LinkedHashMap<>(
+                DerivedDatasourceCatalog.summaryMap(derivedCatalog.findEntry(cfg.id()).orElseThrow()));
+        out.put("status", "created");
+        return out;
+    }
+
+    private Map<String, Object> handleUpdateDerivedDatasource(JsonNode args) throws Exception {
+        String id = requireText(args, "id");
+        DerivedDatasourceConfig existing = derivedCatalog.get(id);
+
+        String tableName = optText(args, "tableName") != null ? optText(args, "tableName") : existing.tableName();
+        DerivedDatasourceConfig.DerivationKind kind = optText(args, "kind") != null
+                ? DerivedDatasourceConfig.DerivationKind.valueOf(optText(args, "kind").toUpperCase())
+                : existing.kind();
+        String sourceDatasourceId = args.has("sourceDatasourceId")
+                ? optText(args, "sourceDatasourceId")
+                : existing.sourceDatasourceId();
+        List<DerivedDatasourceConfig.DerivedInput> inputs = args.has("inputs") && args.get("inputs").isArray()
+                ? JsonSupport.MAPPER.convertValue(args.get("inputs"), new TypeReference<>() {})
+                : existing.inputs();
+        String sql = optText(args, "sql") != null ? optText(args, "sql") : existing.sql();
+        String primaryKeyColumn = args.has("primaryKeyColumn")
+                ? optText(args, "primaryKeyColumn")
+                : existing.primaryKeyColumn();
+        boolean materialized = args.has("materialized") ? args.get("materialized").asBoolean() : existing.materialized();
+        boolean editable = args.has("editable") ? args.get("editable").asBoolean() : existing.editable();
+        boolean readOnly = args.has("readOnly") ? args.get("readOnly").asBoolean() : existing.readOnly();
+        String description = args.has("description") ? optText(args, "description") : existing.description();
+        boolean refresh = !args.has("refresh") || args.path("refresh").asBoolean(true);
+
+        DerivedDatasourceConfig updated = new DerivedDatasourceConfig(
+                existing.id(), tableName, kind, sourceDatasourceId, inputs,
+                sql, primaryKeyColumn, materialized, editable, readOnly, description);
+        derivedDataService.createOrUpdate(updated, refresh);
+        datasheetManager.persistActive();
+
+        Map<String, Object> out = new LinkedHashMap<>(
+                DerivedDatasourceCatalog.summaryMap(derivedCatalog.findEntry(updated.id()).orElseThrow()));
+        out.put("status", "updated");
+        return out;
+    }
+
+    private Map<String, Object> handleRefreshDerivedDatasource(JsonNode args) throws Exception {
+        String id = requireText(args, "id");
+        DerivedDatasourceCatalog.Entry entry = derivedDataService.refresh(id);
+        datasheetManager.persistActive();
+        Map<String, Object> out = new LinkedHashMap<>(DerivedDatasourceCatalog.summaryMap(entry));
+        out.put("status", "refreshed");
+        return out;
+    }
+
+    private Map<String, Object> handleDeleteDerivedDatasource(JsonNode args) {
+        String id = requireText(args, "id");
+        if (!derivedDataService.delete(id)) {
+            throw new IllegalArgumentException("Derived datasource not found: " + id);
+        }
+        datasheetManager.persistActive();
+        return Map.of("status", "deleted", "id", DerivedDatasourceConfig.normalizeId(id));
+    }
+
+    private Map<String, Object> handleEditDatasource(JsonNode args) {
+        String dsId = requireText(args, "datasourceId");
+        String lower = dsId.toLowerCase();
+        if (lower.startsWith("rest:")) {
+            RestDatasourceConfig existing = restCatalog.get(dsId);
+            String baseUrl = optText(args, "baseUrl") != null ? optText(args, "baseUrl") : existing.baseUrl();
+            String authType = optText(args, "authType") != null ? optText(args, "authType") : existing.authType();
+            String authToken = args.has("authToken")
+                    ? (args.get("authToken").isNull() ? null : args.get("authToken").asText())
+                    : existing.authToken();
+            String authHeader = args.has("authHeader") ? optText(args, "authHeader") : existing.authHeader();
+            Map<String, String> defaultHeaders = args.has("defaultHeaders") && args.get("defaultHeaders").isObject()
+                    ? readStringMap(args, "defaultHeaders")
+                    : existing.defaultHeaders();
+            List<RestResourceMapping> resources = args.has("resources") && args.get("resources").isArray()
+                    ? JsonSupport.MAPPER.convertValue(args.get("resources"), new TypeReference<>() {})
+                    : existing.resources();
+            List<RestActionMapping> operations = args.has("operations") && args.get("operations").isArray()
+                    ? JsonSupport.MAPPER.convertValue(args.get("operations"), new TypeReference<>() {})
+                    : existing.operations();
+            boolean readOnly = args.has("readOnly") ? args.get("readOnly").asBoolean() : existing.readOnly();
+
+            RestDatasourceConfig updated = new RestDatasourceConfig(
+                    existing.id(), baseUrl, authType, authToken, authHeader,
+                    defaultHeaders, resources, operations, readOnly);
+            restCatalog.register(updated);
+            datasheetManager.persistActive();
+            return Map.of("status", "updated", "datasourceId", "rest:" + updated.id(), "readOnly", updated.readOnly());
+        }
+
+        if (lower.startsWith("ds:")) {
+            Boolean readOnly = args.has("readOnly") && !args.get("readOnly").isNull()
+                    ? args.get("readOnly").asBoolean()
+                    : null;
+            Map<String, String> defaultQueryParams = args.has("defaultQueryParams") && args.get("defaultQueryParams").isObject()
+                    ? readStringMap(args, "defaultQueryParams")
+                    : null;
+            ExternalDsConfig updated = externalDsDataService.updateConfig(
+                    dsId,
+                    optText(args, "peerBaseUrl"),
+                    readOnly,
+                    args.has("description") ? (args.get("description").isNull() ? "" : args.get("description").asText()) : null,
+                    defaultQueryParams);
+            if (args.path("refresh").asBoolean(false)) {
+                updated = externalDsDataService.refresh(dsId);
+            }
+            datasheetManager.persistActive();
+            return Map.of("status", "updated", "datasourceId", updated.fullDatasourceId(), "readOnly", updated.effectiveReadOnly());
+        }
+
+        DatasourceConfig existing = catalog.getConfig(dsId);
+        String jdbcUrl = optText(args, "jdbcUrl") != null ? optText(args, "jdbcUrl") : existing.jdbcUrl();
+        String username = args.has("username") ? optText(args, "username") : existing.username();
+        String password = args.has("password")
+                ? (args.get("password").isNull() ? null : args.get("password").asText())
+                : existing.password();
+        String driver = args.has("driverClassName") ? optText(args, "driverClassName") : existing.driverClassName();
+        boolean readOnly = args.has("readOnly") ? args.get("readOnly").asBoolean() : existing.readOnly();
+        Integer maxPoolSize = args.has("maxPoolSize") && args.get("maxPoolSize").isNumber()
+                ? Integer.valueOf(args.get("maxPoolSize").asInt())
+                : existing.maxPoolSize();
+
+        DatasourceConfig updated = new DatasourceConfig(existing.id(), jdbcUrl, username, password, driver, readOnly, maxPoolSize);
+        catalog.register(updated);
+        datasheetManager.persistActive();
+        return Map.of("status", "updated", "datasourceId", updated.id(), "readOnly", updated.readOnly());
+    }
+
     private Map<String, Object> handleUnregisterDatasource(JsonNode args) {
         String dsId = requireText(args, "datasourceId");
         boolean removed;
-        if (dsId.toLowerCase().startsWith("ds:")) {
+        if (dsId.toLowerCase().startsWith("derived:")) {
+            removed = derivedDataService.delete(dsId);
+        } else if (dsId.toLowerCase().startsWith("ds:")) {
             removed = externalDsCatalog.unregister(dsId);
         } else if (dsId.toLowerCase().startsWith("rest:")) {
             removed = restCatalog.unregister(dsId);
@@ -791,6 +1138,7 @@ public class McpToolRegistry {
         if (!removed) {
             throw new IllegalArgumentException("Datasource not found: " + dsId);
         }
+        datasheetManager.persistActive();
         return Map.of("status", "unregistered", "datasourceId", dsId);
     }
 
@@ -847,6 +1195,32 @@ public class McpToolRegistry {
         TableMetadata updated = dataService.addColumn(
                 dsId, tableName, new AddColumnRequest(name, type, nullable, defaultValue));
         return JsonSupport.MAPPER.convertValue(updated, new TypeReference<>() {});
+    }
+
+    private Map<String, Object> handleManageTableSchema(JsonNode args) throws Exception {
+        String action = requireText(args, "action").toLowerCase();
+        String dsId = requireText(args, "datasourceId");
+        String tableName = requireText(args, "tableName");
+        return switch (action) {
+            case "rename_table" -> {
+                TableMetadata updated = dataService.renameTable(dsId, tableName, requireText(args, "newTableName"));
+                yield JsonSupport.MAPPER.convertValue(updated, new TypeReference<>() {});
+            }
+            case "drop_table" -> {
+                dataService.dropTable(dsId, tableName);
+                yield Map.of("status", "dropped", "datasourceId", dsId, "tableName", tableName);
+            }
+            case "rename_column" -> {
+                TableMetadata updated = dataService.renameColumn(
+                        dsId, tableName, requireText(args, "columnName"), requireText(args, "newColumnName"));
+                yield JsonSupport.MAPPER.convertValue(updated, new TypeReference<>() {});
+            }
+            case "drop_column" -> {
+                TableMetadata updated = dataService.dropColumn(dsId, tableName, requireText(args, "columnName"));
+                yield JsonSupport.MAPPER.convertValue(updated, new TypeReference<>() {});
+            }
+            default -> throw new IllegalArgumentException("Unknown manage_table_schema action: " + action);
+        };
     }
 
     private Map<String, Object> handleListRows(JsonNode args) throws Exception {
@@ -917,6 +1291,9 @@ public class McpToolRegistry {
             details.put("reason", res.rejectionReason());
             throw new ToolExecutionException("Insert rejected: " + res.rejectionReason(), details);
         }
+        if (EndpointRegistry.SYSTEM_DATASOURCE_ID.equalsIgnoreCase(dsId)) {
+            datasheetManager.persistActive();
+        }
         return Map.of("status", "APPROVED", "row", res.row());
     }
 
@@ -945,6 +1322,9 @@ public class McpToolRegistry {
             details.put("reason", res.rejectionReason());
             throw new ToolExecutionException("Update rejected: " + res.rejectionReason(), details);
         }
+        if (EndpointRegistry.SYSTEM_DATASOURCE_ID.equalsIgnoreCase(dsId)) {
+            datasheetManager.persistActive();
+        }
         return Map.of("status", "APPROVED", "updated", res.affected(), "row", res.row());
     }
 
@@ -961,6 +1341,9 @@ public class McpToolRegistry {
         if (!res.approved()) {
             throw new ToolExecutionException("Delete rejected: " + res.rejectionReason(),
                     Map.of("status", "REJECTED", "reason", res.rejectionReason()));
+        }
+        if (EndpointRegistry.SYSTEM_DATASOURCE_ID.equalsIgnoreCase(dsId)) {
+            datasheetManager.persistActive();
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("status", "APPROVED");
@@ -1039,6 +1422,7 @@ public class McpToolRegistry {
                 ExposedDatasourceResource saved = exposedResourceService.expose(
                         config.cellId(),
                         new ExposedResourceRequest(resourceName, dsId, description, includedTables, readOnly, allowQuery, enabled));
+                datasheetManager.persistActive();
                 return exposedResourceService.toSummary(config.cellId(), saved, false);
             }
             case "update" -> {
@@ -1047,6 +1431,7 @@ public class McpToolRegistry {
                 updates.remove("action");
                 updates.remove("resourceName");
                 ExposedDatasourceResource updated = exposedResourceService.patch(resourceName, updates);
+                datasheetManager.persistActive();
                 return exposedResourceService.toSummary(config.cellId(), updated, false);
             }
             case "unexpose" -> {
@@ -1055,6 +1440,7 @@ public class McpToolRegistry {
                 if (!removed) {
                     throw new IllegalArgumentException("Exposed resource not found: " + resourceName);
                 }
+                datasheetManager.persistActive();
                 return Map.of("status", "unexposed", "resourceName", resourceName);
             }
             default -> throw new IllegalArgumentException("Unknown expose_resource action: " + action);
@@ -1075,6 +1461,7 @@ public class McpToolRegistry {
         String description = optText(args, "description");
 
         ExternalDsConfig cfg = externalDsDataService.link(id, resourceUri, peerBaseUrl, readOnly, description);
+        datasheetManager.persistActive();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("status", "linked");
         out.put("id", cfg.id());
@@ -1109,6 +1496,7 @@ public class McpToolRegistry {
                 map.remove("action");
                 EndpointDefinition def = JsonSupport.MAPPER.convertValue(map, EndpointDefinition.class);
                 EndpointDefinition saved = endpointRegistry.register(def);
+                datasheetManager.persistActive();
                 return Map.of("status", "registered", "endpoint", saved);
             }
             case "update" -> {
@@ -1117,6 +1505,7 @@ public class McpToolRegistry {
                 updates.remove("action");
                 updates.remove("endpointId");
                 EndpointDefinition updated = endpointRegistry.patch(endpointId, updates);
+                datasheetManager.persistActive();
                 return Map.of("status", "updated", "endpoint", updated);
             }
             case "delete" -> {
@@ -1124,6 +1513,7 @@ public class McpToolRegistry {
                 if (!endpointRegistry.remove(endpointId)) {
                     throw new IllegalArgumentException("Endpoint not found: " + endpointId);
                 }
+                datasheetManager.persistActive();
                 return Map.of("status", "deleted", "endpointId", endpointId);
             }
             default -> throw new IllegalArgumentException("Unknown manage_endpoint action: " + action);
@@ -1181,6 +1571,7 @@ public class McpToolRegistry {
                         optText(args, "gitCommitHash"),
                         optText(args, "runtime"));
                 PluginHook saved = hookRegistry.register(hook);
+                datasheetManager.persistActive();
                 return Map.of("status", "registered", "hook", saved);
             }
             case "delete" -> {
@@ -1188,6 +1579,7 @@ public class McpToolRegistry {
                 if (!hookRegistry.remove(hookId)) {
                     throw new IllegalArgumentException("Hook not found: " + hookId);
                 }
+                datasheetManager.persistActive();
                 return Map.of("status", "deleted", "hookId", hookId);
             }
             default -> throw new IllegalArgumentException("Unknown manage_plugin_hook action: " + action);
@@ -1223,6 +1615,7 @@ public class McpToolRegistry {
                 out.put("commitHash", commitHash);
                 if (GitEndpointManifestLoader.isManifestPath(path)) {
                     out.put("endpointsReloaded", manifestLoader.reloadRepo(repo));
+                    datasheetManager.persistActive();
                 }
                 return out;
             }

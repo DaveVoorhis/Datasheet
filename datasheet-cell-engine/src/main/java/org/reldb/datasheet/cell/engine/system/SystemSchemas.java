@@ -23,6 +23,7 @@ public final class SystemSchemas {
     public static final String TABLE_HOOKS = "Hooks";
     public static final String TABLE_PLUGINS = "Plugins";
     public static final String TABLE_DATASOURCES = "Datasources";
+    public static final String TABLE_DATASHEETS = "Datasheets";
     public static final String TABLE_REST_OPERATIONS = "Rest_Operations";
     public static final String TABLE_EXPOSED_RESOURCES = "Exposed_Resources";
     public static final String TABLE_PEERS = "Peers";
@@ -34,6 +35,7 @@ public final class SystemSchemas {
                 TABLE_HOOKS,
                 TABLE_PLUGINS,
                 TABLE_DATASOURCES,
+                TABLE_DATASHEETS,
                 TABLE_REST_OPERATIONS,
                 TABLE_EXPOSED_RESOURCES,
                 TABLE_PEERS,
@@ -117,6 +119,27 @@ public final class SystemSchemas {
                             new ColumnMetadata("supportsQuery", "BOOLEAN", DatasheetType.BOOLEAN, false, false, false, null, null),
                             new ColumnMetadata("details", "STRING", DatasheetType.STRING, true, false, false, 255, null),
                             new ColumnMetadata("tables", "JSON", DatasheetType.JSON, true, false, false, null, null)),
+                    plugins,
+                    false);
+            case TABLE_DATASHEETS -> new TableMetadata(
+                    SYSTEM_DATASOURCE_ID,
+                    TABLE_DATASHEETS,
+                    "SYSTEM_VIRTUAL",
+                    List.of("id"),
+                    List.of(
+                            new ColumnMetadata("id", "STRING", DatasheetType.STRING, false, true, false, 128, null),
+                            new ColumnMetadata("name", "STRING", DatasheetType.STRING, true, false, true, 128, null),
+                            new ColumnMetadata("description", "STRING", DatasheetType.STRING, true, false, true, 255, null),
+                            new ColumnMetadata("active", "BOOLEAN", DatasheetType.BOOLEAN, false, false, true, null, "false"),
+                            new ColumnMetadata("sqlCount", "INTEGER", DatasheetType.INTEGER, true, false, false, null, null),
+                            new ColumnMetadata("restCount", "INTEGER", DatasheetType.INTEGER, true, false, false, null, null),
+                            new ColumnMetadata("dsCount", "INTEGER", DatasheetType.INTEGER, true, false, false, null, null),
+                            new ColumnMetadata("derivedCount", "INTEGER", DatasheetType.INTEGER, true, false, false, null, null),
+                            new ColumnMetadata("gitCount", "INTEGER", DatasheetType.INTEGER, true, false, false, null, null),
+                            new ColumnMetadata("hookCount", "INTEGER", DatasheetType.INTEGER, true, false, false, null, null),
+                            new ColumnMetadata("endpointCount", "INTEGER", DatasheetType.INTEGER, true, false, false, null, null),
+                            new ColumnMetadata("createdAt", "STRING", DatasheetType.STRING, true, false, false, 64, null),
+                            new ColumnMetadata("updatedAt", "STRING", DatasheetType.STRING, true, false, false, 64, null)),
                     plugins,
                     false);
             case TABLE_REST_OPERATIONS -> new TableMetadata(

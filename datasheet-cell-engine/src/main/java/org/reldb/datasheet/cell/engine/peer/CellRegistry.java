@@ -51,4 +51,16 @@ public class CellRegistry {
                 .sorted((a, b) -> a.cellId().compareToIgnoreCase(b.cellId()))
                 .toList();
     }
+
+    public List<PeerCell> listPeersExcluding(String selfCellId) {
+        return peers.entrySet().stream()
+                .filter(e -> !e.getKey().equals(selfCellId))
+                .map(e -> new PeerCell(e.getKey(), e.getValue()))
+                .sorted((a, b) -> a.cellId().compareToIgnoreCase(b.cellId()))
+                .toList();
+    }
+
+    public void clearNonSelf(String selfCellId) {
+        peers.keySet().removeIf(id -> !id.equals(selfCellId));
+    }
 }

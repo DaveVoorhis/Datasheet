@@ -30,6 +30,16 @@ public class RestDatasourceCatalog {
         return configs.containsKey(normalizeId(id));
     }
 
+    public void clear() {
+        configs.clear();
+    }
+
+    public List<RestDatasourceConfig> listConfigs() {
+        return configs.values().stream()
+                .sorted((a, b) -> a.id().compareToIgnoreCase(b.id()))
+                .toList();
+    }
+
     public RestDatasourceConfig get(String id) {
         String key = normalizeId(id);
         RestDatasourceConfig config = configs.get(key);

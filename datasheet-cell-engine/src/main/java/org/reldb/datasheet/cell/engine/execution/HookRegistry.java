@@ -34,6 +34,10 @@ public class HookRegistry {
         return hooks.remove(hookId) != null;
     }
 
+    public void clear() {
+        hooks.clear();
+    }
+
     public List<PluginHook> listAll() {
         return List.copyOf(hooks.values());
     }

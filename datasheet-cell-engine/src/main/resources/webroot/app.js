@@ -5447,7 +5447,7 @@ function renderDatasheetModalList() {
             delBtn.type = "button";
             delBtn.className = "btn-danger-mini";
             delBtn.textContent = "Delete";
-            delBtn.addEventListener("click", () => void deleteDatasheetById(item.id));
+            delBtn.addEventListener("click", () => void deleteDatasheetById(item.id, item.name));
             actionsDiv.appendChild(delBtn);
         }
         card.appendChild(actionsDiv);
@@ -5619,12 +5619,12 @@ async function importDatasheetJson() {
     showBanner("ok", `Imported and activated Datasheet '${res.data.datasheet?.name || res.data.activeDatasheetId}'.`);
 }
 
-async function deleteDatasheetById(id) {
+async function executeDeleteDatasheetById(id) {
     setDsWsError("");
     const res = await apiJson(`/api/v1/datasheets/${encodeURIComponent(id)}`, {
         method: "DELETE",
         actionLabel: `Delete Datasheet '${id}'`,
-        retryFn: () => deleteDatasheetById(id),
+        retryFn: () => executeDeleteDatasheetById(id),
         isMutation: true
     });
     if (!res.ok) {
@@ -5634,6 +5634,14 @@ async function deleteDatasheetById(id) {
     await loadCellInfo();
     renderDatasheetModalList();
     showBanner("ok", `Deleted Datasheet '${id}'.`);
+}
+
+async function deleteDatasheetById(id, name = null) {
+    const label = name && name !== id ? `${name} (${id})` : id;
+    if (!window.confirm(`Delete Datasheet workspace '${label}'?`)) {
+        return;
+    }
+    await executeDeleteDatasheetById(id);
 }
 
 // ==================== Derived Datasources Modal ====================

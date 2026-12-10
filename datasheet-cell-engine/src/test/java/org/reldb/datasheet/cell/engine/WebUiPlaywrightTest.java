@@ -823,6 +823,11 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#ds-ws-import-json")).hasValue(Pattern.compile(".*\"id\"\\s*:\\s*\"ops-ws\".*", Pattern.DOTALL));
 
         page.locator("#ds-ws-tab-btn-workspaces").click();
+        page.onceDialog(Dialog::dismiss);
+        opsCard.locator("button", new Locator.LocatorOptions().setHasText("Delete")).click();
+        assertThat(page.locator("#ds-ws-list .ws-card[data-datasheet-id=\"ops-ws\"]")).hasCount(1);
+
+        page.onceDialog(Dialog::accept);
         opsCard.locator("button", new Locator.LocatorOptions().setHasText("Delete")).click();
         assertThat(page.locator("#ds-ws-list .ws-card[data-datasheet-id=\"ops-ws\"]")).hasCount(0);
         page.locator("#ds-ws-modal-close").click();

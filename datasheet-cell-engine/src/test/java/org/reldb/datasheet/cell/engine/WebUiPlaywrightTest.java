@@ -3,6 +3,7 @@ package org.reldb.datasheet.cell.engine;
 import com.microsoft.playwright.Browser;
 import com.microsoft.playwright.BrowserContext;
 import com.microsoft.playwright.BrowserType;
+import com.microsoft.playwright.Dialog;
 import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
@@ -555,6 +556,82 @@ class WebUiPlaywrightTest {
         page.locator("#sql-nav .nav-item[data-nav-key=\"sql:demo-sqlite:Inventory\"]").click();
         assertThat(page.locator("#grid-title")).hasText("demo-sqlite / Inventory");
         assertEquals("99", page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"stock\"]").inputValue());
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void togglesSystemDatasourcesVisibilityPersistsAcrossReloadAndEditsSystemTables() {
+        Locator toggleBtn = page.locator("#toggle-system-ds-btn");
+        Locator systemNav = page.locator("#system-nav");
+
+        // 1. System Datasources section starts collapsed/hidden by default
+        assertThat(toggleBtn).hasText("Show");
+        assertThat(toggleBtn).hasAttribute("aria-expanded", "false");
+        assertThat(systemNav).not().isVisible();
+
+        // 2. Toggle to Show -> reveals cell:system and all 8 virtual tables, persists across reload
+        toggleBtn.click();
+        assertThat(toggleBtn).hasText("Hide");
+        assertThat(toggleBtn).hasAttribute("aria-expanded", "true");
+        assertThat(systemNav).isVisible();
+        assertThat(systemNav.locator(".nav-group-title")).hasText("cell:system");
+        assertThat(systemNav.locator(".nav-item")).hasCount(8);
+
+        page.reload();
+        assertThat(page.locator("#toggle-system-ds-btn")).hasText("Hide");
+        assertThat(page.locator("#toggle-system-ds-btn")).hasAttribute("aria-expanded", "true");
+        assertThat(page.locator("#system-nav")).isVisible();
+        assertThat(page.locator("#system-nav .nav-item")).hasCount(8);
+
+        // 3. Open read-only system table (Datasources) -> Read-Only badge, + Add Row hidden
+        page.locator("#system-nav .nav-item[data-nav-key=\"system:cell:system:Datasources\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("cell:system / Datasources");
+        assertThat(page.locator("#grid-subtitle")).containsText("Read-Only");
+        assertThat(page.locator("#add-row-btn")).not().isVisible();
+        assertThat(page.locator("#grid-body")).containsText("demo-sqlite");
+        assertThat(page.locator("#grid-body")).containsText("cell:system");
+
+        // 4. Open writable system table (Peers) -> inline insert, edit, and delete
+        page.locator("#system-nav .nav-item[data-nav-key=\"system:cell:system:Peers\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("cell:system / Peers");
+        assertThat(page.locator("#add-row-btn")).isVisible();
+
+        page.locator("#add-row-btn").click();
+        Locator newRow = page.locator("#grid-body tr.new-row");
+        assertThat(newRow).isVisible();
+        newRow.locator("input[data-col-name=\"cellId\"]").fill("peer-ui");
+        newRow.locator("input[data-col-name=\"baseUrl\"]").fill("http://127.0.0.1:19999");
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("Inserted 1 row(s)");
+
+        // Edit newly added peer-ui baseUrl inline
+        Locator peerRow = page.locator("#grid-body tr", new Page.LocatorOptions().setHasText("peer-ui"));
+        assertThat(peerRow).isVisible();
+        Locator baseUrlInput = peerRow.locator("input[data-col-name=\"baseUrl\"]");
+        assertEquals("http://127.0.0.1:19999", baseUrlInput.inputValue());
+        baseUrlInput.fill("http://127.0.0.1:19998");
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("Committed 1 row update(s)");
+        assertEquals("http://127.0.0.1:19998",
+                page.locator("#grid-body tr", new Page.LocatorOptions().setHasText("peer-ui"))
+                        .locator("input[data-col-name=\"baseUrl\"]").inputValue());
+
+        // Delete peer-ui via row delete button
+        page.onDialog(Dialog::accept);
+        page.locator("#grid-body tr", new Page.LocatorOptions().setHasText("peer-ui"))
+                .locator("button.btn-danger-mini").click();
+        assertThat(page.locator("#banner")).containsText("Deleted row 'peer-ui'");
+        assertThat(page.locator("#grid-body tr", new Page.LocatorOptions().setHasText("peer-ui"))).hasCount(0);
+
+        // 5. Toggle back to Hide -> hides #system-nav and persists across reload
+        page.locator("#toggle-system-ds-btn").click();
+        assertThat(page.locator("#toggle-system-ds-btn")).hasText("Show");
+        assertThat(page.locator("#system-nav")).not().isVisible();
+
+        page.reload();
+        assertThat(page.locator("#toggle-system-ds-btn")).hasText("Show");
+        assertThat(page.locator("#system-nav")).not().isVisible();
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
     }

@@ -109,9 +109,14 @@ public class McpResourceProvider {
             }
         }
 
-        // System virtual table
-        addTableResources(resources, cellId, EndpointRegistry.SYSTEM_DATASOURCE_ID,
-                EndpointRegistry.TABLE_ENDPOINTS, "SYSTEM");
+        // System virtual tables
+        try {
+            GridDataProvider sysProvider = providerRegistry.resolve(EndpointRegistry.SYSTEM_DATASOURCE_ID);
+            for (String table : sysProvider.listTables(EndpointRegistry.SYSTEM_DATASOURCE_ID)) {
+                addTableResources(resources, cellId, EndpointRegistry.SYSTEM_DATASOURCE_ID, table, "SYSTEM");
+            }
+        } catch (Exception ignored) {
+        }
 
         return resources;
     }
@@ -203,31 +208,15 @@ public class McpResourceProvider {
             String aspect = segments.get(2);
 
             if ("schema".equalsIgnoreCase(aspect)) {
-                TableMetadata meta;
-                if (EndpointRegistry.SYSTEM_DATASOURCE_ID.equalsIgnoreCase(dsId)) {
-                    if (!EndpointRegistry.TABLE_ENDPOINTS.equalsIgnoreCase(tableName)) {
-                        throw new IllegalArgumentException("Unknown system table: " + tableName);
-                    }
-                    meta = EndpointRegistry.gridSchema();
-                } else {
-                    GridDataProvider provider = providerRegistry.resolve(dsId);
-                    meta = provider.inspectTable(provider.canonicalizeDatasourceId(dsId), tableName);
-                }
+                GridDataProvider provider = providerRegistry.resolve(dsId);
+                TableMetadata meta = provider.inspectTable(provider.canonicalizeDatasourceId(dsId), tableName);
                 return List.of(jsonContent(rawUri, meta));
             }
 
             if ("rows".equalsIgnoreCase(aspect)) {
-                QueryResult qr;
-                if (EndpointRegistry.SYSTEM_DATASOURCE_ID.equalsIgnoreCase(dsId)) {
-                    if (!EndpointRegistry.TABLE_ENDPOINTS.equalsIgnoreCase(tableName)) {
-                        throw new IllegalArgumentException("Unknown system table: " + tableName);
-                    }
-                    qr = endpointRegistry.toGridRows();
-                } else {
-                    GridDataProvider provider = providerRegistry.resolve(dsId);
-                    String canonical = provider.canonicalizeDatasourceId(dsId);
-                    qr = provider.listRows(canonical, tableName, Map.of(), 50, 0, null, null, null, null, null, true);
-                }
+                GridDataProvider provider = providerRegistry.resolve(dsId);
+                String canonical = provider.canonicalizeDatasourceId(dsId);
+                QueryResult qr = provider.listRows(canonical, tableName, Map.of(), 50, 0, null, null, null, null, null, true);
                 return List.of(jsonContent(rawUri, qr));
             }
         }

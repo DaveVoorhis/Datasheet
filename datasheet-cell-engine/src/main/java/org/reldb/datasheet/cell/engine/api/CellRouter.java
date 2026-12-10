@@ -33,6 +33,8 @@ import org.reldb.datasheet.cell.engine.mcp.McpHttpTransport;
 import org.reldb.datasheet.cell.engine.mcp.McpServerService;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.peer.PeerCellClient;
+import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
+import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
 import org.reldb.datasheet.cell.engine.resource.ExposedDatasourceResource;
 import org.reldb.datasheet.cell.engine.resource.ExposedResourceRequest;
 import org.reldb.datasheet.cell.engine.resource.ExposedResourceService;
@@ -46,6 +48,7 @@ import org.reldb.datasheet.cell.engine.rest.RestDataService;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceConfig;
 import org.reldb.datasheet.cell.engine.rest.RestResourceMapping;
+import org.reldb.datasheet.cell.engine.system.SystemSchemas;
 import org.reldb.datasheet.cell.engine.tx.DistributedTransaction;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 import org.reldb.datasheet.cell.sdk.ActionResponse;
@@ -73,7 +76,8 @@ import java.util.Set;
  * <p>Exposes unified endpoints for SQL datasources, external REST-as-a-Datasheet connectors,
  * exposed {@code ds://} datasource resources, linked external {@code ds://} datasources,
  * hosted custom REST endpoints ({@code /endpoints/*}), Git-as-a-Database virtual tables,
- * Cell Logic plugin hooks, peer Cell communication, OpenAPI 3.1 export, and 2PC transactions.</p>
+ * {@code cell:system} system datasources, Cell Logic plugin hooks, peer Cell communication,
+ * OpenAPI 3.1 export, and 2PC transactions.</p>
  */
 @Slf4j
 @RequiredArgsConstructor
@@ -88,6 +92,7 @@ public class CellRouter {
     private final RestDataService restDataService;
     private final ExternalDsDataService externalDsDataService;
     private final ExposedResourceService exposedResourceService;
+    private final DataProviderRegistry providerRegistry;
     private final GitRepositoryManager gitManager;
     private final HookRegistry hookRegistry;
     private final LogicExecutor logicExecutor;
@@ -182,6 +187,15 @@ public class CellRouter {
         router.delete("/api/v1/ds/:id/tables/:table/rows/:pk").blockingHandler(this::handleDeleteExternalDsRow, false);
         router.post("/api/v1/ds/:id/query").blockingHandler(this::handleQueryExternalDs, false);
 
+        // --- System Datasource (cell:system) Surface ---
+        router.get("/api/v1/system/tables").blockingHandler(this::handleListSystemTables, false);
+        router.get("/api/v1/system/tables/:table/schema").blockingHandler(this::handleSystemTableSchema, false);
+        router.get("/api/v1/system/tables/:table/rows").blockingHandler(this::handleListSystemRows, false);
+        router.post("/api/v1/system/tables/:table/rows").blockingHandler(this::handleInsertSystemRow, false);
+        router.patch("/api/v1/system/tables/:table/rows/:pk").blockingHandler(this::handleUpdateSystemRow, false);
+        router.put("/api/v1/system/tables/:table/rows/:pk").blockingHandler(this::handleUpdateSystemRow, false);
+        router.delete("/api/v1/system/tables/:table/rows/:pk").blockingHandler(this::handleDeleteSystemRow, false);
+
         // --- Hosted REST Endpoints Control Plane ---
         router.get("/api/v1/endpoints").blockingHandler(this::handleListEndpoints, false);
         router.get("/api/v1/endpoints/schema").blockingHandler(this::handleEndpointsSchema, false);
@@ -268,7 +282,25 @@ public class CellRouter {
         info.put("plugins", logicExecutor.listAvailablePlugins());
         info.put("hooks", hookRegistry.listAll());
         info.put("peers", cellRegistry.listPeers());
+        info.put("systemDatasource", buildSystemDatasourceSummary());
         JsonSupport.sendJson(ctx, 200, info);
+    }
+
+    private Map<String, Object> buildSystemDatasourceSummary() {
+        List<Map<String, Object>> tableMeta = SystemSchemas.virtualTables().stream()
+                .map(t -> {
+                    Map<String, Object> entry = new LinkedHashMap<>();
+                    entry.put("name", t);
+                    entry.put("readOnly", SystemSchemas.isReadOnlyTable(t));
+                    return entry;
+                })
+                .toList();
+        Map<String, Object> sys = new LinkedHashMap<>();
+        sys.put("id", SystemSchemas.SYSTEM_DATASOURCE_ID);
+        sys.put("kind", "SYSTEM");
+        sys.put("system", true);
+        sys.put("tables", tableMeta);
+        return sys;
     }
 
     // ==================== SQL Datasources ====================
@@ -1040,6 +1072,59 @@ public class CellRouter {
             return;
         }
         JsonSupport.sendError(ctx, defaultStatus, e.getMessage());
+    }
+
+    // ==================== System Datasource (cell:system) ====================
+
+    private void handleListSystemTables(RoutingContext ctx) {
+        try {
+            GridDataProvider provider = providerRegistry.resolve(SystemSchemas.SYSTEM_DATASOURCE_ID);
+            JsonSupport.sendJson(ctx, 200, Map.of(
+                    "datasourceId", SystemSchemas.SYSTEM_DATASOURCE_ID,
+                    "sourceKind", provider.sourceKind(),
+                    "tables", provider.listTables(SystemSchemas.SYSTEM_DATASOURCE_ID)));
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 500);
+        }
+    }
+
+    private void handleSystemTableSchema(RoutingContext ctx) {
+        String table = ctx.pathParam("table");
+        try {
+            GridDataProvider provider = providerRegistry.resolve(SystemSchemas.SYSTEM_DATASOURCE_ID);
+            TableMetadata meta = provider.inspectTable(SystemSchemas.SYSTEM_DATASOURCE_ID, table);
+            JsonSupport.sendJson(ctx, 200, meta);
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 500);
+        }
+    }
+
+    private void handleListSystemRows(RoutingContext ctx) {
+        String table = ctx.pathParam("table");
+        RowPageQuery q = RowPageQuery.from(ctx);
+        try {
+            GridDataProvider provider = providerRegistry.resolve(SystemSchemas.SYSTEM_DATASOURCE_ID);
+            QueryResult result = provider.listRows(
+                    SystemSchemas.SYSTEM_DATASOURCE_ID, table, collectQueryParams(ctx),
+                    q.limit(), q.offset(), q.cursor(), q.sortBy(), q.sortDir(),
+                    q.filter(), q.filterColumn(), q.includeTotal());
+            JsonSupport.sendJson(ctx, 200, result);
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 500);
+        }
+    }
+
+    private void handleInsertSystemRow(RoutingContext ctx) {
+        executeGuardedInsert(ctx, SystemSchemas.SYSTEM_DATASOURCE_ID, ctx.pathParam("table"));
+    }
+
+    private void handleUpdateSystemRow(RoutingContext ctx) {
+        String override = HttpMethod.PUT.equals(ctx.request().method()) ? "PUT" : null;
+        executeGuardedUpdate(ctx, SystemSchemas.SYSTEM_DATASOURCE_ID, ctx.pathParam("table"), ctx.pathParam("pk"), override);
+    }
+
+    private void handleDeleteSystemRow(RoutingContext ctx) {
+        executeGuardedDelete(ctx, SystemSchemas.SYSTEM_DATASOURCE_ID, ctx.pathParam("table"), ctx.pathParam("pk"));
     }
 
     // ==================== Hosted REST Endpoints ====================

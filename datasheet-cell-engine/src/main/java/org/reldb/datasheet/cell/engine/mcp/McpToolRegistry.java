@@ -658,13 +658,19 @@ public class McpToolRegistry {
             items.add(item);
         }
 
+        GridDataProvider sysProvider = providerRegistry.resolve(EndpointRegistry.SYSTEM_DATASOURCE_ID);
         Map<String, Object> sys = new LinkedHashMap<>();
         sys.put("id", EndpointRegistry.SYSTEM_DATASOURCE_ID);
-        sys.put("kind", "SYSTEM");
-        sys.put("readOnly", false);
-        sys.put("supportsQuery", false);
+        sys.put("kind", sysProvider.sourceKind());
+        sys.put("system", true);
+        sys.put("readOnly", sysProvider.isReadOnly(EndpointRegistry.SYSTEM_DATASOURCE_ID));
+        sys.put("supportsQuery", sysProvider.supportsQuery(EndpointRegistry.SYSTEM_DATASOURCE_ID));
         if (includeTables) {
-            sys.put("tables", List.of(EndpointRegistry.TABLE_ENDPOINTS));
+            try {
+                sys.put("tables", sysProvider.listTables(EndpointRegistry.SYSTEM_DATASOURCE_ID));
+            } catch (Exception e) {
+                sys.put("tablesError", e.getMessage());
+            }
         }
         items.add(sys);
 
@@ -790,12 +796,6 @@ public class McpToolRegistry {
 
     private Map<String, Object> handleListTables(JsonNode args) throws Exception {
         String dsId = requireText(args, "datasourceId");
-        if (EndpointRegistry.SYSTEM_DATASOURCE_ID.equalsIgnoreCase(dsId)) {
-            return Map.of(
-                    "datasourceId", EndpointRegistry.SYSTEM_DATASOURCE_ID,
-                    "sourceKind", "SYSTEM",
-                    "tables", List.of(EndpointRegistry.TABLE_ENDPOINTS));
-        }
         GridDataProvider provider = providerRegistry.resolve(dsId);
         String canonical = provider.canonicalizeDatasourceId(dsId);
         List<String> tables = provider.listTables(canonical);
@@ -805,17 +805,9 @@ public class McpToolRegistry {
     private Map<String, Object> handleGetTableSchema(JsonNode args) throws Exception {
         String dsId = requireText(args, "datasourceId");
         String table = requireText(args, "tableName");
-        TableMetadata meta;
-        if (EndpointRegistry.SYSTEM_DATASOURCE_ID.equalsIgnoreCase(dsId)) {
-            if (!EndpointRegistry.TABLE_ENDPOINTS.equalsIgnoreCase(table)) {
-                throw new IllegalArgumentException("Unknown system table: " + table);
-            }
-            meta = EndpointRegistry.gridSchema();
-        } else {
-            GridDataProvider provider = providerRegistry.resolve(dsId);
-            String canonical = provider.canonicalizeDatasourceId(dsId);
-            meta = provider.inspectTable(canonical, table);
-        }
+        GridDataProvider provider = providerRegistry.resolve(dsId);
+        String canonical = provider.canonicalizeDatasourceId(dsId);
+        TableMetadata meta = provider.inspectTable(canonical, table);
         return JsonSupport.MAPPER.convertValue(meta, new TypeReference<>() {});
     }
 
@@ -870,21 +862,11 @@ public class McpToolRegistry {
         boolean includeTotal = !args.has("includeTotal") || args.get("includeTotal").asBoolean(true);
         Map<String, String> queryParams = readStringMap(args, "queryParams");
 
-        QueryResult result;
-        String canonical;
-        if (EndpointRegistry.SYSTEM_DATASOURCE_ID.equalsIgnoreCase(dsId)) {
-            if (!EndpointRegistry.TABLE_ENDPOINTS.equalsIgnoreCase(tableName)) {
-                throw new IllegalArgumentException("Unknown system table: " + tableName);
-            }
-            canonical = EndpointRegistry.SYSTEM_DATASOURCE_ID;
-            result = endpointRegistry.toGridRows();
-        } else {
-            GridDataProvider provider = providerRegistry.resolve(dsId);
-            canonical = provider.canonicalizeDatasourceId(dsId);
-            result = provider.listRows(
-                    canonical, tableName, queryParams, limit, offset,
-                    cursor, sortBy, sortDir, filter, filterColumn, includeTotal);
-        }
+        GridDataProvider provider = providerRegistry.resolve(dsId);
+        String canonical = provider.canonicalizeDatasourceId(dsId);
+        QueryResult result = provider.listRows(
+                canonical, tableName, queryParams, limit, offset,
+                cursor, sortBy, sortDir, filter, filterColumn, includeTotal);
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("datasourceId", canonical);
@@ -903,21 +885,9 @@ public class McpToolRegistry {
         String tableName = requireText(args, "tableName");
         String pk = requireText(args, "primaryKey");
 
-        Optional<Map<String, Object>> rowOpt;
-        String canonical;
-        if (EndpointRegistry.SYSTEM_DATASOURCE_ID.equalsIgnoreCase(dsId)) {
-            if (!EndpointRegistry.TABLE_ENDPOINTS.equalsIgnoreCase(tableName)) {
-                throw new IllegalArgumentException("Unknown system table: " + tableName);
-            }
-            canonical = EndpointRegistry.SYSTEM_DATASOURCE_ID;
-            rowOpt = endpointRegistry.toGridRows().getRows().stream()
-                    .filter(r -> pk.equals(String.valueOf(r.get("endpointId"))))
-                    .findFirst();
-        } else {
-            GridDataProvider provider = providerRegistry.resolve(dsId);
-            canonical = provider.canonicalizeDatasourceId(dsId);
-            rowOpt = provider.findByPrimaryKey(canonical, tableName, pk);
-        }
+        GridDataProvider provider = providerRegistry.resolve(dsId);
+        String canonical = provider.canonicalizeDatasourceId(dsId);
+        Optional<Map<String, Object>> rowOpt = provider.findByPrimaryKey(canonical, tableName, pk);
         if (rowOpt.isEmpty()) {
             throw new IllegalArgumentException("Row not found for primary key: " + pk);
         }

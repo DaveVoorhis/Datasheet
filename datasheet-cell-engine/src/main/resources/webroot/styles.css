@@ -107,6 +107,12 @@ body {
     background: rgba(56, 189, 248, 0.25);
 }
 
+.btn-mini.active {
+    background: rgba(56, 189, 248, 0.28);
+    border-color: var(--accent);
+    color: #e0f2fe;
+}
+
 .nav-group-title {
     font-size: 12px;
     font-weight: 600;
@@ -1554,6 +1560,12 @@ tr.virtual-spacer td {
     background: rgba(148, 163, 184, 0.15);
     border-color: rgba(148, 163, 184, 0.35);
     color: var(--muted);
+}
+
+.ds-badge.sys {
+    background: rgba(168, 85, 247, 0.15);
+    border-color: rgba(168, 85, 247, 0.4);
+    color: #d8b4fe;
 }
 
 /* Share & Link Modal Controls */

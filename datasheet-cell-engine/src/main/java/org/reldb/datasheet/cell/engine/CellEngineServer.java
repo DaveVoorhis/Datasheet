@@ -27,6 +27,7 @@ import org.reldb.datasheet.cell.engine.provider.DsGridDataProvider;
 import org.reldb.datasheet.cell.engine.provider.GitGridDataProvider;
 import org.reldb.datasheet.cell.engine.provider.JdbcGridDataProvider;
 import org.reldb.datasheet.cell.engine.provider.RestGridDataProvider;
+import org.reldb.datasheet.cell.engine.provider.SystemGridDataProvider;
 import org.reldb.datasheet.cell.engine.resource.ExposedResourceService;
 import org.reldb.datasheet.cell.engine.resource.ExternalDsCatalog;
 import org.reldb.datasheet.cell.engine.resource.ExternalDsDataService;
@@ -124,6 +125,10 @@ public class CellEngineServer implements AutoCloseable {
         this.peerClient.setLocalEndpointDispatcher(this.endpointDispatcher);
         this.manifestLoader = new GitEndpointManifestLoader(gitManager, endpointRegistry, runtimeMode);
         this.txCoordinator = new TransactionCoordinator(config.cellId());
+        this.providerRegistry.register(new SystemGridDataProvider(
+                config, catalog, restCatalog, externalDsCatalog, introspector,
+                restDataService, exposedResourceService, gitManager, hookRegistry,
+                logicExecutor, endpointRegistry, cellRegistry, txCoordinator));
         this.mcpService = new McpServerService(
                 config, catalog, restCatalog, externalDsCatalog, introspector,
                 dataService, restDataService, externalDsDataService, exposedResourceService,
@@ -143,7 +148,7 @@ public class CellEngineServer implements AutoCloseable {
         CellRouter cellRouter = new CellRouter(
                 config, catalog, restCatalog, externalDsCatalog, introspector,
                 dataService, restDataService, externalDsDataService, exposedResourceService,
-                gitManager, hookRegistry, logicExecutor, mutationService,
+                providerRegistry, gitManager, hookRegistry, logicExecutor, mutationService,
                 endpointRegistry, endpointDispatcher, manifestLoader,
                 cellRegistry, peerClient, txCoordinator, mcpService);
 

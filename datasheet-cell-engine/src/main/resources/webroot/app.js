@@ -136,7 +136,8 @@ const state = {
     /** @type {any} */
     cellInfo: null,
     /** @type {any} */
-    activeView: null, // { kind: 'sql'|'rest'|'rest-ops'|'endpoints'|'git', id, table, meta }
+    activeView: null, // { kind: 'sql'|'rest'|'rest-ops'|'endpoints'|'system'|'git'|'ds', id, table, meta }
+    showSystemDatasources: readStorage("datasheet.showSystemDatasources", "false") === "true",
     /** @type {any} */
     schema: null,
     rows: [],
@@ -193,6 +194,8 @@ const els = {
     endpointsNav: document.getElementById("endpoints-nav"),
     gitNav: document.getElementById("git-nav"),
     hooksList: document.getElementById("hooks-list"),
+    systemNav: document.getElementById("system-nav"),
+    toggleSystemDsBtn: document.getElementById("toggle-system-ds-btn"),
     gridTitle: document.getElementById("grid-title"),
     gridSubtitle: document.getElementById("grid-subtitle"),
     gridContainer: document.getElementById("grid-container"),
@@ -408,6 +411,7 @@ function getActiveDatasourceId() {
     if (kind === "rest" || kind === "rest-ops") return `rest:${id}`;
     if (kind === "ds") return `ds:${id}`;
     if (kind === "git") return `git:${id}`;
+    if (kind === "endpoints" || kind === "system") return "cell:system";
     return null;
 }
 
@@ -794,7 +798,66 @@ async function renderSidebar(info) {
         `;
         els.hooksList.appendChild(card);
     }
+
+    // 8. System Datasources (cell:system, toggleable)
+    if (els.systemNav) {
+        els.systemNav.innerHTML = "";
+        const sys = info.systemDatasource;
+        if (sys) {
+            const group = document.createElement("div");
+            const header = document.createElement("div");
+            header.className = "nav-group-header";
+
+            const title = document.createElement("div");
+            title.className = "nav-group-title";
+            title.textContent = sys.id || "cell:system";
+            title.title = "Internal Cell system structures exposed as a datasource";
+            header.appendChild(title);
+
+            const actions = document.createElement("div");
+            actions.className = "nav-group-actions";
+            const sysBadge = document.createElement("span");
+            sysBadge.className = "ds-badge sys";
+            sysBadge.textContent = "SYS";
+            actions.appendChild(sysBadge);
+            actions.appendChild(createSharePill(sys.id || "cell:system"));
+            header.appendChild(actions);
+            group.appendChild(header);
+
+            for (const tableMeta of sys.tables || []) {
+                const tableName = tableMeta.name;
+                const isEndpointsTable = tableName === "Endpoints";
+                const btn = document.createElement("button");
+                btn.className = "nav-item";
+                btn.dataset.navKey = isEndpointsTable
+                    ? "endpoints:cell:system:Endpoints"
+                    : `system:cell:system:${tableName}`;
+                const badgeText = tableMeta.readOnly ? "SYS · RO" : "SYS";
+                btn.innerHTML = `<span>${escapeHtml(tableName)}</span><span class="col-type">${badgeText}</span>`;
+                btn.addEventListener("click", () => {
+                    if (isEndpointsTable) {
+                        void openEndpointsGrid();
+                    } else {
+                        void openSystemTable(tableName, tableMeta);
+                    }
+                });
+                group.appendChild(btn);
+            }
+            els.systemNav.appendChild(group);
+        }
+        syncSystemDatasourcesVisibility();
+    }
+
     highlightActiveNav();
+}
+
+function syncSystemDatasourcesVisibility() {
+    if (!els.systemNav || !els.toggleSystemDsBtn) return;
+    const visible = Boolean(state.showSystemDatasources);
+    els.systemNav.classList.toggle("hidden", !visible);
+    els.toggleSystemDsBtn.textContent = visible ? "Hide" : "Show";
+    els.toggleSystemDsBtn.setAttribute("aria-expanded", String(visible));
+    els.toggleSystemDsBtn.classList.toggle("active", visible);
 }
 
 function highlightActiveNav() {
@@ -817,6 +880,16 @@ function canInsertOrDeleteRows() {
         return !state.activeView.meta?.readOnly;
     }
     if (state.activeView.kind === "ds") {
+        if (state.activeView.meta?.readOnly) return false;
+        if (state.schema && Array.isArray(state.schema.columns) && state.schema.columns.length > 0) {
+            return state.schema.columns.some(c => c.editable);
+        }
+        return true;
+    }
+    if (state.activeView.kind === "endpoints") {
+        return true;
+    }
+    if (state.activeView.kind === "system") {
         if (state.activeView.meta?.readOnly) return false;
         if (state.schema && Array.isArray(state.schema.columns) && state.schema.columns.length > 0) {
             return state.schema.columns.some(c => c.editable);
@@ -872,7 +945,9 @@ function isServerPaginatedView() {
     return Boolean(state.activeView && (
         state.activeView.kind === "sql" ||
         state.activeView.kind === "rest" ||
-        state.activeView.kind === "ds"
+        state.activeView.kind === "ds" ||
+        state.activeView.kind === "endpoints" ||
+        state.activeView.kind === "system"
     ));
 }
 
@@ -1081,6 +1156,27 @@ function updateActiveSubtitle() {
             ro.textContent = "Read-Only";
             els.gridSubtitle.appendChild(ro);
         }
+    } else if (kind === "endpoints") {
+        const exposed = findExposedForDatasource("cell:system").find(r => r.enabled);
+        const directUri = `ds://${state.cellInfo.cellId}/cell:system/Endpoints`;
+        els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/Endpoints` : directUri));
+        appendText(`· ${countText} (hosted REST routes)`);
+    } else if (kind === "system") {
+        const exposed = findExposedForDatasource("cell:system").find(r => r.enabled);
+        const directUri = `ds://${state.cellInfo.cellId}/cell:system/${table}`;
+        els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${table}` : directUri));
+        appendText(`· ${countText}`);
+        if (meta?.readOnly) {
+            const ro = document.createElement("span");
+            ro.className = "ds-badge ro";
+            ro.textContent = "Read-Only";
+            els.gridSubtitle.appendChild(ro);
+        } else {
+            const sysBadge = document.createElement("span");
+            sysBadge.className = "ds-badge sys";
+            sysBadge.textContent = "System";
+            els.gridSubtitle.appendChild(sysBadge);
+        }
     }
 }
 
@@ -1231,26 +1327,73 @@ async function reloadActiveViewRows(options = {}) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
     } else if (kind === "endpoints") {
-        await loadCellInfo();
-        const [schemaRes, rowsRes] = await Promise.all([
-            apiJson("/api/v1/endpoints/schema"),
-            apiJson("/api/v1/endpoints/rows")
-        ]);
+        const qs = buildServerRowsQuery(cursor, true);
+        const rowsPromise = apiJson(`/api/v1/system/tables/Endpoints/rows${qs}`);
+        const schemaPromise = (preserveSchema && state.schema)
+            ? Promise.resolve({ ok: true, data: state.schema })
+            : apiJson("/api/v1/system/tables/Endpoints/schema");
+
+        const [schemaRes, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
         if (reqSeq !== state.fetchSeq) return;
 
         if (!schemaRes.ok || !rowsRes.ok) {
-            showBanner("error", "Failed to load Hosted Endpoints grid.");
+            showBanner("error", `Failed to load Hosted Endpoints grid: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
             return;
         }
 
         state.schema = schemaRes.data;
         state.rows = rowsRes.data.rows || [];
-        state.pageInfo = null;
+        state.pageInfo = rowsRes.data.pageInfo || null;
+        state.loadingMore = false;
+        state.virtualStart = 0;
+        state.virtualEnd = 0;
+        updateContextualControls();
         els.gridTitle.textContent = "cell:system / Endpoints";
-        els.gridSubtitle.textContent = `ds://${state.cellInfo.cellId}/endpoints/* · ${state.rows.length} hosted REST route(s)`;
-        renderPluginStrip([]);
-        renderGrid();
+        updateActiveSubtitle();
+        renderPluginStrip(state.schema.attachedPlugins || []);
+        if (preserveFilterFocus) {
+            renderGridBody();
+        } else {
+            renderGrid();
+        }
         updatePaginationBar();
+        if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
+            window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
+        }
+    } else if (kind === "system") {
+        const qs = buildServerRowsQuery(cursor, true);
+        const rowsPromise = apiJson(`/api/v1/system/tables/${encodeURIComponent(table)}/rows${qs}`);
+        const schemaPromise = (preserveSchema && state.schema)
+            ? Promise.resolve({ ok: true, data: state.schema })
+            : apiJson(`/api/v1/system/tables/${encodeURIComponent(table)}/schema`);
+
+        const [schemaRes, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
+        if (reqSeq !== state.fetchSeq) return;
+
+        if (!schemaRes.ok || !rowsRes.ok) {
+            showBanner("error", `Failed to load system table: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
+            return;
+        }
+
+        state.schema = schemaRes.data;
+        state.rows = rowsRes.data.rows || [];
+        state.pageInfo = rowsRes.data.pageInfo || null;
+        state.loadingMore = false;
+        state.virtualStart = 0;
+        state.virtualEnd = 0;
+        updateContextualControls();
+        els.gridTitle.textContent = `cell:system / ${table}`;
+        updateActiveSubtitle();
+        renderPluginStrip(state.schema.attachedPlugins || []);
+        if (preserveFilterFocus) {
+            renderGridBody();
+        } else {
+            renderGrid();
+        }
+        updatePaginationBar();
+        if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
+            window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
+        }
     } else if (kind === "git") {
         const endpointMap = {
             Commits: "commits",
@@ -1324,6 +1467,8 @@ async function loadNextInfiniteChunk() {
             url = `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${qs}`;
         } else if (kind === "ds") {
             url = `/api/v1/ds/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${qs}`;
+        } else if (kind === "endpoints" || kind === "system") {
+            url = `/api/v1/system/tables/${encodeURIComponent(table)}/rows${qs}`;
         } else {
             url = `/api/v1/rest/${encodeURIComponent(id)}/resources/${encodeURIComponent(meta.name)}/rows${qs}`;
         }
@@ -1496,6 +1641,26 @@ async function openEndpointsGrid() {
     await reloadActiveViewRows();
 }
 
+async function openSystemTable(tableName, tableMeta = null) {
+    if (tableName === "Endpoints") {
+        await openEndpointsGrid();
+        return;
+    }
+    clearBanner();
+    const resolvedMeta = tableMeta
+        || (state.cellInfo?.systemDatasource?.tables || []).find(t => t.name === tableName)
+        || { name: tableName, readOnly: false };
+    state.activeView = { kind: "system", id: "cell:system", table: tableName, meta: resolvedMeta };
+    state.schema = null;
+    resetPendingChanges();
+    resetViewGridState();
+    highlightActiveNav();
+    updateContextualControls();
+    els.paramsBar.classList.add("hidden");
+
+    await reloadActiveViewRows();
+}
+
 async function openGitTable(repoName, virtualTable) {
     clearBanner();
     state.activeView = { kind: "git", id: repoName, table: virtualTable };
@@ -1525,7 +1690,8 @@ function isEditableView() {
         state.activeView.kind === "sql" ||
         state.activeView.kind === "rest" ||
         (state.activeView.kind === "ds" && !state.activeView.meta?.readOnly) ||
-        state.activeView.kind === "endpoints"
+        state.activeView.kind === "endpoints" ||
+        (state.activeView.kind === "system" && !state.activeView.meta?.readOnly)
     );
 }
 
@@ -2710,8 +2876,8 @@ function buildMutationRowUrl(kind, id, table, pk = null) {
     if (kind === "rest") {
         return `/api/v1/rest/${encodeURIComponent(id)}/resources/${encodeURIComponent(table)}/rows${pkSuffix}`;
     }
-    if (kind === "endpoints" && pk != null) {
-        return `/api/v1/endpoints/${encodeURIComponent(pk)}`;
+    if (kind === "endpoints" || kind === "system") {
+        return `/api/v1/system/tables/${encodeURIComponent(table)}/rows${pkSuffix}`;
     }
     return null;
 }
@@ -2740,6 +2906,9 @@ async function commitSingleInsert(tempId) {
 
     state.pendingInserts = state.pendingInserts.filter(p => p.tempId !== tempId);
     updateCommitButton();
+    if (kind === "system" || kind === "endpoints") {
+        await loadCellInfo();
+    }
     await reloadActiveViewRows();
     showBanner("ok", `Inserted row into ${id} / ${table}.`);
 }
@@ -2755,6 +2924,9 @@ async function deleteRow(pkVal) {
     if (!res.ok) {
         showBanner("error", `Delete rejected: ${res.data.reason || res.data.error || res.status}`);
         return;
+    }
+    if (kind === "system" || kind === "endpoints") {
+        await loadCellInfo();
     }
     await reloadActiveViewRows();
     showBanner("ok", `Deleted row '${pkVal}'.`);
@@ -2826,6 +2998,9 @@ async function commitDirtyEdits() {
     }
 
     updateCommitButton();
+    if ((kind === "system" || kind === "endpoints") && (updatedCount > 0 || insertedCount > 0)) {
+        await loadCellInfo();
+    }
     await reloadActiveViewRows();
 
     if (errors.length > 0) {
@@ -3556,6 +3731,9 @@ function updateExposeUriPreview() {
 async function fetchTablesForDatasource(datasourceId) {
     if (!datasourceId) return [];
     const lower = datasourceId.toLowerCase();
+    if (lower === "cell:system") {
+        return (state.cellInfo?.systemDatasource?.tables || []).map(t => t.name);
+    }
     if (lower.startsWith("rest:")) {
         const bare = datasourceId.slice(5);
         const rs = (state.cellInfo?.restDatasources || []).find(r => r.id.toLowerCase() === bare.toLowerCase());
@@ -3644,6 +3822,13 @@ function populateExposeDatasourceSelect(defaultDatasourceId = null) {
     }
     for (const repo of info.gitRepos || []) {
         options.push({ value: `git:${repo}`, label: `git:${repo} (Git)`, kind: "GIT" });
+    }
+    if (info.systemDatasource) {
+        options.push({
+            value: info.systemDatasource.id || "cell:system",
+            label: `${info.systemDatasource.id || "cell:system"} (System)`,
+            kind: "SYSTEM"
+        });
     }
 
     els.exposeDatasourceSelect.innerHTML = "";
@@ -4072,6 +4257,9 @@ els.refreshBtn.addEventListener("click", async () => {
         renderGrid();
         return;
     }
+    if (state.activeView.kind === "system" || state.activeView.kind === "endpoints") {
+        await loadCellInfo();
+    }
     if (isServerPaginatedView() && state.paginationMode === "infinite") {
         resetPaginationState();
         await reloadActiveViewRows();
@@ -4367,5 +4555,14 @@ if (els.dsLinkSubmit) {
 // Try drawer events
 els.tryCloseBtn.addEventListener("click", () => els.tryDrawer.classList.add("hidden"));
 els.trySendBtn.addEventListener("click", sendTryRequest);
+
+if (els.toggleSystemDsBtn) {
+    els.toggleSystemDsBtn.addEventListener("click", () => {
+        state.showSystemDatasources = !state.showSystemDatasources;
+        writeStorage("datasheet.showSystemDatasources", String(state.showSystemDatasources));
+        syncSystemDatasourcesVisibility();
+    });
+}
+syncSystemDatasourcesVisibility();
 
 void loadCellInfo();

@@ -38,6 +38,13 @@ public class CellRegistry {
         return Optional.ofNullable(peers.get(cellId));
     }
 
+    public boolean remove(String cellId) {
+        if (cellId == null || cellId.isBlank()) {
+            return false;
+        }
+        return peers.remove(cellId) != null;
+    }
+
     public List<PeerCell> listPeers() {
         return peers.entrySet().stream()
                 .map(e -> new PeerCell(e.getKey(), e.getValue()))

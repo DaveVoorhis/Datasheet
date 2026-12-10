@@ -45,6 +45,11 @@ public final class DemoBootstrapper {
                 private CellContext ctx;
 
                 @Override
+                public String getName() {
+                    return "PriceGuardPlugin";
+                }
+
+                @Override
                 public void onAttach(CellContext context) {
                     this.ctx = context;
                 }
@@ -52,6 +57,10 @@ public final class DemoBootstrapper {
                 @Override
                 public ActionResponse handleTrigger(TriggerEvent event) {
                     if ("Price".equalsIgnoreCase(event.getColumnName())) {
+                        if (event.getNewValue() == null || event.getNewValue().isNull()
+                                || event.getOldValue() == null || event.getOldValue().isNull()) {
+                            return ActionResponse.approve();
+                        }
                         double oldPrice = event.getOldValue().asDouble();
                         double newPrice = event.getNewValue().asDouble();
                         if (oldPrice > 0 && newPrice > oldPrice * 1.20) {

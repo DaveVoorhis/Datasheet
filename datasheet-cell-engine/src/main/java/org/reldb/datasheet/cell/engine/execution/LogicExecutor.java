@@ -1,5 +1,6 @@
 package org.reldb.datasheet.cell.engine.execution;
 
+import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
 import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
 import org.reldb.datasheet.cell.sdk.EndpointRequest;
@@ -7,10 +8,11 @@ import org.reldb.datasheet.cell.sdk.EndpointResponse;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * Strategy interface for invoking Cell Logic plugins—either in-process or inside an
- * isolated container worker over REST/HTTP.
+ * isolated container/polyglot worker pool over REST/HTTP.
  */
 public interface LogicExecutor {
 
@@ -19,4 +21,22 @@ public interface LogicExecutor {
     EndpointResponse executeEndpoint(String pluginName, EndpointRequest request, CellContext context);
 
     List<String> listAvailablePlugins();
+
+    default ActionResponse executeHook(PluginHook hook, TriggerEvent event, CellContext context) {
+        return execute(hook.pluginName(), event, context);
+    }
+
+    default EndpointResponse executeEndpoint(
+            EndpointDefinition definition,
+            EndpointRequest request,
+            CellContext context) {
+        return executeEndpoint(definition.pluginName(), request, context);
+    }
+
+    default List<Map<String, Object>> listPluginDescriptors() {
+        return listAvailablePlugins().stream()
+                .map(name -> Map.<String, Object>of("pluginName", name, "runtime", "jvm-inprocess"))
+                .toList();
+    }
 }
+

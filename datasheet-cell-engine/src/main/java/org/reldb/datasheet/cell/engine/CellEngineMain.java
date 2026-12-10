@@ -30,13 +30,7 @@ public final class CellEngineMain {
         Logger log = LoggerFactory.getLogger(CellEngineMain.class);
         CellConfig config = CellConfig.fromEnvironment();
         if (stdioMode && isBlank(System.getenv("DATASHEET_PORT"))) {
-            config = new CellConfig(
-                    config.cellId(),
-                    "127.0.0.1",
-                    0,
-                    config.dataDir(),
-                    config.bootstrapDemo(),
-                    config.workerBaseUrl());
+            config = config.withHostPort("127.0.0.1", 0);
         }
 
         if (stdioMode) {

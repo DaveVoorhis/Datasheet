@@ -1,12 +1,14 @@
 package org.reldb.datasheet.cell.engine.execution;
 
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
 import org.reldb.datasheet.cell.engine.peer.PeerCellClient;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
 import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
 import org.reldb.datasheet.cell.engine.resource.ExternalDsDataService;
 import org.reldb.datasheet.cell.engine.resource.RemoteRejectionException;
+import org.reldb.datasheet.cell.engine.stream.GridEventBus;
 import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
@@ -53,6 +55,8 @@ public class GuardedMutationService {
     private final LogicExecutor logicExecutor;
     private final PeerCellClient peerClient;
     private final ExternalDsDataService externalDsDataService;
+    @Setter
+    private volatile GridEventBus eventBus;
 
     public CellContext createContext(String defaultDatasourceId, String txId) {
         LocalCellContext ctx = new LocalCellContext(
@@ -88,6 +92,9 @@ public class GuardedMutationService {
 
         try {
             Map<String, Object> inserted = provider.insertRow(datasourceId, tableName, effective, txId);
+            if (eventBus != null && (txId == null || txId.isBlank())) {
+                eventBus.publish("ROW_INSERTED", datasourceId, tableName, null, inserted, null);
+            }
             return MutationResult.approved(1, inserted);
         } catch (RemoteRejectionException ex) {
             return MutationResult.rejected(ex.getRejectedColumn(), ex.getReason());
@@ -105,7 +112,7 @@ public class GuardedMutationService {
             throw new IllegalArgumentException("Update body must include at least one column update");
         }
         GridDataProvider provider = providerRegistry.resolve(datasourceId);
-        Optional<Map<String, Object>> existingOpt = provider.findByPrimaryKey(datasourceId, tableName, pk);
+        Optional<Map<String, Object>> existingOpt = provider.findByPrimaryKey(datasourceId, tableName, pk, txId);
         if (existingOpt.isEmpty()) {
             return MutationResult.notFound("Row not found for primary key: " + pk);
         }
@@ -129,15 +136,23 @@ public class GuardedMutationService {
 
         try {
             int affected = provider.updateRow(datasourceId, tableName, pk, approvedUpdates, methodOverride, txId);
-            Map<String, Object> updatedRow = provider.findByPrimaryKey(datasourceId, tableName, pk).orElseGet(() -> {
-                Map<String, Object> merged = new LinkedHashMap<>(existingRow);
-                merged.putAll(approvedUpdates);
-                return merged;
-            });
+            Map<String, Object> updatedRow = (txId != null && !txId.isBlank())
+                    ? mergeRow(existingRow, approvedUpdates)
+                    : provider.findByPrimaryKey(datasourceId, tableName, pk)
+                            .orElseGet(() -> mergeRow(existingRow, approvedUpdates));
+            if (eventBus != null && (txId == null || txId.isBlank())) {
+                eventBus.publish("ROW_UPDATED", datasourceId, tableName, pk, updatedRow, null);
+            }
             return MutationResult.approved(affected, updatedRow);
         } catch (RemoteRejectionException ex) {
             return MutationResult.rejected(ex.getRejectedColumn(), ex.getReason());
         }
+    }
+
+    private static Map<String, Object> mergeRow(Map<String, Object> base, Map<String, Object> updates) {
+        Map<String, Object> merged = new LinkedHashMap<>(base);
+        merged.putAll(updates);
+        return merged;
     }
 
     public MutationResult deleteRow(
@@ -146,7 +161,7 @@ public class GuardedMutationService {
             String pk,
             String txId) throws Exception {
         GridDataProvider provider = providerRegistry.resolve(datasourceId);
-        Optional<Map<String, Object>> existingOpt = provider.findByPrimaryKey(datasourceId, tableName, pk);
+        Optional<Map<String, Object>> existingOpt = provider.findByPrimaryKey(datasourceId, tableName, pk, txId);
         if (existingOpt.isEmpty()) {
             return MutationResult.notFound("Row not found for primary key: " + pk);
         }
@@ -158,6 +173,9 @@ public class GuardedMutationService {
         }
         try {
             int deleted = provider.deleteRow(datasourceId, tableName, pk, txId);
+            if (eventBus != null && (txId == null || txId.isBlank())) {
+                eventBus.publish("ROW_DELETED", datasourceId, tableName, pk, existingOpt.get(), null);
+            }
             return MutationResult.approved(deleted, existingOpt.get());
         } catch (RemoteRejectionException ex) {
             return MutationResult.rejected(ex.getRejectedColumn(), ex.getReason());
@@ -194,7 +212,7 @@ public class GuardedMutationService {
                     .row(row)
                     .transactionId(txId)
                     .build();
-            ActionResponse response = logicExecutor.execute(hook.pluginName(), event, cellContext);
+            ActionResponse response = logicExecutor.executeHook(hook, event, cellContext);
             if (response.isRejected()) {
                 return response;
             }

@@ -68,6 +68,20 @@ public class GitRepositoryManager implements AutoCloseable {
         }
     }
 
+    public Optional<String> resolveCommitHash(String repoName, String refOrHash) throws IOException {
+        try (Git git = openGit(repoName)) {
+            Repository repo = git.getRepository();
+            String target = (refOrHash == null || refOrHash.isBlank()) ? Constants.HEAD : refOrHash.trim();
+            ObjectId oid = repo.resolve(target);
+            if (oid == null) {
+                return Optional.empty();
+            }
+            try (RevWalk revWalk = new RevWalk(repo)) {
+                return Optional.of(revWalk.parseCommit(oid).getName());
+            }
+        }
+    }
+
     public QueryResult listCommits(String repoName, int limit) throws IOException, GitAPIException {
         List<String> columns = List.of("commit_hash", "short_hash", "author", "timestamp", "message");
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -145,13 +159,43 @@ public class GitRepositoryManager implements AutoCloseable {
     }
 
     /**
-     * Reads a single UTF-8 file from the repository at {@code HEAD}, if present.
+     * Returns raw file contents for every blob at {@code refOrHash} (or {@code HEAD} if null/blank),
+     * preserving exact binary payloads such as pre-built {@code .jar} artifacts.
      */
-    public Optional<String> readFile(String repoName, String relativePath) throws IOException {
+    public Map<String, byte[]> listFileEntries(String repoName, String refOrHash) throws IOException {
+        Map<String, byte[]> entries = new LinkedHashMap<>();
+        try (Git git = openGit(repoName)) {
+            Repository repo = git.getRepository();
+            String target = (refOrHash == null || refOrHash.isBlank()) ? Constants.HEAD : refOrHash;
+            ObjectId commitId = repo.resolve(target);
+            if (commitId == null) {
+                return entries;
+            }
+            try (RevWalk revWalk = new RevWalk(repo)) {
+                RevCommit commit = revWalk.parseCommit(commitId);
+                RevTree tree = commit.getTree();
+                try (TreeWalk treeWalk = new TreeWalk(repo)) {
+                    treeWalk.addTree(tree);
+                    treeWalk.setRecursive(true);
+                    while (treeWalk.next()) {
+                        ObjectLoader loader = repo.open(treeWalk.getObjectId(0));
+                        entries.put(treeWalk.getPathString(), loader.getBytes());
+                    }
+                }
+            }
+        }
+        return entries;
+    }
+
+    /**
+     * Reads raw bytes of a file at a given branch/ref/commit hash.
+     */
+    public Optional<byte[]> readFileBytes(String repoName, String refOrHash, String relativePath) throws IOException {
         String sanitized = normalizeRelativePath(relativePath);
         try (Git git = openGit(repoName)) {
             Repository repo = git.getRepository();
-            ObjectId commitId = repo.resolve(Constants.HEAD);
+            String target = (refOrHash == null || refOrHash.isBlank()) ? Constants.HEAD : refOrHash;
+            ObjectId commitId = repo.resolve(target);
             if (commitId == null) {
                 return Optional.empty();
             }
@@ -162,10 +206,18 @@ public class GitRepositoryManager implements AutoCloseable {
                         return Optional.empty();
                     }
                     ObjectLoader loader = repo.open(treeWalk.getObjectId(0));
-                    return Optional.of(new String(loader.getBytes(), StandardCharsets.UTF_8));
+                    return Optional.of(loader.getBytes());
                 }
             }
         }
+    }
+
+    /**
+     * Reads a single UTF-8 file from the repository at {@code HEAD}, if present.
+     */
+    public Optional<String> readFile(String repoName, String relativePath) throws IOException {
+        return readFileBytes(repoName, Constants.HEAD, relativePath)
+                .map(bytes -> new String(bytes, StandardCharsets.UTF_8));
     }
 
     /**

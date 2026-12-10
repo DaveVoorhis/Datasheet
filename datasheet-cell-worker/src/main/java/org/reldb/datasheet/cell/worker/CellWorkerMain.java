@@ -1,5 +1,6 @@
 package org.reldb.datasheet.cell.worker;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.sun.net.httpserver.HttpExchange;
@@ -18,9 +19,15 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 
 /**
@@ -29,7 +36,8 @@ import java.util.concurrent.Executors;
  * <p>Receives {@link TriggerEvent} and {@link EndpointRequest} payloads over HTTP from the
  * host Cell Engine, attaches a {@link RestCellContext} pointing back to the host Cell API,
  * executes the target {@link CellPlugin} / {@link RestEndpointPlugin}, and returns the
- * resulting JSON payload.</p>
+ * resulting JSON payload. Supports dynamic loading of Git-commit-pinned JAR artifacts via
+ * {@code POST /artifacts/load} and {@code X-Plugin-Artifact}.</p>
  */
 @Slf4j
 public final class CellWorkerMain {
@@ -41,23 +49,98 @@ public final class CellWorkerMain {
         Path pluginDir = Path.of(env("DATASHEET_PLUGIN_DIR", "/plugins"));
 
         ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule());
-        Map<String, CellPlugin> plugins = PluginJarLoader.loadFromDirectory(pluginDir);
+        Map<String, CellPlugin> defaultPlugins = new ConcurrentHashMap<>(PluginJarLoader.loadFromDirectory(pluginDir));
+        Map<String, Map<String, CellPlugin>> artifactPlugins = new ConcurrentHashMap<>();
 
         HttpServer server = HttpServer.create(new InetSocketAddress(port), 0);
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
 
         server.createContext("/health", exchange -> {
-            List<String> restPlugins = plugins.entrySet().stream()
-                    .filter(e -> e.getValue() instanceof RestEndpointPlugin)
-                    .map(Map.Entry::getKey)
-                    .sorted()
-                    .toList();
+            Set<String> allPlugins = new LinkedHashSet<>(defaultPlugins.keySet());
+            Set<String> restPlugins = new LinkedHashSet<>();
+            defaultPlugins.forEach((k, v) -> {
+                if (v instanceof RestEndpointPlugin) {
+                    restPlugins.add(k);
+                }
+            });
+            artifactPlugins.values().forEach(map -> map.forEach((k, v) -> {
+                allPlugins.add(k);
+                if (v instanceof RestEndpointPlugin) {
+                    restPlugins.add(k);
+                }
+            }));
             byte[] body = mapper.writeValueAsBytes(Map.of(
                     "status", "UP",
+                    "runtime", "jvm-container",
                     "cellId", cellId,
-                    "plugins", plugins.keySet(),
-                    "restEndpoints", restPlugins));
+                    "plugins", allPlugins.stream().sorted().toList(),
+                    "restEndpoints", restPlugins.stream().sorted().toList(),
+                    "loadedArtifacts", artifactPlugins.keySet().stream().sorted().toList()));
             sendJson(exchange, 200, body);
+        });
+
+        server.createContext("/artifacts/load", exchange -> {
+            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                sendJson(exchange, 405, mapper.writeValueAsBytes(Map.of("error", "Method Not Allowed")));
+                return;
+            }
+            try {
+                JsonNode body = mapper.readTree(exchange.getRequestBody());
+                String artifactKey = textOrNull(body, "artifactKey");
+                if (artifactKey == null) {
+                    sendJson(exchange, 400, mapper.writeValueAsBytes(Map.of("error", "Missing artifactKey")));
+                    return;
+                }
+                String safeKey = artifactKey.replaceAll("[^A-Za-z0-9._-]", "_");
+                Path artifactDir = pluginDir.resolve("artifacts").resolve(safeKey);
+                Files.createDirectories(artifactDir);
+
+                List<Path> jarPaths = new ArrayList<>();
+                String jarBase64 = textOrNull(body, "jarBase64");
+                if (jarBase64 == null) {
+                    jarBase64 = textOrNull(body, "contentBase64");
+                }
+                if (jarBase64 != null) {
+                    String fileName = textOrNull(body, "fileName");
+                    if (fileName == null || !fileName.endsWith(".jar")) {
+                        fileName = safeKey + ".jar";
+                    }
+                    Path jarFile = artifactDir.resolve(Path.of(fileName).getFileName().toString());
+                    Files.write(jarFile, Base64.getDecoder().decode(jarBase64));
+                    jarPaths.add(jarFile);
+                }
+                if (body.has("files") && body.get("files").isObject()) {
+                    for (var entry : body.get("files").properties()) {
+                        String name = Path.of(entry.getKey()).getFileName().toString();
+                        if (name.endsWith(".jar")) {
+                            Path target = artifactDir.resolve(name);
+                            Files.write(target, Base64.getDecoder().decode(entry.getValue().asText()));
+                            jarPaths.add(target);
+                        }
+                    }
+                }
+                String jarPathStr = textOrNull(body, "jarPath");
+                if (jarPathStr != null) {
+                    Path p = Path.of(jarPathStr);
+                    if (Files.isRegularFile(p)) {
+                        jarPaths.add(p);
+                    }
+                }
+                if (jarPaths.isEmpty()) {
+                    sendJson(exchange, 400, mapper.writeValueAsBytes(Map.of("error", "No JAR payload provided")));
+                    return;
+                }
+                Map<String, CellPlugin> loaded = PluginJarLoader.loadFromJarPaths(jarPaths);
+                artifactPlugins.put(artifactKey, loaded);
+                byte[] res = mapper.writeValueAsBytes(Map.of(
+                        "status", "LOADED",
+                        "artifactKey", artifactKey,
+                        "plugins", loaded.keySet().stream().sorted().toList()));
+                sendJson(exchange, 200, res);
+            } catch (Throwable e) {
+                log.error("Failed loading artifact in JVM worker", e);
+                sendJson(exchange, 500, mapper.writeValueAsBytes(Map.of("error", String.valueOf(e.getMessage()))));
+            }
         });
 
         server.createContext("/invoke/", exchange -> {
@@ -67,7 +150,8 @@ public final class CellWorkerMain {
             }
             String pluginName = URLDecoder.decode(
                     exchange.getRequestURI().getPath().substring("/invoke/".length()), StandardCharsets.UTF_8);
-            CellPlugin plugin = plugins.get(pluginName);
+            String artifactKey = resolveArtifactKey(exchange);
+            CellPlugin plugin = resolvePlugin(pluginName, artifactKey, artifactPlugins, defaultPlugins);
             if (plugin == null) {
                 sendJson(exchange, 404, mapper.writeValueAsBytes(Map.of(
                         "error", "Plugin not loaded in worker: " + pluginName)));
@@ -75,14 +159,16 @@ public final class CellWorkerMain {
             }
             try {
                 TriggerEvent event = mapper.readValue(exchange.getRequestBody(), TriggerEvent.class);
-                RestCellContext ctx = new RestCellContext(cellId, cellApiUrl, event.getDatasourceId());
+                String authToken = resolveBearerToken(exchange);
+                String apiUrl = resolveCellApiUrl(exchange, cellApiUrl);
+                RestCellContext ctx = new RestCellContext(cellId, apiUrl, event.getDatasourceId(), authToken);
                 if (event.getTransactionId() != null) {
                     ctx.joinTransaction(event.getTransactionId());
                 }
                 plugin.onAttach(ctx);
                 ActionResponse response = plugin.handleTrigger(event);
                 sendJson(exchange, 200, mapper.writeValueAsBytes(response));
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 log.error("Error invoking plugin {}", pluginName, e);
                 byte[] err = mapper.writeValueAsBytes(ActionResponse.reject("Worker execution error: " + e.getMessage()));
                 sendJson(exchange, 500, err);
@@ -96,7 +182,8 @@ public final class CellWorkerMain {
             }
             String pluginName = URLDecoder.decode(
                     exchange.getRequestURI().getPath().substring("/endpoint/".length()), StandardCharsets.UTF_8);
-            CellPlugin plugin = plugins.get(pluginName);
+            String artifactKey = resolveArtifactKey(exchange);
+            CellPlugin plugin = resolvePlugin(pluginName, artifactKey, artifactPlugins, defaultPlugins);
             if (plugin == null) {
                 sendJson(exchange, 404, mapper.writeValueAsBytes(
                         EndpointResponse.error(404, "Plugin not loaded in worker: " + pluginName)));
@@ -109,14 +196,16 @@ public final class CellWorkerMain {
             }
             try {
                 EndpointRequest request = mapper.readValue(exchange.getRequestBody(), EndpointRequest.class);
-                RestCellContext ctx = new RestCellContext(cellId, cellApiUrl, request.getDatasourceId());
+                String authToken = resolveBearerToken(exchange);
+                String apiUrl = resolveCellApiUrl(exchange, cellApiUrl);
+                RestCellContext ctx = new RestCellContext(cellId, apiUrl, request.getDatasourceId(), authToken);
                 if (request.getTransactionId() != null) {
                     ctx.joinTransaction(request.getTransactionId());
                 }
                 restPlugin.onAttach(ctx);
                 EndpointResponse response = restPlugin.handleRequest(request);
                 sendJson(exchange, 200, mapper.writeValueAsBytes(response));
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 log.error("Error invoking REST endpoint plugin {}", pluginName, e);
                 byte[] err = mapper.writeValueAsBytes(
                         EndpointResponse.error(500, "Worker endpoint error: " + e.getMessage()));
@@ -126,7 +215,72 @@ public final class CellWorkerMain {
 
         server.start();
         log.info("Datasheet Cell Worker started on port {} (cellId={}, apiUrl={}, plugins={})",
-                port, cellId, cellApiUrl, plugins.keySet());
+                port, cellId, cellApiUrl, defaultPlugins.keySet());
+    }
+
+    private static CellPlugin resolvePlugin(
+            String pluginName,
+            String artifactKey,
+            Map<String, Map<String, CellPlugin>> artifactPlugins,
+            Map<String, CellPlugin> defaultPlugins) {
+        if (artifactKey != null && !artifactKey.isBlank()) {
+            Map<String, CellPlugin> scoped = artifactPlugins.get(artifactKey);
+            if (scoped != null) {
+                CellPlugin found = scoped.get(pluginName);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return defaultPlugins.get(pluginName);
+    }
+
+    private static String resolveArtifactKey(HttpExchange exchange) {
+        String header = exchange.getRequestHeaders().getFirst("X-Plugin-Artifact");
+        if (header != null && !header.isBlank()) {
+            return header.trim();
+        }
+        String query = exchange.getRequestURI().getRawQuery();
+        if (query != null) {
+            for (String pair : query.split("&")) {
+                int idx = pair.indexOf('=');
+                if (idx > 0 && "artifactKey".equals(pair.substring(0, idx))) {
+                    return URLDecoder.decode(pair.substring(idx + 1), StandardCharsets.UTF_8);
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String resolveCellApiUrl(HttpExchange exchange, String fallbackUrl) {
+        String header = exchange.getRequestHeaders().getFirst("X-Cell-Api-Url");
+        if (header != null && !header.isBlank()) {
+            return header.trim();
+        }
+        return fallbackUrl;
+    }
+
+    private static String resolveBearerToken(HttpExchange exchange) {
+        String auth = exchange.getRequestHeaders().getFirst("X-Cell-Auth");
+        if (auth == null || auth.isBlank()) {
+            auth = exchange.getRequestHeaders().getFirst("Authorization");
+        }
+        if (auth == null || auth.isBlank()) {
+            return System.getenv("DATASHEET_AUTH_TOKEN");
+        }
+        String trimmed = auth.trim();
+        if (trimmed.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            return trimmed.substring(7).trim();
+        }
+        return trimmed;
+    }
+
+    private static String textOrNull(JsonNode node, String field) {
+        if (node == null || !node.has(field) || node.get(field).isNull()) {
+            return null;
+        }
+        String val = node.get(field).asText();
+        return val == null || val.isBlank() ? null : val.trim();
     }
 
     private static void sendJson(HttpExchange exchange, int status, byte[] body) throws IOException {

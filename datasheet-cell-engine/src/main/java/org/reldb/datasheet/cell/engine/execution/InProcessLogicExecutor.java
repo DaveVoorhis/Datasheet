@@ -1,6 +1,7 @@
 package org.reldb.datasheet.cell.engine.execution;
 
 import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
 import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
 import org.reldb.datasheet.cell.sdk.CellPlugin;
@@ -9,22 +10,38 @@ import org.reldb.datasheet.cell.sdk.EndpointResponse;
 import org.reldb.datasheet.cell.sdk.RestEndpointPlugin;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
 
+import java.io.Closeable;
+import java.io.IOException;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Path;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.ServiceLoader;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Runs {@link CellPlugin} and {@link RestEndpointPlugin} implementations in-process via
- * Java's {@link ServiceLoader} (plus programmatic registration). Ideal for local development
- * and fast integration tests.
+ * Java's {@link ServiceLoader}, programmatic registration, or dynamically compiled/loaded
+ * Git commit-pinned artifacts from {@link GitArtifactService}.
  */
 @Slf4j
-public class InProcessLogicExecutor implements LogicExecutor {
+public class InProcessLogicExecutor implements LogicExecutor, Closeable {
 
+    private final GitArtifactService artifactService;
     private final Map<String, CellPlugin> plugins = new ConcurrentHashMap<>();
+    private final Map<String, Map<String, CellPlugin>> artifactPlugins = new ConcurrentHashMap<>();
+    private final Map<String, URLClassLoader> artifactClassLoaders = new ConcurrentHashMap<>();
 
     public InProcessLogicExecutor() {
+        this(null);
+    }
+
+    public InProcessLogicExecutor(GitArtifactService artifactService) {
+        this.artifactService = artifactService;
         reloadFromServiceLoader();
     }
 
@@ -41,7 +58,133 @@ public class InProcessLogicExecutor implements LogicExecutor {
 
     @Override
     public ActionResponse execute(String pluginName, TriggerEvent event, CellContext context) {
-        CellPlugin plugin = plugins.get(pluginName);
+        return invokeTriggerPlugin(resolvePlugin(pluginName, null, null, null, null), pluginName, event, context);
+    }
+
+    @Override
+    public ActionResponse executeHook(PluginHook hook, TriggerEvent event, CellContext context) {
+        CellPlugin plugin = resolvePlugin(
+                hook.pluginName(), hook.className(), hook.gitRepo(), hook.gitCommitHash(), hook.runtime());
+        return invokeTriggerPlugin(plugin, hook.pluginName(), event, context);
+    }
+
+    @Override
+    public EndpointResponse executeEndpoint(String pluginName, EndpointRequest request, CellContext context) {
+        return invokeEndpointPlugin(resolvePlugin(pluginName, null, null, null, null), pluginName, request, context);
+    }
+
+    @Override
+    public EndpointResponse executeEndpoint(
+            EndpointDefinition definition,
+            EndpointRequest request,
+            CellContext context) {
+        CellPlugin plugin = resolvePlugin(
+                definition.pluginName(), null, definition.gitRepo(), definition.gitCommitHash(), definition.runtime());
+        return invokeEndpointPlugin(plugin, definition.pluginName(), request, context);
+    }
+
+    @Override
+    public List<String> listAvailablePlugins() {
+        Set<String> names = new LinkedHashSet<>(plugins.keySet());
+        if (artifactService != null) {
+            for (GitArtifactService.BuiltArtifact artifact : artifactService.listArtifacts()) {
+                if ("jvm".equals(artifact.runtimeKind())) {
+                    names.addAll(artifact.pluginNames());
+                }
+            }
+        }
+        artifactPlugins.values().forEach(map -> names.addAll(map.keySet()));
+        return names.stream().sorted(String::compareToIgnoreCase).toList();
+    }
+
+    public Map<String, CellPlugin> ensureLoadedArtifact(GitArtifactService.BuiltArtifact artifact) {
+        if (artifact == null || !"jvm".equals(artifact.runtimeKind())) {
+            return Map.of();
+        }
+        return artifactPlugins.computeIfAbsent(artifact.artifactKey(), k -> loadArtifactJars(artifact));
+    }
+
+    private CellPlugin resolvePlugin(
+            String pluginName,
+            String className,
+            String gitRepo,
+            String gitCommitHash,
+            String runtime) {
+        if (artifactService != null && gitRepo != null && !gitRepo.isBlank()) {
+            Optional<GitArtifactService.BuiltArtifact> builtOpt =
+                    artifactService.resolveIfPinned(gitRepo, gitCommitHash, runtime);
+            if (builtOpt.isPresent()) {
+                GitArtifactService.BuiltArtifact built = builtOpt.get();
+                Map<String, CellPlugin> scoped = ensureLoadedArtifact(built);
+                CellPlugin found = findInScope(scoped, pluginName, className);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        CellPlugin direct = plugins.get(pluginName);
+        if (direct != null) {
+            return direct;
+        }
+        for (Map<String, CellPlugin> scoped : artifactPlugins.values()) {
+            CellPlugin found = findInScope(scoped, pluginName, className);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    private static CellPlugin findInScope(Map<String, CellPlugin> scope, String pluginName, String className) {
+        if (scope == null || scope.isEmpty()) {
+            return null;
+        }
+        if (pluginName != null && scope.containsKey(pluginName)) {
+            return scope.get(pluginName);
+        }
+        if (className != null && !className.isBlank()) {
+            for (CellPlugin candidate : scope.values()) {
+                if (candidate.getClass().getName().equals(className)) {
+                    return candidate;
+                }
+            }
+        }
+        return null;
+    }
+
+    private Map<String, CellPlugin> loadArtifactJars(GitArtifactService.BuiltArtifact artifact) {
+        Map<String, CellPlugin> loaded = new ConcurrentHashMap<>();
+        try {
+            List<Path> paths = artifact.artifactPaths();
+            URL[] urls = new URL[paths.size()];
+            for (int i = 0; i < paths.size(); i++) {
+                urls[i] = paths.get(i).toUri().toURL();
+            }
+            URLClassLoader cl = new URLClassLoader(urls, CellPlugin.class.getClassLoader());
+            URLClassLoader previous = artifactClassLoaders.put(artifact.artifactKey(), cl);
+            if (previous != null) {
+                try {
+                    previous.close();
+                } catch (IOException ignored) {
+                }
+            }
+            ServiceLoader<CellPlugin> sl = ServiceLoader.load(CellPlugin.class, cl);
+            for (CellPlugin p : sl) {
+                loaded.put(p.getName(), p);
+                log.info("Loaded in-process Git plugin '{}' from {}", p.getName(), artifact.artifactKey());
+            }
+        } catch (Exception e) {
+            throw new IllegalStateException(
+                    "Failed loading Git artifact '" + artifact.artifactKey() + "': " + e.getMessage(), e);
+        }
+        return loaded;
+    }
+
+    private static ActionResponse invokeTriggerPlugin(
+            CellPlugin plugin,
+            String pluginName,
+            TriggerEvent event,
+            CellContext context) {
         if (plugin == null) {
             return ActionResponse.reject("CellPlugin not found: " + pluginName);
         }
@@ -49,9 +192,11 @@ public class InProcessLogicExecutor implements LogicExecutor {
         return plugin.handleTrigger(event);
     }
 
-    @Override
-    public EndpointResponse executeEndpoint(String pluginName, EndpointRequest request, CellContext context) {
-        CellPlugin plugin = plugins.get(pluginName);
+    private static EndpointResponse invokeEndpointPlugin(
+            CellPlugin plugin,
+            String pluginName,
+            EndpointRequest request,
+            CellContext context) {
         if (plugin == null) {
             return EndpointResponse.error(404, "CellPlugin not found: " + pluginName);
         }
@@ -63,7 +208,15 @@ public class InProcessLogicExecutor implements LogicExecutor {
     }
 
     @Override
-    public List<String> listAvailablePlugins() {
-        return plugins.keySet().stream().sorted(String::compareToIgnoreCase).toList();
+    public void close() {
+        for (URLClassLoader cl : artifactClassLoaders.values()) {
+            try {
+                cl.close();
+            } catch (IOException ignored) {
+            }
+        }
+        artifactClassLoaders.clear();
+        artifactPlugins.clear();
     }
 }
+

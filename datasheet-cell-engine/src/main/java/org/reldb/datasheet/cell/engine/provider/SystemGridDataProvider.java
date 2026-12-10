@@ -389,14 +389,11 @@ public class SystemGridDataProvider implements GridDataProvider {
     }
 
     private List<Map<String, Object>> loadPluginRows() {
-        String runtime = (config.workerBaseUrl() == null || config.workerBaseUrl().isBlank())
-                ? "jvm-inprocess"
-                : "jvm-container";
         List<Map<String, Object>> rows = new ArrayList<>();
-        for (String plugin : logicExecutor.listAvailablePlugins()) {
+        for (Map<String, Object> desc : logicExecutor.listPluginDescriptors()) {
             Map<String, Object> row = new LinkedHashMap<>();
-            row.put("pluginName", plugin);
-            row.put("runtime", runtime);
+            row.put("pluginName", desc.get("pluginName"));
+            row.put("runtime", desc.get("runtime"));
             rows.add(row);
         }
         return rows;

@@ -14,15 +14,24 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
+import org.reldb.datasheet.cell.engine.iam.JwtVerifier;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
@@ -950,5 +959,119 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:demo-sqlite:RenamedItems\"]")).hasCount(0);
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void supportsLiveWebSocketStreamingPauseResumeAndAutoGridRefresh() throws Exception {
+        Locator streamPill = page.locator("#stream-status-pill");
+        assertThat(streamPill).isVisible();
+        assertThat(streamPill).containsText("Live: WS");
+        assertThat(streamPill).hasClass(Pattern.compile(".*\\blive\\b.*"));
+
+        // Pause and resume WebSocket stream via header pill
+        streamPill.click();
+        assertThat(streamPill).hasText("Stream: Paused");
+        assertThat(streamPill).hasClass(Pattern.compile(".*\\bpaused\\b.*"));
+
+        streamPill.click();
+        assertThat(streamPill).containsText("Live: WS");
+        assertThat(streamPill).hasClass(Pattern.compile(".*\\blive\\b.*"));
+
+        String beforeText = streamPill.textContent();
+
+        // Insert a row out-of-band via REST API -> WebSocket push triggers automatic grid refresh
+        String baseUrl = "http://127.0.0.1:" + server.getActualPort();
+        String payload = JsonSupport.MAPPER.writeValueAsString(Map.of(
+                "sku", "SKU-LIVE-1",
+                "name", "Realtime Probe",
+                "category", "Telemetry",
+                "price", 65,
+                "stock", 12,
+                "status", "Active"));
+        try (HttpClient http = HttpClient.newHttpClient()) {
+            HttpResponse<String> resp = http.send(
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/demo-sqlite/tables/Inventory/rows"))
+                            .header("Content-Type", "application/json")
+                            .POST(HttpRequest.BodyPublishers.ofString(payload))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(201, resp.statusCode(), resp.body());
+        }
+
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(5);
+        assertThat(page.locator("#grid-body tr").nth(4).locator("input[data-col-name=\"sku\"]")).hasValue("SKU-LIVE-1");
+        assertNotNull(beforeText);
+        assertThat(streamPill).not().hasText(beforeText);
+        assertThat(streamPill).containsText("Live: WS (");
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void opensLogicModalInspectsPluginsAndBuildsGitArtifactViaUi() {
+        page.locator("#logic-runtime-btn").click();
+        Locator logicModal = page.locator("#logic-modal");
+        assertThat(logicModal).isVisible();
+        assertThat(page.locator("#logic-plugins-list")).containsText("PriceGuardPlugin");
+        assertThat(page.locator("#logic-plugins-list")).containsText("InventoryQuotePlugin");
+
+        assertThat(page.locator("#artifact-git-repo")).hasValue("cell-logic");
+        assertThat(page.locator("#artifact-git-ref")).hasValue("HEAD");
+        page.locator("#artifact-build-submit").click();
+
+        Locator status = page.locator("#logic-modal-status");
+        assertThat(status).isVisible();
+        assertThat(status).containsText("Built cell-logic@");
+        assertThat(status).containsText("PriceGuardPlugin");
+
+        page.locator("#logic-modal-close").click();
+        assertThat(logicModal).not().isVisible();
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void authenticatesWithJwtViaAuthModalWhenIamEnabled() throws Exception {
+        Path authDir = tempDir.resolve("auth-cell");
+        Files.createDirectories(authDir);
+        String secret = "playwright-iam-test-secret-at-least-32-bytes";
+        CellConfig authConfig = new CellConfig("ui-auth-cell", "127.0.0.1", 0, authDir, true, null)
+                .withAuth(true, secret, null, null, "https://idp.ui.local", "datasheet-ui");
+
+        List<String> authPageErrors = new ArrayList<>();
+        try (CellEngineServer authServer = new CellEngineServer(authConfig);
+             BrowserContext authContext = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 900))) {
+            authServer.start();
+            Page authPage = authContext.newPage();
+            authPage.onPageError(err -> authPageErrors.add("pageerror: " + err));
+            authPage.onConsoleMessage(msg -> {
+                if ("error".equals(msg.type())) {
+                    authPageErrors.add("console.error: " + msg.text());
+                }
+            });
+
+            String authBaseUrl = "http://127.0.0.1:" + authServer.getActualPort();
+            authPage.navigate(authBaseUrl + "/");
+
+            // Unauthenticated visitor immediately sees the IAM login modal without triggering 401 console errors
+            assertThat(authPage.locator("#auth-modal")).isVisible();
+            assertThat(authPage.locator("#auth-status-summary")).containsText("Yes (Bearer JWT)");
+            assertThat(authPage.locator("#auth-modal-status")).containsText("Authentication required");
+
+            String token = JwtVerifier.signHs256(secret, Map.of(
+                    "sub", "ui-admin",
+                    "iss", "https://idp.ui.local",
+                    "aud", "datasheet-ui",
+                    "exp", Instant.now().getEpochSecond() + 600,
+                    "roles", List.of("admin")));
+            authPage.locator("#auth-token-input").fill(token);
+            authPage.locator("#auth-save-btn").click();
+
+            assertThat(authPage.locator("#auth-modal")).not().isVisible();
+            assertThat(authPage.locator("#auth-status-btn")).containsText("ui-admin");
+            assertThat(authPage.locator("#grid-title")).hasText("demo-sqlite / Inventory");
+            assertThat(authPage.locator("#grid-body tr:not(.new-row)")).hasCount(4);
+            assertThat(authPage.locator("#stream-status-pill")).containsText("Live: WS");
+
+            assertTrue(authPageErrors.isEmpty(), "Unexpected IAM browser errors: " + authPageErrors);
+        }
     }
 }

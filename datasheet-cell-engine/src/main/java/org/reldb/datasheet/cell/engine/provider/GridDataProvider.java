@@ -86,6 +86,11 @@ public interface GridDataProvider {
 
     Optional<Map<String, Object>> findByPrimaryKey(String datasourceId, String tableName, String primaryKey) throws Exception;
 
+    default Optional<Map<String, Object>> findByPrimaryKey(
+            String datasourceId, String tableName, String primaryKey, String txId) throws Exception {
+        return findByPrimaryKey(datasourceId, tableName, primaryKey);
+    }
+
     Map<String, Object> insertRow(String datasourceId, String tableName, Map<String, Object> values, String txId) throws Exception;
 
     int updateRow(

@@ -43,7 +43,7 @@ public class LocalCellContext implements CellContext {
             return externalDsDataService.executeQuery(datasourceId, sql, params);
         }
         try {
-            return dataService.executeQuery(datasourceId, sql, params);
+            return dataService.executeQueryWithTx(datasourceId, sql, activeTransactionId, params);
         } catch (SQLException e) {
             throw new RuntimeException("Query execution failed on datasource " + datasourceId, e);
         }

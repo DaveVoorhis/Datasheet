@@ -6,7 +6,9 @@ import lombok.RequiredArgsConstructor;
 
 import java.time.Instant;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -22,6 +24,15 @@ public final class DistributedTransaction {
         ROLLED_BACK
     }
 
+    public enum ParticipantStatus {
+        ENLISTED,
+        PREPARED,
+        READ_ONLY,
+        COMMITTED,
+        ROLLED_BACK,
+        FAILED
+    }
+
     @Getter
     @JsonProperty("txId")
     private final String txId;
@@ -35,10 +46,15 @@ public final class DistributedTransaction {
     private final Instant createdAt = Instant.now();
 
     private final Set<String> participants = Collections.synchronizedSet(new LinkedHashSet<>());
+    private final Map<String, ParticipantStatus> participantStates = Collections.synchronizedMap(new LinkedHashMap<>());
 
     @Getter
     @JsonProperty("state")
     private volatile State state = State.ACTIVE;
+
+    @Getter
+    @JsonProperty("failureReason")
+    private volatile String failureReason;
 
     @JsonProperty("participants")
     public Set<String> getParticipants() {
@@ -47,11 +63,24 @@ public final class DistributedTransaction {
         }
     }
 
+    @JsonProperty("participantStates")
+    public Map<String, ParticipantStatus> getParticipantStates() {
+        synchronized (participantStates) {
+            return Map.copyOf(participantStates);
+        }
+    }
+
     public void addParticipant(String participantUri) {
         if (state != State.ACTIVE) {
             throw new IllegalStateException("Cannot enlist participant when transaction is " + state);
         }
         participants.add(participantUri);
+        participantStates.putIfAbsent(participantUri, ParticipantStatus.ENLISTED);
+    }
+
+    public void setParticipantState(String participantUri, ParticipantStatus status) {
+        participants.add(participantUri);
+        participantStates.put(participantUri, status);
     }
 
     public synchronized void markPrepared() {
@@ -69,8 +98,15 @@ public final class DistributedTransaction {
     }
 
     public synchronized void markRolledBack() {
+        markRolledBack(null);
+    }
+
+    public synchronized void markRolledBack(String reason) {
         if (state == State.COMMITTED) {
             throw new IllegalStateException("Cannot rollback an already committed transaction");
+        }
+        if (reason != null && !reason.isBlank()) {
+            this.failureReason = reason;
         }
         this.state = State.ROLLED_BACK;
     }

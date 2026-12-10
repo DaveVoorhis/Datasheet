@@ -1,6 +1,9 @@
 package org.reldb.datasheet.cell.engine.catalog;
 
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
+import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
+import org.reldb.datasheet.cell.engine.tx.TxBranchManager;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
 import org.reldb.datasheet.cell.sdk.QueryResult;
@@ -30,6 +33,10 @@ public class JdbcDataService {
 
     private final DatasourceCatalog catalog;
     private final SchemaIntrospector introspector;
+    @Setter
+    private volatile TxBranchManager txBranchManager;
+    @Setter
+    private volatile TransactionCoordinator transactionCoordinator;
 
     public QueryResult listRows(
             String datasourceId,
@@ -351,13 +358,21 @@ public class JdbcDataService {
             String datasourceId,
             String tableName,
             String primaryKeyValue) throws SQLException {
+        return findByPrimaryKey(datasourceId, tableName, primaryKeyValue, null);
+    }
+
+    public Optional<Map<String, Object>> findByPrimaryKey(
+            String datasourceId,
+            String tableName,
+            String primaryKeyValue,
+            String txId) throws SQLException {
         TableMetadata meta = introspector.inspectTable(datasourceId, tableName);
         String pkCol = requireSinglePrimaryKey(meta);
         Object typedPk = coerceValue(meta.findColumn(pkCol).orElse(null), primaryKeyValue);
 
         String sql = "SELECT * FROM " + quoteId(meta.tableName())
                 + " WHERE " + quoteId(pkCol) + " = ?";
-        QueryResult result = executeQuery(datasourceId, sql, typedPk);
+        QueryResult result = executeQueryWithTx(datasourceId, sql, txId, typedPk);
         return result.firstRow();
     }
 
@@ -365,6 +380,14 @@ public class JdbcDataService {
             String datasourceId,
             String tableName,
             Map<String, Object> values) throws SQLException {
+        return insertRow(datasourceId, tableName, values, null);
+    }
+
+    public Map<String, Object> insertRow(
+            String datasourceId,
+            String tableName,
+            Map<String, Object> values,
+            String txId) throws SQLException {
         if (catalog.getConfig(datasourceId).readOnly()) {
             throw new SecurityException("Datasource '" + datasourceId + "' is read-only");
         }
@@ -386,8 +409,9 @@ public class JdbcDataService {
         String sql = "INSERT INTO " + quoteId(meta.tableName())
                 + " (" + String.join(", ", colNames) + ") VALUES (" + placeholders + ")";
 
-        try (Connection conn = catalog.getConnection(datasourceId);
-             PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+        boolean inTx = isTransactional(txId);
+        Connection conn = acquireConnection(datasourceId, txId, true);
+        try (PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
             bindParameters(ps, params);
             ps.executeUpdate();
             Map<String, Object> inserted = new LinkedHashMap<>(values);
@@ -402,6 +426,10 @@ public class JdbcDataService {
                 // Some JDBC drivers do not support getGeneratedKeys on non-auto-increment PKs
             }
             return inserted;
+        } finally {
+            if (!inTx) {
+                conn.close();
+            }
         }
     }
 
@@ -410,6 +438,15 @@ public class JdbcDataService {
             String tableName,
             String primaryKeyValue,
             Map<String, Object> updates) throws SQLException {
+        return updateRow(datasourceId, tableName, primaryKeyValue, updates, null);
+    }
+
+    public int updateRow(
+            String datasourceId,
+            String tableName,
+            String primaryKeyValue,
+            Map<String, Object> updates,
+            String txId) throws SQLException {
         if (catalog.getConfig(datasourceId).readOnly()) {
             throw new SecurityException("Datasource '" + datasourceId + "' is read-only");
         }
@@ -433,10 +470,15 @@ public class JdbcDataService {
                 + " SET " + String.join(", ", assignments)
                 + " WHERE " + quoteId(pkCol) + " = ?";
 
-        try (Connection conn = catalog.getConnection(datasourceId);
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+        boolean inTx = isTransactional(txId);
+        Connection conn = acquireConnection(datasourceId, txId, true);
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
             bindParameters(ps, params);
             return ps.executeUpdate();
+        } finally {
+            if (!inTx) {
+                conn.close();
+            }
         }
     }
 
@@ -444,6 +486,14 @@ public class JdbcDataService {
             String datasourceId,
             String tableName,
             String primaryKeyValue) throws SQLException {
+        return deleteRow(datasourceId, tableName, primaryKeyValue, null);
+    }
+
+    public int deleteRow(
+            String datasourceId,
+            String tableName,
+            String primaryKeyValue,
+            String txId) throws SQLException {
         if (catalog.getConfig(datasourceId).readOnly()) {
             throw new SecurityException("Datasource '" + datasourceId + "' is read-only");
         }
@@ -453,16 +503,26 @@ public class JdbcDataService {
 
         String sql = "DELETE FROM " + quoteId(meta.tableName())
                 + " WHERE " + quoteId(pkCol) + " = ?";
-        try (Connection conn = catalog.getConnection(datasourceId);
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+        boolean inTx = isTransactional(txId);
+        Connection conn = acquireConnection(datasourceId, txId, true);
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setObject(1, typedPk);
             return ps.executeUpdate();
+        } finally {
+            if (!inTx) {
+                conn.close();
+            }
         }
     }
 
     public QueryResult executeQuery(String datasourceId, String sql, Object... params) throws SQLException {
-        try (Connection conn = catalog.getConnection(datasourceId);
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+        return executeQueryWithTx(datasourceId, sql, null, params);
+    }
+
+    public QueryResult executeQueryWithTx(String datasourceId, String sql, String txId, Object... params) throws SQLException {
+        boolean inTx = isTransactional(txId);
+        Connection conn = acquireConnection(datasourceId, txId, false);
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
             if (params != null) {
                 for (int i = 0; i < params.length; i++) {
                     ps.setObject(i + 1, params[i]);
@@ -471,19 +531,47 @@ public class JdbcDataService {
             try (ResultSet rs = ps.executeQuery()) {
                 return toQueryResult(rs);
             }
+        } finally {
+            if (!inTx) {
+                conn.close();
+            }
         }
     }
 
     public int executeUpdate(String datasourceId, String sql, Object... params) throws SQLException {
-        try (Connection conn = catalog.getConnection(datasourceId);
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+        return executeUpdateWithTx(datasourceId, sql, null, params);
+    }
+
+    public int executeUpdateWithTx(String datasourceId, String sql, String txId, Object... params) throws SQLException {
+        boolean inTx = isTransactional(txId);
+        Connection conn = acquireConnection(datasourceId, txId, true);
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
             if (params != null) {
                 for (int i = 0; i < params.length; i++) {
                     ps.setObject(i + 1, params[i]);
                 }
             }
             return ps.executeUpdate();
+        } finally {
+            if (!inTx) {
+                conn.close();
+            }
         }
+    }
+
+    private boolean isTransactional(String txId) {
+        return txId != null && !txId.isBlank() && txBranchManager != null;
+    }
+
+    private Connection acquireConnection(String datasourceId, String txId, boolean forWrite) throws SQLException {
+        if (isTransactional(txId)) {
+            Connection conn = txBranchManager.getOrEnlist(txId, datasourceId, forWrite);
+            if (transactionCoordinator != null) {
+                transactionCoordinator.enlistIfManaged(txId, "local:" + datasourceId);
+            }
+            return conn;
+        }
+        return catalog.getConnection(datasourceId);
     }
 
     public TableMetadata createTable(String datasourceId, CreateTableRequest request) throws SQLException {

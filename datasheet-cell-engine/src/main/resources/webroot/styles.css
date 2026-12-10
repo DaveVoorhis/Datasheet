@@ -27,12 +27,18 @@ body {
 }
 
 .app-shell {
+    position: relative;
     display: grid;
     grid-template-columns: 290px 1fr;
     height: 100vh;
 }
 
+.app-shell.sidebar-collapsed {
+    grid-template-columns: 0 1fr;
+}
+
 .sidebar {
+    min-width: 0;
     background: var(--panel-alt);
     border-right: 1px solid var(--border);
     padding: 16px;
@@ -40,6 +46,60 @@ body {
     display: flex;
     flex-direction: column;
     gap: 18px;
+}
+
+.app-shell.sidebar-collapsed .sidebar {
+    width: 0;
+    padding: 0;
+    border-right: none;
+    overflow: hidden;
+    visibility: hidden;
+}
+
+.sidebar-toggle-btn {
+    position: absolute;
+    top: 50%;
+    left: 290px;
+    transform: translate(-50%, -50%);
+    z-index: 20;
+    width: 18px;
+    height: 54px;
+    padding: 0;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--muted);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.55);
+    transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.sidebar-toggle-btn:hover,
+.sidebar-toggle-btn:focus-visible {
+    outline: none;
+    background: var(--panel-alt);
+    border-color: var(--accent);
+    color: var(--accent);
+    box-shadow: 0 2px 12px rgba(56, 189, 248, 0.25);
+}
+
+.sidebar-toggle-btn svg {
+    display: block;
+    transition: transform 0.15s ease;
+}
+
+.app-shell.sidebar-collapsed .sidebar-toggle-btn {
+    left: 0;
+    transform: translate(0, -50%);
+    width: 16px;
+    border-left: none;
+    border-radius: 0 9px 9px 0;
+}
+
+.app-shell.sidebar-collapsed .sidebar-toggle-btn svg {
+    transform: rotate(180deg);
 }
 
 .brand {
@@ -180,6 +240,7 @@ body {
 }
 
 .workspace {
+    min-width: 0;
     display: flex;
     flex-direction: column;
     overflow: hidden;

@@ -1074,4 +1074,47 @@ class WebUiPlaywrightTest {
             assertTrue(authPageErrors.isEmpty(), "Unexpected IAM browser errors: " + authPageErrors);
         }
     }
+
+    @Test
+    void togglesSidebarToMaximiseAndRestoreGridArea() {
+        Locator appShell = page.locator("#app-shell");
+        Locator sidebar = page.locator("#sidebar");
+        Locator workspace = page.locator(".workspace");
+        Locator toggleBtn = page.locator("#sidebar-toggle-btn");
+
+        assertThat(sidebar).isVisible();
+        assertThat(toggleBtn).isVisible();
+        assertThat(toggleBtn).hasAttribute("aria-expanded", "true");
+        BoundingBox initialWorkspaceBox = workspace.boundingBox();
+        assertNotNull(initialWorkspaceBox);
+        assertEquals(1150.0, initialWorkspaceBox.width, 1.0);
+
+        // Collapse sidebar to maximise grid area
+        toggleBtn.click();
+        assertThat(appShell).hasClass(Pattern.compile(".*sidebar-collapsed.*"));
+        assertThat(sidebar).not().isVisible();
+        assertThat(toggleBtn).isVisible();
+        assertThat(toggleBtn).hasAttribute("aria-expanded", "false");
+        BoundingBox maximisedWorkspaceBox = workspace.boundingBox();
+        assertNotNull(maximisedWorkspaceBox);
+        assertEquals(1440.0, maximisedWorkspaceBox.width, 1.0);
+
+        // Reload preserves maximised grid state
+        page.reload();
+        assertThat(page.locator("#grid-title")).hasText("demo-sqlite / Inventory");
+        assertThat(appShell).hasClass(Pattern.compile(".*sidebar-collapsed.*"));
+        assertThat(sidebar).not().isVisible();
+        assertThat(toggleBtn).hasAttribute("aria-expanded", "false");
+
+        // Restore sidebar to normal size
+        toggleBtn.click();
+        assertThat(appShell).not().hasClass(Pattern.compile(".*sidebar-collapsed.*"));
+        assertThat(sidebar).isVisible();
+        assertThat(toggleBtn).hasAttribute("aria-expanded", "true");
+        BoundingBox restoredWorkspaceBox = workspace.boundingBox();
+        assertNotNull(restoredWorkspaceBox);
+        assertEquals(1150.0, restoredWorkspaceBox.width, 1.0);
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
 }

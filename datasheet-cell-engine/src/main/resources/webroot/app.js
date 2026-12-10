@@ -138,6 +138,7 @@ const state = {
     /** @type {any} */
     activeView: null, // { kind: 'sql'|'rest'|'rest-ops'|'endpoints'|'system'|'git'|'ds', id, table, meta }
     showSystemDatasources: readStorage("datasheet.showSystemDatasources", "false") === "true",
+    sidebarCollapsed: readStorage("datasheet.sidebarCollapsed", "false") === "true",
     /** @type {any} */
     schema: null,
     rows: [],
@@ -203,6 +204,9 @@ const state = {
 };
 
 const els = {
+    appShell: document.getElementById("app-shell"),
+    sidebar: document.getElementById("sidebar"),
+    sidebarToggleBtn: document.getElementById("sidebar-toggle-btn"),
     cellBadge: document.getElementById("cell-badge"),
     authStatusBtn: document.getElementById("auth-status-btn"),
     datasheetSelect: document.getElementById("datasheet-select"),
@@ -7348,6 +7352,31 @@ if (els.workerRegSubmit) {
 if (els.artifactBuildSubmit) {
     els.artifactBuildSubmit.addEventListener("click", () => void buildArtifactFromUi());
 }
+
+function applySidebarCollapsedState() {
+    const collapsed = Boolean(state.sidebarCollapsed);
+    if (els.appShell) {
+        els.appShell.classList.toggle("sidebar-collapsed", collapsed);
+    }
+    if (els.sidebar) {
+        els.sidebar.setAttribute("aria-hidden", collapsed ? "true" : "false");
+    }
+    if (els.sidebarToggleBtn) {
+        els.sidebarToggleBtn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+        els.sidebarToggleBtn.setAttribute("aria-label", collapsed ? "Restore sidebar" : "Maximise grid area");
+        els.sidebarToggleBtn.title = collapsed ? "Show sidebar" : "Hide sidebar to maximise grid";
+    }
+}
+
+if (els.sidebarToggleBtn) {
+    els.sidebarToggleBtn.addEventListener("click", () => {
+        state.sidebarCollapsed = !state.sidebarCollapsed;
+        writeStorage("datasheet.sidebarCollapsed", String(state.sidebarCollapsed));
+        applySidebarCollapsedState();
+    });
+}
+
+applySidebarCollapsedState();
 
 window.addEventListener("beforeunload", () => {
     state.unloading = true;

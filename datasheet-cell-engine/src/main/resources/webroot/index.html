@@ -8,8 +8,8 @@
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<div class="app-shell">
-    <aside class="sidebar">
+<div id="app-shell" class="app-shell">
+    <aside id="sidebar" class="sidebar">
         <div class="brand">
             <div class="brand-logo" title="The Datasheet">
                 <img src="logo.svg" alt="The Datasheet pig in boots logo">
@@ -101,6 +101,12 @@
             <div id="system-nav" class="nav-list hidden"></div>
         </section>
     </aside>
+
+    <button id="sidebar-toggle-btn" class="sidebar-toggle-btn" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Maximise grid area" title="Hide sidebar to maximise grid">
+        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true">
+            <path d="M10 3.5L5.5 8L10 12.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+    </button>
 
     <main class="workspace">
         <header class="toolbar">

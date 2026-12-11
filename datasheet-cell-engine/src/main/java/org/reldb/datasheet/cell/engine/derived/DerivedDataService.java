@@ -785,10 +785,31 @@ public class DerivedDataService implements AutoCloseable {
         }
 
         if (sortBy != null && !sortBy.isBlank()) {
-            boolean desc = "DESC".equalsIgnoreCase(sortDir);
-            String sortCol = findCaseInsensitiveColumn(raw.getColumns(), sortBy.trim());
-            if (sortCol != null) {
-                filtered.sort((a, b) -> compareValues(a.get(sortCol), b.get(sortCol), desc));
+            String[] colTokens = sortBy.trim().split(",");
+            String[] dirTokens = sortDir == null ? new String[0] : sortDir.trim().split(",");
+            List<String> sortCols = new ArrayList<>();
+            List<Boolean> sortDescs = new ArrayList<>();
+            for (int i = 0; i < colTokens.length; i++) {
+                String token = colTokens[i].trim();
+                if (token.isEmpty()) continue;
+                String sortCol = findCaseInsensitiveColumn(raw.getColumns(), token);
+                if (sortCol != null) {
+                    String rawDir = i < dirTokens.length
+                            ? dirTokens[i].trim()
+                            : (dirTokens.length == 1 ? dirTokens[0].trim() : "ASC");
+                    sortCols.add(sortCol);
+                    sortDescs.add("DESC".equalsIgnoreCase(rawDir));
+                }
+            }
+            if (!sortCols.isEmpty()) {
+                filtered.sort((a, b) -> {
+                    for (int i = 0; i < sortCols.size(); i++) {
+                        String sortCol = sortCols.get(i);
+                        int cmp = compareValues(a.get(sortCol), b.get(sortCol), sortDescs.get(i));
+                        if (cmp != 0) return cmp;
+                    }
+                    return 0;
+                });
             }
         }
 

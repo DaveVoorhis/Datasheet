@@ -67,15 +67,7 @@ public class JdbcDataService {
         String pkCol = meta.primaryKeyColumns().isEmpty() ? null : meta.primaryKeyColumns().getFirst();
         ColumnMetadata pkMeta = pkCol == null ? null : meta.findColumn(pkCol).orElse(null);
 
-        ColumnMetadata sortMeta = null;
-        if (sortBy != null && !sortBy.isBlank()) {
-            sortMeta = meta.findColumn(sortBy)
-                    .orElseThrow(() -> new IllegalArgumentException("Unknown sort column: " + sortBy));
-        } else if (pkMeta != null) {
-            sortMeta = pkMeta;
-        }
-        String effectiveSortCol = sortMeta == null ? null : sortMeta.name();
-        String effectiveSortDir = "DESC".equalsIgnoreCase(sortDir) ? "DESC" : "ASC";
+        List<SortTerm> sortTerms = parseSortTerms(meta, pkMeta, sortBy, sortDir);
 
         String product = resolveProductName(datasourceId);
         boolean mysql = product.contains("mysql") || product.contains("mariadb");
@@ -99,13 +91,15 @@ public class JdbcDataService {
         }
 
         boolean useKeyset = pkMeta != null
+                && sortTerms.size() == 1
                 && boundedOffset == 0
                 && (cursor == null || PageCursor.MODE_KEYSET.equals(cursor.mode()));
 
         if (useKeyset) {
+            SortTerm single = sortTerms.getFirst();
             return executeKeysetPage(
                     datasourceId, meta, boundedLimit, cursor,
-                    sortMeta, effectiveSortCol, effectiveSortDir, pkMeta,
+                    single.col(), single.col().name(), single.dir(), pkMeta,
                     filterClause.toString(), filterParams,
                     totalCount, totalEstimated, trimmedFilter);
         }
@@ -115,9 +109,41 @@ public class JdbcDataService {
                 : boundedOffset;
         return executeOffsetPage(
                 datasourceId, meta, boundedLimit, effectiveOffset,
-                effectiveSortCol, effectiveSortDir, pkCol,
+                sortTerms, pkCol,
                 filterClause.toString(), filterParams,
                 totalCount, totalEstimated, trimmedFilter);
+    }
+
+    private record SortTerm(ColumnMetadata col, String dir) {}
+
+    private static List<SortTerm> parseSortTerms(
+            TableMetadata meta,
+            ColumnMetadata pkMeta,
+            String sortBy,
+            String sortDir) {
+        List<SortTerm> terms = new ArrayList<>();
+        if (sortBy != null && !sortBy.isBlank()) {
+            String[] colTokens = sortBy.split(",");
+            String[] dirTokens = sortDir == null ? new String[0] : sortDir.split(",");
+            for (int i = 0; i < colTokens.length; i++) {
+                String colToken = colTokens[i].trim();
+                if (colToken.isEmpty()) {
+                    continue;
+                }
+                ColumnMetadata colMeta = meta.findColumn(colToken)
+                        .orElseThrow(() -> new IllegalArgumentException("Unknown sort column: " + colToken));
+                String rawDir = i < dirTokens.length
+                        ? dirTokens[i].trim()
+                        : (dirTokens.length == 1 ? dirTokens[0].trim() : "ASC");
+                String dir = "DESC".equalsIgnoreCase(rawDir) ? "DESC" : "ASC";
+                terms.add(new SortTerm(colMeta, dir));
+            }
+        }
+        if (terms.isEmpty() && pkMeta != null) {
+            String dir = "DESC".equalsIgnoreCase(sortDir) ? "DESC" : "ASC";
+            terms.add(new SortTerm(pkMeta, dir));
+        }
+        return terms;
     }
 
     private QueryResult executeKeysetPage(
@@ -235,8 +261,7 @@ public class JdbcDataService {
             TableMetadata meta,
             int limit,
             int offset,
-            String sortCol,
-            String sortDir,
+            List<SortTerm> sortTerms,
             String pkCol,
             String filterClause,
             List<Object> filterParams,
@@ -249,12 +274,21 @@ public class JdbcDataService {
             sql.append(" WHERE ").append(filterClause);
             params.addAll(filterParams);
         }
-        if (sortCol != null) {
-            sql.append(" ORDER BY CASE WHEN ").append(quoteId(sortCol)).append(" IS NULL THEN 1 ELSE 0 END ASC, ")
-                    .append(quoteId(sortCol)).append(' ').append(sortDir);
-            if (pkCol != null && !sortCol.equalsIgnoreCase(pkCol)) {
-                sql.append(", ").append(quoteId(pkCol)).append(' ').append(sortDir);
+        if (sortTerms != null && !sortTerms.isEmpty()) {
+            List<String> orderParts = new ArrayList<>();
+            boolean hasPk = false;
+            for (SortTerm term : sortTerms) {
+                String colName = term.col().name();
+                if (colName.equalsIgnoreCase(pkCol)) {
+                    hasPk = true;
+                }
+                String qCol = quoteId(colName);
+                orderParts.add("CASE WHEN " + qCol + " IS NULL THEN 1 ELSE 0 END ASC, " + qCol + " " + term.dir());
             }
+            if (pkCol != null && !hasPk) {
+                orderParts.add(quoteId(pkCol) + " " + sortTerms.getFirst().dir());
+            }
+            sql.append(" ORDER BY ").append(String.join(", ", orderParts));
         }
         sql.append(" LIMIT ? OFFSET ?");
         params.add(limit + 1);
@@ -270,9 +304,16 @@ public class JdbcDataService {
         String nextCursor = hasMore ? PageCursor.offset(offset + limit).encode() : null;
         String prevCursor = hasPrev ? PageCursor.offset(Math.max(0, offset - limit)).encode() : null;
 
+        String sortByStr = (sortTerms == null || sortTerms.isEmpty())
+                ? null
+                : String.join(",", sortTerms.stream().map(t -> t.col().name()).toList());
+        String sortDirStr = (sortTerms == null || sortTerms.isEmpty())
+                ? "ASC"
+                : String.join(",", sortTerms.stream().map(SortTerm::dir).toList());
+
         QueryResult.PageInfo pageInfo = new QueryResult.PageInfo(
                 limit, hasMore, hasPrev, nextCursor, prevCursor,
-                totalCount, totalEstimated, sortCol, sortDir, trimmedFilter);
+                totalCount, totalEstimated, sortByStr, sortDirStr, trimmedFilter);
         return new QueryResult(fetched.getColumns(), rows, pageInfo);
     }
 

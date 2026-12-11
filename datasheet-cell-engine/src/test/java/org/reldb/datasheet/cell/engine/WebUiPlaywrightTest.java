@@ -36,6 +36,8 @@ import java.util.regex.Pattern;
 
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -130,18 +132,22 @@ class WebUiPlaywrightTest {
     }
 
     @Test
-    void sortsColumnsNumericallyAndSupportsMultiColumnShiftSort() {
+    void sortsColumnsNumericallyAndSupportsMultiColumnSortingWithPrecedence() {
         Locator priceHeader = page.locator("#grid-head tr.header-row th.sortable-col",
                 new Page.LocatorOptions().setHasText("price"));
 
-        // 1st click: ASC (numeric: 45, 80, 120, 250)
+        // 1st click: ASC (numeric: 45, 80, 120, 250) — single sort has glyph without precedence number
         priceHeader.click();
         assertThat(priceHeader).hasClass(Pattern.compile(".*is-sorted.*"));
+        assertThat(priceHeader.locator(".sort-glyph")).hasText("▲");
+        assertThat(priceHeader.locator(".sort-rank")).hasCount(0);
         assertEquals(List.of("45", "80", "120", "250"), visibleCellValues("price"));
         assertThat(page.locator("#grid-stats")).containsText("Sort: price ▲");
 
         // 2nd click: DESC (250, 120, 80, 45)
         priceHeader.click();
+        assertThat(priceHeader.locator(".sort-glyph")).hasText("▼");
+        assertThat(priceHeader.locator(".sort-rank")).hasCount(0);
         assertEquals(List.of("250", "120", "80", "45"), visibleCellValues("price"));
         assertThat(page.locator("#grid-stats")).containsText("Sort: price ▼");
 
@@ -149,16 +155,51 @@ class WebUiPlaywrightTest {
         priceHeader.click();
         assertEquals(List.of("45", "120", "250", "80"), visibleCellValues("price"));
 
-        // Multi-sort: category ASC, then Shift+Click price ASC
+        // Multi-sort via normal clicks (no modifier key required): category ASC, then price ASC
         Locator categoryHeader = page.locator("#grid-head tr.header-row th.sortable-col",
                 new Page.LocatorOptions().setHasText("category"));
         categoryHeader.click();
-        priceHeader.click(new Locator.ClickOptions().setModifiers(
-                List.of(com.microsoft.playwright.options.KeyboardModifier.SHIFT)));
+        assertThat(categoryHeader.locator(".sort-rank")).hasCount(0);
+
+        priceHeader.click();
+        assertThat(categoryHeader.locator(".sort-glyph")).hasText("▲");
+        assertThat(categoryHeader.locator(".sort-rank")).hasText("1");
+        assertThat(priceHeader.locator(".sort-glyph")).hasText("▲");
+        assertThat(priceHeader.locator(".sort-rank")).hasText("2");
+
+        // Verify tiny precedence number font size is smaller than the sort glyph beside it
+        Object glyphEval = priceHeader.locator(".sort-glyph")
+                .evaluate("el => parseFloat(getComputedStyle(el).fontSize)");
+        Object rankEval = priceHeader.locator(".sort-rank")
+                .evaluate("el => parseFloat(getComputedStyle(el).fontSize)");
+        assertInstanceOf(Number.class, glyphEval);
+        assertInstanceOf(Number.class, rankEval);
+        double glyphSize = ((Number) glyphEval).doubleValue();
+        double rankSize = ((Number) rankEval).doubleValue();
+        assertTrue(rankSize < glyphSize,
+                "Expected tiny precedence rank font-size (" + rankSize + ") < glyph font-size (" + glyphSize + ")");
 
         assertEquals(List.of("Chassis", "Electronics", "Electronics", "Hardware"), visibleCellValues("category"));
         assertEquals(List.of("250", "80", "120", "45"), visibleCellValues("price"));
         assertThat(page.locator("#grid-stats")).containsText("Sort: category ▲, price ▲");
+
+        // Clicking price again flips it to DESC while keeping both active and preserving precedence (1 and 2)
+        priceHeader.click();
+        assertThat(categoryHeader.locator(".sort-rank")).hasText("1");
+        assertThat(priceHeader.locator(".sort-glyph")).hasText("▼");
+        assertThat(priceHeader.locator(".sort-rank")).hasText("2");
+        assertEquals(List.of("250", "120", "80", "45"), visibleCellValues("price"));
+        assertThat(page.locator("#grid-stats")).containsText("Sort: category ▲, price ▼");
+
+        // Clicking category through DESC -> off drops category and clears rank badge from the remaining single sort
+        categoryHeader.click(); // category DESC (still rank 1)
+        assertThat(categoryHeader.locator(".sort-glyph")).hasText("▼");
+        assertThat(categoryHeader.locator(".sort-rank")).hasText("1");
+        categoryHeader.click(); // category off -> only price DESC remains
+        assertThat(categoryHeader).not().hasClass(Pattern.compile(".*is-sorted.*"));
+        assertThat(priceHeader.locator(".sort-glyph")).hasText("▼");
+        assertThat(priceHeader.locator(".sort-rank")).hasCount(0);
+
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
     }
 
@@ -204,15 +245,24 @@ class WebUiPlaywrightTest {
 
     @Test
     void inlineAddRowSingleInsertDiscardAndUnifiedCommitPersist() {
-        // 1. Add row inline and commit singly via ✓
+        // 0. Blank bottom row is present implicitly on writable grid load without pending count
+        Locator initialBlankRow = page.locator("#grid-body tr.new-row");
+        assertThat(initialBlankRow).hasCount(1);
+        assertThat(page.locator("#commit-btn")).hasText("Commit Changes (0)");
+        assertThat(page.locator("#discard-btn")).not().isVisible();
+
+        // 1. Click + Add Row -> focuses existing blank bottom row (no duplicate) and commit singly via ✓
         page.locator("#add-row-btn").click();
-        Locator newRow = page.locator("#grid-body tr.new-row");
-        assertThat(newRow).hasCount(1);
+        assertThat(page.locator("#grid-body tr.new-row")).hasCount(1);
+        Locator newRow = page.locator("#grid-body tr.new-row").first();
         assertThat(newRow.locator("input[data-col-name=\"sku\"]")).isFocused();
-        assertThat(page.locator("#commit-btn")).hasText("Commit Changes (1)");
-        assertThat(page.locator("#discard-btn")).isVisible();
+        assertThat(page.locator("#commit-btn")).hasText("Commit Changes (0)");
 
         newRow.locator("input[data-col-name=\"sku\"]").fill("SKU-2005");
+        assertThat(page.locator("#commit-btn")).hasText("Commit Changes (1)");
+        assertThat(page.locator("#discard-btn")).isVisible();
+        assertThat(page.locator("#grid-body tr.new-row")).hasCount(2);
+
         newRow.locator("input[data-col-name=\"name\"]").fill("Laser Gauge");
         newRow.locator("input[data-col-name=\"category\"]").fill("Optics");
         newRow.locator("input[data-col-name=\"price\"]").fill("180");
@@ -222,20 +272,23 @@ class WebUiPlaywrightTest {
 
         assertThat(page.locator("#banner")).containsText("Inserted row");
         assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(5);
+        assertThat(page.locator("#grid-body tr.new-row")).hasCount(1);
 
-        // 2. Add another row then Discard all staged changes
+        // 2. Fill the blank bottom row then Discard all staged changes -> leaves fresh blank bottom row
         page.locator("#add-row-btn").click();
         assertThat(page.locator("#grid-body tr.new-row")).hasCount(1);
-        page.locator("#grid-body tr.new-row input[data-col-name=\"sku\"]").fill("SKU-TEMP");
+        page.locator("#grid-body tr.new-row").first().locator("input[data-col-name=\"sku\"]").fill("SKU-TEMP");
+        assertThat(page.locator("#grid-body tr.new-row")).hasCount(2);
         page.locator("#discard-btn").click();
-        assertThat(page.locator("#grid-body tr.new-row")).hasCount(0);
+        assertThat(page.locator("#grid-body tr.new-row")).hasCount(1);
+        assertThat(page.locator("#grid-body tr.new-row").first().locator("input[data-col-name=\"sku\"]")).hasValue("");
         assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(5);
 
         // 3. Stage both an inline edit and a new row, then commit together
         Locator firstRowStock = page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"stock\"]");
         firstRowStock.fill("125");
         page.locator("#add-row-btn").click();
-        Locator secondNewRow = page.locator("#grid-body tr.new-row");
+        Locator secondNewRow = page.locator("#grid-body tr.new-row").first();
         secondNewRow.locator("input[data-col-name=\"sku\"]").fill("SKU-2006");
         secondNewRow.locator("input[data-col-name=\"name\"]").fill("Steel Bracket");
         secondNewRow.locator("input[data-col-name=\"category\"]").fill("Hardware");
@@ -246,6 +299,7 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#commit-btn")).hasText("Commit Changes (2)");
         page.locator("#commit-btn").click();
         assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(6);
+        assertThat(page.locator("#grid-body tr.new-row")).hasCount(1);
         assertThat(page.locator("#commit-btn")).hasText("Commit Changes (0)");
 
         // Reload page to confirm persistence in SQLite
@@ -413,6 +467,18 @@ class WebUiPlaywrightTest {
         amountHeader.click(); // ASC
         amountHeader.click(); // DESC
         assertThat(page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"amount\"]")).hasValue("1500");
+
+        // Server-side multi-column sort across all 150 rows: region ASC (1), amount DESC (2) -> first row is AMER / 1490
+        amountHeader.click(); // off
+        Locator regionHeader = page.locator("#grid-head tr.header-row th.sortable-col",
+                new Page.LocatorOptions().setHasText("region"));
+        regionHeader.click(); // region ASC (1)
+        amountHeader.click(); // amount ASC (2)
+        amountHeader.click(); // amount DESC (2)
+        assertThat(regionHeader.locator(".sort-rank")).hasText("1");
+        assertThat(amountHeader.locator(".sort-rank")).hasText("2");
+        assertThat(page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"region\"]")).hasValue("AMER");
+        assertThat(page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"amount\"]")).hasValue("1490");
 
         // Server-side global search across all 150 rows ("EMEA" matches 30 rows -> 2 pages of 25)
         page.locator("#grid-search-input").fill("EMEA");
@@ -604,11 +670,12 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#system-nav")).isVisible();
         assertThat(page.locator("#system-nav .nav-item")).hasCount(9);
 
-        // 3. Open read-only system table (Datasources) -> Read-Only badge, + Add Row hidden
+        // 3. Open read-only system table (Datasources) -> Read-Only badge, + Add Row hidden, no blank bottom row
         page.locator("#system-nav .nav-item[data-nav-key=\"system:cell:system:Datasources\"]").click();
         assertThat(page.locator("#grid-title")).hasText("cell:system / Datasources");
         assertThat(page.locator("#grid-subtitle")).containsText("Read-Only");
         assertThat(page.locator("#add-row-btn")).not().isVisible();
+        assertThat(page.locator("#grid-body tr.new-row")).hasCount(0);
         assertThat(page.locator("#grid-body")).containsText("demo-sqlite");
         assertThat(page.locator("#grid-body")).containsText("cell:system");
 
@@ -616,10 +683,11 @@ class WebUiPlaywrightTest {
         page.locator("#system-nav .nav-item[data-nav-key=\"system:cell:system:Datasheets\"]").click();
         assertThat(page.locator("#grid-title")).hasText("cell:system / Datasheets");
         assertThat(page.locator("#add-row-btn")).isVisible();
+        assertThat(page.locator("#grid-body tr.new-row")).hasCount(1);
         assertThat(page.locator("#grid-body")).containsText("default");
 
         page.locator("#add-row-btn").click();
-        Locator newSheetRow = page.locator("#grid-body tr.new-row");
+        Locator newSheetRow = page.locator("#grid-body tr.new-row").first();
         newSheetRow.locator("input[data-col-name=\"id\"]").fill("sys-ui-sheet");
         newSheetRow.locator("input[data-col-name=\"name\"]").fill("UI System Sheet");
         page.locator("#commit-btn").click();
@@ -643,7 +711,7 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#add-row-btn")).isVisible();
 
         page.locator("#add-row-btn").click();
-        Locator newRow = page.locator("#grid-body tr.new-row");
+        Locator newRow = page.locator("#grid-body tr.new-row").first();
         assertThat(newRow).isVisible();
         newRow.locator("input[data-col-name=\"cellId\"]").fill("peer-ui");
         newRow.locator("input[data-col-name=\"baseUrl\"]").fill("http://127.0.0.1:19999");
@@ -1117,4 +1185,447 @@ class WebUiPlaywrightTest {
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
     }
+
+    @Test
+    void combinesRowNumberOperationsAndAddColumnInCompactAnchoredLeftView() throws Exception {
+        // Seed a wide table with 10 data columns so horizontal scrolling is required
+        Path dbPath = tempDir.resolve("inventory.db");
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
+             Statement st = conn.createStatement()) {
+            st.execute("""
+                    CREATE TABLE WideLedger (
+                        id INTEGER PRIMARY KEY,
+                        col_a TEXT,
+                        col_b TEXT,
+                        col_c TEXT,
+                        col_d TEXT,
+                        col_e TEXT,
+                        col_f TEXT,
+                        col_g TEXT,
+                        col_h TEXT,
+                        col_i TEXT
+                    )
+                    """);
+            st.execute("INSERT INTO WideLedger VALUES (1, 'A1', 'B1', 'C1', 'D1', 'E1', 'F1', 'G1', 'H1', 'I1')");
+            st.execute("INSERT INTO WideLedger VALUES (2, 'A2', 'B2', 'C2', 'D2', 'E2', 'F2', 'G2', 'H2', 'I2')");
+        }
+
+        page.reload();
+        page.locator("#sql-nav .nav-item", new Page.LocatorOptions().setHasText("WideLedger")).click();
+        assertThat(page.locator("#grid-title")).hasText("demo-sqlite / WideLedger");
+
+        // Verify no right-side add-column or row-action columns exist: 1 left control column + 10 data columns = 11 headers
+        assertThat(page.locator("#grid-head tr.header-row th")).hasCount(11);
+        assertThat(page.locator("#grid-head tr.header-row th.th-add-col")).hasCount(0);
+        assertThat(page.locator("#grid-body td.td-add-col-spacer")).hasCount(0);
+
+        Locator gridContainer = page.locator("#grid-container");
+        Locator leftHeader = page.locator("#grid-head tr.header-row th.row-gutter-th");
+        Locator leftFilter = page.locator("#grid-head tr.filter-row th.row-gutter-th");
+        Locator leftRow1 = page.locator("#grid-body tr").nth(0).locator("td.row-gutter-td");
+        Locator colAHeader = page.locator("#grid-head tr.header-row th.sortable-col",
+                new Page.LocatorOptions().setHasText("col_a"));
+
+        // Verify Add Column button, checkbox, row number, and row delete button are all combined inside the compact left-side view
+        assertThat(leftHeader.locator("button.btn-add-col-header")).isVisible();
+        assertThat(leftRow1.locator("input.row-select-cb")).isVisible();
+        assertThat(leftRow1).hasText("1");
+        assertThat(leftRow1.locator("button.btn-danger-mini")).isVisible();
+
+        BoundingBox containerBox = gridContainer.boundingBox();
+        BoundingBox leftHeaderBoxBefore = leftHeader.boundingBox();
+        BoundingBox leftFilterBoxBefore = leftFilter.boundingBox();
+        BoundingBox leftRow1BoxBefore = leftRow1.boundingBox();
+        BoundingBox colABoxBefore = colAHeader.boundingBox();
+        assertNotNull(containerBox);
+        assertNotNull(leftHeaderBoxBefore);
+        assertNotNull(leftFilterBoxBefore);
+        assertNotNull(leftRow1BoxBefore);
+        assertNotNull(colABoxBefore);
+
+        assertTrue(leftHeaderBoxBefore.width <= 86.0,
+                "Expected compact left-side view width <= 86px, got " + leftHeaderBoxBefore.width);
+        assertEquals(containerBox.x, leftHeaderBoxBefore.x, 1.5);
+        assertEquals(containerBox.x, leftRow1BoxBefore.x, 1.5);
+
+        // Clicking + Col inside the left-side header opens Add Column modal and adds a column
+        leftHeader.locator("button.btn-add-col-header").click();
+        assertThat(page.locator("#add-column-modal")).isVisible();
+        page.locator("#add-col-name").fill("col_j");
+        page.locator("#add-col-submit").click();
+        assertThat(page.locator("#add-column-modal")).not().isVisible();
+        assertThat(page.locator("#grid-head tr.header-row th")).hasCount(12);
+        assertThat(page.locator("#grid-head tr.header-row")).containsText("col_j");
+
+        // Scroll the grid horizontally: data columns scroll left while left-side view stays anchored
+        Number scrollLeft = (Number) gridContainer.evaluate("""
+                el => {
+                    el.scrollLeft = 360;
+                    return el.scrollLeft;
+                }
+                """);
+        assertNotNull(scrollLeft);
+        assertTrue(scrollLeft.doubleValue() > 100.0, "Expected horizontal scrollLeft > 100, got " + scrollLeft);
+
+        BoundingBox leftHeaderBoxAfter = leftHeader.boundingBox();
+        BoundingBox leftFilterBoxAfter = leftFilter.boundingBox();
+        BoundingBox leftRow1BoxAfter = leftRow1.boundingBox();
+        BoundingBox colABoxAfter = colAHeader.boundingBox();
+        assertNotNull(leftHeaderBoxAfter);
+        assertNotNull(leftFilterBoxAfter);
+        assertNotNull(leftRow1BoxAfter);
+        assertNotNull(colABoxAfter);
+
+        assertEquals(leftHeaderBoxBefore.x, leftHeaderBoxAfter.x, 1.5);
+        assertEquals(leftFilterBoxBefore.x, leftFilterBoxAfter.x, 1.5);
+        assertEquals(leftRow1BoxBefore.x, leftRow1BoxAfter.x, 1.5);
+        assertTrue(colABoxAfter.x < colABoxBefore.x - 100.0,
+                "Expected data column to scroll horizontally left (before=" + colABoxBefore.x + ", after=" + colABoxAfter.x + ")");
+
+        // Blank bottom row omits delete 'x' until filled; typing reveals 'x' in the anchored left-side view to cancel/clear it
+        page.locator("#add-row-btn").click();
+        Locator newRow = page.locator("#grid-body tr.new-row").first();
+        Locator newRowGutter = newRow.locator("td.row-gutter-td");
+        assertThat(newRowGutter.locator("button.btn-ok-mini")).isVisible();
+        assertThat(newRowGutter.locator("button.btn-danger-mini")).not().isVisible();
+        newRow.locator("input[data-col-name=\"col_a\"]").fill("temp");
+        assertThat(newRowGutter.locator("button.btn-danger-mini")).isVisible();
+        BoundingBox newRowGutterBox = newRowGutter.boundingBox();
+        assertNotNull(newRowGutterBox);
+        assertEquals(containerBox.x, newRowGutterBox.x, 1.5);
+        newRowGutter.locator("button.btn-danger-mini").click();
+        assertThat(page.locator("#grid-body tr.new-row")).hasCount(1);
+        assertThat(page.locator("#grid-body tr.new-row").first().locator("td.row-gutter-td button.btn-danger-mini")).not().isVisible();
+
+        // Delete row 1 from the left-side view while scrolled horizontally
+        page.onceDialog(Dialog::accept);
+        leftRow1.locator("button.btn-danger-mini").click();
+        assertThat(page.locator("#banner")).containsText("Deleted row '1'");
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(1);
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void keepsImplicitBlankBottomRowAndScrollsToItOnAddRow() throws Exception {
+        Path dbPath = tempDir.resolve("inventory.db");
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
+             Statement st = conn.createStatement()) {
+            st.execute("""
+                    CREATE TABLE TallRoster (
+                        id INTEGER PRIMARY KEY,
+                        code TEXT NOT NULL,
+                        note TEXT
+                    )
+                    """);
+            for (int i = 1; i <= 30; i++) {
+                st.execute("INSERT INTO TallRoster (id, code, note) VALUES (" + i + ", 'C-" + i + "', 'Row " + i + "')");
+            }
+        }
+
+        page.reload();
+        page.locator("#sql-nav .nav-item", new Page.LocatorOptions().setHasText("TallRoster")).click();
+        assertThat(page.locator("#grid-title")).hasText("demo-sqlite / TallRoster");
+        assertThat(page.locator("#grid-body tr.new-row")).hasCount(1);
+        assertThat(page.locator("#commit-btn")).hasText("Commit Changes (0)");
+
+        // Scroll to top of grid container so the blank bottom row is below the visible viewport
+        Locator gridContainer = page.locator("#grid-container");
+        gridContainer.evaluate("el => { el.scrollTop = 0; }");
+        BoundingBox containerBox = gridContainer.boundingBox();
+        Locator blankRow = page.locator("#grid-body tr.new-row").first();
+        BoundingBox blankBoxBefore = blankRow.boundingBox();
+        assertNotNull(containerBox);
+        assertNotNull(blankBoxBefore);
+        assertTrue(blankBoxBefore.y + blankBoxBefore.height > containerBox.y + containerBox.height,
+                "Expected blank bottom row to start below visible scroll viewport (rowBottom="
+                        + (blankBoxBefore.y + blankBoxBefore.height) + ", containerBottom="
+                        + (containerBox.y + containerBox.height) + ")");
+
+        // Clicking + Add Row moves display to the empty bottom row and focuses first fillable cell (skipping auto PK id)
+        page.locator("#add-row-btn").click();
+        assertThat(page.locator("#grid-body tr.new-row")).hasCount(1);
+        Locator codeInput = blankRow.locator("input[data-col-name=\"code\"]");
+        assertThat(codeInput).isFocused();
+
+        Number scrollTopAfter = (Number) gridContainer.evaluate("el => el.scrollTop");
+        assertNotNull(scrollTopAfter);
+        assertTrue(scrollTopAfter.doubleValue() > 0.0, "Expected #add-row-btn to scroll grid down to blank bottom row");
+        BoundingBox blankBoxAfter = blankRow.boundingBox();
+        assertNotNull(blankBoxAfter);
+        assertTrue(blankBoxAfter.y >= containerBox.y && blankBoxAfter.y + blankBoxAfter.height <= containerBox.y + containerBox.height + 2.0,
+                "Expected blank bottom row to be scrolled into view inside #grid-container");
+
+        // Typing into the implicit blank row spawns a fresh blank row underneath and enables commit
+        codeInput.fill("C-NEW-1");
+        assertThat(page.locator("#grid-body tr.new-row")).hasCount(2);
+        assertThat(page.locator("#commit-btn")).hasText("Commit Changes (1)");
+
+        // Pressing Escape clears the edited cell, removes the extra blank row, and keeps focus in the cell
+        codeInput.press("Escape");
+        assertEquals("", codeInput.inputValue());
+        assertThat(page.locator("#grid-body tr.new-row")).hasCount(1);
+        assertThat(page.locator("#commit-btn")).hasText("Commit Changes (0)");
+        assertThat(codeInput).isFocused();
+
+        // Fill and commit directly without clicking + Add Row again
+        codeInput.fill("C-NEW-2");
+        blankRow.locator("input[data-col-name=\"note\"]").fill("Implicit insert");
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("Inserted 1 row(s)");
+        assertThat(page.locator("#commit-btn")).hasText("Commit Changes (0)");
+        assertThat(page.locator("#grid-body tr.new-row")).hasCount(1);
+
+        // Read-only table view removes blank bottom row; restoring writable brings it back
+        page.locator("[data-edit-sql=\"demo-sqlite\"]").click();
+        page.locator("#sql-readonly").check();
+        page.locator("#sql-connect-submit").click();
+        assertThat(page.locator("#add-row-btn")).not().isVisible();
+        assertThat(page.locator("#grid-body tr.new-row")).hasCount(0);
+
+        page.locator("[data-edit-sql=\"demo-sqlite\"]").click();
+        page.locator("#sql-readonly").uncheck();
+        page.locator("#sql-connect-submit").click();
+        assertThat(page.locator("#add-row-btn")).isVisible();
+        assertThat(page.locator("#grid-body tr.new-row")).hasCount(1);
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void selectsMultipleRowsWithCheckboxesSelectAllClearAndDeletesSelected() {
+        Locator selectAllBtn = page.locator("#select-all-rows-btn");
+        Locator clearSelectedBtn = page.locator("#clear-selected-rows-btn");
+        Locator deleteSelectedBtn = page.locator("#delete-selected-btn");
+        Locator rowCheckboxes = page.locator("#grid-body td.row-gutter-td input.row-select-cb");
+
+        assertThat(selectAllBtn).isVisible();
+        assertThat(selectAllBtn).hasText("Select all");
+        assertThat(selectAllBtn).isEnabled();
+        assertThat(clearSelectedBtn).isVisible();
+        assertThat(clearSelectedBtn).hasText("Clear selected");
+        assertThat(clearSelectedBtn).isDisabled();
+        assertThat(deleteSelectedBtn).isVisible();
+        assertThat(deleteSelectedBtn).hasText("Delete selected");
+        assertThat(deleteSelectedBtn).isDisabled();
+        assertThat(rowCheckboxes).hasCount(4);
+
+        // Select two individual rows via left-side checkboxes
+        rowCheckboxes.nth(0).check();
+        rowCheckboxes.nth(2).check();
+        assertThat(clearSelectedBtn).isEnabled();
+        assertThat(deleteSelectedBtn).isEnabled();
+        assertThat(deleteSelectedBtn).hasText("Delete selected (2)");
+        assertThat(page.locator("#grid-body tr").nth(0)).hasClass(Pattern.compile(".*row-multi-selected.*"));
+        assertThat(page.locator("#grid-body tr").nth(2)).hasClass(Pattern.compile(".*row-multi-selected.*"));
+
+        // Clear selected unchecks all rows and disables selection actions
+        clearSelectedBtn.click();
+        assertThat(clearSelectedBtn).isDisabled();
+        assertThat(deleteSelectedBtn).isDisabled();
+        assertThat(deleteSelectedBtn).hasText("Delete selected");
+        assertThat(rowCheckboxes.nth(0)).not().isChecked();
+        assertThat(rowCheckboxes.nth(2)).not().isChecked();
+
+        // Select all checks every visible row
+        selectAllBtn.click();
+        assertThat(selectAllBtn).isDisabled();
+        assertThat(clearSelectedBtn).isEnabled();
+        assertThat(deleteSelectedBtn).hasText("Delete selected (4)");
+        for (int i = 0; i < 4; i++) {
+            assertThat(rowCheckboxes.nth(i)).isChecked();
+        }
+
+        // Uncheck first and fourth rows, leaving rows 2 & 3 selected, then Delete selected
+        rowCheckboxes.nth(0).uncheck();
+        rowCheckboxes.nth(3).uncheck();
+        assertThat(selectAllBtn).isEnabled();
+        assertThat(deleteSelectedBtn).hasText("Delete selected (2)");
+
+        String keptSku1 = page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"sku\"]").inputValue();
+        String keptSku4 = page.locator("#grid-body tr").nth(3).locator("input[data-col-name=\"sku\"]").inputValue();
+
+        page.onceDialog(Dialog::accept);
+        deleteSelectedBtn.click();
+        assertThat(page.locator("#banner")).containsText("Deleted 2 selected rows from Inventory.");
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(2);
+        assertThat(page.locator("#grid-body tr.new-row")).hasCount(1);
+        assertThat(clearSelectedBtn).isDisabled();
+        assertThat(deleteSelectedBtn).isDisabled();
+        assertEquals(List.of(keptSku1, keptSku4), visibleCellValues("sku"));
+
+        // Reload to confirm persistence in SQLite
+        page.reload();
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(2);
+        assertEquals(List.of(keptSku1, keptSku4), visibleCellValues("sku"));
+
+        // Read-only view hides multi-row selection controls and row checkboxes
+        page.locator("[data-edit-sql=\"demo-sqlite\"]").click();
+        page.locator("#sql-readonly").check();
+        page.locator("#sql-connect-submit").click();
+        assertThat(page.locator("#row-selection-controls")).not().isVisible();
+        assertThat(rowCheckboxes).hasCount(0);
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void managesPendingInsertCancelButtonAcrossSingleAndMultipleRows() {
+        Locator newRows = page.locator("#grid-body tr.new-row");
+
+        // Initially: 1 blank bottom row, no delete 'x' button on it
+        assertThat(newRows).hasCount(1);
+        assertThat(newRows.first().locator("td.row-gutter-td button.btn-danger-mini")).not().isVisible();
+
+        // Fill first pending row -> its 'x' button appears, and a fresh blank row without 'x' appears below
+        Locator row1 = newRows.nth(0);
+        row1.locator("input[data-col-name=\"sku\"]").fill("SKU-3001");
+        row1.locator("input[data-col-name=\"name\"]").fill("Multi Row One");
+        row1.locator("input[data-col-name=\"category\"]").fill("Hardware");
+        row1.locator("input[data-col-name=\"price\"]").fill("12");
+        row1.locator("input[data-col-name=\"stock\"]").fill("10");
+        row1.locator("input[data-col-name=\"status\"]").fill("Active");
+
+        assertThat(newRows).hasCount(2);
+        assertThat(row1.locator("td.row-gutter-td button.btn-danger-mini")).isVisible();
+        assertThat(newRows.nth(1).locator("td.row-gutter-td button.btn-danger-mini")).not().isVisible();
+
+        // Clicking 'x' on the single filled row clears it back to 1 clean blank bottom row without 'x'
+        row1.locator("td.row-gutter-td button.btn-danger-mini").click();
+        assertThat(newRows).hasCount(1);
+        assertThat(newRows.first().locator("input[data-col-name=\"sku\"]")).hasValue("");
+        assertThat(newRows.first().locator("td.row-gutter-td button.btn-danger-mini")).not().isVisible();
+
+        // Fill three pending rows -> each filled row has 'x', bottom blank row has no 'x'
+        Locator pending1 = newRows.nth(0);
+        pending1.locator("input[data-col-name=\"sku\"]").fill("SKU-3001");
+        pending1.locator("input[data-col-name=\"name\"]").fill("Multi Row One");
+        pending1.locator("input[data-col-name=\"category\"]").fill("Hardware");
+        pending1.locator("input[data-col-name=\"price\"]").fill("12");
+        pending1.locator("input[data-col-name=\"stock\"]").fill("10");
+        pending1.locator("input[data-col-name=\"status\"]").fill("Active");
+
+        Locator pending2 = newRows.nth(1);
+        pending2.locator("input[data-col-name=\"sku\"]").fill("SKU-3002");
+        pending2.locator("input[data-col-name=\"name\"]").fill("Multi Row Two");
+        pending2.locator("input[data-col-name=\"category\"]").fill("Hardware");
+        pending2.locator("input[data-col-name=\"price\"]").fill("22");
+        pending2.locator("input[data-col-name=\"stock\"]").fill("20");
+        pending2.locator("input[data-col-name=\"status\"]").fill("Active");
+
+        Locator pending3 = newRows.nth(2);
+        pending3.locator("input[data-col-name=\"sku\"]").fill("SKU-3003");
+        pending3.locator("input[data-col-name=\"name\"]").fill("Multi Row Three");
+        pending3.locator("input[data-col-name=\"category\"]").fill("Hardware");
+        pending3.locator("input[data-col-name=\"price\"]").fill("32");
+        pending3.locator("input[data-col-name=\"stock\"]").fill("30");
+        pending3.locator("input[data-col-name=\"status\"]").fill("Active");
+
+        assertThat(newRows).hasCount(4);
+        assertThat(newRows.nth(3).locator("td.row-gutter-td button.btn-danger-mini")).not().isVisible();
+        assertThat(page.locator("#commit-btn")).hasText("Commit Changes (3)");
+
+        // Clicking 'x' on the middle (non-bottom) pending row removes that row while keeping the others
+        newRows.nth(1).locator("td.row-gutter-td button.btn-danger-mini").click();
+        assertThat(newRows).hasCount(3);
+        assertThat(newRows.nth(0).locator("input[data-col-name=\"sku\"]")).hasValue("SKU-3001");
+        assertThat(newRows.nth(1).locator("input[data-col-name=\"sku\"]")).hasValue("SKU-3003");
+        assertThat(newRows.nth(2).locator("td.row-gutter-td button.btn-danger-mini")).not().isVisible();
+        assertThat(page.locator("#commit-btn")).hasText("Commit Changes (2)");
+
+        // Commit remaining pending inserts via Commit Changes
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("Inserted 2 row(s)");
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(6);
+        assertThat(newRows).hasCount(1);
+        assertThat(newRows.first().locator("td.row-gutter-td button.btn-danger-mini")).not().isVisible();
+        assertThat(page.locator("#commit-btn")).hasText("Commit Changes (0)");
+
+        List<String> skusAfterCommit = visibleCellValues("sku");
+        assertTrue(skusAfterCommit.contains("SKU-3001"));
+        assertTrue(skusAfterCommit.contains("SKU-3003"));
+        assertFalse(skusAfterCommit.contains("SKU-3002"));
+
+        // Reload to confirm both inserted rows persisted in SQLite
+        page.reload();
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(6);
+        List<String> skusReloaded = visibleCellValues("sku");
+        assertTrue(skusReloaded.contains("SKU-3001"));
+        assertTrue(skusReloaded.contains("SKU-3003"));
+        assertFalse(skusReloaded.contains("SKU-3002"));
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void arrangesMultiSortedColumnsSideBySideLeftToRightInPrecedenceOrder() {
+        Locator arrangeBtn = page.locator("#arrange-sort-cols-btn");
+        assertThat(arrangeBtn).isVisible();
+        assertThat(arrangeBtn).isDisabled();
+
+        Locator statusHeader = page.locator("#grid-head tr.header-row th.sortable-col",
+                new Page.LocatorOptions().setHasText("status"));
+        Locator priceHeader = page.locator("#grid-head tr.header-row th.sortable-col",
+                new Page.LocatorOptions().setHasText("price"));
+        Locator categoryHeader = page.locator("#grid-head tr.header-row th.sortable-col",
+                new Page.LocatorOptions().setHasText("category"));
+
+        // 1 sorted column -> button stays disabled
+        statusHeader.click();
+        assertThat(arrangeBtn).isDisabled();
+
+        // 2 sorted columns (status=1, price=2) -> button becomes enabled
+        priceHeader.click();
+        assertThat(arrangeBtn).isEnabled();
+        assertEquals(
+                List.of("id (PK)", "sku", "name", "category", "price", "stock", "status"),
+                page.locator("#grid-head tr.header-row th.sortable-col .th-name").allInnerTexts());
+
+        // Click Arrange sorted -> sorted columns move side-by-side on the left in precedence order
+        arrangeBtn.click();
+
+        List<String> expectedHeaders1 = List.of("status", "price", "id (PK)", "sku", "name", "category", "stock");
+        assertEquals(expectedHeaders1,
+                page.locator("#grid-head tr.header-row th.sortable-col .th-name").allInnerTexts());
+
+        List<String> expectedColNames1 = List.of("status", "price", "id", "sku", "name", "category", "stock");
+        assertEquals(
+                List.of("Filter status", "Filter price", "Filter id", "Filter sku", "Filter name", "Filter category", "Filter stock"),
+                page.locator("#grid-head tr.filter-row input.col-filter-input").evaluateAll(
+                        "els => els.map(e => e.getAttribute('aria-label'))"));
+        assertEquals(
+                List.of("status", "price", "sku", "name", "category", "stock"),
+                page.locator("#grid-body tr:not(.new-row)").first().locator("input[data-col-name]").evaluateAll(
+                        "els => els.map(e => e.dataset.colName)"));
+        assertThat(page.locator("#grid-body tr:not(.new-row)").first().locator("td").nth(3).locator("input"))
+                .hasCount(0);
+        assertEquals(
+                expectedColNames1,
+                page.locator("#grid-body tr.new-row").first().locator("input[data-col-name]").evaluateAll(
+                        "els => els.map(e => e.dataset.colName)"));
+
+        // Verify leftmost cells in the first data row contain the corresponding status and price values
+        Locator firstDataRowTds = page.locator("#grid-body tr:not(.new-row)").first().locator("td");
+        assertThat(firstDataRowTds.nth(1).locator("input")).hasValue(visibleCellValues("status").getFirst());
+        assertThat(firstDataRowTds.nth(2).locator("input")).hasValue(visibleCellValues("price").getFirst());
+
+        // Change sort precedence: add category (3), then cycle status (DESC -> off) leaving price=1, category=2
+        categoryHeader.click();
+        statusHeader.click(); // status DESC
+        statusHeader.click(); // status off
+        assertThat(arrangeBtn).isEnabled();
+
+        arrangeBtn.click();
+        assertEquals(
+                List.of("price", "category", "status", "id (PK)", "sku", "name", "stock"),
+                page.locator("#grid-head tr.header-row th.sortable-col .th-name").allInnerTexts());
+
+        // Clearing sorts drops active sorts below 2 and disables the button again
+        page.locator("#clear-filters-btn").click();
+        assertThat(arrangeBtn).isDisabled();
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
 }
+
+

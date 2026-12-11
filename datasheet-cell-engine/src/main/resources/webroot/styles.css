@@ -11,6 +11,7 @@
     --warn: #f59e0b;
     --err: #ef4444;
     --dirty: rgba(245, 158, 11, 0.18);
+    --row-gutter-width: 84px;
 }
 
 * {
@@ -171,14 +172,27 @@ body {
     cursor: pointer;
 }
 
-.btn-mini:hover {
+.btn-mini:not(:disabled):hover {
     background: rgba(56, 189, 248, 0.25);
+}
+
+.btn-mini:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
 }
 
 .btn-mini.active {
     background: rgba(56, 189, 248, 0.28);
     border-color: var(--accent);
     color: #e0f2fe;
+}
+
+.row-selection-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding-left: 8px;
+    border-left: 1px solid var(--border);
 }
 
 .nav-group-title {
@@ -453,19 +467,19 @@ body {
     flex: 1;
     overflow: auto;
     overflow-anchor: none;
-    padding: 12px 20px 16px 20px;
+    margin: 12px 20px 16px 20px;
+    padding: 0;
 }
 
 .data-grid {
     width: max-content;
-    min-width: 100%;
     table-layout: fixed;
     border-collapse: separate;
     border-spacing: 0;
     font-size: 13px;
     background: var(--panel);
     border-top: 1px solid var(--border);
-    border-left: 1px solid var(--border);
+    border-left: none;
 }
 
 .data-grid th,
@@ -477,6 +491,11 @@ body {
     vertical-align: middle;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+.data-grid tbody td {
+    scroll-margin-left: 88px;
+    scroll-margin-top: 86px;
 }
 
 .data-grid thead {
@@ -520,10 +539,22 @@ body {
 }
 
 .sort-indicator {
+    display: inline-flex;
+    align-items: flex-start;
+    gap: 1px;
     font-size: 10px;
+    line-height: 1;
     color: var(--muted);
     flex-shrink: 0;
     opacity: 0.45;
+}
+
+.sort-rank {
+    font-size: 8px;
+    line-height: 1;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    margin-top: -1px;
 }
 
 .data-grid th.sortable-col:hover .sort-indicator {
@@ -580,24 +611,74 @@ body {
     background: rgba(56, 189, 248, 0.12);
 }
 
-.row-gutter-th,
-.row-gutter-td {
+.data-grid th.row-gutter-th,
+.data-grid td.row-gutter-td {
     position: sticky;
     left: 0;
     z-index: 2;
-    width: 44px;
-    text-align: center !important;
+    width: var(--row-gutter-width, 84px);
+    padding: 4px 5px;
+    text-align: center;
     background: var(--panel-alt);
     color: var(--muted);
     font-size: 11px;
     font-variant-numeric: tabular-nums;
     user-select: none;
     cursor: pointer;
+    border-left: 1px solid var(--border);
+    border-right: 1px solid #475569;
+    box-shadow: 3px 0 8px rgba(2, 6, 23, 0.35);
 }
 
-.row-gutter-th {
-    z-index: 5;
+.data-grid th.row-gutter-th {
+    z-index: 6;
     cursor: default;
+}
+
+.data-grid tr.filter-row th.row-gutter-th {
+    background: #111b2e;
+    padding: 4px 5px;
+}
+
+.row-gutter-head {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+}
+
+.row-gutter-label {
+    font-size: 10px;
+    line-height: 12px;
+    font-weight: 600;
+    color: var(--muted);
+}
+
+.row-gutter-content {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 3px;
+    width: 100%;
+}
+
+.row-select-cb {
+    width: 13px;
+    height: 13px;
+    margin: 0;
+    flex-shrink: 0;
+    accent-color: var(--accent);
+    cursor: pointer;
+}
+
+.row-gutter-num {
+    flex: 1;
+    min-width: 0;
+    text-align: center;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .data-grid tbody tr:nth-child(even):not(.new-row) {
@@ -608,15 +689,25 @@ body {
     background: rgba(56, 189, 248, 0.06);
 }
 
+.data-grid tbody tr:hover:not(.new-row) .row-gutter-td {
+    background: #1a2740;
+}
+
 .data-grid tbody tr.is-active-row:not(.new-row) {
     background: rgba(56, 189, 248, 0.09);
 }
 
-.data-grid tbody tr.row-selected {
+.data-grid tbody tr.is-active-row:not(.new-row) .row-gutter-td {
+    background: #1b2a45;
+}
+
+.data-grid tbody tr.row-selected,
+.data-grid tbody tr.row-multi-selected {
     background: rgba(56, 189, 248, 0.14) !important;
 }
 
-.data-grid tbody tr.row-selected .row-gutter-td {
+.data-grid tbody tr.row-selected .row-gutter-td,
+.data-grid tbody tr.row-multi-selected .row-gutter-td {
     color: var(--accent);
     font-weight: 700;
     background: #1b2c48;
@@ -651,6 +742,7 @@ body {
     color: var(--muted);
     font-style: italic;
     padding: 20px 12px !important;
+    border-left: 1px solid var(--border);
 }
 
 .col-type {
@@ -1080,23 +1172,25 @@ td.dirty {
     cursor: pointer;
 }
 
-.btn-danger-mini:hover {
+.btn-danger-mini:not(:disabled):hover {
     background: rgba(239, 68, 68, 0.28);
 }
 
-.th-add-col {
-    white-space: nowrap;
-    text-align: center;
+.btn-danger-mini:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
 }
 
 .btn-add-col-header {
     background: rgba(56, 189, 248, 0.12);
     border: 1px dashed rgba(56, 189, 248, 0.55);
     color: var(--accent);
-    border-radius: 5px;
-    font-size: 11px;
+    border-radius: 4px;
+    font-size: 10px;
+    line-height: 14px;
     font-weight: 600;
-    padding: 4px 10px;
+    padding: 1px 6px;
+    width: 100%;
     cursor: pointer;
     white-space: nowrap;
 }
@@ -1104,10 +1198,6 @@ td.dirty {
 .btn-add-col-header:hover {
     background: rgba(56, 189, 248, 0.24);
     border-style: solid;
-}
-
-.td-add-col-spacer {
-    background: rgba(15, 23, 42, 0.25);
 }
 
 .ddl-preview {
@@ -1124,9 +1214,10 @@ td.dirty {
 }
 
 .row-actions {
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 3px;
+    flex-shrink: 0;
     white-space: nowrap;
 }
 
@@ -1144,18 +1235,26 @@ td.dirty {
     background: rgba(34, 197, 94, 0.3);
 }
 
-tr.new-row {
-    background: rgba(56, 189, 248, 0.07);
+.row-op-btn {
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    line-height: 1;
 }
 
-tr.new-row td:first-child {
-    box-shadow: inset 3px 0 0 var(--accent);
+tr.new-row {
+    background: rgba(56, 189, 248, 0.07);
 }
 
 tr.new-row .row-gutter-td {
     background: #142a44;
     color: var(--accent);
     font-weight: 700;
+    box-shadow: inset 3px 0 0 var(--accent), 3px 0 8px rgba(2, 6, 23, 0.35);
 }
 
 tr.new-row .cell-input {

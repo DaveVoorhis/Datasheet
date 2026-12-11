@@ -179,13 +179,34 @@ public class RestDataService {
                     .toList();
         }
 
-        // Apply optional sort (numeric-aware, nulls last)
+        // Apply optional sort (numeric-aware, nulls last; supports comma-separated multi-column sort)
         String effectiveSortBy = (sortBy == null || sortBy.isBlank()) ? null : sortBy.trim();
-        String effectiveSortDir = "DESC".equalsIgnoreCase(sortDir) ? "DESC" : "ASC";
+        String effectiveSortDir = (sortDir == null || sortDir.isBlank()) ? "ASC" : sortDir.trim();
         if (effectiveSortBy != null) {
-            boolean desc = "DESC".equals(effectiveSortDir);
-            rows = new ArrayList<>(rows);
-            rows.sort((a, b) -> compareCellValues(a.get(effectiveSortBy), b.get(effectiveSortBy), desc));
+            String[] colTokens = effectiveSortBy.split(",");
+            String[] dirTokens = effectiveSortDir.split(",");
+            List<String> sortCols = new ArrayList<>();
+            List<Boolean> sortDescs = new ArrayList<>();
+            for (int i = 0; i < colTokens.length; i++) {
+                String col = colTokens[i].trim();
+                if (col.isEmpty()) continue;
+                String rawDir = i < dirTokens.length
+                        ? dirTokens[i].trim()
+                        : (dirTokens.length == 1 ? dirTokens[0].trim() : "ASC");
+                sortCols.add(col);
+                sortDescs.add("DESC".equalsIgnoreCase(rawDir));
+            }
+            if (!sortCols.isEmpty()) {
+                rows = new ArrayList<>(rows);
+                rows.sort((a, b) -> {
+                    for (int i = 0; i < sortCols.size(); i++) {
+                        String col = sortCols.get(i);
+                        int cmp = compareCellValues(a.get(col), b.get(col), sortDescs.get(i));
+                        if (cmp != 0) return cmp;
+                    }
+                    return 0;
+                });
+            }
         }
 
         // Detect upstream cursor envelope (e.g., OpenAI { has_more: true, last_id: "..." } or { next_cursor: "..." })

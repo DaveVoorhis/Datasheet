@@ -8,10 +8,13 @@ import org.reldb.datasheet.cell.engine.config.EnvPlaceholderResolver;
 import javax.sql.XAConnection;
 import javax.sql.XADataSource;
 import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -39,6 +42,11 @@ public class DatasourceCatalog implements AutoCloseable {
     }
 
     private final Map<String, Entry> entries = new ConcurrentHashMap<>();
+    private volatile Path sqliteBaseDir;
+
+    public void setSqliteBaseDir(Path sqliteBaseDir) {
+        this.sqliteBaseDir = sqliteBaseDir == null ? null : sqliteBaseDir.toAbsolutePath().normalize();
+    }
 
     public void register(DatasourceConfig config) {
         Objects.requireNonNull(config, "config must not be null");
@@ -91,6 +99,23 @@ public class DatasourceCatalog implements AutoCloseable {
         }
     }
 
+    public void checkpointSqliteIfOpen(String datasourceId) {
+        Entry entry = entries.get(datasourceId);
+        if (entry == null) {
+            return;
+        }
+        String url = EnvPlaceholderResolver.resolve(entry.config().jdbcUrl());
+        if (url == null || !url.startsWith("jdbc:sqlite:") || isMemorySqliteUrl(url)) {
+            return;
+        }
+        try (Connection conn = entry.openConnection();
+             Statement st = conn.createStatement()) {
+            st.execute("PRAGMA wal_checkpoint(TRUNCATE)");
+        } catch (SQLException e) {
+            log.debug("SQLite WAL checkpoint skipped for '{}': {}", datasourceId, e.getMessage());
+        }
+    }
+
     public static boolean isUserTable(String tableName) {
         if (tableName == null) {
             return false;
@@ -101,11 +126,99 @@ public class DatasourceCatalog implements AutoCloseable {
                 && !"databasechangeloglock".equals(lower);
     }
 
-    private static HikariDataSource createPool(DatasourceConfig config, String poolName) {
+    public static Optional<Path> resolveSqliteFilePath(String jdbcUrl, Path baseDir) {
+        if (jdbcUrl == null) {
+            return Optional.empty();
+        }
+        String resolvedUrl = EnvPlaceholderResolver.resolve(jdbcUrl).trim();
+        if (!resolvedUrl.startsWith("jdbc:sqlite:") || isMemorySqliteUrl(resolvedUrl)) {
+            return Optional.empty();
+        }
+        String rawSuffix = resolvedUrl.substring("jdbc:sqlite:".length()).trim();
+        if (rawSuffix.isEmpty() || rawSuffix.startsWith("file:")) {
+            return Optional.empty();
+        }
+        int queryIdx = rawSuffix.indexOf('?');
+        String rawPath = queryIdx >= 0 ? rawSuffix.substring(0, queryIdx) : rawSuffix;
+        if (rawPath.isBlank()) {
+            return Optional.empty();
+        }
+        Path candidate = Path.of(rawPath);
+        if (candidate.isAbsolute()) {
+            return Optional.of(candidate.normalize());
+        }
+        if (baseDir == null) {
+            return Optional.of(candidate.toAbsolutePath().normalize());
+        }
+        return Optional.of(baseDir.toAbsolutePath().normalize().resolve(candidate).normalize());
+    }
+
+    public static String relativizeSqliteJdbcUrl(String jdbcUrl, Path baseDir) {
+        if (jdbcUrl == null || baseDir == null) {
+            return jdbcUrl;
+        }
+        String trimmed = jdbcUrl.trim();
+        if (!trimmed.startsWith("jdbc:sqlite:") || trimmed.contains("${") || isMemorySqliteUrl(trimmed)) {
+            return jdbcUrl;
+        }
+        String rawSuffix = trimmed.substring("jdbc:sqlite:".length()).trim();
+        if (rawSuffix.isEmpty() || rawSuffix.startsWith("file:")) {
+            return jdbcUrl;
+        }
+        int queryIdx = rawSuffix.indexOf('?');
+        String rawPath = queryIdx >= 0 ? rawSuffix.substring(0, queryIdx) : rawSuffix;
+        String queryPart = queryIdx >= 0 ? rawSuffix.substring(queryIdx) : "";
+        Path normalizedBase = baseDir.toAbsolutePath().normalize();
+        Path resolved = Path.of(rawPath).isAbsolute()
+                ? Path.of(rawPath).normalize()
+                : normalizedBase.resolve(rawPath).normalize();
+        if (!resolved.startsWith(normalizedBase)) {
+            return jdbcUrl;
+        }
+        String rel = normalizedBase.relativize(resolved).toString().replace('\\', '/');
+        return "jdbc:sqlite:" + rel + queryPart;
+    }
+
+    private String resolveSqliteJdbcUrl(String resolvedUrl) {
+        if (resolvedUrl == null || !resolvedUrl.startsWith("jdbc:sqlite:") || isMemorySqliteUrl(resolvedUrl)) {
+            return resolvedUrl;
+        }
+        String rawSuffix = resolvedUrl.substring("jdbc:sqlite:".length()).trim();
+        if (rawSuffix.isEmpty() || rawSuffix.startsWith("file:")) {
+            return resolvedUrl;
+        }
+        int queryIdx = rawSuffix.indexOf('?');
+        String rawPath = queryIdx >= 0 ? rawSuffix.substring(0, queryIdx) : rawSuffix;
+        String queryPart = queryIdx >= 0 ? rawSuffix.substring(queryIdx) : "";
+        if (rawPath.isBlank()) {
+            return resolvedUrl;
+        }
+        Path candidate = Path.of(rawPath);
+        Path base = this.sqliteBaseDir;
+        if (!candidate.isAbsolute() && base != null) {
+            Path target = base.resolve(candidate).normalize();
+            try {
+                if (target.getParent() != null) {
+                    Files.createDirectories(target.getParent());
+                }
+            } catch (Exception e) {
+                log.warn("Could not create parent directory for SQLite database {}: {}", target, e.getMessage());
+            }
+            return "jdbc:sqlite:" + target.toAbsolutePath() + queryPart;
+        }
+        return resolvedUrl;
+    }
+
+    private static boolean isMemorySqliteUrl(String url) {
+        String lower = url.toLowerCase(Locale.ROOT);
+        return lower.contains(":memory:") || lower.contains("mode=memory");
+    }
+
+    private HikariDataSource createPool(DatasourceConfig config, String poolName) {
         if (config.jdbcUrl() == null || config.jdbcUrl().isBlank()) {
             throw new IllegalArgumentException("Datasource jdbcUrl must not be blank");
         }
-        String resolvedUrl = EnvPlaceholderResolver.resolve(config.jdbcUrl());
+        String resolvedUrl = resolveSqliteJdbcUrl(EnvPlaceholderResolver.resolve(config.jdbcUrl()));
         String resolvedUser = EnvPlaceholderResolver.resolve(config.username());
         String resolvedPassword = EnvPlaceholderResolver.resolve(config.password());
 
@@ -126,7 +239,7 @@ public class DatasourceCatalog implements AutoCloseable {
                 ? config.maxPoolSize()
                 : (isSqlite ? 4 : 10));
         if (isSqlite) {
-            boolean isMemory = resolvedUrl.contains(":memory:");
+            boolean isMemory = isMemorySqliteUrl(resolvedUrl);
             hikari.addDataSourceProperty("foreign_keys", "true");
             hikari.addDataSourceProperty("busy_timeout", "5000");
             if (!isMemory && !config.readOnly()) {
@@ -139,7 +252,7 @@ public class DatasourceCatalog implements AutoCloseable {
         return new HikariDataSource(hikari);
     }
 
-    private static XADataSource buildXaDataSource(DatasourceConfig config) {
+    private XADataSource buildXaDataSource(DatasourceConfig config) {
         if (config.xaDataSourceClassName() == null || config.xaDataSourceClassName().isBlank()) {
             return null;
         }
@@ -152,7 +265,7 @@ public class DatasourceCatalog implements AutoCloseable {
             }
             Map<String, Object> props = new LinkedHashMap<>();
             if (config.jdbcUrl() != null) {
-                props.put("url", EnvPlaceholderResolver.resolve(config.jdbcUrl()));
+                props.put("url", resolveSqliteJdbcUrl(EnvPlaceholderResolver.resolve(config.jdbcUrl())));
             }
             if (config.username() != null) {
                 props.put("user", EnvPlaceholderResolver.resolve(config.username()));

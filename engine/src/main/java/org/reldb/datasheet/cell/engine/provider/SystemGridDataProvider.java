@@ -257,8 +257,15 @@ public class SystemGridDataProvider implements GridDataProvider {
                 String id = requireString(values, "id");
                 String name = optString(values, "name");
                 String description = optString(values, "description");
+                String customDataDir = optString(values, "dataDir");
                 boolean activate = Boolean.TRUE.equals(optBoolean(values, "active"));
-                datasheetManager.createDatasheet(id, name, description, false, activate);
+                datasheetManager.createDatasheet(
+                        id,
+                        name,
+                        description,
+                        false,
+                        activate,
+                        customDataDir == null ? null : java.nio.file.Path.of(customDataDir));
                 yield findByPrimaryKey(SystemSchemas.SYSTEM_DATASOURCE_ID, canonical, id)
                         .orElse(Map.of("id", id));
             }
@@ -524,6 +531,7 @@ public class SystemGridDataProvider implements GridDataProvider {
             row.put("id", s.get("id"));
             row.put("name", s.get("name"));
             row.put("description", s.get("description"));
+            row.put("dataDir", s.get("dataDir"));
             row.put("active", s.get("active"));
             row.put("sqlCount", s.get("sqlCount"));
             row.put("restCount", s.get("restCount"));

@@ -161,18 +161,20 @@ public final class DemoBootstrapper {
             """;
 
     public static void bootstrap(
-            Path dataDir,
+            Path datasheetDataDir,
             DatasourceCatalog catalog,
             JdbcDataService dataService,
             GitRepositoryManager gitManager,
             HookRegistry hookRegistry,
             GitEndpointManifestLoader manifestLoader,
             String runtimeMode) throws Exception {
-        Files.createDirectories(dataDir);
+        Path normalizedDir = datasheetDataDir.toAbsolutePath().normalize();
+        Files.createDirectories(normalizedDir);
 
-        // 1. Seed SQLite Inventory database
-        Path dbFile = dataDir.resolve("inventory.db");
-        catalog.register(DatasourceConfig.sqlite(DEMO_DATASOURCE_ID, dbFile.toAbsolutePath().toString()));
+        // 1. Seed SQLite Inventory database inside this datasheet's data directory
+        Path dbFile = normalizedDir.resolve("db").resolve("inventory.db");
+        Files.createDirectories(dbFile.getParent());
+        catalog.register(DatasourceConfig.sqlite(DEMO_DATASOURCE_ID, "db/inventory.db"));
 
         dataService.executeUpdate(DEMO_DATASOURCE_ID, """
                 CREATE TABLE IF NOT EXISTS Inventory (
@@ -204,8 +206,8 @@ public final class DemoBootstrapper {
             log.info("Seeded sample Inventory rows in {}", dbFile);
         }
 
-        // 2. Seed Git-as-a-Database logic repository (single initial commit with plugin + REST manifest)
-        Path repoDir = dataDir.resolve("repos").resolve(DEMO_REPO_NAME);
+        // 2. Seed Git-as-a-Database logic repository inside this datasheet's data directory
+        Path repoDir = normalizedDir.resolve("repos").resolve(DEMO_REPO_NAME);
         gitManager.registerOrInitRepo(DEMO_REPO_NAME, repoDir);
         String commitHash = gitManager.getHeadCommitHash(DEMO_REPO_NAME).orElse(null);
         if (commitHash == null) {

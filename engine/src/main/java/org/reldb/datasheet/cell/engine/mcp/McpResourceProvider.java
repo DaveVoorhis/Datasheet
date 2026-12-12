@@ -193,6 +193,7 @@ public class McpResourceProvider {
         if (segments.size() == 1 && "info".equalsIgnoreCase(segments.getFirst())) {
             Map<String, Object> info = new LinkedHashMap<>();
             info.put("cellId", config.cellId());
+            info.put("cellDataDir", config.dataDir().toAbsolutePath().normalize().toString());
             info.put("baseUrl", config.selfBaseUrl());
             info.put("runtimeMode", config.workerBaseUrl() == null ? "jvm-inprocess" : "jvm-container");
             info.put("activeDatasheet", datasheetManager.getActiveSummary());

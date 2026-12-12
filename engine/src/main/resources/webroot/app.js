@@ -426,6 +426,7 @@ const els = {
     dsWsCreateId: document.getElementById("ds-ws-create-id"),
     dsWsCreateName: document.getElementById("ds-ws-create-name"),
     dsWsCreateDesc: document.getElementById("ds-ws-create-desc"),
+    dsWsCreateDir: document.getElementById("ds-ws-create-dir"),
     dsWsCloneActive: document.getElementById("ds-ws-clone-active"),
     dsWsCreateSubmit: document.getElementById("ds-ws-create-submit"),
     dsWsExportBtn: document.getElementById("ds-ws-export-btn"),
@@ -6613,7 +6614,8 @@ function renderDatasheetModalList() {
         metaDiv.className = "ws-card-meta";
         const descPart = item.description ? ` · ${item.description}` : "";
         const uriPart = wsUri ? `<code>${escapeHtml(wsUri)}</code> · ` : "";
-        metaDiv.innerHTML = `${uriPart}${escapeHtml(`${item.sqlCount || 0} SQL · ${item.restCount || 0} REST · ${item.dsCount || 0} ds:// · ${item.derivedCount || 0} Derived${descPart}`)}`;
+        const dirPart = item.dataDir ? `<br><span>dir: <code>${escapeHtml(item.dataDir)}</code></span>` : "";
+        metaDiv.innerHTML = `${uriPart}${escapeHtml(`${item.sqlCount || 0} SQL · ${item.restCount || 0} REST · ${item.dsCount || 0} ds:// · ${item.derivedCount || 0} Derived${descPart}`)}${dirPart}`;
         infoDiv.appendChild(metaDiv);
         card.appendChild(infoDiv);
 
@@ -6653,6 +6655,7 @@ async function openDatasheetModal(initialTab = "workspaces") {
     if (els.dsWsCreateId) els.dsWsCreateId.value = "";
     if (els.dsWsCreateName) els.dsWsCreateName.value = "";
     if (els.dsWsCreateDesc) els.dsWsCreateDesc.value = "";
+    if (els.dsWsCreateDir) els.dsWsCreateDir.value = "";
     if (els.dsWsCloneActive) els.dsWsCloneActive.checked = false;
     if (els.dsWsImportOverwrite) els.dsWsImportOverwrite.checked = false;
     renderDatasheetModalList();
@@ -6696,6 +6699,7 @@ async function submitCreateDatasheet() {
     const id = (els.dsWsCreateId?.value || "").trim();
     const name = (els.dsWsCreateName?.value || "").trim() || null;
     const description = (els.dsWsCreateDesc?.value || "").trim() || null;
+    const dataDir = (els.dsWsCreateDir?.value || "").trim() || null;
     const cloneActive = Boolean(els.dsWsCloneActive?.checked);
 
     setDsWsError("");
@@ -6704,9 +6708,12 @@ async function submitCreateDatasheet() {
         return;
     }
 
+    const payload = { id, name, description, cloneActive, activate: true };
+    if (dataDir) payload.dataDir = dataDir;
+
     const res = await apiJson("/api/v1/datasheets", {
         method: "POST",
-        body: JSON.stringify({ id, name, description, cloneActive, activate: true }),
+        body: JSON.stringify(payload),
         actionLabel: `Create Datasheet '${id}'`,
         retryFn: () => submitCreateDatasheet(),
         isMutation: true
@@ -8588,7 +8595,7 @@ els.modalCommitBtn.addEventListener("click", handleModalSave);
 els.sqlModalClose.addEventListener("click", () => els.sqlModal.classList.add("hidden"));
 els.sqlPresetSqlite.addEventListener("click", () => {
     els.sqlId.value = "extra-sqlite";
-    els.sqlJdbcUrl.value = "jdbc:sqlite:./data/extra.db";
+    els.sqlJdbcUrl.value = "jdbc:sqlite:db/extra.db";
     els.sqlDriver.value = "org.sqlite.JDBC";
 });
 els.sqlPresetPg.addEventListener("click", () => {

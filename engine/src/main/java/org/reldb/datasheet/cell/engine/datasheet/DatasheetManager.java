@@ -1,5 +1,6 @@
 package org.reldb.datasheet.cell.engine.datasheet;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
@@ -29,29 +30,40 @@ import org.reldb.datasheet.cell.engine.resource.ExternalDsCatalog;
 import org.reldb.datasheet.cell.engine.resource.ExternalDsConfig;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceConfig;
+import org.reldb.datasheet.cell.sdk.CellUri;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
- * Manages persisted {@link DatasheetManifest} workspaces inside {@code <dataDir>/datasheets/},
- * handling startup hydration, auto-persistence on datasource/hook/lookup/endpoint edits, switching,
- * creation, import, and export.
+ * Manages persisted {@link DatasheetManifest} workspaces, each with its own {@code dataDir}
+ * (defaulting to {@code <cellDataDir>/datasheets/<id>/}, or an explicitly mounted directory).
+ *
+ * <p>A datasheet directory owns {@code manifest.json}, local SQLite files ({@code db/}),
+ * Git logic repositories ({@code repos/}), materialized derived snapshots ({@code derived/}),
+ * and Liquibase migration archives ({@code migrations/}). The Cell's root {@code dataDir}
+ * retains node-level configuration (IAM, compiled artifact cache, and the datasheet registry).</p>
  */
 @Slf4j
 @RequiredArgsConstructor
 public class DatasheetManager {
 
     public static final String DEFAULT_DATASHEET_ID = "default";
+    private static final String MANIFEST_FILE = "manifest.json";
+    private static final String REGISTRY_FILE = "registry.json";
     private static final Pattern SAFE_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
 
     private final CellConfig config;
@@ -79,33 +91,36 @@ public class DatasheetManager {
     private volatile String activeCreatedAt = Instant.now().toString();
 
     public synchronized void initializeOnStartup(String runtimeMode) throws Exception {
-        Path dsDir = datasheetsDir();
-        Files.createDirectories(dsDir);
+        Path dsRoot = datasheetsRoot();
+        Files.createDirectories(dsRoot);
+        migrateLegacyFlatManifests();
 
-        List<Path> existingFiles = listManifestFiles();
-        if (!existingFiles.isEmpty()) {
+        List<String> existingIds = discoverDatasheetIds();
+        if (!existingIds.isEmpty()) {
             String targetId = readActiveIdPointer();
             if (targetId == null || !Files.exists(manifestPath(targetId))) {
-                targetId = stripJsonExt(existingFiles.getFirst().getFileName().toString());
+                targetId = existingIds.contains(DEFAULT_DATASHEET_ID)
+                        ? DEFAULT_DATASHEET_ID
+                        : existingIds.getFirst();
             }
             DatasheetManifest manifest = readManifestFile(targetId);
             hydrateManifest(manifest);
             log.info("Restored persisted datasheet '{}' ('{}') from {}",
-                    manifest.id(), manifest.name(), manifestPath(manifest.id()));
+                    manifest.id(), manifest.name(), dataDirFor(manifest.id()));
             return;
         }
 
+        Path defaultDir = dataDirFor(DEFAULT_DATASHEET_ID);
+        Files.createDirectories(defaultDir);
+        applyDatasheetPaths(defaultDir);
+
         if (config.bootstrapDemo()) {
             DemoBootstrapper.bootstrap(
-                    config.dataDir(), catalog, jdbcDataService, gitManager, hookRegistry, manifestLoader, runtimeMode);
+                    defaultDir, catalog, jdbcDataService, gitManager, hookRegistry, manifestLoader, runtimeMode);
             this.activeId = DEFAULT_DATASHEET_ID;
             this.activeName = "Inventory Demo";
             this.activeDescription = "Seeded vertical-slice datasheet with Inventory SQLite DB, PriceGuardPlugin, and hosted REST endpoints";
             this.activeCreatedAt = Instant.now().toString();
-            derivedDataService.setStorageDir(derivedDirFor(DEFAULT_DATASHEET_ID));
-            if (migrationService != null) {
-                migrationService.setMigrationsRoot(migrationsDirFor(DEFAULT_DATASHEET_ID));
-            }
             persistActive();
             writeActiveIdPointer(DEFAULT_DATASHEET_ID);
         } else {
@@ -113,19 +128,23 @@ public class DatasheetManager {
             this.activeName = "Default Datasheet";
             this.activeDescription = "Blank workspace datasheet";
             this.activeCreatedAt = Instant.now().toString();
-            derivedDataService.setStorageDir(derivedDirFor(DEFAULT_DATASHEET_ID));
-            if (migrationService != null) {
-                migrationService.setMigrationsRoot(migrationsDirFor(DEFAULT_DATASHEET_ID));
-            }
             manifestLoader.loadAllRepos();
             persistActive();
             writeActiveIdPointer(DEFAULT_DATASHEET_ID);
         }
     }
 
+    public Path getActiveDataDir() {
+        return dataDirFor(activeId);
+    }
+
+    public Path getDataDir(String id) {
+        return dataDirFor(validateId(id));
+    }
+
     public synchronized DatasheetManifest persistActive() {
         DatasheetManifest manifest = captureActiveManifest();
-        writeManifestFile(manifest);
+        writeManifestFile(manifest, dataDirFor(manifest.id()));
         writeActiveIdPointer(manifest.id());
         return manifest;
     }
@@ -140,22 +159,27 @@ public class DatasheetManager {
         m.put("name", activeName);
         m.put("description", activeDescription);
         m.put("createdAt", activeCreatedAt);
-        m.put("uri", org.reldb.datasheet.cell.sdk.CellUri.forDatasheet(config.cellId(), activeId).toString());
+        m.put("dataDir", dataDirFor(activeId).toString());
+        m.put("uri", CellUri.forDatasheet(config.cellId(), activeId).toString());
         return m;
     }
 
     public synchronized List<Map<String, Object>> listSummaries() {
         // Ensure active manifest on disk reflects latest runtime state
         persistActive();
+        migrateLegacyFlatManifests();
         List<Map<String, Object>> out = new ArrayList<>();
-        for (Path file : listManifestFiles()) {
+        for (String id : discoverDatasheetIds()) {
+            Path dsDir = dataDirFor(id);
+            Path file = dsDir.resolve(MANIFEST_FILE);
             try {
                 DatasheetManifest m = JsonSupport.MAPPER.readValue(file.toFile(), DatasheetManifest.class);
                 Map<String, Object> item = new LinkedHashMap<>();
                 item.put("id", m.id());
                 item.put("name", m.name());
                 item.put("description", m.description());
-                item.put("uri", org.reldb.datasheet.cell.sdk.CellUri.forDatasheet(config.cellId(), m.id()).toString());
+                item.put("dataDir", dsDir.toString());
+                item.put("uri", CellUri.forDatasheet(config.cellId(), m.id()).toString());
                 item.put("active", m.id().equals(activeId));
                 item.put("createdAt", m.createdAt());
                 item.put("updatedAt", m.updatedAt());
@@ -180,18 +204,34 @@ public class DatasheetManager {
             String name,
             String description,
             boolean cloneActive,
-            boolean activate) {
+            boolean activate,
+            Path customDataDir) {
         String cleanId = validateId(id);
-        Path target = manifestPath(cleanId);
-        if (Files.exists(target)) {
+        if (datasheetExists(cleanId)) {
             throw new IllegalArgumentException("Datasheet already exists: " + cleanId);
+        }
+
+        Path targetDir = resolveTargetCreateDir(cleanId, customDataDir);
+        Path targetManifest = targetDir.resolve(MANIFEST_FILE);
+        if (Files.exists(targetManifest)) {
+            throw new IllegalArgumentException(
+                    "Directory already contains a datasheet manifest: " + targetManifest + " (use mount to attach it)");
         }
 
         // Flush current active state before creating/cloning
         DatasheetManifest current = persistActive();
+        Path sourceDir = dataDirFor(activeId);
         String now = Instant.now().toString();
+
+        try {
+            Files.createDirectories(targetDir);
+        } catch (IOException e) {
+            throw new IllegalStateException("Failed creating datasheet dataDir '" + targetDir + "': " + e.getMessage(), e);
+        }
+
         DatasheetManifest created;
         if (cloneActive) {
+            cloneDatasheetFiles(current, sourceDir, targetDir);
             created = new DatasheetManifest(
                     cleanId,
                     (name == null || name.isBlank()) ? cleanId : name.trim(),
@@ -211,11 +251,72 @@ public class DatasheetManager {
         } else {
             created = DatasheetManifest.empty(cleanId, name, description);
         }
-        writeManifestFile(created);
+
+        writeManifestFile(created, targetDir);
+        if (!targetDir.equals(defaultDataDirFor(cleanId))) {
+            registerCustomDataDir(cleanId, targetDir);
+        }
         if (activate) {
             return switchDatasheet(cleanId);
         }
         return created;
+    }
+
+    public synchronized DatasheetManifest mountDatasheet(
+            Path directory,
+            String idOverride,
+            boolean activate) {
+        if (directory == null) {
+            throw new IllegalArgumentException("Datasheet directory must not be null");
+        }
+        Path normalizedDir = directory.toAbsolutePath().normalize();
+        Path manifestFile = normalizedDir.resolve(MANIFEST_FILE);
+        if (!Files.isRegularFile(manifestFile)) {
+            throw new IllegalArgumentException("No " + MANIFEST_FILE + " found in directory: " + normalizedDir);
+        }
+
+        DatasheetManifest loaded;
+        try {
+            loaded = JsonSupport.MAPPER.readValue(manifestFile.toFile(), DatasheetManifest.class);
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed reading datasheet manifest from " + manifestFile + ": " + e.getMessage(), e);
+        }
+
+        String cleanId = validateId((idOverride != null && !idOverride.isBlank()) ? idOverride : loaded.id());
+        if (datasheetExists(cleanId)) {
+            throw new IllegalArgumentException("Datasheet already exists: " + cleanId);
+        }
+        ensureDirNotUsedByAnother(cleanId, normalizedDir);
+
+        DatasheetManifest normalized = cleanId.equals(loaded.id())
+                ? loaded
+                : new DatasheetManifest(
+                        cleanId,
+                        loaded.name(),
+                        loaded.description(),
+                        loaded.createdAt(),
+                        Instant.now().toString(),
+                        loaded.sqlDatasources(),
+                        loaded.restDatasources(),
+                        loaded.dsDatasources(),
+                        loaded.derivedDatasources(),
+                        loaded.gitRepos(),
+                        loaded.exposedResources(),
+                        loaded.hooks(),
+                        loaded.endpoints(),
+                        loaded.peers(),
+                        loaded.lookups());
+        if (!cleanId.equals(loaded.id())) {
+            writeManifestFile(normalized, normalizedDir);
+        }
+
+        if (!normalizedDir.equals(defaultDataDirFor(cleanId))) {
+            registerCustomDataDir(cleanId, normalizedDir);
+        }
+        if (activate) {
+            return switchDatasheet(cleanId);
+        }
+        return normalized;
     }
 
     public synchronized DatasheetManifest switchDatasheet(String targetId) {
@@ -230,7 +331,7 @@ public class DatasheetManager {
         DatasheetManifest next = readManifestFile(cleanId);
         hydrateManifest(next);
         writeActiveIdPointer(cleanId);
-        log.info("Switched active datasheet to '{}' ('{}')", next.id(), next.name());
+        log.info("Switched active datasheet to '{}' ('{}') at {}", next.id(), next.name(), dataDirFor(next.id()));
         return next;
     }
 
@@ -262,21 +363,31 @@ public class DatasheetManager {
                 existing.endpoints(),
                 existing.peers(),
                 existing.lookups());
-        writeManifestFile(updated);
+        writeManifestFile(updated, dataDirFor(cleanId));
         return updated;
     }
 
     public synchronized void deleteDatasheet(String id) {
+        deleteDatasheet(id, false);
+    }
+
+    public synchronized void deleteDatasheet(String id, boolean deleteExternalDir) {
         String cleanId = validateId(id);
         if (cleanId.equals(activeId)) {
             throw new IllegalArgumentException("Cannot delete the currently active datasheet; switch to another datasheet first");
         }
-        Path target = manifestPath(cleanId);
-        if (!Files.exists(target)) {
+        Path targetDir = dataDirFor(cleanId);
+        Path targetManifest = targetDir.resolve(MANIFEST_FILE);
+        if (!Files.exists(targetManifest)) {
             throw new IllegalArgumentException("Datasheet not found: " + cleanId);
         }
         try {
-            Files.deleteIfExists(target);
+            unregisterCustomDataDir(cleanId);
+            Path managedRoot = datasheetsRoot();
+            boolean isManagedDir = targetDir.startsWith(managedRoot) && !targetDir.equals(managedRoot);
+            if (isManagedDir || deleteExternalDir) {
+                deleteDirectoryRecursively(targetDir);
+            }
         } catch (Exception e) {
             throw new IllegalStateException("Failed deleting datasheet '" + cleanId + "': " + e.getMessage(), e);
         }
@@ -298,10 +409,10 @@ public class DatasheetManager {
             throw new IllegalArgumentException("Datasheet manifest must not be null");
         }
         String cleanId = validateId(incoming.id());
-        Path target = manifestPath(cleanId);
-        if (Files.exists(target) && !overwrite) {
+        if (datasheetExists(cleanId) && !overwrite) {
             throw new IllegalArgumentException("Datasheet already exists: " + cleanId);
         }
+        Path targetDir = dataDirFor(cleanId);
         String now = Instant.now().toString();
         DatasheetManifest normalized = new DatasheetManifest(
                 cleanId,
@@ -319,7 +430,7 @@ public class DatasheetManager {
                 incoming.endpoints(),
                 incoming.peers(),
                 incoming.lookups());
-        writeManifestFile(normalized);
+        writeManifestFile(normalized, targetDir);
         if (activate) {
             if (cleanId.equals(activeId)) {
                 hydrateManifest(normalized);
@@ -331,15 +442,34 @@ public class DatasheetManager {
     }
 
     private DatasheetManifest captureActiveManifest() {
-        Path baseDir = config.dataDir().toAbsolutePath().normalize();
+        Path dsDir = dataDirFor(activeId);
         List<DatasheetManifest.GitRepoSpec> repos = gitManager.listRepoEntries().entrySet().stream()
                 .sorted(Map.Entry.comparingByKey(String.CASE_INSENSITIVE_ORDER))
                 .map(e -> {
                     Path abs = e.getValue().toAbsolutePath().normalize();
-                    String rel = abs.startsWith(baseDir)
-                            ? baseDir.relativize(abs).toString()
+                    String rel = abs.startsWith(dsDir)
+                            ? dsDir.relativize(abs).toString().replace('\\', '/')
                             : abs.toString();
                     return new DatasheetManifest.GitRepoSpec(e.getKey(), rel);
+                })
+                .toList();
+
+        List<DatasourceConfig> sqlConfigs = catalog.listConfigs().stream()
+                .map(cfg -> {
+                    String portableUrl = DatasourceCatalog.relativizeSqliteJdbcUrl(cfg.jdbcUrl(), dsDir);
+                    if (portableUrl.equals(cfg.jdbcUrl())) {
+                        return cfg;
+                    }
+                    return new DatasourceConfig(
+                            cfg.id(),
+                            portableUrl,
+                            cfg.username(),
+                            cfg.password(),
+                            cfg.driverClassName(),
+                            cfg.readOnly(),
+                            cfg.maxPoolSize(),
+                            cfg.xaDataSourceClassName(),
+                            cfg.xaProperties());
                 })
                 .toList();
 
@@ -349,7 +479,7 @@ public class DatasheetManager {
                 activeDescription,
                 activeCreatedAt,
                 Instant.now().toString(),
-                catalog.listConfigs(),
+                sqlConfigs,
                 restCatalog.listConfigs(),
                 externalDsCatalog.listAll(),
                 derivedCatalog.listConfigs(),
@@ -381,10 +511,14 @@ public class DatasheetManager {
         this.activeName = manifest.name();
         this.activeDescription = manifest.description();
         this.activeCreatedAt = manifest.createdAt();
-        derivedDataService.setStorageDir(derivedDirFor(manifest.id()));
-        if (migrationService != null) {
-            migrationService.setMigrationsRoot(migrationsDirFor(manifest.id()));
+
+        Path dsDir = dataDirFor(manifest.id());
+        try {
+            Files.createDirectories(dsDir);
+        } catch (IOException e) {
+            log.warn("Failed ensuring directory {} for datasheet '{}': {}", dsDir, manifest.id(), e.getMessage());
         }
+        applyDatasheetPaths(dsDir);
 
         for (CellRegistry.PeerCell peer : manifest.peers()) {
             try {
@@ -394,12 +528,22 @@ public class DatasheetManager {
             }
         }
 
-        Path baseDir = config.dataDir().toAbsolutePath().normalize();
+        Path cellBaseDir = config.dataDir().toAbsolutePath().normalize();
         for (DatasheetManifest.GitRepoSpec repo : manifest.gitRepos()) {
             try {
-                Path repoPath = Path.of(repo.relativePath());
-                if (!repoPath.isAbsolute()) {
-                    repoPath = baseDir.resolve(repoPath).normalize();
+                Path rawPath = Path.of(repo.relativePath());
+                Path repoPath;
+                if (rawPath.isAbsolute()) {
+                    repoPath = rawPath.normalize();
+                } else {
+                    Path dsCandidate = dsDir.resolve(rawPath).normalize();
+                    Path legacyCellCandidate = cellBaseDir.resolve(rawPath).normalize();
+                    // Prefer datasheet-owned path; fall back to legacy cell-root repo only if it exists there and not in dsDir
+                    if (!Files.exists(dsCandidate) && Files.exists(legacyCellCandidate)) {
+                        repoPath = legacyCellCandidate;
+                    } else {
+                        repoPath = dsCandidate;
+                    }
                 }
                 gitManager.registerOrInitRepo(repo.name(), repoPath);
             } catch (Exception e) {
@@ -472,39 +616,241 @@ public class DatasheetManager {
         }
     }
 
-    private Path datasheetsDir() {
+    private void applyDatasheetPaths(Path dsDir) {
+        catalog.setSqliteBaseDir(dsDir);
+        derivedDataService.setStorageDir(dsDir.resolve("derived"));
+        if (migrationService != null) {
+            migrationService.setMigrationsRoot(dsDir.resolve("migrations"));
+        }
+    }
+
+    private void cloneDatasheetFiles(DatasheetManifest sourceManifest, Path sourceDir, Path targetDir) {
+        for (DatasourceConfig sql : sourceManifest.sqlDatasources()) {
+            DatasourceCatalog.resolveSqliteFilePath(sql.jdbcUrl(), sourceDir).ifPresent(srcDb -> {
+                if (srcDb.startsWith(sourceDir) && Files.isRegularFile(srcDb)) {
+                    catalog.checkpointSqliteIfOpen(sql.id());
+                    Path rel = sourceDir.relativize(srcDb);
+                    Path destDb = targetDir.resolve(rel);
+                    try {
+                        if (destDb.getParent() != null) {
+                            Files.createDirectories(destDb.getParent());
+                        }
+                        Files.copy(srcDb, destDb, StandardCopyOption.REPLACE_EXISTING);
+                    } catch (IOException e) {
+                        throw new IllegalStateException(
+                                "Failed cloning SQLite database '" + sql.id() + "' to " + destDb + ": " + e.getMessage(), e);
+                    }
+                }
+            });
+        }
+
+        for (DatasheetManifest.GitRepoSpec repo : sourceManifest.gitRepos()) {
+            Path raw = Path.of(repo.relativePath());
+            if (!raw.isAbsolute()) {
+                Path srcRepo = sourceDir.resolve(raw).normalize();
+                if (srcRepo.startsWith(sourceDir) && Files.isDirectory(srcRepo)) {
+                    Path destRepo = targetDir.resolve(raw).normalize();
+                    try {
+                        copyDirectoryRecursively(srcRepo, destRepo);
+                    } catch (IOException e) {
+                        throw new IllegalStateException(
+                                "Failed cloning Git repository '" + repo.name() + "' to " + destRepo + ": " + e.getMessage(), e);
+                    }
+                }
+            }
+        }
+
+        Path srcDerived = sourceDir.resolve("derived");
+        if (Files.isDirectory(srcDerived)) {
+            try {
+                copyDirectoryRecursively(srcDerived, targetDir.resolve("derived"));
+            } catch (IOException e) {
+                throw new IllegalStateException("Failed cloning derived storage: " + e.getMessage(), e);
+            }
+        }
+
+        Path srcMigrations = sourceDir.resolve("migrations");
+        if (Files.isDirectory(srcMigrations)) {
+            try {
+                copyDirectoryRecursively(srcMigrations, targetDir.resolve("migrations"));
+            } catch (IOException e) {
+                throw new IllegalStateException("Failed cloning migrations storage: " + e.getMessage(), e);
+            }
+        }
+    }
+
+    private Path datasheetsRoot() {
         return config.dataDir().toAbsolutePath().normalize().resolve("datasheets");
     }
 
-    private Path derivedDirFor(String datasheetId) {
-        return datasheetsDir().resolve(datasheetId).resolve("derived");
+    private Path defaultDataDirFor(String datasheetId) {
+        return datasheetsRoot().resolve(datasheetId);
     }
 
-    private Path migrationsDirFor(String datasheetId) {
-        return datasheetsDir().resolve(datasheetId).resolve("migrations");
+    private Path dataDirFor(String datasheetId) {
+        Map<String, Path> registry = loadCustomDirRegistry();
+        Path custom = registry.get(datasheetId);
+        return custom != null ? custom : defaultDataDirFor(datasheetId);
     }
 
     private Path manifestPath(String id) {
-        return datasheetsDir().resolve(id + ".json");
+        return dataDirFor(id).resolve(MANIFEST_FILE);
     }
 
     private Path activePointerPath() {
-        return datasheetsDir().resolve("active.txt");
+        return datasheetsRoot().resolve("active.txt");
     }
 
-    private List<Path> listManifestFiles() {
-        Path dir = datasheetsDir();
-        if (!Files.isDirectory(dir)) {
-            return List.of();
+    private Path registryPath() {
+        return datasheetsRoot().resolve(REGISTRY_FILE);
+    }
+
+    private Path resolveTargetCreateDir(String cleanId, Path customDataDir) {
+        if (customDataDir == null) {
+            return defaultDataDirFor(cleanId);
         }
-        try (Stream<Path> stream = Files.list(dir)) {
-            return stream
+        Path normalized = customDataDir.toAbsolutePath().normalize();
+        Path cellDir = config.dataDir().toAbsolutePath().normalize();
+        if (normalized.equals(cellDir) || normalized.equals(datasheetsRoot())) {
+            throw new IllegalArgumentException(
+                    "Datasheet dataDir cannot be the Cell root dataDir or datasheets index directory: " + normalized);
+        }
+        ensureDirNotUsedByAnother(cleanId, normalized);
+        return normalized;
+    }
+
+    private void ensureDirNotUsedByAnother(String targetId, Path candidateDir) {
+        for (String existingId : discoverDatasheetIds()) {
+            if (!existingId.equalsIgnoreCase(targetId) && dataDirFor(existingId).equals(candidateDir)) {
+                throw new IllegalArgumentException(
+                        "Directory '" + candidateDir + "' is already used by datasheet '" + existingId + "'");
+            }
+        }
+    }
+
+    private boolean datasheetExists(String id) {
+        return Files.exists(manifestPath(id)) || discoverDatasheetIds().contains(id);
+    }
+
+    private List<String> discoverDatasheetIds() {
+        Set<String> ids = new LinkedHashSet<>();
+        Path root = datasheetsRoot();
+        if (Files.isDirectory(root)) {
+            try (Stream<Path> stream = Files.list(root)) {
+                stream.filter(Files::isDirectory)
+                        .filter(dir -> Files.isRegularFile(dir.resolve(MANIFEST_FILE)))
+                        .map(dir -> dir.getFileName().toString())
+                        .forEach(ids::add);
+            } catch (Exception ignored) {
+            }
+        }
+        for (Map.Entry<String, Path> entry : loadCustomDirRegistry().entrySet()) {
+            if (Files.isRegularFile(entry.getValue().resolve(MANIFEST_FILE))) {
+                ids.add(entry.getKey());
+            }
+        }
+        return ids.stream().sorted(String.CASE_INSENSITIVE_ORDER).toList();
+    }
+
+    private void migrateLegacyFlatManifests() {
+        Path root = datasheetsRoot();
+        if (!Files.isDirectory(root)) {
+            return;
+        }
+        try (Stream<Path> stream = Files.list(root)) {
+            List<Path> legacyFiles = stream
                     .filter(Files::isRegularFile)
-                    .filter(p -> p.getFileName().toString().endsWith(".json"))
+                    .filter(p -> {
+                        String name = p.getFileName().toString();
+                        return name.endsWith(".json") && !REGISTRY_FILE.equals(name);
+                    })
                     .sorted()
                     .toList();
+            for (Path legacyFile : legacyFiles) {
+                String id = stripJsonExt(legacyFile.getFileName().toString());
+                try {
+                    String cleanId = validateId(id);
+                    Path targetDir = defaultDataDirFor(cleanId);
+                    Path targetManifest = targetDir.resolve(MANIFEST_FILE);
+                    if (!Files.exists(targetManifest)) {
+                        DatasheetManifest legacy = JsonSupport.MAPPER.readValue(legacyFile.toFile(), DatasheetManifest.class);
+                        Files.createDirectories(targetDir);
+                        writeManifestFile(legacy, targetDir);
+                    }
+                    Files.deleteIfExists(legacyFile);
+                    log.info("Migrated legacy datasheet manifest '{}' into {}", cleanId, targetManifest);
+                } catch (Exception e) {
+                    log.warn("Failed migrating legacy manifest {}: {}", legacyFile, e.getMessage());
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private Map<String, Path> loadCustomDirRegistry() {
+        Path regFile = registryPath();
+        if (!Files.isRegularFile(regFile)) {
+            return Map.of();
+        }
+        try {
+            Map<String, String> raw = JsonSupport.MAPPER.readValue(regFile.toFile(), new TypeReference<>() {});
+            if (raw == null || raw.isEmpty()) {
+                return Map.of();
+            }
+            Path cellDir = config.dataDir().toAbsolutePath().normalize();
+            Map<String, Path> resolved = new LinkedHashMap<>();
+            for (Map.Entry<String, String> entry : raw.entrySet()) {
+                if (entry.getKey() == null || entry.getValue() == null || entry.getValue().isBlank()) {
+                    continue;
+                }
+                Path p = Path.of(entry.getValue().trim());
+                Path abs = p.isAbsolute() ? p.normalize() : cellDir.resolve(p).normalize();
+                resolved.put(entry.getKey(), abs);
+            }
+            return resolved;
         } catch (Exception e) {
-            return List.of();
+            log.warn("Failed reading datasheet registry {}: {}", regFile, e.getMessage());
+            return Map.of();
+        }
+    }
+
+    private void registerCustomDataDir(String id, Path targetDir) {
+        Map<String, Path> map = new LinkedHashMap<>(loadCustomDirRegistry());
+        map.put(id, targetDir.toAbsolutePath().normalize());
+        saveCustomDirRegistry(map);
+    }
+
+    private void unregisterCustomDataDir(String id) {
+        Map<String, Path> existing = loadCustomDirRegistry();
+        if (!existing.containsKey(id)) {
+            return;
+        }
+        Map<String, Path> updated = new LinkedHashMap<>(existing);
+        updated.remove(id);
+        saveCustomDirRegistry(updated);
+    }
+
+    private void saveCustomDirRegistry(Map<String, Path> registry) {
+        Path regFile = registryPath();
+        try {
+            if (registry.isEmpty()) {
+                Files.deleteIfExists(regFile);
+                return;
+            }
+            Files.createDirectories(datasheetsRoot());
+            Path cellDir = config.dataDir().toAbsolutePath().normalize();
+            Map<String, String> serialized = new LinkedHashMap<>();
+            for (Map.Entry<String, Path> entry : registry.entrySet()) {
+                Path abs = entry.getValue().toAbsolutePath().normalize();
+                String stored = abs.startsWith(cellDir)
+                        ? cellDir.relativize(abs).toString().replace('\\', '/')
+                        : abs.toString();
+                serialized.put(entry.getKey(), stored);
+            }
+            String json = JsonSupport.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(serialized);
+            Files.writeString(regFile, json, StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed writing datasheet registry: " + e.getMessage(), e);
         }
     }
 
@@ -520,11 +866,11 @@ public class DatasheetManager {
         }
     }
 
-    private void writeManifestFile(DatasheetManifest manifest) {
+    private void writeManifestFile(DatasheetManifest manifest, Path targetDir) {
         try {
-            Files.createDirectories(datasheetsDir());
+            Files.createDirectories(targetDir);
             String json = JsonSupport.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(manifest);
-            Files.writeString(manifestPath(manifest.id()), json, StandardCharsets.UTF_8);
+            Files.writeString(targetDir.resolve(MANIFEST_FILE), json, StandardCharsets.UTF_8);
         } catch (Exception e) {
             throw new IllegalStateException("Failed writing datasheet manifest '" + manifest.id() + "': " + e.getMessage(), e);
         }
@@ -545,10 +891,39 @@ public class DatasheetManager {
 
     private void writeActiveIdPointer(String id) {
         try {
-            Files.createDirectories(datasheetsDir());
+            Files.createDirectories(datasheetsRoot());
             Files.writeString(activePointerPath(), id, StandardCharsets.UTF_8);
         } catch (Exception e) {
             log.warn("Could not write active datasheet pointer: {}", e.getMessage());
+        }
+    }
+
+    private static void copyDirectoryRecursively(Path source, Path target) throws IOException {
+        Path srcAbs = source.toAbsolutePath().normalize();
+        Path dstAbs = target.toAbsolutePath().normalize();
+        try (Stream<Path> walk = Files.walk(srcAbs)) {
+            for (Path srcPath : walk.toList()) {
+                Path destPath = dstAbs.resolve(srcAbs.relativize(srcPath));
+                if (Files.isDirectory(srcPath)) {
+                    Files.createDirectories(destPath);
+                } else {
+                    if (destPath.getParent() != null) {
+                        Files.createDirectories(destPath.getParent());
+                    }
+                    Files.copy(srcPath, destPath, StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+        }
+    }
+
+    private static void deleteDirectoryRecursively(Path directory) throws IOException {
+        if (!Files.exists(directory)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(directory)) {
+            for (Path path : walk.sorted(Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(path);
+            }
         }
     }
 

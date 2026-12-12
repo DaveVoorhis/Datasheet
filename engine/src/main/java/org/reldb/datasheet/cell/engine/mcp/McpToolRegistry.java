@@ -235,16 +235,29 @@ public class McpToolRegistry {
         register(new ToolSpec(
                 "create_datasheet",
                 "Create Datasheet Workspace",
-                "Create a new persisted Datasheet workspace (blank or cloned from the active Datasheet) and optionally activate it immediately.",
+                "Create a new persisted Datasheet workspace (blank or cloned from the active Datasheet) with its own data directory, and optionally activate it immediately.",
                 schema(Map.of(
                         "id", prop("string", "Unique Datasheet ID (e.g. 'finance-q1', 'sales-ops')"),
                         "name", prop("string", "Human-readable Datasheet name"),
                         "description", prop("string", "Optional description"),
-                        "cloneActive", prop("boolean", "Clone the currently active Datasheet's datasources, derived definitions, hooks, and endpoints (default: false)"),
+                        "dataDir", prop("string", "Optional custom directory path for this Datasheet's files (defaults to '<cellDataDir>/datasheets/<id>')"),
+                        "cloneActive", prop("boolean", "Clone the currently active Datasheet's datasources, local SQLite DBs, Git repos, derived definitions, hooks, and endpoints (default: false)"),
                         "activate", prop("boolean", "Switch to the new Datasheet immediately (default: true)")
                 ), List.of("id")),
                 writeHints(false),
                 this::handleCreateDatasheet));
+
+        register(new ToolSpec(
+                "mount_datasheet",
+                "Mount Existing Datasheet Directory",
+                "Mount an existing Datasheet directory (containing manifest.json) into this Cell and optionally activate it.",
+                schema(Map.of(
+                        "dataDir", prop("string", "Path to an existing Datasheet directory containing manifest.json"),
+                        "id", prop("string", "Optional ID override for this Cell (defaults to the manifest ID)"),
+                        "activate", prop("boolean", "Switch to the mounted Datasheet immediately (default: true)")
+                ), List.of("dataDir")),
+                writeHints(false),
+                this::handleMountDatasheet));
 
         register(new ToolSpec(
                 "switch_datasheet",
@@ -279,10 +292,10 @@ public class McpToolRegistry {
         register(new ToolSpec(
                 "create_sqlite_datasource",
                 "Create SQLite Datasource",
-                "Create (or open) a local persistent SQLite database in the Cell's data directory and register it as a SQL datasource ready for creating datasheet tables.",
+                "Create (or open) a local persistent SQLite database in the active Datasheet's data directory and register it as a SQL datasource ready for creating datasheet tables.",
                 schema(Map.of(
                         "id", prop("string", "Unique datasource ID (e.g. 'crm', 'analytics')"),
-                        "fileName", prop("string", "Optional relative SQLite file name inside the Cell data directory (defaults to '<id>.db')"),
+                        "fileName", prop("string", "Optional relative SQLite file name inside the active Datasheet data directory (defaults to 'db/<id>.db')"),
                         "readOnly", prop("boolean", "Open as read-only (default: false)")
                 ), List.of("id")),
                 writeHints(false),
@@ -866,13 +879,34 @@ public class McpToolRegistry {
         String id = requireText(args, "id");
         String name = optText(args, "name");
         String description = optText(args, "description");
+        String customDir = optText(args, "dataDir");
         boolean cloneActive = args.path("cloneActive").asBoolean(false);
         boolean activate = !args.has("activate") || args.path("activate").asBoolean(true);
-        DatasheetManifest created = datasheetManager.createDatasheet(id, name, description, cloneActive, activate);
+        DatasheetManifest created = datasheetManager.createDatasheet(
+                id,
+                name,
+                description,
+                cloneActive,
+                activate,
+                customDir == null ? null : Path.of(customDir));
         return Map.of(
                 "status", "created",
                 "activeDatasheetId", datasheetManager.getActiveId(),
+                "dataDir", datasheetManager.getDataDir(created.id()).toString(),
                 "datasheet", created.redactedCopy());
+    }
+
+    private Map<String, Object> handleMountDatasheet(JsonNode args) {
+        requireAdmin();
+        String rawDir = requireText(args, "dataDir");
+        String idOverride = optText(args, "id");
+        boolean activate = !args.has("activate") || args.path("activate").asBoolean(true);
+        DatasheetManifest mounted = datasheetManager.mountDatasheet(Path.of(rawDir), idOverride, activate);
+        return Map.of(
+                "status", "mounted",
+                "activeDatasheetId", datasheetManager.getActiveId(),
+                "dataDir", datasheetManager.getDataDir(mounted.id()).toString(),
+                "datasheet", mounted.redactedCopy());
     }
 
     private Map<String, Object> handleSwitchDatasheet(JsonNode args) {
@@ -882,12 +916,14 @@ public class McpToolRegistry {
         return Map.of(
                 "status", "activated",
                 "activeDatasheetId", active.id(),
+                "dataDir", datasheetManager.getDataDir(active.id()).toString(),
                 "datasheet", active.redactedCopy());
     }
 
     private Map<String, Object> handleGetCellInfo(JsonNode args) {
         Map<String, Object> info = new LinkedHashMap<>();
         info.put("cellId", config.cellId());
+        info.put("cellDataDir", config.dataDir().toAbsolutePath().normalize().toString());
         info.put("baseUrl", config.selfBaseUrl());
         info.put("runtimeMode", config.workerBaseUrl() == null ? "jvm-inprocess" : "jvm-container");
         info.put("activeDatasheet", datasheetManager.getActiveSummary());
@@ -1031,26 +1067,29 @@ public class McpToolRegistry {
         String fileName = optText(args, "fileName");
         boolean readOnly = args.path("readOnly").asBoolean(false);
 
-        Path dataDir = config.dataDir().toAbsolutePath().normalize();
+        Path dataDir = datasheetManager.getActiveDataDir().toAbsolutePath().normalize();
         Files.createDirectories(dataDir);
         Path dbPath = (fileName == null || fileName.isBlank())
-                ? dataDir.resolve(id + ".db")
+                ? dataDir.resolve("db").resolve(id + ".db")
                 : dataDir.resolve(fileName.trim()).normalize();
         if (!dbPath.startsWith(dataDir)) {
-            throw new IllegalArgumentException("fileName must stay within Cell data directory");
+            throw new IllegalArgumentException("fileName must stay within Datasheet data directory");
         }
         if (dbPath.getParent() != null) {
             Files.createDirectories(dbPath.getParent());
         }
+        String relPath = dataDir.relativize(dbPath).toString().replace('\\', '/');
 
         DatasourceConfig cfg = new DatasourceConfig(
-                id, "jdbc:sqlite:" + dbPath, null, null, "org.sqlite.JDBC", readOnly, 5);
+                id, "jdbc:sqlite:" + relPath, null, null, "org.sqlite.JDBC", readOnly, 5);
         catalog.register(cfg);
         datasheetManager.persistActive();
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("status", "created");
         out.put("id", id);
+        out.put("datasheetId", datasheetManager.getActiveId());
+        out.put("dataDir", dataDir.toString());
         out.put("filePath", dbPath.toString());
         out.put("readOnly", readOnly);
         out.put("tables", introspector.listTables(id));

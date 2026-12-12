@@ -291,7 +291,7 @@
             </div>
             <label class="form-field">
                 <span>JDBC URL (supports <code>${ENV_VAR}</code>)</span>
-                <input id="sql-jdbc-url" type="text" placeholder="jdbc:sqlite:./data/analytics.db">
+                <input id="sql-jdbc-url" type="text" placeholder="jdbc:sqlite:db/analytics.db">
             </label>
             <div class="form-grid">
                 <label class="form-field">
@@ -704,13 +704,19 @@
                     <input id="ds-ws-create-name" type="text" placeholder="Finance Q1">
                 </label>
             </div>
-            <label class="form-field">
-                <span>Description (optional)</span>
-                <input id="ds-ws-create-desc" type="text" placeholder="Q1 budget, actuals, and derived KPIs">
-            </label>
+            <div class="form-grid">
+                <label class="form-field">
+                    <span>Description (optional)</span>
+                    <input id="ds-ws-create-desc" type="text" placeholder="Q1 budget, actuals, and derived KPIs">
+                </label>
+                <label class="form-field">
+                    <span>Data Directory (optional)</span>
+                    <input id="ds-ws-create-dir" type="text" placeholder="<cellDataDir>/datasheets/<id>">
+                </label>
+            </div>
             <label class="form-check">
                 <input id="ds-ws-clone-active" type="checkbox">
-                <span>Clone active Datasheet definitions (SQL, REST, ds://, derived, hooks, endpoints)</span>
+                <span>Clone active Datasheet definitions &amp; local data (SQLite DBs, Git repos, derived, hooks, endpoints)</span>
             </label>
             <div class="modal-inline-actions">
                 <button type="button" id="ds-ws-create-submit" class="btn btn-primary">Create &amp; Switch</button>

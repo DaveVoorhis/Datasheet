@@ -80,7 +80,7 @@ class PaginationAndFilteringTest {
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
             // Seed a 27-row SQLite table with duplicate scores, NULL scores, and a keyless VIEW
-            Path dbPath = tempDir.resolve("inventory.db");
+            Path dbPath = tempDir.resolve("datasheets/default/db/inventory.db");
             try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
                  Statement st = conn.createStatement()) {
                 st.execute("""

@@ -89,6 +89,7 @@ import org.reldb.datasheet.cell.sdk.TriggerEvent;
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -194,6 +195,7 @@ public class CellRouter {
         router.get("/api/v1/datasheets").blockingHandler(blocking(this::handleListDatasheets), false);
         router.get("/api/v1/datasheets/active").blockingHandler(blocking(this::handleGetActiveDatasheet), false);
         router.post("/api/v1/datasheets").blockingHandler(blocking(this::handleCreateDatasheet), false);
+        router.post("/api/v1/datasheets/mount").blockingHandler(blocking(this::handleMountDatasheet), false);
         router.post("/api/v1/datasheets/import").blockingHandler(blocking(this::handleImportDatasheet), false);
         router.post("/api/v1/datasheets/active/save").blockingHandler(blocking(this::handleSaveActiveDatasheet), false);
         router.post("/api/v1/datasheets/:id/activate").blockingHandler(blocking(this::handleActivateDatasheet), false);
@@ -476,6 +478,7 @@ public class CellRouter {
     private void handleCellInfo(RoutingContext ctx) {
         Map<String, Object> info = new LinkedHashMap<>();
         info.put("cellId", config.cellId());
+        info.put("cellDataDir", config.dataDir().toAbsolutePath().normalize().toString());
         info.put("baseUrl", resolveRequestBaseUrl(ctx));
         info.put("runtimeMode", config.workerBaseUrl() == null ? "jvm-inprocess" : "jvm-container");
         info.put("activeDatasheet", datasheetManager.getActiveSummary());
@@ -777,14 +780,47 @@ public class CellRouter {
             }
             String name = textOrNull(body, "name");
             String description = textOrNull(body, "description");
+            String customDataDir = textOrNull(body, "dataDir");
             boolean cloneActive = body.path("cloneActive").asBoolean(false);
             boolean activate = !body.has("activate") || body.path("activate").asBoolean(true);
-            DatasheetManifest created = datasheetManager.createDatasheet(id, name, description, cloneActive, activate);
+            DatasheetManifest created = datasheetManager.createDatasheet(
+                    id,
+                    name,
+                    description,
+                    cloneActive,
+                    activate,
+                    customDataDir == null ? null : Path.of(customDataDir));
             eventBus.publish("DATASHEET_CREATED", null, created.id());
             JsonSupport.sendJson(ctx, 201, Map.of(
                     "status", "created",
                     "activeDatasheetId", datasheetManager.getActiveId(),
+                    "dataDir", datasheetManager.getDataDir(created.id()).toString(),
                     "datasheet", created.redactedCopy()));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleMountDatasheet(RoutingContext ctx) {
+        iamService.requireAdmin();
+        try {
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String dir = textOrNull(body, "dataDir");
+            if (dir == null) {
+                JsonSupport.sendError(ctx, 400, "Missing required 'dataDir' field");
+                return;
+            }
+            String idOverride = textOrNull(body, "id");
+            boolean activate = !body.has("activate") || body.path("activate").asBoolean(true);
+            DatasheetManifest mounted = datasheetManager.mountDatasheet(Path.of(dir), idOverride, activate);
+            eventBus.publish("DATASHEET_CREATED", null, mounted.id());
+            JsonSupport.sendJson(ctx, 201, Map.of(
+                    "status", "mounted",
+                    "activeDatasheetId", datasheetManager.getActiveId(),
+                    "dataDir", datasheetManager.getDataDir(mounted.id()).toString(),
+                    "datasheet", mounted.redactedCopy()));
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         } catch (Exception e) {
@@ -801,6 +837,7 @@ public class CellRouter {
             JsonSupport.sendJson(ctx, 200, Map.of(
                     "status", "activated",
                     "activeDatasheetId", active.id(),
+                    "dataDir", datasheetManager.getDataDir(active.id()).toString(),
                     "datasheet", active.redactedCopy()));
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 404, e.getMessage());
@@ -828,8 +865,9 @@ public class CellRouter {
     private void handleDeleteDatasheet(RoutingContext ctx) {
         iamService.requireAdmin();
         String id = ctx.pathParam("id");
+        boolean deleteFiles = Boolean.parseBoolean(ctx.queryParams().get("deleteFiles"));
         try {
-            datasheetManager.deleteDatasheet(id);
+            datasheetManager.deleteDatasheet(id, deleteFiles);
             JsonSupport.sendJson(ctx, 200, Map.of("status", "deleted", "id", id));
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());

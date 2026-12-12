@@ -410,7 +410,7 @@ class WebUiPlaywrightTest {
     @Test
     void supportsExplicitPaginationAndVirtualizedInfiniteScrollingModes() throws Exception {
         // Seed a 150-row table in the running SQLite datasource
-        Path dbPath = tempDir.resolve("inventory.db");
+        Path dbPath = tempDir.resolve("datasheets/default/db/inventory.db");
         try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
              Statement st = conn.createStatement()) {
             st.execute("""
@@ -1194,7 +1194,7 @@ class WebUiPlaywrightTest {
     @Test
     void combinesRowNumberOperationsAndAddColumnInCompactAnchoredLeftView() throws Exception {
         // Seed a wide table with 10 data columns so horizontal scrolling is required
-        Path dbPath = tempDir.resolve("inventory.db");
+        Path dbPath = tempDir.resolve("datasheets/default/db/inventory.db");
         try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
              Statement st = conn.createStatement()) {
             st.execute("""
@@ -1313,7 +1313,7 @@ class WebUiPlaywrightTest {
 
     @Test
     void keepsImplicitBlankBottomRowAndScrollsToItOnAddRow() throws Exception {
-        Path dbPath = tempDir.resolve("inventory.db");
+        Path dbPath = tempDir.resolve("datasheets/default/db/inventory.db");
         try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
              Statement st = conn.createStatement()) {
             st.execute("""

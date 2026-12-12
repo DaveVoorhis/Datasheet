@@ -130,6 +130,7 @@ public final class SystemSchemas {
                             new ColumnMetadata("id", "STRING", DatasheetType.STRING, false, true, false, 128, null),
                             new ColumnMetadata("name", "STRING", DatasheetType.STRING, true, false, true, 128, null),
                             new ColumnMetadata("description", "STRING", DatasheetType.STRING, true, false, true, 255, null),
+                            new ColumnMetadata("dataDir", "STRING", DatasheetType.STRING, true, false, true, 512, null),
                             new ColumnMetadata("active", "BOOLEAN", DatasheetType.BOOLEAN, false, false, true, null, "false"),
                             new ColumnMetadata("sqlCount", "INTEGER", DatasheetType.INTEGER, true, false, false, null, null),
                             new ColumnMetadata("restCount", "INTEGER", DatasheetType.INTEGER, true, false, false, null, null),

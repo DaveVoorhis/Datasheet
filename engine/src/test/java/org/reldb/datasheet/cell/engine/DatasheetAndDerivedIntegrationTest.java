@@ -148,7 +148,8 @@ class DatasheetAndDerivedIntegrationTest {
             assertEquals("finance-imported", importedRes.path("activeDatasheetId").asText());
 
             postJson(http, baseUrl + "/api/v1/datasheets/finance-q1/activate", 200, Map.of());
-            assertTrue(Files.exists(tempDir.resolve("datasheets/finance-q1.json")));
+            assertTrue(Files.exists(tempDir.resolve("datasheets/finance-q1/manifest.json")));
+            assertFalse(Files.exists(tempDir.resolve("datasheets/finance-q2")));
         }
 
         // 2. Restart CellEngineServer on the exact same dataDir -> active datasheet 'finance-q1' and its data persist!
@@ -483,7 +484,11 @@ class DatasheetAndDerivedIntegrationTest {
             assertEquals("refreshed", refreshedDerived.path("structuredContent").path("status").asText());
 
             // 3. edit_datasource on SQL + manage_table_schema (create_table -> rename_column -> rename_table -> drop_column -> drop_table)
-            callMcpTool(http, mcpUrl, 6, "create_sqlite_datasource", Map.of("id", "mcp-sql"));
+            JsonNode createdSql = callMcpTool(http, mcpUrl, 6, "create_sqlite_datasource", Map.of("id", "mcp-sql"));
+            Path expectedMcpDb = tempDir.resolve("datasheets/ops-sandbox/db/mcp-sql.db").toAbsolutePath().normalize();
+            assertEquals(expectedMcpDb.toString(), createdSql.path("structuredContent").path("filePath").asText());
+            assertTrue(Files.exists(expectedMcpDb));
+            assertFalse(Files.exists(tempDir.resolve("mcp-sql.db")));
             callMcpTool(http, mcpUrl, 7, "create_table", Map.of(
                     "datasourceId", "mcp-sql",
                     "tableName", "Metrics",
@@ -533,6 +538,113 @@ class DatasheetAndDerivedIntegrationTest {
             JsonNode switched = callMcpTool(http, mcpUrl, 14, "switch_datasheet", Map.of("id", "default"));
             assertEquals("default", switched.path("structuredContent").path("activeDatasheetId").asText());
             assertNotEquals("ops-sandbox", switched.path("structuredContent").path("activeDatasheetId").asText());
+        }
+    }
+
+    @Test
+    void eachDatasheetOwnsIsolatedDataDirAndSupportsCloningCustomDirAndMounting(@TempDir Path tempDir) throws Exception {
+        Path cellDir = tempDir.resolve("cell-root");
+        Path customExternalDir = tempDir.resolve("external-workspace");
+
+        try (CellEngineServer server = new CellEngineServer(new CellConfig("iso-cell", "127.0.0.1", 0, cellDir, true, null));
+             HttpClient http = HttpClient.newHttpClient()) {
+            server.start();
+            String baseUrl = "http://127.0.0.1:" + server.getActualPort();
+
+            // 1. Default demo assets live under datasheets/default/, NOT cell root
+            assertTrue(Files.exists(cellDir.resolve("datasheets/default/manifest.json")));
+            assertTrue(Files.exists(cellDir.resolve("datasheets/default/db/inventory.db")));
+            assertTrue(Files.exists(cellDir.resolve("datasheets/default/repos/cell-logic/.git")));
+            assertFalse(Files.exists(cellDir.resolve("inventory.db")));
+            assertFalse(Files.exists(cellDir.resolve("repos/cell-logic")));
+
+            JsonNode info0 = getJson(http, baseUrl + "/api/v1/cell/info");
+            assertEquals(cellDir.toAbsolutePath().normalize().toString(), info0.path("cellDataDir").asText());
+            assertEquals(cellDir.resolve("datasheets/default").toAbsolutePath().normalize().toString(),
+                    info0.path("activeDatasheet").path("dataDir").asText());
+
+            // 2. Relative jdbc:sqlite:db/extra.db resolves inside active datasheet's dataDir
+            postJson(http, baseUrl + "/api/v1/datasources", 201, Map.of(
+                    "id", "local-extra",
+                    "jdbcUrl", "jdbc:sqlite:db/extra.db",
+                    "driverClassName", "org.sqlite.JDBC",
+                    "readOnly", false));
+            assertTrue(Files.exists(cellDir.resolve("datasheets/default/db/extra.db")));
+
+            // 3. Cloning active datasheet copies its SQLite DB & Git repo into clone's own dataDir cleanly isolated from original
+            JsonNode cloned = postJson(http, baseUrl + "/api/v1/datasheets", 201, Map.of(
+                    "id", "cloned-ds",
+                    "name", "Cloned Datasheet",
+                    "cloneActive", true,
+                    "activate", true));
+            assertEquals(cellDir.resolve("datasheets/cloned-ds").toAbsolutePath().normalize().toString(),
+                    cloned.path("dataDir").asText());
+            assertTrue(Files.exists(cellDir.resolve("datasheets/cloned-ds/db/inventory.db")));
+            assertTrue(Files.exists(cellDir.resolve("datasheets/cloned-ds/db/extra.db")));
+            assertTrue(Files.exists(cellDir.resolve("datasheets/cloned-ds/repos/cell-logic/.git")));
+
+            // Mutate cloned Inventory row 1 and verify original 'default' datasheet Inventory row 1 stays untouched
+            postJson(http, baseUrl + "/api/v1/datasources/demo-sqlite/tables/Inventory/rows", 201, Map.of(
+                    "sku", "SKU-CLONE-ONLY",
+                    "name", "Clone Only Widget",
+                    "category", "Test",
+                    "price", 99.0,
+                    "stock", 5,
+                    "status", "Active"));
+            JsonNode cloneRows = getJson(http, baseUrl + "/api/v1/datasources/demo-sqlite/tables/Inventory/rows?limit=20");
+            assertEquals(5, cloneRows.path("rows").size());
+
+            postJson(http, baseUrl + "/api/v1/datasheets/default/activate", 200, Map.of());
+            JsonNode defaultRows = getJson(http, baseUrl + "/api/v1/datasources/demo-sqlite/tables/Inventory/rows?limit=20");
+            assertEquals(4, defaultRows.path("rows").size());
+
+            // 4. Deleting managed 'cloned-ds' removes its entire data directory cleanly
+            deleteJson(http, baseUrl + "/api/v1/datasheets/cloned-ds");
+            assertFalse(Files.exists(cellDir.resolve("datasheets/cloned-ds")));
+
+            // 5. Creating a datasheet with a custom external dataDir stores manifest & SQLite DB there
+            JsonNode customCreated = postJson(http, baseUrl + "/api/v1/datasheets", 201, Map.of(
+                    "id", "ext-ws",
+                    "name", "External Workspace",
+                    "dataDir", customExternalDir.toString(),
+                    "cloneActive", false,
+                    "activate", true));
+            assertEquals(customExternalDir.toAbsolutePath().normalize().toString(), customCreated.path("dataDir").asText());
+            assertTrue(Files.exists(customExternalDir.resolve("manifest.json")));
+            assertFalse(Files.exists(cellDir.resolve("datasheets/ext-ws")));
+
+            postJson(http, baseUrl + "/api/v1/datasources", 201, Map.of(
+                    "id", "ext-db",
+                    "jdbcUrl", "jdbc:sqlite:db/ext.db",
+                    "driverClassName", "org.sqlite.JDBC",
+                    "readOnly", false));
+            assertTrue(Files.exists(customExternalDir.resolve("db/ext.db")));
+
+            // Detaching custom external datasheet unregisters it without wiping external files by default
+            postJson(http, baseUrl + "/api/v1/datasheets/default/activate", 200, Map.of());
+            deleteJson(http, baseUrl + "/api/v1/datasheets/ext-ws");
+            assertTrue(Files.exists(customExternalDir.resolve("manifest.json")));
+            assertTrue(Files.exists(customExternalDir.resolve("db/ext.db")));
+
+            // 6. Mounting the detached external datasheet directory restores it & its data!
+            JsonNode mounted = postJson(http, baseUrl + "/api/v1/datasheets/mount", 201, Map.of(
+                    "dataDir", customExternalDir.toString(),
+                    "activate", true));
+            assertEquals("ext-ws", mounted.path("activeDatasheetId").asText());
+            JsonNode mountedInfo = getJson(http, baseUrl + "/api/v1/cell/info");
+            assertEquals("ext-db", mountedInfo.path("datasources").get(0).path("id").asText());
+        }
+
+        // 7. Restart preserves custom mounted external datasheet cleanly
+        try (CellEngineServer restarted = new CellEngineServer(new CellConfig("iso-cell", "127.0.0.1", 0, cellDir, true, null));
+             HttpClient http = HttpClient.newHttpClient()) {
+            restarted.start();
+            String baseUrl = "http://127.0.0.1:" + restarted.getActualPort();
+            JsonNode info = getJson(http, baseUrl + "/api/v1/cell/info");
+            assertEquals("ext-ws", info.path("activeDatasheet").path("id").asText());
+            assertEquals(customExternalDir.toAbsolutePath().normalize().toString(),
+                    info.path("activeDatasheet").path("dataDir").asText());
+            assertEquals("ext-db", info.path("datasources").get(0).path("id").asText());
         }
     }
 

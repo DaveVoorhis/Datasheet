@@ -29,6 +29,10 @@ import org.reldb.datasheet.cell.engine.datasheet.DatasheetManifest;
 import org.reldb.datasheet.cell.engine.derived.DerivedDataService;
 import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceConfig;
+import org.reldb.datasheet.cell.engine.derived.DerivedDefinitionMode;
+import org.reldb.datasheet.cell.engine.derived.DerivedDefinitionTranslator;
+import org.reldb.datasheet.cell.engine.derived.DerivedGraphSpec;
+import org.reldb.datasheet.cell.engine.derived.DerivedQbeSpec;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDispatcher;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointRegistry;
@@ -261,6 +265,7 @@ public class CellRouter {
 
         // --- Derived Datasources (Datasource-to-Datasource) Surface ---
         router.get("/api/v1/derived").blockingHandler(blocking(this::handleListDerivedDatasources), false);
+        router.post("/api/v1/derived/translate").blockingHandler(blocking(this::handleTranslateDerivedDatasource), false);
         router.post("/api/v1/derived/preview").blockingHandler(blocking(this::handlePreviewDerivedDatasource), false);
         router.post("/api/v1/derived").blockingHandler(blocking(this::handleCreateDerivedDatasource), false);
         router.get("/api/v1/derived/:id").blockingHandler(blocking(this::handleGetDerivedDatasource), false);
@@ -1937,6 +1942,41 @@ public class CellRouter {
         JsonSupport.sendJson(ctx, 200, Map.of("derivedDatasources", derivedCatalog.listSummaries()));
     }
 
+    private void handleTranslateDerivedDatasource(RoutingContext ctx) {
+        try {
+            iamService.requireAdmin();
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            DerivedDefinitionMode sourceMode = body.has("sourceMode") && !body.get("sourceMode").isNull() && !body.get("sourceMode").asText().isBlank()
+                    ? DerivedDefinitionMode.valueOf(body.get("sourceMode").asText().trim().toUpperCase())
+                    : DerivedDefinitionMode.SQL;
+            DerivedDefinitionMode targetMode = body.has("targetMode") && !body.get("targetMode").isNull() && !body.get("targetMode").asText().isBlank()
+                    ? DerivedDefinitionMode.valueOf(body.get("targetMode").asText().trim().toUpperCase())
+                    : sourceMode;
+            DerivedDatasourceConfig.DerivationKind kind = body.has("kind") && !body.get("kind").isNull() && !body.get("kind").asText().isBlank()
+                    ? DerivedDatasourceConfig.DerivationKind.valueOf(body.get("kind").asText().trim().toUpperCase())
+                    : DerivedDatasourceConfig.DerivationKind.CROSS_SOURCE_SQL;
+            String sourceDatasourceId = textOrNull(body, "sourceDatasourceId");
+            List<DerivedDatasourceConfig.DerivedInput> inputs = body.has("inputs") && body.get("inputs").isArray()
+                    ? JsonSupport.MAPPER.convertValue(body.get("inputs"), new TypeReference<>() {})
+                    : List.of();
+            String sql = body.has("sql") && !body.get("sql").isNull() ? body.get("sql").asText() : "";
+            DerivedGraphSpec graph = body.has("graph") && !body.get("graph").isNull()
+                    ? JsonSupport.MAPPER.treeToValue(body.get("graph"), DerivedGraphSpec.class)
+                    : null;
+            DerivedQbeSpec qbe = body.has("qbe") && !body.get("qbe").isNull()
+                    ? JsonSupport.MAPPER.treeToValue(body.get("qbe"), DerivedQbeSpec.class)
+                    : null;
+
+            DerivedDefinitionTranslator.TranslationResult res = derivedDataService.translateDefinition(
+                    sourceMode, targetMode, kind, sourceDatasourceId, inputs, sql, graph, qbe);
+            JsonSupport.sendJson(ctx, 200, res);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
     private void handlePreviewDerivedDatasource(RoutingContext ctx) {
         try {
             iamService.requireAdmin();
@@ -2015,11 +2055,25 @@ public class CellRouter {
                     ? (body.get("description").isNull() || body.get("description").asText().isBlank()
                             ? null : body.get("description").asText().trim())
                     : existing.description();
+            DerivedDefinitionMode defMode = body.has("definitionMode") && !body.get("definitionMode").isNull() && !body.get("definitionMode").asText().isBlank()
+                    ? DerivedDefinitionMode.valueOf(body.get("definitionMode").asText().trim().toUpperCase())
+                    : (body.has("graph") && !body.get("graph").isNull()
+                            ? DerivedDefinitionMode.GRAPH
+                            : (body.has("qbe") && !body.get("qbe").isNull()
+                                    ? DerivedDefinitionMode.QBE
+                                    : (body.has("sql") ? DerivedDefinitionMode.SQL : existing.definitionMode())));
+            DerivedGraphSpec graph = body.has("graph")
+                    ? (body.get("graph").isNull() ? null : JsonSupport.MAPPER.treeToValue(body.get("graph"), DerivedGraphSpec.class))
+                    : (defMode == DerivedDefinitionMode.GRAPH ? existing.graph() : null);
+            DerivedQbeSpec qbe = body.has("qbe")
+                    ? (body.get("qbe").isNull() ? null : JsonSupport.MAPPER.treeToValue(body.get("qbe"), DerivedQbeSpec.class))
+                    : (defMode == DerivedDefinitionMode.QBE ? existing.qbe() : null);
             boolean refresh = !body.has("refresh") || body.path("refresh").asBoolean(true);
 
             DerivedDatasourceConfig updated = new DerivedDatasourceConfig(
                     existing.id(), tableName, kind, sourceDatasourceId, inputs,
-                    sql, primaryKeyColumn, materialized, editable, readOnly, description);
+                    sql, primaryKeyColumn, materialized, editable, readOnly, description,
+                    defMode, graph, qbe);
             derivedDataService.createOrUpdate(updated, refresh);
             datasheetManager.persistActive();
 

@@ -745,10 +745,15 @@
 
 <!-- Create / Edit Derived Datasource Modal -->
 <div id="derive-modal" class="modal hidden">
-    <div class="modal-card modal-card-lg">
+    <div class="modal-card modal-card-xl">
         <div class="modal-header">
             <h3 id="derive-modal-title">Create Derived Datasource</h3>
             <button id="derive-modal-close" class="btn btn-secondary">Close</button>
+        </div>
+        <div class="tab-bar" role="tablist" aria-label="Derived definition mode">
+            <button type="button" id="derive-mode-btn-sql" class="tab-btn active" data-derive-mode="SQL">SQL</button>
+            <button type="button" id="derive-mode-btn-graph" class="tab-btn" data-derive-mode="GRAPH">Relational Graph</button>
+            <button type="button" id="derive-mode-btn-qbe" class="tab-btn" data-derive-mode="QBE">Query-by-Example (QBE)</button>
         </div>
         <div class="modal-form modal-scroll">
             <div class="form-grid-3">
@@ -769,23 +774,57 @@
                 </label>
             </div>
 
-            <label id="derive-single-source-wrap" class="form-field hidden">
-                <span>Source Datasource (SQL, ds:// with query, derived:*, or cell:system)</span>
-                <select id="derive-source-ds"></select>
-            </label>
+            <div id="derive-mode-warning" class="inline-status warn hidden"></div>
 
-            <div id="derive-inputs-wrap" class="subpanel">
-                <div class="nav-section-header">
-                    <span class="ds-section-label">Input Tables (exposed as SQLite tables in the derivation query)</span>
-                    <button type="button" id="derive-add-input-btn" class="btn-mini">+ Add Input</button>
+            <!-- Mode 1: SQL -->
+            <div id="derive-pane-sql" class="derive-mode-pane">
+                <label id="derive-single-source-wrap" class="form-field hidden">
+                    <span>Source Datasource (SQL, ds:// with query, derived:*, or cell:system)</span>
+                    <select id="derive-source-ds"></select>
+                </label>
+
+                <div id="derive-inputs-wrap" class="subpanel">
+                    <div class="nav-section-header">
+                        <span class="ds-section-label">Input Tables (exposed as SQLite tables in the derivation query)</span>
+                        <button type="button" id="derive-add-input-btn" class="btn-mini">+ Add Input</button>
+                    </div>
+                    <div id="derive-inputs-list" class="columns-editor"></div>
                 </div>
-                <div id="derive-inputs-list" class="columns-editor"></div>
+
+                <label class="form-field">
+                    <span>SQL Query (read-only <code>SELECT</code> / <code>WITH</code> / <code>VALUES</code>)</span>
+                    <textarea id="derive-sql" class="spec-textarea" spellcheck="false" placeholder="SELECT * FROM inv WHERE stock < 100"></textarea>
+                </label>
             </div>
 
-            <label class="form-field">
-                <span>SQL Query (read-only <code>SELECT</code> / <code>WITH</code> / <code>VALUES</code>)</span>
-                <textarea id="derive-sql" class="spec-textarea" spellcheck="false" placeholder="SELECT * FROM inv WHERE stock < 100"></textarea>
-            </label>
+            <!-- Mode 2: Icons-on-Strings Relational Graph -->
+            <div id="derive-pane-graph" class="derive-mode-pane hidden">
+                <div class="dgraph-shell">
+                    <div id="derive-graph-palette" class="dgraph-palette"></div>
+                    <div class="dgraph-workspace">
+                        <div id="derive-graph-canvas-wrap" class="dgraph-canvas-wrap">
+                            <div id="derive-graph-canvas" class="dgraph-canvas">
+                                <svg id="derive-graph-wires" class="dgraph-wires-svg"></svg>
+                                <div id="derive-graph-nodes" class="dgraph-nodes-layer"></div>
+                            </div>
+                        </div>
+                        <aside id="derive-graph-inspector" class="dgraph-inspector"></aside>
+                    </div>
+                    <div class="dgraph-footer">
+                        <div class="dgraph-tutoriald-wrap">
+                            <span class="form-hint">Tutorial D:</span>
+                            <code id="derive-graph-tutoriald" class="dgraph-tutoriald-code">—</code>
+                        </div>
+                        <button type="button" id="derive-graph-autolayout-btn" class="btn-mini">Auto-Layout</button>
+                    </div>
+                    <div id="derive-graph-node-preview" class="dgraph-node-preview hidden"></div>
+                </div>
+            </div>
+
+            <!-- Mode 3: Query-by-Example (QBE) -->
+            <div id="derive-pane-qbe" class="derive-mode-pane hidden">
+                <div id="derive-qbe-root" class="qbe-shell"></div>
+            </div>
 
             <div class="form-grid">
                 <label class="form-field">

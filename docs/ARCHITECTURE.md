@@ -6,15 +6,15 @@
 
 Three design principles govern the codebase:
 
-1. **Uniform Cell Architecture (Location Transparency) & Persisted Workspaces:**
-   Every host—whether a developer's laptop or a shared enterprise server—runs the same **Cell Engine** exposing the same **Cell API**. Resources—SQL tables, Git repositories, hosted REST endpoints, external REST APIs, derived datasources, and exposed `ds://` feeds—are addressed uniformly with `ds://<cell-id>/<resource>` URIs (including optional `?query=params`). `DatasheetManager` persists each workspace as a `DatasheetManifest` (`<dataDir>/datasheets/<id>.json`) with live switching, cloning, secret-redacted export, and import.
+1. **Uniform Cell Architecture (Location Transparency) & Self-Contained Workspaces:**
+   Every host—whether a developer's laptop or a shared enterprise server—runs the same **Cell Engine** exposing the same **Cell API**, **MCP server**, and **Grid UI**. Resources—Datasheet workspaces, SQL tables, Git repositories, hosted REST endpoints, external REST APIs, derived datasources, and exposed `ds://` feeds—are addressed uniformly with `ds://<cell-id>/<resource>` URIs (including optional `?query=params` and direct navigation in the UI's `ds://` location bar). `DatasheetManager` persists each workspace in its own directory (`<dataDir>/datasheets/<id>/manifest.json` or an explicitly mounted directory via `/api/v1/datasheets/mount`) owning `db/`, `repos/`, `derived/`, and `migrations/`, with live switching, cloning, secret-redacted export, and import.
 2. **Unified Virtual Grid Layer (6 `GridDataProvider`s):**
-   `DataProviderRegistry` unifies six `GridDataProvider` implementations behind one schema (`TableMetadata` / `DatasheetType`, including `JSON`), cursor pagination (`PageCursor`), and mutation model:
-   - `JdbcGridDataProvider` (`DatasourceCatalog`, `SchemaIntrospector`, `JdbcDataService`) for relational databases via JDBC/ODBC, including connection testing, live DDL (`CREATE TABLE`, table/column rename & drop, `ALTER TABLE ... ADD COLUMN`), keyset/offset cursor pagination, `XADataSource` support, and `${ENV_VAR}` credential resolution (`EnvPlaceholderResolver`).
+   `DataProviderRegistry` unifies six `GridDataProvider` implementations behind one schema (`TableMetadata` / `DatasheetType`, including `JSON`, `ForeignKeyMetadata`, and `ColumnLookupMetadata`), cursor pagination (`PageCursor`), and mutation model:
+   - `JdbcGridDataProvider` (`DatasourceCatalog`, `SchemaIntrospector`, `JdbcDataService`, `LiquibaseMigrationService`) for relational databases via JDBC/ODBC, including connection testing, implicit Liquibase-backed DDL (`CREATE TABLE`, table/column rename & drop, `ALTER TABLE ... ADD COLUMN`, single/composite foreign keys, pre-drop archival & reversion auditing), keyset/offset cursor pagination, `XADataSource` support, and `${ENV_VAR}` credential resolution (`EnvPlaceholderResolver`).
    - `GitGridDataProvider` (`GitRepositoryManager`) projecting Git repos (`git:<repo>`) as `Commits`, `Branches`, and `Source_Files` grids.
    - `RestGridDataProvider` (`RestDatasourceCatalog`, `RestDataService`, `JsonPointerExtractor`, `OpenApiImporter`) projecting external REST APIs (`rest:<id>`) into editable virtual tables with JSON/YAML OpenAPI 3.0/3.1 import, parameterized queries, `GET`/`POST`/`PUT`/`PATCH`/`DELETE` mapping, RPC-style `Rest_Operations`, and `${ENV_VAR}` token/header resolution.
    - `DsGridDataProvider` (`ExternalDsCatalog`, `ExternalDsDataService`, `ExposedResourceService`) enabling Cells to expose any local datasource as a policy-governed `ds://<cell-id>/resources/<name>` feed and link remote or local `ds://` resources as `ds:<id>` virtual datasources (with Caller JWT forwarding via `PeerCellClient`).
-   - `DerivedGridDataProvider` (`DerivedDatasourceCatalog`, `DerivedDataService`) creating `derived:<id>` datasources via `SQL_QUERY` (single-source) or `CROSS_SOURCE_SQL` (joining 1..N inputs across SQL, REST, `ds://`, Git, and system tables via SQLite), evaluated live or persisted as editable SQLite materializations with on-demand refresh.
+   - `DerivedGridDataProvider` (`DerivedDatasourceCatalog`, `DerivedDataService`, `DerivedDefinitionTranslator`, `DerivedSqlParser`) creating `derived:<id>` datasources authored interchangeably in **SQL** (`SQL_QUERY` / `CROSS_SOURCE_SQL`), visual **Relational Graph** (`GRAPH`, with per-node result previews), or **Query-by-Example** (`QBE`) across SQL, REST, `ds://`, Git, and system tables, evaluated live or persisted as editable SQLite materializations with on-demand refresh.
    - `SystemGridDataProvider` (`SystemSchemas`) projecting the Cell's internal registries as `cell:system` grids (`Endpoints`, `Hooks`, `Plugins`, `Datasources`, `Datasheets`, `Rest_Operations`, `Exposed_Resources`, `Peers`, and `Transactions`).
 3. **Code, Routes, and Version Control as First-Class Data:**
    Application logic ("Cell Logic") and hosted REST route manifests (`endpoints.json`) are versioned in Git. Committing `endpoints.json` through the Grid UI or REST API automatically hot-reloads the Cell's hosted `/endpoints/*` table (`EndpointRegistry`) via `GitEndpointManifestLoader` and updates the live OpenAPI 3.1.0 document (`/api/v1/endpoints/openapi.json`). `GitArtifactService` compiles `.java` sources or extracts `.jar`/`.py`/`.js` artifacts pinned to exact commit hashes (`<repo>@<commitHash>`) and loads them into isolated `URLClassLoader` scopes or polyglot worker pools.
@@ -24,8 +24,8 @@ Three design principles govern the codebase:
 ```
   +----------------------------------------------------------+   +------------------------------------+
   |               Dynamic Grid UI (Browser)                  |   |     AI Assistants / MCP Clients    |
-  | Workspaces | SQL | REST | ds:// | Derived | Git | System |   |   38 Tools | ds:// Res | Prompts   |
-  | Live WS/SSE Sync | IAM JWT Auth Modal | Runtimes Builder |   | Streamable HTTP (/mcp), SSE, Stdio |
+  | ds:// Bar | SQL | REST | ds:// | Derived | Git | System  |   |   42 Tools | ds:// Res | Prompts   |
+  | Graph/QBE + Node Preview | Lookups/Migrations | IAM/WS   |   | Streamable HTTP (/mcp), SSE, Stdio |
   +----------------------------+-----------------------------+   +-----------------+------------------+
                                | HTTP(S) / WS / SSE (JSON, CBOR, MessagePack)      | HTTP/SSE + JWT RBAC
                                v                                                   v
@@ -57,7 +57,8 @@ Three design principles govern the codebase:
 |     |      |     |       |        |       |                                                          |
 |     v      v     v       v        v       v                                                          |
 |   SQL/XA JGit  REST   PeerCells SQLite  cell:system                                                  |
-|   Pools  Repos OpenAPI (JWT fwd) Views  (9 tables)                                                   |
+| +Liqui- Repos OpenAPI (JWT fwd) Graph/  (9 tables)                                                   |
+|  base                           QBE                                                                  |
 +------------------------------------------------------------------------------------------------------+
 ```
 
@@ -74,7 +75,7 @@ worker-js     (standalone Node.js HTTP worker + RestCellContext)
 ```
 
 - **`sdk` (`datasheet-sdk` — Minimal Contract & Location-Transparent Membrane):**
-  Contains only the SPI interfaces (`CellPlugin`, `RestEndpointPlugin`, `CellContext`), DTOs (`TriggerEvent`, `ActionResponse`, `EndpointRequest`, `EndpointResponse`), `CellUri`, and the HTTP-backed `RestCellContext` client—with Jackson as its only runtime dependency.
+  Contains only the SPI interfaces (`CellPlugin`, including `provideLookupOptions`, `RestEndpointPlugin`, `CellContext`), DTOs (`TriggerEvent`, `ActionResponse`, `EndpointRequest`, `EndpointResponse`, `TableMetadata`, `ForeignKeyMetadata`, `ColumnLookupMetadata`, `LookupOption`), `CellUri`, and the HTTP-backed `RestCellContext` client—with Jackson as its only runtime dependency.
   - *Thin dependency surface:* Plugin authors only depend on the SDK and cannot accidentally couple to Vert.x, HikariCP, JDBC drivers, or JGit.
   - *No circular dependencies:* Both the engine (caller) and workers/plugins (callees) depend solely on the shared SDK contract.
   - *Location transparency:* `CellContext` is implemented both by `LocalCellContext` (in-process) and `RestCellContext` (over HTTP with Bearer JWT and `X-Datasheet-Tx` propagation), allowing the exact same compiled plugin JAR to run unchanged in either mode.
@@ -87,7 +88,7 @@ worker-js     (standalone Node.js HTTP worker + RestCellContext)
   - **`worker-python` (`ds-runtime-python`):** Zero-external-dependency Python 3 `ThreadingHTTPServer` (`worker.py` + `cell_context.py`) discovering classes (`handle_trigger` / `handle_request`) or module functions, with dynamic `importlib` commit namespace isolation.
   - **`worker-js` (`ds-runtime-js`):** Zero-external-dependency Node.js HTTP worker (`worker.js` + `cell-context.js`) supporting async/sync `handleTrigger`/`handleRequest` plugins (`vm` / `Module` cache-isolated artifact loading).
 - **`engine` (`datasheet-engine` — Stateful Host & Control/Data Plane):**
-  Owns Vert.x routing, the six `GridDataProvider`s, `DatasheetManager`, `ExposedResourceService`, `GuardedMutationService`, `IamService`, `TransactionCoordinator`, `GridEventBus`, `PayloadCodec`, the MCP server, and the Grid UI.
+  Owns Vert.x routing, the six `GridDataProvider`s, `DatasheetManager`, `LiquibaseMigrationService`, `LookupRegistry`/`LookupService`, `DerivedDefinitionTranslator`/`DerivedSqlParser`, `ExposedResourceService`, `GuardedMutationService`, `IamService`, `TransactionCoordinator`, `GridEventBus`, `PayloadCodec`, the MCP server, and the Grid UI.
   - `CompositeLogicExecutor` dispatches hooks and hosted endpoints cleanly across `InProcessLogicExecutor` (`jvm-inprocess`, supporting both `ServiceLoader` built-ins and commit-pinned `GitArtifactService` `URLClassLoader`s), `ContainerLogicExecutor` (`jvm-container`, `python`, `js`), and round-robin `WorkerPoolRegistry` pools (`POST /api/v1/logic/workers`).
   - `GitArtifactService` builds and caches immutable commit artifacts on demand (`POST /api/v1/logic/artifacts/build` or automatically when executing a hook/endpoint with `gitRepo` + `gitCommitHash`): pulling prebuilt `.jar` files, invoking `javax.tools.ToolProvider.getSystemJavaCompiler()` on `.java` sources (auto-generating `META-INF/services` manifests and packaging commit JARs), or extracting `.py`/`.js` scripts and pushing them to worker pools.
 
@@ -128,11 +129,23 @@ When `DATASHEET_AUTH_ENABLED=true`, every `/api/*`, `/endpoints*`, `/api/v1/stre
 
 All enabled endpoints are projected to **OpenAPI 3.1.0** at `GET /api/v1/endpoints/openapi.json` (with `x-datasheet` metadata) and can be imported directly into another Cell via `POST /api/v1/rest/import-openapi`.
 
+### Schema Migrations, Foreign Keys & Column Lookups (`LiquibaseMigrationService`, `LookupService`)
+
+- **Implicit Liquibase Migrations (`LiquibaseMigrationService`):** All SQL schema changes (`CREATE TABLE`, `ADD COLUMN`, rename/drop table or column, add/drop foreign keys) execute as real Liquibase changelogs (`DATABASECHANGELOG` / `DATABASECHANGELOGLOCK`) stored under `<datasheetDir>/migrations/`. Before dropping a table or column, row data is archived under `migrations/archives/` so reverting a drop restores data locally. The engine also audits changelogs for cancelled drop+re-add reversion pairs (`/migrations/audit`), prunes/squashes those pairs (`/migrations/prune-reversions`), exports clean changelogs (`/migrations/export`), and deploys changelogs to target datasources (`/migrations/deploy`).
+- **Foreign Keys & Column Lookups (`LookupRegistry`, `LookupService`):** `SchemaIntrospector` introspects single and composite foreign keys (`ForeignKeyMetadata`), and `LookupService` automatically exposes `FOREIGN_KEY` lookup descriptors alongside manual `STATIC`, `TABLE`, and `CODE` (`CellPlugin.provideLookupOptions` / polyglot workers) lookups registered via `/api/v1/lookups` (`DatasheetManifest.lookups`). Resolved `LookupOption` values drive inline dropdown editors, display-label rendering, and filter selectors in the Grid UI.
+
+### Multi-Mode Derived Datasources (`DerivedDefinitionTranslator`, `DerivedSqlParser`)
+
+Derived datasources (`derived:<id>`) support three interchangeable authoring modes backed by `DerivedDefinitionTranslator` (`/api/v1/derived/translate`):
+- **`SQL`:** Direct `SQL_QUERY` against a queryable datasource or `CROSS_SOURCE_SQL` joining inputs from any `GridDataProvider` in SQLite.
+- **`GRAPH`:** Visual icons-on-strings relational algebra pipeline (`DerivedGraphSpec`: `RELATION`, `RESTRICT`, `PROJECT`, `RENAME`, `EXTEND`, `SUMMARIZE`, `JOIN`, `MATCHING`, `NOT_MATCHING`, `UNION`, `INTERSECT`, `MINUS`, `ORDER`) with topological compilation, Tutorial D algebraic readout, and per-node query result previews.
+- **`QBE`:** Tabular Query-by-Example skeletons (`DerivedQbeSpec`) supporting `P.` projection, example variables (`_x`) for joins/expressions, row negation, condition boxes, computed columns, `AO.`/`DO.` sorting, and aggregates.
+
 ### MCP Server Surface (`McpServerService`)
 
 `McpServerService` exposes transport-agnostic JSON-RPC 2.0 handlers (`2024-11-05`, `2025-03-26`, `2025-06-18`) over both **`McpHttpTransport`** (Streamable HTTP on `/mcp` and legacy HTTP+SSE on `/mcp/sse` + `/mcp/messages`) and **`McpStdioTransport`** (`--mcp-stdio` / `DATASHEET_MCP_STDIO=true`, isolating all logs to `stderr`):
-- **`McpToolRegistry`**: 38 tools spanning Datasheet workspace management (`list_datasheets`, `create_datasheet`, `switch_datasheet`), Cell discovery, SQLite/JDBC/REST/OpenAPI/Derived datasource creation & editing, table/column DDL (`create_table`, `add_column`, `manage_table_schema`), hook-guarded CRUD (`txId`-aware), parameterized SQL queries, `ds://` resource sharing & linking, hosted `/endpoints/*` management, plugin hooks, Git operations, commit artifact building (`build_git_artifact`), worker pool management (`manage_workers`), and distributed 2PC coordination (`manage_transactions`).
-- **`McpResourceProvider`**: Exposes `ds://<cellId>/info`, `ds://<cellId>/datasheet` (active redacted `DatasheetManifest`), `ds://<cellId>/endpoints/openapi.json`, `ds://<cellId>/{datasourceId}/{tableName}/(schema|rows)`, and `ds://<cellId>/git:{repo}/files/{+path}` as MCP resources and templates.
+- **`McpToolRegistry`**: 42 tools spanning Datasheet workspace management (`list_datasheets`, `create_datasheet`, `mount_datasheet`, `switch_datasheet`), Cell discovery, SQLite/JDBC/REST/OpenAPI/Derived datasource creation, translation & editing (`translate_derived_definition`), table/column/FK DDL (`create_table`, `add_column`, `manage_table_schema`), Liquibase migrations & audit (`manage_schema_migrations`), column lookups (`manage_column_lookup`), hook-guarded CRUD (`txId`-aware), parameterized SQL queries, `ds://` resource sharing & linking, hosted `/endpoints/*` management, plugin hooks, Git operations, commit artifact building (`build_git_artifact`), worker pool management (`manage_workers`), and distributed 2PC coordination (`manage_transactions`).
+- **`McpResourceProvider`**: Exposes `ds://<cellId>/info`, `ds://<cellId>/datasheet` (active redacted `DatasheetManifest`), `ds://<cellId>/endpoints/openapi.json`, `ds://<cellId>/datasheets/{datasheetId}`, `ds://<cellId>/{datasourceId}/{tableName}/(schema|rows)`, and `ds://<cellId>/git:{repo}/files/{+path}` as MCP resources and templates.
 - **`McpPromptProvider`**: Provides `design-datasheet`, `analyze-datasheet`, and `expose-datasheet-api` workflow prompts.
 
 ## 5. Future Roadmap

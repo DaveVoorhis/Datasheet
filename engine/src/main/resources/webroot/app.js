@@ -1,3 +1,6 @@
+import { DerivedGraphEditor } from "./derived-graph-editor.js";
+import { DerivedQbeEditor } from "./derived-qbe-editor.js";
+
 const OPENAI_OPENAPI_PRESET_YAML = `openapi: 3.1.0
 info:
   title: OpenAI API (Starter Spec)
@@ -191,6 +194,7 @@ const state = {
     restEditingId: null,
     dsEditingId: null,
     deriveEditingId: null,
+    deriveMode: "SQL",
     dsWsTab: "workspaces",
     // Active per-view grid state preservation + Schema tabs + Lookup picker state
     viewStates: {}, // Record<fullViewKey, { sortSpecs, colFilters, globalFilter, showFilterRow, currentPageIndex, currentCursor, scrollTop, scrollLeft, activeCell, selectedRowIdx, selectedRowPks }>
@@ -438,6 +442,23 @@ const els = {
     deriveModal: document.getElementById("derive-modal"),
     deriveModalTitle: document.getElementById("derive-modal-title"),
     deriveModalClose: document.getElementById("derive-modal-close"),
+    deriveModeBtnSql: document.getElementById("derive-mode-btn-sql"),
+    deriveModeBtnGraph: document.getElementById("derive-mode-btn-graph"),
+    deriveModeBtnQbe: document.getElementById("derive-mode-btn-qbe"),
+    derivePaneSql: document.getElementById("derive-pane-sql"),
+    derivePaneGraph: document.getElementById("derive-pane-graph"),
+    derivePaneQbe: document.getElementById("derive-pane-qbe"),
+    deriveModeWarning: document.getElementById("derive-mode-warning"),
+    deriveGraphPalette: document.getElementById("derive-graph-palette"),
+    deriveGraphCanvasWrap: document.getElementById("derive-graph-canvas-wrap"),
+    deriveGraphCanvas: document.getElementById("derive-graph-canvas"),
+    deriveGraphWires: document.getElementById("derive-graph-wires"),
+    deriveGraphNodes: document.getElementById("derive-graph-nodes"),
+    deriveGraphInspector: document.getElementById("derive-graph-inspector"),
+    deriveGraphTutorialD: document.getElementById("derive-graph-tutoriald"),
+    deriveGraphAutoLayoutBtn: document.getElementById("derive-graph-autolayout-btn"),
+    deriveGraphNodePreview: document.getElementById("derive-graph-node-preview"),
+    deriveQbeRoot: document.getElementById("derive-qbe-root"),
     deriveId: document.getElementById("derive-id"),
     deriveTable: document.getElementById("derive-table"),
     deriveKind: document.getElementById("derive-kind"),
@@ -1507,7 +1528,10 @@ async function renderSidebar(info) {
                 const btn = document.createElement("button");
                 btn.className = "nav-item";
                 btn.dataset.navKey = `derived:${d.id}:${d.tableName}`;
-                btn.innerHTML = `<span>${escapeHtml(d.tableName)}</span><span class="col-type">${d.kind === "CROSS_SOURCE_SQL" ? "X-SQL" : "DER"}</span>`;
+                const modeLabel = (d.definitionMode && d.definitionMode !== "SQL")
+                    ? d.definitionMode
+                    : (d.kind === "CROSS_SOURCE_SQL" ? "X-SQL" : "DER");
+                btn.innerHTML = `<span>${escapeHtml(d.tableName)}</span><span class="col-type">${escapeHtml(modeLabel)}</span>`;
                 btn.addEventListener("click", () => void openDerivedTable(d));
                 group.appendChild(btn);
 
@@ -6998,8 +7022,354 @@ async function addDeriveInputRow(defaults = {}) {
     await loadTablesForRow(defaults.tableName || null);
 }
 
+const deriveSchemaCache = new Map();
+let deriveGraphSyncTimer = null;
+let deriveNodePreviewSeq = 0;
+let deriveNodePreviewTimer = null;
+
+async function fetchColumnsForDatasourceTable(datasourceId, tableName) {
+    if (!datasourceId || !tableName) return [];
+    const key = `${datasourceId}::${tableName}`;
+    if (deriveSchemaCache.has(key)) return deriveSchemaCache.get(key);
+
+    const lower = datasourceId.toLowerCase();
+    let url = null;
+    if (lower === "cell:system") {
+        url = `/api/v1/system/tables/${encodeURIComponent(tableName)}/schema`;
+    } else if (lower.startsWith("derived:")) {
+        url = `/api/v1/derived/${encodeURIComponent(datasourceId.slice(8))}/tables/${encodeURIComponent(tableName)}/schema`;
+    } else if (lower.startsWith("rest:")) {
+        url = `/api/v1/rest/${encodeURIComponent(datasourceId.slice(5))}/resources/${encodeURIComponent(tableName)}/schema`;
+    } else if (lower.startsWith("ds:")) {
+        url = `/api/v1/ds/${encodeURIComponent(datasourceId.slice(3))}/tables/${encodeURIComponent(tableName)}/schema`;
+    } else if (lower.startsWith("git:")) {
+        url = `/api/v1/logic/repos/${encodeURIComponent(datasourceId.slice(4))}/tables/${encodeURIComponent(tableName)}/schema`;
+    } else {
+        url = `/api/v1/datasources/${encodeURIComponent(datasourceId)}/tables/${encodeURIComponent(tableName)}/schema`;
+    }
+    const res = await apiJson(url, { actionLabel: `Inspect schema for ${datasourceId}/${tableName}`, isMutation: false });
+    const cols = (res.ok && Array.isArray(res.data?.columns))
+        ? res.data.columns.map(c => c.name).filter(Boolean)
+        : [];
+    if (cols.length > 0) deriveSchemaCache.set(key, cols);
+    return cols;
+}
+
+const deriveGraphEditor = new DerivedGraphEditor({
+    paletteEl: els.deriveGraphPalette,
+    canvasWrapEl: els.deriveGraphCanvasWrap,
+    canvasEl: els.deriveGraphCanvas,
+    wiresSvgEl: els.deriveGraphWires,
+    nodesLayerEl: els.deriveGraphNodes,
+    inspectorEl: els.deriveGraphInspector,
+    tutorialDEl: els.deriveGraphTutorialD,
+    autoLayoutBtn: els.deriveGraphAutoLayoutBtn,
+    getDatasources: () => listAllDatasourcesForDerivation(state.deriveEditingId),
+    fetchTables: (dsId) => fetchTablesForDatasource(dsId, []),
+    fetchColumns: fetchColumnsForDatasourceTable,
+    onChange: () => {
+        if (state.deriveMode !== "GRAPH") return;
+        deriveGraphEditor.markPreviewsStale();
+        window.clearTimeout(deriveGraphSyncTimer);
+        deriveGraphSyncTimer = window.setTimeout(() => void refreshDerivedGraphMetadata(), 220);
+        if (els.deriveGraphNodePreview && !els.deriveGraphNodePreview.classList.contains("hidden") && deriveGraphEditor.previewNodeId) {
+            window.clearTimeout(deriveNodePreviewTimer);
+            deriveNodePreviewTimer = window.setTimeout(() => {
+                const pid = deriveGraphEditor.previewNodeId;
+                const node = pid ? deriveGraphEditor.getSpec().nodes.find(n => n.id === pid) : null;
+                if (node && deriveGraphEditor.isNodeConfigured(node)) {
+                    void previewDerivedGraphNode(pid);
+                }
+            }, 350);
+        }
+    },
+    onPreviewNode: (nodeId) => {
+        void previewDerivedGraphNode(nodeId);
+    },
+    onSelectNode: (node) => {
+        if (!els.deriveGraphNodePreview || els.deriveGraphNodePreview.classList.contains("hidden")) return;
+        if (!node) return;
+        if (deriveGraphEditor.isNodeConfigured(node)) {
+            void previewDerivedGraphNode(node.id);
+        } else {
+            const meta = deriveGraphEditor.getNodeMeta(node.op) || { title: node.op, glyph: "?", color: "#64748b" };
+            deriveGraphEditor.setPreviewState(node.id, null);
+            els.deriveGraphNodePreview.innerHTML = `
+                <div class="dgraph-node-preview-header">
+                    <div class="dgraph-node-preview-title">
+                        <span class="dgraph-op-badge" style="--op-color:${meta.color}">${meta.glyph}</span>
+                        <strong>${escapeHtml(node.label || meta.title)}</strong>
+                        <span class="form-hint">(${escapeHtml(node.id)})</span>
+                    </div>
+                    <div class="dgraph-node-preview-actions">
+                        <button type="button" class="btn-mini" data-node-prev-close>Close</button>
+                    </div>
+                </div>
+                <div class="form-hint">Connect upstream inputs or configure this node to preview its results.</div>
+            `;
+            els.deriveGraphNodePreview.querySelector("[data-node-prev-close]")?.addEventListener("click", clearDerivedGraphNodePreview);
+        }
+    }
+});
+
+function extractPreviewColumnsAndRows(previewData) {
+    const schemaCols = Array.isArray(previewData?.schema?.columns) ? previewData.schema.columns : [];
+    const cols = schemaCols.length > 0
+        ? schemaCols.map(c => ({ name: c.name, datasheetType: c.datasheetType || "" }))
+        : (previewData?.columns || []).map(c => typeof c === "string"
+            ? { name: c, datasheetType: "" }
+            : { name: c?.name || "", datasheetType: c?.datasheetType || "" });
+    const rows = previewData?.rows || [];
+    const total = previewData?.rowCount ?? rows.length;
+    return { cols, rows, total };
+}
+
+function renderPreviewTableHtml(cols, rows, maxRows = 5) {
+    if (cols.length === 0) {
+        return `<div class="form-hint">No columns returned.</div>`;
+    }
+    const headHtml = cols.map(c =>
+        `<th>${escapeHtml(c.name)}${c.datasheetType ? ` <small>(${escapeHtml(c.datasheetType)})</small>` : ""}</th>`
+    ).join("");
+    const sample = rows.slice(0, maxRows);
+    const bodyHtml = sample.length === 0
+        ? `<tr><td colspan="${cols.length}" class="form-hint">Query returned 0 rows.</td></tr>`
+        : sample.map(r =>
+            `<tr>${cols.map(c => `<td>${escapeHtml(r[c.name] == null ? "" : String(r[c.name]))}</td>`).join("")}</tr>`
+        ).join("");
+    return `<table class="preview-mini-table"><thead><tr>${headHtml}</tr></thead><tbody>${bodyHtml}</tbody></table>`;
+}
+
+function clearDerivedGraphNodePreview() {
+    deriveNodePreviewSeq++;
+    window.clearTimeout(deriveNodePreviewTimer);
+    if (els.deriveGraphNodePreview) {
+        els.deriveGraphNodePreview.classList.add("hidden");
+        els.deriveGraphNodePreview.innerHTML = "";
+    }
+    deriveGraphEditor.clearPreviews();
+}
+
+async function previewDerivedGraphNode(nodeId) {
+    if (!nodeId || !els.deriveGraphNodePreview) return;
+    const graph = deriveGraphEditor.getSpec();
+    const node = (graph.nodes || []).find(n => n.id === nodeId);
+    if (!node) {
+        clearDerivedGraphNodePreview();
+        return;
+    }
+    const seq = ++deriveNodePreviewSeq;
+    const meta = deriveGraphEditor.getNodeMeta(node.op) || { title: node.op, glyph: "?", color: "#64748b" };
+    const nodeTitle = escapeHtml(node.label || meta.title);
+    const isOut = graph.outputNodeId === nodeId;
+
+    els.deriveGraphNodePreview.classList.remove("hidden");
+    els.deriveGraphNodePreview.innerHTML = `
+        <div class="dgraph-node-preview-header">
+            <div class="dgraph-node-preview-title">
+                <span class="dgraph-op-badge" style="--op-color:${meta.color}">${meta.glyph}</span>
+                <strong>${nodeTitle}</strong>
+                <span class="form-hint">(${escapeHtml(nodeId)})</span>
+                <span class="form-hint">Evaluating node…</span>
+            </div>
+            <div class="dgraph-node-preview-actions">
+                <button type="button" class="btn-mini" data-node-prev-close>Close</button>
+            </div>
+        </div>
+    `;
+    els.deriveGraphNodePreview.querySelector("[data-node-prev-close]")?.addEventListener("click", clearDerivedGraphNodePreview);
+
+    const payload = {
+        id: els.deriveId?.value.trim() || state.deriveEditingId || "preview-node",
+        tableName: els.deriveTable?.value.trim() || "Results",
+        kind: els.deriveKind?.value || "CROSS_SOURCE_SQL",
+        sourceDatasourceId: els.deriveKind?.value === "SQL_QUERY" ? (els.deriveSourceDs?.value || null) : null,
+        definitionMode: "GRAPH",
+        graph: { ...graph, outputNodeId: nodeId }
+    };
+
+    const res = await apiJson("/api/v1/derived/preview", {
+        method: "POST",
+        body: JSON.stringify(payload),
+        actionLabel: `Preview graph node ${nodeId}`,
+        isMutation: false
+    });
+    if (seq !== deriveNodePreviewSeq) return;
+
+    if (!res.ok) {
+        deriveGraphEditor.setPreviewState(nodeId, null);
+        els.deriveGraphNodePreview.innerHTML = `
+            <div class="dgraph-node-preview-header">
+                <div class="dgraph-node-preview-title">
+                    <span class="dgraph-op-badge" style="--op-color:${meta.color}">${meta.glyph}</span>
+                    <strong>${nodeTitle}</strong>
+                    <span class="form-hint">(${escapeHtml(nodeId)})</span>
+                </div>
+                <div class="dgraph-node-preview-actions">
+                    <button type="button" class="btn-mini" data-node-prev-refresh>Refresh</button>
+                    <button type="button" class="btn-mini" data-node-prev-close>Close</button>
+                </div>
+            </div>
+            <div class="inline-status error">${escapeHtml(res.data?.error || `Node preview failed (${res.status})`)}</div>
+        `;
+        els.deriveGraphNodePreview.querySelector("[data-node-prev-refresh]")?.addEventListener("click", () => void previewDerivedGraphNode(nodeId));
+        els.deriveGraphNodePreview.querySelector("[data-node-prev-close]")?.addEventListener("click", clearDerivedGraphNodePreview);
+        return;
+    }
+
+    const { cols, rows, total } = extractPreviewColumnsAndRows(res.data);
+    const maxRows = 25;
+    const compiledSql = res.data.compiledSql || "";
+    deriveGraphEditor.setPreviewState(nodeId, { rowCount: total, colCount: cols.length, stale: false });
+
+    els.deriveGraphNodePreview.innerHTML = `
+        <div class="dgraph-node-preview-header">
+            <div class="dgraph-node-preview-title">
+                <span class="dgraph-op-badge" style="--op-color:${meta.color}">${meta.glyph}</span>
+                <strong>${nodeTitle}</strong>
+                <span class="form-hint">(${escapeHtml(nodeId)})</span>
+                <span class="dgraph-node-preview-stats">${total} row(s), ${cols.length} column(s)${rows.length > maxRows ? ` (showing first ${maxRows})` : ""}</span>
+            </div>
+            <div class="dgraph-node-preview-actions">
+                ${isOut ? "" : `<button type="button" class="btn-mini" data-node-prev-output>Set Output</button>`}
+                <button type="button" class="btn-mini" data-node-prev-refresh>Refresh</button>
+                <button type="button" class="btn-mini" data-node-prev-close>Close</button>
+            </div>
+        </div>
+        ${compiledSql ? `<div class="dgraph-node-preview-sql" title="${escapeHtml(compiledSql)}"><code>${escapeHtml(compiledSql)}</code></div>` : ""}
+        <div class="dgraph-node-preview-table-wrap">${renderPreviewTableHtml(cols, rows, maxRows)}</div>
+    `;
+    els.deriveGraphNodePreview.querySelector("[data-node-prev-output]")?.addEventListener("click", () => {
+        const cur = deriveGraphEditor.getSpec();
+        cur.outputNodeId = nodeId;
+        deriveGraphEditor.setSpec(cur, deriveGraphEditor.nodeSchemas, els.deriveGraphTutorialD?.textContent || "");
+        deriveGraphEditor.setPreviewState(nodeId, { rowCount: total, colCount: cols.length, stale: false });
+        void refreshDerivedGraphMetadata();
+        void previewDerivedGraphNode(nodeId);
+    });
+    els.deriveGraphNodePreview.querySelector("[data-node-prev-refresh]")?.addEventListener("click", () => void previewDerivedGraphNode(nodeId));
+    els.deriveGraphNodePreview.querySelector("[data-node-prev-close]")?.addEventListener("click", clearDerivedGraphNodePreview);
+}
+
+const deriveQbeEditor = new DerivedQbeEditor({
+    rootEl: els.deriveQbeRoot,
+    getDatasources: () => listAllDatasourcesForDerivation(state.deriveEditingId),
+    fetchTables: (dsId) => fetchTablesForDatasource(dsId, []),
+    fetchColumns: fetchColumnsForDatasourceTable
+});
+
+function setDeriveModeWarning(warnings = []) {
+    if (!els.deriveModeWarning) return;
+    if (!warnings || warnings.length === 0) {
+        els.deriveModeWarning.textContent = "";
+        els.deriveModeWarning.classList.add("hidden");
+    } else {
+        els.deriveModeWarning.textContent = warnings.join(" ");
+        els.deriveModeWarning.classList.remove("hidden");
+    }
+}
+
+function setDeriveModeUi(mode) {
+    state.deriveMode = mode;
+    if (els.deriveModeBtnSql) els.deriveModeBtnSql.classList.toggle("active", mode === "SQL");
+    if (els.deriveModeBtnGraph) els.deriveModeBtnGraph.classList.toggle("active", mode === "GRAPH");
+    if (els.deriveModeBtnQbe) els.deriveModeBtnQbe.classList.toggle("active", mode === "QBE");
+    if (els.derivePaneSql) els.derivePaneSql.classList.toggle("hidden", mode !== "SQL");
+    if (els.derivePaneGraph) els.derivePaneGraph.classList.toggle("hidden", mode !== "GRAPH");
+    if (els.derivePaneQbe) els.derivePaneQbe.classList.toggle("hidden", mode !== "QBE");
+    if (mode !== "GRAPH") {
+        clearDerivedGraphNodePreview();
+    }
+}
+
+async function applyTranslatedSourceAndInputs(translated) {
+    if (!translated) return;
+    if (translated.kind && els.deriveKind) {
+        els.deriveKind.value = translated.kind;
+    }
+    if (translated.sourceDatasourceId && els.deriveSourceDs) {
+        populateDeriveSingleSourceSelect(translated.sourceDatasourceId);
+    }
+    if (Array.isArray(translated.inputs) && els.deriveInputsList) {
+        els.deriveInputsList.innerHTML = "";
+        for (const inp of translated.inputs) {
+            await addDeriveInputRow(inp);
+        }
+        if (translated.inputs.length === 0 && els.deriveKind?.value === "CROSS_SOURCE_SQL") {
+            await addDeriveInputRow({});
+        }
+    }
+    if (typeof translated.sql === "string" && els.deriveSql) {
+        els.deriveSql.value = translated.sql;
+    }
+    syncDeriveKindAndEditableUi();
+}
+
+async function refreshDerivedGraphMetadata() {
+    const graph = deriveGraphEditor.getSpec();
+    if (!graph.nodes || graph.nodes.length === 0) {
+        deriveGraphEditor.setTutorialD("");
+        return;
+    }
+    const res = await apiJson("/api/v1/derived/translate", {
+        method: "POST",
+        body: JSON.stringify({
+            sourceMode: "GRAPH",
+            targetMode: "GRAPH",
+            kind: els.deriveKind?.value || "CROSS_SOURCE_SQL",
+            sourceDatasourceId: els.deriveSourceDs?.value || null,
+            graph
+        }),
+        actionLabel: "Sync relational graph",
+        isMutation: false
+    });
+    if (res.ok && res.data) {
+        deriveGraphEditor.setTutorialD(res.data.tutorialD || "");
+        deriveGraphEditor.setNodeSchemas(res.data.nodeSchemas || {});
+        if (typeof res.data.sql === "string" && els.deriveSql) {
+            els.deriveSql.value = res.data.sql;
+        }
+    }
+}
+
+async function switchDeriveMode(targetMode) {
+    if (!targetMode || targetMode === state.deriveMode) return;
+    setDeriveError("");
+    setDeriveModeWarning([]);
+    const payload = readDerivedPayload();
+    const res = await apiJson("/api/v1/derived/translate", {
+        method: "POST",
+        body: JSON.stringify({
+            sourceMode: state.deriveMode,
+            targetMode,
+            kind: payload.kind,
+            sourceDatasourceId: payload.sourceDatasourceId,
+            inputs: payload.inputs,
+            sql: payload.sql,
+            graph: payload.graph,
+            qbe: payload.qbe
+        }),
+        actionLabel: `Switch derivation mode to ${targetMode}`,
+        isMutation: false
+    });
+    if (!res.ok) {
+        setDeriveError(res.data?.error || `Cannot switch to ${targetMode} mode (${res.status})`);
+        return;
+    }
+    const tr = res.data;
+    await applyTranslatedSourceAndInputs(tr);
+    setDeriveModeWarning(tr.warnings || []);
+    if (targetMode === "GRAPH") {
+        deriveGraphEditor.setSpec(tr.graph, tr.nodeSchemas || {}, tr.tutorialD || "");
+    } else if (targetMode === "QBE") {
+        await deriveQbeEditor.setSpec(tr.qbe);
+    }
+    setDeriveModeUi(targetMode);
+}
+
 async function openCreateDerivedModal() {
     if (!els.deriveModal) return;
+    deriveSchemaCache.clear();
     state.deriveEditingId = null;
     if (els.deriveModalTitle) els.deriveModalTitle.textContent = "Create Derived Datasource";
     els.deriveId.value = "";
@@ -7031,7 +7401,12 @@ async function openCreateDerivedModal() {
     els.deriveSubmit.textContent = "Create Derived Datasource";
     els.derivePreviewBox.classList.add("hidden");
     els.derivePreviewBox.innerHTML = "";
+    clearDerivedGraphNodePreview();
     setDeriveError("");
+    setDeriveModeWarning([]);
+    deriveGraphEditor.setSpec({ nodes: [], edges: [], outputNodeId: null }, {}, "");
+    await deriveQbeEditor.setSpec({ tables: [], computedColumns: [], conditionBox: [], distinct: false, limit: null });
+    setDeriveModeUi("SQL");
     syncDeriveKindAndEditableUi();
     els.deriveModal.classList.remove("hidden");
     els.deriveId.focus();
@@ -7039,6 +7414,7 @@ async function openCreateDerivedModal() {
 
 async function openEditDerivedModal(derivedSummary) {
     if (!els.deriveModal || !derivedSummary) return;
+    deriveSchemaCache.clear();
     state.deriveEditingId = derivedSummary.id;
     if (els.deriveModalTitle) els.deriveModalTitle.textContent = `Edit Derived Datasource · derived:${derivedSummary.id}`;
     els.deriveId.value = derivedSummary.id;
@@ -7063,8 +7439,22 @@ async function openEditDerivedModal(derivedSummary) {
     els.deriveSubmit.textContent = "Save Derived Changes";
     els.derivePreviewBox.classList.add("hidden");
     els.derivePreviewBox.innerHTML = "";
+    clearDerivedGraphNodePreview();
     setDeriveError("");
+    setDeriveModeWarning([]);
     syncDeriveKindAndEditableUi();
+
+    const mode = (derivedSummary.definitionMode || "SQL").toUpperCase();
+    if (mode === "GRAPH" && derivedSummary.graph) {
+        deriveGraphEditor.setSpec(derivedSummary.graph, {}, "");
+        setDeriveModeUi("GRAPH");
+        void refreshDerivedGraphMetadata();
+    } else if (mode === "QBE" && derivedSummary.qbe) {
+        await deriveQbeEditor.setSpec(derivedSummary.qbe);
+        setDeriveModeUi("QBE");
+    } else {
+        setDeriveModeUi("SQL");
+    }
     els.deriveModal.classList.remove("hidden");
 }
 
@@ -7084,6 +7474,7 @@ function readDerivedPayload() {
             }
         }
     }
+    const mode = state.deriveMode || "SQL";
     return {
         id: id || (state.deriveEditingId || ""),
         tableName,
@@ -7091,6 +7482,9 @@ function readDerivedPayload() {
         sourceDatasourceId,
         inputs,
         sql: els.deriveSql.value.trim(),
+        definitionMode: mode,
+        graph: mode === "GRAPH" ? deriveGraphEditor.getSpec() : null,
+        qbe: mode === "QBE" ? deriveQbeEditor.getSpec() : null,
         primaryKeyColumn: els.derivePk.value.trim() || null,
         materialized: Boolean(els.deriveMaterialized.checked),
         editable: Boolean(els.deriveMaterialized.checked && els.deriveEditable.checked && !els.deriveReadonly.checked),
@@ -7099,14 +7493,59 @@ function readDerivedPayload() {
     };
 }
 
+async function compileActiveModeIntoPayload(payload) {
+    if (payload.definitionMode === "SQL") {
+        if (!payload.sql) {
+            return { ok: false, error: "SQL query is required." };
+        }
+        return { ok: true, payload };
+    }
+    const res = await apiJson("/api/v1/derived/translate", {
+        method: "POST",
+        body: JSON.stringify({
+            sourceMode: payload.definitionMode,
+            targetMode: payload.definitionMode,
+            kind: payload.kind,
+            sourceDatasourceId: payload.sourceDatasourceId,
+            inputs: payload.inputs,
+            sql: payload.sql,
+            graph: payload.graph,
+            qbe: payload.qbe
+        }),
+        actionLabel: `Compile ${payload.definitionMode} derivation`,
+        isMutation: false
+    });
+    if (!res.ok) {
+        return { ok: false, error: res.data?.error || `Failed compiling ${payload.definitionMode} definition` };
+    }
+    const tr = res.data;
+    await applyTranslatedSourceAndInputs(tr);
+    if (payload.definitionMode === "GRAPH") {
+        deriveGraphEditor.setTutorialD(tr.tutorialD || "");
+        deriveGraphEditor.setNodeSchemas(tr.nodeSchemas || {});
+    }
+    return {
+        ok: true,
+        payload: {
+            ...payload,
+            kind: tr.kind || payload.kind,
+            sourceDatasourceId: tr.sourceDatasourceId ?? payload.sourceDatasourceId,
+            inputs: tr.inputs || payload.inputs,
+            sql: tr.sql || payload.sql
+        }
+    };
+}
+
 async function previewDerivedDatasource() {
     setDeriveError("");
-    const payload = readDerivedPayload();
-    if (!payload.id) payload.id = "preview-temp";
-    if (!payload.sql) {
-        setDeriveError("SQL query is required.");
+    const rawPayload = readDerivedPayload();
+    if (!rawPayload.id) rawPayload.id = "preview-temp";
+    const compiled = await compileActiveModeIntoPayload(rawPayload);
+    if (!compiled.ok) {
+        setDeriveError(compiled.error);
         return;
     }
+    const payload = compiled.payload;
     els.derivePreviewBox.classList.remove("hidden");
     els.derivePreviewBox.innerHTML = `<span class="form-hint">Running derivation preview…</span>`;
     const res = await apiJson("/api/v1/derived/preview", {
@@ -7121,39 +7560,27 @@ async function previewDerivedDatasource() {
         setDeriveError(res.data?.error || `Preview failed (${res.status})`);
         return;
     }
-    const schemaCols = Array.isArray(res.data.schema?.columns) ? res.data.schema.columns : [];
-    const cols = schemaCols.length > 0
-        ? schemaCols.map(c => ({ name: c.name, datasheetType: c.datasheetType || "" }))
-        : (res.data.columns || []).map(c => typeof c === "string"
-            ? { name: c, datasheetType: "" }
-            : { name: c?.name || "", datasheetType: c?.datasheetType || "" });
-    const rows = res.data.rows || [];
-    const total = res.data.rowCount ?? rows.length;
-    const headHtml = cols.map(c =>
-        `<th>${escapeHtml(c.name)}${c.datasheetType ? ` <small>(${escapeHtml(c.datasheetType)})</small>` : ""}</th>`
-    ).join("");
-    const sample = rows.slice(0, 5);
-    const bodyHtml = sample.map(r =>
-        `<tr>${cols.map(c => `<td>${escapeHtml(r[c.name] == null ? "" : String(r[c.name]))}</td>`).join("")}</tr>`
-    ).join("");
+    const { cols, rows, total } = extractPreviewColumnsAndRows(res.data);
     els.derivePreviewBox.innerHTML = `
         <div><strong>Preview:</strong> ${total} row(s), ${cols.length} column(s)${rows.length > 5 ? " (showing first 5)" : ""}</div>
-        <div style="overflow-x:auto"><table class="preview-mini-table"><thead><tr>${headHtml}</tr></thead><tbody>${bodyHtml}</tbody></table></div>
+        <div style="overflow-x:auto">${renderPreviewTableHtml(cols, rows, 5)}</div>
     `;
 }
 
 async function submitDerivedDatasource() {
     setDeriveError("");
-    const payload = readDerivedPayload();
+    const rawPayload = readDerivedPayload();
     const editingId = state.deriveEditingId;
-    if (!editingId && !payload.id) {
+    if (!editingId && !rawPayload.id) {
         setDeriveError("Derived ID is required.");
         return;
     }
-    if (!payload.sql) {
-        setDeriveError("SQL query is required.");
+    const compiled = await compileActiveModeIntoPayload(rawPayload);
+    if (!compiled.ok) {
+        setDeriveError(compiled.error);
         return;
     }
+    const payload = compiled.payload;
     const res = editingId
         ? await apiJson(`/api/v1/derived/${encodeURIComponent(editingId)}`, {
             method: "PATCH",
@@ -8656,6 +9083,9 @@ els.addColSubmit.addEventListener("click", submitAddColumn);
 
 // Derived Datasource modal events
 if (els.deriveModalClose) els.deriveModalClose.addEventListener("click", () => els.deriveModal.classList.add("hidden"));
+if (els.deriveModeBtnSql) els.deriveModeBtnSql.addEventListener("click", () => void switchDeriveMode("SQL"));
+if (els.deriveModeBtnGraph) els.deriveModeBtnGraph.addEventListener("click", () => void switchDeriveMode("GRAPH"));
+if (els.deriveModeBtnQbe) els.deriveModeBtnQbe.addEventListener("click", () => void switchDeriveMode("QBE"));
 if (els.deriveKind) els.deriveKind.addEventListener("change", syncDeriveKindAndEditableUi);
 if (els.deriveMaterialized) els.deriveMaterialized.addEventListener("change", syncDeriveKindAndEditableUi);
 if (els.deriveReadonly) els.deriveReadonly.addEventListener("change", syncDeriveKindAndEditableUi);

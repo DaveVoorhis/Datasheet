@@ -976,6 +976,94 @@ class WebUiPlaywrightTest {
     }
 
     @Test
+    void switchesInterchangeablyBetweenSqlRelationalGraphAndQbeViaUi() {
+        // 1. Open + Derive in SQL mode and type a query
+        page.locator("#derive-ds-btn").click();
+        assertThat(page.locator("#derive-modal")).isVisible();
+        page.locator("#derive-id").fill("poly-view");
+        page.locator("#derive-table").fill("PolyView");
+        page.locator("#derive-sql").fill("SELECT id, sku, name, price, stock FROM inventory WHERE stock < 100 ORDER BY id ASC");
+
+        // 2. Switch on the fly to Relational Graph
+        page.locator("#derive-mode-btn-graph").click();
+        assertThat(page.locator("#derive-pane-graph")).isVisible();
+        assertThat(page.locator("#derive-graph-nodes .dgraph-node")).hasCount(4);
+        assertThat(page.locator("#derive-graph-tutoriald")).containsText("WHERE stock < 100");
+
+        // Preview intermediate nodes directly in the Relational Graph
+        page.locator("#derive-graph-nodes .dgraph-node[data-node-op=\"RELATION\"] .dgraph-node-preview-btn").click();
+        assertThat(page.locator("#derive-graph-node-preview")).isVisible();
+        assertThat(page.locator("#derive-graph-node-preview")).containsText("4 row(s)");
+        assertThat(page.locator("#derive-graph-node-preview")).containsText("SKU-1004");
+        assertThat(page.locator("#derive-graph-nodes .dgraph-node[data-node-op=\"RELATION\"] .dgraph-count-pill")).hasText("4 rows");
+
+        // Edit RESTRICT node in the Graph Inspector (stock < 100 -> stock < 200); node preview follows selection & updates
+        page.locator("#derive-graph-nodes .dgraph-node[data-node-op=\"RESTRICT\"]").click();
+        assertThat(page.locator("#derive-graph-node-preview")).containsText("2 row(s)");
+        Locator predInput = page.locator("#derive-graph-inspector input[data-inspector-field=\"predicate\"]");
+        assertThat(predInput).hasValue("stock < 100");
+        predInput.fill("stock < 200");
+        assertThat(page.locator("#derive-graph-node-preview")).containsText("3 row(s)");
+        page.locator("#derive-graph-node-preview [data-node-prev-close]").click();
+        assertThat(page.locator("#derive-graph-node-preview")).not().isVisible();
+
+        // Preview directly from Graph mode
+        page.locator("#derive-preview-btn").click();
+        assertThat(page.locator("#derive-preview-box")).isVisible();
+        assertThat(page.locator("#derive-preview-box")).containsText("3 row(s)");
+
+        // 3. Switch on the fly to Query-by-Example (QBE) and verify stock cell reflects < 200
+        page.locator("#derive-mode-btn-qbe").click();
+        assertThat(page.locator("#derive-pane-qbe")).isVisible();
+        Locator qbeStockCell = page.locator("#derive-qbe-root input.qbe-cell-input[data-qbe-col=\"stock\"]");
+        assertThat(qbeStockCell).hasValue("P. < 200");
+
+        // Edit QBE cell to filter category = 'Electronics' and remove stock filter
+        qbeStockCell.fill("P.");
+        page.locator("#derive-qbe-root input.qbe-cell-input[data-qbe-col=\"category\"]").fill("= 'Electronics'");
+        page.locator("#derive-preview-btn").click();
+        assertThat(page.locator("#derive-preview-box")).containsText("2 row(s)");
+
+        // 4. Switch to SQL mode and verify SQL reflects the QBE edits
+        page.locator("#derive-mode-btn-sql").click();
+        assertThat(page.locator("#derive-pane-sql")).isVisible();
+        String compiledSql = page.locator("#derive-sql").inputValue();
+        assertTrue(compiledSql.contains("category = 'Electronics'"), "Expected SQL from QBE edit, got: " + compiledSql);
+
+        // 5. Switch to Relational Graph and save as a GRAPH-mode derived datasource
+        page.locator("#derive-mode-btn-graph").click();
+        assertThat(page.locator("#derive-graph-nodes .dgraph-node[data-node-op=\"RESTRICT\"]")).isVisible();
+        page.locator("#derive-submit").click();
+        assertThat(page.locator("#derive-modal")).not().isVisible();
+        assertThat(page.locator("#grid-title")).hasText("derived:poly-view / PolyView");
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(2);
+
+        // 6. Reload browser, reopen Edit Derivation, verify it opens directly in GRAPH mode with nodes intact
+        page.reload();
+        page.locator("#derived-nav .nav-item[data-nav-key=\"derived:poly-view:PolyView\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("derived:poly-view / PolyView");
+        page.locator("#edit-derived-btn").click();
+        assertThat(page.locator("#derive-modal")).isVisible();
+        assertThat(page.locator("#derive-pane-graph")).isVisible();
+        assertThat(page.locator("#derive-graph-nodes .dgraph-node")).hasCount(4);
+
+        // Switch to QBE, save in QBE mode, reload, and verify reopening in QBE mode
+        page.locator("#derive-mode-btn-qbe").click();
+        assertThat(page.locator("#derive-pane-qbe")).isVisible();
+        page.locator("#derive-submit").click();
+        assertThat(page.locator("#derive-modal")).not().isVisible();
+
+        page.reload();
+        page.locator("#derived-nav .nav-item[data-nav-key=\"derived:poly-view:PolyView\"]").click();
+        page.locator("#edit-derived-btn").click();
+        assertThat(page.locator("#derive-pane-qbe")).isVisible();
+        assertThat(page.locator("#derive-qbe-root input.qbe-cell-input[data-qbe-col=\"category\"]")).hasValue("= 'Electronics'");
+        page.locator("#derive-modal-close").click();
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
     void editsSqlConnectionAndManagesTableSchemaViaUi() {
         // 1. Edit demo-sqlite connection -> toggle readOnly ON, save, verify Read-Only, then toggle OFF
         page.locator("[data-edit-sql=\"demo-sqlite\"]").click();

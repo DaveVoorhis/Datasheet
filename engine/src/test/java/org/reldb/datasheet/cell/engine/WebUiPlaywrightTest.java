@@ -17,6 +17,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
 import org.reldb.datasheet.cell.engine.iam.JwtVerifier;
+import org.reldb.datasheet.cell.engine.resource.ExposedResourceRequest;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -1880,6 +1881,158 @@ class WebUiPlaywrightTest {
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
     }
+
+    @Test
+    void browserLocationBarReflectsDisplayedResourceAndNavigatesViaDsUris() {
+        Locator locationInput = page.locator("#ds-location-input");
+        Locator locationForm = page.locator("#ds-location-form");
+        Locator backBtn = page.locator("#loc-back-btn");
+        Locator forwardBtn = page.locator("#loc-forward-btn");
+        Locator homeBtn = page.locator("#loc-home-btn");
+
+        // 1. Initial resource displays its ds:// URI in the location blank and populates autocomplete datalist
+        assertThat(locationInput).isVisible();
+        assertThat(locationInput).hasValue("ds://ui-test-cell/demo-sqlite/Inventory");
+        assertThat(backBtn).isDisabled();
+        assertThat(forwardBtn).isDisabled();
+
+        Object rawDatalist = page.locator("#ds-location-datalist option")
+                .evaluateAll("els => els.map(o => o.value)");
+        assertInstanceOf(List.class, rawDatalist);
+        List<String> datalistValues = ((List<?>) rawDatalist)
+                .stream()
+                .map(String::valueOf)
+                .toList();
+        assertTrue(datalistValues.contains("ds://ui-test-cell/datasheets/default"),
+                "Expected default datasheet URI in datalist: " + datalistValues);
+        assertTrue(datalistValues.contains("ds://ui-test-cell/demo-sqlite/Inventory"),
+                "Expected Inventory table URI in datalist: " + datalistValues);
+        assertTrue(datalistValues.contains("ds://ui-test-cell/cell:system/Endpoints"),
+                "Expected Endpoints URI in datalist: " + datalistValues);
+
+        // 2. Clicking another sidebar resource updates the location blank and enables Back history
+        page.locator("#git-nav .nav-item[data-nav-key=\"git:cell-logic:Commits\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("git:cell-logic / Commits");
+        assertThat(locationInput).hasValue("ds://ui-test-cell/git:cell-logic/Commits");
+        assertThat(backBtn).isEnabled();
+        assertThat(forwardBtn).isDisabled();
+
+        // 3. Navigating by typing a ds:// URI (ControlOrMeta+L focus + Enter) opens the target resource
+        page.keyboard().press("ControlOrMeta+l");
+        assertThat(locationInput).isFocused();
+        locationInput.fill("ds://ui-test-cell/endpoints");
+        locationInput.press("Enter");
+        assertThat(page.locator("#grid-title")).hasText("cell:system / Endpoints");
+        assertThat(locationInput).hasValue("ds://ui-test-cell/cell:system/Endpoints");
+
+        // 4. Back and Forward browser history buttons move cleanly across visited URIs
+        backBtn.click();
+        assertThat(page.locator("#grid-title")).hasText("git:cell-logic / Commits");
+        assertThat(locationInput).hasValue("ds://ui-test-cell/git:cell-logic/Commits");
+        assertThat(forwardBtn).isEnabled();
+
+        backBtn.click();
+        assertThat(page.locator("#grid-title")).hasText("demo-sqlite / Inventory");
+        assertThat(locationInput).hasValue("ds://ui-test-cell/demo-sqlite/Inventory");
+
+        forwardBtn.click();
+        assertThat(page.locator("#grid-title")).hasText("git:cell-logic / Commits");
+        assertThat(locationInput).hasValue("ds://ui-test-cell/git:cell-logic/Commits");
+
+        // 5. Pressing Escape in the location blank reverts unsaved URI edits
+        locationInput.click();
+        locationInput.fill("ds://ui-test-cell/unsaved-draft");
+        locationInput.press("Escape");
+        assertThat(locationInput).hasValue("ds://ui-test-cell/git:cell-logic/Commits");
+
+        // 6. Invalid URI highlights the location bar and shows an error banner without changing view
+        locationInput.fill("not-a-valid-uri");
+        page.locator("#ds-location-go-btn").click();
+        assertThat(locationForm).hasClass(Pattern.compile(".*\\bis-invalid\\b.*"));
+        assertThat(page.locator("#banner")).containsText("valid ds:// URI");
+
+        locationInput.fill("ds://ui-test-cell/missing-ds/MissingTable");
+        page.locator("#ds-location-go-btn").click();
+        assertThat(locationForm).hasClass(Pattern.compile(".*\\bis-invalid\\b.*"));
+        assertThat(page.locator("#banner")).containsText("was not found");
+
+        // 7. Blank newly-created Datasheet reflects its datasheet ds:// URI, and typing ds://.../datasheets/<id> switches Datasheets
+        page.locator("#new-datasheet-btn").click();
+        page.locator("#ds-ws-create-id").fill("ops-ws");
+        page.locator("#ds-ws-create-name").fill("Ops Workspace");
+        page.locator("#ds-ws-create-submit").click();
+        assertThat(page.locator("#datasheet-select")).hasValue("ops-ws");
+        assertThat(locationInput).hasValue("ds://ui-test-cell/datasheets/ops-ws");
+
+        locationInput.fill("ds://ui-test-cell/datasheets/default");
+        locationInput.press("Enter");
+        assertThat(page.locator("#datasheet-select")).hasValue("default");
+        assertThat(page.locator("#grid-title")).hasText("demo-sqlite / Inventory");
+        assertThat(locationInput).hasValue("ds://ui-test-cell/demo-sqlite/Inventory");
+
+        // 8. Scoped datasheet + resource ds:// URI switches datasheet AND opens the scoped system table
+        locationInput.fill("ds://ui-test-cell/datasheets/ops-ws/cell:system/Datasheets");
+        page.locator("#ds-location-go-btn").click();
+        assertThat(page.locator("#datasheet-select")).hasValue("ops-ws");
+        assertThat(page.locator("#grid-title")).hasText("cell:system / Datasheets");
+        assertThat(locationInput).hasValue("ds://ui-test-cell/datasheets/ops-ws/cell:system/Datasheets");
+        assertThat(page.locator("#grid-body")).containsText("ops-ws");
+
+        // 9. Copy and Home buttons work cleanly
+        page.locator("#ds-location-copy-btn").click();
+        assertThat(page.locator("#banner")).containsText("Copied ds://ui-test-cell/datasheets/ops-ws/cell:system/Datasheets");
+
+        homeBtn.click();
+        assertThat(page.locator("#grid-title")).hasText("cell:system / Datasheets");
+        assertThat(locationInput).hasValue("ds://ui-test-cell/cell:system/Datasheets");
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void locationBarOpensLocalSharedAndRemotePeerDsResourcesViaUris() throws Exception {
+        Locator locationInput = page.locator("#ds-location-input");
+
+        // 1. Share local demo-sqlite as 'local-inv' and verify location bar reflects exposed URI & card Open button works
+        page.locator("#share-active-ds-btn").click();
+        assertThat(page.locator("#expose-resource-modal")).isVisible();
+        page.locator("#expose-resource-name").fill("local-inv");
+        page.locator("#expose-submit").click();
+        assertThat(page.locator("#expose-resource-modal")).not().isVisible();
+
+        assertThat(locationInput).hasValue("ds://ui-test-cell/resources/local-inv/Inventory");
+
+        page.locator("#git-nav .nav-item[data-nav-key=\"git:cell-logic:Branches\"]").click();
+        assertThat(locationInput).hasValue("ds://ui-test-cell/git:cell-logic/Branches");
+
+        page.locator("#exposed-resources-nav .resource-card[data-resource-name=\"local-inv\"] button[data-action=\"open\"]")
+                .click();
+        assertThat(page.locator("#grid-title")).hasText("demo-sqlite / Inventory");
+        assertThat(locationInput).hasValue("ds://ui-test-cell/resources/local-inv/Inventory");
+
+        // 2. Navigate directly via ds:// URI to a shared resource hosted on a peer Cell
+        Path peerDir = tempDir.resolve("peer-cell");
+        Files.createDirectories(peerDir);
+        CellConfig peerConfig = new CellConfig("peer-cell", "127.0.0.1", 0, peerDir, true, null);
+        try (CellEngineServer peerServer = new CellEngineServer(peerConfig)) {
+            peerServer.start();
+            String peerBaseUrl = "http://127.0.0.1:" + peerServer.getActualPort();
+            peerServer.getExposedResourceService().expose("peer-cell",
+                    new ExposedResourceRequest("peer-inv", "demo-sqlite", "Peer inventory", List.of("Inventory"), true, true, true));
+            server.getCellRegistry().register("peer-cell", peerBaseUrl);
+
+            locationInput.fill("ds://peer-cell/resources/peer-inv/Inventory");
+            locationInput.press("Enter");
+
+            assertThat(page.locator("#grid-title")).hasText("ds:peer-inv-Inventory / Inventory");
+            assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(4);
+            assertThat(locationInput).hasValue("ds://peer-cell/resources/peer-inv/Inventory");
+            assertThat(page.locator("#ds-nav .nav-item[data-nav-key=\"ds:peer-inv-Inventory:Inventory\"]")).isVisible();
+        }
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
 }
+
 
 

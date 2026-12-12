@@ -87,6 +87,26 @@ class CellUriTest {
     }
 
     @Test
+    void parsesDatasheetUris() {
+        CellUri wsUri = CellUri.parse("ds://warehouse-cell/datasheets/ops-ws");
+        assertEquals("warehouse-cell", wsUri.getCellId());
+        assertTrue(wsUri.isDatasheetUri());
+        assertFalse(wsUri.isResourceUri());
+        assertEquals("ops-ws", wsUri.getDatasheetId());
+        assertNull(wsUri.getDatasourceId());
+        assertNull(wsUri.getTableName());
+        assertEquals(wsUri, CellUri.forDatasheet("warehouse-cell", "ops-ws"));
+        assertEquals("ds://warehouse-cell/datasheets/ops-ws", wsUri.toString());
+
+        CellUri scopedUri = CellUri.parse("ds://warehouse-cell/datasheets/ops-ws/inventory/products");
+        assertTrue(scopedUri.isDatasheetUri());
+        assertEquals("ops-ws", scopedUri.getDatasheetId());
+        assertEquals("inventory", scopedUri.getDatasourceId());
+        assertEquals("products", scopedUri.getTableName());
+        assertEquals(scopedUri, CellUri.forDatasheetTable("warehouse-cell", "ops-ws", "inventory", "products"));
+    }
+
+    @Test
     void rejectsNonDatasheetScheme() {
         assertThrows(IllegalArgumentException.class, () -> CellUri.parse("http://localhost/table"));
     }

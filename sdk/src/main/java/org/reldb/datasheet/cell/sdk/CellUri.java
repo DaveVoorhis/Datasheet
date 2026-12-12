@@ -34,6 +34,7 @@ public final class CellUri {
     public static final String SCHEME = "ds";
     public static final String ENDPOINTS_SEGMENT = "endpoints";
     public static final String RESOURCES_SEGMENT = "resources";
+    public static final String DATASHEETS_SEGMENT = "datasheets";
     public static final String REST_PREFIX = "rest:";
 
     private final String cellId;
@@ -70,6 +71,33 @@ public final class CellUri {
                 ? List.of()
                 : Arrays.stream(path.split("/")).filter(s -> !s.isEmpty()).toList();
         return new CellUri(cellId, segments, parseQuery(uri.getRawQuery()));
+    }
+
+    public static CellUri forDatasheet(String cellId, String datasheetId) {
+        if (datasheetId == null || datasheetId.isBlank()) {
+            throw new IllegalArgumentException("Datasheet ID must not be blank");
+        }
+        return new CellUri(cellId, List.of(DATASHEETS_SEGMENT, datasheetId.trim()), Collections.emptyMap());
+    }
+
+    public static CellUri forDatasheetTable(
+            String cellId,
+            String datasheetId,
+            String datasourceId,
+            String tableName) {
+        if (datasheetId == null || datasheetId.isBlank()) {
+            throw new IllegalArgumentException("Datasheet ID must not be blank");
+        }
+        if (datasourceId == null || datasourceId.isBlank()) {
+            throw new IllegalArgumentException("Datasource ID must not be blank");
+        }
+        if (tableName == null || tableName.isBlank()) {
+            throw new IllegalArgumentException("Table name must not be blank");
+        }
+        return new CellUri(
+                cellId,
+                List.of(DATASHEETS_SEGMENT, datasheetId.trim(), datasourceId.trim(), tableName.trim()),
+                Collections.emptyMap());
     }
 
     public static CellUri forTable(String cellId, String datasourceId, String tableName) {
@@ -142,6 +170,14 @@ public final class CellUri {
         return !segments.isEmpty() && RESOURCES_SEGMENT.equalsIgnoreCase(segments.getFirst());
     }
 
+    public boolean isDatasheetUri() {
+        return !segments.isEmpty() && DATASHEETS_SEGMENT.equalsIgnoreCase(segments.getFirst());
+    }
+
+    public String getDatasheetId() {
+        return isDatasheetUri() && segments.size() >= 2 ? segments.get(1) : null;
+    }
+
     public String getResourceName() {
         return isResourceUri() && segments.size() >= 2 ? segments.get(1) : null;
     }
@@ -185,12 +221,18 @@ public final class CellUri {
         if (isResourceUri()) {
             return getResourceName();
         }
+        if (isDatasheetUri()) {
+            return segments.size() >= 4 ? segments.get(2) : null;
+        }
         return segments.size() >= 2 ? segments.getFirst() : null;
     }
 
     public String getTableName() {
         if (isResourceUri()) {
             return getResourceTableName();
+        }
+        if (isDatasheetUri()) {
+            return segments.size() >= 4 ? segments.get(3) : null;
         }
         return segments.size() >= 2 ? segments.get(1) : null;
     }

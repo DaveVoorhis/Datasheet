@@ -207,13 +207,24 @@ const state = {
     streamReconnectTimer: null,
     streamRefreshTimer: null,
     streamEventCount: 0,
-    unloading: false
+    unloading: false,
+    navHistory: [], // Array of { uri: string, datasheetId: string }
+    navHistoryIndex: -1,
+    isApplyingHistoryNav: false
 };
 
 const els = {
     appShell: document.getElementById("app-shell"),
     sidebar: document.getElementById("sidebar"),
     sidebarToggleBtn: document.getElementById("sidebar-toggle-btn"),
+    locBackBtn: document.getElementById("loc-back-btn"),
+    locForwardBtn: document.getElementById("loc-forward-btn"),
+    locHomeBtn: document.getElementById("loc-home-btn"),
+    dsLocationForm: document.getElementById("ds-location-form"),
+    dsLocationInput: document.getElementById("ds-location-input"),
+    dsLocationDatalist: document.getElementById("ds-location-datalist"),
+    dsLocationCopyBtn: document.getElementById("ds-location-copy-btn"),
+    dsLocationGoBtn: document.getElementById("ds-location-go-btn"),
     cellBadge: document.getElementById("cell-badge"),
     authStatusBtn: document.getElementById("auth-status-btn"),
     datasheetSelect: document.getElementById("datasheet-select"),
@@ -1061,7 +1072,8 @@ function getActiveDatasourceId() {
     return null;
 }
 
-function clearWorkspaceGrid() {
+function clearWorkspaceGrid(options = {}) {
+    const { syncLocation = true } = options;
     if (typeof closeLookupDropdown === "function") closeLookupDropdown();
     state.activeView = null;
     state.schema = null;
@@ -1080,6 +1092,9 @@ function clearWorkspaceGrid() {
     updateContextualControls();
     updateRowSelectionControls([]);
     updatePaginationBar();
+    if (syncLocation && typeof syncLocationBar === "function") {
+        syncLocationBar();
+    }
 }
 
 function renderDatasheetSwitcher(info) {
@@ -1096,6 +1111,9 @@ function renderDatasheetSwitcher(info) {
     const activeId = active?.id || list.find(d => d.active)?.id || "default";
     if (activeId) {
         els.datasheetSelect.value = activeId;
+        if (info.cellId) {
+            els.datasheetSelect.title = active?.uri || `ds://${info.cellId}/datasheets/${activeId}`;
+        }
     }
     if (els.datasheetMetaLine) {
         const sqlN = (info.datasources || []).length;
@@ -1111,12 +1129,15 @@ function renderDatasheetSwitcher(info) {
     }
 }
 
-function findExposedForDatasource(datasourceId) {
+function findExposedForDatasource(datasourceId, tableName = null) {
     if (!datasourceId) return [];
     const target = datasourceId.toLowerCase();
-    return (state.cellInfo?.exposedResources || []).filter(
-        r => String(r.datasourceId || "").toLowerCase() === target
-    );
+    return (state.cellInfo?.exposedResources || []).filter(r => {
+        if (String(r.datasourceId || "").toLowerCase() !== target) return false;
+        if (!tableName) return true;
+        const included = Array.isArray(r.includedTables) ? r.includedTables : [];
+        return included.length === 0 || included.some(t => String(t).toLowerCase() === String(tableName).toLowerCase());
+    });
 }
 
 function createSharePill(datasourceId) {
@@ -1137,10 +1158,11 @@ function createSharePill(datasourceId) {
     return btn;
 }
 
-async function loadCellInfo() {
+async function loadCellInfo(options = {}) {
+    const { autoOpenDefault = true } = options;
     const { ok, networkError, data } = await apiJson("/api/v1/cell/info", {
         actionLabel: "Load Cell Engine info",
-        retryFn: () => loadCellInfo(),
+        retryFn: () => loadCellInfo(options),
         isMutation: false
     });
     if (!ok) {
@@ -1164,15 +1186,18 @@ async function loadCellInfo() {
     updateContextualControls();
     if (state.activeView) {
         updateActiveSubtitle();
+        if (typeof syncLocationBar === "function") {
+            syncLocationBar({ force: false, recordHistory: false });
+        }
     }
 
-    if (!state.activeView) {
+    if (!state.activeView && autoOpenDefault) {
         let opened = false;
         if (data.datasources && data.datasources.length > 0) {
             const firstDs = data.datasources[0].id;
             const tRes = await apiJson(`/api/v1/datasources/${encodeURIComponent(firstDs)}/tables`, {
                 actionLabel: `Load tables for ${firstDs}`,
-                retryFn: () => loadCellInfo(),
+                retryFn: () => loadCellInfo(options),
                 isMutation: false
             });
             if (tRes.ok && tRes.data.tables.length > 0) {
@@ -1194,6 +1219,8 @@ async function loadCellInfo() {
         if (!opened) {
             clearWorkspaceGrid();
         }
+    } else if (!state.activeView && typeof syncLocationBar === "function") {
+        syncLocationBar({ force: false, recordHistory: false });
     }
     return true;
 }
@@ -1562,6 +1589,19 @@ async function renderSidebar(info) {
                 const links = document.createElement("div");
                 links.className = "resource-card-links";
 
+                const openBtn = document.createElement("button");
+                openBtn.type = "button";
+                openBtn.className = "link-btn";
+                openBtn.dataset.action = "open";
+                openBtn.textContent = "Open";
+                openBtn.title = `Open ${res.resourceUri}`;
+                openBtn.addEventListener("click", () => {
+                    if (typeof navigateToDsUri === "function") {
+                        void navigateToDsUri(res.resourceUri);
+                    }
+                });
+                links.appendChild(openBtn);
+
                 const editBtn = document.createElement("button");
                 editBtn.type = "button";
                 editBtn.className = "link-btn";
@@ -1698,6 +1738,9 @@ async function renderSidebar(info) {
     }
 
     highlightActiveNav();
+    if (typeof renderLocationDatalist === "function") {
+        renderLocationDatalist(info);
+    }
 }
 
 function syncSystemDatasourcesVisibility() {
@@ -2110,7 +2153,7 @@ function updateActiveSubtitle() {
     };
 
     if (kind === "sql") {
-        const exposed = findExposedForDatasource(id).find(r => r.enabled);
+        const exposed = findExposedForDatasource(id, table).find(r => r.enabled);
         const directUri = `ds://${state.cellInfo.cellId}/${id}/${table}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${table}` : directUri));
         appendText(`· ${countText}`);
@@ -2122,7 +2165,7 @@ function updateActiveSubtitle() {
             els.gridSubtitle.appendChild(ro);
         }
     } else if (kind === "derived") {
-        const exposed = findExposedForDatasource(`derived:${id}`).find(r => r.enabled);
+        const exposed = findExposedForDatasource(`derived:${id}`, table).find(r => r.enabled);
         const directUri = `ds://${state.cellInfo.cellId}/derived:${id}/${table}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${table}` : directUri));
         appendText(`· ${countText}`);
@@ -2135,10 +2178,14 @@ function updateActiveSubtitle() {
         rwBadge.textContent = meta?.readOnly ? "Read-Only" : "Editable";
         els.gridSubtitle.appendChild(rwBadge);
     } else if (kind === "rest") {
-        const exposed = findExposedForDatasource(`rest:${id}`).find(r => r.enabled);
+        const exposed = findExposedForDatasource(`rest:${id}`, meta.name).find(r => r.enabled);
         const directUri = `ds://${state.cellInfo.cellId}/rest:${id}/${meta.name}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${meta.name}` : directUri));
         appendText(`· ${countText} (${meta.updateMethod || "PATCH"})`);
+    } else if (kind === "rest-ops") {
+        const directUri = `ds://${state.cellInfo.cellId}/rest:${id}/Operations`;
+        els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
+        appendText(`· ${meta?.baseUrl || ""} · ${state.rows.length} callable operation(s) (${meta?.authType || "NONE"})`);
     } else if (kind === "ds") {
         const sourceUri = meta?.resourceUri || `ds://${id}/${table}`;
         appendText(`External ds:// from ${meta?.cellId || "peer"}`);
@@ -2151,12 +2198,12 @@ function updateActiveSubtitle() {
             els.gridSubtitle.appendChild(ro);
         }
     } else if (kind === "endpoints") {
-        const exposed = findExposedForDatasource("cell:system").find(r => r.enabled);
+        const exposed = findExposedForDatasource("cell:system", "Endpoints").find(r => r.enabled);
         const directUri = `ds://${state.cellInfo.cellId}/cell:system/Endpoints`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/Endpoints` : directUri));
         appendText(`· ${countText} (hosted REST routes)`);
     } else if (kind === "system") {
-        const exposed = findExposedForDatasource("cell:system").find(r => r.enabled);
+        const exposed = findExposedForDatasource("cell:system", table).find(r => r.enabled);
         const directUri = `ds://${state.cellInfo.cellId}/cell:system/${table}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${table}` : directUri));
         appendText(`· ${countText}`);
@@ -2171,6 +2218,14 @@ function updateActiveSubtitle() {
             sysBadge.textContent = "System";
             els.gridSubtitle.appendChild(sysBadge);
         }
+    } else if (kind === "git") {
+        const exposed = findExposedForDatasource(`git:${id}`, table).find(r => r.enabled);
+        const directUri = `ds://${state.cellInfo.cellId}/git:${id}/${table}`;
+        els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${table}` : directUri));
+        appendText(`· Git-as-a-Database · ${state.rows.length} rows`);
+    }
+    if (typeof syncLocationBar === "function") {
+        syncLocationBar({ force: false });
     }
 }
 
@@ -2183,30 +2238,15 @@ function applyRestoredScroll(restoreScroll) {
     });
 }
 
-async function openSqlTable(datasourceId, tableName) {
-    if (typeof closeLookupDropdown === "function") closeLookupDropdown();
-    saveCurrentViewState();
-    clearBanner();
-    state.activeView = { kind: "sql", id: datasourceId, table: tableName };
-    state.schema = null;
-    resetPendingChanges();
-    const restoreScroll = restoreViewStateOrDefault(state.activeView);
-    highlightActiveNav();
-    updateContextualControls();
-    els.paramsBar.classList.add("hidden");
-
-    await reloadActiveViewRows({ restoreScroll });
-}
-
-async function openDerivedTable(derivedSummary) {
+async function openSqlTable(datasourceId, tableName, options = {}) {
     if (typeof closeLookupDropdown === "function") closeLookupDropdown();
     saveCurrentViewState();
     clearBanner();
     state.activeView = {
-        kind: "derived",
-        id: derivedSummary.id,
-        table: derivedSummary.tableName,
-        meta: derivedSummary
+        kind: "sql",
+        id: datasourceId,
+        table: tableName,
+        displayUri: options.displayUri || null
     };
     state.schema = null;
     resetPendingChanges();
@@ -2215,28 +2255,20 @@ async function openDerivedTable(derivedSummary) {
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    await reloadActiveViewRows({ restoreScroll });
+    return await reloadActiveViewRows({ restoreScroll });
 }
 
-async function openRestResource(restId, resourceMeta) {
+async function openDerivedTable(derivedSummary, options = {}) {
     if (typeof closeLookupDropdown === "function") closeLookupDropdown();
     saveCurrentViewState();
     clearBanner();
-    state.activeView = { kind: "rest", id: restId, table: resourceMeta.name, meta: resourceMeta };
-    state.schema = null;
-    resetPendingChanges();
-    const restoreScroll = restoreViewStateOrDefault(state.activeView);
-    highlightActiveNav();
-    updateContextualControls();
-
-    await reloadActiveViewRows({ restoreScroll });
-}
-
-async function openDsTable(dsSummary, tableName) {
-    if (typeof closeLookupDropdown === "function") closeLookupDropdown();
-    saveCurrentViewState();
-    clearBanner();
-    state.activeView = { kind: "ds", id: dsSummary.id, table: tableName, meta: dsSummary };
+    state.activeView = {
+        kind: "derived",
+        id: derivedSummary.id,
+        table: derivedSummary.tableName,
+        meta: derivedSummary,
+        displayUri: options.displayUri || null
+    };
     state.schema = null;
     resetPendingChanges();
     const restoreScroll = restoreViewStateOrDefault(state.activeView);
@@ -2244,7 +2276,48 @@ async function openDsTable(dsSummary, tableName) {
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    await reloadActiveViewRows({ restoreScroll });
+    return await reloadActiveViewRows({ restoreScroll });
+}
+
+async function openRestResource(restId, resourceMeta, options = {}) {
+    if (typeof closeLookupDropdown === "function") closeLookupDropdown();
+    saveCurrentViewState();
+    clearBanner();
+    state.activeView = {
+        kind: "rest",
+        id: restId,
+        table: resourceMeta.name,
+        meta: resourceMeta,
+        displayUri: options.displayUri || null
+    };
+    state.schema = null;
+    resetPendingChanges();
+    const restoreScroll = restoreViewStateOrDefault(state.activeView);
+    highlightActiveNav();
+    updateContextualControls();
+
+    return await reloadActiveViewRows({ restoreScroll });
+}
+
+async function openDsTable(dsSummary, tableName, options = {}) {
+    if (typeof closeLookupDropdown === "function") closeLookupDropdown();
+    saveCurrentViewState();
+    clearBanner();
+    state.activeView = {
+        kind: "ds",
+        id: dsSummary.id,
+        table: tableName,
+        meta: dsSummary,
+        displayUri: options.displayUri || null
+    };
+    state.schema = null;
+    resetPendingChanges();
+    const restoreScroll = restoreViewStateOrDefault(state.activeView);
+    highlightActiveNav();
+    updateContextualControls();
+    els.paramsBar.classList.add("hidden");
+
+    return await reloadActiveViewRows({ restoreScroll });
 }
 
 async function reloadActiveViewRows(options = {}) {
@@ -2511,13 +2584,14 @@ async function reloadActiveViewRows(options = {}) {
         state.rows = rowsRes.data.rows || [];
         state.pageInfo = null;
         els.gridTitle.textContent = `git:${id} / ${table}`;
-        els.gridSubtitle.textContent = `Git-as-a-Database · ${state.rows.length} rows`;
+        updateActiveSubtitle();
         renderPluginStrip([]);
         renderGrid();
         updatePaginationBar();
         applyRestoredScroll(restoreScroll);
         return true;
     } else if (kind === "rest-ops") {
+        updateActiveSubtitle();
         state.pageInfo = null;
         renderGrid();
         updatePaginationBar();
@@ -2681,11 +2755,17 @@ function computeVirtualWindow(totalRows) {
     return { startIdx, endIdx };
 }
 
-function openRestOperationsGrid(restSource) {
+function openRestOperationsGrid(restSource, options = {}) {
     if (typeof closeLookupDropdown === "function") closeLookupDropdown();
     saveCurrentViewState();
     clearBanner();
-    state.activeView = { kind: "rest-ops", id: restSource.id, table: "Operations", meta: restSource };
+    state.activeView = {
+        kind: "rest-ops",
+        id: restSource.id,
+        table: "Operations",
+        meta: restSource,
+        displayUri: options.displayUri || null
+    };
     resetPendingChanges();
     const restoreScroll = restoreViewStateOrDefault(state.activeView);
     highlightActiveNav();
@@ -2704,11 +2784,12 @@ function openRestOperationsGrid(restSource) {
     };
     state.rows = restSource.operations || [];
     els.gridTitle.textContent = `rest:${restSource.id} / Operations`;
-    els.gridSubtitle.textContent = `${restSource.baseUrl} · ${state.rows.length} callable operation(s) (${restSource.authType})`;
+    updateActiveSubtitle();
     renderPluginStrip([]);
     renderGrid();
     updatePaginationBar();
     applyRestoredScroll(restoreScroll);
+    return true;
 }
 
 function renderRestParamsBar(restId, resourceMeta) {
@@ -2768,11 +2849,16 @@ function renderRestParamsBar(restId, resourceMeta) {
     }
 }
 
-async function openEndpointsGrid() {
+async function openEndpointsGrid(options = {}) {
     if (typeof closeLookupDropdown === "function") closeLookupDropdown();
     saveCurrentViewState();
     clearBanner();
-    state.activeView = { kind: "endpoints", id: "cell:system", table: "Endpoints" };
+    state.activeView = {
+        kind: "endpoints",
+        id: "cell:system",
+        table: "Endpoints",
+        displayUri: options.displayUri || null
+    };
     state.schema = null;
     resetPendingChanges();
     const restoreScroll = restoreViewStateOrDefault(state.activeView);
@@ -2780,13 +2866,12 @@ async function openEndpointsGrid() {
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    await reloadActiveViewRows({ restoreScroll });
+    return await reloadActiveViewRows({ restoreScroll });
 }
 
-async function openSystemTable(tableName, tableMeta = null) {
+async function openSystemTable(tableName, tableMeta = null, options = {}) {
     if (tableName === "Endpoints") {
-        await openEndpointsGrid();
-        return;
+        return await openEndpointsGrid(options);
     }
     if (typeof closeLookupDropdown === "function") closeLookupDropdown();
     saveCurrentViewState();
@@ -2794,7 +2879,13 @@ async function openSystemTable(tableName, tableMeta = null) {
     const resolvedMeta = tableMeta
         || (state.cellInfo?.systemDatasource?.tables || []).find(t => t.name === tableName)
         || { name: tableName, readOnly: false };
-    state.activeView = { kind: "system", id: "cell:system", table: tableName, meta: resolvedMeta };
+    state.activeView = {
+        kind: "system",
+        id: "cell:system",
+        table: tableName,
+        meta: resolvedMeta,
+        displayUri: options.displayUri || null
+    };
     state.schema = null;
     resetPendingChanges();
     const restoreScroll = restoreViewStateOrDefault(state.activeView);
@@ -2802,14 +2893,19 @@ async function openSystemTable(tableName, tableMeta = null) {
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    await reloadActiveViewRows({ restoreScroll });
+    return await reloadActiveViewRows({ restoreScroll });
 }
 
-async function openGitTable(repoName, virtualTable) {
+async function openGitTable(repoName, virtualTable, options = {}) {
     if (typeof closeLookupDropdown === "function") closeLookupDropdown();
     saveCurrentViewState();
     clearBanner();
-    state.activeView = { kind: "git", id: repoName, table: virtualTable };
+    state.activeView = {
+        kind: "git",
+        id: repoName,
+        table: virtualTable,
+        displayUri: options.displayUri || null
+    };
     state.schema = null;
     resetPendingChanges();
     const restoreScroll = restoreViewStateOrDefault(state.activeView);
@@ -2817,7 +2913,7 @@ async function openGitTable(repoName, virtualTable) {
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    await reloadActiveViewRows({ restoreScroll });
+    return await reloadActiveViewRows({ restoreScroll });
 }
 
 function renderPluginStrip(plugins) {
@@ -6512,10 +6608,12 @@ function renderDatasheetModalList() {
         titleDiv.innerHTML = `${escapeHtml(item.name || item.id)} <code>${escapeHtml(item.id)}</code>${item.active ? `<span class="ds-badge ok">Active</span>` : ""}`;
         infoDiv.appendChild(titleDiv);
 
+        const wsUri = item.uri || (info.cellId ? `ds://${info.cellId}/datasheets/${item.id}` : "");
         const metaDiv = document.createElement("div");
         metaDiv.className = "ws-card-meta";
         const descPart = item.description ? ` · ${item.description}` : "";
-        metaDiv.textContent = `${item.sqlCount || 0} SQL · ${item.restCount || 0} REST · ${item.dsCount || 0} ds:// · ${item.derivedCount || 0} Derived${descPart}`;
+        const uriPart = wsUri ? `<code>${escapeHtml(wsUri)}</code> · ` : "";
+        metaDiv.innerHTML = `${uriPart}${escapeHtml(`${item.sqlCount || 0} SQL · ${item.restCount || 0} REST · ${item.dsCount || 0} ds:// · ${item.derivedCount || 0} Derived${descPart}`)}`;
         infoDiv.appendChild(metaDiv);
         card.appendChild(infoDiv);
 
@@ -6565,29 +6663,33 @@ async function openDatasheetModal(initialTab = "workspaces") {
     }
 }
 
-async function activateDatasheet(id) {
-    if (!id) return;
+async function activateDatasheet(id, options = {}) {
+    if (!id) return false;
+    const { autoOpenDefault = true, preserveView = false } = options;
     setDsWsError("");
     const res = await apiJson(`/api/v1/datasheets/${encodeURIComponent(id)}/activate`, {
         method: "POST",
         actionLabel: `Activate Datasheet '${id}'`,
-        retryFn: () => activateDatasheet(id),
+        retryFn: () => activateDatasheet(id, options),
         isMutation: true
     });
     if (!res.ok) {
         const msg = res.data?.error || `Failed to switch Datasheet (${res.status})`;
         setDsWsError(msg);
         showBanner("error", msg);
-        await loadCellInfo();
-        return;
+        await loadCellInfo({ autoOpenDefault: false });
+        return false;
     }
     if (els.datasheetModal && !els.datasheetModal.classList.contains("hidden")) {
         els.datasheetModal.classList.add("hidden");
     }
-    saveCurrentViewState();
-    clearWorkspaceGrid();
-    await loadCellInfo();
+    if (!preserveView) {
+        saveCurrentViewState();
+        clearWorkspaceGrid({ syncLocation: false });
+    }
+    await loadCellInfo({ autoOpenDefault });
     showBanner("ok", `Switched active Datasheet to '${res.data.datasheet?.name || id}'.`);
+    return true;
 }
 
 async function submitCreateDatasheet() {
@@ -6615,7 +6717,7 @@ async function submitCreateDatasheet() {
     }
     els.datasheetModal.classList.add("hidden");
     saveCurrentViewState();
-    clearWorkspaceGrid();
+    clearWorkspaceGrid({ syncLocation: false });
     await loadCellInfo();
     showBanner("ok", `${cloneActive ? "Cloned into" : "Created"} Datasheet '${res.data.datasheet?.name || id}'.`);
 }
@@ -6711,7 +6813,7 @@ async function importDatasheetJson() {
     }
     els.datasheetModal.classList.add("hidden");
     saveCurrentViewState();
-    clearWorkspaceGrid();
+    clearWorkspaceGrid({ syncLocation: false });
     await loadCellInfo();
     showBanner("ok", `Imported and activated Datasheet '${res.data.datasheet?.name || res.data.activeDatasheetId}'.`);
 }
@@ -8444,9 +8546,6 @@ document.addEventListener("keydown", (e) => {
         }
         return;
     }
-    const target = e.target;
-    const tag = target && target.tagName ? target.tagName.toUpperCase() : "";
-    const inEditable = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(target && target.isContentEditable);
     const anyModalOpen = [
         els.codeModal, els.sqlModal, els.tableModal, els.addColModal,
         els.restModal, els.exposeModal, els.dsModal,
@@ -8454,6 +8553,27 @@ document.addEventListener("keydown", (e) => {
         els.editRestModal, els.editDsModal, els.connectionModal,
         els.authModal, els.logicModal
     ].some(m => m && !m.classList.contains("hidden"));
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "l" && !anyModalOpen && els.dsLocationInput) {
+        e.preventDefault();
+        els.dsLocationInput.focus();
+        els.dsLocationInput.select();
+        return;
+    }
+    const target = e.target;
+    const tag = target && target.tagName ? target.tagName.toUpperCase() : "";
+    const inEditable = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(target && target.isContentEditable);
+    if (e.altKey && !e.metaKey && !e.ctrlKey && !inEditable && !anyModalOpen) {
+        if (e.key === "ArrowLeft" && typeof navigateHistoryBy === "function") {
+            e.preventDefault();
+            void navigateHistoryBy(-1);
+            return;
+        }
+        if (e.key === "ArrowRight" && typeof navigateHistoryBy === "function") {
+            e.preventDefault();
+            void navigateHistoryBy(1);
+            return;
+        }
+    }
     if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !inEditable && !anyModalOpen && !els.gridBar.classList.contains("hidden")) {
         e.preventDefault();
         els.gridSearchInput.focus();
@@ -9238,6 +9358,761 @@ window.addEventListener("pagehide", () => {
     state.unloading = true;
     closeLiveStream();
 });
+
+// ==================== Browser-Style ds:// Location Bar & History ====================
+
+function decodeUriSegmentSafe(seg) {
+    try {
+        return decodeURIComponent(seg);
+    } catch {
+        return seg;
+    }
+}
+
+function parseDsUriString(raw) {
+    const trimmed = String(raw || "").trim();
+    if (!trimmed || !/^ds:\/\//i.test(trimmed)) return null;
+    const withoutScheme = trimmed.slice(5);
+    const hashIdx = withoutScheme.indexOf("#");
+    const beforeHash = hashIdx >= 0 ? withoutScheme.slice(0, hashIdx) : withoutScheme;
+    const qIdx = beforeHash.indexOf("?");
+    const pathPart = qIdx >= 0 ? beforeHash.slice(0, qIdx) : beforeHash;
+    const rawQuery = qIdx >= 0 ? beforeHash.slice(qIdx + 1) : "";
+
+    const rawSegments = pathPart.split("/");
+    const cellId = decodeUriSegmentSafe((rawSegments.shift() || "").trim());
+    if (!cellId) return null;
+
+    const segments = rawSegments
+        .map(s => decodeUriSegmentSafe(s.trim()))
+        .filter(s => s.length > 0);
+
+    const queryParams = {};
+    if (rawQuery) {
+        const sp = new URLSearchParams(rawQuery);
+        for (const [k, v] of sp.entries()) {
+            queryParams[k] = v;
+        }
+    }
+
+    const cleanUriNoQuery = segments.length > 0
+        ? `ds://${cellId}/${segments.join("/")}`
+        : `ds://${cellId}`;
+
+    return {
+        cellId,
+        segments,
+        queryParams,
+        cleanUriNoQuery,
+        raw: trimmed
+    };
+}
+
+function getCurrentResourceUri() {
+    if (!state.cellInfo) return "";
+    const cellId = state.cellInfo.cellId;
+    if (!state.activeView) {
+        const activeDsId = state.cellInfo.activeDatasheet?.id || "default";
+        return state.cellInfo.activeDatasheet?.uri || `ds://${cellId}/datasheets/${activeDsId}`;
+    }
+
+    const { kind, id, table, meta, displayUri } = state.activeView;
+    if (displayUri) return displayUri;
+
+    if (kind === "sql") {
+        const exposed = findExposedForDatasource(id, table).find(r => r.enabled);
+        return exposed ? `${exposed.resourceUri}/${table}` : `ds://${cellId}/${id}/${table}`;
+    }
+    if (kind === "derived") {
+        const exposed = findExposedForDatasource(`derived:${id}`, table).find(r => r.enabled);
+        return exposed ? `${exposed.resourceUri}/${table}` : `ds://${cellId}/derived:${id}/${table}`;
+    }
+    if (kind === "rest") {
+        const exposed = findExposedForDatasource(`rest:${id}`, meta?.name).find(r => r.enabled);
+        return exposed ? `${exposed.resourceUri}/${meta.name}` : `ds://${cellId}/rest:${id}/${meta?.name || table}`;
+    }
+    if (kind === "rest-ops") {
+        return `ds://${cellId}/rest:${id}/Operations`;
+    }
+    if (kind === "endpoints") {
+        const exposed = findExposedForDatasource("cell:system", "Endpoints").find(r => r.enabled);
+        return exposed ? `${exposed.resourceUri}/Endpoints` : `ds://${cellId}/cell:system/Endpoints`;
+    }
+    if (kind === "system") {
+        const exposed = findExposedForDatasource("cell:system", table).find(r => r.enabled);
+        return exposed ? `${exposed.resourceUri}/${table}` : `ds://${cellId}/cell:system/${table}`;
+    }
+    if (kind === "git") {
+        const exposed = findExposedForDatasource(`git:${id}`, table).find(r => r.enabled);
+        return exposed ? `${exposed.resourceUri}/${table}` : `ds://${cellId}/git:${id}/${table}`;
+    }
+    if (kind === "ds") {
+        if (meta?.resourceUri) {
+            const baseUri = String(meta.resourceUri).split(/[?#]/)[0].replace(/\/+$/, "");
+            const parsed = parseDsUriString(baseUri);
+            if (parsed && table) {
+                const lastSeg = parsed.segments[parsed.segments.length - 1] || "";
+                const isResRoot = parsed.segments.length === 2 && parsed.segments[0].toLowerCase() === "resources";
+                const isDsRoot = parsed.segments.length === 1;
+                if ((isResRoot || isDsRoot) && lastSeg.toLowerCase() !== String(table).toLowerCase()) {
+                    return `${baseUri}/${table}`;
+                }
+            }
+            return baseUri;
+        }
+        return `ds://${cellId}/ds:${id}/${table}`;
+    }
+    return `ds://${cellId}/datasheets/${state.cellInfo.activeDatasheet?.id || "default"}`;
+}
+
+function setLocationInvalid(invalid) {
+    if (els.dsLocationForm) {
+        els.dsLocationForm.classList.toggle("is-invalid", Boolean(invalid));
+    }
+}
+
+function updateHistoryNavButtons() {
+    if (els.locBackBtn) {
+        els.locBackBtn.disabled = state.navHistoryIndex <= 0;
+    }
+    if (els.locForwardBtn) {
+        els.locForwardBtn.disabled = state.navHistoryIndex < 0 || state.navHistoryIndex >= state.navHistory.length - 1;
+    }
+}
+
+function syncLocationBar(options = {}) {
+    const { force = false, recordHistory = true } = options;
+    if (!els.dsLocationInput) return;
+
+    const uri = getCurrentResourceUri();
+    const isFocused = document.activeElement === els.dsLocationInput;
+    if (uri) {
+        if (force || !isFocused) {
+            els.dsLocationInput.value = uri;
+            setLocationInvalid(false);
+        }
+        els.dsLocationInput.title = uri;
+
+        const activeDsId = state.cellInfo?.activeDatasheet?.id || "default";
+        if (recordHistory && !state.isApplyingHistoryNav) {
+            const currentEntry = state.navHistoryIndex >= 0 ? state.navHistory[state.navHistoryIndex] : null;
+            if (!currentEntry || currentEntry.uri !== uri || currentEntry.datasheetId !== activeDsId) {
+                const nextHistory = state.navHistory.slice(0, Math.max(0, state.navHistoryIndex + 1));
+                nextHistory.push({ uri, datasheetId: activeDsId });
+                if (nextHistory.length > 100) {
+                    nextHistory.shift();
+                }
+                state.navHistory = nextHistory;
+                state.navHistoryIndex = state.navHistory.length - 1;
+            }
+        }
+    }
+    updateHistoryNavButtons();
+}
+
+function renderLocationDatalist(info) {
+    if (!els.dsLocationDatalist || !info || !info.cellId) return;
+    const cellId = info.cellId;
+    const seen = new Set();
+    const frag = document.createDocumentFragment();
+    const addOption = (uri, label = "") => {
+        if (!uri || seen.has(uri)) return;
+        seen.add(uri);
+        const opt = document.createElement("option");
+        opt.value = uri;
+        if (label) opt.label = label;
+        frag.appendChild(opt);
+    };
+
+    for (const d of info.datasheets || []) {
+        const uri = d.uri || `ds://${cellId}/datasheets/${d.id}`;
+        addOption(uri, `Datasheet: ${d.name || d.id}${d.active ? " (Active)" : ""}`);
+    }
+    for (const ds of info.datasources || []) {
+        for (const table of ds.tables || []) {
+            addOption(`ds://${cellId}/${ds.id}/${table}`, `SQL: ${ds.id} / ${table}`);
+        }
+    }
+    for (const d of info.derivedDatasources || []) {
+        addOption(`ds://${cellId}/derived:${d.id}/${d.tableName}`, `Derived: ${d.id} / ${d.tableName}`);
+    }
+    for (const rs of info.restDatasources || []) {
+        for (const res of rs.resources || []) {
+            addOption(`ds://${cellId}/rest:${rs.id}/${res.name}`, `REST: rest:${rs.id} / ${res.name}`);
+        }
+        if ((rs.operations || []).length > 0) {
+            addOption(`ds://${cellId}/rest:${rs.id}/Operations`, `REST Ops: rest:${rs.id} / Operations`);
+        }
+    }
+    for (const ds of info.dsDatasources || []) {
+        for (const table of ds.tables || []) {
+            addOption(`ds://${cellId}/ds:${ds.id}/${table}`, `Linked: ds:${ds.id} / ${table}`);
+            if (ds.resourceUri) {
+                const base = String(ds.resourceUri).split(/[?#]/)[0].replace(/\/+$/, "");
+                const p = parseDsUriString(base);
+                const last = p?.segments?.[p.segments.length - 1] || "";
+                const targetUri = (p && (p.segments.length === 1 || (p.segments.length === 2 && p.segments[0].toLowerCase() === "resources")) && last.toLowerCase() !== table.toLowerCase())
+                    ? `${base}/${table}`
+                    : base;
+                addOption(targetUri, `Peer ds:// (${ds.id}): ${table}`);
+            }
+        }
+    }
+    for (const res of info.exposedResources || []) {
+        if (!res.enabled) continue;
+        addOption(res.resourceUri, `Shared (${res.resourceName}): ${res.datasourceId}`);
+        const tbls = (res.includedTables && res.includedTables.length > 0) ? res.includedTables : (res.tables || []);
+        for (const t of tbls) {
+            addOption(`${res.resourceUri}/${t}`, `Shared (${res.resourceName}): ${t}`);
+        }
+    }
+    for (const repo of info.gitRepos || []) {
+        for (const vTable of ["Commits", "Branches", "Source_Files"]) {
+            addOption(`ds://${cellId}/git:${repo}/${vTable}`, `Git: git:${repo} / ${vTable}`);
+        }
+    }
+    addOption(`ds://${cellId}/cell:system/Endpoints`, "Hosted REST Endpoints");
+    addOption(`ds://${cellId}/endpoints`, "Hosted REST Endpoints (alias)");
+    for (const t of info.systemDatasource?.tables || []) {
+        addOption(`ds://${cellId}/cell:system/${t.name}`, `System: ${t.name}`);
+    }
+
+    els.dsLocationDatalist.innerHTML = "";
+    els.dsLocationDatalist.appendChild(frag);
+}
+
+async function openDatasourceTarget(dsIdArg, tableArg = null, options = {}) {
+    const { displayUri = null, queryParams = null } = options;
+    const info = state.cellInfo;
+    if (!info) return { ok: false, error: "Cell info is not loaded yet." };
+
+    const dsId = String(dsIdArg || "").trim();
+    const dsLower = dsId.toLowerCase();
+    const table = tableArg ? String(tableArg).trim() : null;
+
+    if (dsLower === "cell:system") {
+        const sysTables = info.systemDatasource?.tables || [];
+        const targetName = table || "Datasheets";
+        const matched = sysTables.find(t => String(t.name).toLowerCase() === targetName.toLowerCase());
+        if (!matched) {
+            return { ok: false, error: `System table 'cell:system/${targetName}' was not found.` };
+        }
+        const loaded = await openSystemTable(matched.name, matched, { displayUri });
+        return { ok: Boolean(loaded) };
+    }
+
+    if (dsLower.startsWith("derived:")) {
+        const derId = dsId.slice("derived:".length);
+        const derived = (info.derivedDatasources || []).find(
+            d => String(d.id).toLowerCase() === derId.toLowerCase()
+                || String(d.datasourceId || "").toLowerCase() === dsLower
+        );
+        if (!derived) {
+            return { ok: false, error: `Derived datasource '${dsId}' was not found in this Datasheet.` };
+        }
+        if (table && String(derived.tableName).toLowerCase() !== table.toLowerCase()) {
+            return { ok: false, error: `Table '${table}' was not found on derived:${derived.id}.` };
+        }
+        const loaded = await openDerivedTable(derived, { displayUri });
+        return { ok: Boolean(loaded) };
+    }
+
+    if (dsLower.startsWith("rest:")) {
+        const restId = dsId.slice("rest:".length);
+        const rs = (info.restDatasources || []).find(r => String(r.id).toLowerCase() === restId.toLowerCase());
+        if (!rs) {
+            return { ok: false, error: `REST datasource 'rest:${restId}' was not found in this Datasheet.` };
+        }
+        if (table && table.toLowerCase() === "operations" && (rs.operations || []).length > 0) {
+            const loaded = openRestOperationsGrid(rs, { displayUri });
+            return { ok: Boolean(loaded) };
+        }
+        const resources = rs.resources || [];
+        let res = null;
+        if (!table) {
+            res = resources[0] || null;
+            if (!res && (rs.operations || []).length > 0) {
+                const loaded = openRestOperationsGrid(rs, { displayUri });
+                return { ok: Boolean(loaded) };
+            }
+        } else {
+            const tLower = table.toLowerCase();
+            res = resources.find(r => String(r.name || "").toLowerCase() === tLower)
+                || resources.find(r => String(r.path || "").replace(/^\/+/, "").toLowerCase() === tLower);
+        }
+        if (!res) {
+            return { ok: false, error: table ? `REST resource '${table}' was not found on rest:${rs.id}.` : `REST datasource rest:${rs.id} has no resources.` };
+        }
+        if (queryParams && typeof queryParams === "object") {
+            for (const [k, v] of Object.entries(queryParams)) {
+                state.restParamValues[k] = v;
+            }
+        }
+        const loaded = await openRestResource(rs.id, res, { displayUri });
+        return { ok: Boolean(loaded) };
+    }
+
+    if (dsLower.startsWith("git:")) {
+        const repoArg = dsId.slice("git:".length);
+        const repo = (info.gitRepos || []).find(r => String(r).toLowerCase() === repoArg.toLowerCase());
+        if (!repo) {
+            return { ok: false, error: `Git repository 'git:${repoArg}' was not found.` };
+        }
+        const virtualTables = ["Commits", "Branches", "Source_Files"];
+        const targetTable = table || "Commits";
+        const matched = virtualTables.find(t => t.toLowerCase() === targetTable.toLowerCase());
+        if (!matched) {
+            return { ok: false, error: `Git virtual table '${targetTable}' was not found (expected Commits, Branches, or Source_Files).` };
+        }
+        const loaded = await openGitTable(repo, matched, { displayUri });
+        return { ok: Boolean(loaded) };
+    }
+
+    if (dsLower.startsWith("ds:")) {
+        const linkArg = dsId.slice("ds:".length);
+        const linked = (info.dsDatasources || []).find(
+            d => String(d.id).toLowerCase() === linkArg.toLowerCase()
+                || String(d.datasourceId || "").toLowerCase() === dsLower
+        );
+        if (!linked) {
+            return { ok: false, error: `Linked external datasource 'ds:${linkArg}' was not found in this Datasheet.` };
+        }
+        const tables = linked.tables || [];
+        const matched = table
+            ? tables.find(t => String(t).toLowerCase() === table.toLowerCase())
+            : tables[0];
+        if (!matched) {
+            return { ok: false, error: table ? `Table '${table}' was not found in ds:${linked.id}.` : `Linked datasource ds:${linked.id} has no tables.` };
+        }
+        const loaded = await openDsTable(linked, matched, { displayUri });
+        return { ok: Boolean(loaded) };
+    }
+
+    const sqlDs = (info.datasources || []).find(d => String(d.id).toLowerCase() === dsLower);
+    if (sqlDs) {
+        let tables = Array.isArray(sqlDs.tables) ? sqlDs.tables : null;
+        if (!tables || (table && !tables.some(t => String(t).toLowerCase() === table.toLowerCase()))) {
+            const tRes = await apiJson(`/api/v1/datasources/${encodeURIComponent(sqlDs.id)}/tables`, {
+                actionLabel: `List tables for ${sqlDs.id}`,
+                isMutation: false
+            });
+            if (tRes.ok && Array.isArray(tRes.data?.tables)) {
+                tables = tRes.data.tables;
+                sqlDs.tables = tables;
+            }
+        }
+        tables = tables || [];
+        const matched = table
+            ? tables.find(t => String(t).toLowerCase() === table.toLowerCase())
+            : tables[0];
+        if (!matched) {
+            return { ok: false, error: table ? `Table '${table}' was not found in SQL datasource '${sqlDs.id}'.` : `SQL datasource '${sqlDs.id}' has no tables.` };
+        }
+        const loaded = await openSqlTable(sqlDs.id, matched, { displayUri });
+        return { ok: Boolean(loaded) };
+    }
+
+    return { ok: false, error: `Datasource '${dsId}' was not found in the active Datasheet.` };
+}
+
+async function resolveLocalResourceSegments(selfCellId, rawSegments, queryParams = {}, scopedDatasheetId = null) {
+    const info = state.cellInfo;
+    if (!info) return { ok: false, error: "Cell info is not loaded yet." };
+
+    let segments = [...rawSegments];
+    if (segments.length >= 3) {
+        const last = segments[segments.length - 1].toLowerCase();
+        if (last === "rows" || last === "schema") {
+            segments = segments.slice(0, -1);
+        }
+    }
+
+    if (segments.length === 0) {
+        const loaded = await openSystemTable("Datasheets");
+        return { ok: Boolean(loaded) };
+    }
+
+    const scopedPrefix = scopedDatasheetId ? `ds://${selfCellId}/datasheets/${scopedDatasheetId}` : null;
+    const buildScopedDisplayUri = (suffixParts) => (
+        scopedPrefix ? `${scopedPrefix}/${suffixParts.join("/")}` : null
+    );
+
+    const firstLower = segments[0].toLowerCase();
+
+    if (firstLower === "endpoints") {
+        const loaded = await openEndpointsGrid({
+            displayUri: buildScopedDisplayUri(["endpoints"])
+        });
+        return { ok: Boolean(loaded) };
+    }
+
+    if (firstLower === "resources") {
+        if (segments.length < 2) {
+            const hasExposed = (info.systemDatasource?.tables || []).some(t => t.name === "Exposed_Resources");
+            if (hasExposed) {
+                const loaded = await openSystemTable("Exposed_Resources", null, {
+                    displayUri: buildScopedDisplayUri(["resources"])
+                });
+                return { ok: Boolean(loaded) };
+            }
+            return { ok: false, error: "Specify a shared resource name after /resources/." };
+        }
+        const resName = segments[1];
+        const optTable = segments[2] || null;
+        const exposed = (info.exposedResources || []).find(
+            r => String(r.resourceName || "").toLowerCase() === resName.toLowerCase()
+        );
+        if (!exposed) {
+            return { ok: false, error: `Shared resource 'resources/${resName}' was not found on cell '${selfCellId}'.` };
+        }
+        const included = Array.isArray(exposed.includedTables) ? exposed.includedTables : [];
+        const fallbackTables = (included.length > 0 ? included : (exposed.tables || []));
+        let chosenTable = optTable;
+        if (chosenTable) {
+            if (included.length > 0) {
+                const incMatch = included.find(t => String(t).toLowerCase() === chosenTable.toLowerCase());
+                if (!incMatch) {
+                    return { ok: false, error: `Table '${chosenTable}' is not exposed by '${exposed.resourceName}'.` };
+                }
+                chosenTable = incMatch;
+            }
+        } else {
+            chosenTable = fallbackTables[0] || null;
+        }
+        const displayUri = scopedPrefix
+            ? (chosenTable ? `${scopedPrefix}/resources/${exposed.resourceName}/${chosenTable}` : `${scopedPrefix}/resources/${exposed.resourceName}`)
+            : null;
+        return await openDatasourceTarget(exposed.datasourceId, chosenTable, { displayUri, queryParams });
+    }
+
+    if (firstLower.startsWith("rest:") && segments.length > 2) {
+        const restPath = segments.slice(1).join("/");
+        return await openDatasourceTarget(segments[0], restPath, {
+            displayUri: buildScopedDisplayUri(segments),
+            queryParams
+        });
+    }
+
+    const dsCandidate = segments[0];
+    const tableCandidate = segments[1] || null;
+    const directRes = await openDatasourceTarget(dsCandidate, tableCandidate, {
+        displayUri: buildScopedDisplayUri(segments),
+        queryParams
+    });
+    if (directRes.ok) return directRes;
+
+    // Fallback: match bare shared resource name if unique (e.g. ds://cell/<resourceName>[/<table>])
+    if (!dsCandidate.includes(":")) {
+        const exposed = (info.exposedResources || []).find(
+            r => String(r.resourceName || "").toLowerCase() === dsCandidate.toLowerCase()
+        );
+        if (exposed) {
+            return await resolveLocalResourceSegments(
+                selfCellId,
+                ["resources", exposed.resourceName, ...(tableCandidate ? [tableCandidate] : [])],
+                queryParams,
+                scopedDatasheetId
+            );
+        }
+    }
+
+    return directRes;
+}
+
+async function navigateLocalDsSegments(selfCellId, rawSegments, queryParams = {}) {
+    const info = state.cellInfo;
+    if (!info) return { ok: false, error: "Cell info is not loaded yet." };
+
+    if (!rawSegments || rawSegments.length === 0) {
+        const loaded = await openSystemTable("Datasheets");
+        return { ok: Boolean(loaded) };
+    }
+
+    if (rawSegments[0].toLowerCase() === "datasheets") {
+        if (rawSegments.length === 1) {
+            const loaded = await openSystemTable("Datasheets");
+            return { ok: Boolean(loaded) };
+        }
+        const targetWsArg = rawSegments[1];
+        const ws = (info.datasheets || []).find(d => String(d.id).toLowerCase() === targetWsArg.toLowerCase());
+        if (!ws) {
+            return { ok: false, error: `Datasheet '${targetWsArg}' was not found on cell '${selfCellId}'.` };
+        }
+
+        const innerSegments = rawSegments.slice(2);
+        const currentWsId = info.activeDatasheet?.id || "default";
+
+        if (innerSegments.length === 0) {
+            if (ws.id !== currentWsId) {
+                const switched = await activateDatasheet(ws.id, { autoOpenDefault: true });
+                if (!switched) return { ok: false, error: `Failed to activate Datasheet '${ws.id}'.` };
+                return { ok: true };
+            }
+            if (!state.activeView) {
+                return { ok: true };
+            }
+            if (state.activeView.kind === "system" || state.activeView.kind === "endpoints") {
+                saveCurrentViewState();
+                clearWorkspaceGrid({ syncLocation: false });
+                await loadCellInfo({ autoOpenDefault: true });
+                return { ok: true };
+            }
+            return { ok: true };
+        }
+
+        if (ws.id !== currentWsId) {
+            const switched = await activateDatasheet(ws.id, { autoOpenDefault: false });
+            if (!switched) return { ok: false, error: `Failed to activate Datasheet '${ws.id}'.` };
+        }
+        return await resolveLocalResourceSegments(selfCellId, innerSegments, queryParams, ws.id);
+    }
+
+    return await resolveLocalResourceSegments(selfCellId, rawSegments, queryParams, null);
+}
+
+function findMatchingLinkedDs(cleanUriNoQuery, targetCellId, segments) {
+    const linkedList = state.cellInfo?.dsDatasources || [];
+    const targetClean = cleanUriNoQuery.replace(/\/+$/, "").toLowerCase();
+
+    for (const ds of linkedList) {
+        const dsUriClean = String(ds.resourceUri || "").split(/[?#]/)[0].replace(/\/+$/, "").toLowerCase();
+        if (!dsUriClean) continue;
+        if (dsUriClean === targetClean) {
+            return { ds, table: null };
+        }
+        if (targetClean.startsWith(`${dsUriClean}/`)) {
+            const remainder = cleanUriNoQuery.slice(dsUriClean.length + 1).split("/").filter(Boolean);
+            return { ds, table: remainder[0] || null };
+        }
+    }
+
+    if (segments.length >= 2) {
+        const resName = segments[0].toLowerCase() === "resources" ? segments[1] : segments[0];
+        const tableHint = segments[0].toLowerCase() === "resources" ? (segments[2] || null) : (segments[1] || null);
+        const byCell = linkedList.find(ds => {
+            if (!ds.cellId || String(ds.cellId).toLowerCase() !== targetCellId.toLowerCase()) return false;
+            const parsedLinked = parseDsUriString(ds.resourceUri);
+            if (!parsedLinked) return false;
+            const linkedName = parsedLinked.segments[0]?.toLowerCase() === "resources"
+                ? parsedLinked.segments[1]
+                : parsedLinked.segments[0];
+            return linkedName && linkedName.toLowerCase() === resName.toLowerCase();
+        });
+        if (byCell) {
+            return { ds: byCell, table: tableHint };
+        }
+    }
+    return null;
+}
+
+function pickUniqueLinkedDsId(suggestedId, targetCellId, segments) {
+    const rawBase = suggestedId || (segments[0]?.toLowerCase() === "resources" ? segments[1] : segments[0]) || targetCellId || "external";
+    const base = String(rawBase).replace(/[^a-zA-Z0-9_-]/g, "-").replace(/^-+|-+$/g, "") || "external";
+    const existingIds = new Set((state.cellInfo?.dsDatasources || []).map(d => String(d.id).toLowerCase()));
+    if (!existingIds.has(base.toLowerCase())) return base;
+    let idx = 2;
+    while (existingIds.has(`${base}-${idx}`.toLowerCase())) {
+        idx += 1;
+    }
+    return `${base}-${idx}`;
+}
+
+async function navigateRemoteDsUri(parsed) {
+    const { cellId: targetCellId, segments, cleanUriNoQuery, raw } = parsed;
+    const existingMatch = findMatchingLinkedDs(cleanUriNoQuery, targetCellId, segments);
+    if (existingMatch) {
+        const { ds, table } = existingMatch;
+        const tables = ds.tables || [];
+        const resolvedTable = table
+            ? tables.find(t => String(t).toLowerCase() === table.toLowerCase())
+            : tables[0];
+        if (!resolvedTable) {
+            return { ok: false, error: table ? `Table '${table}' not found in linked datasource '${ds.datasourceId}'.` : `Linked datasource '${ds.datasourceId}' has no tables.` };
+        }
+        const loaded = await openDsTable(ds, resolvedTable, { displayUri: cleanUriNoQuery });
+        return { ok: Boolean(loaded) };
+    }
+
+    const previewRes = await apiJson("/api/v1/ds/preview", {
+        method: "POST",
+        body: JSON.stringify({ resourceUri: cleanUriNoQuery }),
+        actionLabel: `Resolve ${cleanUriNoQuery}`,
+        isMutation: false
+    });
+    if (!previewRes.ok) {
+        const peerMap = state.cellInfo?.peers || {};
+        const knownPeer = Object.keys(peerMap).some(k => k.toLowerCase() === targetCellId.toLowerCase());
+        const errMsg = previewRes.data?.error || `Unable to resolve ${cleanUriNoQuery} (${previewRes.status}).`;
+        if (!knownPeer && typeof openLinkDsModal === "function") {
+            openLinkDsModal();
+            if (els.dsResourceUri) {
+                els.dsResourceUri.value = raw;
+                updatePeerUrlHint();
+            }
+            if (els.dsError) {
+                els.dsError.textContent = `${errMsg} Enter the peer Cell Base URL to link it.`;
+                els.dsError.classList.remove("hidden");
+            }
+            if (els.dsPeerBaseUrl) els.dsPeerBaseUrl.focus();
+        }
+        return { ok: false, error: errMsg };
+    }
+
+    const preview = previewRes.data || {};
+    const linkId = pickUniqueLinkedDsId(preview.suggestedId, targetCellId, segments);
+    const linkRes = await apiJson("/api/v1/ds", {
+        method: "POST",
+        body: JSON.stringify({ resourceUri: cleanUriNoQuery, id: linkId }),
+        actionLabel: `Open external ${cleanUriNoQuery}`,
+        isMutation: true
+    });
+    if (!linkRes.ok) {
+        return { ok: false, error: linkRes.data?.error || `Failed to link ${cleanUriNoQuery} (${linkRes.status})` };
+    }
+
+    await loadCellInfo({ autoOpenDefault: false });
+    const linked = (state.cellInfo?.dsDatasources || []).find(d => d.id === linkRes.data?.id);
+    if (!linked || !Array.isArray(linked.tables) || linked.tables.length === 0) {
+        return { ok: false, error: `Linked ${cleanUriNoQuery}, but it returned no tables.` };
+    }
+
+    const segTable = segments.length >= 3 && segments[0].toLowerCase() === "resources"
+        ? segments[2]
+        : (segments.length >= 2 && segments[0].toLowerCase() !== "resources" ? segments[1] : null);
+    const resolvedTable = (segTable && linked.tables.find(t => String(t).toLowerCase() === segTable.toLowerCase()))
+        || linked.tables[0];
+
+    const loaded = await openDsTable(linked, resolvedTable, { displayUri: cleanUriNoQuery });
+    if (loaded) {
+        showBanner("ok", `Opened external ${cleanUriNoQuery} as ds:${linked.id}.`);
+    }
+    return { ok: Boolean(loaded) };
+}
+
+async function navigateToDsUri(rawUri, options = {}) {
+    const { fromHistory = false, targetDatasheetId = null } = options;
+    const parsed = parseDsUriString(rawUri);
+    if (!parsed) {
+        setLocationInvalid(true);
+        showBanner("error", "Enter a valid ds:// URI (e.g. ds://<cellId>/datasheets/<id> or ds://<cellId>/<datasource>/<table>).");
+        return false;
+    }
+
+    if (!state.cellInfo) {
+        const infoOk = await loadCellInfo({ autoOpenDefault: false });
+        if (!infoOk) return false;
+    }
+
+    if (fromHistory) {
+        state.isApplyingHistoryNav = true;
+    }
+
+    try {
+        const selfCellId = state.cellInfo?.cellId || "";
+        const isSelf = !selfCellId || parsed.cellId.toLowerCase() === selfCellId.toLowerCase();
+
+        if (fromHistory && targetDatasheetId) {
+            const currentWs = state.cellInfo?.activeDatasheet?.id || "default";
+            const isDatasheetRoute = isSelf && parsed.segments[0]?.toLowerCase() === "datasheets";
+            if (!isDatasheetRoute && targetDatasheetId !== currentWs) {
+                await activateDatasheet(targetDatasheetId, { autoOpenDefault: false });
+            }
+        }
+
+        const result = isSelf
+            ? await navigateLocalDsSegments(selfCellId, parsed.segments, parsed.queryParams)
+            : await navigateRemoteDsUri(parsed);
+
+        if (!result || !result.ok) {
+            setLocationInvalid(true);
+            if (result?.error) {
+                showBanner("error", result.error);
+            }
+            return false;
+        }
+
+        setLocationInvalid(false);
+        syncLocationBar({ force: true, recordHistory: !fromHistory });
+        return true;
+    } finally {
+        if (fromHistory) {
+            state.isApplyingHistoryNav = false;
+            updateHistoryNavButtons();
+        }
+    }
+}
+
+async function navigateHistoryBy(delta) {
+    const nextIndex = state.navHistoryIndex + delta;
+    if (nextIndex < 0 || nextIndex >= state.navHistory.length) return false;
+    const entry = state.navHistory[nextIndex];
+    if (!entry || !entry.uri) return false;
+
+    const prevIndex = state.navHistoryIndex;
+    state.navHistoryIndex = nextIndex;
+    updateHistoryNavButtons();
+
+    const ok = await navigateToDsUri(entry.uri, {
+        fromHistory: true,
+        targetDatasheetId: entry.datasheetId || null
+    });
+    if (!ok) {
+        state.navHistoryIndex = prevIndex;
+        updateHistoryNavButtons();
+    }
+    return ok;
+}
+
+if (els.dsLocationForm) {
+    els.dsLocationForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        void navigateToDsUri(els.dsLocationInput?.value || "");
+    });
+}
+if (els.dsLocationInput) {
+    els.dsLocationInput.addEventListener("input", () => {
+        setLocationInvalid(false);
+    });
+    els.dsLocationInput.addEventListener("focus", () => {
+        els.dsLocationInput.select();
+    });
+    els.dsLocationInput.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+            e.preventDefault();
+            setLocationInvalid(false);
+            els.dsLocationInput.value = getCurrentResourceUri();
+            els.dsLocationInput.blur();
+        }
+    });
+}
+if (els.dsLocationCopyBtn) {
+    els.dsLocationCopyBtn.addEventListener("click", async () => {
+        const uri = getCurrentResourceUri() || (els.dsLocationInput?.value || "").trim();
+        if (!uri) return;
+        await copyText(uri);
+        els.dsLocationCopyBtn.textContent = "Copied";
+        els.dsLocationCopyBtn.classList.add("copied");
+        window.setTimeout(() => {
+            if (els.dsLocationCopyBtn) {
+                els.dsLocationCopyBtn.textContent = "Copy";
+                els.dsLocationCopyBtn.classList.remove("copied");
+            }
+        }, 1200);
+        showBanner("ok", `Copied ${uri}`);
+    });
+}
+if (els.locBackBtn) {
+    els.locBackBtn.addEventListener("click", () => void navigateHistoryBy(-1));
+}
+if (els.locForwardBtn) {
+    els.locForwardBtn.addEventListener("click", () => void navigateHistoryBy(1));
+}
+if (els.locHomeBtn) {
+    els.locHomeBtn.addEventListener("click", () => {
+        const cellId = state.cellInfo?.cellId || "cell";
+        void navigateToDsUri(`ds://${cellId}/datasheets`);
+    });
+}
 
 async function bootstrapApp() {
     const iam = await refreshIamStatus();

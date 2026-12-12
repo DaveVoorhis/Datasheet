@@ -147,6 +147,11 @@ public class McpResourceProvider {
         String cellId = config.cellId();
         return List.of(
                 templateEntry(
+                        "ds://" + cellId + "/datasheets/{datasheetId}",
+                        "Datasheet Workspace Manifest",
+                        "Inspect a persisted Datasheet workspace manifest by ID.",
+                        "application/json"),
+                templateEntry(
                         "ds://" + cellId + "/{datasourceId}/{tableName}/schema",
                         "Datasheet Table Schema",
                         "Inspect TableMetadata (columns, types, primary keys, hooks) for any table.",
@@ -207,6 +212,10 @@ public class McpResourceProvider {
 
         if (segments.size() == 1 && "datasheet".equalsIgnoreCase(segments.getFirst())) {
             return List.of(jsonContent(rawUri, datasheetManager.getActiveManifest().redactedCopy()));
+        }
+
+        if (segments.size() == 2 && "datasheets".equalsIgnoreCase(segments.get(0))) {
+            return List.of(jsonContent(rawUri, datasheetManager.exportDatasheet(segments.get(1), true)));
         }
 
         if (segments.size() == 2

@@ -140,6 +140,7 @@ public class DatasheetManager {
         m.put("name", activeName);
         m.put("description", activeDescription);
         m.put("createdAt", activeCreatedAt);
+        m.put("uri", org.reldb.datasheet.cell.sdk.CellUri.forDatasheet(config.cellId(), activeId).toString());
         return m;
     }
 
@@ -154,6 +155,7 @@ public class DatasheetManager {
                 item.put("id", m.id());
                 item.put("name", m.name());
                 item.put("description", m.description());
+                item.put("uri", org.reldb.datasheet.cell.sdk.CellUri.forDatasheet(config.cellId(), m.id()).toString());
                 item.put("active", m.id().equals(activeId));
                 item.put("createdAt", m.createdAt());
                 item.put("updatedAt", m.updatedAt());

@@ -120,6 +120,8 @@ public class CellEngineServer implements AutoCloseable {
     private HttpServer httpServer;
     @Getter
     private int actualPort;
+    @Getter
+    private String selfUrl;
 
     public CellEngineServer(CellConfig config) {
         this.config = config;
@@ -240,7 +242,7 @@ public class CellEngineServer implements AutoCloseable {
         this.actualPort = httpServer.actualPort();
 
         String displayHost = "0.0.0.0".equals(config.host()) ? "localhost" : config.host();
-        String selfUrl = "http://" + displayHost + ":" + actualPort;
+        this.selfUrl = "http://" + displayHost + ":" + actualPort;
         cellRegistry.register(config.cellId(), selfUrl);
         if (logicExecutor instanceof CompositeLogicExecutor composite) {
             composite.setCellApiBaseUrl(selfUrl);

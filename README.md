@@ -67,10 +67,10 @@ mvn -pl engine test -Dtest=WebUiPlaywrightTest
 Start a local Cell Engine (automatically seeds a SQLite `Inventory` table, a JGit `cell-logic` repository containing `PriceGuardPlugin.java` and a versioned `endpoints.json` route manifest, attaches `PriceGuardPlugin` to `Inventory.price`, and mounts 8 hosted REST endpoints):
 
 ```bash
-java -jar engine/target/datasheet-engine-0.1.0-SNAPSHOT-all.jar
+java -jar engine/target/datasheet-engine-0.1.0-SNAPSHOT-all.jar --open
 ```
 
-Open **http://localhost:8080/** to explore the **Single Pane of Glass** Grid UI:
+Passing `--open` (or `--open-browser`, or setting `DATASHEET_OPEN_BROWSER=true`) automatically opens **http://localhost:8080/** (or the configured `DATASHEET_HOST`/`DATASHEET_PORT`) in your default browser once the server is listening. Omit `--open` to start headless and open **http://localhost:8080/** manually to explore the **Single Pane of Glass** Grid UI:
 - **`ds://` Browser Location Bar & Collapsible Sidebar:** Navigate directly to any `ds://<cell-id>/...` resource (Datasheet workspaces, tables, row keys, hosted endpoints, or Git files) using the top location bar with autocomplete, **Back**/`Forward`/**Home** history buttons, and **Copy**. Use the sidebar toggle handle to collapse/expand the navigation pane and maximize grid space.
 - **Live Streaming Sync & Binary Wire Protocols:** Look at the **Live: WS** status pill above the grid—changes made via REST, MCP, hosted endpoints, or peer Cells push over `/api/v1/ws/grid` (with automatic SSE `/api/v1/stream/events` fallback) and refresh the grid automatically; click the pill to pause/resume. Data/query/endpoint routes also support **CBOR** (`application/cbor`) and **MessagePack** (`application/msgpack`) via `Content-Type`, `Accept`, or `?format=cbor|msgpack`.
 - **Datasheet Workspaces:** Switch between persisted Datasheets in the sidebar dropdown, click **+ New** to create a blank or cloned workspace, or click **Manage** to rename, mount an existing directory, export (with secrets redacted), import, or delete workspaces.
@@ -273,6 +273,7 @@ DATASHEET_JS_WORKER_URL=http://localhost:9092 \
 | `DATASHEET_JWKS_JSON` / `_FILE` | *(empty)* | Offline JWKS JSON (inline or path; also auto-loads `<dataDir>/jwks.json`) |
 | `DATASHEET_JWT_ISSUER` / `_AUDIENCE` | *(empty)* | Expected `iss` / `aud` claim validation when configured |
 | `DATASHEET_MCP_STDIO` | `false` | Run MCP JSON-RPC 2.0 over `stdin`/`stdout` (equivalent to `--mcp-stdio`) |
+| `DATASHEET_OPEN_BROWSER` | `false` | Automatically open the UI URL in the default browser on startup (equivalent to `--open` / `--open-browser`; ignored in `--mcp-stdio` mode) |
 
 Worker processes also accept `DATASHEET_WORKER_PORT`, `DATASHEET_PLUGIN_DIR`, `DATASHEET_BUILTIN_PLUGIN_DIR` (Python/JS), `DATASHEET_CELL_ID`, `DATASHEET_CELL_API_URL` (fallback if `X-Cell-Api-Url` header is omitted), and `DATASHEET_AUTH_TOKEN`.
 

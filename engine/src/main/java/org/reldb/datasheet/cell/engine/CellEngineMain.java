@@ -7,17 +7,23 @@ import org.slf4j.LoggerFactory;
 
 import java.io.InputStream;
 import java.io.PrintStream;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 
 /**
  * Main entry point for starting a standalone Datasheet Cell Engine,
  * or running as a local MCP stdio server ({@code --mcp-stdio}).
+ *
+ * <p>Pass {@code --open} (or {@code --open-browser}, or set
+ * {@code DATASHEET_OPEN_BROWSER=true}) to automatically launch the default
+ * web browser once the HTTP server is listening.
  */
 public final class CellEngineMain {
 
     public static void main(String[] args) throws Exception {
-        boolean stdioMode = hasMcpStdioFlag(args)
-                || Boolean.parseBoolean(System.getenv().getOrDefault("DATASHEET_MCP_STDIO", "false"));
+        Map<String, String> env = System.getenv();
+        boolean stdioMode = isStdioMode(args, env);
+        boolean openBrowser = !stdioMode && shouldOpenBrowser(args, env);
 
         InputStream protocolIn = System.in;
         PrintStream protocolOut = System.out;
@@ -57,19 +63,37 @@ public final class CellEngineMain {
                 }
             }, "cell-engine-shutdown"));
             server.start();
+            if (openBrowser) {
+                BrowserLauncher.openAsync(server.getSelfUrl());
+            }
             shutdownLatch.await();
         } finally {
             closedLatch.countDown();
         }
     }
 
-    private static boolean hasMcpStdioFlag(String[] args) {
+    static boolean isStdioMode(String[] args, Map<String, String> env) {
+        return hasAnyFlag(args, "--mcp-stdio")
+                || Boolean.parseBoolean(env.getOrDefault("DATASHEET_MCP_STDIO", "false"));
+    }
+
+    static boolean shouldOpenBrowser(String[] args, Map<String, String> env) {
+        if (isStdioMode(args, env)) {
+            return false;
+        }
+        return hasAnyFlag(args, "--open", "--open-browser")
+                || Boolean.parseBoolean(env.getOrDefault("DATASHEET_OPEN_BROWSER", "false"));
+    }
+
+    private static boolean hasAnyFlag(String[] args, String... flags) {
         if (args == null) {
             return false;
         }
         for (String arg : args) {
-            if ("--mcp-stdio".equalsIgnoreCase(arg)) {
-                return true;
+            for (String flag : flags) {
+                if (flag.equalsIgnoreCase(arg)) {
+                    return true;
+                }
             }
         }
         return false;

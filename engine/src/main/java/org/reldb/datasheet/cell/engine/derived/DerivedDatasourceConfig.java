@@ -29,7 +29,10 @@ public record DerivedDatasourceConfig(
         @JsonProperty("materialized") boolean materialized,
         @JsonProperty("editable") boolean editable,
         @JsonProperty("readOnly") boolean readOnly,
-        @JsonProperty("description") String description) {
+        @JsonProperty("description") String description,
+        @JsonProperty("definitionMode") DerivedDefinitionMode definitionMode,
+        @JsonProperty("graph") DerivedGraphSpec graph,
+        @JsonProperty("qbe") DerivedQbeSpec qbe) {
 
     public enum DerivationKind {
         /** Runs {@code sql} directly against a single queryable {@code sourceDatasourceId}. */
@@ -66,6 +69,22 @@ public record DerivedDatasourceConfig(
         }
     }
 
+    public DerivedDatasourceConfig(
+            String id,
+            String tableName,
+            DerivationKind kind,
+            String sourceDatasourceId,
+            List<DerivedInput> inputs,
+            String sql,
+            String primaryKeyColumn,
+            boolean materialized,
+            boolean editable,
+            boolean readOnly,
+            String description) {
+        this(id, tableName, kind, sourceDatasourceId, inputs, sql, primaryKeyColumn,
+                materialized, editable, readOnly, description, DerivedDefinitionMode.SQL, null, null);
+    }
+
     @JsonCreator
     public DerivedDatasourceConfig {
         if (id == null || id.isBlank()) {
@@ -78,14 +97,31 @@ public record DerivedDatasourceConfig(
                 ? null
                 : sourceDatasourceId.trim();
         inputs = inputs == null ? List.of() : List.copyOf(inputs);
-        if (sql == null || sql.isBlank()) {
+        definitionMode = definitionMode == null
+                ? (graph != null ? DerivedDefinitionMode.GRAPH
+                : (qbe != null ? DerivedDefinitionMode.QBE : DerivedDefinitionMode.SQL))
+                : definitionMode;
+        boolean hasVisualDef = (definitionMode == DerivedDefinitionMode.GRAPH && graph != null)
+                || (definitionMode == DerivedDefinitionMode.QBE && qbe != null);
+        if ((sql == null || sql.isBlank()) && !hasVisualDef) {
             throw new IllegalArgumentException("Derived datasource SQL must not be blank");
         }
-        sql = sql.trim();
+        sql = sql == null ? "" : sql.trim();
         primaryKeyColumn = (primaryKeyColumn == null || primaryKeyColumn.isBlank())
                 ? null
                 : primaryKeyColumn.trim();
         description = (description == null || description.isBlank()) ? null : description.trim();
+    }
+
+    public DerivedDatasourceConfig withCompiledSql(
+            DerivationKind compiledKind,
+            String compiledSourceDsId,
+            List<DerivedInput> compiledInputs,
+            String compiledSql) {
+        return new DerivedDatasourceConfig(
+                id, tableName, compiledKind, compiledSourceDsId, compiledInputs, compiledSql,
+                primaryKeyColumn, materialized, editable, readOnly, description,
+                definitionMode, graph, qbe);
     }
 
     public String fullDatasourceId() {

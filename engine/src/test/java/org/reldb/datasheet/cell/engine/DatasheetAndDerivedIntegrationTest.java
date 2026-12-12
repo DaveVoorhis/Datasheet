@@ -648,6 +648,104 @@ class DatasheetAndDerivedIntegrationTest {
         }
     }
 
+    @Test
+    void graphAndQbeDerivedModesTranslatePersistAndExecuteViaRestAndMcp(@TempDir Path tempDir) throws Exception {
+        String baseUrl;
+        try (CellEngineServer server = new CellEngineServer(new CellConfig("modes-cell", "127.0.0.1", 0, tempDir, true, null));
+             HttpClient http = HttpClient.newHttpClient()) {
+            server.start();
+            baseUrl = "http://127.0.0.1:" + server.getActualPort();
+            String mcpUrl = baseUrl + "/mcp";
+
+            // 1. Create a derived datasource via REST in GRAPH mode (without supplying raw SQL!)
+            Map<String, Object> graphSpec = Map.of(
+                    "nodes", List.of(
+                            Map.of("id", "n1", "op", "RELATION", "x", 20, "y", 40,
+                                    "params", Map.of("datasourceId", "demo-sqlite", "tableName", "Inventory", "alias", "inv")),
+                            Map.of("id", "n2", "op", "RESTRICT", "x", 240, "y", 40,
+                                    "params", Map.of("predicate", "stock < 100")),
+                            Map.of("id", "n3", "op", "EXTEND", "x", 460, "y", 40,
+                                    "params", Map.of("extensions", List.of(Map.of("alias", "stock_val", "expression", "price * stock")))),
+                            Map.of("id", "n4", "op", "PROJECT", "x", 680, "y", 40,
+                                    "params", Map.of("mode", "INCLUDE", "columns", List.of("id", "sku", "name", "stock_val"), "distinct", false))
+                    ),
+                    "edges", List.of(
+                            Map.of("fromNodeId", "n1", "fromPort", "out", "toNodeId", "n2", "toPort", "in"),
+                            Map.of("fromNodeId", "n2", "fromPort", "out", "toNodeId", "n3", "toPort", "in"),
+                            Map.of("fromNodeId", "n3", "fromPort", "out", "toNodeId", "n4", "toPort", "in")
+                    ),
+                    "outputNodeId", "n4");
+
+            JsonNode createdGraph = postJson(http, baseUrl + "/api/v1/derived", 201, Map.of(
+                    "id", "graph-low-stock",
+                    "tableName", "GraphLowStock",
+                    "definitionMode", "GRAPH",
+                    "graph", graphSpec,
+                    "materialized", false));
+            assertEquals("GRAPH", createdGraph.path("definitionMode").asText());
+            assertTrue(createdGraph.path("sql").asText().contains("price * stock AS stock_val"));
+
+            JsonNode graphRows = getJson(http, baseUrl + "/api/v1/derived/graph-low-stock/tables/GraphLowStock/rows");
+            assertEquals(2, graphRows.path("rows").size());
+            assertTrue(graphRows.path("rows").get(0).has("stock_val"));
+
+            // 2. Translate SQL -> QBE via REST /api/v1/derived/translate
+            JsonNode translated = postJson(http, baseUrl + "/api/v1/derived/translate", 200, Map.of(
+                    "sourceMode", "SQL",
+                    "targetMode", "QBE",
+                    "kind", "CROSS_SOURCE_SQL",
+                    "inputs", List.of(Map.of("alias", "inv", "datasourceId", "demo-sqlite", "tableName", "Inventory")),
+                    "sql", "SELECT id, sku, stock FROM inv WHERE stock < 100 ORDER BY id ASC"));
+            assertEquals("QBE", translated.path("mode").asText());
+            assertTrue(translated.path("lossless").asBoolean());
+            assertEquals(1, translated.path("qbe").path("tables").size());
+
+            // 3. Create derived datasource in QBE mode via MCP & verify translate_derived_definition tool
+            JsonNode mcpQbe = callMcpTool(http, mcpUrl, 1, "create_derived_datasource", Map.of(
+                    "id", "qbe-electronics",
+                    "tableName", "QbeElectronics",
+                    "definitionMode", "QBE",
+                    "qbe", Map.of(
+                            "tables", List.of(Map.of(
+                                    "id", "t1",
+                                    "alias", "inv",
+                                    "datasourceId", "demo-sqlite",
+                                    "tableName", "Inventory",
+                                    "rows", List.of(Map.of("negated", false, "cells", Map.of(
+                                            "id", "P.AO.",
+                                            "sku", "P.",
+                                            "category", "= 'Electronics'",
+                                            "price", "P."))))),
+                            "distinct", false)));
+            assertEquals("QBE", mcpQbe.path("structuredContent").path("definitionMode").asText());
+
+            JsonNode qbeRows = getJson(http, baseUrl + "/api/v1/derived/qbe-electronics/tables/QbeElectronics/rows");
+            assertEquals(2, qbeRows.path("rows").size());
+
+            JsonNode mcpTrans = callMcpTool(http, mcpUrl, 2, "translate_derived_definition", Map.of(
+                    "sourceMode", "QBE",
+                    "targetMode", "GRAPH",
+                    "qbe", mcpQbe.path("structuredContent").path("qbe")));
+            assertEquals("GRAPH", mcpTrans.path("structuredContent").path("mode").asText());
+            assertTrue(mcpTrans.path("structuredContent").path("graph").path("nodes").size() >= 3);
+        }
+
+        // 4. Restart server and verify GRAPH & QBE definitions persisted in manifest.json
+        try (CellEngineServer restarted = new CellEngineServer(new CellConfig("modes-cell", "127.0.0.1", 0, tempDir, true, null));
+             HttpClient http = HttpClient.newHttpClient()) {
+            restarted.start();
+            baseUrl = "http://127.0.0.1:" + restarted.getActualPort();
+
+            JsonNode gMeta = getJson(http, baseUrl + "/api/v1/derived/graph-low-stock");
+            assertEquals("GRAPH", gMeta.path("definitionMode").asText());
+            assertEquals(4, gMeta.path("graph").path("nodes").size());
+
+            JsonNode qMeta = getJson(http, baseUrl + "/api/v1/derived/qbe-electronics");
+            assertEquals("QBE", qMeta.path("definitionMode").asText());
+            assertEquals(1, qMeta.path("qbe").path("tables").size());
+        }
+    }
+
     // ==================== HTTP & MCP Helpers ====================
 
     private static JsonNode getJson(HttpClient http, String url) throws Exception {

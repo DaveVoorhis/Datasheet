@@ -80,6 +80,7 @@ public class DerivedDataService implements AutoCloseable {
     }
 
     public DerivedDatasourceConfig createOrUpdate(DerivedDatasourceConfig config, boolean refreshIfMaterialized) throws Exception {
+        config = DerivedDefinitionTranslator.synchronizeConfig(config, this::resolveColumns);
         validateConfig(config);
         checkForCycles(config);
 
@@ -97,6 +98,7 @@ public class DerivedDataService implements AutoCloseable {
     }
 
     public Map<String, Object> preview(DerivedDatasourceConfig config) throws Exception {
+        config = DerivedDefinitionTranslator.synchronizeConfig(config, this::resolveColumns);
         validateConfig(config);
         QueryResult raw = evaluateRaw(config);
         TableMetadata schema = buildVirtualSchema(config, raw);
@@ -109,7 +111,38 @@ public class DerivedDataService implements AutoCloseable {
         out.put("rows", sampleRows);
         out.put("rowCount", raw.getRows().size());
         out.put("truncated", raw.getRows().size() > 100);
+        out.put("compiledSql", config.sql());
+        out.put("compiledKind", config.kind().name());
+        out.put("compiledInputs", config.inputs());
         return out;
+    }
+
+    public DerivedDefinitionTranslator.TranslationResult translateDefinition(
+            DerivedDefinitionMode sourceMode,
+            DerivedDefinitionMode targetMode,
+            DerivedDatasourceConfig.DerivationKind kind,
+            String sourceDatasourceId,
+            List<DerivedDatasourceConfig.DerivedInput> inputs,
+            String sql,
+            DerivedGraphSpec graph,
+            DerivedQbeSpec qbe) {
+        return DerivedDefinitionTranslator.translate(
+                sourceMode, targetMode, kind, sourceDatasourceId, inputs, sql, graph, qbe, this::resolveColumns);
+    }
+
+    public List<String> resolveColumns(String datasourceId, String tableName) {
+        if (datasourceId == null || datasourceId.isBlank() || tableName == null || tableName.isBlank()) {
+            return List.of();
+        }
+        try {
+            GridDataProvider provider = providerRegistry.resolve(datasourceId);
+            String canonical = provider.canonicalizeDatasourceId(datasourceId);
+            TableMetadata meta = provider.inspectTable(canonical, tableName);
+            return meta.columns().stream().map(ColumnMetadata::name).toList();
+        } catch (Exception e) {
+            log.debug("Could not resolve columns for {}/{}: {}", datasourceId, tableName, e.getMessage());
+            return List.of();
+        }
     }
 
     public DerivedDatasourceCatalog.Entry refresh(String id) throws Exception {

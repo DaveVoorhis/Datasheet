@@ -17,6 +17,10 @@ import org.reldb.datasheet.cell.engine.datasheet.DatasheetManifest;
 import org.reldb.datasheet.cell.engine.derived.DerivedDataService;
 import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceConfig;
+import org.reldb.datasheet.cell.engine.derived.DerivedDefinitionMode;
+import org.reldb.datasheet.cell.engine.derived.DerivedDefinitionTranslator;
+import org.reldb.datasheet.cell.engine.derived.DerivedGraphSpec;
+import org.reldb.datasheet.cell.engine.derived.DerivedQbeSpec;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDispatcher;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointRegistry;
@@ -359,35 +363,41 @@ public class McpToolRegistry {
         register(new ToolSpec(
                 "create_derived_datasource",
                 "Create Derived Datasource",
-                "Create or preview a derived datasource ('derived:<id>') from existing datasources via single-source SQL_QUERY or heterogeneous CROSS_SOURCE_SQL (joining SQL, REST, ds://, Git, derived, or system tables). Supports live virtual or materialized (and optionally editable) SQLite snapshots.",
+                "Create or preview a derived datasource ('derived:<id>') from existing datasources via SQL (SQL_QUERY / CROSS_SOURCE_SQL), Date & Darwen relational Graph (GRAPH), or Query-by-Example (QBE). Supports live virtual or materialized (and optionally editable) SQLite snapshots.",
                 schema(Map.ofEntries(
                         Map.entry("id", prop("string", "Derived datasource ID (mounted as 'derived:<id>')")),
                         Map.entry("tableName", prop("string", "Exposed table name (default: 'Data')")),
-                        Map.entry("kind", Map.of("type", "string", "enum", List.of("SQL_QUERY", "CROSS_SOURCE_SQL"), "description", "Derivation mode")),
+                        Map.entry("definitionMode", Map.of("type", "string", "enum", List.of("SQL", "GRAPH", "QBE"), "description", "Authoring mode (default: SQL)")),
+                        Map.entry("kind", Map.of("type", "string", "enum", List.of("SQL_QUERY", "CROSS_SOURCE_SQL"), "description", "Derivation execution kind")),
                         Map.entry("sourceDatasourceId", prop("string", "Query-capable datasource ID for SQL_QUERY")),
                         Map.entry("inputs", prop("array", "Array of { alias, datasourceId, tableName, queryParams } inputs for CROSS_SOURCE_SQL")),
-                        Map.entry("sql", prop("string", "Read-only SELECT / WITH / VALUES SQL query producing the derived rows")),
+                        Map.entry("sql", prop("string", "Read-only SELECT / WITH / VALUES SQL query (optional if graph or qbe is supplied)")),
+                        Map.entry("graph", prop("object", "Relational algebra graph spec { nodes, edges, outputNodeId } when definitionMode='GRAPH'")),
+                        Map.entry("qbe", prop("object", "Query-by-Example spec { tables, computedColumns, conditionBox, distinct, limit } when definitionMode='QBE'")),
                         Map.entry("primaryKeyColumn", prop("string", "Optional primary key column name in result")),
                         Map.entry("materialized", prop("boolean", "Persist result as refreshable SQLite snapshot (default: false)")),
                         Map.entry("editable", prop("boolean", "Allow hook-guarded row edits when materialized (default: false)")),
                         Map.entry("readOnly", prop("boolean", "Force read-only (default: false)")),
                         Map.entry("description", prop("string", "Optional description")),
                         Map.entry("previewOnly", prop("boolean", "If true, evaluate and return schema/sample rows without saving (default: false)"))
-                ), List.of("id", "sql")),
+                ), List.of("id")),
                 writeHints(false),
                 this::handleCreateDerivedDatasource));
 
         register(new ToolSpec(
                 "update_derived_datasource",
                 "Update Derived Datasource",
-                "Edit an existing derived datasource's query, inputs, tableName, materialization, or editability flags.",
+                "Edit an existing derived datasource's query, relational graph, QBE definition, inputs, tableName, materialization, or editability flags.",
                 schema(Map.ofEntries(
                         Map.entry("id", prop("string", "Derived datasource ID (with or without 'derived:' prefix)")),
                         Map.entry("tableName", prop("string", "Updated table name")),
+                        Map.entry("definitionMode", Map.of("type", "string", "enum", List.of("SQL", "GRAPH", "QBE"), "description", "Updated authoring mode")),
                         Map.entry("kind", Map.of("type", "string", "enum", List.of("SQL_QUERY", "CROSS_SOURCE_SQL"), "description", "Updated derivation kind")),
                         Map.entry("sourceDatasourceId", prop("string", "Updated sourceDatasourceId")),
                         Map.entry("inputs", prop("array", "Updated CROSS_SOURCE_SQL inputs")),
                         Map.entry("sql", prop("string", "Updated SELECT / WITH / VALUES SQL")),
+                        Map.entry("graph", prop("object", "Updated relational algebra graph spec")),
+                        Map.entry("qbe", prop("object", "Updated Query-by-Example spec")),
                         Map.entry("primaryKeyColumn", prop("string", "Updated primary key column")),
                         Map.entry("materialized", prop("boolean", "Toggle materialized SQLite persistence")),
                         Map.entry("editable", prop("boolean", "Toggle row editing when materialized")),
@@ -397,6 +407,23 @@ public class McpToolRegistry {
                 ), List.of("id")),
                 writeHints(false),
                 this::handleUpdateDerivedDatasource));
+
+        register(new ToolSpec(
+                "translate_derived_definition",
+                "Translate Derived Definition Mode",
+                "Convert a derived datasource definition interchangeably between SQL, Date & Darwen relational Graph (GRAPH), and Query-by-Example (QBE).",
+                schema(Map.ofEntries(
+                        Map.entry("sourceMode", Map.of("type", "string", "enum", List.of("SQL", "GRAPH", "QBE"), "description", "Source definition mode")),
+                        Map.entry("targetMode", Map.of("type", "string", "enum", List.of("SQL", "GRAPH", "QBE"), "description", "Target definition mode")),
+                        Map.entry("kind", Map.of("type", "string", "enum", List.of("SQL_QUERY", "CROSS_SOURCE_SQL"), "description", "Derivation kind")),
+                        Map.entry("sourceDatasourceId", prop("string", "Source datasource ID for SQL_QUERY")),
+                        Map.entry("inputs", prop("array", "CROSS_SOURCE_SQL inputs")),
+                        Map.entry("sql", prop("string", "SQL query when sourceMode is SQL")),
+                        Map.entry("graph", prop("object", "Relational graph spec when sourceMode is GRAPH")),
+                        Map.entry("qbe", prop("object", "QBE spec when sourceMode is QBE"))
+                ), List.of("sourceMode", "targetMode")),
+                readOnlyHints(),
+                this::handleTranslateDerivedDefinition));
 
         register(new ToolSpec(
                 "refresh_derived_datasource",
@@ -1212,11 +1239,25 @@ public class McpToolRegistry {
         boolean editable = args.has("editable") ? args.get("editable").asBoolean() : existing.editable();
         boolean readOnly = args.has("readOnly") ? args.get("readOnly").asBoolean() : existing.readOnly();
         String description = args.has("description") ? optText(args, "description") : existing.description();
+        DerivedDefinitionMode defMode = optText(args, "definitionMode") != null
+                ? DerivedDefinitionMode.valueOf(optText(args, "definitionMode").toUpperCase())
+                : (args.has("graph") && !args.get("graph").isNull()
+                        ? DerivedDefinitionMode.GRAPH
+                        : (args.has("qbe") && !args.get("qbe").isNull()
+                                ? DerivedDefinitionMode.QBE
+                                : (args.has("sql") ? DerivedDefinitionMode.SQL : existing.definitionMode())));
+        DerivedGraphSpec graph = args.has("graph")
+                ? (args.get("graph").isNull() ? null : JsonSupport.MAPPER.convertValue(args.get("graph"), DerivedGraphSpec.class))
+                : (defMode == DerivedDefinitionMode.GRAPH ? existing.graph() : null);
+        DerivedQbeSpec qbe = args.has("qbe")
+                ? (args.get("qbe").isNull() ? null : JsonSupport.MAPPER.convertValue(args.get("qbe"), DerivedQbeSpec.class))
+                : (defMode == DerivedDefinitionMode.QBE ? existing.qbe() : null);
         boolean refresh = !args.has("refresh") || args.path("refresh").asBoolean(true);
 
         DerivedDatasourceConfig updated = new DerivedDatasourceConfig(
                 existing.id(), tableName, kind, sourceDatasourceId, inputs,
-                sql, primaryKeyColumn, materialized, editable, readOnly, description);
+                sql, primaryKeyColumn, materialized, editable, readOnly, description,
+                defMode, graph, qbe);
         derivedDataService.createOrUpdate(updated, refresh);
         datasheetManager.persistActive();
 
@@ -1224,6 +1265,33 @@ public class McpToolRegistry {
                 DerivedDatasourceCatalog.summaryMap(derivedCatalog.findEntry(updated.id()).orElseThrow()));
         out.put("status", "updated");
         return out;
+    }
+
+    private Map<String, Object> handleTranslateDerivedDefinition(JsonNode args) {
+        DerivedDefinitionMode sourceMode = optText(args, "sourceMode") != null
+                ? DerivedDefinitionMode.valueOf(optText(args, "sourceMode").toUpperCase())
+                : DerivedDefinitionMode.SQL;
+        DerivedDefinitionMode targetMode = optText(args, "targetMode") != null
+                ? DerivedDefinitionMode.valueOf(optText(args, "targetMode").toUpperCase())
+                : sourceMode;
+        DerivedDatasourceConfig.DerivationKind kind = optText(args, "kind") != null
+                ? DerivedDatasourceConfig.DerivationKind.valueOf(optText(args, "kind").toUpperCase())
+                : DerivedDatasourceConfig.DerivationKind.CROSS_SOURCE_SQL;
+        String sourceDatasourceId = optText(args, "sourceDatasourceId");
+        List<DerivedDatasourceConfig.DerivedInput> inputs = args.has("inputs") && args.get("inputs").isArray()
+                ? JsonSupport.MAPPER.convertValue(args.get("inputs"), new TypeReference<>() {})
+                : List.of();
+        String sql = optText(args, "sql");
+        DerivedGraphSpec graph = args.has("graph") && !args.get("graph").isNull()
+                ? JsonSupport.MAPPER.convertValue(args.get("graph"), DerivedGraphSpec.class)
+                : null;
+        DerivedQbeSpec qbe = args.has("qbe") && !args.get("qbe").isNull()
+                ? JsonSupport.MAPPER.convertValue(args.get("qbe"), DerivedQbeSpec.class)
+                : null;
+
+        DerivedDefinitionTranslator.TranslationResult res = derivedDataService.translateDefinition(
+                sourceMode, targetMode, kind, sourceDatasourceId, inputs, sql, graph, qbe);
+        return JsonSupport.MAPPER.convertValue(res, new TypeReference<>() {});
     }
 
     private Map<String, Object> handleRefreshDerivedDatasource(JsonNode args) throws Exception {

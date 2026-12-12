@@ -15,10 +15,10 @@
         <processorPath useClasspath="false">
           <entry name="$MAVEN_REPOSITORY$/org/projectlombok/lombok/1.18.48/lombok-1.18.48.jar" />
         </processorPath>
-        <module name="datasheet-cell-sdk" />
+        <module name="datasheet-sdk" />
         <module name="datasheet-sample-plugins" />
-        <module name="datasheet-cell-worker" />
-        <module name="datasheet-cell-engine" />
+        <module name="datasheet-worker" />
+        <module name="datasheet-engine" />
       </profile>
     </annotationProcessing>
   </component>

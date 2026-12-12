@@ -284,13 +284,13 @@ class GitArtifactCompilationTest {
 
     private static Process startJvmWorker(int port, String cellApiUrl, Path pluginDir, Path logFile) throws Exception {
         String javaBin = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-        Path workerClasses = Path.of("datasheet-cell-worker", "target", "classes").toAbsolutePath().normalize();
+        Path workerClasses = Path.of("worker", "target", "classes").toAbsolutePath().normalize();
         if (!Files.isDirectory(workerClasses)) {
-            workerClasses = Path.of("..", "datasheet-cell-worker", "target", "classes").toAbsolutePath().normalize();
+            workerClasses = Path.of("..", "worker", "target", "classes").toAbsolutePath().normalize();
         }
-        Path sdkClasses = Path.of("datasheet-cell-sdk", "target", "classes").toAbsolutePath().normalize();
+        Path sdkClasses = Path.of("sdk", "target", "classes").toAbsolutePath().normalize();
         if (!Files.isDirectory(sdkClasses)) {
-            sdkClasses = Path.of("..", "datasheet-cell-sdk", "target", "classes").toAbsolutePath().normalize();
+            sdkClasses = Path.of("..", "sdk", "target", "classes").toAbsolutePath().normalize();
         }
         String cp = workerClasses + File.pathSeparator + sdkClasses + File.pathSeparator + System.getProperty("java.class.path");
         ProcessBuilder pb = new ProcessBuilder(javaBin, "-cp", cp, "org.reldb.datasheet.cell.worker.CellWorkerMain");

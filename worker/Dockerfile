@@ -6,7 +6,7 @@ WORKDIR /app
 # Mount point for plugin JARs resolved from Git by the Cell Engine
 VOLUME ["/plugins"]
 
-COPY target/datasheet-cell-worker-*-all.jar /app/cell-worker.jar
+COPY target/datasheet-worker-*-all.jar /app/cell-worker.jar
 
 ENV DATASHEET_WORKER_PORT=9090 \
     DATASHEET_PLUGIN_DIR=/plugins \

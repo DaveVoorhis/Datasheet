@@ -10,7 +10,7 @@
         <version>0.1.0-SNAPSHOT</version>
     </parent>
 
-    <artifactId>datasheet-cell-worker</artifactId>
+    <artifactId>datasheet-worker</artifactId>
     <name>Datasheet Cell Worker</name>
     <description>
         Isolated JVM runtime worker (ds-runtime-jvm) that executes CellPlugin JARs
@@ -20,7 +20,7 @@
     <dependencies>
         <dependency>
             <groupId>org.reldb.datasheet</groupId>
-            <artifactId>datasheet-cell-sdk</artifactId>
+            <artifactId>datasheet-sdk</artifactId>
         </dependency>
         <dependency>
             <groupId>org.slf4j</groupId>

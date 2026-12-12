@@ -10,7 +10,7 @@ It unifies relational databases (accessed via standard JDBC/ODBC drivers), **ext
 | --- | --- |
 | **Cell** | An individual, autonomous instance of the Datasheet system (local on a laptop or shared on a central server—technically identical). |
 | **Datasheet** | A persisted workspace manifest (`<dataDir>/datasheets/<id>.json`) bundling SQL, REST, `ds://`, and derived datasources, Git repos, exposed resources, hooks, endpoints, and peers. |
-| **Cell Engine** | The host software (`datasheet-cell-engine`) managing JDBC pools, external REST connectors, derived SQLite materializations, `ds://` sharing/linking, hosted `/endpoints/*` dispatch, JGit repositories, plugin execution, peer routing, and the REST/MCP APIs. |
+| **Cell Engine** | The host software (`engine` / `datasheet-engine`) managing JDBC pools, external REST connectors, derived SQLite materializations, `ds://` sharing/linking, hosted `/endpoints/*` dispatch, JGit repositories, plugin execution, peer routing, and the REST/MCP APIs. |
 | **Cell API** | The uniform REST-over-HTTP(S) surface exposed by every Cell for Datasheet workspaces, SQL/REST/`ds://`/derived datasources, `cell:system` grids, hosted endpoints, Git grids, logic hooks, peers, and transactions. |
 | **Cell SDK** | The contract library (`org.reldb.datasheet.cell.sdk`) defining `CellPlugin`, `RestEndpointPlugin`, `EndpointRequest`/`EndpointResponse`, and the `CellContext` membrane API. |
 | **Cell Logic** | Version-controlled business rules, validators, and REST endpoint handlers (Java JARs/sources compiled dynamically per Git commit, plus Python and Node.js worker runtimes). |
@@ -20,12 +20,12 @@ It unifies relational databases (accessed via standard JDBC/ODBC drivers), **ext
 
 ```
 Datasheet/
-├── datasheet-cell-sdk/           # CellPlugin, RestEndpointPlugin, CellContext, TriggerEvent, CellUri, RestCellContext
-├── datasheet-sample-plugins/     # Reference plugins: PriceGuardPlugin (>20% guard), InventoryQuotePlugin (GET/PATCH/POST REST)
-├── datasheet-cell-worker/        # Containerized JVM runtime worker (ds-runtime-jvm + Dockerfile, /artifacts/load, /invoke, /endpoint)
-├── datasheet-cell-worker-python/ # Containerized Python 3 worker (ds-runtime-python + worker.py + RestCellContext)
-├── datasheet-cell-worker-js/     # Containerized Node.js worker (ds-runtime-js + worker.js + RestCellContext)
-├── datasheet-cell-engine/        # Vert.x Cell Engine, 6 GridDataProviders, GitArtifactService, IAM/JWT, 2PC/XA, SSE/WS, MCP, Grid UI
+├── sdk/            # CellPlugin, RestEndpointPlugin, CellContext, TriggerEvent, CellUri, RestCellContext
+├── sample-plugins/ # Reference plugins: PriceGuardPlugin (>20% guard), InventoryQuotePlugin (GET/PATCH/POST REST)
+├── worker/         # Containerized JVM runtime worker (ds-runtime-jvm + Dockerfile, /artifacts/load, /invoke, /endpoint)
+├── worker-python/  # Containerized Python 3 worker (ds-runtime-python + worker.py + RestCellContext)
+├── worker-js/      # Containerized Node.js worker (ds-runtime-js + worker.js + RestCellContext)
+├── engine/         # Vert.x Cell Engine, 6 GridDataProviders, GitArtifactService, IAM/JWT, 2PC/XA, SSE/WS, MCP, Grid UI
 └── docs/
     └── ARCHITECTURE.md           # Architectural design summary
 ```
@@ -49,7 +49,7 @@ mvn package
 `mvn test` executes the JVM unit/integration tests, Git artifact compilation, polyglot Python/Node.js worker tests, offline IAM RBAC tests, 2PC/XA distributed transaction tests, SSE/WebSocket + CBOR/MessagePack payload tests, and headless Chromium browser UI tests (`WebUiPlaywrightTest`) via **Playwright for Java**. On a fresh machine where Playwright browsers are not yet cached, install headless Chromium once:
 
 ```bash
-mvn -pl datasheet-cell-engine test-compile exec:java \
+mvn -pl engine test-compile exec:java \
   -Dexec.classpathScope=test \
   -Dexec.mainClass=com.microsoft.playwright.CLI \
   -Dexec.args="install chromium"
@@ -58,7 +58,7 @@ mvn -pl datasheet-cell-engine test-compile exec:java \
 To run only the browser UI suite:
 
 ```bash
-mvn -pl datasheet-cell-engine test -Dtest=WebUiPlaywrightTest
+mvn -pl engine test -Dtest=WebUiPlaywrightTest
 ```
 
 ## Run the Vertical Slice Prototype
@@ -66,7 +66,7 @@ mvn -pl datasheet-cell-engine test -Dtest=WebUiPlaywrightTest
 Start a local Cell Engine (automatically seeds a SQLite `Inventory` table, a JGit `cell-logic` repository containing `PriceGuardPlugin.java` and a versioned `endpoints.json` route manifest, attaches `PriceGuardPlugin` to `Inventory.price`, and mounts 8 hosted REST endpoints):
 
 ```bash
-java -jar datasheet-cell-engine/target/datasheet-cell-engine-0.1.0-SNAPSHOT-all.jar
+java -jar engine/target/datasheet-engine-0.1.0-SNAPSHOT-all.jar
 ```
 
 Open **http://localhost:8080/** to explore the **Single Pane of Glass** Grid UI:
@@ -175,7 +175,7 @@ Every Cell Engine includes a built-in **Model Context Protocol (MCP)** server (`
 - **Local Stdio (`--mcp-stdio`):** Runs JSON-RPC 2.0 over `stdin`/`stdout` with all logs directed to `stderr`:
 
 ```bash
-java -jar datasheet-cell-engine/target/datasheet-cell-engine-0.1.0-SNAPSHOT-all.jar --mcp-stdio
+java -jar engine/target/datasheet-engine-0.1.0-SNAPSHOT-all.jar --mcp-stdio
 ```
 
 #### Example Client Configurations
@@ -189,7 +189,7 @@ java -jar datasheet-cell-engine/target/datasheet-cell-engine-0.1.0-SNAPSHOT-all.
       "command": "java",
       "args": [
         "-jar",
-        "/absolute/path/to/datasheet-cell-engine/target/datasheet-cell-engine-0.1.0-SNAPSHOT-all.jar",
+        "/absolute/path/to/engine/target/datasheet-engine-0.1.0-SNAPSHOT-all.jar",
         "--mcp-stdio"
       ],
       "env": {
@@ -230,24 +230,24 @@ Build and start any combination of JVM, Python, or Node.js workers and point a C
 
 ```bash
 # JVM worker (ds-runtime-jvm, default port 9090)
-docker build -t ds-runtime-jvm:latest datasheet-cell-worker
+docker build -t ds-runtime-jvm:latest worker
 docker run --rm -p 9090:9090 \
   -e DATASHEET_CELL_ID=local-cell \
   -e DATASHEET_CELL_API_URL=http://host.docker.internal:8080 \
-  -v "$(pwd)/datasheet-sample-plugins/target:/plugins:ro" \
+  -v "$(pwd)/sample-plugins/target:/plugins:ro" \
   ds-runtime-jvm:latest
 
 # Python 3 worker (ds-runtime-python, default port 9091)
-python3 datasheet-cell-worker-python/worker.py
+python3 worker-python/worker.py
 
 # Node.js worker (ds-runtime-js, default port 9092)
-node datasheet-cell-worker-js/worker.js
+node worker-js/worker.js
 
 # Connect Cell Engine to all three worker pools:
 DATASHEET_WORKER_URL=http://localhost:9090 \
 DATASHEET_PYTHON_WORKER_URL=http://localhost:9091 \
 DATASHEET_JS_WORKER_URL=http://localhost:9092 \
-  java -jar datasheet-cell-engine/target/datasheet-cell-engine-0.1.0-SNAPSHOT-all.jar
+  java -jar engine/target/datasheet-engine-0.1.0-SNAPSHOT-all.jar
 ```
 
 ## Configuration (Environment Variables)

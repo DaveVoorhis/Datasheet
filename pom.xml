@@ -16,10 +16,10 @@
     </description>
 
     <modules>
-        <module>datasheet-cell-sdk</module>
-        <module>datasheet-sample-plugins</module>
-        <module>datasheet-cell-worker</module>
-        <module>datasheet-cell-engine</module>
+        <module>sdk</module>
+        <module>sample-plugins</module>
+        <module>worker</module>
+        <module>engine</module>
     </modules>
 
     <properties>
@@ -46,7 +46,7 @@
             <!-- Internal modules -->
             <dependency>
                 <groupId>org.reldb.datasheet</groupId>
-                <artifactId>datasheet-cell-sdk</artifactId>
+                <artifactId>datasheet-sdk</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

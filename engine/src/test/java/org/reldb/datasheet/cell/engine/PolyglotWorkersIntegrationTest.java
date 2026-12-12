@@ -75,8 +75,8 @@ class PolyglotWorkersIntegrationTest {
         Assumptions.assumeTrue(isCommandAvailable("python3", "--version"), "python3 required");
         Assumptions.assumeTrue(isCommandAvailable("node", "--version"), "node required");
 
-        Path pyWorkerScript = resolveSiblingWorker("datasheet-cell-worker-python", "worker.py");
-        Path jsWorkerScript = resolveSiblingWorker("datasheet-cell-worker-js", "worker.js");
+        Path pyWorkerScript = resolveSiblingWorker("worker-python", "worker.py");
+        Path jsWorkerScript = resolveSiblingWorker("worker-js", "worker.js");
         Assumptions.assumeTrue(Files.isRegularFile(pyWorkerScript), "Python worker script not found");
         Assumptions.assumeTrue(Files.isRegularFile(jsWorkerScript), "JS worker script not found");
 

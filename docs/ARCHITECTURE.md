@@ -66,14 +66,14 @@ Three design principles govern the codebase:
 The Maven multi-module build and sibling polyglot worker runtimes separate **the plugin contract**, **the sandboxed execution runtimes**, and **the stateful host server** so that plugins and workers never couple to host internals:
 
 ```
-datasheet-sample-plugins ──┐
-datasheet-cell-worker  ────┼──▶ datasheet-cell-sdk
-datasheet-cell-engine  ────┘
-datasheet-cell-worker-python (standalone Python 3 stdlib HTTP worker + RestCellContext)
-datasheet-cell-worker-js     (standalone Node.js HTTP worker + RestCellContext)
+sample-plugins ──┐
+worker         ──┼──▶ sdk
+engine         ──┘
+worker-python (standalone Python 3 stdlib HTTP worker + RestCellContext)
+worker-js     (standalone Node.js HTTP worker + RestCellContext)
 ```
 
-- **`datasheet-cell-sdk` (Minimal Contract & Location-Transparent Membrane):**
+- **`sdk` (`datasheet-sdk` — Minimal Contract & Location-Transparent Membrane):**
   Contains only the SPI interfaces (`CellPlugin`, `RestEndpointPlugin`, `CellContext`), DTOs (`TriggerEvent`, `ActionResponse`, `EndpointRequest`, `EndpointResponse`), `CellUri`, and the HTTP-backed `RestCellContext` client—with Jackson as its only runtime dependency.
   - *Thin dependency surface:* Plugin authors only depend on the SDK and cannot accidentally couple to Vert.x, HikariCP, JDBC drivers, or JGit.
   - *No circular dependencies:* Both the engine (caller) and workers/plugins (callees) depend solely on the shared SDK contract.
@@ -83,10 +83,10 @@ datasheet-cell-worker-js     (standalone Node.js HTTP worker + RestCellContext)
   - `GET /health` — reports runtime type, loaded plugins, REST endpoint plugins, and loaded commit-pinned artifact keys.
   - `POST /artifacts/load` — receives base64-encoded `.jar`, `.py`, or `.js` bundles keyed by `<repo>@<commitHash>` and mounts them into commit-isolated loaders/namespaces without overwriting other versions.
   - `POST /invoke/{plugin}` & `POST /endpoint/{plugin}` — honors `X-Plugin-Artifact`, dynamically resolves `X-Cell-Api-Url` callbacks (`RestCellContext`), and forwards `X-Cell-Auth` / `Authorization` Bearer JWTs + `transactionId`.
-  - **`datasheet-cell-worker` (`ds-runtime-jvm`):** Standalone JDK `HttpServer` + Virtual Threads fat JAR (`cell-worker.jar`) loading `.jar` plugins via commit-scoped `URLClassLoader` (`PluginJarLoader`).
-  - **`datasheet-cell-worker-python` (`ds-runtime-python`):** Zero-external-dependency Python 3 `ThreadingHTTPServer` (`worker.py` + `cell_context.py`) discovering classes (`handle_trigger` / `handle_request`) or module functions, with dynamic `importlib` commit namespace isolation.
-  - **`datasheet-cell-worker-js` (`ds-runtime-js`):** Zero-external-dependency Node.js HTTP worker (`worker.js` + `cell-context.js`) supporting async/sync `handleTrigger`/`handleRequest` plugins (`vm` / `Module` cache-isolated artifact loading).
-- **`datasheet-cell-engine` (Stateful Host & Control/Data Plane):**
+  - **`worker` (`datasheet-worker` / `ds-runtime-jvm`):** Standalone JDK `HttpServer` + Virtual Threads fat JAR (`cell-worker.jar`) loading `.jar` plugins via commit-scoped `URLClassLoader` (`PluginJarLoader`).
+  - **`worker-python` (`ds-runtime-python`):** Zero-external-dependency Python 3 `ThreadingHTTPServer` (`worker.py` + `cell_context.py`) discovering classes (`handle_trigger` / `handle_request`) or module functions, with dynamic `importlib` commit namespace isolation.
+  - **`worker-js` (`ds-runtime-js`):** Zero-external-dependency Node.js HTTP worker (`worker.js` + `cell-context.js`) supporting async/sync `handleTrigger`/`handleRequest` plugins (`vm` / `Module` cache-isolated artifact loading).
+- **`engine` (`datasheet-engine` — Stateful Host & Control/Data Plane):**
   Owns Vert.x routing, the six `GridDataProvider`s, `DatasheetManager`, `ExposedResourceService`, `GuardedMutationService`, `IamService`, `TransactionCoordinator`, `GridEventBus`, `PayloadCodec`, the MCP server, and the Grid UI.
   - `CompositeLogicExecutor` dispatches hooks and hosted endpoints cleanly across `InProcessLogicExecutor` (`jvm-inprocess`, supporting both `ServiceLoader` built-ins and commit-pinned `GitArtifactService` `URLClassLoader`s), `ContainerLogicExecutor` (`jvm-container`, `python`, `js`), and round-robin `WorkerPoolRegistry` pools (`POST /api/v1/logic/workers`).
   - `GitArtifactService` builds and caches immutable commit artifacts on demand (`POST /api/v1/logic/artifacts/build` or automatically when executing a hook/endpoint with `gitRepo` + `gitCommitHash`): pulling prebuilt `.jar` files, invoking `javax.tools.ToolProvider.getSystemJavaCompiler()` on `.java` sources (auto-generating `META-INF/services` manifests and packaging commit JARs), or extracting `.py`/`.js` scripts and pushing them to worker pools.

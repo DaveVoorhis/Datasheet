@@ -29,8 +29,10 @@
         <vertx.version>4.5.14</vertx.version>
         <jackson.version>2.21.9</jackson.version>
         <hikaricp.version>6.2.1</hikaricp.version>
+        <liquibase.version>4.31.1</liquibase.version>
         <jgit.version>7.8.1.202611041320-r</jgit.version>
         <commons-codec.version>1.23.0</commons-codec.version>
+        <commons-lang3.version>3.20.0</commons-lang3.version>
         <sqlite-jdbc.version>3.49.1.0</sqlite-jdbc.version>
         <slf4j.version>2.0.17</slf4j.version>
         <logback.version>1.6.8</logback.version>
@@ -76,6 +78,16 @@
                 <groupId>com.zaxxer</groupId>
                 <artifactId>HikariCP</artifactId>
                 <version>${hikaricp.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.liquibase</groupId>
+                <artifactId>liquibase-core</artifactId>
+                <version>${liquibase.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.commons</groupId>
+                <artifactId>commons-lang3</artifactId>
+                <version>${commons-lang3.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.xerial</groupId>

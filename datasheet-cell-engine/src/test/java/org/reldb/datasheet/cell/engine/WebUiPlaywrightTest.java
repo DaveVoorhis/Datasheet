@@ -99,8 +99,12 @@ class WebUiPlaywrightTest {
         });
 
         page.navigate(baseUrl + "/");
-        assertThat(page.locator("#grid-title")).hasText("demo-sqlite / Inventory");
-        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(4);
+        try {
+            assertThat(page.locator("#grid-title")).hasText("demo-sqlite / Inventory");
+            assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(4);
+        } catch (AssertionError err) {
+            throw new AssertionError(err.getMessage() + " | pageErrors=" + pageErrors, err);
+        }
     }
 
     @AfterEach
@@ -1623,6 +1627,256 @@ class WebUiPlaywrightTest {
         // Clearing sorts drops active sorts below 2 and disables the button again
         page.locator("#clear-filters-btn").click();
         assertThat(arrangeBtn).isDisabled();
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void preservesSortFilterAndSearchStateWhenSwitchingBetweenDatasourceViews() {
+        // 1. On demo-sqlite / Inventory: sort by price DESC, apply column filter and global search
+        Locator priceHeader = page.locator("#grid-head tr.header-row th.sortable-col",
+                new Page.LocatorOptions().setHasText("price"));
+        priceHeader.click(); // ASC
+        priceHeader.click(); // DESC (250, 120, 80, 45)
+        assertEquals(List.of("250", "120", "80", "45"), visibleCellValues("price"));
+
+        Locator catFilter = page.locator("#grid-head tr.filter-row input[data-col-name=\"category\"]");
+        catFilter.fill("Electronics");
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(2);
+
+        page.locator("#grid-search-input").fill("SKU");
+        List<String> expectedSortedFilteredPrices = visibleCellValues("price");
+        assertEquals(List.of("120", "80"), expectedSortedFilteredPrices);
+
+        // 2. Switch to cell:system / Datasources view and verify it has clean independent view state
+        page.locator("#toggle-system-ds-btn").click();
+        assertThat(page.locator("#system-nav")).isVisible();
+        page.locator("#system-nav .nav-item[data-nav-key=\"system:cell:system:Datasources\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("cell:system / Datasources");
+        assertThat(page.locator("#grid-search-input")).hasValue("");
+
+        // 3. Switch back to demo-sqlite / Inventory -> sort order, column filter, and global search are restored!
+        page.locator("#sql-nav .nav-item[data-nav-key=\"sql:demo-sqlite:Inventory\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("demo-sqlite / Inventory");
+
+        Locator restoredPriceHeader = page.locator("#grid-head tr.header-row th.sortable-col",
+                new Page.LocatorOptions().setHasText("price"));
+        assertThat(restoredPriceHeader).hasClass(Pattern.compile(".*is-sorted.*"));
+        assertThat(restoredPriceHeader.locator(".sort-glyph")).hasText("▼");
+        assertThat(page.locator("#grid-search-input")).hasValue("SKU");
+        assertThat(page.locator("#grid-head tr.filter-row input[data-col-name=\"category\"]")).hasValue("Electronics");
+        assertEquals(expectedSortedFilteredPrices, visibleCellValues("price"));
+
+        // Clear all restores all 4 rows cleanly
+        page.locator("#clear-filters-btn").click();
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(4);
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void createsCompositeForeignKeyTableAndPopulatesGridWithAutomaticFkLookupPickers() {
+        // 1. Create parent table 'Teams' with composite PK (org_id, team_code) via UI Create Table modal
+        page.locator("#sql-nav button[title=\"Create a new table in demo-sqlite\"]").click();
+        assertThat(page.locator("#table-modal")).isVisible();
+        page.locator("#table-name-input").fill("Teams");
+
+        // Configure columns: org_id (STRING PK), team_code (STRING PK), team_name (STRING)
+        Locator colRows = page.locator("#table-columns-list .col-spec-row");
+        colRows.nth(0).locator(".col-name").fill("org_id");
+        colRows.nth(0).locator(".col-type-select").selectOption("STRING");
+        colRows.nth(0).locator(".col-ai").uncheck();
+
+        colRows.nth(1).locator(".col-name").fill("team_code");
+        colRows.nth(1).locator(".col-pk").check();
+
+        page.locator("#table-add-col-btn").click();
+        colRows.nth(2).locator(".col-name").fill("team_name");
+        colRows.nth(2).locator(".col-nullable").uncheck();
+
+        page.locator("#table-create-submit").click();
+        assertThat(page.locator("#table-modal")).not().isVisible();
+        assertThat(page.locator("#grid-title")).hasText("demo-sqlite / Teams");
+
+        // Insert two team rows via Grid pending insert
+        Locator newTeamRow = page.locator("#grid-body tr.new-row").first();
+        newTeamRow.locator("input[data-col-name=\"org_id\"]").fill("ORG-A");
+        newTeamRow.locator("input[data-col-name=\"team_code\"]").fill("CORE");
+        newTeamRow.locator("input[data-col-name=\"team_name\"]").fill("Core Platform");
+
+        Locator newTeamRow2 = page.locator("#grid-body tr.new-row").nth(1);
+        newTeamRow2.locator("input[data-col-name=\"org_id\"]").fill("ORG-B");
+        newTeamRow2.locator("input[data-col-name=\"team_code\"]").fill("DATA");
+        newTeamRow2.locator("input[data-col-name=\"team_name\"]").fill("Data Engineering");
+
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(2);
+
+        // 2. Create child table 'Members' with composite FK -> Teams(org_id, team_code) ON DELETE CASCADE via UI
+        page.locator("#sql-nav button[title=\"Create a new table in demo-sqlite\"]").click();
+        assertThat(page.locator("#table-modal")).isVisible();
+        page.locator("#table-name-input").fill("Members");
+
+        Locator memCols = page.locator("#table-columns-list .col-spec-row");
+        // id (INTEGER PK AutoInc), name (STRING NOT NULL) already present
+        page.locator("#table-add-col-btn").click();
+        memCols.nth(2).locator(".col-name").fill("org_id");
+        memCols.nth(2).locator(".col-type-select").selectOption("STRING");
+        memCols.nth(2).locator(".col-nullable").uncheck();
+
+        page.locator("#table-add-col-btn").click();
+        memCols.nth(3).locator(".col-name").fill("team_code");
+        memCols.nth(3).locator(".col-type-select").selectOption("STRING");
+        memCols.nth(3).locator(".col-nullable").uncheck();
+
+        page.locator("#table-add-fk-btn").click();
+        Locator fkRow = page.locator("#table-fks-list .fk-spec-row").first();
+        fkRow.locator(".fk-local-cols").fill("org_id, team_code");
+        fkRow.locator(".fk-ref-table").selectOption("Teams");
+        fkRow.locator(".fk-ref-cols").fill("org_id, team_code");
+        fkRow.locator(".fk-on-delete").selectOption("CASCADE");
+
+        page.locator("#table-create-submit").click();
+        try {
+            assertThat(page.locator("#table-modal")).not().isVisible();
+        } catch (AssertionError err) {
+            throw new AssertionError(err.getMessage() + " | tableCreateError=" + page.locator("#table-create-error").textContent() + " | banner=" + page.locator("#banner").textContent(), err);
+        }
+        assertThat(page.locator("#grid-title")).hasText("demo-sqlite / Members");
+
+        // 3. Verify Schema modal lists the composite FK
+        page.locator("#manage-schema-btn").click();
+        assertThat(page.locator("#schema-fks-list .fk-card")).hasCount(1);
+        assertThat(page.locator("#schema-fks-list .fk-card")).containsText("Teams(org_id, team_code)");
+        page.locator("#schema-modal-close").click();
+
+        // 4. Use automatic composite FK searchable lookup picker in Grid pending row!
+        Locator memberNewRow = page.locator("#grid-body tr.new-row").first();
+        memberNewRow.locator("input[data-col-name=\"name\"]").fill("Ada Lovelace");
+
+        Locator teamPickerBtn = memberNewRow.locator("button.lookup-picker-btn[aria-label=\"Lookup options for team_code\"]");
+        assertThat(teamPickerBtn).isVisible();
+        teamPickerBtn.click();
+
+        Locator dropdown = page.locator(".lookup-dropdown");
+        assertThat(dropdown).isVisible();
+        dropdown.locator(".lookup-search-input").fill("Data Engineering");
+        assertThat(dropdown.locator(".lookup-option-item")).hasCount(1);
+        dropdown.locator(".lookup-option-item").first().click();
+
+        // Both sibling composite FK columns (org_id and team_code) must be populated automatically!
+        assertThat(memberNewRow.locator("input[data-col-name=\"team_code\"]")).hasValue("DATA");
+        assertThat(memberNewRow.locator("input[data-col-name=\"org_id\"]")).hasValue("ORG-B");
+
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(1);
+        assertEquals(List.of("ORG-B"), visibleCellValues("org_id"));
+        assertEquals(List.of("DATA"), visibleCellValues("team_code"));
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void configuresManualStaticAndCodeLookupsInSchemaModalAndSelectsInGrid() {
+        page.locator("#manage-schema-btn").click();
+        assertThat(page.locator("#schema-modal")).isVisible();
+        page.locator("#schema-tab-btn-lookups").click();
+        assertThat(page.locator("#schema-tab-lookups")).isVisible();
+
+        // 1. Configure CODE lookup (InventoryQuotePlugin) on Inventory.status
+        page.locator("#schema-lkp-column").selectOption("status");
+        page.locator("#schema-lkp-type").selectOption("CODE");
+        page.locator("#schema-lkp-plugin").fill("InventoryQuotePlugin");
+        page.locator("#schema-lkp-preview-btn").click();
+        assertThat(page.locator("#schema-lkp-preview-box")).containsText("ACTIVE");
+        assertThat(page.locator("#schema-lkp-preview-box")).containsText("BACKORDER");
+
+        page.locator("#schema-lkp-save-btn").click();
+        assertThat(page.locator("#schema-lookups-list")).containsText("InventoryQuotePlugin");
+
+        // 2. Configure STATIC lookup on Inventory.category
+        page.locator("#schema-lkp-column").selectOption("category");
+        page.locator("#schema-lkp-type").selectOption("STATIC");
+        page.locator("#schema-lkp-static-text").fill("Hardware|Hardware Gear\nCloud|Cloud SaaS");
+        page.locator("#schema-lkp-save-btn").click();
+        assertThat(page.locator("#schema-lookups-list .lookup-card")).hasCount(2);
+
+        page.locator("#schema-modal-close").click();
+
+        // 3. Pick CODE lookup option directly inside Grid cell
+        Locator firstRow = page.locator("#grid-body tr:not(.new-row)").first();
+        Locator statusPicker = firstRow.locator("button.lookup-picker-btn[aria-label=\"Lookup options for status\"]");
+        assertThat(statusPicker).isVisible();
+        statusPicker.click();
+
+        Locator dropdown = page.locator(".lookup-dropdown");
+        assertThat(dropdown).isVisible();
+        dropdown.locator(".lookup-option-item", new Locator.LocatorOptions().setHasText("BACKORDER")).click();
+        assertThat(firstRow.locator("input[data-col-name=\"status\"]")).hasValue("BACKORDER");
+
+        // Column filter input for category/status receives datalist binding
+        assertThat(page.locator("#grid-head tr.filter-row input[data-col-name=\"category\"]"))
+                .hasAttribute("list", Pattern.compile("dl-.*category.*"));
+
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("Committed 1 row update(s)");
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void managesSchemaMigrationsAuditPruneAndRevertWithDataRestoreInSchemaModal() {
+        // 1. Add a nullable column 'temp_note' and populate values on existing rows
+        page.locator("#add-column-btn").click();
+        page.locator("#add-col-name").fill("temp_note");
+        page.locator("#add-col-type").selectOption("STRING");
+        page.locator("#add-col-submit").click();
+        assertThat(page.locator("#add-column-modal")).not().isVisible();
+
+        Locator dataRows = page.locator("#grid-body tr:not(.new-row)");
+        dataRows.nth(0).locator("input[data-col-name=\"temp_note\"]").fill("keep-alpha");
+        dataRows.nth(1).locator("input[data-col-name=\"temp_note\"]").fill("keep-beta");
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("Committed 2 row update(s)");
+
+        // 2. Open Schema Modal -> Drop 'temp_note' column
+        page.locator("#manage-schema-btn").click();
+        assertThat(page.locator("#schema-modal")).isVisible();
+        page.locator("#schema-columns-list .schema-col-row[data-column-name=\"temp_note\"] button",
+                new Page.LocatorOptions().setHasText("Drop")).click();
+        assertThat(page.locator("#schema-columns-list .schema-col-row[data-column-name=\"temp_note\"]")).hasCount(0);
+
+        // 3. Switch to Migrations & Audit tab -> see archived DROP_COLUMN changeSet and click Revert (Restore)
+        page.locator("#schema-tab-btn-migrations").click();
+        assertThat(page.locator("#schema-tab-migrations")).isVisible();
+
+        Locator dropCard = page.locator("#schema-mig-history-list .migration-card",
+                new Page.LocatorOptions().setHasText("DROP_COLUMN")).first();
+        assertThat(dropCard).isVisible();
+        assertThat(dropCard).containsText("Archived");
+        dropCard.locator("button", new Locator.LocatorOptions().setHasText("Revert (Restore)")).click();
+
+        // Audit immediately flags REVERSION_DATA_LOSS_RISK & restored row count banner appears
+        assertThat(page.locator("#schema-mig-audit-summary")).containsText("BLOCKED");
+        assertThat(page.locator("#schema-mig-audit-issues")).containsText("REVERSION_DATA_LOSS_RISK");
+
+        // Close modal temporarily to confirm archived data is back in Grid
+        page.locator("#schema-modal-close").click();
+        assertEquals("keep-alpha", dataRows.nth(0).locator("input[data-col-name=\"temp_note\"]").inputValue());
+        assertEquals("keep-beta", dataRows.nth(1).locator("input[data-col-name=\"temp_note\"]").inputValue());
+
+        // 4. Re-open Migrations tab, click Prune Reversions & Export Clean XML
+        page.locator("#manage-schema-btn").click();
+        page.locator("#schema-tab-btn-migrations").click();
+        page.locator("#schema-mig-prune-btn").click();
+        assertThat(page.locator("#schema-mig-audit-summary")).containsText("SAFE TO DEPLOY");
+
+        page.locator("#schema-mig-export-dialect").selectOption("postgresql");
+        page.locator("#schema-mig-export-btn").click();
+        assertThat(page.locator("#schema-mig-xml-preview")).isVisible();
+        String exportedXml = page.locator("#schema-mig-xml-preview").inputValue();
+        assertTrue(exportedXml.contains("<databaseChangeLog"));
+        assertFalse(exportedXml.contains("<dropColumn"));
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
     }

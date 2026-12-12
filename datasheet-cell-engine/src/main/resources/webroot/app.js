@@ -192,6 +192,11 @@ const state = {
     dsEditingId: null,
     deriveEditingId: null,
     dsWsTab: "workspaces",
+    // Active per-view grid state preservation + Schema tabs + Lookup picker state
+    viewStates: {}, // Record<fullViewKey, { sortSpecs, colFilters, globalFilter, showFilterRow, currentPageIndex, currentCursor, scrollTop, scrollLeft, activeCell, selectedRowIdx, selectedRowPks }>
+    schemaModalTab: "structure",
+    lookupOptionsCache: {}, // Record<cacheKey, LookupOption[]>
+    activeLookupDropdown: null, // { el, inputEl, tr, cleanup }
     // IAM Auth & Live Streaming
     authToken: readStorage("datasheet.authToken", ""),
     iamStatus: null,
@@ -312,6 +317,9 @@ const els = {
     tableNameInput: document.getElementById("table-name-input"),
     tableAddColBtn: document.getElementById("table-add-col-btn"),
     tableColumnsList: document.getElementById("table-columns-list"),
+    tableAddFkBtn: document.getElementById("table-add-fk-btn"),
+    tableFksList: document.getElementById("table-fks-list"),
+    tableCreateError: document.getElementById("table-create-error"),
     tableCreateSubmit: document.getElementById("table-create-submit"),
     // Add Column Modal
     addColModal: document.getElementById("add-column-modal"),
@@ -321,6 +329,12 @@ const els = {
     addColType: document.getElementById("add-col-type"),
     addColNullable: document.getElementById("add-col-nullable"),
     addColDefault: document.getElementById("add-col-default"),
+    addColFkTable: document.getElementById("add-col-fk-table"),
+    addColFkColumn: document.getElementById("add-col-fk-column"),
+    addColFkColsList: document.getElementById("add-col-fk-cols-list"),
+    addColFkOnDelete: document.getElementById("add-col-fk-on-delete"),
+    addColFkName: document.getElementById("add-col-fk-name"),
+    addColFkOnUpdate: document.getElementById("add-col-fk-on-update"),
     addColDdlPreview: document.getElementById("add-col-ddl-preview"),
     addColError: document.getElementById("add-col-error"),
     addColSubmit: document.getElementById("add-col-submit"),
@@ -432,14 +446,63 @@ const els = {
     deriveDeleteBtn: document.getElementById("derive-delete-btn"),
     derivePreviewBtn: document.getElementById("derive-preview-btn"),
     deriveSubmit: document.getElementById("derive-submit"),
-    // Schema Management Modal
+    // Schema Management Modal (3 tabs)
     schemaModal: document.getElementById("schema-modal"),
     schemaModalTitle: document.getElementById("schema-modal-title"),
     schemaModalClose: document.getElementById("schema-modal-close"),
+    schemaTabBtnStructure: document.getElementById("schema-tab-btn-structure"),
+    schemaTabBtnLookups: document.getElementById("schema-tab-btn-lookups"),
+    schemaTabBtnMigrations: document.getElementById("schema-tab-btn-migrations"),
+    schemaTabStructure: document.getElementById("schema-tab-structure"),
+    schemaTabLookups: document.getElementById("schema-tab-lookups"),
+    schemaTabMigrations: document.getElementById("schema-tab-migrations"),
     schemaRenameTableInput: document.getElementById("schema-rename-table-input"),
     schemaRenameTableSubmit: document.getElementById("schema-rename-table-submit"),
     schemaColumnsList: document.getElementById("schema-columns-list"),
+    schemaFksList: document.getElementById("schema-fks-list"),
+    schemaFkCols: document.getElementById("schema-fk-cols"),
+    schemaFkLocalColsList: document.getElementById("schema-fk-local-cols-list"),
+    schemaFkRefTable: document.getElementById("schema-fk-ref-table"),
+    schemaFkRefCols: document.getElementById("schema-fk-ref-cols"),
+    schemaFkRefColsList: document.getElementById("schema-fk-ref-cols-list"),
+    schemaFkOnDelete: document.getElementById("schema-fk-on-delete"),
+    schemaFkOnUpdate: document.getElementById("schema-fk-on-update"),
+    schemaFkName: document.getElementById("schema-fk-name"),
+    schemaFkAddBtn: document.getElementById("schema-fk-add-btn"),
+    schemaLookupsList: document.getElementById("schema-lookups-list"),
+    schemaLkpColumn: document.getElementById("schema-lkp-column"),
+    schemaLkpType: document.getElementById("schema-lkp-type"),
+    schemaLkpAllowCustom: document.getElementById("schema-lkp-allow-custom"),
+    schemaLkpStaticWrap: document.getElementById("schema-lkp-static-wrap"),
+    schemaLkpStaticText: document.getElementById("schema-lkp-static-text"),
+    schemaLkpTableWrap: document.getElementById("schema-lkp-table-wrap"),
+    schemaLkpTargetDs: document.getElementById("schema-lkp-target-ds"),
+    schemaLkpTargetTable: document.getElementById("schema-lkp-target-table"),
+    schemaLkpValueCol: document.getElementById("schema-lkp-value-col"),
+    schemaLkpDisplayCols: document.getElementById("schema-lkp-display-cols"),
+    schemaLkpCodeWrap: document.getElementById("schema-lkp-code-wrap"),
+    schemaLkpPlugin: document.getElementById("schema-lkp-plugin"),
+    schemaLkpPluginsList: document.getElementById("schema-lkp-plugins-list"),
+    schemaLkpRuntime: document.getElementById("schema-lkp-runtime"),
+    schemaLkpGitRepo: document.getElementById("schema-lkp-git-repo"),
+    schemaLkpGitRef: document.getElementById("schema-lkp-git-ref"),
+    schemaLkpPreviewBtn: document.getElementById("schema-lkp-preview-btn"),
+    schemaLkpSaveBtn: document.getElementById("schema-lkp-save-btn"),
+    schemaLkpPreviewBox: document.getElementById("schema-lkp-preview-box"),
+    schemaMigAuditBox: document.getElementById("schema-mig-audit-box"),
+    schemaMigRefreshBtn: document.getElementById("schema-mig-refresh-btn"),
+    schemaMigPruneBtn: document.getElementById("schema-mig-prune-btn"),
+    schemaMigAuditSummary: document.getElementById("schema-mig-audit-summary"),
+    schemaMigAuditIssues: document.getElementById("schema-mig-audit-issues"),
+    schemaMigHistoryList: document.getElementById("schema-mig-history-list"),
+    schemaMigExportDialect: document.getElementById("schema-mig-export-dialect"),
+    schemaMigExportBtn: document.getElementById("schema-mig-export-btn"),
+    schemaMigDeployTarget: document.getElementById("schema-mig-deploy-target"),
+    schemaMigDeployPrune: document.getElementById("schema-mig-deploy-prune"),
+    schemaMigDeployBtn: document.getElementById("schema-mig-deploy-btn"),
+    schemaMigXmlPreview: document.getElementById("schema-mig-xml-preview"),
     schemaError: document.getElementById("schema-error"),
+    schemaStatusOk: document.getElementById("schema-status-ok"),
     schemaDropTableBtn: document.getElementById("schema-drop-table-btn"),
     // Edit REST Modal
     editRestModal: document.getElementById("edit-rest-modal"),
@@ -999,6 +1062,7 @@ function getActiveDatasourceId() {
 }
 
 function clearWorkspaceGrid() {
+    if (typeof closeLookupDropdown === "function") closeLookupDropdown();
     state.activeView = null;
     state.schema = null;
     state.rows = [];
@@ -1186,6 +1250,7 @@ async function renderSidebar(info) {
             isMutation: false
         });
         const tables = (tRes.ok && tRes.data.tables) ? tRes.data.tables : [];
+        ds.tables = tables;
         if (tables.length === 0) {
             const empty = document.createElement("div");
             empty.className = "nav-empty";
@@ -1870,12 +1935,66 @@ function resetViewGridState() {
     state.sortSpecs = [];
     state.colFilters = {};
     state.globalFilter = "";
+    state.showFilterRow = true;
     state.activeCell = null;
     state.selectedRowIdx = null;
     state.selectedRowPks.clear();
     resetPaginationState();
     els.gridSearchInput.value = "";
     updateFilterBarControls();
+}
+
+function fullViewStateKey(view = state.activeView) {
+    if (!view) return null;
+    const wsId = state.cellInfo?.activeDatasheet?.id || "default";
+    return `${wsId}::${view.kind}:${view.id}:${view.table}`;
+}
+
+function saveCurrentViewState() {
+    const key = fullViewStateKey(state.activeView);
+    if (!key) return;
+    state.viewStates[key] = {
+        sortSpecs: Array.isArray(state.sortSpecs) ? state.sortSpecs.map(s => ({ ...s })) : [],
+        colFilters: { ...(state.colFilters || {}) },
+        globalFilter: state.globalFilter || "",
+        showFilterRow: Boolean(state.showFilterRow),
+        currentPageIndex: state.currentPageIndex || 1,
+        currentCursor: state.currentCursor || null,
+        scrollTop: els.gridContainer ? els.gridContainer.scrollTop : 0,
+        scrollLeft: els.gridContainer ? els.gridContainer.scrollLeft : 0,
+        activeCell: state.activeCell ? { ...state.activeCell } : null,
+        selectedRowIdx: state.selectedRowIdx,
+        selectedRowPks: Array.from(state.selectedRowPks.entries()),
+        restParamValues: state.activeView?.kind === "rest" ? { ...(state.restParamValues || {}) } : null
+    };
+}
+
+function restoreViewStateOrDefault(view = state.activeView) {
+    const key = fullViewStateKey(view);
+    const saved = key ? state.viewStates[key] : null;
+    if (!saved) {
+        resetViewGridState();
+        return null;
+    }
+    state.sortSpecs = Array.isArray(saved.sortSpecs) ? saved.sortSpecs.map(s => ({ ...s })) : [];
+    state.colFilters = { ...(saved.colFilters || {}) };
+    state.globalFilter = saved.globalFilter || "";
+    state.showFilterRow = saved.showFilterRow !== undefined ? Boolean(saved.showFilterRow) : true;
+    state.pageInfo = null;
+    state.currentPageIndex = Math.max(1, saved.currentPageIndex || 1);
+    state.currentCursor = saved.currentCursor || null;
+    state.loadingMore = false;
+    state.virtualStart = 0;
+    state.virtualEnd = 0;
+    state.activeCell = saved.activeCell ? { ...saved.activeCell } : null;
+    state.selectedRowIdx = saved.selectedRowIdx ?? null;
+    state.selectedRowPks = new Map(Array.isArray(saved.selectedRowPks) ? saved.selectedRowPks : []);
+    if (view?.kind === "rest" && saved.restParamValues) {
+        state.restParamValues = { ...saved.restParamValues };
+    }
+    els.gridSearchInput.value = state.globalFilter;
+    updateFilterBarControls();
+    return { scrollTop: saved.scrollTop || 0, scrollLeft: saved.scrollLeft || 0 };
 }
 
 function formatCount(count, estimated = false) {
@@ -2055,20 +2174,33 @@ function updateActiveSubtitle() {
     }
 }
 
+function applyRestoredScroll(restoreScroll) {
+    if (!restoreScroll || !els.gridContainer) return;
+    window.requestAnimationFrame(() => {
+        if (!els.gridContainer) return;
+        els.gridContainer.scrollTop = restoreScroll.scrollTop || 0;
+        els.gridContainer.scrollLeft = restoreScroll.scrollLeft || 0;
+    });
+}
+
 async function openSqlTable(datasourceId, tableName) {
+    if (typeof closeLookupDropdown === "function") closeLookupDropdown();
+    saveCurrentViewState();
     clearBanner();
     state.activeView = { kind: "sql", id: datasourceId, table: tableName };
     state.schema = null;
     resetPendingChanges();
-    resetViewGridState();
+    const restoreScroll = restoreViewStateOrDefault(state.activeView);
     highlightActiveNav();
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    await reloadActiveViewRows();
+    await reloadActiveViewRows({ restoreScroll });
 }
 
 async function openDerivedTable(derivedSummary) {
+    if (typeof closeLookupDropdown === "function") closeLookupDropdown();
+    saveCurrentViewState();
     clearBanner();
     state.activeView = {
         kind: "derived",
@@ -2078,43 +2210,52 @@ async function openDerivedTable(derivedSummary) {
     };
     state.schema = null;
     resetPendingChanges();
-    resetViewGridState();
+    const restoreScroll = restoreViewStateOrDefault(state.activeView);
     highlightActiveNav();
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    await reloadActiveViewRows();
+    await reloadActiveViewRows({ restoreScroll });
 }
 
 async function openRestResource(restId, resourceMeta) {
+    if (typeof closeLookupDropdown === "function") closeLookupDropdown();
+    saveCurrentViewState();
     clearBanner();
     state.activeView = { kind: "rest", id: restId, table: resourceMeta.name, meta: resourceMeta };
     state.schema = null;
     resetPendingChanges();
-    resetViewGridState();
+    const restoreScroll = restoreViewStateOrDefault(state.activeView);
     highlightActiveNav();
     updateContextualControls();
 
-    await reloadActiveViewRows();
+    await reloadActiveViewRows({ restoreScroll });
 }
 
 async function openDsTable(dsSummary, tableName) {
+    if (typeof closeLookupDropdown === "function") closeLookupDropdown();
+    saveCurrentViewState();
     clearBanner();
     state.activeView = { kind: "ds", id: dsSummary.id, table: tableName, meta: dsSummary };
     state.schema = null;
     resetPendingChanges();
-    resetViewGridState();
+    const restoreScroll = restoreViewStateOrDefault(state.activeView);
     highlightActiveNav();
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    await reloadActiveViewRows();
+    await reloadActiveViewRows({ restoreScroll });
 }
 
 async function reloadActiveViewRows(options = {}) {
     if (!state.activeView) return false;
     const { kind, id, table, meta } = state.activeView;
-    const { cursor = state.currentCursor, preserveSchema = false, preserveFilterFocus = false } = options;
+    const { cursor = state.currentCursor, preserveSchema = false, preserveFilterFocus = false, restoreScroll = null, skipIfEditing = false } = options;
+    const isEditingBlocked = () => skipIfEditing && (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || Boolean(state.activeLookupDropdown));
+    if (isEditingBlocked()) return false;
+    if (!preserveSchema) {
+        state.lookupOptionsCache = {};
+    }
     const reqSeq = ++state.fetchSeq;
     const retryAction = () => reloadActiveViewRows(options);
     const reqMeta = (label) => ({ actionLabel: label, retryFn: retryAction, isMutation: false });
@@ -2127,7 +2268,7 @@ async function reloadActiveViewRows(options = {}) {
             : apiJson(`/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/schema`, reqMeta(`Load schema for ${id} / ${table}`));
 
         const [schemaRes, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
-        if (reqSeq !== state.fetchSeq) return false;
+        if (reqSeq !== state.fetchSeq || isEditingBlocked()) return false;
 
         if (!schemaRes.ok || !rowsRes.ok) {
             if (!schemaRes.networkError && !rowsRes.networkError) {
@@ -2152,6 +2293,7 @@ async function reloadActiveViewRows(options = {}) {
             renderGrid();
         }
         updatePaginationBar();
+        applyRestoredScroll(restoreScroll);
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
@@ -2164,7 +2306,7 @@ async function reloadActiveViewRows(options = {}) {
             : apiJson(`/api/v1/derived/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/schema`, reqMeta(`Load schema for derived:${id} / ${table}`));
 
         const [schemaRes, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
-        if (reqSeq !== state.fetchSeq) return false;
+        if (reqSeq !== state.fetchSeq || isEditingBlocked()) return false;
 
         if (!schemaRes.ok || !rowsRes.ok) {
             if (!schemaRes.networkError && !rowsRes.networkError) {
@@ -2189,6 +2331,7 @@ async function reloadActiveViewRows(options = {}) {
             renderGrid();
         }
         updatePaginationBar();
+        applyRestoredScroll(restoreScroll);
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
@@ -2201,7 +2344,7 @@ async function reloadActiveViewRows(options = {}) {
             : apiJson(`/api/v1/ds/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/schema`, reqMeta(`Load schema for ds:${id} / ${table}`));
 
         const [schemaRes, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
-        if (reqSeq !== state.fetchSeq) return false;
+        if (reqSeq !== state.fetchSeq || isEditingBlocked()) return false;
 
         if (!schemaRes.ok || !rowsRes.ok) {
             if (!schemaRes.networkError && !rowsRes.networkError) {
@@ -2226,6 +2369,7 @@ async function reloadActiveViewRows(options = {}) {
             renderGrid();
         }
         updatePaginationBar();
+        applyRestoredScroll(restoreScroll);
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
@@ -2238,7 +2382,7 @@ async function reloadActiveViewRows(options = {}) {
             : apiJson(`/api/v1/rest/${encodeURIComponent(id)}/resources/${encodeURIComponent(meta.name)}/schema`, reqMeta(`Load schema for rest:${id} / ${meta.name}`));
 
         const [schemaRes, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
-        if (reqSeq !== state.fetchSeq) return false;
+        if (reqSeq !== state.fetchSeq || isEditingBlocked()) return false;
 
         if (!schemaRes.ok || !rowsRes.ok) {
             if (!schemaRes.networkError && !rowsRes.networkError) {
@@ -2263,6 +2407,7 @@ async function reloadActiveViewRows(options = {}) {
             renderGrid();
         }
         updatePaginationBar();
+        applyRestoredScroll(restoreScroll);
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
@@ -2275,7 +2420,7 @@ async function reloadActiveViewRows(options = {}) {
             : apiJson("/api/v1/system/tables/Endpoints/schema", reqMeta("Load Endpoints schema"));
 
         const [schemaRes, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
-        if (reqSeq !== state.fetchSeq) return false;
+        if (reqSeq !== state.fetchSeq || isEditingBlocked()) return false;
 
         if (!schemaRes.ok || !rowsRes.ok) {
             if (!schemaRes.networkError && !rowsRes.networkError) {
@@ -2300,6 +2445,7 @@ async function reloadActiveViewRows(options = {}) {
             renderGrid();
         }
         updatePaginationBar();
+        applyRestoredScroll(restoreScroll);
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
@@ -2312,7 +2458,7 @@ async function reloadActiveViewRows(options = {}) {
             : apiJson(`/api/v1/system/tables/${encodeURIComponent(table)}/schema`, reqMeta(`Load schema for cell:system / ${table}`));
 
         const [schemaRes, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
-        if (reqSeq !== state.fetchSeq) return false;
+        if (reqSeq !== state.fetchSeq || isEditingBlocked()) return false;
 
         if (!schemaRes.ok || !rowsRes.ok) {
             if (!schemaRes.networkError && !rowsRes.networkError) {
@@ -2337,6 +2483,7 @@ async function reloadActiveViewRows(options = {}) {
             renderGrid();
         }
         updatePaginationBar();
+        applyRestoredScroll(restoreScroll);
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
@@ -2351,7 +2498,7 @@ async function reloadActiveViewRows(options = {}) {
             apiJson(`/api/v1/logic/repos/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/schema`, reqMeta(`Load git:${id} / ${table}`)),
             apiJson(`/api/v1/logic/repos/${encodeURIComponent(id)}/${endpointMap[table]}`, reqMeta(`Load git:${id} / ${table}`))
         ]);
-        if (reqSeq !== state.fetchSeq) return false;
+        if (reqSeq !== state.fetchSeq || isEditingBlocked()) return false;
 
         if (!schemaRes.ok || !rowsRes.ok) {
             if (!schemaRes.networkError && !rowsRes.networkError) {
@@ -2368,11 +2515,13 @@ async function reloadActiveViewRows(options = {}) {
         renderPluginStrip([]);
         renderGrid();
         updatePaginationBar();
+        applyRestoredScroll(restoreScroll);
         return true;
     } else if (kind === "rest-ops") {
         state.pageInfo = null;
         renderGrid();
         updatePaginationBar();
+        applyRestoredScroll(restoreScroll);
         return true;
     }
     return false;
@@ -2533,10 +2682,12 @@ function computeVirtualWindow(totalRows) {
 }
 
 function openRestOperationsGrid(restSource) {
+    if (typeof closeLookupDropdown === "function") closeLookupDropdown();
+    saveCurrentViewState();
     clearBanner();
     state.activeView = { kind: "rest-ops", id: restSource.id, table: "Operations", meta: restSource };
     resetPendingChanges();
-    resetViewGridState();
+    const restoreScroll = restoreViewStateOrDefault(state.activeView);
     highlightActiveNav();
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
@@ -2557,6 +2708,7 @@ function openRestOperationsGrid(restSource) {
     renderPluginStrip([]);
     renderGrid();
     updatePaginationBar();
+    applyRestoredScroll(restoreScroll);
 }
 
 function renderRestParamsBar(restId, resourceMeta) {
@@ -2577,11 +2729,18 @@ function renderRestParamsBar(restId, resourceMeta) {
         const input = document.createElement("input");
         input.value = state.restParamValues[qp.name] ?? qp.defaultValue ?? "";
         input.placeholder = qp.description || qp.name;
+        const lkp = typeof findColumnLookup === "function" ? findColumnLookup(qp.name) : null;
+        if (lkp && typeof attachDatalistForLookup === "function") {
+            attachDatalistForLookup(input, qp.name, lkp, `rest-param-${qp.name}`);
+        }
         input.addEventListener("input", () => {
             state.restParamValues[qp.name] = input.value;
         });
         input.addEventListener("keydown", (e) => {
-            if (e.key === "Enter") void openRestResource(restId, resourceMeta);
+            if (e.key === "Enter") {
+                resetPaginationState();
+                void reloadActiveViewRows({ preserveSchema: true });
+            }
         });
         wrap.appendChild(label);
         wrap.appendChild(input);
@@ -2592,7 +2751,10 @@ function renderRestParamsBar(restId, resourceMeta) {
         const runBtn = document.createElement("button");
         runBtn.className = "btn btn-secondary";
         runBtn.textContent = "Query REST";
-        runBtn.addEventListener("click", () => openRestResource(restId, resourceMeta));
+        runBtn.addEventListener("click", () => {
+            resetPaginationState();
+            void reloadActiveViewRows({ preserveSchema: true });
+        });
         els.paramsBar.appendChild(runBtn);
     }
 
@@ -2607,15 +2769,18 @@ function renderRestParamsBar(restId, resourceMeta) {
 }
 
 async function openEndpointsGrid() {
+    if (typeof closeLookupDropdown === "function") closeLookupDropdown();
+    saveCurrentViewState();
     clearBanner();
     state.activeView = { kind: "endpoints", id: "cell:system", table: "Endpoints" };
+    state.schema = null;
     resetPendingChanges();
-    resetViewGridState();
+    const restoreScroll = restoreViewStateOrDefault(state.activeView);
     highlightActiveNav();
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    await reloadActiveViewRows();
+    await reloadActiveViewRows({ restoreScroll });
 }
 
 async function openSystemTable(tableName, tableMeta = null) {
@@ -2623,6 +2788,8 @@ async function openSystemTable(tableName, tableMeta = null) {
         await openEndpointsGrid();
         return;
     }
+    if (typeof closeLookupDropdown === "function") closeLookupDropdown();
+    saveCurrentViewState();
     clearBanner();
     const resolvedMeta = tableMeta
         || (state.cellInfo?.systemDatasource?.tables || []).find(t => t.name === tableName)
@@ -2630,24 +2797,27 @@ async function openSystemTable(tableName, tableMeta = null) {
     state.activeView = { kind: "system", id: "cell:system", table: tableName, meta: resolvedMeta };
     state.schema = null;
     resetPendingChanges();
-    resetViewGridState();
+    const restoreScroll = restoreViewStateOrDefault(state.activeView);
     highlightActiveNav();
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    await reloadActiveViewRows();
+    await reloadActiveViewRows({ restoreScroll });
 }
 
 async function openGitTable(repoName, virtualTable) {
+    if (typeof closeLookupDropdown === "function") closeLookupDropdown();
+    saveCurrentViewState();
     clearBanner();
     state.activeView = { kind: "git", id: repoName, table: virtualTable };
+    state.schema = null;
     resetPendingChanges();
-    resetViewGridState();
+    const restoreScroll = restoreViewStateOrDefault(state.activeView);
     highlightActiveNav();
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    await reloadActiveViewRows();
+    await reloadActiveViewRows({ restoreScroll });
 }
 
 function renderPluginStrip(plugins) {
@@ -3059,6 +3229,8 @@ function clearAllFilters() {
     state.sortSpecs = [];
     state.selectedRowIdx = null;
     state.activeCell = null;
+    const key = fullViewStateKey(state.activeView);
+    if (key) delete state.viewStates[key];
     els.gridSearchInput.value = "";
     updateFilterBarControls();
     if (isServerPaginatedView() && !isFullyLoadedLocally()) {
@@ -3376,11 +3548,16 @@ function renderGrid() {
                 const fInput = document.createElement("input");
                 fInput.type = "text";
                 fInput.className = "col-filter-input";
+                fInput.dataset.colName = col.name;
                 fInput.ariaLabel = `Filter ${col.name}`;
                 fInput.placeholder = isNumericType(col.datasheetType) ? "e.g. >50, 10..99" : "Filter…";
                 fInput.title = "Filter by substring, !exclude, =null, !null, or > / >= / < / <= / min..max";
                 fInput.value = currentVal;
                 if (currentVal) fInput.classList.add("has-filter");
+                const filterLkp = findColumnLookup(col.name);
+                if (filterLkp) {
+                    attachDatalistForLookup(fInput, col.name, filterLkp, `col-filter-dl-${col.name}`);
+                }
                 fInput.addEventListener("input", () => {
                     if (fInput.value) state.colFilters[col.name] = fInput.value;
                     else delete state.colFilters[col.name];
@@ -3439,6 +3616,321 @@ function createVirtualSpacerRow(colSpan, heightPx) {
     td.style.height = `${Math.max(0, Math.round(heightPx))}px`;
     tr.appendChild(td);
     return tr;
+}
+
+function findColumnLookup(colName) {
+    if (!colName || !state.schema || !Array.isArray(state.schema.lookups)) return null;
+    const target = String(colName).toLowerCase();
+    return state.schema.lookups.find(l => l.columnName && l.columnName.toLowerCase() === target) || null;
+}
+
+function collectRowContextFromTr(tr) {
+    const ctx = {};
+    if (!tr) return ctx;
+    tr.querySelectorAll("[data-col-name]").forEach(el => {
+        const name = el.dataset.colName;
+        if (!name) return;
+        if (el.type === "checkbox") {
+            ctx[name] = Boolean(el.checked);
+        } else {
+            ctx[name] = el.value === "" ? null : el.value;
+        }
+    });
+    return ctx;
+}
+
+async function fetchLookupOptions(colName, query = "", rowContext = {}, adhocLookup = null, bypassCache = false) {
+    if (!state.activeView && !adhocLookup) return [];
+    const dsId = getActiveDatasourceId() || state.activeView?.id;
+    const tableName = state.activeView?.table;
+    const ctxKey = adhocLookup?.sourceType === "CODE" ? JSON.stringify(rowContext || {}) : "";
+    const cacheKey = `${dsId || ""}::${tableName || ""}::${colName}::${query || ""}::${ctxKey}`;
+    if (!adhocLookup && !bypassCache && Array.isArray(state.lookupOptionsCache[cacheKey])) {
+        return state.lookupOptionsCache[cacheKey];
+    }
+    const res = await apiJson("/api/v1/lookups/options", {
+        method: "POST",
+        body: JSON.stringify({
+            datasourceId: dsId,
+            tableName,
+            columnName: colName,
+            query: query || "",
+            limit: 100,
+            rowContext: rowContext || {},
+            lookup: adhocLookup || null
+        }),
+        skipDisconnectModal: true,
+        isMutation: false
+    });
+    if (!res.ok) return [];
+    const opts = Array.isArray(res.data?.options) ? res.data.options : [];
+    if (!adhocLookup) {
+        state.lookupOptionsCache[cacheKey] = opts;
+    }
+    return opts;
+}
+
+function attachDatalistForLookup(inputEl, colName, lookup, rawId) {
+    const dlId = `dl-${String(rawId).replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+    let dl = document.getElementById(dlId);
+    if (!dl) {
+        dl = document.createElement("datalist");
+        dl.id = dlId;
+        document.body.appendChild(dl);
+    }
+    inputEl.setAttribute("list", dlId);
+    const loadList = async () => {
+        if (lookup.sourceType === "STATIC" && Array.isArray(lookup.staticOptions)) {
+            dl.innerHTML = "";
+            for (const opt of lookup.staticOptions) {
+                const o = document.createElement("option");
+                o.value = opt.value ?? "";
+                o.label = opt.label || String(opt.value ?? "");
+                dl.appendChild(o);
+            }
+            return;
+        }
+        const opts = await fetchLookupOptions(colName, "", {});
+        dl.innerHTML = "";
+        for (const opt of opts) {
+            const o = document.createElement("option");
+            o.value = opt.value ?? "";
+            o.label = opt.label || String(opt.value ?? "");
+            dl.appendChild(o);
+        }
+    };
+    inputEl.addEventListener("focus", () => { void loadList(); }, { once: true });
+}
+
+function closeLookupDropdown() {
+    if (!state.activeLookupDropdown) return;
+    const { el, cleanup } = state.activeLookupDropdown;
+    state.activeLookupDropdown = null;
+    if (typeof cleanup === "function") cleanup();
+    if (el && el.parentNode) el.parentNode.removeChild(el);
+}
+
+function resolveLiveLookupTarget(tr, mainInputEl, rowMeta) {
+    if (mainInputEl && mainInputEl.isConnected && (!tr || tr.isConnected)) {
+        return { tr, inputEl: mainInputEl };
+    }
+    if (!els.gridBody || !rowMeta) {
+        return { tr, inputEl: mainInputEl };
+    }
+    let liveTr = null;
+    if (rowMeta.isNew && rowMeta.tempId != null && rowMeta.tempId !== "") {
+        liveTr = els.gridBody.querySelector(`tr.new-row[data-temp-id="${CSS.escape(String(rowMeta.tempId))}"]`);
+    } else if (rowMeta.pkKey != null && rowMeta.pkKey !== "") {
+        liveTr = els.gridBody.querySelector(`tr[data-pk-key="${CSS.escape(String(rowMeta.pkKey))}"]`);
+    } else if (rowMeta.rowIdx != null && rowMeta.rowIdx !== "") {
+        const match = els.gridBody.querySelector(
+            `[data-row-idx="${CSS.escape(String(rowMeta.rowIdx))}"][data-col-name="${CSS.escape(String(rowMeta.colName))}"]`
+        );
+        liveTr = match ? match.closest("tr") : null;
+    }
+    const targetTr = liveTr || (tr && tr.isConnected ? tr : null) || tr;
+    let liveInput = mainInputEl && mainInputEl.isConnected ? mainInputEl : null;
+    if (!liveInput && targetTr && rowMeta.colName) {
+        liveInput = Array.from(targetTr.querySelectorAll("[data-col-name]"))
+            .find(el => el.dataset.colName && el.dataset.colName.toLowerCase() === String(rowMeta.colName).toLowerCase()) || null;
+    }
+    return { tr: targetTr, inputEl: liveInput || mainInputEl };
+}
+
+function applyLookupOptionToRow(opt, tr, mainInputEl, colName, rowMeta = null) {
+    const resolved = resolveLiveLookupTarget(tr, mainInputEl, rowMeta);
+    const liveTr = resolved.tr;
+    const liveMainInput = resolved.inputEl;
+    if (liveMainInput) {
+        liveMainInput.value = opt.value == null ? "" : String(opt.value);
+        liveMainInput.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+
+    const mapped = opt.values || {};
+    for (const [targetCol, mappedVal] of Object.entries(mapped)) {
+        if (!targetCol || targetCol.toLowerCase() === String(colName).toLowerCase()) continue;
+        if (!liveTr) continue;
+        const sibling = Array.from(liveTr.querySelectorAll("[data-col-name]"))
+            .find(el => el.dataset.colName && el.dataset.colName.toLowerCase() === targetCol.toLowerCase());
+        if (!sibling) continue;
+        if (sibling.type === "checkbox") {
+            sibling.checked = Boolean(mappedVal);
+            sibling.dispatchEvent(new Event("change", { bubbles: true }));
+        } else {
+            sibling.value = mappedVal == null ? "" : String(mappedVal);
+            sibling.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+    }
+}
+
+async function openLookupDropdown(inputEl, tr, col, lookup) {
+    const rowMeta = {
+        isNew: Boolean(tr && tr.classList.contains("new-row")),
+        tempId: tr?.dataset?.tempId ?? null,
+        pkKey: tr?.dataset?.pkKey ?? null,
+        rowIdx: inputEl?.dataset?.rowIdx ?? null,
+        colName: col.name
+    };
+    const currentLive = resolveLiveLookupTarget(tr, inputEl, rowMeta);
+    const activeInputEl = currentLive.inputEl || inputEl;
+    const activeTr = currentLive.tr || tr;
+
+    if (state.activeLookupDropdown && state.activeLookupDropdown.inputEl === activeInputEl) {
+        closeLookupDropdown();
+        return;
+    }
+    closeLookupDropdown();
+
+    const rect = activeInputEl.getBoundingClientRect();
+    const dropdown = document.createElement("div");
+    dropdown.className = "lookup-dropdown";
+    dropdown.dataset.colName = col.name;
+    const width = Math.max(260, Math.min(440, rect.width + 80));
+    const spaceBelow = window.innerHeight - rect.bottom;
+    dropdown.style.width = `${width}px`;
+    dropdown.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
+    if (spaceBelow < 220 && rect.top > 240) {
+        dropdown.style.bottom = `${window.innerHeight - rect.top + 4}px`;
+    } else {
+        dropdown.style.top = `${Math.min(window.innerHeight - 60, rect.bottom + 2)}px`;
+    }
+
+    const head = document.createElement("div");
+    head.className = "lookup-dropdown-head";
+    const searchInput = document.createElement("input");
+    searchInput.type = "text";
+    searchInput.className = "lookup-search-input";
+    searchInput.placeholder = lookup.sourceType === "FOREIGN_KEY"
+        ? `Search ${lookup.targetTable || col.name}…`
+        : `Search ${col.name} (${lookup.sourceType})…`;
+    head.appendChild(searchInput);
+
+    const listEl = document.createElement("div");
+    listEl.className = "lookup-options-list";
+    listEl.innerHTML = `<div class="lookup-empty">Loading options…</div>`;
+
+    dropdown.append(head, listEl);
+    document.body.appendChild(dropdown);
+
+    const onOutsideClick = (e) => {
+        const live = resolveLiveLookupTarget(activeTr, activeInputEl, rowMeta);
+        if (dropdown.contains(e.target) || e.target === live.inputEl || e.target.closest(".lookup-picker-btn")) {
+            return;
+        }
+        closeLookupDropdown();
+    };
+    const onEscape = (e) => {
+        if (e.key === "Escape") {
+            const live = resolveLiveLookupTarget(activeTr, activeInputEl, rowMeta);
+            closeLookupDropdown();
+            if (live.inputEl) live.inputEl.focus();
+        }
+    };
+    window.addEventListener("mousedown", onOutsideClick, true);
+    window.addEventListener("keydown", onEscape, true);
+
+    state.activeLookupDropdown = {
+        el: dropdown,
+        inputEl: activeInputEl,
+        tr: activeTr,
+        cleanup: () => {
+            window.removeEventListener("mousedown", onOutsideClick, true);
+            window.removeEventListener("keydown", onEscape, true);
+        }
+    };
+
+    let fetchSeq = 0;
+    const renderOptions = async (queryText) => {
+        const seq = ++fetchSeq;
+        const liveBefore = resolveLiveLookupTarget(activeTr, activeInputEl, rowMeta);
+        const rowContext = collectRowContextFromTr(liveBefore.tr);
+        const options = await fetchLookupOptions(col.name, queryText, rowContext, null, lookup.sourceType === "CODE");
+        if (seq !== fetchSeq) return;
+        if (!state.activeLookupDropdown || state.activeLookupDropdown.el !== dropdown) return;
+        listEl.innerHTML = "";
+        if (!options.length) {
+            listEl.innerHTML = `<div class="lookup-empty">No matching options</div>`;
+            return;
+        }
+        const liveNow = resolveLiveLookupTarget(activeTr, activeInputEl, rowMeta);
+        const currentVal = String(liveNow.inputEl?.value ?? "");
+        for (const opt of options) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "lookup-option-item";
+            const optValStr = opt.value == null ? "" : String(opt.value);
+            btn.dataset.value = optValStr;
+            if (currentVal !== "" && currentVal === optValStr) {
+                btn.classList.add("is-selected");
+            }
+            const labelSpan = document.createElement("span");
+            labelSpan.className = "lookup-opt-label";
+            labelSpan.textContent = opt.label || optValStr;
+            const valSpan = document.createElement("span");
+            valSpan.className = "lookup-opt-val";
+            valSpan.textContent = optValStr;
+            btn.append(labelSpan, valSpan);
+            btn.addEventListener("click", (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const liveTarget = resolveLiveLookupTarget(activeTr, activeInputEl, rowMeta);
+                applyLookupOptionToRow(opt, liveTarget.tr, liveTarget.inputEl, col.name, rowMeta);
+                closeLookupDropdown();
+                if (liveTarget.inputEl) liveTarget.inputEl.focus();
+            });
+            listEl.appendChild(btn);
+        }
+    };
+
+    let debounceTimer = null;
+    searchInput.addEventListener("input", () => {
+        if (debounceTimer) window.clearTimeout(debounceTimer);
+        debounceTimer = window.setTimeout(() => { void renderOptions(searchInput.value); }, 140);
+    });
+    searchInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+            const firstOpt = listEl.querySelector(".lookup-option-item");
+            if (firstOpt) {
+                e.preventDefault();
+                firstOpt.click();
+            }
+        }
+    });
+
+    searchInput.focus({ preventScroll: true });
+    await renderOptions("");
+}
+
+function appendCellInputWithOptionalLookup(td, tr, col, inputEl) {
+    const lookup = findColumnLookup(col.name);
+    if (!lookup) {
+        td.appendChild(inputEl);
+        return;
+    }
+    const wrap = document.createElement("div");
+    wrap.className = "cell-lookup-wrap";
+    const pickerBtn = document.createElement("button");
+    pickerBtn.type = "button";
+    pickerBtn.className = "lookup-picker-btn";
+    pickerBtn.tabIndex = -1;
+    pickerBtn.textContent = "▾";
+    pickerBtn.title = lookup.sourceType === "FOREIGN_KEY"
+        ? `Pick ${col.name} from ${lookup.targetTable} (FK)`
+        : `Pick ${col.name} (${lookup.sourceType} lookup)`;
+    pickerBtn.setAttribute("aria-label", `Lookup options for ${col.name}`);
+    pickerBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        void openLookupDropdown(inputEl, tr, col, lookup);
+    });
+    inputEl.addEventListener("keydown", (e) => {
+        if (e.altKey && e.key === "ArrowDown") {
+            e.preventDefault();
+            void openLookupDropdown(inputEl, tr, col, lookup);
+        }
+    });
+    wrap.append(inputEl, pickerBtn);
+    td.appendChild(wrap);
 }
 
 function renderGridBody() {
@@ -3713,7 +4205,7 @@ function renderGridBody() {
                         }
                     }
                 });
-                td.appendChild(input);
+                appendCellInputWithOptionalLookup(td, tr, col, input);
             } else if ((isEndpoints || isRestOps) && col.name === "method") {
                 const badge = document.createElement("span");
                 badge.className = `method-badge ${val || "GET"}`;
@@ -3984,7 +4476,7 @@ function renderPendingInsertRow(pending, schema, showTryCol, navRowIdx, visibleR
                     }
                 }
             });
-            td.appendChild(input);
+            appendCellInputWithOptionalLookup(td, tr, col, input);
         }
 
         tr.appendChild(td);
@@ -4782,11 +5274,122 @@ async function disconnectSqlDatasource() {
 
 // ==================== Create SQL Table Modal ====================
 
+const FK_ACTION_OPTIONS = ["NO ACTION", "CASCADE", "SET NULL", "RESTRICT", "SET DEFAULT"];
+
+function getSqlDatasourceTables(datasourceId) {
+    const ds = (state.cellInfo?.datasources || []).find(d => d.id === datasourceId);
+    return Array.isArray(ds?.tables) ? ds.tables : [];
+}
+
+function buildFkActionSelect(className, defaultVal = "NO ACTION") {
+    const sel = document.createElement("select");
+    if (className) sel.className = className;
+    for (const act of FK_ACTION_OPTIONS) {
+        const opt = document.createElement("option");
+        opt.value = act;
+        opt.textContent = act;
+        if (act === defaultVal) opt.selected = true;
+        sel.appendChild(opt);
+    }
+    return sel;
+}
+
+async function fetchSqlTableSchemaCached(datasourceId, tableName) {
+    if (!datasourceId || !tableName) return null;
+    const res = await apiJson(
+        `/api/v1/datasources/${encodeURIComponent(datasourceId)}/tables/${encodeURIComponent(tableName)}/schema`,
+        { skipDisconnectModal: true, isMutation: false }
+    );
+    return res.ok ? res.data : null;
+}
+
+async function populateReferencedColumnsDatalist(datasourceId, tableName, datalistEl, refInputEl = null, autoFill = false) {
+    if (!datalistEl) return;
+    datalistEl.innerHTML = "";
+    if (!datasourceId || !tableName) return;
+    const schema = await fetchSqlTableSchemaCached(datasourceId, tableName);
+    if (!schema || !Array.isArray(schema.columns)) return;
+    for (const col of schema.columns) {
+        const opt = document.createElement("option");
+        opt.value = col.name;
+        opt.label = col.primaryKey ? `${col.name} (PK)` : col.name;
+        datalistEl.appendChild(opt);
+    }
+    if (autoFill && refInputEl && !refInputEl.value.trim() && Array.isArray(schema.primaryKeyColumns) && schema.primaryKeyColumns.length > 0) {
+        refInputEl.value = schema.primaryKeyColumns.join(", ");
+    }
+}
+
+function addTableFkRow(defaults = {}) {
+    if (!els.tableFksList) return;
+    const dsId = state.tableTargetDatasource;
+    const tables = getSqlDatasourceTables(dsId);
+
+    const row = document.createElement("div");
+    row.className = "fk-spec-row";
+
+    const localInput = document.createElement("input");
+    localInput.type = "text";
+    localInput.className = "fk-local-cols";
+    localInput.placeholder = "local_col (or a, b)";
+    localInput.value = defaults.columns || "";
+
+    const refTableSel = document.createElement("select");
+    refTableSel.className = "fk-ref-table";
+    const blankOpt = document.createElement("option");
+    blankOpt.value = "";
+    blankOpt.textContent = "(Ref table…)";
+    refTableSel.appendChild(blankOpt);
+    for (const t of tables) {
+        const opt = document.createElement("option");
+        opt.value = t;
+        opt.textContent = t;
+        if (defaults.referencedTable && t.toLowerCase() === defaults.referencedTable.toLowerCase()) {
+            opt.selected = true;
+        }
+        refTableSel.appendChild(opt);
+    }
+
+    const refColsInput = document.createElement("input");
+    refColsInput.type = "text";
+    refColsInput.className = "fk-ref-cols";
+    refColsInput.placeholder = "ref_col (e.g. id)";
+    refColsInput.value = defaults.referencedColumns || "";
+
+    refTableSel.addEventListener("change", async () => {
+        if (!refTableSel.value || refColsInput.value.trim()) return;
+        const schema = await fetchSqlTableSchemaCached(dsId, refTableSel.value);
+        if (schema && Array.isArray(schema.primaryKeyColumns) && schema.primaryKeyColumns.length > 0 && !refColsInput.value.trim()) {
+            refColsInput.value = schema.primaryKeyColumns.join(", ");
+        }
+    });
+
+    const onDeleteSel = buildFkActionSelect("fk-on-delete", defaults.onDelete || "NO ACTION");
+    onDeleteSel.title = "ON DELETE action";
+    const onUpdateSel = buildFkActionSelect("fk-on-update", defaults.onUpdate || "NO ACTION");
+    onUpdateSel.title = "ON UPDATE action";
+
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "btn-danger-mini";
+    removeBtn.textContent = "×";
+    removeBtn.title = "Remove foreign key";
+    removeBtn.addEventListener("click", () => row.remove());
+
+    row.append(localInput, refTableSel, refColsInput, onDeleteSel, onUpdateSel, removeBtn);
+    els.tableFksList.appendChild(row);
+}
+
 function openCreateTableModal(datasourceId) {
     state.tableTargetDatasource = datasourceId;
     els.tableModalTitle.textContent = `Create Table in '${datasourceId}'`;
     els.tableNameInput.value = "";
     els.tableColumnsList.innerHTML = "";
+    if (els.tableFksList) els.tableFksList.innerHTML = "";
+    if (els.tableCreateError) {
+        els.tableCreateError.classList.add("hidden");
+        els.tableCreateError.textContent = "";
+    }
     addTableColumnRow({ name: "id", datasheetType: "INTEGER", primaryKey: true, autoIncrement: true, nullable: false });
     addTableColumnRow({ name: "name", datasheetType: "STRING", primaryKey: false, autoIncrement: false, nullable: false });
     els.tableModal.classList.remove("hidden");
@@ -4844,9 +5447,20 @@ function addTableColumnRow(defaults = {}) {
     els.tableColumnsList.appendChild(row);
 }
 
+function parseCommaList(text) {
+    return String(text || "")
+        .split(",")
+        .map(s => s.trim())
+        .filter(Boolean);
+}
+
 async function submitCreateTable() {
     const dsId = state.tableTargetDatasource;
     const tableName = els.tableNameInput.value.trim();
+    if (els.tableCreateError) {
+        els.tableCreateError.classList.add("hidden");
+        els.tableCreateError.textContent = "";
+    }
     const columns = [];
     for (const row of els.tableColumnsList.querySelectorAll(".col-spec-row")) {
         const name = row.querySelector(".col-name").value.trim();
@@ -4859,16 +5473,45 @@ async function submitCreateTable() {
             nullable: row.querySelector(".col-nullable").checked
         });
     }
+    const foreignKeys = [];
+    if (els.tableFksList) {
+        for (const row of els.tableFksList.querySelectorAll(".fk-spec-row")) {
+            const localCols = parseCommaList(row.querySelector(".fk-local-cols")?.value);
+            const refTable = row.querySelector(".fk-ref-table")?.value || "";
+            const refCols = parseCommaList(row.querySelector(".fk-ref-cols")?.value);
+            if (!localCols.length && !refTable) continue;
+            if (!localCols.length || !refTable) {
+                if (els.tableCreateError) {
+                    els.tableCreateError.textContent = "Each Foreign Key row requires both local column(s) and a referenced table.";
+                    els.tableCreateError.classList.remove("hidden");
+                }
+                return;
+            }
+            foreignKeys.push({
+                columns: localCols,
+                referencedTable: refTable,
+                referencedColumns: refCols,
+                onDelete: row.querySelector(".fk-on-delete")?.value || "NO ACTION",
+                onUpdate: row.querySelector(".fk-on-update")?.value || "NO ACTION"
+            });
+        }
+    }
+
     const res = await apiJson(`/api/v1/datasources/${encodeURIComponent(dsId)}/tables`, {
         method: "POST",
-        body: JSON.stringify({ tableName, columns }),
+        body: JSON.stringify({ tableName, columns, foreignKeys }),
         actionLabel: `Create table '${tableName}' in '${dsId}'`,
         retryFn: () => submitCreateTable(),
         isMutation: true
     });
     if (!res.ok) {
         if (!res.networkError) {
-            showBanner("error", `Create table failed: ${res.data.error || res.status}`);
+            const msg = res.data?.error || `Create table failed (${res.status})`;
+            if (els.tableCreateError) {
+                els.tableCreateError.textContent = msg;
+                els.tableCreateError.classList.remove("hidden");
+            }
+            showBanner("error", `Create table failed: ${msg}`);
         }
         return;
     }
@@ -4888,6 +5531,22 @@ function openAddColumnModal() {
     els.addColType.value = "STRING";
     els.addColNullable.checked = true;
     els.addColDefault.value = "";
+    if (els.addColFkTable) {
+        const tables = getSqlDatasourceTables(id);
+        els.addColFkTable.innerHTML = `<option value="">(None)</option>`;
+        for (const t of tables) {
+            const opt = document.createElement("option");
+            opt.value = t;
+            opt.textContent = t;
+            els.addColFkTable.appendChild(opt);
+        }
+        els.addColFkTable.value = "";
+    }
+    if (els.addColFkColumn) els.addColFkColumn.value = "";
+    if (els.addColFkColsList) els.addColFkColsList.innerHTML = "";
+    if (els.addColFkOnDelete) els.addColFkOnDelete.value = "NO ACTION";
+    if (els.addColFkOnUpdate) els.addColFkOnUpdate.value = "NO ACTION";
+    if (els.addColFkName) els.addColFkName.value = "";
     els.addColError.classList.add("hidden");
     els.addColError.textContent = "";
     updateAddColumnPreview();
@@ -4931,6 +5590,13 @@ function updateAddColumnPreview() {
             : `'${defVal.replace(/'/g, "''")}'`;
         ddl += ` DEFAULT ${literal}`;
     }
+    const fkTable = els.addColFkTable?.value || "";
+    if (fkTable) {
+        const fkCol = els.addColFkColumn?.value.trim() || "id";
+        const onDel = els.addColFkOnDelete?.value || "NO ACTION";
+        const onUpd = els.addColFkOnUpdate?.value || "NO ACTION";
+        ddl += ` REFERENCES "${fkTable}"("${fkCol}") ON DELETE ${onDel} ON UPDATE ${onUpd}`;
+    }
     els.addColDdlPreview.textContent = ddl;
 }
 
@@ -4956,6 +5622,20 @@ async function submitAddColumn() {
         return;
     }
 
+    const fkTable = els.addColFkTable?.value || "";
+    const fkCol = els.addColFkColumn?.value.trim() || "";
+    const fkName = els.addColFkName?.value.trim() || "";
+    const foreignKey = fkTable
+        ? {
+            name: fkName || null,
+            columns: [name],
+            referencedTable: fkTable,
+            referencedColumns: fkCol ? [fkCol] : [],
+            onDelete: els.addColFkOnDelete?.value || "NO ACTION",
+            onUpdate: els.addColFkOnUpdate?.value || "NO ACTION"
+        }
+        : null;
+
     const res = await apiJson(
         `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/columns`,
         {
@@ -4964,7 +5644,8 @@ async function submitAddColumn() {
                 name,
                 datasheetType,
                 nullable,
-                defaultValue: defaultValue || null
+                defaultValue: defaultValue || null,
+                foreignKey
             }),
             actionLabel: `Add column '${name}' to ${id} / ${table}`,
             retryFn: () => submitAddColumn(),
@@ -5026,10 +5707,6 @@ function openLinkRestModal() {
     state.selectedPreviewPaths = null;
     switchRestModalTab("openapi");
     els.restModal.classList.remove("hidden");
-}
-
-function parseCommaList(text) {
-    return text.split(",").map(s => s.trim()).filter(Boolean);
 }
 
 function buildOpenApiRequestPayload() {
@@ -5907,6 +6584,7 @@ async function activateDatasheet(id) {
     if (els.datasheetModal && !els.datasheetModal.classList.contains("hidden")) {
         els.datasheetModal.classList.add("hidden");
     }
+    saveCurrentViewState();
     clearWorkspaceGrid();
     await loadCellInfo();
     showBanner("ok", `Switched active Datasheet to '${res.data.datasheet?.name || id}'.`);
@@ -5936,6 +6614,7 @@ async function submitCreateDatasheet() {
         return;
     }
     els.datasheetModal.classList.add("hidden");
+    saveCurrentViewState();
     clearWorkspaceGrid();
     await loadCellInfo();
     showBanner("ok", `${cloneActive ? "Cloned into" : "Created"} Datasheet '${res.data.datasheet?.name || id}'.`);
@@ -6031,6 +6710,7 @@ async function importDatasheetJson() {
         return;
     }
     els.datasheetModal.classList.add("hidden");
+    saveCurrentViewState();
     clearWorkspaceGrid();
     await loadCellInfo();
     showBanner("ok", `Imported and activated Datasheet '${res.data.datasheet?.name || res.data.activeDatasheetId}'.`);
@@ -6456,6 +7136,36 @@ function setSchemaError(msg = "") {
     }
 }
 
+function setSchemaOk(msg = "") {
+    if (!els.schemaStatusOk) return;
+    if (!msg) {
+        els.schemaStatusOk.textContent = "";
+        els.schemaStatusOk.classList.add("hidden");
+    } else {
+        els.schemaStatusOk.textContent = msg;
+        els.schemaStatusOk.classList.remove("hidden");
+    }
+}
+
+function switchSchemaTab(tab = "structure") {
+    state.schemaModalTab = tab;
+    const isStruct = tab === "structure";
+    const isLkp = tab === "lookups";
+    const isMig = tab === "migrations";
+    if (els.schemaTabBtnStructure) els.schemaTabBtnStructure.classList.toggle("active", isStruct);
+    if (els.schemaTabBtnLookups) els.schemaTabBtnLookups.classList.toggle("active", isLkp);
+    if (els.schemaTabBtnMigrations) els.schemaTabBtnMigrations.classList.toggle("active", isMig);
+    if (els.schemaTabStructure) els.schemaTabStructure.classList.toggle("hidden", !isStruct);
+    if (els.schemaTabLookups) els.schemaTabLookups.classList.toggle("hidden", !isLkp);
+    if (els.schemaTabMigrations) els.schemaTabMigrations.classList.toggle("hidden", !isMig);
+
+    if (isLkp) {
+        void renderSchemaLookupsTab();
+    } else if (isMig) {
+        void loadSchemaMigrationsTab();
+    }
+}
+
 function renderSchemaColumnsEditor() {
     if (!els.schemaColumnsList || !state.schema) return;
     els.schemaColumnsList.innerHTML = "";
@@ -6499,13 +7209,707 @@ function renderSchemaColumnsEditor() {
     }
 }
 
-function openSchemaModal() {
+function renderSchemaForeignKeys() {
+    if (!els.schemaFksList || !state.schema || !state.activeView) return;
+    const { id } = state.activeView;
+    const fks = state.schema.foreignKeys || [];
+    els.schemaFksList.innerHTML = "";
+    if (!fks.length) {
+        const hint = document.createElement("div");
+        hint.className = "form-hint";
+        hint.textContent = "No foreign keys defined on this table.";
+        els.schemaFksList.appendChild(hint);
+    } else {
+        for (const fk of fks) {
+            const card = document.createElement("div");
+            card.className = "fk-card";
+            card.dataset.fkName = fk.name;
+
+            const info = document.createElement("div");
+            info.className = "fk-card-info";
+
+            const title = document.createElement("div");
+            title.className = "fk-card-title";
+            title.innerHTML = `<span>${escapeHtml(fk.name)}</span><span class="ds-badge">FK</span>`;
+
+            const meta = document.createElement("div");
+            meta.className = "fk-card-meta";
+            const localCols = (fk.columns || []).join(", ");
+            const refCols = (fk.referencedColumns || []).join(", ");
+            meta.textContent = `(${localCols}) → ${fk.referencedTable}(${refCols}) · ON DELETE ${fk.onDelete || "NO ACTION"} · ON UPDATE ${fk.onUpdate || "NO ACTION"}`;
+
+            info.append(title, meta);
+
+            const dropBtn = document.createElement("button");
+            dropBtn.type = "button";
+            dropBtn.className = "btn-danger-mini";
+            dropBtn.textContent = "Drop FK";
+            dropBtn.addEventListener("click", () => void submitDropSchemaForeignKey(fk.name));
+
+            card.append(info, dropBtn);
+            els.schemaFksList.appendChild(card);
+        }
+    }
+
+    if (els.schemaFkLocalColsList) {
+        els.schemaFkLocalColsList.innerHTML = "";
+        for (const col of (state.schema.columns || [])) {
+            const opt = document.createElement("option");
+            opt.value = col.name;
+            els.schemaFkLocalColsList.appendChild(opt);
+        }
+    }
+    if (els.schemaFkRefTable) {
+        const prevRef = els.schemaFkRefTable.value;
+        const tables = getSqlDatasourceTables(id);
+        els.schemaFkRefTable.innerHTML = `<option value="">(Select table…)</option>`;
+        for (const t of tables) {
+            const opt = document.createElement("option");
+            opt.value = t;
+            opt.textContent = t;
+            els.schemaFkRefTable.appendChild(opt);
+        }
+        if (prevRef && tables.includes(prevRef)) {
+            els.schemaFkRefTable.value = prevRef;
+        }
+    }
+}
+
+async function submitAddSchemaForeignKey() {
+    if (!canAddColumns()) return;
+    const { id, table } = state.activeView;
+    setSchemaError("");
+    setSchemaOk("");
+    const columns = parseCommaList(els.schemaFkCols?.value);
+    const referencedTable = els.schemaFkRefTable?.value || "";
+    const referencedColumns = parseCommaList(els.schemaFkRefCols?.value);
+    const onDelete = els.schemaFkOnDelete?.value || "NO ACTION";
+    const onUpdate = els.schemaFkOnUpdate?.value || "NO ACTION";
+    const name = (els.schemaFkName?.value || "").trim() || null;
+
+    if (!columns.length || !referencedTable) {
+        setSchemaError("Local column(s) and referenced table are required.");
+        return;
+    }
+
+    const res = await apiJson(
+        `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/foreign-keys`,
+        {
+            method: "POST",
+            body: JSON.stringify({ name, columns, referencedTable, referencedColumns, onDelete, onUpdate }),
+            actionLabel: `Add FK on ${table} → ${referencedTable}`,
+            retryFn: () => submitAddSchemaForeignKey(),
+            isMutation: true
+        }
+    );
+    if (!res.ok) {
+        setSchemaError(res.data?.error || `Add foreign key failed (${res.status})`);
+        return;
+    }
+    if (els.schemaFkCols) els.schemaFkCols.value = "";
+    if (els.schemaFkRefCols) els.schemaFkRefCols.value = "";
+    if (els.schemaFkName) els.schemaFkName.value = "";
+    await reloadActiveViewRows();
+    renderSchemaColumnsEditor();
+    renderSchemaForeignKeys();
+    setSchemaOk(`Added foreign key → ${referencedTable}.`);
+    showBanner("ok", `Added foreign key on ${id} / ${table} → ${referencedTable}.`);
+}
+
+async function submitDropSchemaForeignKey(fkName) {
+    if (!canAddColumns() || !fkName) return;
+    const { id, table } = state.activeView;
+    setSchemaError("");
+    setSchemaOk("");
+    const res = await apiJson(
+        `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/foreign-keys/${encodeURIComponent(fkName)}`,
+        {
+            method: "DELETE",
+            actionLabel: `Drop FK '${fkName}' from ${table}`,
+            retryFn: () => submitDropSchemaForeignKey(fkName),
+            isMutation: true
+        }
+    );
+    if (!res.ok) {
+        setSchemaError(res.data?.error || `Drop foreign key failed (${res.status})`);
+        return;
+    }
+    await reloadActiveViewRows();
+    renderSchemaColumnsEditor();
+    renderSchemaForeignKeys();
+    setSchemaOk(`Dropped foreign key '${fkName}'.`);
+    showBanner("ok", `Dropped foreign key '${fkName}' from ${table}.`);
+}
+
+function getAllDatasourcesForLookupConfig() {
+    const out = [];
+    const info = state.cellInfo || {};
+    for (const ds of (info.datasources || [])) {
+        out.push({ id: ds.id, label: `SQL: ${ds.id}`, tables: ds.tables || [] });
+    }
+    for (const d of (info.derivedDatasources || [])) {
+        out.push({ id: `derived:${d.id}`, label: `Derived: derived:${d.id}`, tables: [d.tableName] });
+    }
+    for (const r of (info.restDatasources || [])) {
+        out.push({ id: `rest:${r.id}`, label: `REST: rest:${r.id}`, tables: (r.resources || []).map(res => res.name) });
+    }
+    for (const ext of (info.externalDatasources || [])) {
+        out.push({ id: `ds:${ext.id}`, label: `ds:// ${ext.id}`, tables: ext.tables || [] });
+    }
+    if (info.systemDatasource) {
+        out.push({
+            id: info.systemDatasource.id || "cell:system",
+            label: "System: cell:system",
+            tables: (info.systemDatasource.tables || []).map(t => t.name)
+        });
+    }
+    return out;
+}
+
+function syncSchemaLookupTypeUi() {
+    const type = els.schemaLkpType?.value || "STATIC";
+    if (els.schemaLkpStaticWrap) els.schemaLkpStaticWrap.classList.toggle("hidden", type !== "STATIC");
+    if (els.schemaLkpTableWrap) els.schemaLkpTableWrap.classList.toggle("hidden", type !== "TABLE");
+    if (els.schemaLkpCodeWrap) els.schemaLkpCodeWrap.classList.toggle("hidden", type !== "CODE");
+}
+
+function populateSchemaLookupTargetTables(selectedTable = "") {
+    if (!els.schemaLkpTargetDs || !els.schemaLkpTargetTable) return;
+    const dsId = els.schemaLkpTargetDs.value;
+    const entry = getAllDatasourcesForLookupConfig().find(d => d.id === dsId);
+    const tables = entry ? entry.tables : [];
+    els.schemaLkpTargetTable.innerHTML = "";
+    for (const t of tables) {
+        const opt = document.createElement("option");
+        opt.value = t;
+        opt.textContent = t;
+        if (selectedTable && t.toLowerCase() === selectedTable.toLowerCase()) opt.selected = true;
+        els.schemaLkpTargetTable.appendChild(opt);
+    }
+}
+
+function loadLookupIntoForm(lkp) {
+    if (!lkp) return;
+    if (els.schemaLkpColumn && lkp.columnName) els.schemaLkpColumn.value = lkp.columnName;
+    if (els.schemaLkpType) {
+        els.schemaLkpType.value = (lkp.sourceType && lkp.sourceType !== "FOREIGN_KEY") ? lkp.sourceType : "TABLE";
+    }
+    if (els.schemaLkpAllowCustom) els.schemaLkpAllowCustom.checked = Boolean(lkp.allowCustomValue);
+    syncSchemaLookupTypeUi();
+
+    if (lkp.sourceType === "STATIC" && els.schemaLkpStaticText) {
+        els.schemaLkpStaticText.value = (lkp.staticOptions || [])
+            .map(o => (o.label && o.label !== String(o.value ?? "")) ? `${o.value}|${o.label}` : String(o.value ?? ""))
+            .join("\n");
+    } else if ((lkp.sourceType === "TABLE" || lkp.sourceType === "FOREIGN_KEY") && els.schemaLkpTargetDs) {
+        if (lkp.targetDatasourceId) els.schemaLkpTargetDs.value = lkp.targetDatasourceId;
+        populateSchemaLookupTargetTables(lkp.targetTable || "");
+        if (els.schemaLkpValueCol) els.schemaLkpValueCol.value = lkp.valueColumn || "";
+        if (els.schemaLkpDisplayCols) els.schemaLkpDisplayCols.value = (lkp.displayColumns || []).join(", ");
+    } else if (lkp.sourceType === "CODE") {
+        if (els.schemaLkpPlugin) els.schemaLkpPlugin.value = lkp.pluginName || "";
+        if (els.schemaLkpRuntime) els.schemaLkpRuntime.value = lkp.runtime || "jvm-inprocess";
+        if (els.schemaLkpGitRepo) els.schemaLkpGitRepo.value = lkp.gitRepo || "";
+        if (els.schemaLkpGitRef) els.schemaLkpGitRef.value = lkp.gitCommitHash || "";
+    }
+}
+
+function parseStaticLookupOptionsText(rawText) {
+    const trimmed = String(rawText || "").trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith("[")) {
+        const arr = JSON.parse(trimmed);
+        return arr.map(item => (typeof item === "object" && item !== null)
+            ? { value: item.value ?? "", label: item.label ?? String(item.value ?? "") }
+            : { value: item, label: String(item) });
+    }
+    const out = [];
+    for (const line of trimmed.split(/\r?\n/)) {
+        const clean = line.trim();
+        if (!clean) continue;
+        const pipeIdx = clean.indexOf("|");
+        if (pipeIdx >= 0) {
+            const val = clean.slice(0, pipeIdx).trim();
+            const lbl = clean.slice(pipeIdx + 1).trim();
+            out.push({ value: val, label: lbl || val });
+        } else {
+            out.push({ value: clean, label: clean });
+        }
+    }
+    return out;
+}
+
+function readSchemaLookupPayload() {
+    const { id, table } = state.activeView;
+    const columnName = els.schemaLkpColumn?.value || "";
+    const sourceType = els.schemaLkpType?.value || "STATIC";
+    const allowCustomValue = Boolean(els.schemaLkpAllowCustom?.checked);
+    const payload = {
+        datasourceId: id,
+        tableName: table,
+        columnName,
+        sourceType,
+        allowCustomValue
+    };
+    if (sourceType === "STATIC") {
+        payload.staticOptions = parseStaticLookupOptionsText(els.schemaLkpStaticText?.value || "");
+    } else if (sourceType === "TABLE") {
+        payload.targetDatasourceId = els.schemaLkpTargetDs?.value || id;
+        payload.targetTable = els.schemaLkpTargetTable?.value || "";
+        payload.valueColumn = (els.schemaLkpValueCol?.value || "").trim() || null;
+        payload.displayColumns = parseCommaList(els.schemaLkpDisplayCols?.value || "");
+    } else if (sourceType === "CODE") {
+        payload.pluginName = (els.schemaLkpPlugin?.value || "").trim();
+        payload.runtime = els.schemaLkpRuntime?.value || "jvm-inprocess";
+        payload.gitRepo = (els.schemaLkpGitRepo?.value || "").trim() || null;
+        payload.gitCommitHash = (els.schemaLkpGitRef?.value || "").trim() || null;
+    }
+    return payload;
+}
+
+async function renderSchemaLookupsTab() {
+    if (!state.schema || !state.activeView) return;
+    const { id } = state.activeView;
+    if (els.schemaLkpPreviewBox) {
+        els.schemaLkpPreviewBox.classList.add("hidden");
+        els.schemaLkpPreviewBox.innerHTML = "";
+    }
+
+    if (els.schemaLookupsList) {
+        const lookups = state.schema.lookups || [];
+        els.schemaLookupsList.innerHTML = "";
+        if (!lookups.length) {
+            const hint = document.createElement("div");
+            hint.className = "form-hint";
+            hint.textContent = "No lookups active yet. Add a Foreign Key or configure a STATIC / TABLE / CODE lookup below.";
+            els.schemaLookupsList.appendChild(hint);
+        } else {
+            for (const lkp of lookups) {
+                const card = document.createElement("div");
+                card.className = "lookup-card";
+                card.dataset.columnName = lkp.columnName;
+
+                const info = document.createElement("div");
+                info.className = "lookup-card-info";
+                const title = document.createElement("div");
+                title.className = "lookup-card-title";
+                const badgeClass = lkp.automatic ? "ds-badge" : "ds-badge ok";
+                const kindLabel = lkp.automatic ? "Automatic FK" : `Manual ${lkp.sourceType}`;
+                title.innerHTML = `<span>${escapeHtml(lkp.columnName)}</span><span class="${badgeClass}">${escapeHtml(kindLabel)}</span>`;
+
+                const meta = document.createElement("div");
+                meta.className = "lookup-card-meta";
+                if (lkp.sourceType === "STATIC") {
+                    meta.textContent = `${(lkp.staticOptions || []).length} static option(s)`;
+                } else if (lkp.sourceType === "TABLE" || lkp.sourceType === "FOREIGN_KEY") {
+                    meta.textContent = `→ ${lkp.targetDatasourceId || id}.${lkp.targetTable} (${lkp.valueColumn || "PK"})`;
+                } else if (lkp.sourceType === "CODE") {
+                    meta.textContent = `Plugin: ${lkp.pluginName || "-"} (${lkp.runtime || "jvm-inprocess"})`;
+                }
+                info.append(title, meta);
+
+                const actions = document.createElement("div");
+                actions.style.display = "flex";
+                actions.style.gap = "5px";
+
+                const editBtn = document.createElement("button");
+                editBtn.type = "button";
+                editBtn.className = "btn-mini";
+                editBtn.textContent = lkp.automatic ? "Override" : "Edit";
+                editBtn.addEventListener("click", () => loadLookupIntoForm(lkp));
+                actions.appendChild(editBtn);
+
+                if (!lkp.automatic) {
+                    const delBtn = document.createElement("button");
+                    delBtn.type = "button";
+                    delBtn.className = "btn-danger-mini";
+                    delBtn.textContent = "Remove";
+                    delBtn.addEventListener("click", () => void deleteSchemaLookup(lkp.columnName));
+                    actions.appendChild(delBtn);
+                }
+
+                card.append(info, actions);
+                els.schemaLookupsList.appendChild(card);
+            }
+        }
+    }
+
+    if (els.schemaLkpColumn) {
+        const prevCol = els.schemaLkpColumn.value;
+        els.schemaLkpColumn.innerHTML = "";
+        for (const col of (state.schema.columns || [])) {
+            const opt = document.createElement("option");
+            opt.value = col.name;
+            opt.textContent = col.name;
+            els.schemaLkpColumn.appendChild(opt);
+        }
+        if (prevCol && Array.from(els.schemaLkpColumn.options).some(o => o.value === prevCol)) {
+            els.schemaLkpColumn.value = prevCol;
+        }
+    }
+
+    if (els.schemaLkpTargetDs) {
+        const sources = getAllDatasourcesForLookupConfig();
+        const prevDs = els.schemaLkpTargetDs.value || id;
+        els.schemaLkpTargetDs.innerHTML = "";
+        for (const s of sources) {
+            const opt = document.createElement("option");
+            opt.value = s.id;
+            opt.textContent = s.label;
+            els.schemaLkpTargetDs.appendChild(opt);
+        }
+        if (sources.some(s => s.id === prevDs)) {
+            els.schemaLkpTargetDs.value = prevDs;
+        }
+        populateSchemaLookupTargetTables();
+    }
+
+    syncSchemaLookupTypeUi();
+
+    if (els.schemaLkpPluginsList) {
+        const pRes = await apiJson("/api/v1/logic/plugins", { skipDisconnectModal: true, isMutation: false });
+        if (pRes.ok && Array.isArray(pRes.data?.plugins)) {
+            els.schemaLkpPluginsList.innerHTML = "";
+            for (const pName of pRes.data.plugins) {
+                const opt = document.createElement("option");
+                opt.value = pName;
+                els.schemaLkpPluginsList.appendChild(opt);
+            }
+        }
+    }
+}
+
+async function testPreviewSchemaLookup() {
+    setSchemaError("");
+    setSchemaOk("");
+    let payload;
+    try {
+        payload = readSchemaLookupPayload();
+    } catch (err) {
+        setSchemaError(`Invalid lookup options: ${err.message}`);
+        return;
+    }
+    if (!payload.columnName) {
+        setSchemaError("Select a column first.");
+        return;
+    }
+    if (els.schemaLkpPreviewBox) {
+        els.schemaLkpPreviewBox.classList.remove("hidden");
+        els.schemaLkpPreviewBox.innerHTML = `<span class="form-hint">Resolving lookup preview…</span>`;
+    }
+    const opts = await fetchLookupOptions(payload.columnName, "", {}, payload, true);
+    if (!els.schemaLkpPreviewBox) return;
+    if (!opts.length) {
+        els.schemaLkpPreviewBox.innerHTML = `<span class="form-hint">0 option(s) returned.</span>`;
+        return;
+    }
+    const rowsHtml = opts.slice(0, 10)
+        .map(o => `<tr><td><code>${escapeHtml(String(o.value ?? ""))}</code></td><td>${escapeHtml(String(o.label ?? ""))}</td></tr>`)
+        .join("");
+    els.schemaLkpPreviewBox.innerHTML = `
+        <div><strong>Preview:</strong> ${opts.length} option(s)${opts.length > 10 ? " (showing first 10)" : ""}</div>
+        <table class="preview-mini-table"><thead><tr><th>Value</th><th>Label</th></tr></thead><tbody>${rowsHtml}</tbody></table>
+    `;
+}
+
+async function saveSchemaLookup() {
+    if (!canAddColumns()) return;
+    setSchemaError("");
+    setSchemaOk("");
+    let payload;
+    try {
+        payload = readSchemaLookupPayload();
+    } catch (err) {
+        setSchemaError(`Invalid lookup configuration: ${err.message}`);
+        return;
+    }
+    if (!payload.columnName) {
+        setSchemaError("Column is required.");
+        return;
+    }
+    const res = await apiJson("/api/v1/lookups", {
+        method: "PUT",
+        body: JSON.stringify(payload),
+        actionLabel: `Save lookup on ${payload.tableName}.${payload.columnName}`,
+        retryFn: () => saveSchemaLookup(),
+        isMutation: true
+    });
+    if (!res.ok) {
+        setSchemaError(res.data?.error || `Save lookup failed (${res.status})`);
+        return;
+    }
+    await reloadActiveViewRows();
+    await renderSchemaLookupsTab();
+    setSchemaOk(`Saved ${payload.sourceType} lookup on '${payload.columnName}'.`);
+    showBanner("ok", `Saved ${payload.sourceType} lookup on ${payload.tableName}.${payload.columnName}.`);
+}
+
+async function deleteSchemaLookup(colName) {
+    if (!canAddColumns() || !colName) return;
+    const { id, table } = state.activeView;
+    setSchemaError("");
+    setSchemaOk("");
+    const res = await apiJson(
+        `/api/v1/lookups?datasourceId=${encodeURIComponent(id)}&tableName=${encodeURIComponent(table)}&columnName=${encodeURIComponent(colName)}`,
+        {
+            method: "DELETE",
+            actionLabel: `Remove lookup on ${table}.${colName}`,
+            retryFn: () => deleteSchemaLookup(colName),
+            isMutation: true
+        }
+    );
+    if (!res.ok) {
+        setSchemaError(res.data?.error || `Remove lookup failed (${res.status})`);
+        return;
+    }
+    await reloadActiveViewRows();
+    await renderSchemaLookupsTab();
+    setSchemaOk(`Removed manual lookup from '${colName}'.`);
+}
+
+function renderMigrationDataIntoTab(data) {
+    const audit = data.audit || {};
+    const history = data.history || [];
+
+    if (els.schemaMigAuditSummary) {
+        const statusBadge = audit.safeToDeploy
+            ? `<span class="ds-badge ok">SAFE TO DEPLOY</span>`
+            : `<span class="ds-badge warn">BLOCKED: ${audit.destructiveReversionRisks || 0} DATA-LOSS RISK(S)</span>`;
+        els.schemaMigAuditSummary.innerHTML =
+            `${statusBadge} Total changes: <strong>${audit.totalChanges ?? history.length}</strong> · Active: <strong>${audit.activeChanges ?? 0}</strong> · Reversion risks: <strong>${audit.destructiveReversionRisks ?? 0}</strong> · No-op pairs: <strong>${audit.noopPairs ?? 0}</strong>${audit.recommendedAction ? ` — ${escapeHtml(audit.recommendedAction)}` : ""}`;
+    }
+
+    if (els.schemaMigAuditIssues) {
+        const issues = audit.issues || [];
+        els.schemaMigAuditIssues.innerHTML = "";
+        if (!issues.length) {
+            const okHint = document.createElement("div");
+            okHint.className = "form-hint";
+            okHint.textContent = "No cancelled or destructive reversion pairs detected in changelog.";
+            els.schemaMigAuditIssues.appendChild(okHint);
+        } else {
+            for (const iss of issues) {
+                const card = document.createElement("div");
+                card.className = "migration-card";
+                const info = document.createElement("div");
+                info.className = "migration-card-info";
+                const sevClass = iss.severity === "ERROR" || iss.issueCode === "REVERSION_DATA_LOSS_RISK" ? "ro" : "warn";
+                info.innerHTML = `
+                    <div class="migration-card-title">
+                        <span class="ds-badge ${sevClass}">${escapeHtml(iss.issueCode || iss.severity)}</span>
+                        <span>${escapeHtml(iss.operationSummary || iss.tableName || "")}</span>
+                    </div>
+                    <div class="migration-card-meta">${escapeHtml(iss.message || "")} (${escapeHtml(iss.originalChangeId)} ↔ ${escapeHtml(iss.revertingChangeId)})</div>
+                `;
+                card.appendChild(info);
+                els.schemaMigAuditIssues.appendChild(card);
+            }
+        }
+    }
+
+    if (els.schemaMigHistoryList) {
+        els.schemaMigHistoryList.innerHTML = "";
+        if (!history.length) {
+            const emptyHint = document.createElement("div");
+            emptyHint.className = "form-hint";
+            emptyHint.textContent = "No Liquibase schema migrations recorded yet for this datasource.";
+            els.schemaMigHistoryList.appendChild(emptyHint);
+        } else {
+            for (const rec of [...history].reverse()) {
+                const card = document.createElement("div");
+                card.className = "migration-card";
+                if (rec.pruned) card.classList.add("is-pruned");
+                if (rec.reverted) card.classList.add("is-reverted");
+                card.dataset.changeSetId = rec.id;
+
+                const info = document.createElement("div");
+                info.className = "migration-card-info";
+                const badges = [
+                    `<span class="ds-badge">${escapeHtml(rec.operation)}</span>`
+                ];
+                if (rec.archiveFile) badges.push(`<span class="ds-badge ok">Archived</span>`);
+                if (rec.reverted) badges.push(`<span class="ds-badge warn">Reverted</span>`);
+                if (rec.pruned) badges.push(`<span class="ds-badge">Pruned</span>`);
+                if (rec.revertsChangeId) badges.push(`<span class="ds-badge">Revert</span>`);
+
+                info.innerHTML = `
+                    <div class="migration-card-title"><code>${escapeHtml(rec.id)}</code> ${badges.join(" ")}</div>
+                    <div class="migration-card-meta">${escapeHtml(rec.summary || "")} · ${escapeHtml(rec.timestamp || "")}</div>
+                `;
+                card.appendChild(info);
+
+                if (!rec.reverted && !rec.pruned && !rec.revertsChangeId) {
+                    const revertBtn = document.createElement("button");
+                    revertBtn.type = "button";
+                    revertBtn.className = "btn-mini";
+                    revertBtn.textContent = rec.archiveFile ? "Revert (Restore)" : "Revert";
+                    revertBtn.title = "Revert this changeSet locally (restores archived column/table data if available)";
+                    revertBtn.addEventListener("click", () => void revertSchemaChangeSet(rec.id));
+                    card.appendChild(revertBtn);
+                }
+
+                els.schemaMigHistoryList.appendChild(card);
+            }
+        }
+    }
+
+    if (els.schemaMigDeployTarget && state.activeView) {
+        const currentId = state.activeView.id;
+        const prevTarget = els.schemaMigDeployTarget.value;
+        els.schemaMigDeployTarget.innerHTML = "";
+        const targets = (state.cellInfo?.datasources || []).filter(ds => !ds.readOnly && ds.id !== currentId);
+        if (!targets.length) {
+            const opt = document.createElement("option");
+            opt.value = "";
+            opt.textContent = "(No other writable SQL datasource)";
+            els.schemaMigDeployTarget.appendChild(opt);
+        } else {
+            for (const ds of targets) {
+                const opt = document.createElement("option");
+                opt.value = ds.id;
+                opt.textContent = `${ds.id} (${ds.databaseProduct || "SQL"})`;
+                els.schemaMigDeployTarget.appendChild(opt);
+            }
+            if (prevTarget && targets.some(t => t.id === prevTarget)) {
+                els.schemaMigDeployTarget.value = prevTarget;
+            }
+        }
+    }
+}
+
+async function loadSchemaMigrationsTab() {
+    if (!state.activeView) return;
+    const { id } = state.activeView;
+    const res = await apiJson(`/api/v1/datasources/${encodeURIComponent(id)}/migrations`, {
+        actionLabel: `Load Liquibase migrations for '${id}'`,
+        retryFn: () => loadSchemaMigrationsTab(),
+        isMutation: false
+    });
+    if (!res.ok) {
+        setSchemaError(res.data?.error || `Failed to load migrations (${res.status})`);
+        return;
+    }
+    renderMigrationDataIntoTab(res.data || {});
+}
+
+async function revertSchemaChangeSet(changeSetId) {
+    if (!state.activeView || !changeSetId) return;
+    const { id } = state.activeView;
+    setSchemaError("");
+    setSchemaOk("");
+    const res = await apiJson(
+        `/api/v1/datasources/${encodeURIComponent(id)}/migrations/${encodeURIComponent(changeSetId)}/revert`,
+        {
+            method: "POST",
+            actionLabel: `Revert changeSet '${changeSetId}'`,
+            retryFn: () => revertSchemaChangeSet(changeSetId),
+            isMutation: true
+        }
+    );
+    if (!res.ok) {
+        setSchemaError(res.data?.error || `Revert failed (${res.status})`);
+        return;
+    }
+    const restored = res.data?.restoredRowCount ?? res.data?.restoredRows ?? 0;
+    await loadCellInfo();
+    await reloadActiveViewRows();
+    renderSchemaColumnsEditor();
+    renderSchemaForeignKeys();
+    await loadSchemaMigrationsTab();
+    setSchemaOk(`Reverted '${changeSetId}' (${restored} archived row(s) restored).`);
+    showBanner("ok", `Reverted '${changeSetId}' on '${id}' (restored ${restored} row(s)).`);
+}
+
+async function pruneSchemaReversions() {
+    if (!state.activeView) return;
+    const { id } = state.activeView;
+    setSchemaError("");
+    setSchemaOk("");
+    const res = await apiJson(`/api/v1/datasources/${encodeURIComponent(id)}/migrations/prune-reversions`, {
+        method: "POST",
+        actionLabel: `Prune cancelled reversions in '${id}'`,
+        retryFn: () => pruneSchemaReversions(),
+        isMutation: true
+    });
+    if (!res.ok) {
+        setSchemaError(res.data?.error || `Prune reversions failed (${res.status})`);
+        return;
+    }
+    if (els.schemaMigXmlPreview && res.data?.changelogXml) {
+        els.schemaMigXmlPreview.value = res.data.changelogXml;
+        els.schemaMigXmlPreview.classList.remove("hidden");
+    }
+    await loadSchemaMigrationsTab();
+    setSchemaOk(`Pruned ${res.data?.prunedCount ?? 0} cancelled changeSet(s).`);
+}
+
+async function exportSchemaMigrations() {
+    if (!state.activeView) return;
+    const { id } = state.activeView;
+    setSchemaError("");
+    setSchemaOk("");
+    const dialect = els.schemaMigExportDialect?.value || "auto";
+    const res = await apiJson(
+        `/api/v1/datasources/${encodeURIComponent(id)}/migrations/export?targetDbms=${encodeURIComponent(dialect)}&pruneReversions=true`,
+        {
+            actionLabel: `Export clean Liquibase XML for '${id}'`,
+            retryFn: () => exportSchemaMigrations(),
+            isMutation: false
+        }
+    );
+    if (!res.ok) {
+        setSchemaError(res.data?.error || `Export failed (${res.status})`);
+        return;
+    }
+    if (els.schemaMigXmlPreview) {
+        els.schemaMigXmlPreview.value = res.data?.changelogXml || "";
+        els.schemaMigXmlPreview.classList.remove("hidden");
+    }
+    setSchemaOk(`Exported clean ${res.data?.dialect || dialect} changelog (${res.data?.changeSetCount ?? 0} changeSet(s)).`);
+}
+
+async function deploySchemaMigrations() {
+    if (!state.activeView) return;
+    const { id } = state.activeView;
+    const targetDatasourceId = els.schemaMigDeployTarget?.value || "";
+    const pruneReversions = Boolean(els.schemaMigDeployPrune?.checked);
+    setSchemaError("");
+    setSchemaOk("");
+    if (!targetDatasourceId) {
+        setSchemaError("Select a writable target SQL datasource before deploying.");
+        return;
+    }
+    const res = await apiJson(`/api/v1/datasources/${encodeURIComponent(id)}/migrations/deploy`, {
+        method: "POST",
+        body: JSON.stringify({ targetDatasourceId, pruneReversions, force: false }),
+        actionLabel: `Deploy migrations from '${id}' to '${targetDatasourceId}'`,
+        retryFn: () => deploySchemaMigrations(),
+        isMutation: true
+    });
+    if (!res.ok) {
+        setSchemaError(res.data?.error || `Deploy blocked/failed (${res.status})`);
+        return;
+    }
+    await loadCellInfo();
+    await loadSchemaMigrationsTab();
+    setSchemaOk(`Deployed ${res.data?.deployedChangeSetCount ?? res.data?.deployedChangeSets ?? 0} changeSet(s) cleanly to '${targetDatasourceId}'.`);
+    showBanner("ok", `Deployed Liquibase migrations from '${id}' to '${targetDatasourceId}'.`);
+}
+
+function openSchemaModal(initialTab = "structure") {
     if (!canAddColumns() || !els.schemaModal) return;
     const { id, table } = state.activeView;
     setSchemaError("");
+    setSchemaOk("");
     if (els.schemaModalTitle) els.schemaModalTitle.textContent = `Manage Schema · ${id} / ${table}`;
     if (els.schemaRenameTableInput) els.schemaRenameTableInput.value = table;
+    if (els.schemaMigXmlPreview) {
+        els.schemaMigXmlPreview.value = "";
+        els.schemaMigXmlPreview.classList.add("hidden");
+    }
     renderSchemaColumnsEditor();
+    renderSchemaForeignKeys();
+    switchSchemaTab(typeof initialTab === "string" ? initialTab : "structure");
     els.schemaModal.classList.remove("hidden");
 }
 
@@ -6514,10 +7918,12 @@ async function submitRenameTable() {
     const { id, table } = state.activeView;
     const newTableName = (els.schemaRenameTableInput?.value || "").trim();
     setSchemaError("");
+    setSchemaOk("");
     if (!newTableName) {
         setSchemaError("New table name is required.");
         return;
     }
+    const oldViewKey = fullViewStateKey(state.activeView);
     const res = await apiJson(
         `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}`,
         {
@@ -6533,6 +7939,12 @@ async function submitRenameTable() {
         return;
     }
     const finalName = res.data.tableName || newTableName;
+    if (oldViewKey && state.viewStates[oldViewKey]) {
+        const wsId = state.cellInfo?.activeDatasheet?.id || "default";
+        const newViewKey = `${wsId}::sql:${id}:${finalName}`;
+        state.viewStates[newViewKey] = state.viewStates[oldViewKey];
+        delete state.viewStates[oldViewKey];
+    }
     els.schemaModal.classList.add("hidden");
     await loadCellInfo();
     await openSqlTable(id, finalName);
@@ -6544,6 +7956,7 @@ async function submitRenameColumn(oldName, newNameRaw) {
     const { id, table } = state.activeView;
     const newName = String(newNameRaw || "").trim();
     setSchemaError("");
+    setSchemaOk("");
     if (!newName || newName === oldName) {
         setSchemaError("Enter a different column name before renaming.");
         return;
@@ -6564,6 +7977,7 @@ async function submitRenameColumn(oldName, newNameRaw) {
     }
     await reloadActiveViewRows();
     renderSchemaColumnsEditor();
+    renderSchemaForeignKeys();
     showBanner("ok", `Renamed column '${oldName}' to '${newName}'.`);
 }
 
@@ -6571,6 +7985,7 @@ async function submitDropColumn(colName) {
     if (!canAddColumns()) return;
     const { id, table } = state.activeView;
     setSchemaError("");
+    setSchemaOk("");
     const res = await apiJson(
         `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/columns/${encodeURIComponent(colName)}`,
         {
@@ -6586,6 +8001,7 @@ async function submitDropColumn(colName) {
     }
     await reloadActiveViewRows();
     renderSchemaColumnsEditor();
+    renderSchemaForeignKeys();
     showBanner("ok", `Dropped column '${colName}' from ${table}.`);
 }
 
@@ -6593,6 +8009,8 @@ async function submitDropTable() {
     if (!canAddColumns()) return;
     const { id, table } = state.activeView;
     setSchemaError("");
+    setSchemaOk("");
+    const oldViewKey = fullViewStateKey(state.activeView);
     const res = await apiJson(
         `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}`,
         {
@@ -6606,6 +8024,7 @@ async function submitDropTable() {
         setSchemaError(res.data?.error || `Drop table failed (${res.status})`);
         return;
     }
+    if (oldViewKey) delete state.viewStates[oldViewKey];
     els.schemaModal.classList.add("hidden");
     clearWorkspaceGrid();
     await loadCellInfo();
@@ -6866,7 +8285,7 @@ if (els.editDerivedBtn) {
     });
 }
 if (els.manageSchemaBtn) {
-    els.manageSchemaBtn.addEventListener("click", openSchemaModal);
+    els.manageSchemaBtn.addEventListener("click", () => openSchemaModal("structure"));
 }
 els.addColumnBtn.addEventListener("click", openAddColumnModal);
 els.addRowBtn.addEventListener("click", addPendingRow);
@@ -6934,7 +8353,10 @@ els.pageSizeSelect.addEventListener("change", () => {
         updatePaginationBar();
     }
 });
-els.gridContainer.addEventListener("scroll", handleGridContainerScroll, { passive: true });
+els.gridContainer.addEventListener("scroll", () => {
+    closeLookupDropdown();
+    handleGridContainerScroll();
+}, { passive: true });
 
 // Grid search & filter bar events
 els.gridSearchInput.addEventListener("input", () => {
@@ -7072,6 +8494,7 @@ els.sqlConnectSubmit.addEventListener("click", submitConnectSql);
 // Create Table modal events
 els.tableModalClose.addEventListener("click", () => els.tableModal.classList.add("hidden"));
 els.tableAddColBtn.addEventListener("click", () => addTableColumnRow());
+if (els.tableAddFkBtn) els.tableAddFkBtn.addEventListener("click", () => addTableFkRow());
 els.tableCreateSubmit.addEventListener("click", submitCreateTable);
 
 // Add Column modal events
@@ -7080,6 +8503,22 @@ els.addColName.addEventListener("input", updateAddColumnPreview);
 els.addColType.addEventListener("change", updateAddColumnPreview);
 els.addColNullable.addEventListener("change", updateAddColumnPreview);
 els.addColDefault.addEventListener("input", updateAddColumnPreview);
+if (els.addColFkTable) {
+    els.addColFkTable.addEventListener("change", async () => {
+        if (els.addColFkColumn) els.addColFkColumn.value = "";
+        await populateReferencedColumnsDatalist(
+            state.activeView?.id,
+            els.addColFkTable.value,
+            els.addColFkColsList,
+            els.addColFkColumn,
+            true
+        );
+        updateAddColumnPreview();
+    });
+}
+if (els.addColFkColumn) els.addColFkColumn.addEventListener("input", updateAddColumnPreview);
+if (els.addColFkOnDelete) els.addColFkOnDelete.addEventListener("change", updateAddColumnPreview);
+if (els.addColFkOnUpdate) els.addColFkOnUpdate.addEventListener("change", updateAddColumnPreview);
 els.addColName.addEventListener("keydown", (e) => {
     if (e.key === "Enter") void submitAddColumn();
 });
@@ -7104,8 +8543,38 @@ if (els.deriveDeleteBtn) {
 
 // SQL Schema Management modal events
 if (els.schemaModalClose) els.schemaModalClose.addEventListener("click", () => els.schemaModal.classList.add("hidden"));
+if (els.schemaTabBtnStructure) els.schemaTabBtnStructure.addEventListener("click", () => switchSchemaTab("structure"));
+if (els.schemaTabBtnLookups) els.schemaTabBtnLookups.addEventListener("click", () => switchSchemaTab("lookups"));
+if (els.schemaTabBtnMigrations) els.schemaTabBtnMigrations.addEventListener("click", () => switchSchemaTab("migrations"));
 if (els.schemaRenameTableSubmit) els.schemaRenameTableSubmit.addEventListener("click", () => void submitRenameTable());
 if (els.schemaDropTableBtn) els.schemaDropTableBtn.addEventListener("click", () => void submitDropTable());
+if (els.schemaFkRefTable) {
+    els.schemaFkRefTable.addEventListener("change", () => {
+        if (els.schemaFkRefCols) els.schemaFkRefCols.value = "";
+        void populateReferencedColumnsDatalist(
+            state.activeView?.id,
+            els.schemaFkRefTable.value,
+            els.schemaFkRefColsList,
+            els.schemaFkRefCols,
+            true
+        );
+    });
+}
+if (els.schemaFkAddBtn) els.schemaFkAddBtn.addEventListener("click", () => void submitAddSchemaForeignKey());
+if (els.schemaLkpColumn) {
+    els.schemaLkpColumn.addEventListener("change", () => {
+        const existing = findColumnLookup(els.schemaLkpColumn.value);
+        if (existing) loadLookupIntoForm(existing);
+    });
+}
+if (els.schemaLkpType) els.schemaLkpType.addEventListener("change", syncSchemaLookupTypeUi);
+if (els.schemaLkpTargetDs) els.schemaLkpTargetDs.addEventListener("change", () => populateSchemaLookupTargetTables());
+if (els.schemaLkpPreviewBtn) els.schemaLkpPreviewBtn.addEventListener("click", () => void testPreviewSchemaLookup());
+if (els.schemaLkpSaveBtn) els.schemaLkpSaveBtn.addEventListener("click", () => void saveSchemaLookup());
+if (els.schemaMigRefreshBtn) els.schemaMigRefreshBtn.addEventListener("click", () => void loadSchemaMigrationsTab());
+if (els.schemaMigPruneBtn) els.schemaMigPruneBtn.addEventListener("click", () => void pruneSchemaReversions());
+if (els.schemaMigExportBtn) els.schemaMigExportBtn.addEventListener("click", () => void exportSchemaMigrations());
+if (els.schemaMigDeployBtn) els.schemaMigDeployBtn.addEventListener("click", () => void deploySchemaMigrations());
 
 // Edit REST modal events
 if (els.editRestClose) els.editRestClose.addEventListener("click", () => els.editRestModal.classList.add("hidden"));
@@ -7423,7 +8892,7 @@ function handleIncomingStreamEvent(evt) {
         eventType === "GIT_COMMIT";
 
     if (!shouldRefreshGrid && !shouldRefreshMeta) return;
-    if (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0) return;
+    if (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || state.activeLookupDropdown) return;
 
     if (state.streamRefreshTimer !== null) {
         window.clearTimeout(state.streamRefreshTimer);
@@ -7433,8 +8902,11 @@ function handleIncomingStreamEvent(evt) {
         if (shouldRefreshMeta) {
             void loadCellInfo();
         }
+        if (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || state.activeLookupDropdown) {
+            return;
+        }
         if (shouldRefreshGrid && state.activeView) {
-            void reloadActiveViewRows({ preserveSchema: true });
+            void reloadActiveViewRows({ preserveSchema: true, skipIfEditing: true });
         }
     }, 180);
 }

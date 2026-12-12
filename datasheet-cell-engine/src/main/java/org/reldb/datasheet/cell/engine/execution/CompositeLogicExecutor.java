@@ -5,6 +5,7 @@ import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
 import org.reldb.datasheet.cell.sdk.EndpointRequest;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
+import org.reldb.datasheet.cell.sdk.LookupOption;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
 
 import java.io.Closeable;
@@ -91,6 +92,40 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
             return containerExecutor.executeEndpoint(definition, request, context);
         }
         return inProcessExecutor.executeEndpoint(definition, request, context);
+    }
+
+    @Override
+    public List<LookupOption> executeLookup(
+            String pluginName,
+            String runtime,
+            String gitRepo,
+            String gitCommitHash,
+            String datasourceId,
+            String tableName,
+            String columnName,
+            Map<String, Object> params,
+            CellContext context) {
+        String norm = normalizeTargetRuntime(runtime);
+        if ("python".equals(norm) || "js".equals(norm) || "jvm-container".equals(norm)) {
+            return containerExecutor.executeLookup(
+                    pluginName, norm, gitRepo, gitCommitHash, datasourceId, tableName, columnName, params, context);
+        }
+        if (gitRepo != null && !gitRepo.isBlank()) {
+            return inProcessExecutor.executeLookup(
+                    pluginName, norm, gitRepo, gitCommitHash, datasourceId, tableName, columnName, params, context);
+        }
+        try {
+            return inProcessExecutor.executeLookup(
+                    pluginName, norm, null, null, datasourceId, tableName, columnName, params, context);
+        } catch (IllegalArgumentException notFoundInProc) {
+            for (String rt : List.of("python", "js", "jvm-container")) {
+                if (workerPool.hasWorkers(rt) && containerExecutor.listPluginsForRuntime(rt).contains(pluginName)) {
+                    return containerExecutor.executeLookup(
+                            pluginName, rt, null, null, datasourceId, tableName, columnName, params, context);
+                }
+            }
+            throw notFoundInProc;
+        }
     }
 
     public ActionResponse executeWithRuntime(

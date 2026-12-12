@@ -2,6 +2,7 @@ package org.reldb.datasheet.cell.engine.catalog;
 
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
+import org.reldb.datasheet.cell.engine.migration.LiquibaseMigrationService;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 import org.reldb.datasheet.cell.engine.tx.TxBranchManager;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
@@ -37,6 +38,8 @@ public class JdbcDataService {
     private volatile TxBranchManager txBranchManager;
     @Setter
     private volatile TransactionCoordinator transactionCoordinator;
+    @Setter
+    private volatile LiquibaseMigrationService migrationService;
 
     public QueryResult listRows(
             String datasourceId,
@@ -616,6 +619,9 @@ public class JdbcDataService {
     }
 
     public TableMetadata createTable(String datasourceId, CreateTableRequest request) throws SQLException {
+        if (migrationService != null) {
+            return migrationService.createTable(datasourceId, request);
+        }
         if (catalog.getConfig(datasourceId).readOnly()) {
             throw new IllegalArgumentException("Datasource '" + datasourceId + "' is read-only");
         }
@@ -690,10 +696,13 @@ public class JdbcDataService {
     }
 
     /**
-     * Adds a new column to an existing modifiable SQL table via {@code ALTER TABLE ... ADD COLUMN}
+     * Adds a new column to an existing modifiable SQL table via implicit Liquibase migration
      * and returns the freshly introspected {@link TableMetadata}.
      */
     public TableMetadata addColumn(String datasourceId, String tableName, AddColumnRequest request) throws SQLException {
+        if (migrationService != null) {
+            return migrationService.addColumn(datasourceId, tableName, request);
+        }
         if (catalog.getConfig(datasourceId).readOnly()) {
             throw new SecurityException("Datasource '" + datasourceId + "' is read-only");
         }
@@ -743,9 +752,12 @@ public class JdbcDataService {
     }
 
     /**
-     * Renames an existing modifiable SQL table and returns the freshly introspected {@link TableMetadata}.
+     * Renames an existing modifiable SQL table via implicit Liquibase migration and returns the updated {@link TableMetadata}.
      */
     public TableMetadata renameTable(String datasourceId, String tableName, String newTableName) throws SQLException {
+        if (migrationService != null) {
+            return migrationService.renameTable(datasourceId, tableName, newTableName);
+        }
         if (catalog.getConfig(datasourceId).readOnly()) {
             throw new SecurityException("Datasource '" + datasourceId + "' is read-only");
         }
@@ -768,9 +780,13 @@ public class JdbcDataService {
     }
 
     /**
-     * Drops an existing modifiable SQL table.
+     * Drops an existing modifiable SQL table via implicit Liquibase migration (with pre-drop archival).
      */
     public void dropTable(String datasourceId, String tableName) throws SQLException {
+        if (migrationService != null) {
+            migrationService.dropTable(datasourceId, tableName);
+            return;
+        }
         if (catalog.getConfig(datasourceId).readOnly()) {
             throw new SecurityException("Datasource '" + datasourceId + "' is read-only");
         }
@@ -782,10 +798,13 @@ public class JdbcDataService {
     }
 
     /**
-     * Renames a column on an existing modifiable SQL table.
+     * Renames a column on an existing modifiable SQL table via implicit Liquibase migration.
      */
     public TableMetadata renameColumn(String datasourceId, String tableName, String columnName, String newColumnName)
             throws SQLException {
+        if (migrationService != null) {
+            return migrationService.renameColumn(datasourceId, tableName, columnName, newColumnName);
+        }
         if (catalog.getConfig(datasourceId).readOnly()) {
             throw new SecurityException("Datasource '" + datasourceId + "' is read-only");
         }
@@ -809,9 +828,12 @@ public class JdbcDataService {
     }
 
     /**
-     * Drops a non-primary-key column from an existing modifiable SQL table.
+     * Drops a non-primary-key column from an existing modifiable SQL table via implicit Liquibase migration.
      */
     public TableMetadata dropColumn(String datasourceId, String tableName, String columnName) throws SQLException {
+        if (migrationService != null) {
+            return migrationService.dropColumn(datasourceId, tableName, columnName);
+        }
         if (catalog.getConfig(datasourceId).readOnly()) {
             throw new SecurityException("Datasource '" + datasourceId + "' is read-only");
         }
@@ -830,6 +852,26 @@ public class JdbcDataService {
         String ddl = "ALTER TABLE " + quoteId(schema.tableName()) + " DROP COLUMN " + quoteId(existing.name());
         executeUpdate(datasourceId, ddl);
         return introspector.inspectTable(datasourceId, schema.tableName());
+    }
+
+    /**
+     * Adds a single-column or composite foreign key constraint via implicit Liquibase migration.
+     */
+    public TableMetadata addForeignKey(String datasourceId, String tableName, ForeignKeySpec spec) throws SQLException {
+        if (migrationService == null) {
+            throw new IllegalStateException("LiquibaseMigrationService is required for addForeignKey");
+        }
+        return migrationService.addForeignKey(datasourceId, tableName, spec);
+    }
+
+    /**
+     * Drops an existing foreign key constraint via implicit Liquibase migration.
+     */
+    public TableMetadata dropForeignKey(String datasourceId, String tableName, String fkName) throws SQLException {
+        if (migrationService == null) {
+            throw new IllegalStateException("LiquibaseMigrationService is required for dropForeignKey");
+        }
+        return migrationService.dropForeignKey(datasourceId, tableName, fkName);
     }
 
     private static String mapSqlType(DatasheetType type, boolean sqlite, boolean postgres) {

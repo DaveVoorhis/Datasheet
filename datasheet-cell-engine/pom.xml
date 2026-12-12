@@ -45,10 +45,14 @@
             <artifactId>jackson-dataformat-cbor</artifactId>
         </dependency>
 
-        <!-- JDBC / Connection Pooling / Default local SQLite driver -->
+        <!-- JDBC / Connection Pooling / Migrations / Default local SQLite driver -->
         <dependency>
             <groupId>com.zaxxer</groupId>
             <artifactId>HikariCP</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.liquibase</groupId>
+            <artifactId>liquibase-core</artifactId>
         </dependency>
         <dependency>
             <groupId>org.xerial</groupId>

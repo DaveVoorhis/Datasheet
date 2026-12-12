@@ -18,13 +18,17 @@ public record TableMetadata(
         @JsonProperty("primaryKeyColumns") List<String> primaryKeyColumns,
         @JsonProperty("columns") List<ColumnMetadata> columns,
         @JsonProperty("attachedPlugins") List<PluginMetadata> attachedPlugins,
-        @JsonProperty("canAddColumns") boolean canAddColumns) {
+        @JsonProperty("canAddColumns") boolean canAddColumns,
+        @JsonProperty("foreignKeys") List<ForeignKeyMetadata> foreignKeys,
+        @JsonProperty("lookups") List<ColumnLookupMetadata> lookups) {
 
     @JsonCreator
     public TableMetadata {
         primaryKeyColumns = primaryKeyColumns == null ? List.of() : List.copyOf(primaryKeyColumns);
         columns = columns == null ? List.of() : List.copyOf(columns);
         attachedPlugins = attachedPlugins == null ? List.of() : List.copyOf(attachedPlugins);
+        foreignKeys = foreignKeys == null ? List.of() : List.copyOf(foreignKeys);
+        lookups = lookups == null ? List.of() : List.copyOf(lookups);
     }
 
     public TableMetadata(
@@ -34,7 +38,24 @@ public record TableMetadata(
             List<String> primaryKeyColumns,
             List<ColumnMetadata> columns,
             List<PluginMetadata> attachedPlugins) {
-        this(datasourceId, tableName, tableType, primaryKeyColumns, columns, attachedPlugins, false);
+        this(datasourceId, tableName, tableType, primaryKeyColumns, columns, attachedPlugins, false, List.of(), List.of());
+    }
+
+    public TableMetadata(
+            String datasourceId,
+            String tableName,
+            String tableType,
+            List<String> primaryKeyColumns,
+            List<ColumnMetadata> columns,
+            List<PluginMetadata> attachedPlugins,
+            boolean canAddColumns) {
+        this(datasourceId, tableName, tableType, primaryKeyColumns, columns, attachedPlugins, canAddColumns, List.of(), List.of());
+    }
+
+    public TableMetadata withLookups(List<ColumnLookupMetadata> updatedLookups) {
+        return new TableMetadata(
+                datasourceId, tableName, tableType, primaryKeyColumns,
+                columns, attachedPlugins, canAddColumns, foreignKeys, updatedLookups);
     }
 
     public Optional<ColumnMetadata> findColumn(String columnName) {
@@ -43,6 +64,24 @@ public record TableMetadata(
         }
         return columns.stream()
                 .filter(c -> c.name().equalsIgnoreCase(columnName))
+                .findFirst();
+    }
+
+    public List<ForeignKeyMetadata> findForeignKeysForColumn(String columnName) {
+        if (columnName == null) {
+            return List.of();
+        }
+        return foreignKeys.stream()
+                .filter(fk -> fk.includesColumn(columnName))
+                .toList();
+    }
+
+    public Optional<ColumnLookupMetadata> findLookupForColumn(String columnName) {
+        if (columnName == null) {
+            return Optional.empty();
+        }
+        return lookups.stream()
+                .filter(l -> l.columnName() != null && l.columnName().equalsIgnoreCase(columnName))
                 .findFirst();
     }
 }

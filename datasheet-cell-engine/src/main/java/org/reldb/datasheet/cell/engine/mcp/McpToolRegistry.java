@@ -8,6 +8,7 @@ import org.reldb.datasheet.cell.engine.catalog.AddColumnRequest;
 import org.reldb.datasheet.cell.engine.catalog.CreateTableRequest;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceConfig;
+import org.reldb.datasheet.cell.engine.catalog.ForeignKeySpec;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
 import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
@@ -31,6 +32,10 @@ import org.reldb.datasheet.cell.engine.execution.WorkerPoolRegistry;
 import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.iam.IamService;
+import org.reldb.datasheet.cell.engine.lookup.ColumnLookupConfig;
+import org.reldb.datasheet.cell.engine.lookup.LookupRegistry;
+import org.reldb.datasheet.cell.engine.lookup.LookupService;
+import org.reldb.datasheet.cell.engine.migration.LiquibaseMigrationService;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
 import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
@@ -51,6 +56,7 @@ import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 import org.reldb.datasheet.cell.sdk.CellResponse;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
+import org.reldb.datasheet.cell.sdk.LookupOption;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 
@@ -125,6 +131,12 @@ public class McpToolRegistry {
     private volatile WorkerPoolRegistry workerPool;
     @Setter
     private volatile TransactionCoordinator txCoordinator;
+    @Setter
+    private volatile LiquibaseMigrationService migrationService;
+    @Setter
+    private volatile LookupRegistry lookupRegistry;
+    @Setter
+    private volatile LookupService lookupService;
 
     private final Map<String, ToolSpec> tools = new LinkedHashMap<>();
 
@@ -444,7 +456,7 @@ public class McpToolRegistry {
         register(new ToolSpec(
                 "get_table_schema",
                 "Get Table Schema",
-                "Inspect full table metadata: columns, logical DatasheetTypes, native types, primary keys, nullability, editability, attached CellPlugin hooks, and whether ALTER TABLE ADD COLUMN is supported.",
+                "Inspect full table metadata: columns, logical DatasheetTypes, native types, primary keys, foreignKeys, lookups (automatic FK & manual), nullability, editability, attached CellPlugin hooks, and whether ALTER TABLE ADD COLUMN is supported.",
                 schema(Map.of(
                         "datasourceId", prop("string", "Datasource ID"),
                         "tableName", prop("string", "Table or virtual resource name")
@@ -455,7 +467,7 @@ public class McpToolRegistry {
         register(new ToolSpec(
                 "create_table",
                 "Create Datasheet Table",
-                "Create a new SQL table (datasheet) with typed columns in a writable SQL datasource.",
+                "Create a new SQL table (datasheet) with typed columns and single or composite foreign keys in a writable SQL datasource.",
                 schema(Map.of(
                         "datasourceId", prop("string", "Target writable SQL datasource ID"),
                         "tableName", prop("string", "New table name"),
@@ -472,11 +484,13 @@ public class McpToolRegistry {
                                                 "primaryKey", prop("boolean", "True if part of primary key (default: false)"),
                                                 "autoIncrement", prop("boolean", "True for auto-increment integer PK (default: false)"),
                                                 "nullable", prop("boolean", "Allow NULLs (default: true unless primaryKey)"),
-                                                "defaultValue", prop("string", "Optional SQL default value literal")
+                                                "defaultValue", prop("string", "Optional SQL default value literal"),
+                                                "references", prop("object", "Optional inline single-column FK: { table, column, onDelete, onUpdate, name }")
                                         ),
                                         "required", List.of("name")
                                 )
-                        )
+                        ),
+                        "foreignKeys", prop("array", "Optional table-level foreign keys (supports composite FKs): [{ name, columns, referencedTable, referencedColumns, onDelete, onUpdate }]")
                 ), List.of("datasourceId", "tableName", "columns")),
                 writeHints(false),
                 this::handleCreateTable));
@@ -484,7 +498,7 @@ public class McpToolRegistry {
         register(new ToolSpec(
                 "add_column",
                 "Add Column to Datasheet",
-                "Add a new column to an existing modifiable SQL table via ALTER TABLE ... ADD COLUMN.",
+                "Add a new column (with optional foreign key reference) to an existing modifiable SQL table via implicit Liquibase migration.",
                 schema(Map.of(
                         "datasourceId", prop("string", "SQL datasource ID"),
                         "tableName", prop("string", "Existing table name"),
@@ -493,7 +507,8 @@ public class McpToolRegistry {
                                 "enum", List.of("STRING", "TEXT", "INTEGER", "DECIMAL", "BOOLEAN", "DATE", "TIMESTAMP", "JSON", "BINARY"),
                                 "description", "Datasheet logical column type (default: STRING)"),
                         "nullable", prop("boolean", "Whether NULL is allowed (default: true). If false, defaultValue is required."),
-                        "defaultValue", prop("string", "Optional SQL default value literal")
+                        "defaultValue", prop("string", "Optional SQL default value literal"),
+                        "foreignKey", prop("object", "Optional FK constraint spec: { name, referencedTable, referencedColumns, onDelete, onUpdate }")
                 ), List.of("datasourceId", "tableName", "name")),
                 writeHints(false),
                 this::handleAddColumn));
@@ -501,19 +516,73 @@ public class McpToolRegistry {
         register(new ToolSpec(
                 "manage_table_schema",
                 "Manage SQL Table Schema",
-                "Rename or drop a table, or rename or drop a column on an existing modifiable SQL table.",
-                schema(Map.of(
-                        "action", Map.of("type", "string",
-                                "enum", List.of("rename_table", "drop_table", "rename_column", "drop_column"),
-                                "description", "Schema modification action"),
-                        "datasourceId", prop("string", "Target writable SQL datasource ID"),
-                        "tableName", prop("string", "Target table name"),
-                        "newTableName", prop("string", "New table name (for rename_table)"),
-                        "columnName", prop("string", "Existing column name (for rename_column/drop_column)"),
-                        "newColumnName", prop("string", "New column name (for rename_column)")
+                "Rename or drop a table, rename or drop a column, or add/drop single or composite foreign key constraints on an existing modifiable SQL table.",
+                schema(Map.ofEntries(
+                        Map.entry("action", Map.of("type", "string",
+                                "enum", List.of("rename_table", "drop_table", "rename_column", "drop_column", "add_foreign_key", "drop_foreign_key"),
+                                "description", "Schema modification action")),
+                        Map.entry("datasourceId", prop("string", "Target writable SQL datasource ID")),
+                        Map.entry("tableName", prop("string", "Target table name")),
+                        Map.entry("newTableName", prop("string", "New table name (for rename_table)")),
+                        Map.entry("columnName", prop("string", "Existing column name (for rename_column/drop_column)")),
+                        Map.entry("newColumnName", prop("string", "New column name (for rename_column)")),
+                        Map.entry("foreignKeyName", prop("string", "Foreign key constraint name (for drop_foreign_key or optional for add_foreign_key)")),
+                        Map.entry("foreignKey", prop("object", "ForeignKeySpec object for add_foreign_key: { name, columns, referencedTable, referencedColumns, onDelete, onUpdate }")),
+                        Map.entry("columns", prop("array", "Local FK columns for add_foreign_key (if foreignKey object omitted)")),
+                        Map.entry("referencedTable", prop("string", "Referenced table for add_foreign_key (if foreignKey object omitted)")),
+                        Map.entry("referencedColumns", prop("array", "Referenced columns for add_foreign_key (if foreignKey object omitted)")),
+                        Map.entry("onDelete", prop("string", "ON DELETE action: CASCADE, SET NULL, RESTRICT, NO ACTION, SET DEFAULT")),
+                        Map.entry("onUpdate", prop("string", "ON UPDATE action: CASCADE, SET NULL, RESTRICT, NO ACTION, SET DEFAULT"))
                 ), List.of("action", "datasourceId", "tableName")),
                 writeHints(true),
                 this::handleManageTableSchema));
+
+        register(new ToolSpec(
+                "manage_schema_migrations",
+                "Manage Liquibase Schema Migrations & Audit",
+                "Inspect implicit Liquibase changelogs (DATABASECHANGELOG), revert changes safely with archived data restoration, audit for destructive reversion data-loss risks, prune/squash cancelled reversion pairs, export clean Liquibase XML, or deploy changelogs to a target SQL datasource.",
+                schema(Map.of(
+                        "action", Map.of("type", "string",
+                                "enum", List.of("list", "audit", "revert", "prune_reversions", "export", "deploy"),
+                                "description", "Migration action"),
+                        "datasourceId", prop("string", "Source SQL datasource ID"),
+                        "changeSetId", prop("string", "Liquibase changeSet ID to revert locally (for action=revert)"),
+                        "targetDbms", prop("string", "Optional target SQL dialect for export (auto, sqlite, h2, postgresql, mysql)"),
+                        "pruneReversions", prop("boolean", "Exclude cancelled reversion pairs during export or deploy (default: true for export, false for deploy)"),
+                        "targetDatasourceId", prop("string", "Target SQL datasource ID for deploy"),
+                        "force", prop("boolean", "Force deploy even if audit detects risks (default: false)")
+                ), List.of("action", "datasourceId")),
+                writeHints(false),
+                this::handleManageSchemaMigrations));
+
+        register(new ToolSpec(
+                "manage_column_lookup",
+                "Manage Column Lookups",
+                "List, configure (STATIC, TABLE, CODE plugin/Git-compiled), delete, or resolve lookup dropdown options (including automatic composite FK lookups) for a column.",
+                schema(Map.ofEntries(
+                        Map.entry("action", Map.of("type", "string",
+                                "enum", List.of("list", "set", "delete", "resolve_options"),
+                                "description", "Lookup action")),
+                        Map.entry("datasourceId", prop("string", "Datasource ID")),
+                        Map.entry("tableName", prop("string", "Table or virtual resource name")),
+                        Map.entry("columnName", prop("string", "Column name")),
+                        Map.entry("sourceType", Map.of("type", "string", "enum", List.of("STATIC", "TABLE", "CODE"), "description", "Lookup source type (for action=set)")),
+                        Map.entry("allowCustomValue", prop("boolean", "Allow values outside lookup options (default: false)")),
+                        Map.entry("targetDatasourceId", prop("string", "TABLE: target datasource ID (defaults to source)")),
+                        Map.entry("targetTable", prop("string", "TABLE: target table/resource name")),
+                        Map.entry("valueColumn", prop("string", "TABLE: column whose value populates the cell")),
+                        Map.entry("displayColumns", prop("array", "TABLE: columns shown as descriptive label")),
+                        Map.entry("pluginName", prop("string", "CODE: CellPlugin name providing lookup options")),
+                        Map.entry("runtime", prop("string", "CODE: execution runtime (in-process, jvm-container, python, etc.)")),
+                        Map.entry("gitRepo", prop("string", "CODE: optional Git repository containing plugin artifact")),
+                        Map.entry("gitCommitHash", prop("string", "CODE: optional Git commit hash")),
+                        Map.entry("staticOptions", prop("array", "STATIC: array of { value, label } options")),
+                        Map.entry("query", prop("string", "resolve_options: optional substring filter")),
+                        Map.entry("limit", prop("integer", "resolve_options: max options to return (default: 100)")),
+                        Map.entry("rowContext", prop("object", "resolve_options: optional current row values passed to CODE lookup"))
+                ), List.of("action")),
+                writeHints(false),
+                this::handleManageColumnLookup));
 
         // ---- 4. Using Datasheets (Query, Read, Hook-Guarded Write) ----
         register(new ToolSpec(
@@ -1235,13 +1304,17 @@ public class McpToolRegistry {
         return Map.of("datasourceId", canonical, "sourceKind", provider.sourceKind(), "tables", tables);
     }
 
+    private TableMetadata enrichSchema(TableMetadata meta) {
+        return lookupService != null ? lookupService.enrichSchema(meta) : meta;
+    }
+
     private Map<String, Object> handleGetTableSchema(JsonNode args) throws Exception {
         String dsId = requireText(args, "datasourceId");
         String table = requireText(args, "tableName");
         GridDataProvider provider = providerRegistry.resolve(dsId);
         String canonical = provider.canonicalizeDatasourceId(dsId);
         requireTablePermission(canonical, table, "read");
-        TableMetadata meta = provider.inspectTable(canonical, table);
+        TableMetadata meta = enrichSchema(provider.inspectTable(canonical, table));
         return JsonSupport.MAPPER.convertValue(meta, new TypeReference<>() {});
     }
 
@@ -1263,9 +1336,19 @@ public class McpToolRegistry {
                     ? c.get("nullable").asBoolean()
                     : null;
             String defaultVal = optText(c, "defaultValue");
-            cols.add(new CreateTableRequest.ColumnSpec(name, type, pk, autoInc, nullable, defaultVal));
+            CreateTableRequest.ColumnReferenceSpec refSpec = null;
+            if (c.has("references") && c.get("references").isObject()) {
+                refSpec = JsonSupport.MAPPER.treeToValue(c.get("references"), CreateTableRequest.ColumnReferenceSpec.class);
+            }
+            cols.add(new CreateTableRequest.ColumnSpec(name, type, pk, autoInc, nullable, defaultVal, refSpec));
         }
-        TableMetadata created = dataService.createTable(dsId, new CreateTableRequest(tableName, cols));
+        List<ForeignKeySpec> fks = new ArrayList<>();
+        if (args.has("foreignKeys") && args.get("foreignKeys").isArray()) {
+            for (JsonNode fkNode : args.get("foreignKeys")) {
+                fks.add(JsonSupport.MAPPER.treeToValue(fkNode, ForeignKeySpec.class));
+            }
+        }
+        TableMetadata created = enrichSchema(dataService.createTable(dsId, new CreateTableRequest(tableName, cols, fks)));
         return JsonSupport.MAPPER.convertValue(created, new TypeReference<>() {});
     }
 
@@ -1279,9 +1362,13 @@ public class McpToolRegistry {
                 ? args.get("nullable").asBoolean()
                 : Boolean.TRUE;
         String defaultValue = optText(args, "defaultValue");
+        ForeignKeySpec fkSpec = null;
+        if (args.has("foreignKey") && args.get("foreignKey").isObject()) {
+            fkSpec = JsonSupport.MAPPER.treeToValue(args.get("foreignKey"), ForeignKeySpec.class);
+        }
 
-        TableMetadata updated = dataService.addColumn(
-                dsId, tableName, new AddColumnRequest(name, type, nullable, defaultValue));
+        TableMetadata updated = enrichSchema(dataService.addColumn(
+                dsId, tableName, new AddColumnRequest(name, type, nullable, defaultValue, fkSpec)));
         return JsonSupport.MAPPER.convertValue(updated, new TypeReference<>() {});
     }
 
@@ -1293,22 +1380,185 @@ public class McpToolRegistry {
         return switch (action) {
             case "rename_table" -> {
                 TableMetadata updated = dataService.renameTable(dsId, tableName, requireText(args, "newTableName"));
-                yield JsonSupport.MAPPER.convertValue(updated, new TypeReference<>() {});
+                if (lookupRegistry != null) {
+                    lookupRegistry.renameTable(dsId, tableName, updated.tableName());
+                    datasheetManager.persistActive();
+                }
+                yield JsonSupport.MAPPER.convertValue(enrichSchema(updated), new TypeReference<>() {});
             }
             case "drop_table" -> {
                 dataService.dropTable(dsId, tableName);
+                if (lookupRegistry != null) {
+                    lookupRegistry.dropTable(dsId, tableName);
+                    datasheetManager.persistActive();
+                }
                 yield Map.of("status", "dropped", "datasourceId", dsId, "tableName", tableName);
             }
             case "rename_column" -> {
-                TableMetadata updated = dataService.renameColumn(
-                        dsId, tableName, requireText(args, "columnName"), requireText(args, "newColumnName"));
-                yield JsonSupport.MAPPER.convertValue(updated, new TypeReference<>() {});
+                String oldCol = requireText(args, "columnName");
+                String newCol = requireText(args, "newColumnName");
+                TableMetadata updated = dataService.renameColumn(dsId, tableName, oldCol, newCol);
+                if (lookupRegistry != null) {
+                    lookupRegistry.renameColumn(dsId, tableName, oldCol, newCol);
+                    datasheetManager.persistActive();
+                }
+                yield JsonSupport.MAPPER.convertValue(enrichSchema(updated), new TypeReference<>() {});
             }
             case "drop_column" -> {
-                TableMetadata updated = dataService.dropColumn(dsId, tableName, requireText(args, "columnName"));
+                String col = requireText(args, "columnName");
+                TableMetadata updated = dataService.dropColumn(dsId, tableName, col);
+                if (lookupRegistry != null && lookupRegistry.remove(dsId, tableName, col)) {
+                    datasheetManager.persistActive();
+                }
+                yield JsonSupport.MAPPER.convertValue(enrichSchema(updated), new TypeReference<>() {});
+            }
+            case "add_foreign_key" -> {
+                ForeignKeySpec fkSpec;
+                if (args.has("foreignKey") && args.get("foreignKey").isObject()) {
+                    fkSpec = JsonSupport.MAPPER.treeToValue(args.get("foreignKey"), ForeignKeySpec.class);
+                } else {
+                    List<String> localCols = readStringList(args, "columns");
+                    if (localCols.isEmpty()) {
+                        String singleCol = optText(args, "columnName");
+                        if (singleCol != null) {
+                            localCols = List.of(singleCol);
+                        }
+                    }
+                    String refTable = requireText(args, "referencedTable");
+                    List<String> refCols = readStringList(args, "referencedColumns");
+                    fkSpec = new ForeignKeySpec(
+                            optText(args, "foreignKeyName"),
+                            localCols,
+                            refTable,
+                            refCols,
+                            optText(args, "onDelete"),
+                            optText(args, "onUpdate"));
+                }
+                TableMetadata updated = enrichSchema(dataService.addForeignKey(dsId, tableName, fkSpec));
+                yield JsonSupport.MAPPER.convertValue(updated, new TypeReference<>() {});
+            }
+            case "drop_foreign_key" -> {
+                String fkName = requireText(args, "foreignKeyName");
+                TableMetadata updated = enrichSchema(dataService.dropForeignKey(dsId, tableName, fkName));
                 yield JsonSupport.MAPPER.convertValue(updated, new TypeReference<>() {});
             }
             default -> throw new IllegalArgumentException("Unknown manage_table_schema action: " + action);
+        };
+    }
+
+    private Map<String, Object> handleManageSchemaMigrations(JsonNode args) throws Exception {
+        if (migrationService == null) {
+            throw new IllegalStateException("Migration service is not initialized");
+        }
+        String action = requireText(args, "action").toLowerCase();
+        String dsId = requireText(args, "datasourceId");
+        return switch (action) {
+            case "list" -> {
+                requireTablePermission(dsId, "*", "read");
+                yield migrationService.listMigrations(dsId);
+            }
+            case "audit" -> {
+                requireTablePermission(dsId, "*", "read");
+                yield JsonSupport.MAPPER.convertValue(migrationService.auditChangelog(dsId), new TypeReference<>() {});
+            }
+            case "revert" -> {
+                requireAdmin();
+                yield migrationService.revertChangeSet(dsId, requireText(args, "changeSetId"));
+            }
+            case "prune_reversions" -> {
+                requireAdmin();
+                yield migrationService.pruneReversions(dsId);
+            }
+            case "export" -> {
+                requireTablePermission(dsId, "*", "read");
+                String targetDbms = optText(args, "targetDbms");
+                boolean pruneReversions = !args.has("pruneReversions") || args.get("pruneReversions").asBoolean(true);
+                yield migrationService.exportDeploymentChangelog(dsId, targetDbms, pruneReversions);
+            }
+            case "deploy" -> {
+                requireAdmin();
+                String targetDs = requireText(args, "targetDatasourceId");
+                boolean pruneReversions = args.has("pruneReversions") && args.get("pruneReversions").asBoolean(false);
+                boolean force = args.has("force") && args.get("force").asBoolean(false);
+                yield migrationService.deployChangelogToDatasource(dsId, targetDs, pruneReversions, force);
+            }
+            default -> throw new IllegalArgumentException("Unknown manage_schema_migrations action: " + action);
+        };
+    }
+
+    private Map<String, Object> handleManageColumnLookup(JsonNode args) throws Exception {
+        if (lookupRegistry == null || lookupService == null) {
+            throw new IllegalStateException("Lookup service is not initialized");
+        }
+        String action = requireText(args, "action").toLowerCase();
+        return switch (action) {
+            case "list" -> {
+                String dsFilter = optText(args, "datasourceId");
+                String tableFilter = optText(args, "tableName");
+                List<ColumnLookupConfig> list;
+                if (dsFilter != null && tableFilter != null) {
+                    list = lookupRegistry.findForTable(dsFilter, tableFilter);
+                } else if (dsFilter != null) {
+                    list = lookupRegistry.listAll().stream()
+                            .filter(c -> c.datasourceId().equalsIgnoreCase(dsFilter))
+                            .toList();
+                } else {
+                    list = lookupRegistry.listAll();
+                }
+                yield Map.of("lookups", list);
+            }
+            case "set" -> {
+                requireAdmin();
+                String dsId = requireText(args, "datasourceId");
+                String tableName = requireText(args, "tableName");
+                String columnName = requireText(args, "columnName");
+                String sourceType = optText(args, "sourceType");
+                boolean allowCustom = args.path("allowCustomValue").asBoolean(false);
+                String targetDs = optText(args, "targetDatasourceId");
+                String targetTable = optText(args, "targetTable");
+                String valueColumn = optText(args, "valueColumn");
+                List<String> displayCols = readStringList(args, "displayColumns");
+                String pluginName = optText(args, "pluginName");
+                String runtime = optText(args, "runtime");
+                String gitRepo = optText(args, "gitRepo");
+                String gitCommitHash = optText(args, "gitCommitHash");
+                List<LookupOption> staticOptions = List.of();
+                if (args.has("staticOptions") && args.get("staticOptions").isArray()) {
+                    staticOptions = JsonSupport.MAPPER.convertValue(args.get("staticOptions"), new TypeReference<>() {});
+                }
+                ColumnLookupConfig cfg = new ColumnLookupConfig(
+                        null, dsId, tableName, columnName, sourceType, allowCustom,
+                        targetDs, targetTable, valueColumn, displayCols,
+                        pluginName, runtime, gitRepo, gitCommitHash, staticOptions);
+                ColumnLookupConfig saved = lookupRegistry.register(cfg);
+                datasheetManager.persistActive();
+                yield Map.of("status", "saved", "lookup", saved, "metadata", saved.toMetadata());
+            }
+            case "delete" -> {
+                requireAdmin();
+                String dsId = requireText(args, "datasourceId");
+                String tableName = requireText(args, "tableName");
+                String columnName = requireText(args, "columnName");
+                boolean removed = lookupRegistry.remove(dsId, tableName, columnName);
+                if (!removed) {
+                    throw new IllegalArgumentException("Lookup not found for " + dsId + "." + tableName + "." + columnName);
+                }
+                datasheetManager.persistActive();
+                yield Map.of("status", "deleted", "datasourceId", dsId, "tableName", tableName, "columnName", columnName);
+            }
+            case "resolve_options" -> {
+                String dsId = requireText(args, "datasourceId");
+                String tableName = requireText(args, "tableName");
+                String columnName = requireText(args, "columnName");
+                requireTablePermission(dsId, tableName, "read");
+                String query = optText(args, "query");
+                int limit = args.has("limit") && args.get("limit").isNumber() ? args.get("limit").asInt() : 100;
+                Map<String, Object> rowContext = readObjectMap(args, "rowContext");
+                List<LookupOption> options = lookupService.resolveOptions(
+                        dsId, tableName, columnName, query, limit, rowContext);
+                yield Map.of("options", options);
+            }
+            default -> throw new IllegalArgumentException("Unknown manage_column_lookup action: " + action);
         };
     }
 

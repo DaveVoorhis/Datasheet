@@ -292,7 +292,7 @@
 
 <!-- Create SQL Table Modal -->
 <div id="table-modal" class="modal hidden">
-    <div class="modal-card modal-card-sm">
+    <div class="modal-card modal-card-md">
         <div class="modal-header">
             <h3 id="table-modal-title">Create Table</h3>
             <button id="table-modal-close" class="btn btn-secondary">Close</button>
@@ -307,9 +307,15 @@
                 <button type="button" id="table-add-col-btn" class="btn-mini">+ Add Column</button>
             </div>
             <div id="table-columns-list" class="columns-editor"></div>
+            <div class="nav-section-header" style="margin-top:6px;">
+                <span class="form-hint">Foreign Keys (Optional — Single or Composite)</span>
+                <button type="button" id="table-add-fk-btn" class="btn-mini">+ Add FK</button>
+            </div>
+            <div id="table-fks-list" class="columns-editor"></div>
+            <div id="table-create-error" class="inline-status error hidden"></div>
         </div>
         <div class="modal-footer">
-            <span class="form-hint">Generates portable DDL and introspects the new table immediately.</span>
+            <span class="form-hint">Generates portable Liquibase DDL and introspects the new table immediately.</span>
             <button id="table-create-submit" class="btn btn-primary">Create Table</button>
         </div>
     </div>
@@ -317,7 +323,7 @@
 
 <!-- Add Column (ALTER TABLE) Modal -->
 <div id="add-column-modal" class="modal hidden">
-    <div class="modal-card modal-card-sm">
+    <div class="modal-card modal-card-md">
         <div class="modal-header">
             <h3 id="add-col-modal-title">Add Column</h3>
             <button id="add-col-modal-close" class="btn btn-secondary">Close</button>
@@ -351,6 +357,48 @@
                 <span>Default Value (optional when nullable; required when NOT NULL)</span>
                 <input id="add-col-default" type="text" placeholder="Optional default literal">
             </label>
+            <div class="subpanel">
+                <span class="ds-section-label">Foreign Key Reference (Optional)</span>
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Referenced Table</span>
+                        <select id="add-col-fk-table">
+                            <option value="">(None)</option>
+                        </select>
+                    </label>
+                    <label class="form-field">
+                        <span>Referenced Column</span>
+                        <input id="add-col-fk-column" type="text" list="add-col-fk-cols-list" placeholder="id">
+                        <datalist id="add-col-fk-cols-list"></datalist>
+                    </label>
+                </div>
+                <div class="form-grid-3">
+                    <label class="form-field">
+                        <span>On Delete</span>
+                        <select id="add-col-fk-on-delete">
+                            <option value="NO ACTION">NO ACTION</option>
+                            <option value="CASCADE">CASCADE</option>
+                            <option value="SET NULL">SET NULL</option>
+                            <option value="RESTRICT">RESTRICT</option>
+                            <option value="SET DEFAULT">SET DEFAULT</option>
+                        </select>
+                    </label>
+                    <label class="form-field">
+                        <span>Constraint Name (optional)</span>
+                        <input id="add-col-fk-name" type="text" placeholder="fk_table_col">
+                    </label>
+                    <label class="form-field">
+                        <span>On Update</span>
+                        <select id="add-col-fk-on-update">
+                            <option value="NO ACTION">NO ACTION</option>
+                            <option value="CASCADE">CASCADE</option>
+                            <option value="SET NULL">SET NULL</option>
+                            <option value="RESTRICT">RESTRICT</option>
+                            <option value="SET DEFAULT">SET DEFAULT</option>
+                        </select>
+                    </label>
+                </div>
+            </div>
             <div class="form-field">
                 <span>DDL Preview</span>
                 <pre id="add-col-ddl-preview" class="ddl-preview">ALTER TABLE "" ADD COLUMN "" TEXT</pre>
@@ -358,7 +406,7 @@
             <div id="add-col-error" class="inline-status error hidden"></div>
         </div>
         <div class="modal-footer">
-            <span class="form-hint">Executes <code>ALTER TABLE ... ADD COLUMN</code> and refreshes the grid.</span>
+            <span class="form-hint">Executes via Liquibase changelog and refreshes the grid.</span>
             <button id="add-col-submit" class="btn btn-primary">Add Column</button>
         </div>
     </div>
@@ -745,12 +793,19 @@
 
 <!-- SQL Table Schema Management Modal -->
 <div id="schema-modal" class="modal hidden">
-    <div class="modal-card modal-card-md">
+    <div class="modal-card modal-card-lg">
         <div class="modal-header">
             <h3 id="schema-modal-title">Manage Table Schema</h3>
             <button id="schema-modal-close" class="btn btn-secondary">Close</button>
         </div>
-        <div class="modal-form modal-scroll">
+        <div class="tab-bar">
+            <button type="button" id="schema-tab-btn-structure" class="tab-btn active">Columns &amp; Foreign Keys</button>
+            <button type="button" id="schema-tab-btn-lookups" class="tab-btn">Lookups</button>
+            <button type="button" id="schema-tab-btn-migrations" class="tab-btn">Migrations &amp; Audit</button>
+        </div>
+
+        <!-- Tab 1: Columns & Foreign Keys -->
+        <div id="schema-tab-structure" class="modal-form modal-scroll">
             <div class="subpanel">
                 <span class="ds-section-label">Rename Table</span>
                 <div class="input-action-row">
@@ -762,11 +817,196 @@
                 <span>Columns (Rename or Drop)</span>
                 <div id="schema-columns-list" class="columns-editor"></div>
             </div>
-            <div id="schema-error" class="inline-status error hidden"></div>
+            <div class="subpanel">
+                <span class="ds-section-label">Foreign Keys</span>
+                <div id="schema-fks-list" class="columns-editor"></div>
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Local Column(s) (comma-separated for composite)</span>
+                        <input id="schema-fk-cols" type="text" list="schema-fk-local-cols-list" placeholder="category_id or tenant_id, user_id">
+                        <datalist id="schema-fk-local-cols-list"></datalist>
+                    </label>
+                    <label class="form-field">
+                        <span>Referenced Table</span>
+                        <select id="schema-fk-ref-table"></select>
+                    </label>
+                </div>
+                <div class="form-grid-3">
+                    <label class="form-field">
+                        <span>Referenced Column(s)</span>
+                        <input id="schema-fk-ref-cols" type="text" list="schema-fk-ref-cols-list" placeholder="id">
+                        <datalist id="schema-fk-ref-cols-list"></datalist>
+                    </label>
+                    <label class="form-field">
+                        <span>On Delete</span>
+                        <select id="schema-fk-on-delete">
+                            <option value="NO ACTION">NO ACTION</option>
+                            <option value="CASCADE">CASCADE</option>
+                            <option value="SET NULL">SET NULL</option>
+                            <option value="RESTRICT">RESTRICT</option>
+                            <option value="SET DEFAULT">SET DEFAULT</option>
+                        </select>
+                    </label>
+                    <label class="form-field">
+                        <span>On Update</span>
+                        <select id="schema-fk-on-update">
+                            <option value="NO ACTION">NO ACTION</option>
+                            <option value="CASCADE">CASCADE</option>
+                            <option value="SET NULL">SET NULL</option>
+                            <option value="RESTRICT">RESTRICT</option>
+                            <option value="SET DEFAULT">SET DEFAULT</option>
+                        </select>
+                    </label>
+                </div>
+                <div class="input-action-row">
+                    <input id="schema-fk-name" type="text" placeholder="Constraint name (optional)" aria-label="Constraint name">
+                    <button type="button" id="schema-fk-add-btn" class="btn btn-primary">+ Add Foreign Key</button>
+                </div>
+            </div>
         </div>
+
+        <!-- Tab 2: Column Lookups -->
+        <div id="schema-tab-lookups" class="modal-form modal-scroll hidden">
+            <div class="subpanel">
+                <span class="ds-section-label">Active Lookups (Automatic FK &amp; Manual)</span>
+                <div id="schema-lookups-list" class="columns-editor"></div>
+            </div>
+            <div class="subpanel">
+                <span class="ds-section-label">Configure Manual Column Lookup</span>
+                <div class="form-grid-3">
+                    <label class="form-field">
+                        <span>Column</span>
+                        <select id="schema-lkp-column"></select>
+                    </label>
+                    <label class="form-field">
+                        <span>Lookup Source Type</span>
+                        <select id="schema-lkp-type">
+                            <option value="STATIC">STATIC (Fixed Value/Label Pairs)</option>
+                            <option value="TABLE">TABLE (SQL / Datasource Query)</option>
+                            <option value="CODE">CODE (CellPlugin / Worker)</option>
+                        </select>
+                    </label>
+                    <label class="form-check" style="align-self:end; padding-bottom:6px;">
+                        <input id="schema-lkp-allow-custom" type="checkbox">
+                        <span>Allow custom values</span>
+                    </label>
+                </div>
+
+                <div id="schema-lkp-static-wrap" class="form-field">
+                    <span>Static Options (one per line: <code>value|Label</code> or JSON array)</span>
+                    <textarea id="schema-lkp-static-text" class="spec-textarea" style="min-height:90px;" spellcheck="false" placeholder="Active|Active&#10;Discontinued|Discontinued" aria-label="Static lookup options"></textarea>
+                </div>
+
+                <div id="schema-lkp-table-wrap" class="hidden">
+                    <div class="form-grid">
+                        <label class="form-field">
+                            <span>Target Datasource</span>
+                            <select id="schema-lkp-target-ds"></select>
+                        </label>
+                        <label class="form-field">
+                            <span>Target Table</span>
+                            <select id="schema-lkp-target-table"></select>
+                        </label>
+                    </div>
+                    <div class="form-grid" style="margin-top:8px;">
+                        <label class="form-field">
+                            <span>Value Column</span>
+                            <input id="schema-lkp-value-col" type="text" placeholder="id">
+                        </label>
+                        <label class="form-field">
+                            <span>Display Columns (comma-separated)</span>
+                            <input id="schema-lkp-display-cols" type="text" placeholder="name, code">
+                        </label>
+                    </div>
+                </div>
+
+                <div id="schema-lkp-code-wrap" class="hidden">
+                    <div class="form-grid">
+                        <label class="form-field">
+                            <span>Plugin Name (<code>CellPlugin</code>)</span>
+                            <input id="schema-lkp-plugin" type="text" list="schema-lkp-plugins-list" placeholder="InventoryQuotePlugin">
+                            <datalist id="schema-lkp-plugins-list"></datalist>
+                        </label>
+                        <label class="form-field">
+                            <span>Runtime</span>
+                            <select id="schema-lkp-runtime">
+                                <option value="jvm-inprocess">jvm-inprocess</option>
+                                <option value="jvm-container">jvm-container</option>
+                                <option value="python">python</option>
+                                <option value="js">js</option>
+                            </select>
+                        </label>
+                    </div>
+                    <div class="form-grid" style="margin-top:8px;">
+                        <label class="form-field">
+                            <span>Git Repo (optional, for dynamic commit plugin)</span>
+                            <input id="schema-lkp-git-repo" type="text" placeholder="cell-logic">
+                        </label>
+                        <label class="form-field">
+                            <span>Git Commit / Ref (optional)</span>
+                            <input id="schema-lkp-git-ref" type="text" placeholder="HEAD">
+                        </label>
+                    </div>
+                </div>
+
+                <div class="modal-inline-actions" style="margin-top:8px;">
+                    <button type="button" id="schema-lkp-preview-btn" class="btn btn-secondary">Test Preview</button>
+                    <button type="button" id="schema-lkp-save-btn" class="btn btn-primary">Save Column Lookup</button>
+                </div>
+                <div id="schema-lkp-preview-box" class="preview-box hidden"></div>
+            </div>
+        </div>
+
+        <!-- Tab 3: Liquibase Migrations & Pre-Deployment Audit -->
+        <div id="schema-tab-migrations" class="modal-form modal-scroll hidden">
+            <div id="schema-mig-audit-box" class="subpanel">
+                <div class="nav-section-header">
+                    <span class="ds-section-label">Liquibase Changelog Audit</span>
+                    <div style="display:flex; gap:6px;">
+                        <button type="button" id="schema-mig-refresh-btn" class="btn-mini">Refresh</button>
+                        <button type="button" id="schema-mig-prune-btn" class="btn-mini">Prune Reversions</button>
+                    </div>
+                </div>
+                <div id="schema-mig-audit-summary" class="form-hint">Loading Liquibase audit…</div>
+                <div id="schema-mig-audit-issues" class="columns-editor"></div>
+            </div>
+
+            <div class="subpanel">
+                <span class="ds-section-label">Schema Migration History (DATABASECHANGELOG)</span>
+                <div id="schema-mig-history-list" class="columns-editor"></div>
+            </div>
+
+            <div class="subpanel">
+                <span class="ds-section-label">Export &amp; Deploy Clean Changelog</span>
+                <div class="form-grid">
+                    <div class="input-action-row">
+                        <select id="schema-mig-export-dialect" aria-label="Target DBMS dialect">
+                            <option value="auto">Dialect: Auto</option>
+                            <option value="sqlite">SQLite</option>
+                            <option value="postgresql">PostgreSQL</option>
+                            <option value="mysql">MySQL</option>
+                            <option value="h2">H2</option>
+                        </select>
+                        <button type="button" id="schema-mig-export-btn" class="btn btn-secondary">Export Clean XML</button>
+                    </div>
+                    <div class="input-action-row">
+                        <select id="schema-mig-deploy-target" aria-label="Target SQL datasource"></select>
+                        <button type="button" id="schema-mig-deploy-btn" class="btn btn-primary">Deploy to Target</button>
+                    </div>
+                </div>
+                <label class="form-check">
+                    <input id="schema-mig-deploy-prune" type="checkbox">
+                    <span>Auto-prune cancelled reversions during deployment</span>
+                </label>
+                <textarea id="schema-mig-xml-preview" class="spec-textarea hidden" spellcheck="false" readonly aria-label="Exported Liquibase changelog XML"></textarea>
+            </div>
+        </div>
+
+        <div id="schema-error" class="inline-status error modal-status-pad hidden"></div>
+        <div id="schema-status-ok" class="inline-status ok modal-status-pad hidden"></div>
         <div class="modal-footer">
             <button type="button" id="schema-drop-table-btn" class="btn btn-danger">Drop Table</button>
-            <span class="form-hint">Primary key &amp; last remaining column cannot be dropped.</span>
+            <span class="form-hint">Primary key &amp; last remaining column cannot be dropped. Pre-drop data is archived for safe local revert.</span>
         </div>
     </div>
 </div>

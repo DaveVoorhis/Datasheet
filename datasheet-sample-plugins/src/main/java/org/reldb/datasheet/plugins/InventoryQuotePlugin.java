@@ -4,10 +4,13 @@ import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
 import org.reldb.datasheet.cell.sdk.EndpointRequest;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
+import org.reldb.datasheet.cell.sdk.LookupOption;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.RestEndpointPlugin;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -151,6 +154,46 @@ public class InventoryQuotePlugin implements RestEndpointPlugin {
         return EndpointResponse.created(Map.of(
                 "status", "CREATED",
                 "row", verdict.getModifiedValue() != null ? verdict.getModifiedValue() : verdict.getMetadata().get("row")));
+    }
+
+    @Override
+    public List<LookupOption> provideLookupOptions(
+            String datasourceId,
+            String tableName,
+            String columnName,
+            Map<String, Object> params) {
+        if ("status".equalsIgnoreCase(columnName)) {
+            return List.of(
+                    new LookupOption("ACTIVE", "ACTIVE — Available for sale"),
+                    new LookupOption("BACKORDER", "BACKORDER — Restock pending"),
+                    new LookupOption("DISCONTINUED", "DISCONTINUED — End of life"));
+        }
+        if ("category".equalsIgnoreCase(columnName)) {
+            return List.of(
+                    new LookupOption("Hardware", "Hardware"),
+                    new LookupOption("Software", "Software"),
+                    new LookupOption("Peripherals", "Peripherals"),
+                    new LookupOption("Accessories", "Accessories"));
+        }
+        if (context != null) {
+            try {
+                QueryResult qr = context.executeQuery("SELECT sku, name FROM Inventory ORDER BY sku LIMIT 100");
+                List<LookupOption> out = new ArrayList<>();
+                for (Map<String, Object> row : qr.getRows()) {
+                    Object sku = row.get("sku");
+                    Object name = row.get("name");
+                    if (sku != null) {
+                        out.add(new LookupOption(sku, name != null ? sku + " — " + name : String.valueOf(sku)));
+                    }
+                }
+                if (!out.isEmpty()) {
+                    return out;
+                }
+            } catch (Exception ignored) {
+                // Fall back to empty if Inventory table is not present in this datasource
+            }
+        }
+        return List.of();
     }
 
     private static double round2(double value) {

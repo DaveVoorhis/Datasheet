@@ -10,6 +10,7 @@ import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
 import org.reldb.datasheet.cell.sdk.EndpointRequest;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
+import org.reldb.datasheet.cell.sdk.LookupOption;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
 
 import java.io.IOException;
@@ -98,6 +99,88 @@ public class ContainerLogicExecutor implements LogicExecutor {
                 definition.gitRepo(),
                 definition.gitCommitHash(),
                 request);
+    }
+
+    @Override
+    public List<LookupOption> executeLookup(
+            String pluginName,
+            String runtime,
+            String gitRepo,
+            String gitCommitHash,
+            String datasourceId,
+            String tableName,
+            String columnName,
+            Map<String, Object> params,
+            CellContext context) {
+        String effectiveRuntime = resolveEffectiveRuntime(runtime);
+        Map<String, String> qp = new LinkedHashMap<>();
+        qp.put("datasourceId", datasourceId == null ? "" : datasourceId);
+        qp.put("tableName", tableName == null ? "" : tableName);
+        qp.put("columnName", columnName == null ? "" : columnName);
+        if (params != null) {
+            params.forEach((k, v) -> {
+                if (v != null) qp.put(k, String.valueOf(v));
+            });
+        }
+        EndpointRequest req = EndpointRequest.builder()
+                .method("GET")
+                .path("/lookup")
+                .datasourceId(datasourceId)
+                .queryParams(qp)
+                .build();
+        EndpointResponse epResp = invokeEndpoint(effectiveRuntime, pluginName, gitRepo, gitCommitHash, req);
+        if (epResp.getStatusCode() < 400 && epResp.getBody() != null) {
+            List<LookupOption> parsed = parseLookupOptionsBody(epResp.getBody());
+            if (!parsed.isEmpty()) {
+                return parsed;
+            }
+        }
+
+        // Fallback: invoke trigger with UPDATE/INSERT metadata convention for polyglot handleTrigger scripts
+        TriggerEvent event = TriggerEvent.builder()
+                .eventType(TriggerEvent.EventType.UPDATE)
+                .datasourceId(datasourceId)
+                .tableName(tableName)
+                .columnName(columnName)
+                .row(params == null ? Map.of() : params)
+                .newValue("LOOKUP")
+                .build();
+        ActionResponse ar = invokeTrigger(effectiveRuntime, pluginName, gitRepo, gitCommitHash, event);
+        if (ar.getMetadata() != null && ar.getMetadata().get("options") != null) {
+            return parseLookupOptionsBody(ar.getMetadata().get("options"));
+        }
+        if (ar.getModifiedValue() != null) {
+            return parseLookupOptionsBody(ar.getModifiedValue());
+        }
+        return List.of();
+    }
+
+    private List<LookupOption> parseLookupOptionsBody(Object body) {
+        if (body instanceof Map<?, ?> map && map.get("options") != null) {
+            body = map.get("options");
+        }
+        if (!(body instanceof List<?> list)) {
+            return List.of();
+        }
+        java.util.ArrayList<LookupOption> out = new java.util.ArrayList<>();
+        for (Object item : list) {
+            if (item instanceof LookupOption opt) {
+                out.add(opt);
+            } else if (item instanceof Map<?, ?> m) {
+                Object val = m.containsKey("value") ? m.get("value") : m.get("id");
+                Object lbl = m.get("label");
+                Map<String, Object> extra = new LinkedHashMap<>();
+                if (m.get("values") instanceof Map<?, ?> vm) {
+                    vm.forEach((k, v) -> extra.put(String.valueOf(k), v));
+                }
+                if (val != null) {
+                    out.add(new LookupOption(val, lbl != null ? String.valueOf(lbl) : String.valueOf(val), extra));
+                }
+            } else if (item != null) {
+                out.add(new LookupOption(item, String.valueOf(item)));
+            }
+        }
+        return out;
     }
 
     @Override

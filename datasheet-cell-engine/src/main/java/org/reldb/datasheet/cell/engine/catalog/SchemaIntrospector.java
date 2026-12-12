@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
+import org.reldb.datasheet.cell.sdk.ForeignKeyMetadata;
 import org.reldb.datasheet.cell.sdk.PluginMetadata;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 
@@ -13,8 +14,10 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -34,7 +37,7 @@ public class SchemaIntrospector {
             try (ResultSet rs = meta.getTables(null, null, "%", new String[]{"TABLE", "VIEW"})) {
                 while (rs.next()) {
                     String name = rs.getString("TABLE_NAME");
-                    if (name != null && !name.startsWith("sqlite_")) {
+                    if (DatasourceCatalog.isUserTable(name)) {
                         tables.add(name);
                     }
                 }
@@ -97,6 +100,8 @@ public class SchemaIntrospector {
                 }
             }
 
+            List<ForeignKeyMetadata> foreignKeys = introspectForeignKeys(conn, meta, resolvedTableName);
+
             List<PluginMetadata> plugins = hookRegistry.findForTable(datasourceId, resolvedTableName).stream()
                     .map(h -> new PluginMetadata(
                             h.pluginName(),
@@ -116,7 +121,155 @@ public class SchemaIntrospector {
                     List.copyOf(primaryKeys),
                     columns,
                     plugins,
-                    canAddColumns);
+                    canAddColumns,
+                    foreignKeys,
+                    List.of());
+        }
+    }
+
+    private List<ForeignKeyMetadata> introspectForeignKeys(
+            Connection conn,
+            DatabaseMetaData meta,
+            String resolvedTableName) throws SQLException {
+        List<ImportedFkRow> rows = readImportedKeyRows(meta, conn.getCatalog(), resolvedTableName);
+        if (rows.isEmpty() && conn.getCatalog() != null) {
+            rows = readImportedKeyRows(meta, null, resolvedTableName);
+        }
+        if (rows.isEmpty()) {
+            return List.of();
+        }
+
+        // Group rows into composite or single FKs.
+        // SQLite may leave FK_NAME null/blank or repeat generic prefixes, while KEY_SEQ restarts at 1 per constraint.
+        Map<String, FkAccumulator> grouped = new LinkedHashMap<>();
+        FkAccumulator currentUnnamed = null;
+        int anonCounter = 0;
+
+        for (ImportedFkRow row : rows) {
+            String rawName = (row.fkName() == null || row.fkName().isBlank()) ? null : row.fkName().trim();
+            if (rawName != null) {
+                FkAccumulator acc = grouped.get(rawName);
+                if (acc != null && row.keySeq() > acc.lastKeySeq && row.pkTable().equalsIgnoreCase(acc.pkTable)) {
+                    acc.add(row);
+                    continue;
+                }
+                String uniqueKey = acc == null ? rawName : rawName + "#" + (++anonCounter);
+                FkAccumulator created = new FkAccumulator(rawName, row.pkTable(), row.onDelete(), row.onUpdate());
+                created.add(row);
+                grouped.put(uniqueKey, created);
+                currentUnnamed = created;
+            } else {
+                boolean continuesCurrent = currentUnnamed != null
+                        && currentUnnamed.explicitName == null
+                        && row.keySeq() > currentUnnamed.lastKeySeq
+                        && row.pkTable().equalsIgnoreCase(currentUnnamed.pkTable);
+                if (continuesCurrent) {
+                    currentUnnamed.add(row);
+                } else {
+                    String synthKey = "__anon_" + (++anonCounter);
+                    FkAccumulator created = new FkAccumulator(null, row.pkTable(), row.onDelete(), row.onUpdate());
+                    created.add(row);
+                    grouped.put(synthKey, created);
+                    currentUnnamed = created;
+                }
+            }
+        }
+
+        List<ForeignKeyMetadata> out = new ArrayList<>();
+        Set<String> usedNames = new LinkedHashSet<>();
+        for (FkAccumulator acc : grouped.values()) {
+            String name = acc.explicitName;
+            if (name == null || name.isBlank()) {
+                name = "fk_" + resolvedTableName + "_" + String.join("_", acc.fkCols);
+            }
+            String candidate = name;
+            int suffix = 2;
+            while (!usedNames.add(candidate.toLowerCase())) {
+                candidate = name + "_" + (suffix++);
+            }
+            out.add(new ForeignKeyMetadata(
+                    candidate,
+                    acc.fkCols,
+                    acc.pkTable,
+                    acc.pkCols,
+                    acc.onDelete,
+                    acc.onUpdate));
+        }
+        return out;
+    }
+
+    private static List<ImportedFkRow> readImportedKeyRows(
+            DatabaseMetaData meta,
+            String catalogName,
+            String resolvedTableName) {
+        List<ImportedFkRow> rows = new ArrayList<>();
+        try (ResultSet fkRs = meta.getImportedKeys(catalogName, null, resolvedTableName)) {
+            while (fkRs.next()) {
+                String pkTable = fkRs.getString("PKTABLE_NAME");
+                String pkCol = fkRs.getString("PKCOLUMN_NAME");
+                String fkCol = fkRs.getString("FKCOLUMN_NAME");
+                if (pkTable == null || pkCol == null || fkCol == null) {
+                    continue;
+                }
+                int keySeq = fkRs.getInt("KEY_SEQ");
+                short updateRule = fkRs.getShort("UPDATE_RULE");
+                short deleteRule = fkRs.getShort("DELETE_RULE");
+                String fkName = fkRs.getString("FK_NAME");
+                rows.add(new ImportedFkRow(
+                        fkName,
+                        fkCol,
+                        pkTable,
+                        pkCol,
+                        keySeq,
+                        mapReferentialRule(deleteRule),
+                        mapReferentialRule(updateRule)));
+            }
+        } catch (SQLException ignored) {
+            // Driver may not support imported keys on views or custom catalog
+        }
+        return rows;
+    }
+
+    private static String mapReferentialRule(short rule) {
+        return switch (rule) {
+            case DatabaseMetaData.importedKeyCascade -> "CASCADE";
+            case DatabaseMetaData.importedKeySetNull -> "SET NULL";
+            case DatabaseMetaData.importedKeyRestrict -> "RESTRICT";
+            case DatabaseMetaData.importedKeySetDefault -> "SET DEFAULT";
+            default -> "NO ACTION";
+        };
+    }
+
+    private record ImportedFkRow(
+            String fkName,
+            String fkCol,
+            String pkTable,
+            String pkCol,
+            int keySeq,
+            String onDelete,
+            String onUpdate) {
+    }
+
+    private static final class FkAccumulator {
+        final String explicitName;
+        final String pkTable;
+        final String onDelete;
+        final String onUpdate;
+        final List<String> fkCols = new ArrayList<>();
+        final List<String> pkCols = new ArrayList<>();
+        int lastKeySeq = 0;
+
+        FkAccumulator(String explicitName, String pkTable, String onDelete, String onUpdate) {
+            this.explicitName = explicitName;
+            this.pkTable = pkTable;
+            this.onDelete = onDelete;
+            this.onUpdate = onUpdate;
+        }
+
+        void add(ImportedFkRow row) {
+            fkCols.add(row.fkCol());
+            pkCols.add(row.pkCol());
+            lastKeySeq = row.keySeq();
         }
     }
 

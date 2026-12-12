@@ -1,10 +1,5 @@
 ## Features
 
-- Add definition of foreign keys to Schema.
-- Add liquibase migration implicitly to Schema changes, i.e., all Schema changes are liquibase migrations.
-- Where foreign key relationships are defined, provide automatic lookup facilities in grid.
-- Provide means to define manual lookups for table columns, to appear in grid or other UI.
+- Rename subprojects to remove redundant "datasheet-cell" prefix. Names like "engine", "sdk", "worker", "worker-js" etc are sufficient.
 
 ## Bugs
-
-- When switching between datasource views, state like sort order is lost

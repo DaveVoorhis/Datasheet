@@ -7,6 +7,7 @@ import org.reldb.datasheet.cell.sdk.CellContext;
 import org.reldb.datasheet.cell.sdk.CellPlugin;
 import org.reldb.datasheet.cell.sdk.EndpointRequest;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
+import org.reldb.datasheet.cell.sdk.LookupOption;
 import org.reldb.datasheet.cell.sdk.RestEndpointPlugin;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
 
@@ -81,6 +82,27 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
         CellPlugin plugin = resolvePlugin(
                 definition.pluginName(), null, definition.gitRepo(), definition.gitCommitHash(), definition.runtime());
         return invokeEndpointPlugin(plugin, definition.pluginName(), request, context);
+    }
+
+    @Override
+    public List<LookupOption> executeLookup(
+            String pluginName,
+            String runtime,
+            String gitRepo,
+            String gitCommitHash,
+            String datasourceId,
+            String tableName,
+            String columnName,
+            Map<String, Object> params,
+            CellContext context) {
+        CellPlugin plugin = resolvePlugin(pluginName, null, gitRepo, gitCommitHash, runtime);
+        if (plugin == null) {
+            throw new IllegalArgumentException("CellPlugin not found for lookup: " + pluginName);
+        }
+        plugin.onAttach(context);
+        List<LookupOption> options = plugin.provideLookupOptions(
+                datasourceId, tableName, columnName, params == null ? Map.of() : params);
+        return options == null ? List.of() : options;
     }
 
     @Override

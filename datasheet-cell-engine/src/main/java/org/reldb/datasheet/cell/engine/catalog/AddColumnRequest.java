@@ -14,7 +14,8 @@ public record AddColumnRequest(
         @JsonProperty("name") String name,
         @JsonProperty("datasheetType") DatasheetType datasheetType,
         @JsonProperty("nullable") Boolean nullable,
-        @JsonProperty("defaultValue") String defaultValue) {
+        @JsonProperty("defaultValue") String defaultValue,
+        @JsonProperty("foreignKey") ForeignKeySpec foreignKey) {
 
     @JsonCreator
     public AddColumnRequest {

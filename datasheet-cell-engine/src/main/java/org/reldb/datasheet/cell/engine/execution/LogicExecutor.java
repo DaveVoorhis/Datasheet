@@ -5,6 +5,7 @@ import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
 import org.reldb.datasheet.cell.sdk.EndpointRequest;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
+import org.reldb.datasheet.cell.sdk.LookupOption;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
 
 import java.util.List;
@@ -31,6 +32,19 @@ public interface LogicExecutor {
             EndpointRequest request,
             CellContext context) {
         return executeEndpoint(definition.pluginName(), request, context);
+    }
+
+    default List<LookupOption> executeLookup(
+            String pluginName,
+            String runtime,
+            String gitRepo,
+            String gitCommitHash,
+            String datasourceId,
+            String tableName,
+            String columnName,
+            Map<String, Object> params,
+            CellContext context) {
+        return List.of();
     }
 
     default List<Map<String, Object>> listPluginDescriptors() {

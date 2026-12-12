@@ -14,11 +14,13 @@ import io.vertx.ext.web.handler.BodyHandler;
 import io.vertx.ext.web.handler.CorsHandler;
 import io.vertx.ext.web.handler.StaticHandler;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.engine.catalog.AddColumnRequest;
 import org.reldb.datasheet.cell.engine.catalog.CreateTableRequest;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceConfig;
+import org.reldb.datasheet.cell.engine.catalog.ForeignKeySpec;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
 import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
@@ -46,8 +48,13 @@ import org.reldb.datasheet.cell.engine.iam.IamPolicyRule;
 import org.reldb.datasheet.cell.engine.iam.IamPrincipal;
 import org.reldb.datasheet.cell.engine.iam.IamService;
 import org.reldb.datasheet.cell.engine.iam.UnauthorizedException;
+import org.reldb.datasheet.cell.engine.lookup.ColumnLookupConfig;
+import org.reldb.datasheet.cell.engine.lookup.LookupRegistry;
+import org.reldb.datasheet.cell.engine.lookup.LookupService;
 import org.reldb.datasheet.cell.engine.mcp.McpHttpTransport;
 import org.reldb.datasheet.cell.engine.mcp.McpServerService;
+import org.reldb.datasheet.cell.engine.migration.LiquibaseMigrationService;
+import org.reldb.datasheet.cell.engine.migration.MigrationAuditReport;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.peer.PeerCellClient;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
@@ -73,7 +80,9 @@ import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
 import org.reldb.datasheet.cell.sdk.CellResponse;
 import org.reldb.datasheet.cell.sdk.CellUri;
+import org.reldb.datasheet.cell.sdk.ColumnLookupMetadata;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
+import org.reldb.datasheet.cell.sdk.LookupOption;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
@@ -95,7 +104,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p>Exposes unified endpoints for SQL datasources, external REST-as-a-Datasheet connectors,
  * exposed {@code ds://} datasource resources, linked external {@code ds://} datasources,
  * hosted custom REST endpoints ({@code /endpoints/*}), Git-as-a-Database virtual tables,
- * {@code cell:system} system datasources, Cell Logic plugin hooks, polyglot runtime workers,
+ * {@code cell:system} system datasources, Cell Logic plugin hooks, column lookups,
+ * Liquibase schema migrations & audits, polyglot runtime workers,
  * offline IAM RBAC, streaming SSE/WebSockets, CBOR/MessagePack payloads, peer Cell communication,
  * OpenAPI 3.1 export, and 2PC transactions.</p>
  */
@@ -134,6 +144,12 @@ public class CellRouter {
     private final IamService iamService;
     private final GitArtifactService artifactService;
     private final WorkerPoolRegistry workerPool;
+    @Setter
+    private volatile LiquibaseMigrationService migrationService;
+    @Setter
+    private volatile LookupRegistry lookupRegistry;
+    @Setter
+    private volatile LookupService lookupService;
 
     public Router build(Vertx vertx) {
         Router router = Router.router(vertx);
@@ -201,6 +217,20 @@ public class CellRouter {
         router.post("/api/v1/datasources/:id/tables/:table/columns").blockingHandler(blocking(this::handleAddColumn), false);
         router.patch("/api/v1/datasources/:id/tables/:table/columns/:col").blockingHandler(blocking(this::handleRenameColumn), false);
         router.delete("/api/v1/datasources/:id/tables/:table/columns/:col").blockingHandler(blocking(this::handleDropColumn), false);
+        router.post("/api/v1/datasources/:id/tables/:table/foreign-keys").blockingHandler(blocking(this::handleAddForeignKey), false);
+        router.delete("/api/v1/datasources/:id/tables/:table/foreign-keys/:fkName").blockingHandler(blocking(this::handleDropForeignKey), false);
+        router.get("/api/v1/datasources/:id/migrations").blockingHandler(blocking(this::handleListMigrations), false);
+        router.get("/api/v1/datasources/:id/migrations/audit").blockingHandler(blocking(this::handleAuditMigrations), false);
+        router.post("/api/v1/datasources/:id/migrations/:changeSetId/revert").blockingHandler(blocking(this::handleRevertMigration), false);
+        router.post("/api/v1/datasources/:id/migrations/prune-reversions").blockingHandler(blocking(this::handlePruneMigrationReversions), false);
+        router.get("/api/v1/datasources/:id/migrations/export").blockingHandler(blocking(this::handleExportMigrations), false);
+        router.post("/api/v1/datasources/:id/migrations/deploy").blockingHandler(blocking(this::handleDeployMigrations), false);
+        router.get("/api/v1/lookups").blockingHandler(blocking(this::handleListLookups), false);
+        router.put("/api/v1/lookups").blockingHandler(blocking(this::handleUpsertLookup), false);
+        router.post("/api/v1/lookups").blockingHandler(blocking(this::handleUpsertLookup), false);
+        router.delete("/api/v1/lookups").blockingHandler(blocking(this::handleDeleteLookup), false);
+        router.get("/api/v1/lookups/options").blockingHandler(blocking(this::handleResolveLookupOptions), false);
+        router.post("/api/v1/lookups/options").blockingHandler(blocking(this::handleResolveLookupOptions), false);
         router.get("/api/v1/datasources/:id/tables/:table/rows").blockingHandler(blocking(this::handleListRows), false);
         router.post("/api/v1/datasources/:id/tables/:table/rows").blockingHandler(blocking(this::handleInsertRow), false);
         router.patch("/api/v1/datasources/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdateRow), false);
@@ -965,12 +995,16 @@ public class CellRouter {
         }
     }
 
+    private TableMetadata enrichSchema(TableMetadata meta) {
+        return lookupService != null ? lookupService.enrichSchema(meta) : meta;
+    }
+
     private void handleCreateTable(RoutingContext ctx) {
         iamService.requireAdmin();
         String id = ctx.pathParam("id");
         try {
             CreateTableRequest req = JsonSupport.readBody(ctx, CreateTableRequest.class);
-            TableMetadata created = dataService.createTable(id, req);
+            TableMetadata created = enrichSchema(dataService.createTable(id, req));
             eventBus.publish("SCHEMA_CREATED", id, created.tableName());
             JsonSupport.sendJson(ctx, 201, created);
         } catch (SecurityException e) {
@@ -993,8 +1027,13 @@ public class CellRouter {
                 newName = textOrNull(body, "tableName");
             }
             TableMetadata updated = dataService.renameTable(id, table, newName);
-            eventBus.publish("SCHEMA_RENAMED", id, updated.tableName());
-            JsonSupport.sendJson(ctx, 200, updated);
+            if (lookupRegistry != null) {
+                lookupRegistry.renameTable(id, table, updated.tableName());
+                datasheetManager.persistActive();
+            }
+            TableMetadata enriched = enrichSchema(updated);
+            eventBus.publish("SCHEMA_RENAMED", id, enriched.tableName());
+            JsonSupport.sendJson(ctx, 200, enriched);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException | SQLException e) {
@@ -1010,6 +1049,10 @@ public class CellRouter {
         String table = ctx.pathParam("table");
         try {
             dataService.dropTable(id, table);
+            if (lookupRegistry != null) {
+                lookupRegistry.dropTable(id, table);
+                datasheetManager.persistActive();
+            }
             eventBus.publish("SCHEMA_DROPPED", id, table);
             JsonSupport.sendJson(ctx, 200, Map.of("status", "dropped", "datasourceId", id, "tableName", table));
         } catch (SecurityException e) {
@@ -1026,7 +1069,7 @@ public class CellRouter {
         String table = ctx.pathParam("table");
         iamService.requireTablePermission(id, table, "read");
         try {
-            TableMetadata metadata = introspector.inspectTable(id, table);
+            TableMetadata metadata = enrichSchema(introspector.inspectTable(id, table));
             JsonSupport.sendJson(ctx, 200, metadata);
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 404, e.getMessage());
@@ -1041,7 +1084,7 @@ public class CellRouter {
         String table = ctx.pathParam("table");
         try {
             AddColumnRequest req = JsonSupport.readBody(ctx, AddColumnRequest.class);
-            TableMetadata updated = dataService.addColumn(id, table, req);
+            TableMetadata updated = enrichSchema(dataService.addColumn(id, table, req));
             eventBus.publish("SCHEMA_ALTERED", id, updated.tableName());
             JsonSupport.sendJson(ctx, 201, updated);
         } catch (SecurityException e) {
@@ -1072,8 +1115,13 @@ public class CellRouter {
                 newName = textOrNull(body, "name");
             }
             TableMetadata updated = dataService.renameColumn(id, table, col, newName);
-            eventBus.publish("SCHEMA_ALTERED", id, updated.tableName());
-            JsonSupport.sendJson(ctx, 200, updated);
+            if (lookupRegistry != null && newName != null) {
+                lookupRegistry.renameColumn(id, table, col, newName.trim());
+                datasheetManager.persistActive();
+            }
+            TableMetadata enriched = enrichSchema(updated);
+            eventBus.publish("SCHEMA_ALTERED", id, enriched.tableName());
+            JsonSupport.sendJson(ctx, 200, enriched);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException | SQLException e) {
@@ -1090,11 +1138,320 @@ public class CellRouter {
         String col = ctx.pathParam("col");
         try {
             TableMetadata updated = dataService.dropColumn(id, table, col);
+            if (lookupRegistry != null && lookupRegistry.remove(id, table, col)) {
+                datasheetManager.persistActive();
+            }
+            TableMetadata enriched = enrichSchema(updated);
+            eventBus.publish("SCHEMA_ALTERED", id, enriched.tableName());
+            JsonSupport.sendJson(ctx, 200, enriched);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException | SQLException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleAddForeignKey(RoutingContext ctx) {
+        iamService.requireAdmin();
+        String id = ctx.pathParam("id");
+        String table = ctx.pathParam("table");
+        try {
+            ForeignKeySpec spec = JsonSupport.readBody(ctx, ForeignKeySpec.class);
+            TableMetadata updated = enrichSchema(dataService.addForeignKey(id, table, spec));
+            eventBus.publish("SCHEMA_ALTERED", id, updated.tableName());
+            JsonSupport.sendJson(ctx, 201, updated);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException | SQLException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleDropForeignKey(RoutingContext ctx) {
+        iamService.requireAdmin();
+        String id = ctx.pathParam("id");
+        String table = ctx.pathParam("table");
+        String fkName = URLDecoder.decode(ctx.pathParam("fkName"), StandardCharsets.UTF_8);
+        try {
+            TableMetadata updated = enrichSchema(dataService.dropForeignKey(id, table, fkName));
             eventBus.publish("SCHEMA_ALTERED", id, updated.tableName());
             JsonSupport.sendJson(ctx, 200, updated);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException | SQLException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    // ==================== Liquibase Migrations & Pre-Deploy Audit ====================
+
+    private void handleListMigrations(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        try {
+            iamService.requireTablePermission(id, "*", "read");
+            if (migrationService == null) {
+                JsonSupport.sendError(ctx, 500, "Migration service is not initialized");
+                return;
+            }
+            JsonSupport.sendJson(ctx, 200, migrationService.listMigrations(id));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleAuditMigrations(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        try {
+            iamService.requireTablePermission(id, "*", "read");
+            if (migrationService == null) {
+                JsonSupport.sendError(ctx, 500, "Migration service is not initialized");
+                return;
+            }
+            MigrationAuditReport report = migrationService.auditChangelog(id);
+            JsonSupport.sendJson(ctx, 200, report);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleRevertMigration(RoutingContext ctx) {
+        iamService.requireAdmin();
+        String id = ctx.pathParam("id");
+        String changeSetId = URLDecoder.decode(ctx.pathParam("changeSetId"), StandardCharsets.UTF_8);
+        try {
+            if (migrationService == null) {
+                JsonSupport.sendError(ctx, 500, "Migration service is not initialized");
+                return;
+            }
+            Map<String, Object> res = migrationService.revertChangeSet(id, changeSetId);
+            eventBus.publish("SCHEMA_ALTERED", id, null);
+            JsonSupport.sendJson(ctx, 200, res);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException | SQLException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handlePruneMigrationReversions(RoutingContext ctx) {
+        iamService.requireAdmin();
+        String id = ctx.pathParam("id");
+        try {
+            if (migrationService == null) {
+                JsonSupport.sendError(ctx, 500, "Migration service is not initialized");
+                return;
+            }
+            JsonSupport.sendJson(ctx, 200, migrationService.pruneReversions(id));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException | SQLException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleExportMigrations(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        try {
+            iamService.requireTablePermission(id, "*", "read");
+            if (migrationService == null) {
+                JsonSupport.sendError(ctx, 500, "Migration service is not initialized");
+                return;
+            }
+            String targetDbms = ctx.queryParams().get("targetDbms");
+            boolean pruneReversions = !"false".equalsIgnoreCase(ctx.queryParams().get("pruneReversions"));
+            JsonSupport.sendJson(ctx, 200, migrationService.exportDeploymentChangelog(id, targetDbms, pruneReversions));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException | SQLException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleDeployMigrations(RoutingContext ctx) {
+        iamService.requireAdmin();
+        String id = ctx.pathParam("id");
+        try {
+            if (migrationService == null) {
+                JsonSupport.sendError(ctx, 500, "Migration service is not initialized");
+                return;
+            }
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String targetDatasourceId = textOrNull(body, "targetDatasourceId");
+            boolean pruneReversions = body.path("pruneReversions").asBoolean(false);
+            boolean force = body.path("force").asBoolean(false);
+            Map<String, Object> res = migrationService.deployChangelogToDatasource(
+                    id, targetDatasourceId, pruneReversions, force);
+            eventBus.publish("SCHEMA_ALTERED", targetDatasourceId, null);
+            JsonSupport.sendJson(ctx, 200, res);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalStateException e) {
+            JsonSupport.sendError(ctx, 409, e.getMessage());
+        } catch (IllegalArgumentException | SQLException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    // ==================== Column Lookups ====================
+
+    private void handleListLookups(RoutingContext ctx) {
+        String dsFilter = ctx.queryParams().get("datasourceId");
+        String tableFilter = ctx.queryParams().get("tableName");
+        try {
+            List<ColumnLookupConfig> list;
+            if (lookupRegistry == null) {
+                list = List.of();
+            } else if (dsFilter != null && !dsFilter.isBlank() && tableFilter != null && !tableFilter.isBlank()) {
+                list = lookupRegistry.findForTable(dsFilter, tableFilter);
+            } else if (dsFilter != null && !dsFilter.isBlank()) {
+                String norm = dsFilter.trim();
+                list = lookupRegistry.listAll().stream()
+                        .filter(c -> c.datasourceId().equalsIgnoreCase(norm))
+                        .toList();
+            } else {
+                list = lookupRegistry.listAll();
+            }
+            JsonSupport.sendJson(ctx, 200, Map.of("lookups", list));
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleUpsertLookup(RoutingContext ctx) {
+        iamService.requireAdmin();
+        try {
+            if (lookupRegistry == null) {
+                JsonSupport.sendError(ctx, 500, "Lookup registry is not initialized");
+                return;
+            }
+            ColumnLookupConfig cfg = JsonSupport.readBody(ctx, ColumnLookupConfig.class);
+            ColumnLookupConfig saved = lookupRegistry.register(cfg);
+            datasheetManager.persistActive();
+            eventBus.publish("SCHEMA_ALTERED", saved.datasourceId(), saved.tableName());
+            JsonSupport.sendJson(ctx, 200, Map.of(
+                    "status", "saved",
+                    "lookup", saved,
+                    "metadata", saved.toMetadata()));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleDeleteLookup(RoutingContext ctx) {
+        iamService.requireAdmin();
+        try {
+            if (lookupRegistry == null) {
+                JsonSupport.sendError(ctx, 500, "Lookup registry is not initialized");
+                return;
+            }
+            String ds = ctx.queryParams().get("datasourceId");
+            String tbl = ctx.queryParams().get("tableName");
+            String col = ctx.queryParams().get("columnName");
+            if ((ds == null || ds.isBlank() || tbl == null || tbl.isBlank() || col == null || col.isBlank())
+                    && ctx.body() != null && !ctx.body().isEmpty()) {
+                JsonNode body = JsonSupport.readBodyTree(ctx);
+                if (ds == null || ds.isBlank()) ds = textOrNull(body, "datasourceId");
+                if (tbl == null || tbl.isBlank()) tbl = textOrNull(body, "tableName");
+                if (col == null || col.isBlank()) col = textOrNull(body, "columnName");
+            }
+            if (ds == null || ds.isBlank() || tbl == null || tbl.isBlank() || col == null || col.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "datasourceId, tableName, and columnName are required");
+                return;
+            }
+            boolean removed = lookupRegistry.remove(ds, tbl, col);
+            if (!removed) {
+                JsonSupport.sendError(ctx, 404, "Lookup not found for " + ds + "." + tbl + "." + col);
+                return;
+            }
+            datasheetManager.persistActive();
+            eventBus.publish("SCHEMA_ALTERED", ds, tbl);
+            JsonSupport.sendJson(ctx, 200, Map.of(
+                    "status", "deleted",
+                    "datasourceId", ds,
+                    "tableName", tbl,
+                    "columnName", col));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleResolveLookupOptions(RoutingContext ctx) {
+        try {
+            if (lookupService == null) {
+                JsonSupport.sendError(ctx, 500, "Lookup service is not initialized");
+                return;
+            }
+            String ds = ctx.queryParams().get("datasourceId");
+            String tbl = ctx.queryParams().get("tableName");
+            String col = ctx.queryParams().get("columnName");
+            String query = ctx.queryParams().get("query");
+            int limit = parseIntParam(ctx, "limit", 100);
+            Map<String, Object> rowContext = null;
+            ColumnLookupMetadata adhocLookup = null;
+
+            if (HttpMethod.POST.equals(ctx.request().method()) && ctx.body() != null && !ctx.body().isEmpty()) {
+                JsonNode body = JsonSupport.readBodyTree(ctx);
+                if (ds == null || ds.isBlank()) ds = textOrNull(body, "datasourceId");
+                if (tbl == null || tbl.isBlank()) tbl = textOrNull(body, "tableName");
+                if (col == null || col.isBlank()) col = textOrNull(body, "columnName");
+                if (query == null) query = textOrNull(body, "query");
+                if (body.has("limit") && body.get("limit").isNumber()) {
+                    limit = body.get("limit").asInt();
+                }
+                if (body.has("rowContext") && body.get("rowContext").isObject()) {
+                    rowContext = JsonSupport.MAPPER.convertValue(body.get("rowContext"), new TypeReference<>() {});
+                }
+                if (body.has("lookup") && body.get("lookup").isObject()) {
+                    adhocLookup = JsonSupport.MAPPER.treeToValue(body.get("lookup"), ColumnLookupMetadata.class);
+                }
+            }
+
+            if (ds != null && !ds.isBlank() && tbl != null && !tbl.isBlank()) {
+                iamService.requireTablePermission(ds, tbl, "read");
+            }
+
+            List<LookupOption> options;
+            if (adhocLookup != null) {
+                options = lookupService.resolveForMetadata(ds, tbl, adhocLookup, query, limit, rowContext);
+            } else {
+                if (ds == null || ds.isBlank() || tbl == null || tbl.isBlank() || col == null || col.isBlank()) {
+                    JsonSupport.sendError(ctx, 400, "datasourceId, tableName, and columnName are required");
+                    return;
+                }
+                options = lookupService.resolveOptions(ds, tbl, col, query, limit, rowContext);
+            }
+            JsonSupport.sendJson(ctx, 200, Map.of("options", options));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
@@ -1438,7 +1795,7 @@ public class CellRouter {
         String resource = ctx.pathParam("resource");
         try {
             iamService.requireTablePermission("rest:" + RestDatasourceCatalog.normalizeId(id), resource, "read");
-            TableMetadata meta = restDataService.inspectResource(id, resource);
+            TableMetadata meta = enrichSchema(restDataService.inspectResource(id, resource));
             JsonSupport.sendJson(ctx, 200, meta);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
@@ -1700,7 +2057,7 @@ public class CellRouter {
         String table = ctx.pathParam("table");
         try {
             iamService.requireTablePermission("derived:" + DerivedDatasourceConfig.normalizeId(id), table, "read");
-            TableMetadata meta = derivedDataService.inspectTable(id, table);
+            TableMetadata meta = enrichSchema(derivedDataService.inspectTable(id, table));
             JsonSupport.sendJson(ctx, 200, meta);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
@@ -1851,7 +2208,7 @@ public class CellRouter {
         String name = ctx.pathParam("name");
         String table = ctx.pathParam("table");
         try {
-            TableMetadata meta = exposedResourceService.inspectTable(name, table);
+            TableMetadata meta = enrichSchema(exposedResourceService.inspectTable(name, table));
             JsonSupport.sendJson(ctx, 200, meta);
         } catch (Exception e) {
             sendResourceException(ctx, e, 500);
@@ -2136,7 +2493,7 @@ public class CellRouter {
         String table = ctx.pathParam("table");
         try {
             iamService.requireTablePermission("ds:" + ExternalDsCatalog.normalizeId(id), table, "read");
-            TableMetadata meta = externalDsDataService.inspectTable(id, table);
+            TableMetadata meta = enrichSchema(externalDsDataService.inspectTable(id, table));
             JsonSupport.sendJson(ctx, 200, meta);
         } catch (Exception e) {
             sendResourceException(ctx, e, 502);
@@ -2255,7 +2612,7 @@ public class CellRouter {
         try {
             iamService.requireTablePermission(SystemSchemas.SYSTEM_DATASOURCE_ID, table, "read");
             GridDataProvider provider = providerRegistry.resolve(SystemSchemas.SYSTEM_DATASOURCE_ID);
-            TableMetadata meta = provider.inspectTable(SystemSchemas.SYSTEM_DATASOURCE_ID, table);
+            TableMetadata meta = enrichSchema(provider.inspectTable(SystemSchemas.SYSTEM_DATASOURCE_ID, table));
             JsonSupport.sendJson(ctx, 200, meta);
         } catch (Exception e) {
             sendResourceException(ctx, e, 500);
@@ -2298,7 +2655,7 @@ public class CellRouter {
     }
 
     private void handleEndpointsSchema(RoutingContext ctx) {
-        JsonSupport.sendJson(ctx, 200, EndpointRegistry.gridSchema());
+        JsonSupport.sendJson(ctx, 200, enrichSchema(EndpointRegistry.gridSchema()));
     }
 
     private void handleEndpointsRows(RoutingContext ctx) {
@@ -2612,7 +2969,7 @@ public class CellRouter {
         String table = ctx.pathParam("table");
         try {
             iamService.requireTablePermission("git:" + repo, table, "read");
-            JsonSupport.sendJson(ctx, 200, GitGridSchemas.schemaFor(repo, table));
+            JsonSupport.sendJson(ctx, 200, enrichSchema(GitGridSchemas.schemaFor(repo, table)));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {

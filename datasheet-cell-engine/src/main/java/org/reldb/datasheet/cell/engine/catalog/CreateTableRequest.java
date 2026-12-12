@@ -13,11 +13,25 @@ import java.util.List;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record CreateTableRequest(
         @JsonProperty("tableName") String tableName,
-        @JsonProperty("columns") List<ColumnSpec> columns) {
+        @JsonProperty("columns") List<ColumnSpec> columns,
+        @JsonProperty("foreignKeys") List<ForeignKeySpec> foreignKeys) {
 
     @JsonCreator
     public CreateTableRequest {
         columns = columns == null ? List.of() : List.copyOf(columns);
+        foreignKeys = foreignKeys == null ? List.of() : List.copyOf(foreignKeys);
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record ColumnReferenceSpec(
+            @JsonProperty("table") String table,
+            @JsonProperty("column") String column,
+            @JsonProperty("name") String name,
+            @JsonProperty("onDelete") String onDelete,
+            @JsonProperty("onUpdate") String onUpdate) {
+        @JsonCreator
+        public ColumnReferenceSpec {
+        }
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -27,7 +41,8 @@ public record CreateTableRequest(
             @JsonProperty("primaryKey") boolean primaryKey,
             @JsonProperty("autoIncrement") boolean autoIncrement,
             @JsonProperty("nullable") Boolean nullable,
-            @JsonProperty("defaultValue") String defaultValue) {
+            @JsonProperty("defaultValue") String defaultValue,
+            @JsonProperty("references") ColumnReferenceSpec references) {
 
         @JsonCreator
         public ColumnSpec {

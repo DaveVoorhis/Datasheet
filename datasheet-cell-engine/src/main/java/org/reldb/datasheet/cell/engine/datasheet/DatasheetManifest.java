@@ -8,6 +8,7 @@ import org.reldb.datasheet.cell.engine.catalog.DatasourceConfig;
 import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceConfig;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
 import org.reldb.datasheet.cell.engine.execution.PluginHook;
+import org.reldb.datasheet.cell.engine.lookup.ColumnLookupConfig;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.resource.ExposedDatasourceResource;
 import org.reldb.datasheet.cell.engine.resource.ExternalDsConfig;
@@ -20,7 +21,7 @@ import java.util.Map;
 
 /**
  * First-class persisted Datasheet manifest representing a workspace of datasources,
- * derived datasources, editing hooks, hosted endpoints, Git logic repositories, and peer links.
+ * derived datasources, editing hooks, column lookups, hosted endpoints, Git logic repositories, and peer links.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -38,7 +39,8 @@ public record DatasheetManifest(
         @JsonProperty("exposedResources") List<ExposedDatasourceResource> exposedResources,
         @JsonProperty("hooks") List<PluginHook> hooks,
         @JsonProperty("endpoints") List<EndpointDefinition> endpoints,
-        @JsonProperty("peers") List<CellRegistry.PeerCell> peers) {
+        @JsonProperty("peers") List<CellRegistry.PeerCell> peers,
+        @JsonProperty("lookups") List<ColumnLookupConfig> lookups) {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -70,6 +72,27 @@ public record DatasheetManifest(
         hooks = hooks == null ? List.of() : List.copyOf(hooks);
         endpoints = endpoints == null ? List.of() : List.copyOf(endpoints);
         peers = peers == null ? List.of() : List.copyOf(peers);
+        lookups = lookups == null ? List.of() : List.copyOf(lookups);
+    }
+
+    public DatasheetManifest(
+            String id,
+            String name,
+            String description,
+            String createdAt,
+            String updatedAt,
+            List<DatasourceConfig> sqlDatasources,
+            List<RestDatasourceConfig> restDatasources,
+            List<ExternalDsConfig> dsDatasources,
+            List<DerivedDatasourceConfig> derivedDatasources,
+            List<GitRepoSpec> gitRepos,
+            List<ExposedDatasourceResource> exposedResources,
+            List<PluginHook> hooks,
+            List<EndpointDefinition> endpoints,
+            List<CellRegistry.PeerCell> peers) {
+        this(id, name, description, createdAt, updatedAt,
+                sqlDatasources, restDatasources, dsDatasources, derivedDatasources,
+                gitRepos, exposedResources, hooks, endpoints, peers, List.of());
     }
 
     public static DatasheetManifest empty(String id, String name, String description) {
@@ -77,7 +100,7 @@ public record DatasheetManifest(
         return new DatasheetManifest(
                 id, name, description, now, now,
                 List.of(), List.of(), List.of(), List.of(),
-                List.of(), List.of(), List.of(), List.of(), List.of());
+                List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
     }
 
     /**
@@ -115,7 +138,7 @@ public record DatasheetManifest(
         return new DatasheetManifest(
                 id, name, description, createdAt, updatedAt,
                 safeSql, safeRest, dsDatasources, derivedDatasources,
-                gitRepos, exposedResources, hooks, endpoints, peers);
+                gitRepos, exposedResources, hooks, endpoints, peers, lookups);
     }
 
     private static boolean isSensitiveHeader(String name) {

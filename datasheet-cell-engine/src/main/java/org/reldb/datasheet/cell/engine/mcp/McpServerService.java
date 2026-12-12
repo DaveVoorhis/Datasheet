@@ -21,6 +21,9 @@ import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
 import org.reldb.datasheet.cell.engine.execution.WorkerPoolRegistry;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.iam.IamService;
+import org.reldb.datasheet.cell.engine.lookup.LookupRegistry;
+import org.reldb.datasheet.cell.engine.lookup.LookupService;
+import org.reldb.datasheet.cell.engine.migration.LiquibaseMigrationService;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
 import org.reldb.datasheet.cell.engine.resource.ExposedResourceService;
@@ -118,6 +121,18 @@ public class McpServerService {
 
     public void setWorkerPool(WorkerPoolRegistry workerPool) {
         this.toolRegistry.setWorkerPool(workerPool);
+    }
+
+    public void setMigrationService(LiquibaseMigrationService migrationService) {
+        this.toolRegistry.setMigrationService(migrationService);
+    }
+
+    public void setLookupRegistry(LookupRegistry lookupRegistry) {
+        this.toolRegistry.setLookupRegistry(lookupRegistry);
+    }
+
+    public void setLookupService(LookupService lookupService) {
+        this.toolRegistry.setLookupService(lookupService);
     }
 
     public void setTxCoordinator(TransactionCoordinator txCoordinator) {

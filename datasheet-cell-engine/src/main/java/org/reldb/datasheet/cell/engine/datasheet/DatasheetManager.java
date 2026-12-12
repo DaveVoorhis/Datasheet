@@ -2,6 +2,7 @@ package org.reldb.datasheet.cell.engine.datasheet;
 
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.engine.DemoBootstrapper;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
@@ -18,6 +19,9 @@ import org.reldb.datasheet.cell.engine.endpoint.GitEndpointManifestLoader;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.engine.execution.PluginHook;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
+import org.reldb.datasheet.cell.engine.lookup.ColumnLookupConfig;
+import org.reldb.datasheet.cell.engine.lookup.LookupRegistry;
+import org.reldb.datasheet.cell.engine.migration.LiquibaseMigrationService;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.resource.ExposedDatasourceResource;
 import org.reldb.datasheet.cell.engine.resource.ExposedResourceService;
@@ -40,7 +44,7 @@ import java.util.stream.Stream;
 
 /**
  * Manages persisted {@link DatasheetManifest} workspaces inside {@code <dataDir>/datasheets/},
- * handling startup hydration, auto-persistence on datasource/hook/endpoint edits, switching,
+ * handling startup hydration, auto-persistence on datasource/hook/lookup/endpoint edits, switching,
  * creation, import, and export.
  */
 @Slf4j
@@ -63,6 +67,10 @@ public class DatasheetManager {
     private final GitEndpointManifestLoader manifestLoader;
     private final ExposedResourceService exposedResourceService;
     private final CellRegistry cellRegistry;
+    @Setter
+    private volatile LookupRegistry lookupRegistry;
+    @Setter
+    private volatile LiquibaseMigrationService migrationService;
 
     @Getter
     private volatile String activeId = DEFAULT_DATASHEET_ID;
@@ -95,6 +103,9 @@ public class DatasheetManager {
             this.activeDescription = "Seeded vertical-slice datasheet with Inventory SQLite DB, PriceGuardPlugin, and hosted REST endpoints";
             this.activeCreatedAt = Instant.now().toString();
             derivedDataService.setStorageDir(derivedDirFor(DEFAULT_DATASHEET_ID));
+            if (migrationService != null) {
+                migrationService.setMigrationsRoot(migrationsDirFor(DEFAULT_DATASHEET_ID));
+            }
             persistActive();
             writeActiveIdPointer(DEFAULT_DATASHEET_ID);
         } else {
@@ -103,6 +114,9 @@ public class DatasheetManager {
             this.activeDescription = "Blank workspace datasheet";
             this.activeCreatedAt = Instant.now().toString();
             derivedDataService.setStorageDir(derivedDirFor(DEFAULT_DATASHEET_ID));
+            if (migrationService != null) {
+                migrationService.setMigrationsRoot(migrationsDirFor(DEFAULT_DATASHEET_ID));
+            }
             manifestLoader.loadAllRepos();
             persistActive();
             writeActiveIdPointer(DEFAULT_DATASHEET_ID);
@@ -190,7 +204,8 @@ public class DatasheetManager {
                     current.exposedResources(),
                     current.hooks(),
                     current.endpoints(),
-                    current.peers());
+                    current.peers(),
+                    current.lookups());
         } else {
             created = DatasheetManifest.empty(cleanId, name, description);
         }
@@ -243,7 +258,8 @@ public class DatasheetManager {
                 existing.exposedResources(),
                 existing.hooks(),
                 existing.endpoints(),
-                existing.peers());
+                existing.peers(),
+                existing.lookups());
         writeManifestFile(updated);
         return updated;
     }
@@ -299,7 +315,8 @@ public class DatasheetManager {
                 incoming.exposedResources(),
                 incoming.hooks(),
                 incoming.endpoints(),
-                incoming.peers());
+                incoming.peers(),
+                incoming.lookups());
         writeManifestFile(normalized);
         if (activate) {
             if (cleanId.equals(activeId)) {
@@ -338,7 +355,8 @@ public class DatasheetManager {
                 exposedResourceService.listAll(),
                 hookRegistry.listAll(),
                 endpointRegistry.listNonGitManaged(),
-                cellRegistry.listPeersExcluding(config.cellId()));
+                cellRegistry.listPeersExcluding(config.cellId()),
+                lookupRegistry != null ? lookupRegistry.listAll() : List.of());
     }
 
     private void hydrateManifest(DatasheetManifest manifest) {
@@ -347,6 +365,9 @@ public class DatasheetManager {
         derivedCatalog.clear();
         exposedResourceService.clear();
         hookRegistry.clear();
+        if (lookupRegistry != null) {
+            lookupRegistry.clear();
+        }
         endpointRegistry.clear();
         externalDsCatalog.clear();
         restCatalog.clear();
@@ -359,6 +380,9 @@ public class DatasheetManager {
         this.activeDescription = manifest.description();
         this.activeCreatedAt = manifest.createdAt();
         derivedDataService.setStorageDir(derivedDirFor(manifest.id()));
+        if (migrationService != null) {
+            migrationService.setMigrationsRoot(migrationsDirFor(manifest.id()));
+        }
 
         for (CellRegistry.PeerCell peer : manifest.peers()) {
             try {
@@ -423,6 +447,12 @@ public class DatasheetManager {
             hookRegistry.register(hook);
         }
 
+        if (lookupRegistry != null) {
+            for (ColumnLookupConfig lookup : manifest.lookups()) {
+                lookupRegistry.register(lookup);
+            }
+        }
+
         if (manifestLoader != null) {
             try {
                 manifestLoader.loadAllRepos();
@@ -446,6 +476,10 @@ public class DatasheetManager {
 
     private Path derivedDirFor(String datasheetId) {
         return datasheetsDir().resolve(datasheetId).resolve("derived");
+    }
+
+    private Path migrationsDirFor(String datasheetId) {
+        return datasheetsDir().resolve(datasheetId).resolve("migrations");
     }
 
     private Path manifestPath(String id) {

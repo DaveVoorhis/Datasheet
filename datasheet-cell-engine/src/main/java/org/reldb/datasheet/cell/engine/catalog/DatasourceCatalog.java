@@ -74,7 +74,7 @@ public class DatasourceCatalog implements AutoCloseable {
             try (ResultSet rs = meta.getTables(conn.getCatalog(), null, "%", new String[]{"TABLE", "VIEW"})) {
                 while (rs.next()) {
                     String name = rs.getString("TABLE_NAME");
-                    if (name != null && !name.startsWith("sqlite_")) {
+                    if (isUserTable(name)) {
                         tables.add(name);
                     }
                 }
@@ -89,6 +89,16 @@ public class DatasourceCatalog implements AutoCloseable {
         } catch (SQLException e) {
             throw new IllegalStateException("Connection test failed: " + e.getMessage(), e);
         }
+    }
+
+    public static boolean isUserTable(String tableName) {
+        if (tableName == null) {
+            return false;
+        }
+        String lower = tableName.toLowerCase(Locale.ROOT);
+        return !lower.startsWith("sqlite_")
+                && !"databasechangelog".equals(lower)
+                && !"databasechangeloglock".equals(lower);
     }
 
     private static HikariDataSource createPool(DatasourceConfig config, String poolName) {
@@ -117,14 +127,12 @@ public class DatasourceCatalog implements AutoCloseable {
                 : (isSqlite ? 4 : 10));
         if (isSqlite) {
             boolean isMemory = resolvedUrl.contains(":memory:");
-            StringBuilder initSql = new StringBuilder("PRAGMA busy_timeout = 5000;");
+            hikari.addDataSourceProperty("foreign_keys", "true");
+            hikari.addDataSourceProperty("busy_timeout", "5000");
             if (!isMemory && !config.readOnly()) {
-                initSql.append(" PRAGMA journal_mode = WAL;");
+                hikari.addDataSourceProperty("journal_mode", "WAL");
             }
-            if (config.readOnly()) {
-                initSql.append(" PRAGMA query_only = ON;");
-            }
-            hikari.setConnectionInitSql(initSql.toString());
+            hikari.setConnectionInitSql(config.readOnly() ? "PRAGMA query_only = ON" : "PRAGMA foreign_keys = ON");
         } else if (config.readOnly()) {
             hikari.setReadOnly(true);
         }

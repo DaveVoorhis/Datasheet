@@ -24,7 +24,10 @@ import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
 import org.reldb.datasheet.cell.engine.execution.WorkerPoolRegistry;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.iam.IamService;
+import org.reldb.datasheet.cell.engine.lookup.LookupRegistry;
+import org.reldb.datasheet.cell.engine.lookup.LookupService;
 import org.reldb.datasheet.cell.engine.mcp.McpServerService;
+import org.reldb.datasheet.cell.engine.migration.LiquibaseMigrationService;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.peer.PeerCellClient;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
@@ -66,9 +69,13 @@ public class CellEngineServer implements AutoCloseable {
     private final DerivedDatasourceCatalog derivedCatalog;
     @Getter
     private final HookRegistry hookRegistry;
+    @Getter
+    private final LookupRegistry lookupRegistry;
     private final SchemaIntrospector introspector;
     @Getter
     private final JdbcDataService dataService;
+    @Getter
+    private final LiquibaseMigrationService migrationService;
     @Getter
     private final RestDataService restDataService;
     @Getter
@@ -91,6 +98,8 @@ public class CellEngineServer implements AutoCloseable {
     private final CellRegistry cellRegistry;
     private final PeerCellClient peerClient;
     private final GuardedMutationService mutationService;
+    @Getter
+    private final LookupService lookupService;
     @Getter
     private final EndpointRegistry endpointRegistry;
     private final EndpointDispatcher endpointDispatcher;
@@ -126,8 +135,14 @@ public class CellEngineServer implements AutoCloseable {
         this.externalDsCatalog = new ExternalDsCatalog();
         this.derivedCatalog = new DerivedDatasourceCatalog();
         this.hookRegistry = new HookRegistry();
+        this.lookupRegistry = new LookupRegistry();
         this.introspector = new SchemaIntrospector(catalog, hookRegistry);
         this.dataService = new JdbcDataService(catalog, introspector);
+        this.migrationService = new LiquibaseMigrationService(
+                catalog,
+                introspector,
+                config.dataDir().toAbsolutePath().normalize().resolve("datasheets").resolve("default").resolve("migrations"));
+        this.dataService.setMigrationService(migrationService);
         this.txBranchManager = new TxBranchManager(catalog);
         this.restDataService = new RestDataService(restCatalog, hookRegistry);
         this.gitManager = new GitRepositoryManager();
@@ -156,6 +171,7 @@ public class CellEngineServer implements AutoCloseable {
         this.mutationService = new GuardedMutationService(
                 config.cellId(), providerRegistry, dataService, hookRegistry, logicExecutor, peerClient, externalDsDataService);
         this.mutationService.setEventBus(eventBus);
+        this.lookupService = new LookupService(lookupRegistry, providerRegistry, logicExecutor, mutationService);
 
         this.endpointRegistry = new EndpointRegistry();
         SqlTemplateExecutor sqlTemplateExecutor = new SqlTemplateExecutor(dataService);
@@ -178,6 +194,8 @@ public class CellEngineServer implements AutoCloseable {
                 config, catalog, restCatalog, externalDsCatalog, derivedCatalog, derivedDataService,
                 dataService, gitManager, hookRegistry, endpointRegistry, manifestLoader,
                 exposedResourceService, cellRegistry);
+        this.datasheetManager.setLookupRegistry(lookupRegistry);
+        this.datasheetManager.setMigrationService(migrationService);
         this.providerRegistry.register(new SystemGridDataProvider(
                 config, catalog, restCatalog, externalDsCatalog, derivedCatalog, introspector,
                 restDataService, exposedResourceService, gitManager, hookRegistry,
@@ -191,6 +209,9 @@ public class CellEngineServer implements AutoCloseable {
         this.mcpService.setArtifactService(gitArtifactService);
         this.mcpService.setWorkerPool(workerPool);
         this.mcpService.setTxCoordinator(txCoordinator);
+        this.mcpService.setMigrationService(migrationService);
+        this.mcpService.setLookupRegistry(lookupRegistry);
+        this.mcpService.setLookupService(lookupService);
     }
 
     public void start() throws Exception {
@@ -204,6 +225,9 @@ public class CellEngineServer implements AutoCloseable {
                 endpointRegistry, endpointDispatcher, manifestLoader,
                 cellRegistry, peerClient, txCoordinator, datasheetManager, mcpService,
                 eventBus, iamService, gitArtifactService, workerPool);
+        cellRouter.setMigrationService(migrationService);
+        cellRouter.setLookupRegistry(lookupRegistry);
+        cellRouter.setLookupService(lookupService);
 
         CompletableFuture<HttpServer> started = new CompletableFuture<>();
         vertx.createHttpServer()

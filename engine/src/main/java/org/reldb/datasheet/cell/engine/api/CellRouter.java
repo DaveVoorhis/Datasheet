@@ -63,6 +63,9 @@ import org.reldb.datasheet.cell.engine.migration.LiquibaseMigrationService;
 import org.reldb.datasheet.cell.engine.migration.MigrationAuditReport;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.peer.PeerCellClient;
+import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDataService;
+import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceCatalog;
+import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
 import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
 import org.reldb.datasheet.cell.engine.resource.ExposedDatasourceResource;
@@ -157,6 +160,10 @@ public class CellRouter {
     private volatile LookupRegistry lookupRegistry;
     @Setter
     private volatile LookupService lookupService;
+    @Setter
+    private volatile ProgrammaticDatasourceCatalog programmaticCatalog;
+    @Setter
+    private volatile ProgrammaticDataService programmaticDataService;
 
     public Router build(Vertx vertx) {
         Router router = Router.router(vertx);
@@ -322,6 +329,23 @@ public class CellRouter {
         router.put("/api/v1/ds/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdateExternalDsRow), false);
         router.delete("/api/v1/ds/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleDeleteExternalDsRow), false);
         router.post("/api/v1/ds/:id/query").blockingHandler(blocking(this::handleQueryExternalDs), false);
+
+        // --- Programmatic Datasources (prog:<id>) Surface ---
+        router.get("/api/v1/programmatic").blockingHandler(blocking(this::handleListProgrammaticDatasources), false);
+        router.post("/api/v1/programmatic").blockingHandler(blocking(this::handleRegisterProgrammaticDatasource), false);
+        router.get("/api/v1/programmatic/:id/config").blockingHandler(blocking(this::handleGetProgrammaticConfig), false);
+        router.post("/api/v1/programmatic/:id/rename").blockingHandler(blocking(this::handleRenameProgrammaticDatasource), false);
+        router.patch("/api/v1/programmatic/:id").blockingHandler(blocking(this::handleUpdateProgrammaticDatasource), false);
+        router.put("/api/v1/programmatic/:id").blockingHandler(blocking(this::handleUpdateProgrammaticDatasource), false);
+        router.delete("/api/v1/programmatic/:id").blockingHandler(blocking(this::handleUnregisterProgrammaticDatasource), false);
+        router.get("/api/v1/programmatic/:id/tables").blockingHandler(blocking(this::handleListProgrammaticTables), false);
+        router.get("/api/v1/programmatic/:id/tables/:table/schema").blockingHandler(blocking(this::handleProgrammaticSchema), false);
+        router.get("/api/v1/programmatic/:id/tables/:table/rows").blockingHandler(blocking(this::handleListProgrammaticRows), false);
+        router.post("/api/v1/programmatic/:id/tables/:table/rows").blockingHandler(blocking(this::handleInsertProgrammaticRow), false);
+        router.patch("/api/v1/programmatic/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdateProgrammaticRow), false);
+        router.put("/api/v1/programmatic/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdateProgrammaticRow), false);
+        router.delete("/api/v1/programmatic/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleDeleteProgrammaticRow), false);
+        router.post("/api/v1/programmatic/:id/query").blockingHandler(blocking(this::handleQueryProgrammatic), false);
 
         // --- System Datasource (cell:system) Surface ---
         router.get("/api/v1/system/tables").blockingHandler(blocking(this::handleListSystemTables), false);
@@ -503,6 +527,7 @@ public class CellRouter {
         info.put("derivedDatasources", derivedCatalog.listSummaries());
         info.put("exposedResources", exposedResourceService.listSummaries(config.cellId()));
         info.put("dsDatasources", externalDsCatalog.listSummaries());
+        info.put("programmaticDatasources", buildProgrammaticSummaries());
         info.put("datasourceRenames", datasheetManager.listDatasourceRenames());
         info.put("endpoints", endpointRegistry.listAll());
         info.put("openapiUrl", "/api/v1/endpoints/openapi.json");
@@ -983,6 +1008,10 @@ public class CellRouter {
         executeScopedRename(ctx, "DS", ctx.pathParam("id"));
     }
 
+    private void handleRenameProgrammaticDatasource(RoutingContext ctx) {
+        executeScopedRename(ctx, "PROGRAMMATIC", ctx.pathParam("id"));
+    }
+
     private void handleRenameDerivedDatasource(RoutingContext ctx) {
         executeScopedRename(ctx, "VIEW", ctx.pathParam("id"));
     }
@@ -1070,6 +1099,9 @@ public class CellRouter {
         }
         if (lower.startsWith("ds:")) {
             return rejectIfDatasourceRenamed(ctx, "DS", fullDatasourceId);
+        }
+        if (lower.startsWith("prog:")) {
+            return rejectIfDatasourceRenamed(ctx, "PROGRAMMATIC", fullDatasourceId);
         }
         if (lower.startsWith("git:")) {
             return rejectIfDatasourceRenamed(ctx, "GIT", fullDatasourceId);
@@ -2829,6 +2861,263 @@ public class CellRouter {
             if (!externalDsCatalog.contains(id) && rejectIfDatasourceRenamed(ctx, "DS", id)) {
                 return;
             }
+            sendResourceException(ctx, e, 502);
+        }
+    }
+
+    // ==================== Programmatic Datasources (prog:<id>) ====================
+
+    private List<Map<String, Object>> buildProgrammaticSummaries() {
+        if (programmaticCatalog == null) {
+            return List.of();
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (ProgrammaticDatasourceConfig cfg : programmaticCatalog.listConfigs()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", cfg.id());
+            item.put("datasourceId", cfg.fullDatasourceId());
+            item.put("pluginName", cfg.pluginName());
+            item.put("runtime", cfg.runtime());
+            item.put("gitRepo", cfg.gitRepo());
+            item.put("gitCommitHash", cfg.gitCommitHash());
+            item.put("configuredReadOnly", cfg.readOnly());
+            item.put("description", cfg.description());
+            item.put("config", cfg.config());
+            boolean ro = cfg.readOnly();
+            boolean sq = Boolean.TRUE.equals(cfg.supportsQuery());
+            if (programmaticDataService != null) {
+                try {
+                    ro = programmaticDataService.isReadOnly(cfg.id());
+                    sq = programmaticDataService.supportsQuery(cfg.id());
+                } catch (Exception ignored) {
+                }
+            }
+            item.put("readOnly", ro);
+            item.put("supportsQuery", sq);
+            out.add(item);
+        }
+        return out;
+    }
+
+    private void handleListProgrammaticDatasources(RoutingContext ctx) {
+        JsonSupport.sendJson(ctx, 200, Map.of("programmaticDatasources", buildProgrammaticSummaries()));
+    }
+
+    private void handleRegisterProgrammaticDatasource(RoutingContext ctx) {
+        try {
+            iamService.requireAdmin();
+            if (programmaticCatalog == null || programmaticDataService == null) {
+                JsonSupport.sendError(ctx, 500, "Programmatic datasources are unavailable");
+                return;
+            }
+            ProgrammaticDatasourceConfig cfg = JsonSupport.readBody(ctx, ProgrammaticDatasourceConfig.class);
+            programmaticCatalog.register(cfg);
+            programmaticDataService.invalidateCache(cfg.id());
+            datasheetManager.clearRenameRecord("PROGRAMMATIC", cfg.id());
+            datasheetManager.persistActive();
+
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("status", "registered");
+            out.put("id", cfg.id());
+            out.put("datasourceId", cfg.fullDatasourceId());
+            out.put("pluginName", cfg.pluginName());
+            out.put("runtime", cfg.runtime());
+            out.put("configuredReadOnly", cfg.readOnly());
+            try {
+                out.put("tables", programmaticDataService.listTables(cfg.id()));
+                out.put("readOnly", programmaticDataService.isReadOnly(cfg.id()));
+                out.put("supportsQuery", programmaticDataService.supportsQuery(cfg.id()));
+            } catch (Exception e) {
+                out.put("tables", List.of());
+                out.put("probeError", e.getMessage());
+                out.put("readOnly", cfg.readOnly());
+                out.put("supportsQuery", Boolean.TRUE.equals(cfg.supportsQuery()));
+            }
+            JsonSupport.sendJson(ctx, 201, out);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleGetProgrammaticConfig(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        try {
+            iamService.requireAdmin();
+            ProgrammaticDatasourceConfig cfg = programmaticCatalog.get(id);
+            JsonSupport.sendJson(ctx, 200, cfg);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            sendMissingOrRenamedError(ctx, "PROGRAMMATIC", id, 404, e.getMessage());
+        }
+    }
+
+    private void handleUpdateProgrammaticDatasource(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        try {
+            iamService.requireAdmin();
+            ProgrammaticDatasourceConfig existing = programmaticCatalog.get(id);
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+
+            String pluginName = textOrNull(body, "pluginName") != null
+                    ? textOrNull(body, "pluginName")
+                    : existing.pluginName();
+            String runtime = textOrNull(body, "runtime") != null
+                    ? textOrNull(body, "runtime")
+                    : existing.runtime();
+            String gitRepo = body.has("gitRepo") ? textOrNull(body, "gitRepo") : existing.gitRepo();
+            String gitCommitHash = body.has("gitCommitHash")
+                    ? textOrNull(body, "gitCommitHash")
+                    : existing.gitCommitHash();
+            boolean readOnly = body.has("readOnly") && !body.get("readOnly").isNull()
+                    ? body.get("readOnly").asBoolean()
+                    : existing.readOnly();
+            Boolean supportsQuery = body.has("supportsQuery")
+                    ? (body.get("supportsQuery").isNull() ? null : body.get("supportsQuery").asBoolean())
+                    : existing.supportsQuery();
+            String description = body.has("description")
+                    ? textOrNull(body, "description")
+                    : existing.description();
+            Map<String, Object> cfgMap = body.has("config") && body.get("config").isObject()
+                    ? JsonSupport.MAPPER.convertValue(body.get("config"), new TypeReference<>() {})
+                    : existing.config();
+
+            ProgrammaticDatasourceConfig updated = new ProgrammaticDatasourceConfig(
+                    existing.id(), pluginName, runtime, gitRepo, gitCommitHash,
+                    readOnly, supportsQuery, description, cfgMap);
+            programmaticCatalog.register(updated);
+            programmaticDataService.invalidateCache(updated.id());
+
+            String newId = firstText(body, "newId", "newName");
+            if (newId != null && !ProgrammaticDatasourceCatalog.normalizeId(newId).equals(updated.id())) {
+                Map<String, Object> renameRes = datasheetManager.renameDatasource("PROGRAMMATIC", updated.id(), newId);
+                publishDatasourceRenamedEvent(renameRes);
+                updated = programmaticCatalog.get(String.valueOf(renameRes.get("bareNewId")));
+            }
+            datasheetManager.persistActive();
+
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("status", "updated");
+            out.put("id", updated.id());
+            out.put("datasourceId", updated.fullDatasourceId());
+            out.put("pluginName", updated.pluginName());
+            out.put("runtime", updated.runtime());
+            out.put("configuredReadOnly", updated.readOnly());
+            out.put("readOnly", programmaticDataService.isReadOnly(updated.id()));
+            out.put("supportsQuery", programmaticDataService.supportsQuery(updated.id()));
+            out.put("description", updated.description());
+            out.put("config", updated.config());
+            JsonSupport.sendJson(ctx, 200, out);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            sendMissingOrRenamedError(ctx, "PROGRAMMATIC", id, 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleUnregisterProgrammaticDatasource(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        try {
+            iamService.requireAdmin();
+            if (!programmaticCatalog.unregister(id)) {
+                sendMissingOrRenamedError(ctx, "PROGRAMMATIC", id, 404, "Programmatic datasource not found: " + id);
+                return;
+            }
+            programmaticDataService.invalidateCache(id);
+            datasheetManager.persistActive();
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "unregistered", "id", ProgrammaticDatasourceCatalog.normalizeId(id)));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        }
+    }
+
+    private void handleListProgrammaticTables(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String normDs = "prog:" + ProgrammaticDatasourceCatalog.normalizeId(id);
+        try {
+            List<String> tables = filterReadableTables(normDs, programmaticDataService.listTables(id));
+            JsonSupport.sendJson(ctx, 200, Map.of(
+                    "datasourceId", normDs,
+                    "tables", tables,
+                    "readOnly", programmaticDataService.isReadOnly(id),
+                    "supportsQuery", programmaticDataService.supportsQuery(id)));
+        } catch (IllegalArgumentException e) {
+            sendMissingOrRenamedError(ctx, "PROGRAMMATIC", id, 404, e.getMessage());
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 502);
+        }
+    }
+
+    private void handleProgrammaticSchema(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String table = ctx.pathParam("table");
+        String normDs = "prog:" + ProgrammaticDatasourceCatalog.normalizeId(id);
+        try {
+            iamService.requireTablePermission(normDs, table, "read");
+            TableMetadata meta = enrichSchema(programmaticDataService.inspectTable(id, table));
+            JsonSupport.sendJson(ctx, 200, meta);
+        } catch (IllegalArgumentException e) {
+            sendMissingOrRenamedError(ctx, "PROGRAMMATIC", id, 404, e.getMessage());
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 502);
+        }
+    }
+
+    private void handleListProgrammaticRows(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String table = ctx.pathParam("table");
+        String normDs = "prog:" + ProgrammaticDatasourceCatalog.normalizeId(id);
+        RowPageQuery q = RowPageQuery.from(ctx);
+        try {
+            iamService.requireTablePermission(normDs, table, "read");
+            QueryResult result = programmaticDataService.listRows(
+                    id, table, collectQueryParams(ctx), q.limit(), q.offset(),
+                    q.cursor(), q.sortBy(), q.sortDir(), q.filter(), q.filterColumn(), q.includeTotal());
+            JsonSupport.sendJson(ctx, 200, result);
+        } catch (IllegalArgumentException e) {
+            sendMissingOrRenamedError(ctx, "PROGRAMMATIC", id, 404, e.getMessage());
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 502);
+        }
+    }
+
+    private void handleInsertProgrammaticRow(RoutingContext ctx) {
+        String dsId = "prog:" + ProgrammaticDatasourceCatalog.normalizeId(ctx.pathParam("id"));
+        executeGuardedInsert(ctx, dsId, ctx.pathParam("table"));
+    }
+
+    private void handleUpdateProgrammaticRow(RoutingContext ctx) {
+        String dsId = "prog:" + ProgrammaticDatasourceCatalog.normalizeId(ctx.pathParam("id"));
+        String override = HttpMethod.PUT.equals(ctx.request().method()) ? "PUT" : null;
+        executeGuardedUpdate(ctx, dsId, ctx.pathParam("table"), ctx.pathParam("pk"), override);
+    }
+
+    private void handleDeleteProgrammaticRow(RoutingContext ctx) {
+        String dsId = "prog:" + ProgrammaticDatasourceCatalog.normalizeId(ctx.pathParam("id"));
+        executeGuardedDelete(ctx, dsId, ctx.pathParam("table"), ctx.pathParam("pk"));
+    }
+
+    private void handleQueryProgrammatic(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String normDs = "prog:" + ProgrammaticDatasourceCatalog.normalizeId(id);
+        try {
+            iamService.requireTablePermission(normDs, "*", "read");
+            Map<String, Object> body = JsonSupport.readBodyMap(ctx);
+            String sql = (String) body.get("sql");
+            if (sql == null) {
+                sql = "";
+            }
+            @SuppressWarnings("unchecked")
+            List<Object> params = (List<Object>) body.getOrDefault("params", List.of());
+            QueryResult result = programmaticDataService.executeQuery(id, sql, params.toArray());
+            JsonSupport.sendJson(ctx, 200, result);
+        } catch (IllegalArgumentException e) {
+            sendMissingOrRenamedError(ctx, "PROGRAMMATIC", id, 404, e.getMessage());
+        } catch (Exception e) {
             sendResourceException(ctx, e, 502);
         }
     }

@@ -8,6 +8,9 @@ import com.sun.net.httpserver.HttpServer;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellPlugin;
+import org.reldb.datasheet.cell.sdk.DatasourcePlugin;
+import org.reldb.datasheet.cell.sdk.DatasourceRequest;
+import org.reldb.datasheet.cell.sdk.DatasourceResponse;
 import org.reldb.datasheet.cell.sdk.EndpointRequest;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
 import org.reldb.datasheet.cell.sdk.RestEndpointPlugin;
@@ -58,15 +61,22 @@ public final class CellWorkerMain {
         server.createContext("/health", exchange -> {
             Set<String> allPlugins = new LinkedHashSet<>(defaultPlugins.keySet());
             Set<String> restPlugins = new LinkedHashSet<>();
+            Set<String> dsPlugins = new LinkedHashSet<>();
             defaultPlugins.forEach((k, v) -> {
                 if (v instanceof RestEndpointPlugin) {
                     restPlugins.add(k);
+                }
+                if (v instanceof DatasourcePlugin) {
+                    dsPlugins.add(k);
                 }
             });
             artifactPlugins.values().forEach(map -> map.forEach((k, v) -> {
                 allPlugins.add(k);
                 if (v instanceof RestEndpointPlugin) {
                     restPlugins.add(k);
+                }
+                if (v instanceof DatasourcePlugin) {
+                    dsPlugins.add(k);
                 }
             }));
             byte[] body = mapper.writeValueAsBytes(Map.of(
@@ -75,6 +85,7 @@ public final class CellWorkerMain {
                     "cellId", cellId,
                     "plugins", allPlugins.stream().sorted().toList(),
                     "restEndpoints", restPlugins.stream().sorted().toList(),
+                    "datasources", dsPlugins.stream().sorted().toList(),
                     "loadedArtifacts", artifactPlugins.keySet().stream().sorted().toList()));
             sendJson(exchange, 200, body);
         });
@@ -209,6 +220,59 @@ public final class CellWorkerMain {
                 log.error("Error invoking REST endpoint plugin {}", pluginName, e);
                 byte[] err = mapper.writeValueAsBytes(
                         EndpointResponse.error(500, "Worker endpoint error: " + e.getMessage()));
+                sendJson(exchange, 500, err);
+            }
+        });
+
+        server.createContext("/datasource/", exchange -> {
+            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                sendJson(exchange, 405, mapper.writeValueAsBytes(Map.of("error", "Method Not Allowed")));
+                return;
+            }
+            String pluginName = URLDecoder.decode(
+                    exchange.getRequestURI().getPath().substring("/datasource/".length()), StandardCharsets.UTF_8);
+            String artifactKey = resolveArtifactKey(exchange);
+            CellPlugin plugin = resolvePlugin(pluginName, artifactKey, artifactPlugins, defaultPlugins);
+            if (plugin == null) {
+                sendJson(exchange, 404, mapper.writeValueAsBytes(
+                        DatasourceResponse.error(404, "Plugin not loaded in worker: " + pluginName)));
+                return;
+            }
+            if (!(plugin instanceof DatasourcePlugin dsPlugin)) {
+                sendJson(exchange, 400, mapper.writeValueAsBytes(
+                        DatasourceResponse.error(400, "Plugin does not implement DatasourcePlugin: " + pluginName)));
+                return;
+            }
+            try {
+                DatasourceRequest request = mapper.readValue(exchange.getRequestBody(), DatasourceRequest.class);
+                String authToken = resolveBearerToken(exchange);
+                String apiUrl = resolveCellApiUrl(exchange, cellApiUrl);
+                RestCellContext ctx = new RestCellContext(cellId, apiUrl, request.getDatasourceId(), authToken);
+                if (request.getTransactionId() != null) {
+                    ctx.joinTransaction(request.getTransactionId());
+                }
+                dsPlugin.onAttach(ctx);
+                DatasourceResponse response = dsPlugin.handleDatasource(request);
+                if (response == null) {
+                    response = DatasourceResponse.error(500, "DatasourcePlugin returned null response");
+                } else if (request.getOperation() == DatasourceRequest.Operation.LIST_TABLES
+                        && (response.getReadOnly() == null || response.getSupportsQuery() == null)) {
+                    response = new DatasourceResponse(
+                            response.getStatusCode(),
+                            response.getError(),
+                            response.getReadOnly() != null ? response.getReadOnly() : dsPlugin.isReadOnly(),
+                            response.getSupportsQuery() != null ? response.getSupportsQuery() : dsPlugin.supportsQuery(),
+                            response.getTables(),
+                            response.getTableMetadata(),
+                            response.getQueryResult(),
+                            response.getRow(),
+                            response.getAffected());
+                }
+                sendJson(exchange, 200, mapper.writeValueAsBytes(response));
+            } catch (Throwable e) {
+                log.error("Error invoking programmatic datasource plugin {}", pluginName, e);
+                byte[] err = mapper.writeValueAsBytes(
+                        DatasourceResponse.error(500, "Worker datasource error: " + e.getMessage()));
                 sendJson(exchange, 500, err);
             }
         });

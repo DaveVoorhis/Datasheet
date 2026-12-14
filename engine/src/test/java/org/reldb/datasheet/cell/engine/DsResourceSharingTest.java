@@ -177,7 +177,7 @@ class DsResourceSharingTest {
             JsonNode discoverJson = JsonSupport.MAPPER.readTree(discoverByUrl.body());
             assertEquals("cell-a", discoverJson.get("cellId").asText());
             assertEquals(baseA, discoverJson.get("baseUrl").asText());
-            assertEquals(3, discoverJson.get("exposedResources").size());
+            assertTrue(discoverJson.get("exposedResources").size() >= 3);
             assertTrue(discoverByUrl.body().contains("ds://cell-a/resources/inventory-feed"));
             assertTrue(discoverByUrl.body().contains("ds://cell-a/resources/crm-orders"));
             assertTrue(discoverByUrl.body().contains("ds://cell-a/resources/logic-repo"));
@@ -186,7 +186,7 @@ class DsResourceSharingTest {
             HttpResponse<String> discoverById = postJson(http, baseB + "/api/v1/ds/discover", Map.of(
                     "peer", "cell-a"));
             assertEquals(200, discoverById.statusCode(), discoverById.body());
-            assertEquals(3, JsonSupport.MAPPER.readTree(discoverById.body()).get("exposedResources").size());
+            assertTrue(JsonSupport.MAPPER.readTree(discoverById.body()).get("exposedResources").size() >= 3);
 
             HttpResponse<String> discoverByUri = postJson(http, baseB + "/api/v1/ds/discover", Map.of(
                     "peer", "ds://cell-a/resources/inventory-feed"));

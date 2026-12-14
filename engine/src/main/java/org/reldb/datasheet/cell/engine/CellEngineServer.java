@@ -30,11 +30,14 @@ import org.reldb.datasheet.cell.engine.mcp.McpServerService;
 import org.reldb.datasheet.cell.engine.migration.LiquibaseMigrationService;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.peer.PeerCellClient;
+import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDataService;
+import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
 import org.reldb.datasheet.cell.engine.provider.DerivedGridDataProvider;
 import org.reldb.datasheet.cell.engine.provider.DsGridDataProvider;
 import org.reldb.datasheet.cell.engine.provider.GitGridDataProvider;
 import org.reldb.datasheet.cell.engine.provider.JdbcGridDataProvider;
+import org.reldb.datasheet.cell.engine.provider.ProgrammaticGridDataProvider;
 import org.reldb.datasheet.cell.engine.provider.RestGridDataProvider;
 import org.reldb.datasheet.cell.engine.provider.SystemGridDataProvider;
 import org.reldb.datasheet.cell.engine.resource.ExposedResourceService;
@@ -68,6 +71,8 @@ public class CellEngineServer implements AutoCloseable {
     @Getter
     private final DerivedDatasourceCatalog derivedCatalog;
     @Getter
+    private final ProgrammaticDatasourceCatalog programmaticCatalog;
+    @Getter
     private final HookRegistry hookRegistry;
     @Getter
     private final LookupRegistry lookupRegistry;
@@ -82,6 +87,8 @@ public class CellEngineServer implements AutoCloseable {
     private final ExternalDsDataService externalDsDataService;
     @Getter
     private final DerivedDataService derivedDataService;
+    @Getter
+    private final ProgrammaticDataService programmaticDataService;
     @Getter
     private final ExposedResourceService exposedResourceService;
     @Getter
@@ -136,6 +143,7 @@ public class CellEngineServer implements AutoCloseable {
         this.restCatalog = new RestDatasourceCatalog();
         this.externalDsCatalog = new ExternalDsCatalog();
         this.derivedCatalog = new DerivedDatasourceCatalog();
+        this.programmaticCatalog = new ProgrammaticDatasourceCatalog();
         this.hookRegistry = new HookRegistry();
         this.lookupRegistry = new LookupRegistry();
         this.introspector = new SchemaIntrospector(catalog, hookRegistry);
@@ -169,10 +177,13 @@ public class CellEngineServer implements AutoCloseable {
         this.exposedResourceService.setIamService(iamService);
 
         this.logicExecutor = new CompositeLogicExecutor(runtimeMode, workerPool, gitArtifactService);
+        this.programmaticDataService = new ProgrammaticDataService(programmaticCatalog, logicExecutor, hookRegistry);
+        providerRegistry.register(new ProgrammaticGridDataProvider(programmaticCatalog, programmaticDataService));
         this.peerClient = new PeerCellClient(cellRegistry, config.cellId(), restDataService);
         this.mutationService = new GuardedMutationService(
                 config.cellId(), providerRegistry, dataService, hookRegistry, logicExecutor, peerClient, externalDsDataService);
         this.mutationService.setEventBus(eventBus);
+        this.programmaticDataService.setMutationService(mutationService);
         this.lookupService = new LookupService(lookupRegistry, providerRegistry, logicExecutor, mutationService);
 
         this.endpointRegistry = new EndpointRegistry();
@@ -198,10 +209,15 @@ public class CellEngineServer implements AutoCloseable {
                 exposedResourceService, cellRegistry);
         this.datasheetManager.setLookupRegistry(lookupRegistry);
         this.datasheetManager.setMigrationService(migrationService);
-        this.providerRegistry.register(new SystemGridDataProvider(
+        this.datasheetManager.setProgrammaticCatalog(programmaticCatalog);
+        this.datasheetManager.setProgrammaticDataService(programmaticDataService);
+        SystemGridDataProvider sysProvider = new SystemGridDataProvider(
                 config, catalog, restCatalog, externalDsCatalog, derivedCatalog, introspector,
                 restDataService, exposedResourceService, gitManager, hookRegistry,
-                logicExecutor, endpointRegistry, cellRegistry, txCoordinator, datasheetManager));
+                logicExecutor, endpointRegistry, cellRegistry, txCoordinator, datasheetManager);
+        sysProvider.setProgrammaticCatalog(programmaticCatalog);
+        sysProvider.setProgrammaticDataService(programmaticDataService);
+        this.providerRegistry.register(sysProvider);
         this.mcpService = new McpServerService(
                 config, catalog, restCatalog, externalDsCatalog, derivedCatalog, introspector,
                 dataService, restDataService, externalDsDataService, derivedDataService, exposedResourceService,
@@ -214,6 +230,7 @@ public class CellEngineServer implements AutoCloseable {
         this.mcpService.setMigrationService(migrationService);
         this.mcpService.setLookupRegistry(lookupRegistry);
         this.mcpService.setLookupService(lookupService);
+        this.mcpService.setProgrammaticServices(programmaticCatalog, programmaticDataService);
     }
 
     public void start() throws Exception {
@@ -230,6 +247,8 @@ public class CellEngineServer implements AutoCloseable {
         cellRouter.setMigrationService(migrationService);
         cellRouter.setLookupRegistry(lookupRegistry);
         cellRouter.setLookupService(lookupService);
+        cellRouter.setProgrammaticCatalog(programmaticCatalog);
+        cellRouter.setProgrammaticDataService(programmaticDataService);
 
         CompletableFuture<HttpServer> started = new CompletableFuture<>();
         vertx.createHttpServer()
@@ -244,6 +263,7 @@ public class CellEngineServer implements AutoCloseable {
         String displayHost = "0.0.0.0".equals(config.host()) ? "localhost" : config.host();
         this.selfUrl = "http://" + displayHost + ":" + actualPort;
         cellRegistry.register(config.cellId(), selfUrl);
+        restDataService.setSelfBaseUrl(selfUrl);
         if (logicExecutor instanceof CompositeLogicExecutor composite) {
             composite.setCellApiBaseUrl(selfUrl);
         }

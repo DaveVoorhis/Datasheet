@@ -37,6 +37,7 @@ public final class CellUri {
     public static final String DATASHEETS_SEGMENT = "datasheets";
     public static final String VIEWS_SEGMENT = "views";
     public static final String REST_PREFIX = "rest:";
+    public static final String PROG_PREFIX = "prog:";
 
     private final String cellId;
     private final List<String> segments;
@@ -182,6 +183,19 @@ public final class CellUri {
         return new CellUri(cellId, segs, Collections.emptyMap());
     }
 
+    public static CellUri forProgrammaticTable(String cellId, String progDatasourceId, String tableName) {
+        if (progDatasourceId == null || progDatasourceId.isBlank()) {
+            throw new IllegalArgumentException("Programmatic datasource ID must not be blank");
+        }
+        if (tableName == null || tableName.isBlank()) {
+            throw new IllegalArgumentException("Table name must not be blank");
+        }
+        String normalizedId = progDatasourceId.toLowerCase().startsWith(PROG_PREFIX)
+                ? progDatasourceId
+                : PROG_PREFIX + progDatasourceId;
+        return new CellUri(cellId, List.of(normalizedId, tableName.trim()), Collections.emptyMap());
+    }
+
     public boolean isEndpointUri() {
         return !segments.isEmpty() && ENDPOINTS_SEGMENT.equalsIgnoreCase(segments.getFirst());
     }
@@ -226,6 +240,17 @@ public final class CellUri {
 
     public boolean isRestResourceUri() {
         return !segments.isEmpty() && segments.getFirst().toLowerCase().startsWith(REST_PREFIX);
+    }
+
+    public boolean isProgrammaticUri() {
+        return !segments.isEmpty() && segments.getFirst().toLowerCase().startsWith(PROG_PREFIX);
+    }
+
+    public String getProgrammaticDatasourceId() {
+        if (!isProgrammaticUri()) {
+            return null;
+        }
+        return segments.getFirst().substring(PROG_PREFIX.length());
     }
 
     public String getRestDatasourceId() {

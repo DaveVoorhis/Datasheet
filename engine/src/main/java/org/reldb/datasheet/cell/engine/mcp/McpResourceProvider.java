@@ -1,6 +1,7 @@
 package org.reldb.datasheet.cell.engine.mcp;
 
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceConfig;
@@ -17,6 +18,9 @@ import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
 import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
+import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDataService;
+import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceCatalog;
+import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
 import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
 import org.reldb.datasheet.cell.engine.resource.ExposedResourceService;
@@ -61,6 +65,10 @@ public class McpResourceProvider {
     private final EndpointRegistry endpointRegistry;
     private final CellRegistry cellRegistry;
     private final DatasheetManager datasheetManager;
+    @Setter
+    private volatile ProgrammaticDatasourceCatalog programmaticCatalog;
+    @Setter
+    private volatile ProgrammaticDataService programmaticDataService;
 
     public List<Map<String, Object>> listResources() {
         String cellId = config.cellId();
@@ -110,6 +118,18 @@ public class McpResourceProvider {
                     addTableResources(resources, cellId, fullId, table, "DS");
                 }
             } catch (Exception ignored) {
+            }
+        }
+
+        // Programmatic datasources
+        if (programmaticCatalog != null && programmaticDataService != null) {
+            for (ProgrammaticDatasourceConfig prog : programmaticCatalog.listConfigs()) {
+                try {
+                    for (String table : programmaticDataService.listTables(prog.id())) {
+                        addTableResources(resources, cellId, prog.fullDatasourceId(), table, "PROGRAMMATIC");
+                    }
+                } catch (Exception ignored) {
+                }
             }
         }
 

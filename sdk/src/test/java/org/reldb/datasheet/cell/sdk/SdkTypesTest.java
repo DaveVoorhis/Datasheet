@@ -144,4 +144,46 @@ class SdkTypesTest {
         assertTrue(plugin.handleTrigger(TriggerEvent.builder().tableName("products").build()).isApproved());
         plugin.onDetach();
     }
+
+    @Test
+    void datasourceRequestResponseAndPluginDefaults() {
+        DatasourceRequest req = DatasourceRequest.builder()
+                .operation(DatasourceRequest.Operation.LIST_ROWS)
+                .datasourceId("prog:rates")
+                .tableName("ExchangeRates")
+                .queryParams(Map.of("base", "USD"))
+                .config(Map.of("precision", 4))
+                .limit(25)
+                .offset(0)
+                .build();
+        assertEquals(DatasourceRequest.Operation.LIST_ROWS, req.getOperation());
+        assertEquals("USD", req.queryParam("base"));
+        assertEquals(4, req.configValue("precision"));
+        assertEquals("4", req.configString("precision", "2"));
+
+        DatasourceResponse tablesResp = DatasourceResponse.tables(List.of("ExchangeRates"), true, false);
+        assertTrue(tablesResp.isSuccess());
+        assertEquals(Boolean.TRUE, tablesResp.getReadOnly());
+        assertEquals(Boolean.FALSE, tablesResp.getSupportsQuery());
+        assertEquals(List.of("ExchangeRates"), tablesResp.getTables());
+
+        DatasourceResponse roResp = DatasourceResponse.readOnly("Read-only datasource");
+        assertFalse(roResp.isSuccess());
+        assertEquals(403, roResp.getStatusCode());
+
+        DatasourcePlugin plugin = new DatasourcePlugin() {
+            @Override
+            public void onAttach(CellContext context) {
+            }
+
+            @Override
+            public DatasourceResponse handleDatasource(DatasourceRequest request) {
+                return DatasourceResponse.tables(List.of("Items"), isReadOnly(), supportsQuery());
+            }
+        };
+        assertFalse(plugin.isReadOnly());
+        assertFalse(plugin.supportsQuery());
+        assertTrue(plugin.handleTrigger(TriggerEvent.builder().tableName("Items").build()).isApproved());
+        assertEquals(List.of("Items"), plugin.handleDatasource(req).getTables());
+    }
 }

@@ -48,6 +48,8 @@ class RestCellContext:
             payload["transactionId"] = self.active_transaction_id
         if ds_id.lower().startswith("ds:"):
             path = f"/api/v1/ds/{self._encode(ds_id[3:])}/query"
+        elif ds_id.lower().startswith("prog:"):
+            path = f"/api/v1/programmatic/{self._encode(ds_id[5:])}/query"
         else:
             path = f"/api/v1/datasources/{self._encode(ds_id)}/query"
         status, data = self._request("POST", path, payload)
@@ -65,6 +67,8 @@ class RestCellContext:
             path = f"/api/v1/rest/{self._encode(ds_id[5:])}/resources/{self._encode(table_name)}/schema"
         elif ds_id.lower().startswith("ds:"):
             path = f"/api/v1/ds/{self._encode(ds_id[3:])}/tables/{self._encode(table_name)}/schema"
+        elif ds_id.lower().startswith("prog:"):
+            path = f"/api/v1/programmatic/{self._encode(ds_id[5:])}/tables/{self._encode(table_name)}/schema"
         else:
             path = f"/api/v1/datasources/{self._encode(ds_id)}/tables/{self._encode(table_name)}/schema"
         status, data = self._request("GET", path)
@@ -173,6 +177,8 @@ class RestCellContext:
             return f"/api/v1/rest/{self._encode(ds_id[5:])}/resources/{self._encode(table_name)}/rows"
         if ds_id.lower().startswith("ds:"):
             return f"/api/v1/ds/{self._encode(ds_id[3:])}/tables/{self._encode(table_name)}/rows"
+        if ds_id.lower().startswith("prog:"):
+            return f"/api/v1/programmatic/{self._encode(ds_id[5:])}/tables/{self._encode(table_name)}/rows"
         return f"/api/v1/datasources/{self._encode(ds_id)}/tables/{self._encode(table_name)}/rows"
 
     def _resolve_ds(self, datasource_id: Optional[str]) -> str:

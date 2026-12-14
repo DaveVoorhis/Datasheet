@@ -61,6 +61,14 @@
 
         <section class="nav-section">
             <div class="nav-section-header">
+                <h2>Programmatic</h2>
+                <button id="link-prog-btn" class="btn-mini" title="Mount a programmatic DatasourcePlugin (update-able or read-only)">+ Mount</button>
+            </div>
+            <div id="prog-nav" class="nav-list"></div>
+        </section>
+
+        <section class="nav-section">
+            <div class="nav-section-header">
                 <h2>Views</h2>
                 <button id="derive-ds-btn" class="btn-mini" type="button" title="Create a live or materialized view from existing datasources">+ View</button>
             </div>
@@ -147,6 +155,7 @@
                 <button id="edit-rest-btn" class="btn btn-secondary hidden" title="Edit or unlink external REST datasource">Edit REST</button>
                 <button id="refresh-ds-btn" class="btn btn-secondary hidden" title="Sync remote ds:// schema and metadata">Sync ds://</button>
                 <button id="edit-ds-btn" class="btn btn-secondary hidden" title="Edit or unlink ds:// resource">Edit ds://</button>
+                <button id="edit-prog-btn" class="btn btn-secondary hidden" title="Edit, rename, or unmount programmatic datasource">Edit Prog</button>
                 <button id="refresh-derived-btn" class="btn btn-secondary hidden" title="Recompute view from inputs">Recompute View</button>
                 <button id="edit-derived-btn" class="btn btn-secondary hidden" title="Edit view definition and materialization settings">Edit View</button>
                 <button id="edit-git-btn" class="btn btn-secondary hidden" title="Edit or rename Git repository">Edit Git</button>
@@ -1116,6 +1125,82 @@
         <div class="modal-footer">
             <button type="button" id="edit-ds-delete-btn" class="btn btn-danger">Unlink ds://</button>
             <button type="button" id="edit-ds-submit" class="btn btn-primary">Save ds:// Changes</button>
+        </div>
+    </div>
+</div>
+
+<!-- Mount / Edit Programmatic Datasource Panel -->
+<div id="prog-modal" class="workspace-panel hidden">
+    <div class="modal-card modal-card-md">
+        <div class="modal-header">
+            <h3 id="prog-modal-title">Mount Programmatic Datasource</h3>
+            <button id="prog-modal-close" class="btn btn-secondary">Close</button>
+        </div>
+        <div class="modal-form modal-scroll">
+            <div id="prog-rename-wrap" class="subpanel hidden">
+                <span class="ds-section-label">Rename Programmatic Datasource</span>
+                <div class="input-action-row">
+                    <div class="input-prefix-wrap" style="flex:1;">
+                        <span class="input-prefix">prog:</span>
+                        <input id="prog-rename-input" type="text" aria-label="New programmatic datasource ID" placeholder="new-prog-id">
+                    </div>
+                    <button type="button" id="prog-rename-btn" class="btn btn-secondary">Rename</button>
+                </div>
+                <div class="form-hint">Updates internal Views, Hooks, Lookups, Endpoints, and Shared ds:// references, and records the rename for external callers.</div>
+            </div>
+            <div class="form-grid">
+                <div class="form-field">
+                    <label for="prog-id">Datasource ID</label>
+                    <div class="input-prefix-wrap">
+                        <span class="input-prefix">prog:</span>
+                        <input id="prog-id" type="text" placeholder="fx-rates">
+                    </div>
+                </div>
+                <label class="form-field">
+                    <span>Plugin Name (DatasourcePlugin)</span>
+                    <input id="prog-plugin" type="text" list="prog-plugin-datalist" placeholder="FxRatesDatasourcePlugin">
+                    <datalist id="prog-plugin-datalist"></datalist>
+                </label>
+            </div>
+            <div class="form-grid">
+                <label class="form-field">
+                    <span>Execution Runtime</span>
+                    <select id="prog-runtime">
+                        <option value="jvm-inprocess">jvm-inprocess (Java in-process / Git)</option>
+                        <option value="jvm-container">jvm-container (ds-runtime-jvm)</option>
+                        <option value="python">python (ds-runtime-python)</option>
+                        <option value="js">js (ds-runtime-js)</option>
+                    </select>
+                </label>
+                <label class="form-field">
+                    <span>Description (optional)</span>
+                    <input id="prog-description" type="text" placeholder="Programmatic virtual datasource">
+                </label>
+            </div>
+            <div class="form-grid">
+                <label class="form-field">
+                    <span>Git Repository (optional)</span>
+                    <input id="prog-git-repo" type="text" placeholder="cell-logic">
+                </label>
+                <label class="form-field">
+                    <span>Git Commit / Ref (optional)</span>
+                    <input id="prog-git-commit" type="text" placeholder="HEAD">
+                </label>
+            </div>
+            <label class="form-check">
+                <input id="prog-readonly" type="checkbox">
+                <span>Force read-only mode in this datasheet (plugin may also enforce read-only)</span>
+            </label>
+            <label class="form-field">
+                <span>Plugin Config JSON (optional)</span>
+                <textarea id="prog-config-json" rows="4" spellcheck="false" placeholder="{}"></textarea>
+            </label>
+            <div id="prog-error" class="inline-status error hidden"></div>
+        </div>
+        <div class="modal-footer">
+            <button type="button" id="prog-delete-btn" class="btn btn-danger hidden">Unmount</button>
+            <span class="form-hint">Backed by a JVM, Python, or Node.js DatasourcePlugin.</span>
+            <button type="button" id="prog-submit" class="btn btn-primary">Mount Datasource</button>
         </div>
     </div>
 </div>

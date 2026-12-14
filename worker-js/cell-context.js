@@ -33,9 +33,14 @@ class RestCellContext {
         if (this.activeTransactionId) {
             body.transactionId = this.activeTransactionId;
         }
-        const path = dsId.toLowerCase().startsWith("ds:")
-            ? `/api/v1/ds/${encodeURIComponent(dsId.slice(3))}/query`
-            : `/api/v1/datasources/${encodeURIComponent(dsId)}/query`;
+        let path;
+        if (dsId.toLowerCase().startsWith("ds:")) {
+            path = `/api/v1/ds/${encodeURIComponent(dsId.slice(3))}/query`;
+        } else if (dsId.toLowerCase().startsWith("prog:")) {
+            path = `/api/v1/programmatic/${encodeURIComponent(dsId.slice(5))}/query`;
+        } else {
+            path = `/api/v1/datasources/${encodeURIComponent(dsId)}/query`;
+        }
         const { status, data } = await this._request("POST", path, body);
         if (status >= 400) {
             throw new Error(`Cell API query failed (${status}): ${JSON.stringify(data)}`);
@@ -50,6 +55,8 @@ class RestCellContext {
             path = `/api/v1/rest/${encodeURIComponent(dsId.slice(5))}/resources/${encodeURIComponent(tableName)}/schema`;
         } else if (dsId.toLowerCase().startsWith("ds:")) {
             path = `/api/v1/ds/${encodeURIComponent(dsId.slice(3))}/tables/${encodeURIComponent(tableName)}/schema`;
+        } else if (dsId.toLowerCase().startsWith("prog:")) {
+            path = `/api/v1/programmatic/${encodeURIComponent(dsId.slice(5))}/tables/${encodeURIComponent(tableName)}/schema`;
         } else {
             path = `/api/v1/datasources/${encodeURIComponent(dsId)}/tables/${encodeURIComponent(tableName)}/schema`;
         }
@@ -132,6 +139,9 @@ class RestCellContext {
         }
         if (dsId.toLowerCase().startsWith("ds:")) {
             return `/api/v1/ds/${encodeURIComponent(dsId.slice(3))}/tables/${encodeURIComponent(tableName)}/rows`;
+        }
+        if (dsId.toLowerCase().startsWith("prog:")) {
+            return `/api/v1/programmatic/${encodeURIComponent(dsId.slice(5))}/tables/${encodeURIComponent(tableName)}/rows`;
         }
         return `/api/v1/datasources/${encodeURIComponent(dsId)}/tables/${encodeURIComponent(tableName)}/rows`;
     }

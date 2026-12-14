@@ -1,8 +1,11 @@
 package org.reldb.datasheet.cell.engine.execution;
 
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
+import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
+import org.reldb.datasheet.cell.sdk.DatasourceRequest;
+import org.reldb.datasheet.cell.sdk.DatasourceResponse;
 import org.reldb.datasheet.cell.sdk.EndpointRequest;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
 import org.reldb.datasheet.cell.sdk.LookupOption;
@@ -92,6 +95,56 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
             return containerExecutor.executeEndpoint(definition, request, context);
         }
         return inProcessExecutor.executeEndpoint(definition, request, context);
+    }
+
+    @Override
+    public DatasourceResponse executeDatasource(
+            String pluginName,
+            DatasourceRequest request,
+            CellContext context) {
+        if ("jvm-container".equals(defaultJvmRuntime) && workerPool.hasWorkers("jvm-container")) {
+            return containerExecutor.executeDatasource(pluginName, request, context);
+        }
+        DatasourceResponse inProc = inProcessExecutor.executeDatasource(pluginName, request, context);
+        if (inProc.getStatusCode() != 404) {
+            return inProc;
+        }
+        for (String rt : List.of("python", "js", "jvm-container")) {
+            if (workerPool.hasWorkers(rt) && containerExecutor.listPluginsForRuntime(rt).contains(pluginName)) {
+                ProgrammaticDatasourceConfig synthetic = new ProgrammaticDatasourceConfig(
+                        "_synthetic", pluginName, rt, null, null, false, null, null, request.getConfig());
+                return containerExecutor.executeDatasource(synthetic, request, context);
+            }
+        }
+        return inProc;
+    }
+
+    @Override
+    public DatasourceResponse executeDatasource(
+            ProgrammaticDatasourceConfig config,
+            DatasourceRequest request,
+            CellContext context) {
+        String runtime = normalizeTargetRuntime(config.runtime());
+        if ("python".equals(runtime) || "js".equals(runtime) || "jvm-container".equals(runtime)) {
+            return containerExecutor.executeDatasource(config, request, context);
+        }
+        if (config.gitRepo() != null && !config.gitRepo().isBlank()) {
+            return inProcessExecutor.executeDatasource(config, request, context);
+        }
+        DatasourceResponse inProc = inProcessExecutor.executeDatasource(config, request, context);
+        if (inProc.getStatusCode() != 404 || (config.runtime() != null && !config.runtime().isBlank()
+                && !"jvm-inprocess".equalsIgnoreCase(config.runtime()))) {
+            return inProc;
+        }
+        for (String rt : List.of("python", "js", "jvm-container")) {
+            if (workerPool.hasWorkers(rt) && containerExecutor.listPluginsForRuntime(rt).contains(config.pluginName())) {
+                ProgrammaticDatasourceConfig routed = new ProgrammaticDatasourceConfig(
+                        config.id(), config.pluginName(), rt, config.gitRepo(), config.gitCommitHash(),
+                        config.readOnly(), config.supportsQuery(), config.description(), config.config());
+                return containerExecutor.executeDatasource(routed, request, context);
+            }
+        }
+        return inProc;
     }
 
     @Override

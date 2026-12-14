@@ -1,8 +1,11 @@
 package org.reldb.datasheet.cell.engine.execution;
 
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
+import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
+import org.reldb.datasheet.cell.sdk.DatasourceRequest;
+import org.reldb.datasheet.cell.sdk.DatasourceResponse;
 import org.reldb.datasheet.cell.sdk.EndpointRequest;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
 import org.reldb.datasheet.cell.sdk.LookupOption;
@@ -32,6 +35,20 @@ public interface LogicExecutor {
             EndpointRequest request,
             CellContext context) {
         return executeEndpoint(definition.pluginName(), request, context);
+    }
+
+    default DatasourceResponse executeDatasource(
+            String pluginName,
+            DatasourceRequest request,
+            CellContext context) {
+        return DatasourceResponse.error(501, "Programmatic datasources not supported by this LogicExecutor");
+    }
+
+    default DatasourceResponse executeDatasource(
+            ProgrammaticDatasourceConfig config,
+            DatasourceRequest request,
+            CellContext context) {
+        return executeDatasource(config.pluginName(), request, context);
     }
 
     default List<LookupOption> executeLookup(

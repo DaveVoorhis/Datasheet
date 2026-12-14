@@ -226,12 +226,14 @@ public class GuardedMutationService {
 
     private List<PluginHook> findMatchingHooks(String datasourceId, String tableName, String columnName) {
         List<PluginHook> matching = new ArrayList<>(hookRegistry.findMatching(datasourceId, tableName, columnName));
-        // For external REST or external ds:// datasources, match hooks registered either with prefix or bare id
+        // For external REST, external ds://, or programmatic datasources, match hooks registered either with prefix or bare id
         String bare = null;
         if (datasourceId != null && datasourceId.toLowerCase().startsWith("rest:")) {
             bare = datasourceId.substring("rest:".length());
         } else if (datasourceId != null && datasourceId.toLowerCase().startsWith("ds:")) {
             bare = datasourceId.substring("ds:".length());
+        } else if (datasourceId != null && datasourceId.toLowerCase().startsWith("prog:")) {
+            bare = datasourceId.substring("prog:".length());
         }
         if (bare != null && !bare.isBlank()) {
             for (PluginHook hook : hookRegistry.findMatching(bare, tableName, columnName)) {

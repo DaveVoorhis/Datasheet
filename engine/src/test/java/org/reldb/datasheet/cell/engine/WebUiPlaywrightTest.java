@@ -877,7 +877,10 @@ class WebUiPlaywrightTest {
     void createsSwitchesPersistsAndManagesDatasheetWorkspacesViaUi() {
         // 1. Default workspace is active on boot
         assertThat(page.locator("#datasheet-select")).hasValue("default");
-        assertThat(page.locator("#datasheet-meta-line")).containsText("1 SQL");
+        assertThat(page.locator("#datasheet-meta-line")).containsText("2 SQL");
+        assertThat(page.locator("#datasheet-meta-line")).containsText("2 REST");
+        assertThat(page.locator("#datasheet-meta-line")).containsText("3 Prog");
+        assertThat(page.locator("#datasheet-meta-line")).containsText("4 Views");
 
         // 2. Create a new blank Datasheet workspace via "+ New"
         page.locator("#new-datasheet-btn").click();
@@ -1196,8 +1199,8 @@ class WebUiPlaywrightTest {
         page.locator("#sql-connect-submit").click();
         assertThat(page.locator("#add-row-btn")).isVisible();
 
-        // 2. Create a scratch table via "+ Table" so we can exercise rename/drop column & rename/drop table
-        page.locator("#sql-nav button", new Page.LocatorOptions().setHasText("+ Table")).click();
+        // 2. Create a scratch table via "+ Table" on demo-sqlite so we can exercise rename/drop column & rename/drop table
+        page.locator("#sql-nav button[title*=\"demo-sqlite\"]", new Page.LocatorOptions().setHasText("+ Table")).click();
         assertThat(page.locator("#table-modal")).isVisible();
         page.locator("#table-name-input").fill("ScratchItems");
         page.locator("#table-create-submit").click();
@@ -2431,6 +2434,107 @@ class WebUiPlaywrightTest {
             locInput.press("Enter");
             assertThat(page.locator("#banner")).isVisible();
             assertThat(page.locator("#banner")).containsText("inventory-db");
+        }
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void rendersProgrammaticDatasourcesModalAndMultiTableFkDropdowns(@TempDir Path tempDir) throws Exception {
+        CellConfig config = new CellConfig("ui-prog-fk-cell", "127.0.0.1", 0, tempDir, true, null);
+        List<String> pageErrors = new ArrayList<>();
+        try (CellEngineServer server = new CellEngineServer(config);
+             BrowserContext ctx = browser.newContext()) {
+            server.start();
+            String baseUrl = "http://127.0.0.1:" + server.getActualPort();
+            Page page = ctx.newPage();
+            page.onPageError(pageErrors::add);
+
+            page.navigate(baseUrl + "/");
+            assertThat(page.locator("#grid-title")).hasText("demo-sqlite / Inventory");
+
+            // 1. Multi-table FK Demo: sidebar shows all 6 demo-sqlite tables, Orders has FK dropdowns
+            assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:demo-sqlite:Locations\"]")).isVisible();
+            assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:demo-sqlite:Suppliers\"]")).isVisible();
+            assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:demo-sqlite:StockLevels\"]")).isVisible();
+            assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:demo-sqlite:Orders\"]")).isVisible();
+            assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:demo-sqlite:OrderItems\"]")).isVisible();
+
+            page.locator("#sql-nav .nav-item[data-nav-key=\"sql:demo-sqlite:Orders\"]").click();
+            assertThat(page.locator("#grid-title")).hasText("demo-sqlite / Orders");
+            assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(4);
+            Locator firstOrdersRow = page.locator("#grid-body tr:not(.new-row)").first();
+            assertThat(firstOrdersRow.locator("input[data-col-name=\"location_id\"]")).isVisible();
+            assertThat(firstOrdersRow.locator("input[data-col-name=\"supplier_id\"]")).isVisible();
+            Locator locLookupCell = firstOrdersRow.locator("td:has(input[data-col-name=\"location_id\"])");
+            assertThat(locLookupCell.locator(".lookup-picker-btn")).isVisible();
+            locLookupCell.locator(".lookup-picker-btn").click();
+            assertThat(page.locator(".lookup-dropdown .lookup-options-list")).containsText("London Hub");
+            page.keyboard().press("Escape");
+
+            // 2. Programmatic sidebar lists seeded RO (fx-rates) & RW (work-notes) tables
+            assertThat(page.locator("#prog-nav .nav-item[data-nav-key=\"prog:fx-rates:ExchangeRates\"]")).isVisible();
+            assertThat(page.locator("#prog-nav .nav-item[data-nav-key=\"prog:work-notes:WorkNotes\"]")).isVisible();
+
+            // Open RO prog:fx-rates -> grid has 5 rows, no .new-row, add-row hidden
+            page.locator("#prog-nav .nav-item[data-nav-key=\"prog:fx-rates:ExchangeRates\"]").click();
+            assertThat(page.locator("#grid-title")).hasText("prog:fx-rates / ExchangeRates");
+            assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(5);
+            assertThat(page.locator("#grid-body tr.new-row")).hasCount(0);
+            assertThat(page.locator("#add-row-btn")).isHidden();
+            assertThat(page.locator("#edit-prog-btn")).isVisible();
+
+            // Open RW prog:work-notes -> editable grid, edit a cell, add via modal -> rename -> unmount
+            page.locator("#prog-nav .nav-item[data-nav-key=\"prog:work-notes:WorkNotes\"]").click();
+            assertThat(page.locator("#grid-title")).hasText("prog:work-notes / WorkNotes");
+            assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(2);
+            assertThat(page.locator("#grid-body tr.new-row")).hasCount(1);
+
+            page.locator("#link-prog-btn").click();
+            assertThat(page.locator("#prog-modal")).isVisible();
+            page.locator("#prog-id").fill("ui-notes");
+            page.locator("#prog-plugin").fill("WorkNotesDatasourcePlugin");
+            page.locator("#prog-description").fill("UI mounted notes");
+            page.locator("#prog-submit").click();
+            assertThat(page.locator("#prog-nav .nav-item[data-nav-key=\"prog:ui-notes:WorkNotes\"]")).isVisible();
+
+            page.locator("#prog-nav .nav-item[data-nav-key=\"prog:ui-notes:WorkNotes\"]").click();
+            assertThat(page.locator("#grid-title")).hasText("prog:ui-notes / WorkNotes");
+            page.locator("#edit-prog-btn").click();
+            assertThat(page.locator("#prog-rename-wrap")).isVisible();
+            page.locator("#prog-rename-input").fill("ui-notes-v2");
+            page.locator("#prog-rename-btn").click();
+            assertThat(page.locator("#grid-title")).hasText("prog:ui-notes-v2 / WorkNotes");
+
+            page.locator("#edit-prog-btn").click();
+            page.onceDialog(Dialog::accept);
+            page.locator("#prog-delete-btn").click();
+            assertThat(page.locator("#prog-nav .nav-item[data-nav-key=\"prog:ui-notes-v2:WorkNotes\"]")).hasCount(0);
+
+            // 3. Multi-datasource demo sections are all populated and inspectable in the Web UI
+            assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:finance-sqlite:Budgets\"]")).isVisible();
+            assertThat(page.locator("#rest-nav .nav-item[data-nav-key=\"rest:inventory-api:Items\"]")).isVisible();
+            assertThat(page.locator("#rest-nav .nav-item[data-nav-key=\"rest:cell-directory:HostedEndpoints\"]")).isVisible();
+            assertThat(page.locator("#ds-nav .nav-item[data-nav-key=\"ds:shared-finance:Budgets\"]")).isVisible();
+            assertThat(page.locator("#ds-nav .nav-item[data-nav-key=\"ds:shared-notes:WorkNotes\"]")).isVisible();
+            assertThat(page.locator("#prog-nav .nav-item[data-nav-key=\"prog:fx-rates-eur:ExchangeRates\"]")).isVisible();
+            assertThat(page.locator("#derived-nav .nav-item[data-nav-key=\"views:orders-pipeline\"]")).isVisible();
+            assertThat(page.locator("#derived-nav .nav-item[data-nav-key=\"views:budget-utilization-qbe\"]")).isVisible();
+            assertThat(page.locator("#derived-nav .nav-item[data-nav-key=\"views:inventory-eur-rates\"]")).isVisible();
+            assertThat(page.locator("#git-nav .nav-item[data-nav-key=\"git:ops-policies:Commits\"]")).isVisible();
+
+            // Click through REST & QBE View & Linked ds:// grids directly
+            page.locator("#rest-nav .nav-item[data-nav-key=\"rest:inventory-api:Items\"]").click();
+            assertThat(page.locator("#grid-title")).hasText("rest:inventory-api / Items");
+            assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(4);
+
+            page.locator("#derived-nav .nav-item[data-nav-key=\"views:inventory-eur-rates\"]").click();
+            assertThat(page.locator("#grid-title")).hasText("View: inventory-eur-rates");
+            assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(4);
+
+            page.locator("#ds-nav .nav-item[data-nav-key=\"ds:shared-notes:WorkNotes\"]").click();
+            assertThat(page.locator("#grid-title")).hasText("ds:shared-notes / WorkNotes");
+            assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(2);
         }
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);

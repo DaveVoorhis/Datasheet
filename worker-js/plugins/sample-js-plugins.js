@@ -53,4 +53,153 @@ class JsCatalogStatsPlugin {
     }
 }
 
-module.exports = { JsSkuGuardPlugin, JsCatalogStatsPlugin };
+class JsBuildInfoDatasourcePlugin {
+    getName() {
+        return "JsBuildInfoDatasourcePlugin";
+    }
+
+    isReadOnly() {
+        return true;
+    }
+
+    onAttach(context) {
+        this.ctx = context;
+    }
+
+    handleDatasource(request) {
+        const op = String(request.operation || "LIST_TABLES").toUpperCase();
+        const table = request.tableName || "RuntimeEnv";
+        const dsId = request.datasourceId || "prog:js-env";
+        if (op === "LIST_TABLES") {
+            return { tables: ["RuntimeEnv"], readOnly: true, supportsQuery: false };
+        }
+        if (String(table).toLowerCase() !== "runtimeenv") {
+            return { statusCode: 404, error: `Unknown table: ${table}` };
+        }
+        if (op === "INSPECT_TABLE") {
+            return {
+                readOnly: true,
+                tableMetadata: {
+                    datasourceId: dsId,
+                    tableName: "RuntimeEnv",
+                    tableType: "PROGRAMMATIC_VIRTUAL",
+                    primaryKeyColumns: ["key"],
+                    columns: [
+                        { name: "key", nativeType: "STRING", datasheetType: "STRING", nullable: false, primaryKey: true, editable: false },
+                        { name: "value", nativeType: "STRING", datasheetType: "STRING", nullable: false, primaryKey: false, editable: false }
+                    ]
+                }
+            };
+        }
+        if (op === "LIST_ROWS") {
+            const label = (request.config && request.config.envLabel) || "node-worker";
+            return {
+                columns: ["key", "value"],
+                rows: [
+                    { key: "runtime", value: "nodejs" },
+                    { key: "node_version", value: process.version },
+                    { key: "label", value: String(label) }
+                ]
+            };
+        }
+        return { statusCode: 403, error: "JsBuildInfoDatasourcePlugin is read-only" };
+    }
+}
+
+class JsTodoDatasourcePlugin {
+    constructor() {
+        this.stores = new Map();
+        this.seqs = new Map();
+    }
+
+    getName() {
+        return "JsTodoDatasourcePlugin";
+    }
+
+    isReadOnly() {
+        return false;
+    }
+
+    onAttach(context) {
+        this.ctx = context;
+    }
+
+    _store(dsId) {
+        if (!this.stores.has(dsId)) {
+            this.seqs.set(dsId, 1);
+            this.stores.set(dsId, new Map([
+                ["1", { id: 1, task: "Initial JS Task", done: false }]
+            ]));
+        }
+        return this.stores.get(dsId);
+    }
+
+    handleDatasource(request) {
+        const op = String(request.operation || "LIST_TABLES").toUpperCase();
+        const table = request.tableName || "Todos";
+        const dsId = request.datasourceId || "prog:js-todos";
+        if (op === "LIST_TABLES") {
+            return { tables: ["Todos"], readOnly: false, supportsQuery: false };
+        }
+        if (String(table).toLowerCase() !== "todos") {
+            return { statusCode: 404, error: `Unknown table: ${table}` };
+        }
+        const store = this._store(dsId);
+        if (op === "INSPECT_TABLE") {
+            return {
+                readOnly: false,
+                tableMetadata: {
+                    datasourceId: dsId,
+                    tableName: "Todos",
+                    tableType: "PROGRAMMATIC_VIRTUAL",
+                    primaryKeyColumns: ["id"],
+                    columns: [
+                        { name: "id", nativeType: "INTEGER", datasheetType: "INTEGER", nullable: false, primaryKey: true, editable: false },
+                        { name: "task", nativeType: "STRING", datasheetType: "STRING", nullable: false, primaryKey: false, editable: true },
+                        { name: "done", nativeType: "BOOLEAN", datasheetType: "BOOLEAN", nullable: false, primaryKey: false, editable: true }
+                    ]
+                }
+            };
+        }
+        if (op === "LIST_ROWS") {
+            return { columns: ["id", "task", "done"], rows: [...store.values()].map((r) => ({ ...r })) };
+        }
+        if (op === "GET_ROW") {
+            const pk = String(request.primaryKey || "");
+            const row = store.get(pk);
+            return row ? { row: { ...row } } : { statusCode: 404, error: `Not found: ${pk}` };
+        }
+        if (op === "INSERT_ROW") {
+            const vals = request.values || {};
+            const nextId = (this.seqs.get(dsId) || 0) + 1;
+            this.seqs.set(dsId, nextId);
+            const row = { id: nextId, task: String(vals.task || ""), done: Boolean(vals.done) };
+            store.set(String(nextId), row);
+            return { statusCode: 201, row: { ...row }, affected: 1 };
+        }
+        if (op === "UPDATE_ROW") {
+            const pk = String(request.primaryKey || "");
+            const row = store.get(pk);
+            if (!row) return { statusCode: 404, error: `Not found: ${pk}` };
+            const vals = request.values || {};
+            for (const [k, v] of Object.entries(vals)) {
+                if (k !== "id") row[k] = v;
+            }
+            return { affected: 1, row: { ...row } };
+        }
+        if (op === "DELETE_ROW") {
+            const pk = String(request.primaryKey || "");
+            if (!store.has(pk)) return { statusCode: 404, error: `Not found: ${pk}` };
+            store.delete(pk);
+            return { affected: 1 };
+        }
+        return { statusCode: 400, error: `Unsupported operation: ${op}` };
+    }
+}
+
+module.exports = {
+    JsSkuGuardPlugin,
+    JsCatalogStatsPlugin,
+    JsBuildInfoDatasourcePlugin,
+    JsTodoDatasourcePlugin
+};

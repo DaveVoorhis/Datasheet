@@ -134,6 +134,17 @@ class CellUriTest {
     }
 
     @Test
+    void parsesProgrammaticUri() {
+        CellUri uri = CellUri.parse("ds://local-cell/prog:fx-rates/ExchangeRates");
+        assertEquals("local-cell", uri.getCellId());
+        assertTrue(uri.isProgrammaticUri());
+        assertEquals("fx-rates", uri.getProgrammaticDatasourceId());
+        assertEquals("prog:fx-rates", uri.getDatasourceId());
+        assertEquals("ExchangeRates", uri.getTableName());
+        assertEquals(uri, CellUri.forProgrammaticTable("local-cell", "fx-rates", "ExchangeRates"));
+    }
+
+    @Test
     void rejectsNonDatasheetScheme() {
         assertThrows(IllegalArgumentException.class, () -> CellUri.parse("http://localhost/table"));
     }

@@ -6,8 +6,11 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
 import org.reldb.datasheet.cell.engine.iam.IamContext;
+import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
+import org.reldb.datasheet.cell.sdk.DatasourceRequest;
+import org.reldb.datasheet.cell.sdk.DatasourceResponse;
 import org.reldb.datasheet.cell.sdk.EndpointRequest;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
 import org.reldb.datasheet.cell.sdk.LookupOption;
@@ -98,6 +101,28 @@ public class ContainerLogicExecutor implements LogicExecutor {
                 definition.pluginName(),
                 definition.gitRepo(),
                 definition.gitCommitHash(),
+                request);
+    }
+
+    @Override
+    public DatasourceResponse executeDatasource(
+            String pluginName,
+            DatasourceRequest request,
+            CellContext context) {
+        return invokeDatasource(defaultRuntime, pluginName, null, null, request);
+    }
+
+    @Override
+    public DatasourceResponse executeDatasource(
+            ProgrammaticDatasourceConfig config,
+            DatasourceRequest request,
+            CellContext context) {
+        String runtime = resolveEffectiveRuntime(config.runtime());
+        return invokeDatasource(
+                runtime,
+                config.pluginName(),
+                config.gitRepo(),
+                config.gitCommitHash(),
                 request);
     }
 
@@ -285,6 +310,45 @@ public class ContainerLogicExecutor implements LogicExecutor {
             }
             log.error("Failed communicating with {} worker at {}", runtime, workerBaseUrl, e);
             return EndpointResponse.error(502, "Cell Worker unreachable (" + runtime + "): " + e.getMessage());
+        }
+    }
+
+    private DatasourceResponse invokeDatasource(
+            String runtime,
+            String pluginName,
+            String gitRepo,
+            String gitCommitHash,
+            DatasourceRequest request) {
+        Optional<WorkerPoolRegistry.WorkerNode> nodeOpt = workerPool.nextWorker(runtime);
+        if (nodeOpt.isEmpty()) {
+            return DatasourceResponse.error(503, "No worker available for runtime '" + runtime + "'");
+        }
+        String workerBaseUrl = nodeOpt.get().baseUrl();
+        try {
+            String artifactKey = ensureArtifactPrepared(workerBaseUrl, runtime, gitRepo, gitCommitHash);
+            String payload = mapper.writeValueAsString(request);
+            URI uri = URI.create(workerBaseUrl + "/datasource/" + URLEncoder.encode(pluginName, StandardCharsets.UTF_8));
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(uri)
+                    .header("Content-Type", "application/json")
+                    .timeout(Duration.ofSeconds(20))
+                    .POST(HttpRequest.BodyPublishers.ofString(payload));
+            applyHeaders(reqBuilder, artifactKey);
+
+            HttpResponse<String> response = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
+            if (response.body() != null && !response.body().isBlank()) {
+                try {
+                    return mapper.readValue(response.body(), DatasourceResponse.class);
+                } catch (Exception ignored) {
+                    // Fall through to generic error
+                }
+            }
+            return DatasourceResponse.error(response.statusCode(), "Worker error: " + response.body());
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            log.error("Failed communicating with {} worker at {}", runtime, workerBaseUrl, e);
+            return DatasourceResponse.error(502, "Cell Worker unreachable (" + runtime + "): " + e.getMessage());
         }
     }
 

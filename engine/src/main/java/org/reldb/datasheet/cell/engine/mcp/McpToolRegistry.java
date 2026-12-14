@@ -43,6 +43,9 @@ import org.reldb.datasheet.cell.engine.lookup.LookupRegistry;
 import org.reldb.datasheet.cell.engine.lookup.LookupService;
 import org.reldb.datasheet.cell.engine.migration.LiquibaseMigrationService;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
+import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDataService;
+import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceCatalog;
+import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
 import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
 import org.reldb.datasheet.cell.engine.resource.ExposedDatasourceResource;
@@ -143,6 +146,10 @@ public class McpToolRegistry {
     private volatile LookupRegistry lookupRegistry;
     @Setter
     private volatile LookupService lookupService;
+    @Setter
+    private volatile ProgrammaticDatasourceCatalog programmaticCatalog;
+    @Setter
+    private volatile ProgrammaticDataService programmaticDataService;
 
     private final Map<String, ToolSpec> tools = new LinkedHashMap<>();
 
@@ -378,7 +385,7 @@ public class McpToolRegistry {
                 writeHints(false),
                 this::handleRegisterSqlDatasource));
 
-        register(new ToolSpec(
+                register(new ToolSpec(
                 "register_rest_datasource",
                 "Register External REST Datasource",
                 "Mount an external JSON REST API as a virtual editable Datasheet ('rest:<id>') with resource endpoint mappings and optional authentication.",
@@ -395,6 +402,24 @@ public class McpToolRegistry {
                 ), List.of("id", "baseUrl", "resources")),
                 writeHints(false),
                 this::handleRegisterRestDatasource));
+
+        register(new ToolSpec(
+                "register_programmatic_datasource",
+                "Register Programmatic Datasource",
+                "Mount a programmatic DatasourcePlugin (in-process JVM, containerized JVM, Python, JavaScript, or Git commit-pinned) as a virtual Datasheet ('prog:<id>'), either update-able or read-only.",
+                schema(Map.ofEntries(
+                        Map.entry("id", prop("string", "Short ID (mounted as 'prog:<id>')")),
+                        Map.entry("pluginName", prop("string", "Name of the DatasourcePlugin implementation")),
+                        Map.entry("runtime", prop("string", "Execution runtime: jvm-inprocess, jvm-container, python, or js (default: jvm-inprocess)")),
+                        Map.entry("gitRepo", prop("string", "Optional Git repository name containing the plugin source/JAR")),
+                        Map.entry("gitCommitHash", prop("string", "Optional Git commit hash or ref (e.g. HEAD)")),
+                        Map.entry("readOnly", prop("boolean", "Force read-only mode (default: false; plugin may still enforce read-only)")),
+                        Map.entry("supportsQuery", prop("boolean", "Optional override for query support")),
+                        Map.entry("description", prop("string", "Optional description")),
+                        Map.entry("config", prop("object", "Optional configuration map passed to the plugin on every call"))
+                ), List.of("id", "pluginName")),
+                writeHints(false),
+                this::handleRegisterProgrammaticDatasource));
 
         register(new ToolSpec(
                 "import_openapi_datasource",
@@ -503,9 +528,9 @@ public class McpToolRegistry {
         register(new ToolSpec(
                 "edit_datasource",
                 "Edit Datasource Definition",
-                "Edit connection/configuration properties of an existing SQL datasource, external REST datasource ('rest:<id>'), or linked ds:// datasource ('ds:<id>').",
+                "Edit connection/configuration properties of an existing SQL datasource, external REST datasource ('rest:<id>'), linked ds:// datasource ('ds:<id>'), or programmatic datasource ('prog:<id>').",
                 schema(Map.ofEntries(
-                        Map.entry("datasourceId", prop("string", "Target datasource ID (e.g. 'demo-sqlite', 'rest:partner', 'ds:feed')")),
+                        Map.entry("datasourceId", prop("string", "Target datasource ID (e.g. 'demo-sqlite', 'rest:partner', 'ds:feed', 'prog:fx-rates')")),
                         Map.entry("readOnly", prop("boolean", "Toggle read-only mode")),
                         Map.entry("jdbcUrl", prop("string", "SQL: updated JDBC URL")),
                         Map.entry("username", prop("string", "SQL: updated username")),
@@ -521,7 +546,13 @@ public class McpToolRegistry {
                         Map.entry("operations", prop("array", "REST: updated custom action mappings")),
                         Map.entry("peerBaseUrl", prop("string", "ds://: updated peer HTTP base URL")),
                         Map.entry("defaultQueryParams", prop("object", "ds://: updated default query params")),
-                        Map.entry("description", prop("string", "ds://: updated description")),
+                        Map.entry("pluginName", prop("string", "Programmatic: updated pluginName")),
+                        Map.entry("runtime", prop("string", "Programmatic: updated runtime")),
+                        Map.entry("gitRepo", prop("string", "Programmatic: updated gitRepo")),
+                        Map.entry("gitCommitHash", prop("string", "Programmatic: updated gitCommitHash")),
+                        Map.entry("supportsQuery", prop("boolean", "Programmatic: updated supportsQuery override")),
+                        Map.entry("config", prop("object", "Programmatic: updated plugin config map")),
+                        Map.entry("description", prop("string", "ds:// or Programmatic: updated description")),
                         Map.entry("refresh", prop("boolean", "ds://: refresh remote schema after updating (default: false)")),
                         Map.entry("newId", prop("string", "Optional new datasource ID to rename this datasource and update references"))
                 ), List.of("datasourceId")),
@@ -531,11 +562,11 @@ public class McpToolRegistry {
         register(new ToolSpec(
                 "rename_datasource",
                 "Rename Datasource",
-                "Rename any datasource (SQL, REST 'rest:<id>', linked 'ds:<id>', View 'views/<name>', or Git 'git:<repo>'), update internal references, and record the rename in the Datasheet so external references to the old name can be advised.",
+                "Rename any datasource (SQL, REST 'rest:<id>', linked 'ds:<id>', Programmatic 'prog:<id>', View 'views/<name>', or Git 'git:<repo>'), update internal references, and record the rename in the Datasheet so external references to the old name can be advised.",
                 schema(Map.of(
-                        "oldId", prop("string", "Current datasource or View ID (e.g. 'demo-sqlite', 'rest:partner', 'ds:feed', 'views/low-stock', 'git:cell-logic')"),
+                        "oldId", prop("string", "Current datasource or View ID (e.g. 'demo-sqlite', 'rest:partner', 'ds:feed', 'prog:rates', 'views/low-stock', 'git:cell-logic')"),
                         "newId", prop("string", "New datasource or View ID"),
-                        "kind", Map.of("type", "string", "enum", List.of("SQL", "REST", "DS", "VIEW", "GIT"), "description", "Optional datasource kind (auto-detected if omitted)")
+                        "kind", Map.of("type", "string", "enum", List.of("SQL", "REST", "DS", "PROGRAMMATIC", "VIEW", "GIT"), "description", "Optional datasource kind (auto-detected if omitted)")
                 ), List.of("oldId", "newId")),
                 writeHints(false),
                 this::handleRenameDatasource));
@@ -543,9 +574,9 @@ public class McpToolRegistry {
         register(new ToolSpec(
                 "unregister_datasource",
                 "Unregister Datasource",
-                "Detach/unregister a SQL datasource, external REST datasource ('rest:<id>'), or linked ds:// datasource ('ds:<id>') from the active Datasheet. (Use delete_derived_datasource to remove individual Views.)",
+                "Detach/unregister a SQL datasource, external REST datasource ('rest:<id>'), linked ds:// datasource ('ds:<id>'), or programmatic datasource ('prog:<id>') from the active Datasheet. (Use delete_derived_datasource to remove individual Views.)",
                 schema(Map.of(
-                        "datasourceId", prop("string", "Datasource ID to unregister (e.g. 'crm', 'rest:partner', 'ds:remote-inv')")
+                        "datasourceId", prop("string", "Datasource ID to unregister (e.g. 'crm', 'rest:partner', 'ds:remote-inv', 'prog:fx-rates')")
                 ), List.of("datasourceId")),
                 writeHints(true),
                 this::handleUnregisterDatasource));
@@ -1028,6 +1059,7 @@ public class McpToolRegistry {
         info.put("derivedDatasources", derivedCatalog.listSummaries());
         info.put("exposedResources", exposedResourceService.listSummaries(config.cellId()));
         info.put("dsDatasources", externalDsCatalog.listSummaries());
+        info.put("programmaticDatasources", programmaticCatalog != null ? programmaticCatalog.listSummaries() : List.of());
         info.put("endpoints", endpointRegistry.listAll());
         info.put("gitRepos", gitManager.listRepositories());
         info.put("plugins", logicExecutor.listAvailablePlugins());
@@ -1126,6 +1158,37 @@ public class McpToolRegistry {
                 }
             }
             items.add(item);
+        }
+
+        if (programmaticCatalog != null) {
+            for (ProgrammaticDatasourceConfig cfg : programmaticCatalog.listConfigs()) {
+                String fullId = cfg.fullDatasourceId();
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("id", fullId);
+                item.put("shortId", cfg.id());
+                item.put("kind", "PROGRAMMATIC");
+                item.put("pluginName", cfg.pluginName());
+                item.put("runtime", cfg.runtime());
+                boolean ro = cfg.readOnly();
+                boolean sq = Boolean.TRUE.equals(cfg.supportsQuery());
+                if (programmaticDataService != null) {
+                    try {
+                        ro = programmaticDataService.isReadOnly(cfg.id());
+                        sq = programmaticDataService.supportsQuery(cfg.id());
+                    } catch (Exception ignored) {
+                    }
+                }
+                item.put("readOnly", ro);
+                item.put("supportsQuery", sq);
+                if (includeTables && programmaticDataService != null) {
+                    try {
+                        item.put("tables", filterReadableTables(fullId, programmaticDataService.listTables(cfg.id())));
+                    } catch (Exception e) {
+                        item.put("tablesError", e.getMessage());
+                    }
+                }
+                items.add(item);
+            }
         }
 
         GridDataProvider sysProvider = providerRegistry.resolve(EndpointRegistry.SYSTEM_DATASOURCE_ID);
@@ -1229,6 +1292,34 @@ public class McpToolRegistry {
         out.put("baseUrl", cfg.baseUrl());
         out.put("resources", cfg.resources().stream().map(RestResourceMapping::name).toList());
         out.put("operations", cfg.operations().stream().map(RestActionMapping::name).toList());
+        return out;
+    }
+
+    private Map<String, Object> handleRegisterProgrammaticDatasource(JsonNode args) {
+        requireAdmin();
+        if (programmaticCatalog == null || programmaticDataService == null) {
+            throw new IllegalStateException("Programmatic datasources are unavailable");
+        }
+        ProgrammaticDatasourceConfig cfg = JsonSupport.MAPPER.convertValue(args, ProgrammaticDatasourceConfig.class);
+        programmaticCatalog.register(cfg);
+        programmaticDataService.invalidateCache(cfg.id());
+        datasheetManager.persistActive();
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("status", "registered");
+        out.put("id", cfg.id());
+        out.put("datasourceId", cfg.fullDatasourceId());
+        out.put("pluginName", cfg.pluginName());
+        out.put("runtime", cfg.runtime());
+        try {
+            out.put("tables", programmaticDataService.listTables(cfg.id()));
+            out.put("readOnly", programmaticDataService.isReadOnly(cfg.id()));
+            out.put("supportsQuery", programmaticDataService.supportsQuery(cfg.id()));
+        } catch (Exception e) {
+            out.put("tables", List.of());
+            out.put("probeError", e.getMessage());
+            out.put("readOnly", cfg.readOnly());
+        }
         return out;
     }
 
@@ -1451,6 +1542,37 @@ public class McpToolRegistry {
             return Map.of("status", "updated", "datasourceId", updated.fullDatasourceId(), "readOnly", updated.effectiveReadOnly());
         }
 
+        if (lower.startsWith("prog:") && programmaticCatalog != null) {
+            ProgrammaticDatasourceConfig existing = programmaticCatalog.get(dsId);
+            String pluginName = optText(args, "pluginName") != null ? optText(args, "pluginName") : existing.pluginName();
+            String runtime = optText(args, "runtime") != null ? optText(args, "runtime") : existing.runtime();
+            String gitRepo = args.has("gitRepo") ? optText(args, "gitRepo") : existing.gitRepo();
+            String gitCommitHash = args.has("gitCommitHash") ? optText(args, "gitCommitHash") : existing.gitCommitHash();
+            boolean readOnly = args.has("readOnly") ? args.get("readOnly").asBoolean() : existing.readOnly();
+            Boolean supportsQuery = args.has("supportsQuery")
+                    ? (args.get("supportsQuery").isNull() ? null : args.get("supportsQuery").asBoolean())
+                    : existing.supportsQuery();
+            String description = args.has("description") ? optText(args, "description") : existing.description();
+            Map<String, Object> cfgMap = args.has("config") && args.get("config").isObject()
+                    ? JsonSupport.MAPPER.convertValue(args.get("config"), new TypeReference<>() {})
+                    : existing.config();
+
+            ProgrammaticDatasourceConfig updated = new ProgrammaticDatasourceConfig(
+                    existing.id(), pluginName, runtime, gitRepo, gitCommitHash,
+                    readOnly, supportsQuery, description, cfgMap);
+            programmaticCatalog.register(updated);
+            if (programmaticDataService != null) {
+                programmaticDataService.invalidateCache(updated.id());
+            }
+            String newId = optText(args, "newId");
+            if (newId != null && !ProgrammaticDatasourceCatalog.normalizeId(newId).equals(updated.id())) {
+                return datasheetManager.renameDatasource("PROGRAMMATIC", updated.id(), newId);
+            }
+            datasheetManager.persistActive();
+            boolean effectiveRo = programmaticDataService != null ? programmaticDataService.isReadOnly(updated.id()) : updated.readOnly();
+            return Map.of("status", "updated", "datasourceId", updated.fullDatasourceId(), "readOnly", effectiveRo);
+        }
+
         DatasourceConfig existing = catalog.getConfig(dsId);
         String jdbcUrl = optText(args, "jdbcUrl") != null ? optText(args, "jdbcUrl") : existing.jdbcUrl();
         String username = args.has("username") ? optText(args, "username") : existing.username();
@@ -1489,6 +1611,11 @@ public class McpToolRegistry {
             removed = externalDsCatalog.unregister(dsId);
         } else if (dsId.toLowerCase().startsWith("rest:")) {
             removed = restCatalog.unregister(dsId);
+        } else if (dsId.toLowerCase().startsWith("prog:") && programmaticCatalog != null) {
+            removed = programmaticCatalog.unregister(dsId);
+            if (removed && programmaticDataService != null) {
+                programmaticDataService.invalidateCache(dsId);
+            }
         } else {
             removed = catalog.unregister(dsId);
         }

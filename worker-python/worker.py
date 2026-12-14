@@ -6,6 +6,7 @@ Implements the Uniform Cell Worker HTTP contract:
   - POST /artifacts/load
   - POST /invoke/{plugin}
   - POST /endpoint/{plugin}
+  - POST /datasource/{plugin}
 """
 
 import base64
@@ -24,10 +25,11 @@ from cell_context import RestCellContext
 
 
 class PluginEntry:
-    def __init__(self, name: str, instance_or_module: Any, is_endpoint: bool):
+    def __init__(self, name: str, instance_or_module: Any, is_endpoint: bool, is_datasource: bool = False):
         self.name = name
         self.target = instance_or_module
         self.is_endpoint = is_endpoint
+        self.is_datasource = is_datasource
 
 
 def _discover_plugins_from_file(py_file: Path, namespace_prefix: str) -> Dict[str, PluginEntry]:
@@ -46,24 +48,31 @@ def _discover_plugins_from_file(py_file: Path, namespace_prefix: str) -> Dict[st
         for name, obj in explicit.items():
             inst = obj() if inspect.isclass(obj) else obj
             is_ep = hasattr(inst, "handle_request") or hasattr(inst, "handleRequest")
-            discovered[str(name)] = PluginEntry(str(name), inst, is_ep)
+            is_ds = hasattr(inst, "handle_datasource") or hasattr(inst, "handleDatasource")
+            discovered[str(name)] = PluginEntry(str(name), inst, is_ep, is_ds)
 
-    # 2. Discover classes with handle_trigger / handle_request
+    # 2. Discover classes with handle_trigger / handle_request / handle_datasource
     for _, cls in inspect.getmembers(module, inspect.isclass):
         if cls.__module__ != module.__name__:
             continue
         has_trigger = hasattr(cls, "handle_trigger") or hasattr(cls, "handleTrigger")
         has_request = hasattr(cls, "handle_request") or hasattr(cls, "handleRequest")
-        if has_trigger or has_request:
+        has_datasource = hasattr(cls, "handle_datasource") or hasattr(cls, "handleDatasource")
+        if has_trigger or has_request or has_datasource:
             inst = cls()
             name = inst.get_name() if hasattr(inst, "get_name") else getattr(inst, "NAME", cls.__name__)
-            discovered[str(name)] = PluginEntry(str(name), inst, has_request)
+            discovered[str(name)] = PluginEntry(str(name), inst, has_request, has_datasource)
 
-    # 3. Module-level functions handle_trigger / handle_request
-    if not discovered and (hasattr(module, "handle_trigger") or hasattr(module, "handle_request")):
+    # 3. Module-level functions handle_trigger / handle_request / handle_datasource
+    if not discovered and (
+        hasattr(module, "handle_trigger")
+        or hasattr(module, "handle_request")
+        or hasattr(module, "handle_datasource")
+    ):
         name = getattr(module, "PLUGIN_NAME", py_file.stem)
         is_ep = hasattr(module, "handle_request")
-        discovered[str(name)] = PluginEntry(str(name), module, is_ep)
+        is_ds = hasattr(module, "handle_datasource")
+        discovered[str(name)] = PluginEntry(str(name), module, is_ep, is_ds)
 
     return discovered
 
@@ -112,6 +121,53 @@ def _normalize_endpoint_response(result: Any) -> Dict[str, Any]:
     return {"statusCode": 200, "headers": {}, "body": result}
 
 
+def _target_bool_attr(target: Any, snake: str, camel: str, const_name: str) -> Optional[bool]:
+    fn = getattr(target, snake, None) or getattr(target, camel, None)
+    if callable(fn):
+        return bool(fn())
+    if hasattr(target, const_name):
+        return bool(getattr(target, const_name))
+    return None
+
+
+def _normalize_datasource_response(result: Any, target: Any, operation: str) -> Dict[str, Any]:
+    if not isinstance(result, dict):
+        return {"statusCode": 500, "error": f"DatasourcePlugin must return a dict, got {type(result).__name__}"}
+    status_code = int(result.get("statusCode", result.get("status_code", 200)) or 200)
+    out: Dict[str, Any] = {"statusCode": status_code}
+    if result.get("error") is not None:
+        out["error"] = str(result["error"])
+    ro = result.get("readOnly", result.get("read_only"))
+    if ro is None and operation == "LIST_TABLES":
+        ro = _target_bool_attr(target, "is_read_only", "isReadOnly", "READ_ONLY")
+    if ro is not None:
+        out["readOnly"] = bool(ro)
+    sq = result.get("supportsQuery", result.get("supports_query"))
+    if sq is None and operation == "LIST_TABLES":
+        sq = _target_bool_attr(target, "supports_query", "supportsQuery", "SUPPORTS_QUERY")
+    if sq is not None:
+        out["supportsQuery"] = bool(sq)
+    if "tables" in result and result["tables"] is not None:
+        out["tables"] = list(result["tables"])
+    meta = result.get("tableMetadata", result.get("table_metadata", result.get("schema")))
+    if meta is not None:
+        out["tableMetadata"] = meta
+    qr = result.get("queryResult", result.get("query_result"))
+    if qr is not None:
+        out["queryResult"] = qr
+    elif "rows" in result and result["rows"] is not None:
+        out["queryResult"] = {
+            "columns": result.get("columns") or [],
+            "rows": result["rows"],
+            "pageInfo": result.get("pageInfo"),
+        }
+    if "row" in result and result["row"] is not None:
+        out["row"] = result["row"]
+    if "affected" in result and result["affected"] is not None:
+        out["affected"] = int(result["affected"])
+    return out
+
+
 class WorkerState:
     def __init__(self, cell_id: str, cell_api_url: str, plugin_dir: Path, builtin_dir: Optional[Path]):
         self.cell_id = cell_id
@@ -142,11 +198,14 @@ def make_handler(state: WorkerState):
             if parsed.path == "/health":
                 all_names = set(state.default_plugins.keys())
                 rest_names = {k for k, v in state.default_plugins.items() if v.is_endpoint}
+                ds_names = {k for k, v in state.default_plugins.items() if v.is_datasource}
                 for scope in state.artifact_plugins.values():
                     for k, v in scope.items():
                         all_names.add(k)
                         if v.is_endpoint:
                             rest_names.add(k)
+                        if v.is_datasource:
+                            ds_names.add(k)
                 self._send_json(
                     200,
                     {
@@ -155,6 +214,7 @@ def make_handler(state: WorkerState):
                         "cellId": state.cell_id,
                         "plugins": sorted(all_names),
                         "restEndpoints": sorted(rest_names),
+                        "datasources": sorted(ds_names),
                         "loadedArtifacts": sorted(state.artifact_plugins.keys()),
                     },
                 )
@@ -183,6 +243,11 @@ def make_handler(state: WorkerState):
             if path.startswith("/endpoint/"):
                 plugin_name = urllib.parse.unquote(path[len("/endpoint/") :])
                 self._handle_endpoint(plugin_name, artifact_key, body)
+                return
+
+            if path.startswith("/datasource/"):
+                plugin_name = urllib.parse.unquote(path[len("/datasource/") :])
+                self._handle_datasource(plugin_name, artifact_key, body)
                 return
 
             self._send_json(404, {"error": f"Not found: {path}"})
@@ -295,6 +360,39 @@ def make_handler(state: WorkerState):
                 self._send_json(
                     500,
                     {"statusCode": 500, "headers": {}, "body": {"error": f"Python endpoint error: {exc}"}},
+                )
+
+        def _handle_datasource(self, plugin_name: str, artifact_key: Optional[str], request: Dict[str, Any]) -> None:
+            entry = state.resolve(plugin_name, artifact_key)
+            if entry is None:
+                self._send_json(
+                    404,
+                    {"statusCode": 404, "error": f"Plugin not loaded in Python worker: {plugin_name}"},
+                )
+                return
+            if not entry.is_datasource:
+                self._send_json(
+                    400,
+                    {"statusCode": 400, "error": f"Plugin does not implement handle_datasource: {plugin_name}"},
+                )
+                return
+            try:
+                ctx = self._build_context(request.get("datasourceId"), request.get("transactionId"))
+                target = entry.target
+                if hasattr(target, "on_attach"):
+                    target.on_attach(ctx)
+                elif hasattr(target, "onAttach"):
+                    target.onAttach(ctx)
+
+                fn = getattr(target, "handle_datasource", None) or getattr(target, "handleDatasource")
+                sig = inspect.signature(fn)
+                raw_res = fn(request, ctx) if len(sig.parameters) >= 2 else fn(request)
+                op = str(request.get("operation") or "LIST_TABLES").upper()
+                self._send_json(200, _normalize_datasource_response(raw_res, target, op))
+            except Exception as exc:
+                self._send_json(
+                    500,
+                    {"statusCode": 500, "error": f"Python datasource error: {exc}"},
                 )
 
         def _build_context(self, datasource_id: Optional[str], tx_id: Optional[str]) -> RestCellContext:

@@ -26,6 +26,8 @@ import org.reldb.datasheet.cell.engine.lookup.LookupRegistry;
 import org.reldb.datasheet.cell.engine.lookup.LookupService;
 import org.reldb.datasheet.cell.engine.migration.LiquibaseMigrationService;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
+import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDataService;
+import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
 import org.reldb.datasheet.cell.engine.resource.ExposedResourceService;
 import org.reldb.datasheet.cell.engine.resource.ExternalDsCatalog;
@@ -138,6 +140,15 @@ public class McpServerService {
 
     public void setTxCoordinator(TransactionCoordinator txCoordinator) {
         this.toolRegistry.setTxCoordinator(txCoordinator);
+    }
+
+    public void setProgrammaticServices(
+            ProgrammaticDatasourceCatalog programmaticCatalog,
+            ProgrammaticDataService programmaticDataService) {
+        this.toolRegistry.setProgrammaticCatalog(programmaticCatalog);
+        this.toolRegistry.setProgrammaticDataService(programmaticDataService);
+        this.resourceProvider.setProgrammaticCatalog(programmaticCatalog);
+        this.resourceProvider.setProgrammaticDataService(programmaticDataService);
     }
 
     public DispatchResult handleJsonRpc(String rawBody) {

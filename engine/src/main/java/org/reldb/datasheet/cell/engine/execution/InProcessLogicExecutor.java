@@ -2,9 +2,13 @@ package org.reldb.datasheet.cell.engine.execution;
 
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
+import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
 import org.reldb.datasheet.cell.sdk.CellPlugin;
+import org.reldb.datasheet.cell.sdk.DatasourcePlugin;
+import org.reldb.datasheet.cell.sdk.DatasourceRequest;
+import org.reldb.datasheet.cell.sdk.DatasourceResponse;
 import org.reldb.datasheet.cell.sdk.EndpointRequest;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
 import org.reldb.datasheet.cell.sdk.LookupOption;
@@ -82,6 +86,24 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
         CellPlugin plugin = resolvePlugin(
                 definition.pluginName(), null, definition.gitRepo(), definition.gitCommitHash(), definition.runtime());
         return invokeEndpointPlugin(plugin, definition.pluginName(), request, context);
+    }
+
+    @Override
+    public DatasourceResponse executeDatasource(
+            String pluginName,
+            DatasourceRequest request,
+            CellContext context) {
+        return invokeDatasourcePlugin(resolvePlugin(pluginName, null, null, null, null), pluginName, request, context);
+    }
+
+    @Override
+    public DatasourceResponse executeDatasource(
+            ProgrammaticDatasourceConfig config,
+            DatasourceRequest request,
+            CellContext context) {
+        CellPlugin plugin = resolvePlugin(
+                config.pluginName(), null, config.gitRepo(), config.gitCommitHash(), config.runtime());
+        return invokeDatasourcePlugin(plugin, config.pluginName(), request, context);
     }
 
     @Override
@@ -227,6 +249,38 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
         }
         restPlugin.onAttach(context);
         return restPlugin.handleRequest(request);
+    }
+
+    private static DatasourceResponse invokeDatasourcePlugin(
+            CellPlugin plugin,
+            String pluginName,
+            DatasourceRequest request,
+            CellContext context) {
+        if (plugin == null) {
+            return DatasourceResponse.error(404, "CellPlugin not found: " + pluginName);
+        }
+        if (!(plugin instanceof DatasourcePlugin dsPlugin)) {
+            return DatasourceResponse.error(400, "Plugin does not implement DatasourcePlugin: " + pluginName);
+        }
+        dsPlugin.onAttach(context);
+        DatasourceResponse response = dsPlugin.handleDatasource(request);
+        if (response == null) {
+            return DatasourceResponse.error(500, "DatasourcePlugin returned null response: " + pluginName);
+        }
+        if (request.getOperation() == DatasourceRequest.Operation.LIST_TABLES
+                && (response.getReadOnly() == null || response.getSupportsQuery() == null)) {
+            return new DatasourceResponse(
+                    response.getStatusCode(),
+                    response.getError(),
+                    response.getReadOnly() != null ? response.getReadOnly() : dsPlugin.isReadOnly(),
+                    response.getSupportsQuery() != null ? response.getSupportsQuery() : dsPlugin.supportsQuery(),
+                    response.getTables(),
+                    response.getTableMetadata(),
+                    response.getQueryResult(),
+                    response.getRow(),
+                    response.getAffected());
+        }
+        return response;
     }
 
     @Override

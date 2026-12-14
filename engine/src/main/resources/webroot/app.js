@@ -193,6 +193,7 @@ const state = {
     sqlEditingId: null,
     restEditingId: null,
     dsEditingId: null,
+    progEditingId: null,
     deriveEditingId: null,
     deriveMode: "SQL",
     dsWsTab: "workspaces",
@@ -238,6 +239,7 @@ const els = {
     sqlNav: document.getElementById("sql-nav"),
     restNav: document.getElementById("rest-nav"),
     dsNav: document.getElementById("ds-nav"),
+    progNav: document.getElementById("prog-nav"),
     derivedNav: document.getElementById("derived-nav"),
     exposedResourcesNav: document.getElementById("exposed-resources-nav"),
     endpointsNav: document.getElementById("endpoints-nav"),
@@ -289,6 +291,7 @@ const els = {
     editRestBtn: document.getElementById("edit-rest-btn"),
     refreshDsBtn: document.getElementById("refresh-ds-btn"),
     editDsBtn: document.getElementById("edit-ds-btn"),
+    editProgBtn: document.getElementById("edit-prog-btn"),
     refreshDerivedBtn: document.getElementById("refresh-derived-btn"),
     editDerivedBtn: document.getElementById("edit-derived-btn"),
     editGitBtn: document.getElementById("edit-git-btn"),
@@ -304,6 +307,7 @@ const els = {
     connectSqlBtn: document.getElementById("connect-sql-btn"),
     linkRestBtn: document.getElementById("link-rest-btn"),
     linkDsBtn: document.getElementById("link-ds-btn"),
+    linkProgBtn: document.getElementById("link-prog-btn"),
     deriveDsBtn: document.getElementById("derive-ds-btn"),
     exposeResourceBtn: document.getElementById("expose-resource-btn"),
     codeModal: document.getElementById("code-modal"),
@@ -580,6 +584,25 @@ const els = {
     editDsError: document.getElementById("edit-ds-error"),
     editDsDeleteBtn: document.getElementById("edit-ds-delete-btn"),
     editDsSubmit: document.getElementById("edit-ds-submit"),
+    // Mount / Edit Programmatic Datasource Panel
+    progModal: document.getElementById("prog-modal"),
+    progModalTitle: document.getElementById("prog-modal-title"),
+    progModalClose: document.getElementById("prog-modal-close"),
+    progRenameWrap: document.getElementById("prog-rename-wrap"),
+    progRenameInput: document.getElementById("prog-rename-input"),
+    progRenameBtn: document.getElementById("prog-rename-btn"),
+    progId: document.getElementById("prog-id"),
+    progPlugin: document.getElementById("prog-plugin"),
+    progPluginDatalist: document.getElementById("prog-plugin-datalist"),
+    progRuntime: document.getElementById("prog-runtime"),
+    progDescription: document.getElementById("prog-description"),
+    progGitRepo: document.getElementById("prog-git-repo"),
+    progGitCommit: document.getElementById("prog-git-commit"),
+    progReadonly: document.getElementById("prog-readonly"),
+    progConfigJson: document.getElementById("prog-config-json"),
+    progError: document.getElementById("prog-error"),
+    progDeleteBtn: document.getElementById("prog-delete-btn"),
+    progSubmit: document.getElementById("prog-submit"),
     // Edit Git Repo Panel
     editGitModal: document.getElementById("edit-git-modal"),
     editGitTitle: document.getElementById("edit-git-title"),
@@ -1112,7 +1135,7 @@ function getWorkspacePanels() {
         els.codeModal, els.sqlModal, els.tableModal,
         els.restModal, els.exposeModal, els.dsModal,
         els.datasheetModal, els.deriveModal, els.schemaModal,
-        els.editRestModal, els.editDsModal, els.editGitModal,
+        els.editRestModal, els.editDsModal, els.progModal, els.editGitModal,
         els.logicModal
     ].filter(Boolean);
 }
@@ -1191,6 +1214,7 @@ function getActiveDatasourceId() {
     if (kind === "sql") return id;
     if (kind === "rest" || kind === "rest-ops") return `rest:${id}`;
     if (kind === "ds") return `ds:${id}`;
+    if (kind === "prog") return `prog:${id}`;
     if (kind === "derived") return "views";
     if (kind === "git") return `git:${id}`;
     if (kind === "endpoints" || kind === "system") return "cell:system";
@@ -1245,9 +1269,11 @@ function renderDatasheetSwitcher(info) {
         const sqlN = (info.datasources || []).length;
         const restN = (info.restDatasources || []).length;
         const dsN = (info.dsDatasources || []).length;
+        const progN = (info.programmaticDatasources || []).length;
         const derN = (info.derivedDatasources || []).length;
         const parts = [`${sqlN} SQL`, `${restN} REST`];
         if (dsN > 0) parts.push(`${dsN} ds://`);
+        if (progN > 0) parts.push(`${progN} Prog`);
         parts.push(`${derN} ${derN === 1 ? "View" : "Views"}`);
         const desc = active?.description ? ` · ${active.description}` : "";
         els.datasheetMetaLine.textContent = `${parts.join(" · ")}${desc}`;
@@ -1496,6 +1522,67 @@ async function renderSidebar(info) {
                     group.appendChild(btn);
                 }
                 els.dsNav.appendChild(group);
+            }
+        }
+    }
+
+    // 3a. Programmatic Datasources (prog:<id>)
+    if (els.progNav) {
+        els.progNav.innerHTML = "";
+        const progSources = info.programmaticDatasources || [];
+        if (progSources.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "nav-empty";
+            empty.textContent = "No programmatic sources — click + Mount";
+            els.progNav.appendChild(empty);
+        } else {
+            for (const prog of progSources) {
+                const group = document.createElement("div");
+                const header = document.createElement("div");
+                header.className = "nav-group-header";
+
+                const title = document.createElement("div");
+                title.className = "nav-group-title";
+                title.textContent = `${prog.datasourceId || "prog:" + prog.id} (${prog.pluginName})`;
+                title.title = `${prog.datasourceId || "prog:" + prog.id} · ${prog.pluginName} (${prog.runtime || "jvm-inprocess"})`;
+                header.appendChild(title);
+
+                const actions = document.createElement("div");
+                actions.className = "nav-group-actions";
+                const rwBadge = document.createElement("span");
+                rwBadge.className = `ds-badge ${prog.readOnly ? "ro" : "ok"}`;
+                rwBadge.textContent = prog.readOnly ? "RO" : "RW";
+                actions.appendChild(rwBadge);
+                header.appendChild(actions);
+                group.appendChild(header);
+
+                const tRes = await apiJson(`/api/v1/programmatic/${encodeURIComponent(prog.id)}/tables`, {
+                    actionLabel: `List tables for prog:${prog.id}`,
+                    retryFn: () => loadCellInfo(),
+                    isMutation: false
+                });
+                const tables = (tRes.ok && Array.isArray(tRes.data?.tables)) ? tRes.data.tables : [];
+                prog.tables = tables;
+                if (tRes.ok && typeof tRes.data?.readOnly === "boolean") {
+                    prog.readOnly = tRes.data.readOnly;
+                    rwBadge.className = `ds-badge ${prog.readOnly ? "ro" : "ok"}`;
+                    rwBadge.textContent = prog.readOnly ? "RO" : "RW";
+                }
+                if (tables.length === 0) {
+                    const empty = document.createElement("div");
+                    empty.className = "nav-empty";
+                    empty.textContent = tRes.ok ? "No tables exposed" : "Plugin unavailable";
+                    group.appendChild(empty);
+                }
+                for (const table of tables) {
+                    const btn = document.createElement("button");
+                    btn.className = "nav-item";
+                    btn.dataset.navKey = `prog:${prog.id}:${table}`;
+                    btn.innerHTML = `<span>${escapeHtml(table)}</span><span class="col-type">${prog.readOnly ? "RO" : "RW"}</span>`;
+                    btn.addEventListener("click", () => openProgTable(prog, table));
+                    group.appendChild(btn);
+                }
+                els.progNav.appendChild(group);
             }
         }
     }
@@ -1784,7 +1871,7 @@ function canInsertOrDeleteRows() {
     if (state.activeView.kind === "rest") {
         return !state.activeView.meta?.readOnly;
     }
-    if (state.activeView.kind === "ds") {
+    if (state.activeView.kind === "ds" || state.activeView.kind === "prog") {
         if (state.activeView.meta?.readOnly) return false;
         if (state.schema && Array.isArray(state.schema.columns) && state.schema.columns.length > 0) {
             return state.schema.columns.some(c => c.editable);
@@ -1814,6 +1901,7 @@ function updateContextualControls() {
     const isRestOps = state.activeView && state.activeView.kind === "rest-ops";
     const isRest = state.activeView && state.activeView.kind === "rest";
     const isDs = Boolean(state.activeView && state.activeView.kind === "ds");
+    const isProg = Boolean(state.activeView && state.activeView.kind === "prog");
     const isDerived = Boolean(state.activeView && state.activeView.kind === "derived");
     const isGit = Boolean(state.activeView && state.activeView.kind === "git");
     if (els.editSqlBtn) {
@@ -1827,6 +1915,9 @@ function updateContextualControls() {
     }
     if (els.editDsBtn) {
         els.editDsBtn.classList.toggle("hidden", !isDs);
+    }
+    if (els.editProgBtn) {
+        els.editProgBtn.classList.toggle("hidden", !isProg);
     }
     els.openapiBtn.classList.toggle("hidden", !isEndpoints);
     els.newEndpointBtn.classList.toggle("hidden", !isEndpoints);
@@ -1933,6 +2024,7 @@ function isServerPaginatedView() {
         state.activeView.kind === "derived" ||
         state.activeView.kind === "rest" ||
         state.activeView.kind === "ds" ||
+        state.activeView.kind === "prog" ||
         state.activeView.kind === "endpoints" ||
         state.activeView.kind === "system"
     ));
@@ -2223,6 +2315,15 @@ function updateActiveSubtitle() {
             ro.textContent = "Read-Only";
             els.gridSubtitle.appendChild(ro);
         }
+    } else if (kind === "prog") {
+        const exposed = findExposedForDatasource(`prog:${id}`, table).find(r => r.enabled);
+        const directUri = `ds://${state.cellInfo.cellId}/prog:${id}/${table}`;
+        els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${table}` : directUri));
+        appendText(`· ${meta?.pluginName || "Plugin"} (${meta?.runtime || "jvm-inprocess"}) · ${countText}`);
+        const rwBadge = document.createElement("span");
+        rwBadge.className = `ds-badge ${meta?.readOnly ? "ro" : "ok"}`;
+        rwBadge.textContent = meta?.readOnly ? "Read-Only" : "Update-able";
+        els.gridSubtitle.appendChild(rwBadge);
     } else if (kind === "endpoints") {
         const exposed = findExposedForDatasource("cell:system", "Endpoints").find(r => r.enabled);
         const directUri = `ds://${state.cellInfo.cellId}/cell:system/Endpoints`;
@@ -2255,12 +2356,32 @@ function updateActiveSubtitle() {
     }
 }
 
+let pendingScrollRestoreRaf = null;
+
 function applyRestoredScroll(restoreScroll) {
+    if (pendingScrollRestoreRaf !== null) {
+        window.cancelAnimationFrame(pendingScrollRestoreRaf);
+        pendingScrollRestoreRaf = null;
+    }
     if (!restoreScroll || !els.gridContainer) return;
-    window.requestAnimationFrame(() => {
+    const targetTop = restoreScroll.scrollTop || 0;
+    const targetLeft = restoreScroll.scrollLeft || 0;
+    els.gridContainer.scrollTop = targetTop;
+    els.gridContainer.scrollLeft = targetLeft;
+    if (targetTop === 0 && targetLeft === 0) {
+        return;
+    }
+    const appliedTop = els.gridContainer.scrollTop;
+    const appliedLeft = els.gridContainer.scrollLeft;
+    pendingScrollRestoreRaf = window.requestAnimationFrame(() => {
+        pendingScrollRestoreRaf = null;
         if (!els.gridContainer) return;
-        els.gridContainer.scrollTop = restoreScroll.scrollTop || 0;
-        els.gridContainer.scrollLeft = restoreScroll.scrollLeft || 0;
+        if (els.gridContainer.scrollTop === appliedTop) {
+            els.gridContainer.scrollTop = targetTop;
+        }
+        if (els.gridContainer.scrollLeft === appliedLeft) {
+            els.gridContainer.scrollLeft = targetLeft;
+        }
     });
 }
 
@@ -2350,12 +2471,46 @@ async function openDsTable(dsSummary, tableName, options = {}) {
     return await reloadActiveViewRows({ restoreScroll });
 }
 
+async function openProgTable(progSummary, tableName, options = {}) {
+    closeAllWorkspacePanels();
+    if (typeof closeLookupDropdown === "function") closeLookupDropdown();
+    saveCurrentViewState();
+    clearBanner();
+    state.activeView = {
+        kind: "prog",
+        id: progSummary.id,
+        table: tableName,
+        meta: progSummary,
+        displayUri: options.displayUri || null
+    };
+    state.schema = null;
+    resetPendingChanges();
+    const restoreScroll = restoreViewStateOrDefault(state.activeView);
+    highlightActiveNav();
+    updateContextualControls();
+    els.paramsBar.classList.add("hidden");
+
+    return await reloadActiveViewRows({ restoreScroll });
+}
+
 async function reloadActiveViewRows(options = {}) {
     if (!state.activeView) return false;
     const { kind, id, table, meta } = state.activeView;
-    const { cursor = state.currentCursor, preserveSchema = false, preserveFilterFocus = false, restoreScroll = null, skipIfEditing = false } = options;
+    const { cursor = state.currentCursor, preserveSchema = false, preserveFilterFocus = false, restoreScroll = null, preserveScroll = false, skipIfEditing = false } = options;
     const isEditingBlocked = () => skipIfEditing && (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || Boolean(state.activeLookupDropdown));
     if (isEditingBlocked()) return false;
+    const renderAndRestore = (useFilterBody = false) => {
+        const scrollTarget = restoreScroll || (preserveScroll && els.gridContainer
+            ? { scrollTop: els.gridContainer.scrollTop, scrollLeft: els.gridContainer.scrollLeft }
+            : null);
+        if (useFilterBody) {
+            renderGridBody();
+        } else {
+            renderGrid();
+        }
+        updatePaginationBar();
+        applyRestoredScroll(scrollTarget);
+    };
     if (!preserveSchema) {
         state.lookupOptionsCache = {};
     }
@@ -2392,13 +2547,7 @@ async function reloadActiveViewRows(options = {}) {
         els.gridTitle.textContent = `${id} / ${table}`;
         updateActiveSubtitle();
         renderPluginStrip(state.schema.attachedPlugins || []);
-        if (preserveFilterFocus) {
-            renderGridBody();
-        } else {
-            renderGrid();
-        }
-        updatePaginationBar();
-        applyRestoredScroll(restoreScroll);
+        renderAndRestore(preserveFilterFocus);
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
@@ -2432,13 +2581,7 @@ async function reloadActiveViewRows(options = {}) {
         els.gridTitle.textContent = `View: ${id}`;
         updateActiveSubtitle();
         renderPluginStrip(state.schema.attachedPlugins || []);
-        if (preserveFilterFocus) {
-            renderGridBody();
-        } else {
-            renderGrid();
-        }
-        updatePaginationBar();
-        applyRestoredScroll(restoreScroll);
+        renderAndRestore(preserveFilterFocus);
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
@@ -2472,13 +2615,41 @@ async function reloadActiveViewRows(options = {}) {
         els.gridTitle.textContent = `ds:${id} / ${table}`;
         updateActiveSubtitle();
         renderPluginStrip(state.schema.attachedPlugins || []);
-        if (preserveFilterFocus) {
-            renderGridBody();
-        } else {
-            renderGrid();
+        renderAndRestore(preserveFilterFocus);
+        if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
+            window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
-        updatePaginationBar();
-        applyRestoredScroll(restoreScroll);
+        return true;
+    } else if (kind === "prog") {
+        const qs = buildServerRowsQuery(cursor, true);
+        const rowsPromise = apiJson(`/api/v1/programmatic/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${qs}`, reqMeta(`Load prog:${id} / ${table}`));
+        const schemaPromise = (preserveSchema && state.schema)
+            ? Promise.resolve({ ok: true, data: state.schema })
+            : apiJson(`/api/v1/programmatic/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/schema`, reqMeta(`Load schema for prog:${id} / ${table}`));
+
+        const [schemaRes, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
+        if (reqSeq !== state.fetchSeq || isEditingBlocked()) return false;
+
+        if (!schemaRes.ok || !rowsRes.ok) {
+            if (!schemaRes.networkError && !rowsRes.networkError) {
+                const errPayload = rowsRes.ok ? schemaRes.data : rowsRes.data;
+                const errStatus = rowsRes.ok ? schemaRes.status : rowsRes.status;
+                showBanner("error", `Failed to load programmatic datasource: ${formatApiErrorMessage(errPayload, errStatus)}`);
+            }
+            return false;
+        }
+
+        state.schema = schemaRes.data;
+        state.rows = rowsRes.data.rows || [];
+        state.pageInfo = rowsRes.data.pageInfo || null;
+        state.loadingMore = false;
+        state.virtualStart = 0;
+        state.virtualEnd = 0;
+        updateContextualControls();
+        els.gridTitle.textContent = `prog:${id} / ${table}`;
+        updateActiveSubtitle();
+        renderPluginStrip(state.schema.attachedPlugins || []);
+        renderAndRestore(preserveFilterFocus);
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
@@ -2550,13 +2721,7 @@ async function reloadActiveViewRows(options = {}) {
         els.gridTitle.textContent = "cell:system / Endpoints";
         updateActiveSubtitle();
         renderPluginStrip(state.schema.attachedPlugins || []);
-        if (preserveFilterFocus) {
-            renderGridBody();
-        } else {
-            renderGrid();
-        }
-        updatePaginationBar();
-        applyRestoredScroll(restoreScroll);
+        renderAndRestore(preserveFilterFocus);
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
@@ -2588,13 +2753,7 @@ async function reloadActiveViewRows(options = {}) {
         els.gridTitle.textContent = `cell:system / ${table}`;
         updateActiveSubtitle();
         renderPluginStrip(state.schema.attachedPlugins || []);
-        if (preserveFilterFocus) {
-            renderGridBody();
-        } else {
-            renderGrid();
-        }
-        updatePaginationBar();
-        applyRestoredScroll(restoreScroll);
+        renderAndRestore(preserveFilterFocus);
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
@@ -2626,16 +2785,12 @@ async function reloadActiveViewRows(options = {}) {
         els.gridTitle.textContent = `git:${id} / ${table}`;
         updateActiveSubtitle();
         renderPluginStrip([]);
-        renderGrid();
-        updatePaginationBar();
-        applyRestoredScroll(restoreScroll);
+        renderAndRestore(false);
         return true;
     } else if (kind === "rest-ops") {
         updateActiveSubtitle();
         state.pageInfo = null;
-        renderGrid();
-        updatePaginationBar();
-        applyRestoredScroll(restoreScroll);
+        renderAndRestore(false);
         return true;
     }
     return false;
@@ -2701,6 +2856,8 @@ async function loadNextInfiniteChunk() {
             url = `/api/v1/views/${encodeURIComponent(id)}/rows${qs}`;
         } else if (kind === "ds") {
             url = `/api/v1/ds/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${qs}`;
+        } else if (kind === "prog") {
+            url = `/api/v1/programmatic/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${qs}`;
         } else if (kind === "endpoints" || kind === "system") {
             url = `/api/v1/system/tables/${encodeURIComponent(table)}/rows${qs}`;
         } else {
@@ -2985,6 +3142,7 @@ function isEditableView() {
     return (
         state.activeView.kind === "rest" ||
         (state.activeView.kind === "ds" && !state.activeView.meta?.readOnly) ||
+        (state.activeView.kind === "prog" && !state.activeView.meta?.readOnly) ||
         state.activeView.kind === "endpoints" ||
         (state.activeView.kind === "system" && !state.activeView.meta?.readOnly)
     );
@@ -4728,6 +4886,9 @@ function buildMutationRowUrl(kind, id, table, pk = null) {
     if (kind === "ds") {
         return `/api/v1/ds/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${pkSuffix}`;
     }
+    if (kind === "prog") {
+        return `/api/v1/programmatic/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${pkSuffix}`;
+    }
     if (kind === "rest") {
         return `/api/v1/rest/${encodeURIComponent(id)}/resources/${encodeURIComponent(table)}/rows${pkSuffix}`;
     }
@@ -6038,6 +6199,13 @@ function datasourceSupportsSqlQuery(datasourceId, kind) {
         );
         return Boolean(ds && ds.allowQuery);
     }
+    if (kind === "PROGRAMMATIC") {
+        const bare = String(datasourceId || "").replace(/^prog:/i, "");
+        const prog = (state.cellInfo?.programmaticDatasources || []).find(
+            p => String(p.id || "").toLowerCase() === bare.toLowerCase()
+        );
+        return Boolean(prog && prog.supportsQuery);
+    }
     return false;
 }
 
@@ -6094,6 +6262,18 @@ async function fetchTablesForDatasource(datasourceId, preselectedTables = []) {
         const bare = datasourceId.slice(3);
         const ds = (state.cellInfo?.dsDatasources || []).find(d => d.id.toLowerCase() === bare.toLowerCase());
         return ds?.tables || [];
+    }
+    if (lower.startsWith("prog:")) {
+        const bare = datasourceId.slice(5);
+        const prog = (state.cellInfo?.programmaticDatasources || []).find(p => p.id.toLowerCase() === bare.toLowerCase());
+        if (prog && Array.isArray(prog.tables)) {
+            return prog.tables;
+        }
+        const res = await apiJson(`/api/v1/programmatic/${encodeURIComponent(bare)}/tables`, {
+            actionLabel: `Load tables for 'prog:${bare}'`,
+            isMutation: false
+        });
+        return (res.ok && Array.isArray(res.data?.tables)) ? res.data.tables : [];
     }
     if (lower.startsWith("git:")) {
         return ["Commits", "Branches", "Source_Files"];
@@ -6173,6 +6353,13 @@ function populateExposeDatasourceSelect(defaultDatasourceId = null) {
             value: ds.datasourceId || `ds:${ds.id}`,
             label: `${ds.datasourceId || "ds:" + ds.id} (ds:// · ${ds.cellId})`,
             kind: "DS"
+        });
+    }
+    for (const prog of info.programmaticDatasources || []) {
+        options.push({
+            value: prog.datasourceId || `prog:${prog.id}`,
+            label: `${prog.datasourceId || "prog:" + prog.id} (Programmatic · ${prog.pluginName})`,
+            kind: "PROGRAMMATIC"
         });
     }
     if ((info.derivedDatasources || []).length > 0) {
@@ -6976,6 +7163,13 @@ function listAllDatasourcesForDerivation(excludeDerivedId = null) {
             queryable: Boolean(ds.allowQuery)
         });
     }
+    for (const prog of info.programmaticDatasources || []) {
+        items.push({
+            id: prog.datasourceId || `prog:${prog.id}`,
+            label: `${prog.datasourceId || "prog:" + prog.id} (Programmatic)`,
+            queryable: Boolean(prog.supportsQuery)
+        });
+    }
     const viewNames = (info.derivedDatasources || []).filter(
         d => !excludeDerivedId || d.id.toLowerCase() !== excludeDerivedId.toLowerCase()
     );
@@ -7131,6 +7325,8 @@ async function fetchColumnsForDatasourceTable(datasourceId, tableName) {
         url = `/api/v1/rest/${encodeURIComponent(datasourceId.slice(5))}/resources/${encodeURIComponent(tableName)}/schema`;
     } else if (lower.startsWith("ds:")) {
         url = `/api/v1/ds/${encodeURIComponent(datasourceId.slice(3))}/tables/${encodeURIComponent(tableName)}/schema`;
+    } else if (lower.startsWith("prog:")) {
+        url = `/api/v1/programmatic/${encodeURIComponent(datasourceId.slice(5))}/tables/${encodeURIComponent(tableName)}/schema`;
     } else if (lower.startsWith("git:")) {
         url = `/api/v1/logic/repos/${encodeURIComponent(datasourceId.slice(4))}/tables/${encodeURIComponent(tableName)}/schema`;
     } else {
@@ -8134,6 +8330,9 @@ function getAllDatasourcesForLookupConfig() {
     for (const ext of (info.externalDatasources || [])) {
         out.push({ id: `ds:${ext.id}`, label: `ds:// ${ext.id}`, tables: ext.tables || [] });
     }
+    for (const prog of (info.programmaticDatasources || [])) {
+        out.push({ id: `prog:${prog.id}`, label: `Programmatic: prog:${prog.id}`, tables: prog.tables || [] });
+    }
     if (info.systemDatasource) {
         out.push({
             id: info.systemDatasource.id || "cell:system",
@@ -9073,6 +9272,215 @@ async function submitEditDs() {
     showBanner("ok", `Updated linked resource ds:${id}.`);
 }
 
+function setProgError(msg = "") {
+    if (!els.progError) return;
+    if (!msg) {
+        els.progError.textContent = "";
+        els.progError.classList.add("hidden");
+    } else {
+        els.progError.textContent = msg;
+        els.progError.classList.remove("hidden");
+    }
+}
+
+function populateProgPluginDatalist() {
+    if (!els.progPluginDatalist) return;
+    const names = state.cellInfo?.plugins || [];
+    els.progPluginDatalist.innerHTML = "";
+    for (const name of names) {
+        const opt = document.createElement("option");
+        opt.value = name;
+        els.progPluginDatalist.appendChild(opt);
+    }
+}
+
+function openProgModal(progSummary = null) {
+    if (!els.progModal) return;
+    populateProgPluginDatalist();
+    const editing = Boolean(progSummary && progSummary.id);
+    state.progEditingId = editing ? progSummary.id : null;
+
+    if (els.progModalTitle) {
+        els.progModalTitle.textContent = editing
+            ? `Edit Programmatic Datasource · prog:${progSummary.id}`
+            : "Mount Programmatic Datasource";
+    }
+    if (els.progRenameWrap) {
+        els.progRenameWrap.classList.toggle("hidden", !editing);
+    }
+    if (els.progRenameInput) {
+        els.progRenameInput.value = editing ? progSummary.id : "";
+    }
+    if (els.progId) {
+        els.progId.value = editing ? progSummary.id : "";
+        els.progId.disabled = editing;
+    }
+    if (els.progPlugin) {
+        els.progPlugin.value = editing ? (progSummary.pluginName || "") : "";
+    }
+    if (els.progRuntime) {
+        els.progRuntime.value = editing ? (progSummary.runtime || "jvm-inprocess") : "jvm-inprocess";
+    }
+    if (els.progDescription) {
+        els.progDescription.value = editing ? (progSummary.description || "") : "";
+    }
+    if (els.progGitRepo) {
+        els.progGitRepo.value = editing ? (progSummary.gitRepo || "") : "";
+    }
+    if (els.progGitCommit) {
+        els.progGitCommit.value = editing ? (progSummary.gitCommitHash || "") : "";
+    }
+    if (els.progReadonly) {
+        els.progReadonly.checked = editing ? Boolean(progSummary.configuredReadOnly ?? progSummary.readOnly) : false;
+    }
+    if (els.progConfigJson) {
+        const cfgObj = editing && progSummary.config ? progSummary.config : {};
+        els.progConfigJson.value = JSON.stringify(cfgObj, null, 2);
+    }
+    if (els.progDeleteBtn) {
+        els.progDeleteBtn.classList.toggle("hidden", !editing);
+    }
+    if (els.progSubmit) {
+        els.progSubmit.textContent = editing ? "Save Changes" : "Mount Datasource";
+    }
+    setProgError("");
+    openWorkspacePanel(els.progModal);
+}
+
+async function submitProgModal() {
+    setProgError("");
+    const id = (state.progEditingId || els.progId?.value || "").trim().replace(/^prog:/i, "");
+    const pluginName = (els.progPlugin?.value || "").trim();
+    const runtime = (els.progRuntime?.value || "jvm-inprocess").trim();
+    const description = (els.progDescription?.value || "").trim();
+    const gitRepo = (els.progGitRepo?.value || "").trim();
+    const gitCommitHash = (els.progGitCommit?.value || "").trim();
+    const readOnly = Boolean(els.progReadonly?.checked);
+
+    if (!id) {
+        setProgError("Datasource ID is required.");
+        return;
+    }
+    if (!pluginName) {
+        setProgError("Plugin Name is required.");
+        return;
+    }
+    let configObj = {};
+    const rawConfig = (els.progConfigJson?.value || "").trim();
+    if (rawConfig) {
+        try {
+            configObj = JSON.parse(rawConfig);
+        } catch (err) {
+            setProgError(`Invalid config JSON: ${err.message}`);
+            return;
+        }
+    }
+
+    const editingId = state.progEditingId;
+    const body = {
+        id,
+        pluginName,
+        runtime,
+        description: description || null,
+        gitRepo: gitRepo || null,
+        gitCommitHash: gitCommitHash || null,
+        readOnly,
+        config: configObj
+    };
+
+    const res = editingId
+        ? await apiJson(`/api/v1/programmatic/${encodeURIComponent(editingId)}`, {
+            method: "PATCH",
+            body: JSON.stringify(body),
+            actionLabel: `Update prog:${editingId}`,
+            retryFn: () => submitProgModal(),
+            isMutation: true
+        })
+        : await apiJson("/api/v1/programmatic", {
+            method: "POST",
+            body: JSON.stringify(body),
+            actionLabel: `Mount prog:${id}`,
+            retryFn: () => submitProgModal(),
+            isMutation: true
+        });
+
+    if (!res.ok) {
+        setProgError(formatApiErrorMessage(res.data, res.status));
+        return;
+    }
+
+    closeWorkspacePanel(els.progModal);
+    await loadCellInfo({ autoOpenDefault: false });
+    const saved = (state.cellInfo?.programmaticDatasources || []).find(p => p.id === (res.data?.id || id));
+    if (saved && Array.isArray(saved.tables) && saved.tables.length > 0) {
+        const targetTable = (editingId && state.activeView?.kind === "prog" && state.activeView.id === editingId)
+            ? (state.activeView.table || saved.tables[0])
+            : saved.tables[0];
+        await openProgTable(saved, targetTable);
+    }
+    showBanner("ok", `${editingId ? "Updated" : "Mounted"} programmatic datasource prog:${id}.`);
+}
+
+async function renameProgDatasource() {
+    const id = state.progEditingId;
+    if (!id) return;
+    const newId = (els.progRenameInput?.value || "").trim().replace(/^prog:/i, "");
+    setProgError("");
+    if (!newId) {
+        setProgError("Enter a new programmatic datasource ID before renaming.");
+        return;
+    }
+    const wasActive = state.activeView && state.activeView.kind === "prog" && state.activeView.id === id;
+    const prevTable = state.activeView?.table || null;
+    const res = await runWithRenameLiveGuard(() => apiJson(`/api/v1/programmatic/${encodeURIComponent(id)}/rename`, {
+        method: "POST",
+        body: JSON.stringify({ newId }),
+        actionLabel: `Rename prog:${id} to prog:${newId}`,
+        retryFn: () => renameProgDatasource(),
+        isMutation: true
+    }));
+    if (!res.ok) {
+        setProgError(formatApiErrorMessage(res.data, res.status));
+        return;
+    }
+    const finalId = res.data.bareNewId || newId;
+    migrateDatasourceViewStateKeys(["prog"], id, finalId);
+    closeWorkspacePanel(els.progModal);
+    await loadCellInfo({ autoOpenDefault: !wasActive });
+    if (wasActive) {
+        const updated = (state.cellInfo?.programmaticDatasources || []).find(p => p.id === finalId);
+        if (updated) {
+            const targetTable = prevTable || (updated.tables || [])[0];
+            if (targetTable) await openProgTable(updated, targetTable);
+        }
+    }
+    const refsTotal = res.data.updatedReferences?.total || 0;
+    showBanner("ok", `Renamed programmatic datasource 'prog:${id}' to 'prog:${finalId}' (${refsTotal} internal reference(s) updated).`);
+}
+
+async function deleteProgDatasource() {
+    const id = state.progEditingId;
+    if (!id) return;
+    setProgError("");
+    const res = await apiJson(`/api/v1/programmatic/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        actionLabel: `Unmount prog:${id}`,
+        retryFn: () => deleteProgDatasource(),
+        isMutation: true
+    });
+    if (!res.ok) {
+        setProgError(formatApiErrorMessage(res.data, res.status));
+        return;
+    }
+    closeWorkspacePanel(els.progModal);
+    const wasActive = state.activeView && state.activeView.kind === "prog" && state.activeView.id === id;
+    await loadCellInfo({ autoOpenDefault: wasActive });
+    if (wasActive && !state.activeView) {
+        clearWorkspaceGrid();
+    }
+    showBanner("ok", `Unmounted programmatic datasource prog:${id}.`);
+}
+
 function setEditGitError(msg = "") {
     if (!els.editGitError) return;
     if (!msg) {
@@ -9216,6 +9624,14 @@ if (els.editDsBtn) {
         }
     });
 }
+if (els.editProgBtn) {
+    els.editProgBtn.addEventListener("click", () => {
+        if (state.activeView && state.activeView.kind === "prog") {
+            const current = (state.cellInfo?.programmaticDatasources || []).find(p => p.id === state.activeView.id) || state.activeView.meta;
+            if (current) openProgModal(current);
+        }
+    });
+}
 if (els.refreshDerivedBtn) {
     els.refreshDerivedBtn.addEventListener("click", () => {
         if (state.activeView && state.activeView.kind === "derived") {
@@ -9251,6 +9667,9 @@ els.connectSqlBtn.addEventListener("click", openConnectSqlModal);
 els.linkRestBtn.addEventListener("click", openLinkRestModal);
 if (els.linkDsBtn) {
     els.linkDsBtn.addEventListener("click", openLinkDsModal);
+}
+if (els.linkProgBtn) {
+    els.linkProgBtn.addEventListener("click", () => openProgModal(null));
 }
 if (els.deriveDsBtn) {
     els.deriveDsBtn.addEventListener("click", () => void openCreateDerivedModal());
@@ -9583,6 +10002,12 @@ if (els.editDsDeleteBtn) {
         }
     });
 }
+
+// Programmatic Datasource panel events
+if (els.progModalClose) els.progModalClose.addEventListener("click", () => closeWorkspacePanel(els.progModal));
+if (els.progSubmit) els.progSubmit.addEventListener("click", () => void submitProgModal());
+if (els.progRenameBtn) els.progRenameBtn.addEventListener("click", () => void renameProgDatasource());
+if (els.progDeleteBtn) els.progDeleteBtn.addEventListener("click", () => void deleteProgDatasource());
 
 // Edit Git Repo panel events
 if (els.editGitClose) els.editGitClose.addEventListener("click", () => closeWorkspacePanel(els.editGitModal));
@@ -9930,7 +10355,7 @@ function handleIncomingStreamEvent(evt) {
             return;
         }
         if (shouldRefreshGrid && state.activeView) {
-            void reloadActiveViewRows({ preserveSchema: true, skipIfEditing: true });
+            void reloadActiveViewRows({ preserveSchema: true, skipIfEditing: true, preserveScroll: true });
         }
     }, 180);
 }
@@ -10366,6 +10791,10 @@ function getCurrentResourceUri() {
         }
         return `ds://${cellId}/ds:${id}/${table}`;
     }
+    if (kind === "prog") {
+        const exposed = findExposedForDatasource(`prog:${id}`, table).find(r => r.enabled);
+        return exposed ? `${exposed.resourceUri}/${table}` : `ds://${cellId}/prog:${id}/${table}`;
+    }
     return `ds://${cellId}/datasheets/${state.cellInfo.activeDatasheet?.id || "default"}`;
 }
 
@@ -10463,6 +10892,11 @@ function renderLocationDatalist(info) {
                     : base;
                 addOption(targetUri, `Peer ds:// (${ds.id}): ${table}`);
             }
+        }
+    }
+    for (const prog of info.programmaticDatasources || []) {
+        for (const table of prog.tables || []) {
+            addOption(`ds://${cellId}/prog:${prog.id}/${table}`, `Programmatic: prog:${prog.id} / ${table}`);
         }
     }
     for (const res of info.exposedResources || []) {
@@ -10621,6 +11055,41 @@ async function openDatasourceTarget(dsIdArg, tableArg = null, options = {}) {
             return { ok: false, error: table ? `Table '${table}' was not found in ds:${linked.id}.` : `Linked datasource ds:${linked.id} has no tables.` };
         }
         const loaded = await openDsTable(linked, matched, { displayUri });
+        return { ok: Boolean(loaded) };
+    }
+
+    if (dsLower.startsWith("prog:")) {
+        const progArg = dsId.slice("prog:".length);
+        const prog = (info.programmaticDatasources || []).find(
+            p => String(p.id).toLowerCase() === progArg.toLowerCase()
+                || String(p.datasourceId || "").toLowerCase() === dsLower
+        );
+        if (!prog) {
+            const ren = findRecordedRenameAdvisory(dsId);
+            if (ren) {
+                return { ok: false, error: ren.advice || `Programmatic datasource '${dsId}' was renamed to '${ren.newId}'.` };
+            }
+            return { ok: false, error: `Programmatic datasource 'prog:${progArg}' was not found in this Datasheet.` };
+        }
+        let tables = Array.isArray(prog.tables) ? prog.tables : null;
+        if (!tables || (table && !tables.some(t => String(t).toLowerCase() === table.toLowerCase()))) {
+            const tRes = await apiJson(`/api/v1/programmatic/${encodeURIComponent(prog.id)}/tables`, {
+                actionLabel: `List tables for prog:${prog.id}`,
+                isMutation: false
+            });
+            if (tRes.ok && Array.isArray(tRes.data?.tables)) {
+                tables = tRes.data.tables;
+                prog.tables = tables;
+            }
+        }
+        tables = tables || [];
+        const matched = table
+            ? tables.find(t => String(t).toLowerCase() === table.toLowerCase())
+            : tables[0];
+        if (!matched) {
+            return { ok: false, error: table ? `Table '${table}' was not found in prog:${prog.id}.` : `Programmatic datasource prog:${prog.id} has no tables.` };
+        }
+        const loaded = await openProgTable(prog, matched, { displayUri });
         return { ok: Boolean(loaded) };
     }
 

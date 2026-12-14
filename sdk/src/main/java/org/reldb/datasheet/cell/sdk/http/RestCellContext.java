@@ -80,9 +80,14 @@ public class RestCellContext implements CellContext {
                 body.put("transactionId", activeTransactionId);
             }
             String json = objectMapper.writeValueAsString(body);
-            URI uri = isExternalDsDatasource(datasourceId)
-                    ? URI.create(cellApiBaseUrl + "/api/v1/ds/" + encode(stripDsPrefix(datasourceId)) + "/query")
-                    : URI.create(cellApiBaseUrl + "/api/v1/datasources/" + encode(datasourceId) + "/query");
+            URI uri;
+            if (isExternalDsDatasource(datasourceId)) {
+                uri = URI.create(cellApiBaseUrl + "/api/v1/ds/" + encode(stripDsPrefix(datasourceId)) + "/query");
+            } else if (isProgrammaticDatasource(datasourceId)) {
+                uri = URI.create(cellApiBaseUrl + "/api/v1/programmatic/" + encode(stripProgPrefix(datasourceId)) + "/query");
+            } else {
+                uri = URI.create(cellApiBaseUrl + "/api/v1/datasources/" + encode(datasourceId) + "/query");
+            }
             HttpRequest.Builder req = HttpRequest.newBuilder(uri)
                     .header("Content-Type", "application/json")
                     .timeout(Duration.ofSeconds(15))
@@ -116,6 +121,9 @@ public class RestCellContext implements CellContext {
                         + "/resources/" + encode(tableName) + "/schema");
             } else if (isExternalDsDatasource(datasourceId)) {
                 uri = URI.create(cellApiBaseUrl + "/api/v1/ds/" + encode(stripDsPrefix(datasourceId))
+                        + "/tables/" + encode(tableName) + "/schema");
+            } else if (isProgrammaticDatasource(datasourceId)) {
+                uri = URI.create(cellApiBaseUrl + "/api/v1/programmatic/" + encode(stripProgPrefix(datasourceId))
                         + "/tables/" + encode(tableName) + "/schema");
             } else {
                 uri = URI.create(cellApiBaseUrl + "/api/v1/datasources/" + encode(datasourceId)
@@ -298,6 +306,10 @@ public class RestCellContext implements CellContext {
             return cellApiBaseUrl + "/api/v1/ds/" + encode(stripDsPrefix(datasourceId))
                     + "/tables/" + encode(tableName) + "/rows";
         }
+        if (isProgrammaticDatasource(datasourceId)) {
+            return cellApiBaseUrl + "/api/v1/programmatic/" + encode(stripProgPrefix(datasourceId))
+                    + "/tables/" + encode(tableName) + "/rows";
+        }
         return cellApiBaseUrl + "/api/v1/datasources/" + encode(datasourceId)
                 + "/tables/" + encode(tableName) + "/rows";
     }
@@ -336,6 +348,14 @@ public class RestCellContext implements CellContext {
 
     private static String stripDsPrefix(String datasourceId) {
         return datasourceId.substring("ds:".length());
+    }
+
+    private static boolean isProgrammaticDatasource(String datasourceId) {
+        return datasourceId != null && datasourceId.toLowerCase().startsWith("prog:");
+    }
+
+    private static String stripProgPrefix(String datasourceId) {
+        return datasourceId.substring("prog:".length());
     }
 
     private static String stripTrailingSlash(String url) {

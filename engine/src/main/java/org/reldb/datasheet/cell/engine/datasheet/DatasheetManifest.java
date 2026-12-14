@@ -10,6 +10,7 @@ import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
 import org.reldb.datasheet.cell.engine.execution.PluginHook;
 import org.reldb.datasheet.cell.engine.lookup.ColumnLookupConfig;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
+import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.cell.engine.resource.ExposedDatasourceResource;
 import org.reldb.datasheet.cell.engine.resource.ExternalDsConfig;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceConfig;
@@ -41,7 +42,8 @@ public record DatasheetManifest(
         @JsonProperty("endpoints") List<EndpointDefinition> endpoints,
         @JsonProperty("peers") List<CellRegistry.PeerCell> peers,
         @JsonProperty("lookups") List<ColumnLookupConfig> lookups,
-        @JsonProperty("datasourceRenames") List<DatasourceRenameRecord> datasourceRenames) {
+        @JsonProperty("datasourceRenames") List<DatasourceRenameRecord> datasourceRenames,
+        @JsonProperty("programmaticDatasources") List<ProgrammaticDatasourceConfig> programmaticDatasources) {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -75,6 +77,29 @@ public record DatasheetManifest(
         peers = peers == null ? List.of() : List.copyOf(peers);
         lookups = lookups == null ? List.of() : List.copyOf(lookups);
         datasourceRenames = datasourceRenames == null ? List.of() : List.copyOf(datasourceRenames);
+        programmaticDatasources = programmaticDatasources == null ? List.of() : List.copyOf(programmaticDatasources);
+    }
+
+    public DatasheetManifest(
+            String id,
+            String name,
+            String description,
+            String createdAt,
+            String updatedAt,
+            List<DatasourceConfig> sqlDatasources,
+            List<RestDatasourceConfig> restDatasources,
+            List<ExternalDsConfig> dsDatasources,
+            List<DerivedDatasourceConfig> derivedDatasources,
+            List<GitRepoSpec> gitRepos,
+            List<ExposedDatasourceResource> exposedResources,
+            List<PluginHook> hooks,
+            List<EndpointDefinition> endpoints,
+            List<CellRegistry.PeerCell> peers,
+            List<ColumnLookupConfig> lookups,
+            List<DatasourceRenameRecord> datasourceRenames) {
+        this(id, name, description, createdAt, updatedAt,
+                sqlDatasources, restDatasources, dsDatasources, derivedDatasources,
+                gitRepos, exposedResources, hooks, endpoints, peers, lookups, datasourceRenames, List.of());
     }
 
     public DatasheetManifest(
@@ -123,7 +148,7 @@ public record DatasheetManifest(
         return new DatasheetManifest(
                 id, name, description, now, now,
                 List.of(), List.of(), List.of(), List.of(),
-                List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
+                List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
     }
 
     /**
@@ -161,7 +186,7 @@ public record DatasheetManifest(
         return new DatasheetManifest(
                 id, name, description, createdAt, updatedAt,
                 safeSql, safeRest, dsDatasources, derivedDatasources,
-                gitRepos, exposedResources, hooks, endpoints, peers, lookups, datasourceRenames);
+                gitRepos, exposedResources, hooks, endpoints, peers, lookups, datasourceRenames, programmaticDatasources);
     }
 
     private static boolean isSensitiveHeader(String name) {

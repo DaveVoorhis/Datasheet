@@ -24,6 +24,9 @@ import org.reldb.datasheet.cell.engine.lookup.ColumnLookupConfig;
 import org.reldb.datasheet.cell.engine.lookup.LookupRegistry;
 import org.reldb.datasheet.cell.engine.migration.LiquibaseMigrationService;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
+import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDataService;
+import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceCatalog;
+import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.cell.engine.resource.ExposedDatasourceResource;
 import org.reldb.datasheet.cell.engine.resource.ExposedResourceService;
 import org.reldb.datasheet.cell.engine.resource.ExternalDsCatalog;
@@ -85,6 +88,10 @@ public class DatasheetManager {
     private volatile LookupRegistry lookupRegistry;
     @Setter
     private volatile LiquibaseMigrationService migrationService;
+    @Setter
+    private volatile ProgrammaticDatasourceCatalog programmaticCatalog;
+    @Setter
+    private volatile ProgrammaticDataService programmaticDataService;
 
     @Getter
     private volatile String activeId = DEFAULT_DATASHEET_ID;
@@ -118,11 +125,24 @@ public class DatasheetManager {
         applyDatasheetPaths(defaultDir);
 
         if (config.bootstrapDemo()) {
-            DemoBootstrapper.bootstrap(
-                    defaultDir, catalog, jdbcDataService, gitManager, hookRegistry, manifestLoader, runtimeMode);
+            DemoBootstrapper.bootstrap(new DemoBootstrapper.BootstrapContext(
+                    defaultDir,
+                    config.cellId(),
+                    catalog,
+                    jdbcDataService,
+                    restCatalog,
+                    externalDsCatalog,
+                    derivedCatalog,
+                    derivedDataService,
+                    exposedResourceService,
+                    programmaticCatalog,
+                    gitManager,
+                    hookRegistry,
+                    manifestLoader,
+                    runtimeMode));
             this.activeId = DEFAULT_DATASHEET_ID;
-            this.activeName = "Inventory Demo";
-            this.activeDescription = "Seeded vertical-slice datasheet with Inventory SQLite DB, PriceGuardPlugin, and hosted REST endpoints";
+            this.activeName = "Inventory & Operations Demo";
+            this.activeDescription = "Multi-datasource demo workspace: SQL FK schemas (demo-sqlite, finance-sqlite), programmatic plugins, loopback REST APIs, linked ds:// feeds, SQL/Graph/QBE Views, and polyglot Git repos";
             this.activeCreatedAt = Instant.now().toString();
             persistActive();
             writeActiveIdPointer(DEFAULT_DATASHEET_ID);
@@ -193,6 +213,7 @@ public class DatasheetManager {
                 item.put("gitCount", m.gitRepos().size());
                 item.put("hookCount", m.hooks().size());
                 item.put("endpointCount", m.endpoints().size());
+                item.put("programmaticCount", m.programmaticDatasources().size());
                 out.add(item);
             } catch (Exception e) {
                 log.warn("Failed reading datasheet manifest {}: {}", file, e.getMessage());
@@ -251,7 +272,8 @@ public class DatasheetManager {
                     current.endpoints(),
                     current.peers(),
                     current.lookups(),
-                    current.datasourceRenames());
+                    current.datasourceRenames(),
+                    current.programmaticDatasources());
         } else {
             created = DatasheetManifest.empty(cleanId, name, description);
         }
@@ -310,7 +332,8 @@ public class DatasheetManager {
                         loaded.endpoints(),
                         loaded.peers(),
                         loaded.lookups(),
-                        loaded.datasourceRenames());
+                        loaded.datasourceRenames(),
+                        loaded.programmaticDatasources());
         if (!cleanId.equals(loaded.id())) {
             writeManifestFile(normalized, normalizedDir);
         }
@@ -368,7 +391,8 @@ public class DatasheetManager {
                 existing.endpoints(),
                 existing.peers(),
                 existing.lookups(),
-                existing.datasourceRenames());
+                existing.datasourceRenames(),
+                existing.programmaticDatasources());
         writeManifestFile(updated, dataDirFor(cleanId));
         return updated;
     }
@@ -436,7 +460,8 @@ public class DatasheetManager {
                 incoming.endpoints(),
                 incoming.peers(),
                 incoming.lookups(),
-                incoming.datasourceRenames());
+                incoming.datasourceRenames(),
+                incoming.programmaticDatasources());
         writeManifestFile(normalized, targetDir);
         if (activate) {
             if (cleanId.equals(activeId)) {
@@ -496,7 +521,8 @@ public class DatasheetManager {
                 endpointRegistry.listNonGitManaged(),
                 cellRegistry.listPeersExcluding(config.cellId()),
                 lookupRegistry != null ? lookupRegistry.listAll() : List.of(),
-                List.copyOf(activeRenames));
+                List.copyOf(activeRenames),
+                programmaticCatalog != null ? programmaticCatalog.listConfigs() : List.of());
     }
 
     private void hydrateManifest(DatasheetManifest manifest) {
@@ -511,6 +537,12 @@ public class DatasheetManager {
         endpointRegistry.clear();
         externalDsCatalog.clear();
         restCatalog.clear();
+        if (programmaticDataService != null) {
+            programmaticDataService.clearCache();
+        }
+        if (programmaticCatalog != null) {
+            programmaticCatalog.clear();
+        }
         catalog.clear();
         gitManager.clear();
         cellRegistry.clearNonSelf(config.cellId());
@@ -584,6 +616,17 @@ public class DatasheetManager {
                 externalDsCatalog.register(ds);
             } catch (Exception e) {
                 log.warn("Failed restoring ds:// datasource '{}' in datasheet '{}': {}", ds.id(), manifest.id(), e.getMessage());
+            }
+        }
+
+        if (programmaticCatalog != null) {
+            for (ProgrammaticDatasourceConfig prog : manifest.programmaticDatasources()) {
+                try {
+                    programmaticCatalog.register(prog);
+                } catch (Exception e) {
+                    log.warn("Failed restoring programmatic datasource '{}' in datasheet '{}': {}",
+                            prog.id(), manifest.id(), e.getMessage());
+                }
             }
         }
 
@@ -744,6 +787,29 @@ public class DatasheetManager {
                 oldRecordId = oldCanonicalDs;
                 newRecordId = newCanonicalDs;
             }
+            case "PROGRAMMATIC" -> {
+                if (programmaticCatalog == null) {
+                    throw new IllegalStateException("Programmatic datasource catalog is unavailable");
+                }
+                var oldCfg = programmaticCatalog.get(oldId);
+                if (oldCfg.id().equals(cleanNew)) {
+                    return Map.of(
+                            "status", "unchanged",
+                            "kind", "PROGRAMMATIC",
+                            "oldId", oldCfg.fullDatasourceId(),
+                            "newId", "prog:" + cleanNew,
+                            "updatedReferences", Map.of("total", 0));
+                }
+                var newCfg = programmaticCatalog.rename(oldCfg.id(), cleanNew);
+                if (programmaticDataService != null) {
+                    programmaticDataService.invalidateCache(oldCfg.id());
+                    programmaticDataService.invalidateCache(newCfg.id());
+                }
+                oldCanonicalDs = oldCfg.fullDatasourceId();
+                newCanonicalDs = newCfg.fullDatasourceId();
+                oldRecordId = oldCanonicalDs;
+                newRecordId = newCanonicalDs;
+            }
             default -> throw new IllegalArgumentException("Unsupported datasource kind for rename: " + kind);
         }
 
@@ -856,7 +922,10 @@ public class DatasheetManager {
         if (lower.startsWith("views/") || lower.startsWith("views:")) {
             return findDatasourceRename("VIEW", trimmed);
         }
-        for (String candidateKind : List.of("SQL", "REST", "DS", "VIEW", "GIT")) {
+        if (lower.startsWith("prog:")) {
+            return findDatasourceRename("PROGRAMMATIC", trimmed);
+        }
+        for (String candidateKind : List.of("SQL", "REST", "DS", "PROGRAMMATIC", "VIEW", "GIT")) {
             Optional<DatasourceRenameRecord> found = findDatasourceRename(candidateKind, trimmed);
             if (found.isPresent()) {
                 return found;
@@ -901,6 +970,7 @@ public class DatasheetManager {
             case "REST" -> restCatalog.contains(requestedId);
             case "DS" -> externalDsCatalog.contains(requestedId);
             case "VIEW" -> derivedCatalog.contains(stripViewPrefix(requestedId));
+            case "PROGRAMMATIC" -> programmaticCatalog != null && programmaticCatalog.contains(requestedId);
             case "GIT" -> gitManager.listRepositories().stream()
                     .anyMatch(r -> r.equalsIgnoreCase(GitRepositoryManager.normalizeRepoName(requestedId)));
             default -> false;
@@ -915,6 +985,7 @@ public class DatasheetManager {
                 case "REST" -> "REST";
                 case "DS", "EXTERNAL_DS" -> "DS";
                 case "VIEW", "DERIVED", "VIEWS" -> "VIEW";
+                case "PROGRAMMATIC", "PROG" -> "PROGRAMMATIC";
                 case "GIT" -> "GIT";
                 default -> throw new IllegalArgumentException("Unknown datasource kind: " + kindHint);
             };
@@ -924,10 +995,12 @@ public class DatasheetManager {
         if (lower.startsWith("rest:")) return "REST";
         if (lower.startsWith("ds:")) return "DS";
         if (lower.startsWith("git:")) return "GIT";
+        if (lower.startsWith("prog:")) return "PROGRAMMATIC";
         if (lower.startsWith("views/") || lower.startsWith("views:")) return "VIEW";
         if (catalog.existsIgnoreCase(trimmed)) return "SQL";
         if (restCatalog.contains(trimmed)) return "REST";
         if (externalDsCatalog.contains(trimmed)) return "DS";
+        if (programmaticCatalog != null && programmaticCatalog.contains(trimmed)) return "PROGRAMMATIC";
         if (derivedCatalog.contains(trimmed)) return "VIEW";
         if (gitManager.listRepositories().stream().anyMatch(r -> r.equalsIgnoreCase(trimmed))) return "GIT";
         throw new IllegalArgumentException("Datasource not found: " + oldId);
@@ -937,6 +1010,7 @@ public class DatasheetManager {
         String clean = switch (kind) {
             case "REST" -> RestDatasourceCatalog.normalizeId(rawNewId);
             case "DS" -> ExternalDsCatalog.normalizeId(rawNewId);
+            case "PROGRAMMATIC" -> ProgrammaticDatasourceCatalog.normalizeId(rawNewId);
             case "GIT" -> GitRepositoryManager.normalizeRepoName(rawNewId);
             case "VIEW" -> stripViewPrefix(rawNewId);
             default -> rawNewId.trim();
@@ -969,6 +1043,7 @@ public class DatasheetManager {
         return switch (kind) {
             case "REST" -> RestDatasourceCatalog.normalizeId(id);
             case "DS" -> ExternalDsCatalog.normalizeId(id);
+            case "PROGRAMMATIC" -> ProgrammaticDatasourceCatalog.normalizeId(id);
             case "GIT" -> GitRepositoryManager.normalizeRepoName(id);
             case "VIEW" -> stripViewPrefix(id);
             default -> id == null ? "" : id.trim();
@@ -982,6 +1057,7 @@ public class DatasheetManager {
         return switch (kind) {
             case "REST" -> RestDatasourceCatalog.normalizeId(id);
             case "DS" -> ExternalDsCatalog.normalizeId(id);
+            case "PROGRAMMATIC" -> ProgrammaticDatasourceCatalog.normalizeId(id);
             case "GIT" -> GitRepositoryManager.normalizeRepoName(id);
             case "VIEW" -> stripViewPrefix(id);
             default -> id.trim();

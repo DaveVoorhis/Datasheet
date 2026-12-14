@@ -2,6 +2,7 @@ package org.reldb.datasheet.cell.engine.provider;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceConfig;
@@ -19,6 +20,9 @@ import org.reldb.datasheet.cell.engine.execution.PluginHook;
 import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
+import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDataService;
+import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceCatalog;
+import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.cell.engine.resource.ExposedResourceRequest;
 import org.reldb.datasheet.cell.engine.resource.ExposedResourceService;
 import org.reldb.datasheet.cell.engine.resource.ExternalDsCatalog;
@@ -64,6 +68,10 @@ public class SystemGridDataProvider implements GridDataProvider {
     private final CellRegistry cellRegistry;
     private final TransactionCoordinator txCoordinator;
     private final DatasheetManager datasheetManager;
+    @Setter
+    private volatile ProgrammaticDatasourceCatalog programmaticCatalog;
+    @Setter
+    private volatile ProgrammaticDataService programmaticDataService;
 
     @Override
     public boolean supportsDatasource(String datasourceId) {
@@ -496,6 +504,30 @@ public class SystemGridDataProvider implements GridDataProvider {
                     viewNames));
         }
 
+        if (programmaticCatalog != null) {
+            for (ProgrammaticDatasourceConfig cfg : programmaticCatalog.listConfigs()) {
+                List<String> tables = List.of();
+                boolean ro = cfg.readOnly();
+                boolean sq = Boolean.TRUE.equals(cfg.supportsQuery());
+                if (programmaticDataService != null) {
+                    try {
+                        tables = programmaticDataService.listTables(cfg.id());
+                        ro = programmaticDataService.isReadOnly(cfg.id());
+                        sq = programmaticDataService.supportsQuery(cfg.id());
+                    } catch (Exception ignored) {
+                    }
+                }
+                rows.add(datasourceRow(
+                        cfg.fullDatasourceId(),
+                        "PROGRAMMATIC",
+                        false,
+                        ro,
+                        sq,
+                        cfg.pluginName() + " (" + cfg.runtime() + ")",
+                        tables));
+            }
+        }
+
         rows.add(datasourceRow(
                 SystemSchemas.SYSTEM_DATASOURCE_ID,
                 "SYSTEM",
@@ -540,6 +572,7 @@ public class SystemGridDataProvider implements GridDataProvider {
             row.put("restCount", s.get("restCount"));
             row.put("dsCount", s.get("dsCount"));
             row.put("derivedCount", s.get("derivedCount"));
+            row.put("programmaticCount", s.get("programmaticCount"));
             row.put("gitCount", s.get("gitCount"));
             row.put("hookCount", s.get("hookCount"));
             row.put("endpointCount", s.get("endpointCount"));

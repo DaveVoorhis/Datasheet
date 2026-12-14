@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.engine.catalog.PageCursor;
 import org.reldb.datasheet.cell.engine.config.EnvPlaceholderResolver;
@@ -34,6 +35,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Projects external RESTful APIs into unified Datasheet {@link TableMetadata} schemas,
@@ -49,6 +52,8 @@ public class RestDataService {
             .connectTimeout(Duration.ofSeconds(5))
             .build();
     private final ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule());
+    @Setter
+    private volatile String selfBaseUrl;
 
     public List<String> listResources(String restId) {
         return catalog.get(restId).resources().stream()
@@ -506,7 +511,7 @@ public class RestDataService {
             Object body,
             String txId) {
         try {
-            String fullUrl = buildUrl(cfg.baseUrl(), path, queryParams);
+            String fullUrl = buildUrl(resolveBaseUrl(cfg), path, queryParams);
             HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(fullUrl))
                     .timeout(Duration.ofSeconds(15))
                     .header("Accept", "application/json");
@@ -533,6 +538,21 @@ public class RestDataService {
             }
             throw new IllegalStateException("External REST HTTP call failed: " + e.getMessage(), e);
         }
+    }
+
+    private static final Pattern SELF_URL_PLACEHOLDER = Pattern.compile("\\$\\{DATASHEET_SELF_URL(?::[^}]*)?}");
+
+    private String resolveBaseUrl(RestDatasourceConfig cfg) {
+        String raw = cfg.baseUrl();
+        String self = selfBaseUrl;
+        if (self != null && !self.isBlank()) {
+            raw = SELF_URL_PLACEHOLDER.matcher(raw).replaceAll(Matcher.quoteReplacement(self));
+        }
+        String resolved = EnvPlaceholderResolver.resolve(raw);
+        if (resolved.startsWith("/") && self != null && !self.isBlank()) {
+            resolved = self + resolved;
+        }
+        return resolved.endsWith("/") ? resolved.substring(0, resolved.length() - 1) : resolved;
     }
 
     private static void applyAuth(RestDatasourceConfig cfg, HttpRequest.Builder req) {

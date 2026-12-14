@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
+import org.reldb.datasheet.cell.sdk.QueryResult;
 
 import java.net.ServerSocket;
 import java.net.URI;
@@ -243,6 +244,61 @@ class PolyglotWorkersIntegrationTest {
             assertEquals("JsBadgePlugin", jsBadgeJson.get("plugin").asText());
             assertEquals(1, jsBadgeJson.get("matches").size());
             assertEquals("Switch", jsBadgeJson.get("matches").get(0).get("name").asText());
+
+            // 9. Register & exercise Python programmatic datasources (RO metrics + RW scratchpad)
+            assertEquals(201, postJson(http, baseUrl + "/api/v1/programmatic", Map.of(
+                    "id", "py-metrics",
+                    "pluginName", "PythonMetricsDatasourcePlugin",
+                    "runtime", "python",
+                    "readOnly", true,
+                    "config", Map.of("scale", 2.0))).statusCode());
+            QueryResult pyMetrics = JsonSupport.MAPPER.readValue(
+                    get(http, baseUrl + "/api/v1/programmatic/py-metrics/tables/RuntimeMetrics/rows").body(),
+                    QueryResult.class);
+            assertEquals(2, pyMetrics.rowCount());
+            assertEquals(241.0, pyMetrics.getValue(0, "value").asDouble(), 0.01);
+            assertEquals(403, postJson(http, baseUrl + "/api/v1/programmatic/py-metrics/tables/RuntimeMetrics/rows",
+                    Map.of("metric", "cpu", "value", 1.0, "unit", "%")).statusCode());
+
+            assertEquals(201, postJson(http, baseUrl + "/api/v1/programmatic", Map.of(
+                    "id", "py-notes",
+                    "pluginName", "PythonScratchpadDatasourcePlugin",
+                    "runtime", "python",
+                    "readOnly", false)).statusCode());
+            HttpResponse<String> pyInsert = postJson(http, baseUrl + "/api/v1/programmatic/py-notes/tables/Scratchpad/rows",
+                    Map.of("label", "Python Row 2", "score", 42));
+            assertEquals(201, pyInsert.statusCode(), pyInsert.body());
+            String pyRowId = JsonSupport.MAPPER.readTree(pyInsert.body()).path("row").path("id").asText();
+            assertEquals(200, patchJson(http, baseUrl + "/api/v1/programmatic/py-notes/tables/Scratchpad/rows/" + pyRowId,
+                    Map.of("score", 99)).statusCode());
+            assertEquals(200, delete(http, baseUrl + "/api/v1/programmatic/py-notes/tables/Scratchpad/rows/" + pyRowId).statusCode());
+
+            // 10. Register & exercise JS programmatic datasources (RO env + RW todos)
+            assertEquals(201, postJson(http, baseUrl + "/api/v1/programmatic", Map.of(
+                    "id", "js-env",
+                    "pluginName", "JsBuildInfoDatasourcePlugin",
+                    "runtime", "js",
+                    "readOnly", true,
+                    "config", Map.of("envLabel", "polyglot-test"))).statusCode());
+            QueryResult jsEnv = JsonSupport.MAPPER.readValue(
+                    get(http, baseUrl + "/api/v1/programmatic/js-env/tables/RuntimeEnv/rows").body(),
+                    QueryResult.class);
+            assertEquals(3, jsEnv.rowCount());
+            assertEquals(403, postJson(http, baseUrl + "/api/v1/programmatic/js-env/tables/RuntimeEnv/rows",
+                    Map.of("key", "k", "value", "v")).statusCode());
+
+            assertEquals(201, postJson(http, baseUrl + "/api/v1/programmatic", Map.of(
+                    "id", "js-todos",
+                    "pluginName", "JsTodoDatasourcePlugin",
+                    "runtime", "js",
+                    "readOnly", false)).statusCode());
+            HttpResponse<String> jsInsert = postJson(http, baseUrl + "/api/v1/programmatic/js-todos/tables/Todos/rows",
+                    Map.of("task", "Verify JS programmatic CRUD", "done", false));
+            assertEquals(201, jsInsert.statusCode(), jsInsert.body());
+            String jsRowId = JsonSupport.MAPPER.readTree(jsInsert.body()).path("row").path("id").asText();
+            assertEquals(200, patchJson(http, baseUrl + "/api/v1/programmatic/js-todos/tables/Todos/rows/" + jsRowId,
+                    Map.of("done", true)).statusCode());
+            assertEquals(200, delete(http, baseUrl + "/api/v1/programmatic/js-todos/tables/Todos/rows/" + jsRowId).statusCode());
         } finally {
             if (pyProc != null) {
                 pyProc.destroyForcibly();
@@ -325,6 +381,22 @@ class PolyglotWorkersIntegrationTest {
                         .header("Content-Type", "application/json")
                         .PUT(HttpRequest.BodyPublishers.ofString(json))
                         .build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static HttpResponse<String> patchJson(HttpClient http, String url, Object body) throws Exception {
+        String json = JsonSupport.MAPPER.writeValueAsString(body);
+        return http.send(
+                HttpRequest.newBuilder(URI.create(url))
+                        .header("Content-Type", "application/json")
+                        .method("PATCH", HttpRequest.BodyPublishers.ofString(json))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static HttpResponse<String> delete(HttpClient http, String url) throws Exception {
+        return http.send(
+                HttpRequest.newBuilder(URI.create(url)).DELETE().build(),
                 HttpResponse.BodyHandlers.ofString());
     }
 }

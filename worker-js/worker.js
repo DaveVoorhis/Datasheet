@@ -8,6 +8,7 @@
  *   - POST /artifacts/load
  *   - POST /invoke/{plugin}
  *   - POST /endpoint/{plugin}
+ *   - POST /datasource/{plugin}
  */
 
 const fs = require("node:fs");
@@ -22,7 +23,12 @@ function registerExportedPlugin(targetMap, fallbackName, candidate) {
     let inst = candidate;
     if (typeof candidate === "function") {
         // Class constructor or factory
-        if (candidate.prototype && (candidate.prototype.handleTrigger || candidate.prototype.handleRequest)) {
+        if (candidate.prototype && (
+            candidate.prototype.handleTrigger
+            || candidate.prototype.handleRequest
+            || candidate.prototype.handleDatasource
+            || candidate.prototype.handle_datasource
+        )) {
             inst = new candidate();
         } else {
             return;
@@ -33,13 +39,19 @@ function registerExportedPlugin(targetMap, fallbackName, candidate) {
     }
     const hasTrigger = typeof inst.handleTrigger === "function" || typeof inst.handle_trigger === "function";
     const hasRequest = typeof inst.handleRequest === "function" || typeof inst.handle_request === "function";
-    if (!hasTrigger && !hasRequest) {
+    const hasDatasource = typeof inst.handleDatasource === "function" || typeof inst.handle_datasource === "function";
+    if (!hasTrigger && !hasRequest && !hasDatasource) {
         return;
     }
     const name = typeof inst.getName === "function"
         ? inst.getName()
         : (inst.name || fallbackName || inst.constructor?.name || "UnnamedPlugin");
-    targetMap.set(String(name), { name: String(name), target: inst, isEndpoint: hasRequest });
+    targetMap.set(String(name), {
+        name: String(name),
+        target: inst,
+        isEndpoint: hasRequest,
+        isDatasource: hasDatasource
+    });
 }
 
 function loadJsFile(filePath, targetMap) {
@@ -53,7 +65,7 @@ function loadJsFile(filePath, targetMap) {
                 registerExportedPlugin(targetMap, k, v);
             }
         }
-        if (typeof mod.handleTrigger === "function" || typeof mod.handleRequest === "function") {
+        if (typeof mod.handleTrigger === "function" || typeof mod.handleRequest === "function" || typeof mod.handleDatasource === "function") {
             registerExportedPlugin(targetMap, mod.pluginName || stem, mod);
         }
         for (const [k, v] of Object.entries(mod)) {
@@ -112,6 +124,63 @@ function normalizeEndpointResponse(result) {
         };
     }
     return { statusCode: 200, headers: {}, body: result ?? null };
+}
+
+function readTargetBool(target, fnA, fnB, propName) {
+    if (typeof target[fnA] === "function") return Boolean(target[fnA]());
+    if (typeof target[fnB] === "function") return Boolean(target[fnB]());
+    if (target[propName] !== undefined) return Boolean(target[propName]);
+    return undefined;
+}
+
+function normalizeDatasourceResponse(result, target, operation) {
+    if (!result || typeof result !== "object") {
+        return { statusCode: 500, error: "DatasourcePlugin must return an object" };
+    }
+    const out = {
+        statusCode: Number(result.statusCode ?? result.status_code ?? 200) || 200
+    };
+    if (result.error !== undefined && result.error !== null) {
+        out.error = String(result.error);
+    }
+    let ro = result.readOnly !== undefined ? result.readOnly : result.read_only;
+    if (ro === undefined && operation === "LIST_TABLES") {
+        ro = readTargetBool(target, "isReadOnly", "is_read_only", "readOnly");
+    }
+    if (ro !== undefined) {
+        out.readOnly = Boolean(ro);
+    }
+    let sq = result.supportsQuery !== undefined ? result.supportsQuery : result.supports_query;
+    if (sq === undefined && operation === "LIST_TABLES") {
+        sq = readTargetBool(target, "supportsQuery", "supports_query", "supportsQuery");
+    }
+    if (sq !== undefined) {
+        out.supportsQuery = Boolean(sq);
+    }
+    if (Array.isArray(result.tables)) {
+        out.tables = result.tables;
+    }
+    const meta = result.tableMetadata ?? result.table_metadata ?? result.schema;
+    if (meta !== undefined && meta !== null) {
+        out.tableMetadata = meta;
+    }
+    const qr = result.queryResult ?? result.query_result;
+    if (qr !== undefined && qr !== null) {
+        out.queryResult = qr;
+    } else if (Array.isArray(result.rows)) {
+        out.queryResult = {
+            columns: Array.isArray(result.columns) ? result.columns : [],
+            rows: result.rows,
+            pageInfo: result.pageInfo || null
+        };
+    }
+    if (result.row !== undefined && result.row !== null) {
+        out.row = result.row;
+    }
+    if (result.affected !== undefined && result.affected !== null) {
+        out.affected = Number(result.affected);
+    }
+    return out;
 }
 
 function readJsonBody(req) {
@@ -191,13 +260,16 @@ function startWorker() {
         if (req.method === "GET" && pathname === "/health") {
             const allPlugins = new Set(defaultPlugins.keys());
             const restEndpoints = new Set();
+            const datasources = new Set();
             for (const [k, v] of defaultPlugins) {
                 if (v.isEndpoint) restEndpoints.add(k);
+                if (v.isDatasource) datasources.add(k);
             }
             for (const scoped of artifactPlugins.values()) {
                 for (const [k, v] of scoped) {
                     allPlugins.add(k);
                     if (v.isEndpoint) restEndpoints.add(k);
+                    if (v.isDatasource) datasources.add(k);
                 }
             }
             sendJson(res, 200, {
@@ -206,6 +278,7 @@ function startWorker() {
                 cellId,
                 plugins: [...allPlugins].sort(),
                 restEndpoints: [...restEndpoints].sort(),
+                datasources: [...datasources].sort(),
                 loadedArtifacts: [...artifactPlugins.keys()].sort()
             });
             return;
@@ -354,6 +427,42 @@ function startWorker() {
                     statusCode: 500,
                     headers: {},
                     body: { error: `JS endpoint error: ${err.message}` }
+                });
+            }
+            return;
+        }
+
+        if (pathname.startsWith("/datasource/")) {
+            const pluginName = decodeURIComponent(pathname.slice("/datasource/".length));
+            const entry = resolvePlugin(pluginName, artifactKey);
+            if (!entry) {
+                sendJson(res, 404, {
+                    statusCode: 404,
+                    error: `Plugin not loaded in JS worker: ${pluginName}`
+                });
+                return;
+            }
+            if (!entry.isDatasource) {
+                sendJson(res, 400, {
+                    statusCode: 400,
+                    error: `Plugin does not implement handleDatasource: ${pluginName}`
+                });
+                return;
+            }
+            try {
+                const ctx = buildContext(req, body.datasourceId || null, body.transactionId || null);
+                const target = entry.target;
+                if (typeof target.onAttach === "function") await target.onAttach(ctx);
+                else if (typeof target.on_attach === "function") await target.on_attach(ctx);
+
+                const fn = target.handleDatasource || target.handle_datasource;
+                const raw = await fn.call(target, body, ctx);
+                const op = String(body.operation || "LIST_TABLES").toUpperCase();
+                sendJson(res, 200, normalizeDatasourceResponse(raw, target, op));
+            } catch (err) {
+                sendJson(res, 500, {
+                    statusCode: 500,
+                    error: `JS datasource error: ${err.message}`
                 });
             }
             return;

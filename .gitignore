@@ -26,3 +26,8 @@ out/
 
 # Agent harness skills
 skills/
+
+# Deployment build outputs
+_Deployment/product/
+_Deployment/nativeLaunchers/binaries/MacOS/launchBinSrc/Datasheet
+_Deployment/nativeLaunchers/binaries/Linux/Datasheet

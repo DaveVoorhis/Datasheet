@@ -1,0 +1,44 @@
+# _Deployment
+
+This directory contains documentation and packaging scripts 
+for building standalone, launchable `CellEngineMain` Datasheet applications and
+standalone applications built as datasheets.
+
+## Scripts
+
+- `buildProduct.sh`: Builds the shaded engine JAR, generates stripped custom JREs
+  via `MakeJRE` (`jlink`), compiles/bundles native launchers, and packages:
+  - Launchable desktop applications (`.dmg` / `.app` on macOS, `.linux.tar.gz` on Linux, `.windows.zip` on Windows)
+  - Standalone server/CLI/MCP archives in `product/StandAloneServer/`
+- `clearProduct.sh`: Deletes previously generated packages in `product/`.
+- `updateVersion.sh <new-version>`: Updates the Maven project version across all modules.
+
+## Building Default Datasheet Packages
+
+```bash
+cd _Deployment
+./buildProduct.sh
+```
+
+By default, `buildProduct.sh` builds packages for every platform JDK found under
+`~/Documents/OpenJDKs/{linux,osx,windows}`, automatically falling back to the host
+JDK for the current OS so it works out of the box without extra JDK downloads.
+
+## Deploying a Standalone Application Built as a Datasheet
+
+To package a custom datasheet workspace (either a directory containing `manifest.json`
+or a full `.datasheet-data` directory containing `datasheets/...`) as its own
+launchable application:
+
+```bash
+./buildProduct.sh \
+  --app-name "InventoryApp" \
+  --version "1.0.0" \
+  --seed-dir "/path/to/my-datasheet" \
+  --no-dmg
+```
+
+On first launch, the packaged application copies the bundled `lib/seed-data` into a
+writable user workspace (`~/.datasheet-apps/<AppName>` unless `--data-dir` or
+`DATASHEET_DATA_DIR` is specified), disables demo bootstrapping, and opens the
+Grid UI in the user's default web browser.

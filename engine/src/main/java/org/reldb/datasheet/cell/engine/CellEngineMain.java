@@ -5,9 +5,14 @@ import org.reldb.datasheet.cell.engine.mcp.McpStdioTransport;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.awt.Desktop;
+import java.awt.GraphicsEnvironment;
+import java.awt.desktop.AppReopenedListener;
 import java.io.InputStream;
 import java.io.PrintStream;
+import java.nio.file.Path;
 import java.util.Map;
+import java.util.Properties;
 import java.util.concurrent.CountDownLatch;
 
 /**
@@ -21,7 +26,13 @@ import java.util.concurrent.CountDownLatch;
 public final class CellEngineMain {
 
     public static void main(String[] args) throws Exception {
+        if (hasAnyFlag(args, "--help", "-h", "-?")) {
+            printUsage();
+            return;
+        }
+
         Map<String, String> env = System.getenv();
+        Properties sysProps = System.getProperties();
         boolean stdioMode = isStdioMode(args, env);
         boolean openBrowser = !stdioMode && shouldOpenBrowser(args, env);
 
@@ -34,9 +45,14 @@ public final class CellEngineMain {
         }
 
         Logger log = LoggerFactory.getLogger(CellEngineMain.class);
-        CellConfig config = CellConfig.fromEnvironment();
-        if (stdioMode && isBlank(System.getenv("DATASHEET_PORT"))) {
+        CellConfig config = CellConfig.from(args, env, sysProps);
+        if (stdioMode && !CellConfig.hasExplicitPort(args, env, sysProps)) {
             config = config.withHostPort("127.0.0.1", 0);
+        }
+
+        Path seedDir = CellConfig.resolveSeedDir(args, env, sysProps);
+        if (seedDir != null) {
+            SeedDataInitializer.seedIfNeeded(config.dataDir(), seedDir);
         }
 
         if (stdioMode) {
@@ -64,6 +80,7 @@ public final class CellEngineMain {
             }, "cell-engine-shutdown"));
             server.start();
             if (openBrowser) {
+                registerDesktopLifecycleHandlers(server, shutdownLatch);
                 BrowserLauncher.openAsync(server.getSelfUrl());
             }
             shutdownLatch.await();
@@ -84,7 +101,51 @@ public final class CellEngineMain {
         if (hasAnyFlag(args, "--noopen", "--no-open")) {
             return false;
         }
+        if (hasAnyFlag(args, "--open")) {
+            return true;
+        }
         return Boolean.parseBoolean(env.getOrDefault("DATASHEET_OPEN_BROWSER", "true"));
+    }
+
+    private static void registerDesktopLifecycleHandlers(CellEngineServer server, CountDownLatch shutdownLatch) {
+        if (!"false".equalsIgnoreCase(System.getProperty("apple.awt.UIElement"))) {
+            return;
+        }
+        try {
+            if (GraphicsEnvironment.isHeadless() || !Desktop.isDesktopSupported()) {
+                return;
+            }
+            Desktop desktop = Desktop.getDesktop();
+            if (desktop.isSupported(Desktop.Action.APP_QUIT_HANDLER)) {
+                desktop.setQuitHandler((event, response) -> {
+                    shutdownLatch.countDown();
+                    response.performQuit();
+                });
+            }
+            if (desktop.isSupported(Desktop.Action.APP_EVENT_REOPENED)) {
+                desktop.addAppEventListener((AppReopenedListener) event ->
+                        BrowserLauncher.openAsync(server.getSelfUrl()));
+            }
+        } catch (Throwable ignored) {
+            // Desktop lifecycle integration is optional (e.g. headless or non-macOS environments).
+        }
+    }
+
+    private static void printUsage() {
+        System.out.println("""
+                Usage: CellEngineMain [options]
+                  --data-dir <path>      Root Datasheet data directory (env: DATASHEET_DATA_DIR)
+                  --seed-dir <path>      Bundled seed datasheet/data dir copied on first launch (env: DATASHEET_SEED_DIR)
+                  --host <addr>          HTTP bind address (default: 0.0.0.0, env: DATASHEET_HOST)
+                  --port <port>          HTTP listen port (default: 8080, env: DATASHEET_PORT)
+                  --cell-id <id>         Cell identifier (default: local-cell, env: DATASHEET_CELL_ID)
+                  --bootstrap            Seed demo Inventory datasheet when empty (default: true)
+                  --no-bootstrap         Do not seed demo Inventory datasheet when empty
+                  --noopen, --no-open    Start without opening the default web browser
+                  --open                 Force opening the default web browser on startup
+                  --mcp-stdio            Run MCP JSON-RPC 2.0 server over stdin/stdout
+                  -h, --help, -?         Show this help message
+                """);
     }
 
     private static boolean hasAnyFlag(String[] args, String... flags) {
@@ -99,9 +160,5 @@ public final class CellEngineMain {
             }
         }
         return false;
-    }
-
-    private static boolean isBlank(String val) {
-        return val == null || val.isBlank();
     }
 }

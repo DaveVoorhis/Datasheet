@@ -1,0 +1,135 @@
+// Datasheet native launcher for macOS.
+
+#include <cerrno>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <libgen.h>
+#include <limits.h>
+#include <mach-o/dyld.h>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+static std::vector<std::string> parseCommandLine(const std::string &cmdLine) {
+    std::vector<std::string> tokens;
+    std::string current;
+    bool inToken = false;
+    bool inSingle = false;
+    bool inDouble = false;
+
+    for (size_t i = 0; i < cmdLine.size(); i++) {
+        char c = cmdLine[i];
+        if (!inSingle && !inDouble && (c == ' ' || c == '\t' || c == '\r' || c == '\n')) {
+            if (inToken) {
+                tokens.push_back(current);
+                current.clear();
+                inToken = false;
+            }
+            continue;
+        }
+        if (c == '"' && !inSingle) {
+            inDouble = !inDouble;
+            inToken = true;
+            continue;
+        }
+        if (c == '\'' && !inDouble) {
+            inSingle = !inSingle;
+            inToken = true;
+            continue;
+        }
+        current.push_back(c);
+        inToken = true;
+    }
+    if (inToken) {
+        tokens.push_back(current);
+    }
+    return tokens;
+}
+
+static std::string resolveExecutablePath(const char *argv0) {
+    uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    std::string raw(size, '\0');
+    if (_NSGetExecutablePath(&raw[0], &size) == 0) {
+        char resolved[PATH_MAX];
+        if (realpath(raw.c_str(), resolved) != nullptr) {
+            return std::string(resolved);
+        }
+        return std::string(raw.c_str());
+    }
+    char resolved[PATH_MAX];
+    if (argv0 != nullptr && realpath(argv0, resolved) != nullptr) {
+        return std::string(resolved);
+    }
+    return argv0 != nullptr ? std::string(argv0) : std::string("Datasheet");
+}
+
+int main(int argc, char **argv) {
+    std::string exePath = resolveExecutablePath(argc > 0 ? argv[0] : nullptr);
+    std::vector<char> dirBuf(exePath.begin(), exePath.end());
+    dirBuf.push_back('\0');
+    std::string exeDir(dirname(dirBuf.data()));
+
+    std::vector<char> baseBuf(exePath.begin(), exePath.end());
+    baseBuf.push_back('\0');
+    std::string exeName(basename(baseBuf.data()));
+
+    if (chdir(exeDir.c_str()) != 0) {
+        std::cerr << "Unable to change directory to " << exeDir << ": " << std::strerror(errno) << std::endl;
+        return 11;
+    }
+
+    auto tryOpenIni = [](const std::string &baseDir, const std::string &name, std::string &foundPath) -> std::string {
+        std::string candidates[2] = {
+            baseDir + "lib/" + name + ".ini",
+            baseDir + "lib/Datasheet.ini"
+        };
+        for (const auto &candidate : candidates) {
+            std::ifstream configFile(candidate);
+            if (configFile.good()) {
+                std::string content((std::istreambuf_iterator<char>(configFile)), std::istreambuf_iterator<char>());
+                if (!content.empty()) {
+                    foundPath = candidate;
+                    return content;
+                }
+            }
+        }
+        return "";
+    };
+
+    std::string iniFileName;
+    std::string cmd = tryOpenIni("", exeName, iniFileName);
+    if (cmd.empty()) {
+        cmd = tryOpenIni("../app/", exeName, iniFileName);
+        if (!cmd.empty() && chdir("../app") != 0) {
+            std::cerr << "Unable to change directory to ../app: " << std::strerror(errno) << std::endl;
+            return 11;
+        }
+    }
+
+    std::vector<std::string> tokens = parseCommandLine(cmd);
+    if (tokens.empty()) {
+        std::cerr << "Missing or damaged .ini file for " << exeName << std::endl;
+        return 10;
+    }
+
+    for (int i = 1; i < argc; i++) {
+        if (std::strncmp(argv[i], "-psn_", 5) == 0) {
+            continue;
+        }
+        tokens.emplace_back(argv[i]);
+    }
+
+    std::vector<char *> execArgs;
+    execArgs.reserve(tokens.size() + 1);
+    for (auto &token : tokens) {
+        execArgs.push_back(const_cast<char *>(token.c_str()));
+    }
+    execArgs.push_back(nullptr);
+
+    execvp(execArgs[0], execArgs.data());
+    std::cerr << "Unable to launch " << execArgs[0] << ": " << std::strerror(errno) << std::endl;
+    return 127;
+}

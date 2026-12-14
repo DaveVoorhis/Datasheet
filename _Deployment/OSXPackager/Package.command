@@ -64,32 +64,39 @@ hdiutil create -srcfolder "${STAGING_DIR}" -volname "${VOL_NAME}" -fs HFS+ \
 
 echo "Created temporary DMG: ${DMG_TMP}"
 
-DEVICE=$(hdiutil attach -readwrite -noverify "${DMG_TMP}" | grep -E '^/dev/' | head -n 1 | awk '{print $1}')
+ATTACH_OUT=$(hdiutil attach -readwrite -noverify "${DMG_TMP}")
+DEVICE=$(printf '%s\n' "$ATTACH_OUT" | grep -E '^/dev/' | head -n 1 | awk '{print $1}')
+MOUNT_DIR=$(printf '%s\n' "$ATTACH_OUT" | grep -E '/Volumes/' | head -n 1 | sed -E 's/^.*(\/Volumes\/.*)$/\1/')
+if [ -z "${DEVICE}" ] || [ -z "${MOUNT_DIR}" ]; then
+  echo "Error: Failed to mount ${DMG_TMP}" >&2
+  exit 1
+fi
+MOUNT_NAME="$(basename "${MOUNT_DIR}")"
 
 sleep 2
 
 echo "Adding link to /Applications"
-pushd "/Volumes/${VOL_NAME}"
-ln -s /Applications
+pushd "${MOUNT_DIR}"
+ln -sf /Applications Applications
 popd
 
-mkdir -p "/Volumes/${VOL_NAME}/.background"
-cp "${DMG_BACKGROUND_IMG}" "/Volumes/${VOL_NAME}/.background/"
+mkdir -p "${MOUNT_DIR}/.background"
+cp "${DMG_BACKGROUND_IMG}" "${MOUNT_DIR}/.background/"
 
 if ! echo '
    tell application "Finder"
-     tell disk "'"${VOL_NAME}"'"
+     tell disk "'"${MOUNT_NAME}"'"
            open
            set current view of container window to icon view
            set toolbar visible of container window to false
            set statusbar visible of container window to false
-           set the bounds of container window to {400, 100, 920, 440}
+           set the bounds of container window to {400, 100, 920, 480}
            set viewOptions to the icon view options of container window
            set arrangement of viewOptions to not arranged
            set icon size of viewOptions to 72
            set background picture of viewOptions to file ".background:'"${DMG_BACKGROUND_IMG}"'"
-           set position of item "'"${APP_NAME}"'.app" of container window to {160, 205}
-           set position of item "Applications" of container window to {360, 205}
+           set position of item "'"${APP_NAME}"'.app" of container window to {145, 165}
+           set position of item "Applications" of container window to {375, 165}
            close
            open
            update without registering applications

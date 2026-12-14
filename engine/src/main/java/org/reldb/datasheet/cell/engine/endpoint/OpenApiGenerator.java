@@ -1,5 +1,8 @@
 package org.reldb.datasheet.cell.engine.endpoint;
 
+import lombok.AccessLevel;
+import lombok.NoArgsConstructor;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -9,10 +12,8 @@ import java.util.Map;
  * Generates an OpenAPI 3.1.0 specification describing all enabled RESTful endpoints
  * hosted by a Datasheet Cell.
  */
+@NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class OpenApiGenerator {
-
-    private OpenApiGenerator() {
-    }
 
     public static Map<String, Object> generate(String cellId, String baseUrl, List<EndpointDefinition> endpoints) {
         Map<String, Object> doc = new LinkedHashMap<>();

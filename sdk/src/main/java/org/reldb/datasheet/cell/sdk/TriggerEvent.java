@@ -75,6 +75,9 @@ public final class TriggerEvent {
         private Map<String, Object> row = Collections.emptyMap();
         private String transactionId;
 
+        private TriggerEventBuilder() {
+        }
+
         public TriggerEventBuilder eventType(EventType eventType) {
             this.eventType = eventType;
             return this;
@@ -111,7 +114,7 @@ public final class TriggerEvent {
         }
 
         public TriggerEventBuilder row(Map<String, Object> row) {
-            this.row = row;
+            this.row = row == null ? Collections.emptyMap() : row;
             return this;
         }
 

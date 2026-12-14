@@ -28,6 +28,7 @@ import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -38,7 +39,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * Evaluates, materializes, queries, and edits derived datasources ({@code derived:<id>}).
+ * Evaluates, materializes, queries, and edits derived Views ({@code views/<id>}).
  */
 @Slf4j
 public class DerivedDataService implements AutoCloseable {
@@ -170,24 +171,24 @@ public class DerivedDataService implements AutoCloseable {
         return catalog.unregister(key);
     }
 
-    public List<String> listTables(String datasourceId) {
-        DerivedDatasourceConfig cfg = catalog.get(datasourceId);
-        return List.of(cfg.tableName());
+    public List<String> listTables() {
+        return catalog.listConfigs().stream()
+                .map(DerivedDatasourceConfig::id)
+                .toList();
     }
 
-    public TableMetadata inspectTable(String datasourceId, String tableName) throws Exception {
-        DerivedDatasourceConfig cfg = catalog.get(datasourceId);
-        assertTableNameMatches(cfg, tableName);
+    public TableMetadata inspectTable(String tableName) throws Exception {
+        DerivedDatasourceConfig cfg = catalog.get(tableName);
         if (cfg.materialized()) {
             ensureMaterializedRegistered(cfg);
-            TableMetadata rawMeta = materializedIntrospector.inspectTable(cfg.id(), cfg.tableName());
-            List<PluginMetadata> plugins = hookRegistry.findForTable(cfg.fullDatasourceId(), cfg.tableName()).stream()
+            TableMetadata rawMeta = materializedIntrospector.inspectTable(cfg.id(), cfg.id());
+            List<PluginMetadata> plugins = hookRegistry.findForTable(DerivedDatasourceConfig.DATASOURCE_ID, cfg.id()).stream()
                     .map(h -> new PluginMetadata(
                             h.pluginName(), h.className(), h.gitRepo(), h.gitCommitHash(), h.runtime(), h.columnName()))
                     .toList();
             return new TableMetadata(
-                    cfg.fullDatasourceId(),
-                    cfg.tableName(),
+                    DerivedDatasourceConfig.DATASOURCE_ID,
+                    cfg.id(),
                     cfg.effectiveReadOnly() ? "DERIVED_MATERIALIZED_RO" : "DERIVED_MATERIALIZED",
                     rawMeta.primaryKeyColumns(),
                     rawMeta.columns(),
@@ -199,7 +200,6 @@ public class DerivedDataService implements AutoCloseable {
     }
 
     public QueryResult listRows(
-            String datasourceId,
             String tableName,
             int limit,
             int offset,
@@ -209,13 +209,12 @@ public class DerivedDataService implements AutoCloseable {
             String filter,
             String filterColumn,
             boolean includeTotal) throws Exception {
-        DerivedDatasourceConfig cfg = catalog.get(datasourceId);
-        assertTableNameMatches(cfg, tableName);
+        DerivedDatasourceConfig cfg = catalog.get(tableName);
 
         if (cfg.materialized()) {
             ensureMaterializedRegistered(cfg);
             return materializedJdbc.listRows(
-                    cfg.id(), cfg.tableName(), limit, offset, rawCursor, sortBy, sortDir, filter, filterColumn, includeTotal);
+                    cfg.id(), cfg.id(), limit, offset, rawCursor, sortBy, sortDir, filter, filterColumn, includeTotal);
         }
 
         QueryResult raw = evaluateRaw(cfg);
@@ -223,16 +222,27 @@ public class DerivedDataService implements AutoCloseable {
         return filterSortAndPaginate(raw, limit, offset, rawCursor, sortBy, sortDir, filter, filterColumn, includeTotal);
     }
 
-    public QueryResult executeQuery(String datasourceId, String sql, Object... params) throws Exception {
-        DerivedDatasourceConfig cfg = catalog.get(datasourceId);
+    public QueryResult executeQuery(String sql, Object... params) throws Exception {
         assertReadOnlySql(sql);
-        if (cfg.materialized()) {
-            ensureMaterializedRegistered(cfg);
-            return materializedJdbc.executeQuery(cfg.id(), sql, params);
+        List<DerivedDatasourceConfig> allViews = catalog.listConfigs();
+        Set<String> referencedIds = findReferencedViewIds(sql, allViews.stream().map(DerivedDatasourceConfig::id).toList());
+        List<DerivedDatasourceConfig> targets = referencedIds.isEmpty()
+                ? allViews
+                : allViews.stream().filter(c -> referencedIds.contains(c.id().toLowerCase())).toList();
+
+        if (targets.size() == 1 && targets.getFirst().materialized()) {
+            DerivedDatasourceConfig single = targets.getFirst();
+            ensureMaterializedRegistered(single);
+            return materializedJdbc.executeQuery(single.id(), sql, params);
         }
-        QueryResult raw = evaluateRaw(cfg);
+
         try (Connection mem = DriverManager.getConnection("jdbc:sqlite::memory:")) {
-            loadQueryResultIntoSqlite(mem, cfg.tableName(), raw);
+            for (DerivedDatasourceConfig viewCfg : targets) {
+                QueryResult rows = viewCfg.materialized()
+                        ? loadMaterializedSnapshot(viewCfg)
+                        : evaluateRaw(viewCfg);
+                loadQueryResultIntoSqlite(mem, viewCfg.id(), rows);
+            }
             try (PreparedStatement ps = mem.prepareStatement(sql)) {
                 if (params != null) {
                     for (int i = 0; i < params.length; i++) {
@@ -246,12 +256,17 @@ public class DerivedDataService implements AutoCloseable {
         }
     }
 
-    public Optional<Map<String, Object>> findByPrimaryKey(String datasourceId, String tableName, String pk) throws Exception {
-        DerivedDatasourceConfig cfg = catalog.get(datasourceId);
-        assertTableNameMatches(cfg, tableName);
+    private QueryResult loadMaterializedSnapshot(DerivedDatasourceConfig viewCfg) throws Exception {
+        ensureMaterializedRegistered(viewCfg);
+        return materializedJdbc.listRows(
+                viewCfg.id(), viewCfg.id(), MAX_INPUT_ROWS, 0, null, null, null, null, null, false);
+    }
+
+    public Optional<Map<String, Object>> findByPrimaryKey(String tableName, String pk) throws Exception {
+        DerivedDatasourceConfig cfg = catalog.get(tableName);
         if (cfg.materialized()) {
             ensureMaterializedRegistered(cfg);
-            return materializedJdbc.findByPrimaryKey(cfg.id(), cfg.tableName(), pk);
+            return materializedJdbc.findByPrimaryKey(cfg.id(), cfg.id(), pk);
         }
         QueryResult raw = evaluateRaw(cfg);
         String pkCol = resolveVirtualPkColumn(cfg, raw);
@@ -267,28 +282,25 @@ public class DerivedDataService implements AutoCloseable {
         return Optional.empty();
     }
 
-    public Map<String, Object> insertRow(String datasourceId, String tableName, Map<String, Object> values) throws Exception {
-        DerivedDatasourceConfig cfg = catalog.get(datasourceId);
-        assertTableNameMatches(cfg, tableName);
+    public Map<String, Object> insertRow(String tableName, Map<String, Object> values) throws Exception {
+        DerivedDatasourceConfig cfg = catalog.get(tableName);
         requireWritable(cfg);
         ensureMaterializedRegistered(cfg);
-        return materializedJdbc.insertRow(cfg.id(), cfg.tableName(), values);
+        return materializedJdbc.insertRow(cfg.id(), cfg.id(), values);
     }
 
-    public int updateRow(String datasourceId, String tableName, String pk, Map<String, Object> updates) throws Exception {
-        DerivedDatasourceConfig cfg = catalog.get(datasourceId);
-        assertTableNameMatches(cfg, tableName);
+    public int updateRow(String tableName, String pk, Map<String, Object> updates) throws Exception {
+        DerivedDatasourceConfig cfg = catalog.get(tableName);
         requireWritable(cfg);
         ensureMaterializedRegistered(cfg);
-        return materializedJdbc.updateRow(cfg.id(), cfg.tableName(), pk, updates);
+        return materializedJdbc.updateRow(cfg.id(), cfg.id(), pk, updates);
     }
 
-    public int deleteRow(String datasourceId, String tableName, String pk) throws Exception {
-        DerivedDatasourceConfig cfg = catalog.get(datasourceId);
-        assertTableNameMatches(cfg, tableName);
+    public int deleteRow(String tableName, String pk) throws Exception {
+        DerivedDatasourceConfig cfg = catalog.get(tableName);
         requireWritable(cfg);
         ensureMaterializedRegistered(cfg);
-        return materializedJdbc.deleteRow(cfg.id(), cfg.tableName(), pk);
+        return materializedJdbc.deleteRow(cfg.id(), cfg.id(), pk);
     }
 
     public QueryResult evaluateRaw(DerivedDatasourceConfig cfg) throws Exception {
@@ -376,7 +388,7 @@ public class DerivedDataService implements AutoCloseable {
             insertCols.add(col);
         }
 
-        String tableId = quoteId(cfg.tableName());
+        String tableId = quoteId(cfg.id());
         try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbFile.toAbsolutePath())) {
             conn.setAutoCommit(false);
             try (Statement st = conn.createStatement()) {
@@ -402,8 +414,8 @@ public class DerivedDataService implements AutoCloseable {
 
         ensureMaterializedRegistered(cfg);
         catalog.updateRefreshStatus(cfg.id(), raw.rowCount(), null);
-        log.info("Materialized derived datasource '{}' ({} rows) into {}",
-                cfg.fullDatasourceId(), raw.rowCount(), dbFile);
+        log.info("Materialized view '{}' ({} rows) into {}",
+                cfg.id(), raw.rowCount(), dbFile);
     }
 
     private boolean isMaterializedPresent(DerivedDatasourceConfig cfg) {
@@ -414,7 +426,7 @@ public class DerivedDataService implements AutoCloseable {
         try {
             ensureMaterializedRegistered(cfg);
             return materializedIntrospector.listTables(cfg.id()).stream()
-                    .anyMatch(t -> t.equalsIgnoreCase(cfg.tableName()));
+                    .anyMatch(t -> t.equalsIgnoreCase(cfg.id()));
         } catch (Exception e) {
             return false;
         }
@@ -446,27 +458,24 @@ public class DerivedDataService implements AutoCloseable {
 
     private void validateConfig(DerivedDatasourceConfig cfg) {
         if (!SAFE_IDENTIFIER.matcher(cfg.id().replace('-', '_')).matches()) {
-            throw new IllegalArgumentException("Invalid derived datasource id: " + cfg.id());
-        }
-        if (!SAFE_IDENTIFIER.matcher(cfg.tableName()).matches()) {
-            throw new IllegalArgumentException("Invalid derived tableName: " + cfg.tableName());
+            throw new IllegalArgumentException("Invalid view name: " + cfg.id());
         }
         assertReadOnlySql(cfg.sql());
         if (cfg.kind() == DerivedDatasourceConfig.DerivationKind.SQL_QUERY) {
             if (cfg.sourceDatasourceId() == null || cfg.sourceDatasourceId().isBlank()) {
-                throw new IllegalArgumentException("SQL_QUERY derived datasource requires sourceDatasourceId");
+                throw new IllegalArgumentException("SQL_QUERY view requires sourceDatasourceId");
             }
         } else {
             if (cfg.inputs().isEmpty()) {
-                throw new IllegalArgumentException("CROSS_SOURCE_SQL derived datasource requires at least one input");
+                throw new IllegalArgumentException("CROSS_SOURCE_SQL view requires at least one input");
             }
             Set<String> aliases = new HashSet<>();
             for (DerivedDatasourceConfig.DerivedInput input : cfg.inputs()) {
                 if (!SAFE_IDENTIFIER.matcher(input.alias()).matches()) {
-                    throw new IllegalArgumentException("Invalid SQL table alias for derived input: " + input.alias());
+                    throw new IllegalArgumentException("Invalid SQL table alias for view input: " + input.alias());
                 }
                 if (!aliases.add(input.alias().toLowerCase())) {
-                    throw new IllegalArgumentException("Duplicate derived input alias: " + input.alias());
+                    throw new IllegalArgumentException("Duplicate view input alias: " + input.alias());
                 }
             }
         }
@@ -479,21 +488,25 @@ public class DerivedDataService implements AutoCloseable {
     }
 
     private void checkDeps(DerivedDatasourceConfig cfg, Set<String> visiting) {
-        List<String> deps = new ArrayList<>();
-        if (cfg.sourceDatasourceId() != null && cfg.sourceDatasourceId().toLowerCase().startsWith("derived:")) {
-            deps.add(DerivedDatasourceConfig.normalizeId(cfg.sourceDatasourceId()));
+        Set<String> deps = new HashSet<>();
+        if (cfg.sourceDatasourceId() != null
+                && DerivedDatasourceConfig.DATASOURCE_ID.equalsIgnoreCase(cfg.sourceDatasourceId())) {
+            List<String> knownIds = new ArrayList<>();
+            catalog.listConfigs().forEach(c -> knownIds.add(c.id()));
+            knownIds.addAll(visiting);
+            deps.addAll(findReferencedViewIds(cfg.sql(), knownIds));
         }
         for (DerivedDatasourceConfig.DerivedInput input : cfg.inputs()) {
-            if (input.datasourceId().toLowerCase().startsWith("derived:")) {
-                deps.add(DerivedDatasourceConfig.normalizeId(input.datasourceId()));
+            if (DerivedDatasourceConfig.DATASOURCE_ID.equalsIgnoreCase(input.datasourceId())) {
+                deps.add(DerivedDatasourceConfig.normalizeId(input.tableName()));
             }
         }
         for (String depId : deps) {
             String key = depId.toLowerCase();
             if (visiting.contains(key)) {
                 throw new IllegalArgumentException(
-                        "Cyclic dependency detected in derived datasource '" + cfg.fullDatasourceId()
-                                + "' referencing 'derived:" + depId + "'");
+                        "Cyclic dependency detected in view '" + cfg.id()
+                                + "' referencing view '" + depId + "'");
             }
             catalog.findEntry(depId).ifPresent(entry -> {
                 Set<String> next = new HashSet<>(visiting);
@@ -503,18 +516,31 @@ public class DerivedDataService implements AutoCloseable {
         }
     }
 
+    private static Set<String> findReferencedViewIds(String sql, Collection<String> viewIds) {
+        if (sql == null || sql.isBlank() || viewIds == null || viewIds.isEmpty()) {
+            return Set.of();
+        }
+        String stripped = sql.replaceAll("'([^']|'')*'", " ");
+        Set<String> matched = new HashSet<>();
+        for (String rawId : viewIds) {
+            String id = DerivedDatasourceConfig.normalizeId(rawId);
+            if (id.isEmpty()) {
+                continue;
+            }
+            Pattern p = Pattern.compile(
+                    "(?i)(?<![A-Za-z0-9_$-])\"?" + Pattern.quote(id) + "\"?(?![A-Za-z0-9_$-])");
+            if (p.matcher(stripped).find()) {
+                matched.add(id.toLowerCase());
+            }
+        }
+        return matched;
+    }
+
     private static void requireWritable(DerivedDatasourceConfig cfg) {
         if (cfg.effectiveReadOnly()) {
             throw new IllegalStateException(
-                    "Derived datasource '" + cfg.fullDatasourceId()
+                    "View '" + cfg.id()
                             + "' is read-only (must be materialized and editable to modify rows)");
-        }
-    }
-
-    private static void assertTableNameMatches(DerivedDatasourceConfig cfg, String tableName) {
-        if (tableName == null || !cfg.tableName().equalsIgnoreCase(tableName.trim())) {
-            throw new IllegalArgumentException(
-                    "Unknown table '" + tableName + "' in derived datasource '" + cfg.fullDatasourceId() + "'");
         }
     }
 
@@ -698,13 +724,13 @@ public class DerivedDataService implements AutoCloseable {
             colMeta.add(new ColumnMetadata(
                     col, t.name(), t, !isPk, isPk, false, null, null));
         }
-        List<PluginMetadata> plugins = hookRegistry.findForTable(cfg.fullDatasourceId(), cfg.tableName()).stream()
+        List<PluginMetadata> plugins = hookRegistry.findForTable(DerivedDatasourceConfig.DATASOURCE_ID, cfg.id()).stream()
                 .map(h -> new PluginMetadata(
                         h.pluginName(), h.className(), h.gitRepo(), h.gitCommitHash(), h.runtime(), h.columnName()))
                 .toList();
         return new TableMetadata(
-                cfg.fullDatasourceId(),
-                cfg.tableName(),
+                DerivedDatasourceConfig.DATASOURCE_ID,
+                cfg.id(),
                 "DERIVED_VIRTUAL",
                 pkCol == null ? List.of() : List.of(pkCol),
                 colMeta,

@@ -112,15 +112,10 @@ public class McpResourceProvider {
             }
         }
 
-        // Derived datasources
+        // Derived Views (ds://<cellId>/views/<viewName>/(schema|rows))
         for (Map<String, Object> d : derivedCatalog.listSummaries()) {
-            String fullId = String.valueOf(d.get("datasourceId"));
-            try {
-                for (String table : derivedDataService.listTables(String.valueOf(d.get("id")))) {
-                    addTableResources(resources, cellId, fullId, table, "DERIVED");
-                }
-            } catch (Exception ignored) {
-            }
+            String viewName = String.valueOf(d.get("id"));
+            addTableResources(resources, cellId, "views", viewName, "VIEW");
         }
 
         // Git virtual tables
@@ -160,6 +155,16 @@ public class McpResourceProvider {
                         "ds://" + cellId + "/{datasourceId}/{tableName}/rows",
                         "Datasheet Table Rows Preview",
                         "Read the first 50 rows of any datasheet table or virtual resource.",
+                        "application/json"),
+                templateEntry(
+                        "ds://" + cellId + "/views/{viewName}/schema",
+                        "View Schema",
+                        "Inspect TableMetadata (columns, types, primary keys, hooks) for a View.",
+                        "application/json"),
+                templateEntry(
+                        "ds://" + cellId + "/views/{viewName}/rows",
+                        "View Rows Preview",
+                        "Read the first 50 rows of any View.",
                         "application/json"),
                 templateEntry(
                         "ds://" + cellId + "/git:{repo}/files/{+path}",
@@ -238,6 +243,18 @@ public class McpResourceProvider {
                             "File not found in repo '" + repo + "': " + filePath));
             String mime = filePath.endsWith(".json") ? "application/json" : "text/plain";
             return List.of(Map.of("uri", rawUri, "mimeType", mime, "text", content));
+        }
+
+        if (segments.size() == 2 && "views".equalsIgnoreCase(segments.getFirst())) {
+            String viewName = segments.get(1);
+            QueryResult qr = derivedDataService.listRows(viewName, 50, 0, null, null, null, null, null, true);
+            return List.of(jsonContent(rawUri, qr));
+        }
+
+        if (segments.size() == 1 && "views".equalsIgnoreCase(segments.getFirst())) {
+            return List.of(jsonContent(rawUri, Map.of(
+                    "datasourceId", "views",
+                    "views", derivedCatalog.listSummaries())));
         }
 
         // ds://<cellId>/<datasourceId>/<tableName>/(schema|rows)

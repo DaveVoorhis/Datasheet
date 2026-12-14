@@ -11,16 +11,16 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Declarative definition of a derived datasource produced from one or more existing datasources.
+ * Declarative definition of a derived View produced from one or more existing datasources.
  *
- * <p>Mounted in the Cell as {@code derived:<id>} and backed either by live on-demand query evaluation
- * or a persisted SQLite materialization that can be refreshed and optionally edited.</p>
+ * <p>Mounted in the Cell under datasource {@value #DATASOURCE_ID} ({@code ds://<cellId>/views/<id>})
+ * and backed either by live on-demand query evaluation or a persisted SQLite materialization
+ * that can be refreshed and optionally edited.</p>
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record DerivedDatasourceConfig(
         @JsonProperty("id") String id,
-        @JsonProperty("tableName") String tableName,
         @JsonProperty("kind") DerivationKind kind,
         @JsonProperty("sourceDatasourceId") String sourceDatasourceId,
         @JsonProperty("inputs") List<DerivedInput> inputs,
@@ -33,6 +33,8 @@ public record DerivedDatasourceConfig(
         @JsonProperty("definitionMode") DerivedDefinitionMode definitionMode,
         @JsonProperty("graph") DerivedGraphSpec graph,
         @JsonProperty("qbe") DerivedQbeSpec qbe) {
+
+    public static final String DATASOURCE_ID = "views";
 
     public enum DerivationKind {
         /** Runs {@code sql} directly against a single queryable {@code sourceDatasourceId}. */
@@ -71,7 +73,6 @@ public record DerivedDatasourceConfig(
 
     public DerivedDatasourceConfig(
             String id,
-            String tableName,
             DerivationKind kind,
             String sourceDatasourceId,
             List<DerivedInput> inputs,
@@ -81,17 +82,16 @@ public record DerivedDatasourceConfig(
             boolean editable,
             boolean readOnly,
             String description) {
-        this(id, tableName, kind, sourceDatasourceId, inputs, sql, primaryKeyColumn,
+        this(id, kind, sourceDatasourceId, inputs, sql, primaryKeyColumn,
                 materialized, editable, readOnly, description, DerivedDefinitionMode.SQL, null, null);
     }
 
     @JsonCreator
     public DerivedDatasourceConfig {
         if (id == null || id.isBlank()) {
-            throw new IllegalArgumentException("Derived datasource id must not be blank");
+            throw new IllegalArgumentException("View name must not be blank");
         }
         id = normalizeId(id);
-        tableName = (tableName == null || tableName.isBlank()) ? "Data" : tableName.trim();
         kind = kind == null ? DerivationKind.SQL_QUERY : kind;
         sourceDatasourceId = (sourceDatasourceId == null || sourceDatasourceId.isBlank())
                 ? null
@@ -119,13 +119,9 @@ public record DerivedDatasourceConfig(
             List<DerivedInput> compiledInputs,
             String compiledSql) {
         return new DerivedDatasourceConfig(
-                id, tableName, compiledKind, compiledSourceDsId, compiledInputs, compiledSql,
+                id, compiledKind, compiledSourceDsId, compiledInputs, compiledSql,
                 primaryKeyColumn, materialized, editable, readOnly, description,
                 definitionMode, graph, qbe);
-    }
-
-    public String fullDatasourceId() {
-        return "derived:" + id;
     }
 
     public boolean effectiveReadOnly() {
@@ -133,12 +129,6 @@ public record DerivedDatasourceConfig(
     }
 
     public static String normalizeId(String id) {
-        if (id == null) {
-            return "";
-        }
-        String trimmed = id.trim();
-        return trimmed.toLowerCase().startsWith("derived:")
-                ? trimmed.substring("derived:".length())
-                : trimmed;
+        return id == null ? "" : id.trim();
     }
 }

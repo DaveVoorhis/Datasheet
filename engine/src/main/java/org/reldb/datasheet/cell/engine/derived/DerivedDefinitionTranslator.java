@@ -1,5 +1,9 @@
 package org.reldb.datasheet.cell.engine.derived;
 
+import lombok.AccessLevel;
+import lombok.NoArgsConstructor;
+import lombok.RequiredArgsConstructor;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -23,6 +27,7 @@ import java.util.regex.Pattern;
  *     <li>{@link DerivedDefinitionMode#QBE} (Zloof Query-by-Example tabular specification)</li>
  * </ul>
  */
+@NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class DerivedDefinitionTranslator {
 
     private static final SchemaResolver EMPTY_SCHEMA_RESOLVER = (ds, tbl) -> List.of();
@@ -40,8 +45,6 @@ public final class DerivedDefinitionTranslator {
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
     private static final Pattern EQUI_JOIN_PRED = Pattern.compile(
             "^([A-Za-z_][A-Za-z0-9_]*)\\.([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*([A-Za-z_][A-Za-z0-9_]*)\\.([A-Za-z_][A-Za-z0-9_]*)$");
-
-    private DerivedDefinitionTranslator() {}
 
     @FunctionalInterface
     public interface SchemaResolver {
@@ -104,6 +107,9 @@ public final class DerivedDefinitionTranslator {
             resolvedSql = compiled.sql();
             tutorialD = compiled.tutorialD();
             nodeSchemas = compiled.nodeSchemas();
+            if (!compiled.warnings().isEmpty()) {
+                lossless = false;
+            }
             warnings.addAll(compiled.warnings());
         } else if (effectiveSource == DerivedDefinitionMode.QBE) {
             if (qbe == null) {
@@ -114,6 +120,9 @@ public final class DerivedDefinitionTranslator {
             resolvedSourceDsId = compiled.sourceDatasourceId();
             resolvedInputs = compiled.inputs();
             resolvedSql = compiled.sql();
+            if (!compiled.warnings().isEmpty()) {
+                lossless = false;
+            }
             warnings.addAll(compiled.warnings());
         }
 
@@ -121,9 +130,9 @@ public final class DerivedDefinitionTranslator {
         if (effectiveTarget == DerivedDefinitionMode.GRAPH) {
             if (effectiveSource != DerivedDefinitionMode.GRAPH) {
                 ConvertToGraphResult gRes = sqlToGraph(
-                        resolvedKind, resolvedSourceDsId, resolvedInputs, resolvedSql, resolver, graph);
+                        resolvedSourceDsId, resolvedInputs, resolvedSql, graph);
                 resolvedGraph = gRes.graph();
-                lossless = gRes.lossless();
+                lossless &= gRes.lossless();
                 warnings.addAll(gRes.warnings());
             }
             if (resolvedGraph != null && !resolvedGraph.nodes().isEmpty()) {
@@ -140,7 +149,7 @@ public final class DerivedDefinitionTranslator {
                 ConvertToQbeResult qRes = sqlToQbe(
                         resolvedSourceDsId, resolvedInputs, resolvedSql, resolver);
                 resolvedQbe = qRes.qbe();
-                lossless = qRes.lossless();
+                lossless &= qRes.lossless();
                 warnings.addAll(qRes.warnings());
             }
         } else {
@@ -148,7 +157,7 @@ public final class DerivedDefinitionTranslator {
             if (tutorialD == null && !resolvedSql.isBlank()) {
                 try {
                     ConvertToGraphResult gRes = sqlToGraph(
-                            resolvedKind, resolvedSourceDsId, resolvedInputs, resolvedSql, resolver, null);
+                            resolvedSourceDsId, resolvedInputs, resolvedSql, null);
                     if (!gRes.graph().nodes().isEmpty()) {
                         tutorialD = compileGraph(gRes.graph(), resolver, resolvedKind, resolvedSourceDsId).tutorialD();
                     }
@@ -1465,11 +1474,9 @@ public final class DerivedDefinitionTranslator {
     public record ConvertToGraphResult(DerivedGraphSpec graph, boolean lossless, List<String> warnings) {}
 
     public static ConvertToGraphResult sqlToGraph(
-            DerivedDatasourceConfig.DerivationKind kind,
             String sourceDatasourceId,
             List<DerivedDatasourceConfig.DerivedInput> inputs,
             String sql,
-            SchemaResolver resolver,
             DerivedGraphSpec previousGraph) {
         if (sql == null || sql.isBlank()) {
             return new ConvertToGraphResult(new DerivedGraphSpec(List.of(), List.of(), null), true, List.of());
@@ -1483,7 +1490,7 @@ public final class DerivedDefinitionTranslator {
             }
         }
 
-        GraphBuilder gb = new GraphBuilder(kind, sourceDatasourceId, inputByAlias, resolver);
+        GraphBuilder gb = new GraphBuilder(sourceDatasourceId, inputByAlias);
         String outNodeId = gb.build(ast, new HashMap<>());
         List<DerivedGraphSpec.GraphNode> laidOut = assignLayout(gb.nodes, gb.edges, previousGraph);
         return new ConvertToGraphResult(
@@ -1492,27 +1499,15 @@ public final class DerivedDefinitionTranslator {
                 gb.warnings);
     }
 
+    @RequiredArgsConstructor
     private static final class GraphBuilder {
-        final DerivedDatasourceConfig.DerivationKind kind;
         final String sourceDatasourceId;
         final Map<String, DerivedDatasourceConfig.DerivedInput> inputByAlias;
-        final SchemaResolver resolver;
         final List<DerivedGraphSpec.GraphNode> nodes = new ArrayList<>();
         final List<DerivedGraphSpec.GraphEdge> edges = new ArrayList<>();
         final List<String> warnings = new ArrayList<>();
         boolean lossless = true;
         int seq = 1;
-
-        GraphBuilder(
-                DerivedDatasourceConfig.DerivationKind kind,
-                String sourceDatasourceId,
-                Map<String, DerivedDatasourceConfig.DerivedInput> inputByAlias,
-                SchemaResolver resolver) {
-            this.kind = kind;
-            this.sourceDatasourceId = sourceDatasourceId;
-            this.inputByAlias = inputByAlias;
-            this.resolver = resolver;
-        }
 
         String nextId() {
             return "n" + seq++;
@@ -1653,7 +1648,11 @@ public final class DerivedDefinitionTranslator {
                     List<Map<String, Object>> extensions = new ArrayList<>();
                     List<String> projected = new ArrayList<>();
                     for (DerivedSqlParser.SelectItem item : sel.items()) {
-                        if (item.wildcard()) continue;
+                        if (item.wildcard()) {
+                            lossless = false;
+                            warnings.add("Wildcard projection alongside explicit expressions cannot be represented losslessly in the graph.");
+                            continue;
+                        }
                         String expr = item.exprSql().trim();
                         Matcher sm = SIMPLE_COL_REF.matcher(expr);
                         if (sm.matches()) {
@@ -1864,7 +1863,17 @@ public final class DerivedDefinitionTranslator {
             warnings.add("Set operations (" + setOp.op() + ") cannot be represented losslessly in a single QBE grid; showing left branch.");
             ast = setOp.left();
         }
-        if (!(ast instanceof DerivedSqlParser.SelectQuery sel)) {
+        if (!(ast instanceof DerivedSqlParser.SelectQuery(
+                boolean distinct,
+                List<DerivedSqlParser.SelectItem> items,
+                List<DerivedSqlParser.TableRef> from,
+                List<DerivedSqlParser.JoinRef> joins,
+                String whereSql,
+                List<String> groupBy,
+                String havingSql,
+                List<DerivedSqlParser.OrderItem> orderBy,
+                Integer limit,
+                Integer offset))) {
             return new ConvertToQbeResult(new DerivedQbeSpec(List.of(), List.of(), List.of(), false, null), false, warnings);
         }
 
@@ -1889,11 +1898,11 @@ public final class DerivedDefinitionTranslator {
 
         List<DerivedSqlParser.TableRef> allTables = new ArrayList<>();
         List<Boolean> outerFlags = new ArrayList<>();
-        if (!sel.from().isEmpty()) {
-            allTables.add(sel.from().getFirst());
+        if (!from.isEmpty()) {
+            allTables.add(from.getFirst());
             outerFlags.add(false);
         }
-        for (DerivedSqlParser.JoinRef j : sel.joins()) {
+        for (DerivedSqlParser.JoinRef j : joins) {
             allTables.add(j.table());
             outerFlags.add(j.kind() == DerivedSqlParser.JoinKind.LEFT);
         }
@@ -1985,8 +1994,8 @@ public final class DerivedDefinitionTranslator {
 
         // Process JOIN ON / USING predicates
         int joinVarIdx = 1;
-        for (int ji = 0; ji < sel.joins().size(); ji++) {
-            DerivedSqlParser.JoinRef j = sel.joins().get(ji);
+        for (int ji = 0; ji < joins.size(); ji++) {
+            DerivedSqlParser.JoinRef j = joins.get(ji);
             if (j.onSql() != null && !j.onSql().isBlank()) {
                 for (String part : DerivedSqlParser.splitTopLevelAnd(j.onSql())) {
                     Matcher eq = EQUI_JOIN_PRED.matcher(part.trim());
@@ -2023,8 +2032,8 @@ public final class DerivedDefinitionTranslator {
         }
 
         // Process WHERE predicates
-        if (sel.whereSql() != null && !sel.whereSql().isBlank()) {
-            for (String part : DerivedSqlParser.splitTopLevelAnd(sel.whereSql())) {
+        if (whereSql != null && !whereSql.isBlank()) {
+            for (String part : DerivedSqlParser.splitTopLevelAnd(whereSql)) {
                 String trimmed = part.trim();
                 Matcher eq = EQUI_JOIN_PRED.matcher(trimmed);
                 if (eq.matches()) {
@@ -2061,7 +2070,7 @@ public final class DerivedDefinitionTranslator {
         }
 
         // Process GROUP BY
-        for (String gb : sel.groupBy()) {
+        for (String gb : groupBy) {
             ColTarget ct = resolveCol.apply(gb);
             if (ct != null) {
                 addPrefix.accept(ct, "G.");
@@ -2070,7 +2079,7 @@ public final class DerivedDefinitionTranslator {
 
         // Process SELECT items
         Map<String, ColTarget> aliasTargets = new LinkedHashMap<>();
-        for (DerivedSqlParser.SelectItem item : sel.items()) {
+        for (DerivedSqlParser.SelectItem item : items) {
             if (item.wildcard()) {
                 if (item.wildcardQualifier() != null) {
                     TableSlot s = slotByAlias.get(item.wildcardQualifier().toLowerCase(Locale.ROOT));
@@ -2124,10 +2133,10 @@ public final class DerivedDefinitionTranslator {
         }
 
         // Process ORDER BY
-        for (int oi = 0; oi < sel.orderBy().size(); oi++) {
-            DerivedSqlParser.OrderItem o = sel.orderBy().get(oi);
+        for (int oi = 0; oi < orderBy.size(); oi++) {
+            DerivedSqlParser.OrderItem o = orderBy.get(oi);
             String sortCmd = ("DESC".equalsIgnoreCase(o.direction()) ? "DO" : "AO")
-                    + (sel.orderBy().size() > 1 ? "(" + (oi + 1) + ")" : "") + ".";
+                    + (orderBy.size() > 1 ? "(" + (oi + 1) + ")" : "") + ".";
             String expr = o.exprSql().trim();
             ColTarget ct = resolveCol.apply(expr);
             if (ct == null) {
@@ -2191,8 +2200,17 @@ public final class DerivedDefinitionTranslator {
                     List.of(new DerivedQbeSpec.QbeRow(false, rowCells))));
         }
 
+        if (havingSql != null && !havingSql.isBlank()) {
+            lossless = false;
+            warnings.add("HAVING clause cannot be represented losslessly in QBE.");
+        }
+        if (offset != null) {
+            lossless = false;
+            warnings.add("OFFSET clause cannot be represented in QBE.");
+        }
+
         return new ConvertToQbeResult(
-                new DerivedQbeSpec(qbeTables, computedCols, conditionBox, sel.distinct(), sel.limit()),
+                new DerivedQbeSpec(qbeTables, computedCols, conditionBox, distinct, limit),
                 lossless,
                 warnings);
     }

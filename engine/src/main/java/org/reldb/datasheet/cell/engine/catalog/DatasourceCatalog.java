@@ -53,6 +53,10 @@ public class DatasourceCatalog implements AutoCloseable {
         if (config.id() == null || config.id().isBlank()) {
             throw new IllegalArgumentException("Datasource id must not be blank");
         }
+        String trimmedId = config.id().trim();
+        if ("views".equalsIgnoreCase(trimmedId) || "cell:system".equalsIgnoreCase(trimmedId)) {
+            throw new IllegalArgumentException("Reserved datasource id: " + trimmedId);
+        }
         HikariDataSource pool = createPool(config, "ds-pool-" + config.id());
         String product;
         try (Connection conn = pool.getConnection()) {

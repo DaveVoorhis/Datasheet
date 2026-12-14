@@ -2,16 +2,16 @@
 
 **The Datasheet** is a distributed, database-agnostic, editable grid and polyglot logic platform built on the **Uniform Cell Architecture**.
 
-It unifies relational databases (accessed via standard JDBC/ODBC drivers with Liquibase-backed schema migrations and foreign-key lookups), **external RESTful APIs mounted as editable virtual datasources**, **derived datasources** (authored interchangeably as **SQL**, visual **Relational Graph**, or **Query-by-Example (QBE)**), **`ds://` resource sharing and linking** across Cells, **hosted REST endpoints** (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`) with automatic OpenAPI 3.1 export, version-controlled application logic (hosted in Git and executed in isolated runtimes), **persisted directory-based Datasheet workspaces**, and a schema-driven spreadsheet-like Grid UI with a `ds://` location bar—with **no conceptual distinction between local and shared hosts**.
+It unifies relational databases (accessed via standard JDBC/ODBC drivers with Liquibase-backed schema migrations and foreign-key lookups), **external RESTful APIs mounted as editable virtual datasources**, **Views** (derived datasources authored interchangeably as **SQL**, visual **Relational Graph**, or **Query-by-Example (QBE)**), **`ds://` resource sharing and linking** across Cells, **hosted REST endpoints** (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`) with automatic OpenAPI 3.1 export, version-controlled application logic (hosted in Git and executed in isolated runtimes), **persisted directory-based Datasheet workspaces**, and a schema-driven spreadsheet-like Grid UI with a `ds://` location bar—with **no conceptual distinction between local and shared hosts**.
 
 ## Core Terminology
 
 | Term | Meaning |
 | --- | --- |
 | **Cell** | An individual, autonomous instance of the Datasheet system (local on a laptop or shared on a central server—technically identical). |
-| **Datasheet** | A self-contained persisted workspace directory (`<dataDir>/datasheets/<id>/manifest.json`, or a mounted external directory) bundling SQL/REST/`ds://`/derived datasources, Git repos, exposed resources, hooks, column lookups, endpoints, peers, and Liquibase migration archives. |
-| **Cell Engine** | The host software (`engine` / `datasheet-engine`) managing JDBC pools, Liquibase schema migrations, column lookups, external REST connectors, derived SQLite materializations and visual query translation, `ds://` sharing/linking, hosted `/endpoints/*` dispatch, JGit repositories, plugin execution, peer routing, and the REST/MCP APIs. |
-| **Cell API** | The uniform REST-over-HTTP(S) surface exposed by every Cell for Datasheet workspaces, SQL/REST/`ds://`/derived datasources, migrations, lookups, `cell:system` grids, hosted endpoints, Git grids, logic hooks, peers, and transactions. |
+| **Datasheet** | A self-contained persisted workspace directory (`<dataDir>/datasheets/<id>/manifest.json`, or a mounted external directory) bundling SQL/REST/`ds://`/View datasources, Git repos, exposed resources, hooks, column lookups, endpoints, peers, and Liquibase migration archives. |
+| **Cell Engine** | The host software (`engine` / `datasheet-engine`) managing JDBC pools, Liquibase schema migrations, column lookups, external REST connectors, Views (derived SQLite materializations and visual query translation), `ds://` sharing/linking, hosted `/endpoints/*` dispatch, JGit repositories, plugin execution, peer routing, and the REST/MCP APIs. |
+| **Cell API** | The uniform REST-over-HTTP(S) surface exposed by every Cell for Datasheet workspaces, SQL/REST/`ds://`/View datasources, migrations, lookups, `cell:system` grids, hosted endpoints, Git grids, logic hooks, peers, and transactions. |
 | **Cell SDK** | The contract library (`org.reldb.datasheet.cell.sdk`) defining `CellPlugin`, `RestEndpointPlugin`, `EndpointRequest`/`EndpointResponse`, `LookupOption`, and the `CellContext` membrane API. |
 | **Cell Logic** | Version-controlled business rules, dynamic lookup providers, validators, and REST endpoint handlers (Java JARs/sources compiled dynamically per Git commit, plus Python and Node.js worker runtimes). |
 | **Cell URI** | Location-transparent addressing using `ds://<cell-id>/<resource>` (e.g., `ds://local-cell/datasheets/default`, `ds://local-cell/demo-sqlite/Inventory`, `ds://local-cell/resources/inventory-feed`, `ds://local-cell/endpoints/quotes/SKU-1001?qty=4`, or `ds://local-cell/rest:partner/products`). |
@@ -67,11 +67,11 @@ mvn -pl engine test -Dtest=WebUiPlaywrightTest
 Start a local Cell Engine (automatically seeds a SQLite `Inventory` table, a JGit `cell-logic` repository containing `PriceGuardPlugin.java` and a versioned `endpoints.json` route manifest, attaches `PriceGuardPlugin` to `Inventory.price`, and mounts 8 hosted REST endpoints):
 
 ```bash
-java -jar engine/target/datasheet-engine-0.1.0-SNAPSHOT-all.jar --open
+java -jar engine/target/datasheet-engine-0.1.0-SNAPSHOT-all.jar
 ```
 
-Passing `--open` (or `--open-browser`, or setting `DATASHEET_OPEN_BROWSER=true`) automatically opens **http://localhost:8080/** (or the configured `DATASHEET_HOST`/`DATASHEET_PORT`) in your default browser once the server is listening. Omit `--open` to start headless and open **http://localhost:8080/** manually to explore the **Single Pane of Glass** Grid UI:
-- **`ds://` Browser Location Bar & Collapsible Sidebar:** Navigate directly to any `ds://<cell-id>/...` resource (Datasheet workspaces, tables, row keys, hosted endpoints, or Git files) using the top location bar with autocomplete, **Back**/`Forward`/**Home** history buttons, and **Copy**. Use the sidebar toggle handle to collapse/expand the navigation pane and maximize grid space.
+By default, starting `CellEngineMain` automatically opens **http://localhost:8080/** (or the configured `DATASHEET_HOST`/`DATASHEET_PORT`) in your default browser once the server is listening. Pass `--noopen` (or set `DATASHEET_OPEN_BROWSER=false`) to start headless without launching a browser, then open **http://localhost:8080/** manually to explore the **Single Pane of Glass** Grid UI:
+- **`ds://` Browser Location Bar, Collapsible Sidebar & Item Panel Actions:** Navigate directly to any `ds://<cell-id>/...` resource (Datasheet workspaces, tables, Views, row keys, hosted endpoints, or Git files) using the top location bar with autocomplete, **Back**/`Forward`/**Home** history buttons, and **Copy**. Use the sidebar toggle handle to collapse/expand the navigation pane and maximize grid space; edit, refresh, share, and delete actions live in each selected item's toolbar/panel (`Edit Source`, `Edit REST`, `Refresh ds://`, `Edit ds://`, `Refresh View`, `Edit View`, `Share ds://`) to keep the sidebar compact.
 - **Live Streaming Sync & Binary Wire Protocols:** Look at the **Live: WS** status pill above the grid—changes made via REST, MCP, hosted endpoints, or peer Cells push over `/api/v1/ws/grid` (with automatic SSE `/api/v1/stream/events` fallback) and refresh the grid automatically; click the pill to pause/resume. Data/query/endpoint routes also support **CBOR** (`application/cbor`) and **MessagePack** (`application/msgpack`) via `Content-Type`, `Accept`, or `?format=cbor|msgpack`.
 - **Datasheet Workspaces:** Switch between persisted Datasheets in the sidebar dropdown, click **+ New** to create a blank or cloned workspace, or click **Manage** to rename, mount an existing directory, export (with secrets redacted), import, or delete workspaces.
 - **Edit, Lookups & Validate Live:** Edit a `price` cell in `demo-sqlite / Inventory` by <= 20% and click **Commit Changes** (or press `Enter` / `Cmd+S`) to save to SQLite; increasing `price` by > 20% is intercepted by `PriceGuardPlugin` and rejected with HTTP `422`. Columns backed by foreign keys or manual lookups (`STATIC`, `TABLE`, `CODE`) render dropdown selectors and resolve display labels in the grid. Deleting rows (individually or via multi-row **Select all** / **Delete selected**) prompts for confirmation; use **Discard** to revert staged changes, or `Escape` inside a cell to revert that cell. If the server disconnects, a recovery modal preserves unsaved edits until connectivity returns.
@@ -85,7 +85,7 @@ Passing `--open` (or `--open-browser`, or setting `DATASHEET_OPEN_BROWSER=true`)
   - *Lookups:* Attach `STATIC`, `TABLE`, or `CODE` (plugin-backed) lookups to columns (taking precedence over automatic `FOREIGN_KEY` lookups).
   - *Migrations & Audit:* Inspect Liquibase change history (`DATABASECHANGELOG`), revert changes while restoring archived pre-drop column/table data, audit and prune cancelled drop+re-add pairs, export clean changelogs, and deploy migrations to target datasources.
 - **External REST Datasources:** Click **+ Link** under **REST Datasources** to mount any external JSON REST API (manually or by importing a JSON/YAML OpenAPI 3.0/3.1 spec) as an editable virtual Datasheet with JSON cell editing, parameterized query filters, custom RPC actions, and `HookRegistry` write guards.
-- **Derived Datasources (`derived:<id>`) — SQL, Relational Graph & QBE:** Click **+ Derive** to author single-source (`SQL_QUERY`) or cross-source (`CROSS_SOURCE_SQL`) views across SQL, REST, `ds://`, Git, and system tables. Switch live between **SQL**, **Relational Graph** (icons-on-strings visual algebra pipeline with Tutorial D readout and per-node query result previews), and **Query-by-Example (QBE)** tabular skeletons—evaluated live or persisted as editable SQLite materializations with **Refresh Derived** and **Edit Derivation**.
+- **Views (`ds://<cell-id>/views/<name>`) — SQL, Relational Graph & QBE:** Click **+ View** to author single-source (`SQL_QUERY`) or cross-source (`CROSS_SOURCE_SQL`) views across SQL, REST, `ds://`, Git, and system tables (the View name is its single output name everywhere). Switch live between **SQL**, **Relational Graph** (icons-on-strings visual algebra pipeline with Tutorial D readout and per-node query result previews), and **Query-by-Example (QBE)** tabular skeletons—if switching to a mode would lose part of the definition, the UI warns and asks for confirmation while still letting you choose another mode. Views can be evaluated live or persisted as editable SQLite materializations with **Refresh View** and **Edit View**.
 - **Share & Link `ds://` Resources:** Click **+ Share** (or **Share ds://** in the toolbar) to expose any datasource as a policy-governed `ds://<cell-id>/resources/<name>` feed, and click **+ Link** under **Linked ds://** to discover and mount remote or local `ds://` resources as `ds:<id>`.
 - **Cell Logic Runtimes & Git Commit Artifacts:** Click **Runtimes** in the **Active Cell Logic** sidebar section to inspect loaded plugins across `jvm-inprocess`, `jvm-container`, `python`, and `js`, register worker nodes dynamically, or compile/load Git-commit-pinned `.java`/`.jar`/`.py`/`.js` artifacts.
 - **Offline IAM / JWT Authentication:** Click **IAM** in the sidebar header to inspect authentication status (`HS256`/`RS256`/`ES256`, roles/permissions) and apply a Bearer JWT when `DATASHEET_AUTH_ENABLED=true`.
@@ -248,11 +248,11 @@ python3 worker-python/worker.py
 # Node.js worker (ds-runtime-js, default port 9092)
 node worker-js/worker.js
 
-# Connect Cell Engine to all three worker pools:
+# Connect Cell Engine to all three worker pools (headless):
 DATASHEET_WORKER_URL=http://localhost:9090 \
 DATASHEET_PYTHON_WORKER_URL=http://localhost:9091 \
 DATASHEET_JS_WORKER_URL=http://localhost:9092 \
-  java -jar engine/target/datasheet-engine-0.1.0-SNAPSHOT-all.jar
+  java -jar engine/target/datasheet-engine-0.1.0-SNAPSHOT-all.jar --noopen
 ```
 
 ## Configuration (Environment Variables)
@@ -273,7 +273,7 @@ DATASHEET_JS_WORKER_URL=http://localhost:9092 \
 | `DATASHEET_JWKS_JSON` / `_FILE` | *(empty)* | Offline JWKS JSON (inline or path; also auto-loads `<dataDir>/jwks.json`) |
 | `DATASHEET_JWT_ISSUER` / `_AUDIENCE` | *(empty)* | Expected `iss` / `aud` claim validation when configured |
 | `DATASHEET_MCP_STDIO` | `false` | Run MCP JSON-RPC 2.0 over `stdin`/`stdout` (equivalent to `--mcp-stdio`) |
-| `DATASHEET_OPEN_BROWSER` | `false` | Automatically open the UI URL in the default browser on startup (equivalent to `--open` / `--open-browser`; ignored in `--mcp-stdio` mode) |
+| `DATASHEET_OPEN_BROWSER` | `true` | Automatically open the UI URL in the default browser on startup (set to `false` or pass `--noopen` to disable; ignored in `--mcp-stdio` mode) |
 
 Worker processes also accept `DATASHEET_WORKER_PORT`, `DATASHEET_PLUGIN_DIR`, `DATASHEET_BUILTIN_PLUGIN_DIR` (Python/JS), `DATASHEET_CELL_ID`, `DATASHEET_CELL_API_URL` (fallback if `X-Cell-Api-Url` header is omitted), and `DATASHEET_AUTH_TOKEN`.
 

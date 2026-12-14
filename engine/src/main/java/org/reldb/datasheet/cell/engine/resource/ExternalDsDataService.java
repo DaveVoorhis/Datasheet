@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.engine.execution.PluginHook;
@@ -38,6 +39,7 @@ import static org.reldb.datasheet.cell.engine.resource.RemoteTargetKind.encode;
  * HTTP client and projection service that discovers, previews, and brings external {@code ds://}
  * URI resources into this Datasheet Cell as first-class {@code ds:<id>} virtual datasources.
  */
+@RequiredArgsConstructor
 public class ExternalDsDataService {
 
     public record PreviewResult(
@@ -66,23 +68,12 @@ public class ExternalDsDataService {
     private final ExternalDsCatalog catalog;
     private final CellRegistry cellRegistry;
     private final HookRegistry hookRegistry;
-    private final HttpClient httpClient;
-    private final ObjectMapper mapper;
+    private final HttpClient httpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(5))
+            .build();
+    private final ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule());
     @Setter
     private volatile TransactionCoordinator transactionCoordinator;
-
-    public ExternalDsDataService(
-            ExternalDsCatalog catalog,
-            CellRegistry cellRegistry,
-            HookRegistry hookRegistry) {
-        this.catalog = catalog;
-        this.cellRegistry = cellRegistry;
-        this.hookRegistry = hookRegistry;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
-                .build();
-        this.mapper = new ObjectMapper().registerModule(new JavaTimeModule());
-    }
 
     /**
      * Discovers a peer Datasheet Cell's identity and exposed {@code ds://} resources.
@@ -122,6 +113,9 @@ public class ExternalDsDataService {
         if (uri.isResourceUri()) {
             return previewExposedResource(uri, resolvedBaseUrl, defaultQuery);
         }
+        if (uri.isViewUri()) {
+            return previewView(uri, resolvedBaseUrl, defaultQuery);
+        }
         if (uri.isRestResourceUri()) {
             return previewRestResource(uri, resolvedBaseUrl, defaultQuery);
         }
@@ -130,7 +124,8 @@ public class ExternalDsDataService {
         }
         throw new IllegalArgumentException(
                 "Unsupported ds:// resource URI. Expected ds://<cell>/resources/<name>[/<table>], "
-                        + "ds://<cell>/rest:<id>[/<resource>], or ds://<cell>/<ds>/<table>: " + rawUri);
+                        + "ds://<cell>/views[/<viewName>], ds://<cell>/rest:<id>[/<resource>], or ds://<cell>/<ds>/<table>: "
+                        + rawUri);
     }
 
     public ExternalDsConfig link(
@@ -462,9 +457,10 @@ public class ExternalDsDataService {
 
     public QueryResult executeQuery(String id, String sql, Object... params) {
         ExternalDsConfig cfg = catalog.get(id);
-        if (RemoteTargetKind.fromConfig(cfg) != RemoteTargetKind.RESOURCE) {
+        RemoteTargetKind kind = RemoteTargetKind.fromConfig(cfg);
+        if (kind != RemoteTargetKind.RESOURCE && kind != RemoteTargetKind.VIEW) {
             throw new UnsupportedOperationException(
-                    "SQL query forwarding requires an exposed ds://<cell>/resources/<name> resource");
+                    "SQL query forwarding requires an exposed ds://<cell>/resources/<name> or ds://<cell>/views resource");
         }
         if (!cfg.allowQuery()) {
             throw new SecurityException("SQL queries are disabled on external ds:// datasource 'ds:" + cfg.id() + "'");
@@ -473,13 +469,46 @@ public class ExternalDsDataService {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("sql", sql);
         body.put("params", params == null ? List.of() : Arrays.asList(params));
-        String url = baseUrl + "/api/v1/resources/" + encode(cfg.remoteResourceName()) + "/query";
+        String url = kind == RemoteTargetKind.VIEW
+                ? (cfg.scopedTableName() != null && !cfg.scopedTableName().isBlank()
+                        ? baseUrl + "/api/v1/views/" + encode(cfg.scopedTableName()) + "/query"
+                        : baseUrl + "/api/v1/views/query")
+                : baseUrl + "/api/v1/resources/" + encode(cfg.remoteResourceName()) + "/query";
         HttpResponse<String> response = sendHttp("POST", url, body, null);
         throwIfError(response);
         return readValue(response.body(), QueryResult.class);
     }
 
     // ==================== Preview Helpers ====================
+
+    private PreviewResult previewView(CellUri uri, String resolvedBaseUrl, Map<String, String> defaultQuery) {
+        String scopedView = uri.getViewName();
+        if (scopedView != null && !scopedView.isBlank()) {
+            TableMetadata schema = getSchema(RemoteTargetKind.VIEW.schemaUrl(resolvedBaseUrl, "views", scopedView));
+            String viewName = schema.tableName();
+            boolean remoteReadOnly = schema.columns().stream().noneMatch(ColumnMetadata::editable);
+            String suggested = sanitizeId("view-" + viewName);
+            return new PreviewResult(
+                    uri.toString(), uri.getCellId(), resolvedBaseUrl, suggested,
+                    RemoteTargetKind.VIEW.wireName(), "views", viewName, List.of(viewName),
+                    defaultQuery, remoteReadOnly, true, "External ds:// view " + uri, schema.columns());
+        }
+        JsonNode listNode = getJson(RemoteTargetKind.VIEW.tablesUrl(resolvedBaseUrl, "views"));
+        List<String> tables = new ArrayList<>();
+        JsonNode arr = listNode.has("views") ? listNode.get("views") : listNode.path("derivedDatasources");
+        if (arr != null && arr.isArray()) {
+            for (JsonNode item : arr) {
+                String vid = item.path("id").asText("");
+                if (!vid.isBlank()) {
+                    tables.add(vid);
+                }
+            }
+        }
+        return new PreviewResult(
+                uri.toString(), uri.getCellId(), resolvedBaseUrl, "views",
+                RemoteTargetKind.VIEW.wireName(), "views", null, tables,
+                defaultQuery, false, true, "External ds:// views " + uri, List.of());
+    }
 
     private PreviewResult previewExposedResource(CellUri uri, String resolvedBaseUrl, Map<String, String> defaultQuery) {
         String resourceName = uri.getResourceName();

@@ -1,5 +1,8 @@
 package org.reldb.datasheet.cell.engine.derived;
 
+import lombok.AccessLevel;
+import lombok.NoArgsConstructor;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -11,9 +14,8 @@ import java.util.Locale;
  * <p>Used by {@link DerivedDefinitionTranslator} to translate SQL derivations into
  * relational operator graphs and Query-by-Example specifications.</p>
  */
+@NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class DerivedSqlParser {
-
-    private DerivedSqlParser() {}
 
     public sealed interface QueryNode permits SelectQuery, SetOpQuery, WithQuery {}
 

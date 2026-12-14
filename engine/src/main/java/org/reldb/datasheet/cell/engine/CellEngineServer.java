@@ -159,11 +159,11 @@ public class CellEngineServer implements AutoCloseable {
                 derivedCatalog, providerRegistry, hookRegistry,
                 config.dataDir().toAbsolutePath().normalize().resolve("datasheets").resolve("default").resolve("derived"));
 
+        providerRegistry.register(new DerivedGridDataProvider(derivedCatalog, derivedDataService));
         providerRegistry.register(new JdbcGridDataProvider(catalog, introspector, dataService));
         providerRegistry.register(new GitGridDataProvider(gitManager));
         providerRegistry.register(new RestGridDataProvider(restCatalog, restDataService));
         providerRegistry.register(new DsGridDataProvider(externalDsCatalog, externalDsDataService));
-        providerRegistry.register(new DerivedGridDataProvider(derivedCatalog, derivedDataService));
 
         this.exposedResourceService = new ExposedResourceService(providerRegistry);
         this.exposedResourceService.setIamService(iamService);

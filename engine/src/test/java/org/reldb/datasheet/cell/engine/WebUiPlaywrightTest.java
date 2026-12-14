@@ -563,10 +563,12 @@ class WebUiPlaywrightTest {
         page.locator("#expose-submit").click();
         assertThat(page.locator("#expose-resource-modal")).not().isVisible();
 
-        // Verify toolbar button, inline SQL share pill, and Shared via ds:// card all reflect active sharing
+        // Verify toolbar button and Shared via ds:// card reflect active sharing, without sidebar microbuttons
         assertThat(toolbarShareBtn).containsText("Shared ds://");
         assertThat(toolbarShareBtn).hasClass(Pattern.compile(".*\\bis-shared\\b.*"));
-        assertThat(page.locator("#sql-nav .share-pill.is-shared")).isVisible();
+        assertThat(page.locator("#sql-nav .share-pill")).hasCount(0);
+        assertThat(page.locator("#sql-nav .btn-icon")).hasCount(0);
+        assertThat(page.locator("#edit-sql-btn")).isVisible();
 
         Locator resourceCard = page.locator("#exposed-resources-nav .resource-card[data-resource-name=\"inv-shared\"]");
         assertThat(resourceCard).isVisible();
@@ -595,9 +597,13 @@ class WebUiPlaywrightTest {
         page.locator("#ds-link-submit").click();
         assertThat(page.locator("#link-ds-modal")).not().isVisible();
 
-        // 3. Verify linked ds:// source appears in sidebar and opens in the grid with clickable URI chip
+        // 3. Verify linked ds:// source appears in sidebar and opens in the grid with clickable URI chip and item panel buttons
         Locator dsNavItem = page.locator("#ds-nav .nav-item[data-nav-key=\"ds:inv-shared:Inventory\"]");
         assertThat(dsNavItem).isVisible();
+        assertThat(page.locator("#ds-nav .btn-icon")).hasCount(0);
+        assertThat(page.locator("#ds-nav .share-pill")).hasCount(0);
+        assertThat(page.locator("#refresh-ds-btn")).isVisible();
+        assertThat(page.locator("#edit-ds-btn")).isVisible();
         assertThat(page.locator("#grid-title")).hasText("ds:inv-shared / Inventory");
         assertThat(page.locator("#grid-subtitle")).containsText("External ds:// from ui-test-cell");
         assertThat(page.locator("#grid-subtitle .subtitle-uri-chip")).hasText("ds://ui-test-cell/resources/inv-shared");
@@ -919,11 +925,11 @@ class WebUiPlaywrightTest {
 
     @Test
     void createsPreviewsMaterializesEditsAndRefreshesDerivedDatasourceViaUi() {
-        // 1. Open + Derive modal and preview CROSS_SOURCE_SQL over Inventory
+        // 1. Open + View modal and preview CROSS_SOURCE_SQL over Inventory (no Output Table Name field)
         page.locator("#derive-ds-btn").click();
         assertThat(page.locator("#derive-modal")).isVisible();
+        assertThat(page.locator("#derive-table")).hasCount(0);
         page.locator("#derive-id").fill("low-stock");
-        page.locator("#derive-table").fill("LowStock");
         page.locator("#derive-sql").fill("SELECT id, sku, name, price, stock FROM inventory WHERE stock < 100 ORDER BY id ASC");
 
         page.locator("#derive-preview-btn").click();
@@ -939,16 +945,20 @@ class WebUiPlaywrightTest {
         page.locator("#derive-submit").click();
         assertThat(page.locator("#derive-modal")).not().isVisible();
 
-        // 3. Verify derived:low-stock opens with MAT·RW badge and 2 rows
-        Locator derNav = page.locator("#derived-nav .nav-item[data-nav-key=\"derived:low-stock:LowStock\"]");
+        // 3. Verify view 'low-stock' opens with MAT·RW badge and ds://ui-test-cell/views/low-stock URI, without sidebar microbuttons
+        Locator derNav = page.locator("#derived-nav .nav-item[data-nav-key=\"views:low-stock\"]");
         assertThat(derNav).isVisible();
         assertThat(page.locator("#derived-nav")).containsText("MAT·RW");
-        assertThat(page.locator("#grid-title")).hasText("derived:low-stock / LowStock");
+        assertThat(page.locator("#derived-nav .btn-icon")).hasCount(0);
+        assertThat(page.locator("#derived-nav .share-pill")).hasCount(0);
+        assertThat(page.locator("#grid-title")).hasText("View: low-stock");
+        assertThat(page.locator("#grid-subtitle")).containsText("ds://ui-test-cell/views/low-stock");
+        assertThat(page.locator("#ds-location-input")).hasValue("ds://ui-test-cell/views/low-stock");
         assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(2);
         assertThat(page.locator("#refresh-derived-btn")).isVisible();
         assertThat(page.locator("#edit-derived-btn")).isVisible();
 
-        // 4. Edit stock on derived row 0 (48 -> 99), commit, verify reload persistence, then Refresh Derived back to 48
+        // 4. Edit stock on view row 0 (48 -> 99), commit, verify reload persistence, then Refresh View back to 48
         Locator derivedStock0 = page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"stock\"]");
         assertThat(derivedStock0).hasValue("48");
         derivedStock0.fill("99");
@@ -956,32 +966,31 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#banner")).containsText("Committed 1 row update(s)");
 
         page.reload();
-        page.locator("#derived-nav .nav-item[data-nav-key=\"derived:low-stock:LowStock\"]").click();
-        assertThat(page.locator("#grid-title")).hasText("derived:low-stock / LowStock");
+        page.locator("#derived-nav .nav-item[data-nav-key=\"views:low-stock\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("View: low-stock");
         assertThat(page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"stock\"]")).hasValue("99");
 
         page.locator("#refresh-derived-btn").click();
-        assertThat(page.locator("#banner")).containsText("Refreshed derived:low-stock");
+        assertThat(page.locator("#banner")).containsText("Refreshed view 'low-stock'");
         assertThat(page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"stock\"]")).hasValue("48");
 
-        // 5. Edit derived datasource definition via toolbar Edit Derivation button
+        // 5. Edit view definition via toolbar Edit View button
         page.locator("#edit-derived-btn").click();
         assertThat(page.locator("#derive-modal")).isVisible();
         page.locator("#derive-description").fill("Items with stock below 100");
         page.locator("#derive-submit").click();
         assertThat(page.locator("#derive-modal")).not().isVisible();
-        assertThat(page.locator("#banner")).containsText("Updated derived:low-stock");
+        assertThat(page.locator("#banner")).containsText("Updated view 'low-stock'");
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
     }
 
     @Test
     void switchesInterchangeablyBetweenSqlRelationalGraphAndQbeViaUi() {
-        // 1. Open + Derive in SQL mode and type a query
+        // 1. Open + View in SQL mode and type a query
         page.locator("#derive-ds-btn").click();
         assertThat(page.locator("#derive-modal")).isVisible();
         page.locator("#derive-id").fill("poly-view");
-        page.locator("#derive-table").fill("PolyView");
         page.locator("#derive-sql").fill("SELECT id, sku, name, price, stock FROM inventory WHERE stock < 100 ORDER BY id ASC");
 
         // 2. Switch on the fly to Relational Graph
@@ -1030,18 +1039,19 @@ class WebUiPlaywrightTest {
         String compiledSql = page.locator("#derive-sql").inputValue();
         assertTrue(compiledSql.contains("category = 'Electronics'"), "Expected SQL from QBE edit, got: " + compiledSql);
 
-        // 5. Switch to Relational Graph and save as a GRAPH-mode derived datasource
+        // 5. Switch to Relational Graph and save as a GRAPH-mode view
         page.locator("#derive-mode-btn-graph").click();
         assertThat(page.locator("#derive-graph-nodes .dgraph-node[data-node-op=\"RESTRICT\"]")).isVisible();
         page.locator("#derive-submit").click();
         assertThat(page.locator("#derive-modal")).not().isVisible();
-        assertThat(page.locator("#grid-title")).hasText("derived:poly-view / PolyView");
+        assertThat(page.locator("#grid-title")).hasText("View: poly-view");
         assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(2);
 
-        // 6. Reload browser, reopen Edit Derivation, verify it opens directly in GRAPH mode with nodes intact
+        // 6. Reload browser, reopen Edit View, verify it opens directly in GRAPH mode with nodes intact
         page.reload();
-        page.locator("#derived-nav .nav-item[data-nav-key=\"derived:poly-view:PolyView\"]").click();
-        assertThat(page.locator("#grid-title")).hasText("derived:poly-view / PolyView");
+        page.locator("#derived-nav .nav-item[data-nav-key=\"views:poly-view\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("View: poly-view");
+        assertThat(page.locator("#ds-location-input")).hasValue("ds://ui-test-cell/views/poly-view");
         page.locator("#edit-derived-btn").click();
         assertThat(page.locator("#derive-modal")).isVisible();
         assertThat(page.locator("#derive-pane-graph")).isVisible();
@@ -1054,7 +1064,9 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#derive-modal")).not().isVisible();
 
         page.reload();
-        page.locator("#derived-nav .nav-item[data-nav-key=\"derived:poly-view:PolyView\"]").click();
+        page.locator("#ds-location-input").fill("ds://ui-test-cell/views/poly-view");
+        page.locator("#ds-location-input").press("Enter");
+        assertThat(page.locator("#grid-title")).hasText("View: poly-view");
         page.locator("#edit-derived-btn").click();
         assertThat(page.locator("#derive-pane-qbe")).isVisible();
         assertThat(page.locator("#derive-qbe-root input.qbe-cell-input[data-qbe-col=\"category\"]")).hasValue("= 'Electronics'");
@@ -1064,9 +1076,108 @@ class WebUiPlaywrightTest {
     }
 
     @Test
+    void warnsAndAsksConfirmationBeforeLossyViewModeSwitchWhileAllowingOtherModes() {
+        page.locator("#derive-ds-btn").click();
+        assertThat(page.locator("#derive-modal")).isVisible();
+        page.locator("#derive-id").fill("union-view");
+        page.locator("#derive-sql").fill(
+                "SELECT id, sku FROM inventory WHERE stock < 100 UNION SELECT id, sku FROM inventory WHERE price > 200");
+
+        // 1. Attempt switch from SQL (UNION) -> QBE: warns & asks confirmation without entering QBE yet
+        page.locator("#derive-mode-btn-qbe").click();
+        assertThat(page.locator("#derive-pane-sql")).isVisible();
+        assertThat(page.locator("#derive-pane-qbe")).not().isVisible();
+        assertThat(page.locator("#derive-mode-warning")).isVisible();
+        assertThat(page.locator("#derive-mode-warning")).containsText("lost definition");
+        assertThat(page.locator("#derive-mode-confirm-btn")).isVisible();
+        assertThat(page.locator("#derive-mode-cancel-btn")).isVisible();
+
+        // 2. While confirmation is shown, user can click Relational Graph instead -> lossless switch succeeds!
+        page.locator("#derive-mode-btn-graph").click();
+        assertThat(page.locator("#derive-pane-graph")).isVisible();
+        assertThat(page.locator("#derive-mode-warning")).not().isVisible();
+        assertThat(page.locator("#derive-graph-nodes .dgraph-node[data-node-op=\"UNION\"]")).isVisible();
+
+        // 3. From Relational Graph (with UNION), try switching to QBE -> warns again; Stay keeps Graph
+        page.locator("#derive-mode-btn-qbe").click();
+        assertThat(page.locator("#derive-pane-graph")).isVisible();
+        assertThat(page.locator("#derive-mode-warning")).isVisible();
+        page.locator("#derive-mode-cancel-btn").click();
+        assertThat(page.locator("#derive-mode-warning")).not().isVisible();
+        assertThat(page.locator("#derive-pane-graph")).isVisible();
+
+        // 4. Try QBE again and confirm entering anyway -> enters QBE mode
+        page.locator("#derive-mode-btn-qbe").click();
+        assertThat(page.locator("#derive-mode-confirm-btn")).isVisible();
+        page.locator("#derive-mode-confirm-btn").click();
+        assertThat(page.locator("#derive-pane-qbe")).isVisible();
+
+        page.locator("#derive-modal-close").click();
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void keepsCursorFocusWhenEditingExtendAndRenameInRelationalGraph() {
+        page.locator("#derive-ds-btn").click();
+        assertThat(page.locator("#derive-modal")).isVisible();
+        page.locator("#derive-id").fill("graph-focus-view");
+        // Switch to Relational Graph (creates initial RELATION node n1 from default inventory query)
+        page.locator("#derive-mode-btn-graph").click();
+        assertThat(page.locator("#derive-pane-graph")).isVisible();
+        assertThat(page.locator("#derive-graph-nodes .dgraph-node[data-node-op=\"RELATION\"]")).isVisible();
+
+        page.locator("#derive-graph-palette [data-graph-add-op=\"EXTEND\"]").click();
+        assertThat(page.locator("#derive-graph-nodes .dgraph-node[data-node-op=\"EXTEND\"]")).isVisible();
+        page.locator("#derive-graph-inspector button", new Page.LocatorOptions().setHasText("+ Add Extension")).click();
+
+        Locator extAlias = page.locator("#derive-graph-inspector input[data-inspector-field=\"extend-alias\"]").first();
+        extAlias.click();
+        extAlias.pressSequentially("line_val", new Locator.PressSequentiallyOptions().setDelay(35));
+        page.waitForTimeout(350); // past 220ms refreshDerivedGraphMetadata debounce
+        assertThat(extAlias).isFocused();
+        assertThat(extAlias).hasValue("line_val");
+
+        Locator extExpr = page.locator("#derive-graph-inspector input[data-inspector-field=\"extend-expression\"]").first();
+        extExpr.click();
+        extExpr.pressSequentially("price * stock", new Locator.PressSequentiallyOptions().setDelay(25));
+        page.waitForTimeout(350);
+        assertThat(extExpr).isFocused();
+        assertThat(extExpr).hasValue("price * stock");
+
+        // Add RENAME downstream of EXTEND and type into rename-from and rename-to across metadata refresh
+        page.locator("#derive-graph-palette [data-graph-add-op=\"RENAME\"]").click();
+        assertThat(page.locator("#derive-graph-nodes .dgraph-node[data-node-op=\"RENAME\"]")).isVisible();
+        page.locator("#derive-graph-inspector button", new Page.LocatorOptions().setHasText("+ Add Rename")).click();
+
+        Locator renameFrom = page.locator("#derive-graph-inspector input[data-inspector-field=\"rename-from\"]").first();
+        renameFrom.click();
+        renameFrom.fill("");
+        renameFrom.pressSequentially("name", new Locator.PressSequentiallyOptions().setDelay(35));
+        page.waitForTimeout(350);
+        assertThat(renameFrom).isFocused();
+        assertThat(renameFrom).hasValue("name");
+
+        Locator renameTo = page.locator("#derive-graph-inspector input[data-inspector-field=\"rename-to\"]").first();
+        renameTo.click();
+        renameTo.pressSequentially("item_title", new Locator.PressSequentiallyOptions().setDelay(35));
+        page.waitForTimeout(350);
+        assertThat(renameTo).isFocused();
+        assertThat(renameTo).hasValue("item_title");
+
+        // Save and verify the View evaluates properly with extended and renamed attributes
+        page.locator("#derive-submit").click();
+        assertThat(page.locator("#derive-modal")).not().isVisible();
+        assertThat(page.locator("#grid-title")).hasText("View: graph-focus-view");
+        assertThat(page.locator("#grid-head tr.header-row")).containsText("line_val");
+        assertThat(page.locator("#grid-head tr.header-row")).containsText("item_title");
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
     void editsSqlConnectionAndManagesTableSchemaViaUi() {
-        // 1. Edit demo-sqlite connection -> toggle readOnly ON, save, verify Read-Only, then toggle OFF
-        page.locator("[data-edit-sql=\"demo-sqlite\"]").click();
+        // 1. Edit demo-sqlite connection via item panel -> toggle readOnly ON, save, verify Read-Only, then toggle OFF
+        page.locator("#edit-sql-btn").click();
         assertThat(page.locator("#sql-modal")).isVisible();
         assertThat(page.locator("#sql-modal-title")).containsText("Edit SQL Datasource · demo-sqlite");
         assertThat(page.locator("#sql-id")).isDisabled();
@@ -1077,7 +1188,7 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#grid-subtitle")).containsText("Read-Only");
         assertThat(page.locator("#add-row-btn")).not().isVisible();
 
-        page.locator("[data-edit-sql=\"demo-sqlite\"]").click();
+        page.locator("#edit-sql-btn").click();
         page.locator("#sql-readonly").uncheck();
         page.locator("#sql-connect-submit").click();
         assertThat(page.locator("#add-row-btn")).isVisible();
@@ -1470,13 +1581,13 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#grid-body tr.new-row")).hasCount(1);
 
         // Read-only table view removes blank bottom row; restoring writable brings it back
-        page.locator("[data-edit-sql=\"demo-sqlite\"]").click();
+        page.locator("#edit-sql-btn").click();
         page.locator("#sql-readonly").check();
         page.locator("#sql-connect-submit").click();
         assertThat(page.locator("#add-row-btn")).not().isVisible();
         assertThat(page.locator("#grid-body tr.new-row")).hasCount(0);
 
-        page.locator("[data-edit-sql=\"demo-sqlite\"]").click();
+        page.locator("#edit-sql-btn").click();
         page.locator("#sql-readonly").uncheck();
         page.locator("#sql-connect-submit").click();
         assertThat(page.locator("#add-row-btn")).isVisible();
@@ -1553,7 +1664,7 @@ class WebUiPlaywrightTest {
         assertEquals(List.of(keptSku1, keptSku4), visibleCellValues("sku"));
 
         // Read-only view hides multi-row selection controls and row checkboxes
-        page.locator("[data-edit-sql=\"demo-sqlite\"]").click();
+        page.locator("#edit-sql-btn").click();
         page.locator("#sql-readonly").check();
         page.locator("#sql-connect-submit").click();
         assertThat(page.locator("#row-selection-controls")).not().isVisible();

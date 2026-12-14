@@ -2,6 +2,7 @@ package org.reldb.datasheet.cell.engine.execution;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
@@ -21,6 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * and tracking which Git artifacts have been loaded onto each worker.
  */
 @Slf4j
+@NoArgsConstructor
 public class WorkerPoolRegistry {
 
     public record WorkerNode(
@@ -41,9 +43,6 @@ public class WorkerPoolRegistry {
     private final Map<String, CopyOnWriteArrayList<WorkerNode>> pools = new ConcurrentHashMap<>();
     private final Map<String, AtomicInteger> roundRobin = new ConcurrentHashMap<>();
     private final Map<String, Set<String>> pushedArtifacts = new ConcurrentHashMap<>();
-
-    public WorkerPoolRegistry() {
-    }
 
     public WorkerPoolRegistry(String jvmWorkerUrls, String pythonWorkerUrls, String jsWorkerUrls) {
         registerCsv("jvm-container", jvmWorkerUrls);

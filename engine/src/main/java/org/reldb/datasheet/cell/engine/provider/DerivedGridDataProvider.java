@@ -12,8 +12,8 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * {@link GridDataProvider} exposing derived datasources ({@code derived:<id>})
- * uniformly alongside SQL, REST, Git, {@code ds://}, and system datasources.
+ * {@link GridDataProvider} exposing derived Views under the {@value DerivedDatasourceConfig#DATASOURCE_ID}
+ * datasource uniformly alongside SQL, REST, Git, {@code ds://}, and system datasources.
  */
 @RequiredArgsConstructor
 public class DerivedGridDataProvider implements GridDataProvider {
@@ -24,28 +24,27 @@ public class DerivedGridDataProvider implements GridDataProvider {
     @Override
     public boolean supportsDatasource(String datasourceId) {
         return datasourceId != null
-                && datasourceId.toLowerCase().startsWith("derived:")
-                && catalog.contains(datasourceId);
+                && DerivedDatasourceConfig.DATASOURCE_ID.equalsIgnoreCase(datasourceId.trim());
     }
 
     @Override
     public String sourceKind() {
-        return "DERIVED";
+        return "VIEW";
     }
 
     @Override
     public String canonicalizeDatasourceId(String datasourceId) {
-        return "derived:" + DerivedDatasourceConfig.normalizeId(datasourceId);
+        return DerivedDatasourceConfig.DATASOURCE_ID;
     }
 
     @Override
     public List<String> listTables(String datasourceId) {
-        return service.listTables(datasourceId);
+        return service.listTables();
     }
 
     @Override
-    public boolean isReadOnly(String datasourceId) {
-        return catalog.get(datasourceId).effectiveReadOnly();
+    public boolean isTableReadOnly(String datasourceId, String tableName) {
+        return catalog.get(tableName).effectiveReadOnly();
     }
 
     @Override
@@ -55,12 +54,12 @@ public class DerivedGridDataProvider implements GridDataProvider {
 
     @Override
     public QueryResult executeQuery(String datasourceId, String sql, Object... params) throws Exception {
-        return service.executeQuery(datasourceId, sql, params);
+        return service.executeQuery(sql, params);
     }
 
     @Override
     public TableMetadata inspectTable(String datasourceId, String tableName) throws Exception {
-        return service.inspectTable(datasourceId, tableName);
+        return service.inspectTable(tableName);
     }
 
     @Override
@@ -89,17 +88,17 @@ public class DerivedGridDataProvider implements GridDataProvider {
             String filterColumn,
             boolean includeTotal) throws Exception {
         return service.listRows(
-                datasourceId, tableName, limit, offset, rawCursor, sortBy, sortDir, filter, filterColumn, includeTotal);
+                tableName, limit, offset, rawCursor, sortBy, sortDir, filter, filterColumn, includeTotal);
     }
 
     @Override
     public Optional<Map<String, Object>> findByPrimaryKey(String datasourceId, String tableName, String primaryKey) throws Exception {
-        return service.findByPrimaryKey(datasourceId, tableName, primaryKey);
+        return service.findByPrimaryKey(tableName, primaryKey);
     }
 
     @Override
     public Map<String, Object> insertRow(String datasourceId, String tableName, Map<String, Object> values, String txId) throws Exception {
-        return service.insertRow(datasourceId, tableName, values);
+        return service.insertRow(tableName, values);
     }
 
     @Override
@@ -110,11 +109,11 @@ public class DerivedGridDataProvider implements GridDataProvider {
             Map<String, Object> updates,
             String methodOverride,
             String txId) throws Exception {
-        return service.updateRow(datasourceId, tableName, primaryKey, updates);
+        return service.updateRow(tableName, primaryKey, updates);
     }
 
     @Override
     public int deleteRow(String datasourceId, String tableName, String primaryKey, String txId) throws Exception {
-        return service.deleteRow(datasourceId, tableName, primaryKey);
+        return service.deleteRow(tableName, primaryKey);
     }
 }

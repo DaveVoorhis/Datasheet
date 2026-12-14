@@ -263,24 +263,24 @@ public class CellRouter {
         router.post("/api/v1/rest/:id/resources/:resource/actions/:action").blockingHandler(blocking(this::handleInvokeRestAction), false);
         router.post("/api/v1/rest/:id/proxy").blockingHandler(blocking(this::handleProxyRestRequest), false);
 
-        // --- Derived Datasources (Datasource-to-Datasource) Surface ---
-        router.get("/api/v1/derived").blockingHandler(blocking(this::handleListDerivedDatasources), false);
-        router.post("/api/v1/derived/translate").blockingHandler(blocking(this::handleTranslateDerivedDatasource), false);
-        router.post("/api/v1/derived/preview").blockingHandler(blocking(this::handlePreviewDerivedDatasource), false);
-        router.post("/api/v1/derived").blockingHandler(blocking(this::handleCreateDerivedDatasource), false);
-        router.get("/api/v1/derived/:id").blockingHandler(blocking(this::handleGetDerivedDatasource), false);
-        router.patch("/api/v1/derived/:id").blockingHandler(blocking(this::handleUpdateDerivedDatasource), false);
-        router.put("/api/v1/derived/:id").blockingHandler(blocking(this::handleUpdateDerivedDatasource), false);
-        router.delete("/api/v1/derived/:id").blockingHandler(blocking(this::handleDeleteDerivedDatasource), false);
-        router.post("/api/v1/derived/:id/refresh").blockingHandler(blocking(this::handleRefreshDerivedDatasource), false);
-        router.get("/api/v1/derived/:id/tables").blockingHandler(blocking(this::handleListDerivedTables), false);
-        router.get("/api/v1/derived/:id/tables/:table/schema").blockingHandler(blocking(this::handleDerivedTableSchema), false);
-        router.get("/api/v1/derived/:id/tables/:table/rows").blockingHandler(blocking(this::handleListDerivedRows), false);
-        router.post("/api/v1/derived/:id/tables/:table/rows").blockingHandler(blocking(this::handleInsertDerivedRow), false);
-        router.patch("/api/v1/derived/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdateDerivedRow), false);
-        router.put("/api/v1/derived/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdateDerivedRow), false);
-        router.delete("/api/v1/derived/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleDeleteDerivedRow), false);
-        router.post("/api/v1/derived/:id/query").blockingHandler(blocking(this::handleQueryDerivedDatasource), false);
+        // --- Views (Derived Datasource-to-Datasource) Surface ---
+        router.get("/api/v1/views").blockingHandler(blocking(this::handleListDerivedDatasources), false);
+        router.post("/api/v1/views/translate").blockingHandler(blocking(this::handleTranslateDerivedDatasource), false);
+        router.post("/api/v1/views/preview").blockingHandler(blocking(this::handlePreviewDerivedDatasource), false);
+        router.post("/api/v1/views/query").blockingHandler(blocking(this::handleQueryDerivedDatasource), false);
+        router.post("/api/v1/views").blockingHandler(blocking(this::handleCreateDerivedDatasource), false);
+        router.get("/api/v1/views/:id").blockingHandler(blocking(this::handleGetDerivedDatasource), false);
+        router.patch("/api/v1/views/:id").blockingHandler(blocking(this::handleUpdateDerivedDatasource), false);
+        router.put("/api/v1/views/:id").blockingHandler(blocking(this::handleUpdateDerivedDatasource), false);
+        router.delete("/api/v1/views/:id").blockingHandler(blocking(this::handleDeleteDerivedDatasource), false);
+        router.post("/api/v1/views/:id/refresh").blockingHandler(blocking(this::handleRefreshDerivedDatasource), false);
+        router.get("/api/v1/views/:id/schema").blockingHandler(blocking(this::handleDerivedTableSchema), false);
+        router.get("/api/v1/views/:id/rows").blockingHandler(blocking(this::handleListDerivedRows), false);
+        router.post("/api/v1/views/:id/rows").blockingHandler(blocking(this::handleInsertDerivedRow), false);
+        router.patch("/api/v1/views/:id/rows/:pk").blockingHandler(blocking(this::handleUpdateDerivedRow), false);
+        router.put("/api/v1/views/:id/rows/:pk").blockingHandler(blocking(this::handleUpdateDerivedRow), false);
+        router.delete("/api/v1/views/:id/rows/:pk").blockingHandler(blocking(this::handleDeleteDerivedRow), false);
+        router.post("/api/v1/views/:id/query").blockingHandler(blocking(this::handleQueryDerivedDatasource), false);
 
         // --- Exposed ds:// Resources Surface ---
         router.get("/api/v1/resources").blockingHandler(blocking(this::handleListExposedResources), false);
@@ -1936,10 +1936,13 @@ public class CellRouter {
         }
     }
 
-    // ==================== Derived Datasources (derived:<id>) ====================
+    // ==================== Views (views/<id>) ====================
 
     private void handleListDerivedDatasources(RoutingContext ctx) {
-        JsonSupport.sendJson(ctx, 200, Map.of("derivedDatasources", derivedCatalog.listSummaries()));
+        List<Map<String, Object>> views = derivedCatalog.listSummaries();
+        JsonSupport.sendJson(ctx, 200, Map.of(
+                "datasourceId", DerivedDatasourceConfig.DATASOURCE_ID,
+                "derivedDatasources", views));
     }
 
     private void handleTranslateDerivedDatasource(RoutingContext ctx) {
@@ -1997,7 +2000,7 @@ public class CellRouter {
             boolean refresh = !body.has("refresh") || body.path("refresh").asBoolean(true);
             DerivedDatasourceConfig cfg = JsonSupport.MAPPER.treeToValue(body, DerivedDatasourceConfig.class);
             if (derivedCatalog.contains(cfg.id()) && !body.path("overwrite").asBoolean(false)) {
-                JsonSupport.sendError(ctx, 400, "Derived datasource already exists: " + cfg.id());
+                JsonSupport.sendError(ctx, 400, "View already exists: " + cfg.id());
                 return;
             }
             DerivedDatasourceConfig saved = derivedDataService.createOrUpdate(cfg, refresh);
@@ -2018,7 +2021,7 @@ public class CellRouter {
         derivedCatalog.findEntry(id)
                 .ifPresentOrElse(
                         entry -> JsonSupport.sendJson(ctx, 200, DerivedDatasourceCatalog.summaryMap(entry)),
-                        () -> JsonSupport.sendError(ctx, 404, "Derived datasource not found: " + id));
+                        () -> JsonSupport.sendError(ctx, 404, "View not found: " + id));
     }
 
     private void handleUpdateDerivedDatasource(RoutingContext ctx) {
@@ -2028,9 +2031,6 @@ public class CellRouter {
             DerivedDatasourceConfig existing = derivedCatalog.get(id);
             JsonNode body = JsonSupport.readBodyTree(ctx);
 
-            String tableName = body.has("tableName") && !body.get("tableName").isNull() && !body.get("tableName").asText().isBlank()
-                    ? body.get("tableName").asText().trim()
-                    : existing.tableName();
             DerivedDatasourceConfig.DerivationKind kind = body.has("kind") && !body.get("kind").isNull() && !body.get("kind").asText().isBlank()
                     ? DerivedDatasourceConfig.DerivationKind.valueOf(body.get("kind").asText().trim().toUpperCase())
                     : existing.kind();
@@ -2071,7 +2071,7 @@ public class CellRouter {
             boolean refresh = !body.has("refresh") || body.path("refresh").asBoolean(true);
 
             DerivedDatasourceConfig updated = new DerivedDatasourceConfig(
-                    existing.id(), tableName, kind, sourceDatasourceId, inputs,
+                    existing.id(), kind, sourceDatasourceId, inputs,
                     sql, primaryKeyColumn, materialized, editable, readOnly, description,
                     defMode, graph, qbe);
             derivedDataService.createOrUpdate(updated, refresh);
@@ -2084,7 +2084,7 @@ public class CellRouter {
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown derived") ? 404 : 400;
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown view") ? 404 : 400;
             JsonSupport.sendError(ctx, code, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
@@ -2096,7 +2096,7 @@ public class CellRouter {
         try {
             iamService.requireAdmin();
             if (!derivedDataService.delete(id)) {
-                JsonSupport.sendError(ctx, 404, "Derived datasource not found: " + id);
+                JsonSupport.sendError(ctx, 404, "View not found: " + id);
                 return;
             }
             datasheetManager.persistActive();
@@ -2115,8 +2115,8 @@ public class CellRouter {
             if (eventBus != null) {
                 eventBus.publish(
                         "DERIVED_REFRESHED",
-                        "derived:" + DerivedDatasourceConfig.normalizeId(id),
-                        entry.config().tableName());
+                        DerivedDatasourceConfig.DATASOURCE_ID,
+                        entry.config().id());
             }
             Map<String, Object> out = new LinkedHashMap<>(DerivedDatasourceCatalog.summaryMap(entry));
             out.put("status", "refreshed");
@@ -2124,32 +2124,18 @@ public class CellRouter {
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown derived") ? 404 : 400;
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown view") ? 404 : 400;
             JsonSupport.sendError(ctx, code, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
     }
 
-    private void handleListDerivedTables(RoutingContext ctx) {
-        String id = ctx.pathParam("id");
-        String normDs = "derived:" + DerivedDatasourceConfig.normalizeId(id);
-        try {
-            List<String> tables = filterReadableTables(normDs, derivedDataService.listTables(id));
-            JsonSupport.sendJson(ctx, 200, Map.of(
-                    "datasourceId", normDs,
-                    "tables", tables));
-        } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 404, e.getMessage());
-        }
-    }
-
     private void handleDerivedTableSchema(RoutingContext ctx) {
         String id = ctx.pathParam("id");
-        String table = ctx.pathParam("table");
         try {
-            iamService.requireTablePermission("derived:" + DerivedDatasourceConfig.normalizeId(id), table, "read");
-            TableMetadata meta = enrichSchema(derivedDataService.inspectTable(id, table));
+            iamService.requireTablePermission(DerivedDatasourceConfig.DATASOURCE_ID, id, "read");
+            TableMetadata meta = enrichSchema(derivedDataService.inspectTable(id));
             JsonSupport.sendJson(ctx, 200, meta);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
@@ -2162,13 +2148,12 @@ public class CellRouter {
 
     private void handleListDerivedRows(RoutingContext ctx) {
         String id = ctx.pathParam("id");
-        String table = ctx.pathParam("table");
         RowPageQuery q = RowPageQuery.from(ctx);
         try {
-            iamService.requireTablePermission("derived:" + DerivedDatasourceConfig.normalizeId(id), table, "read");
+            iamService.requireTablePermission(DerivedDatasourceConfig.DATASOURCE_ID, id, "read");
             QueryResult result = derivedDataService.listRows(
-                    id, table, q.limit(), q.offset(), q.cursor(), q.sortBy(), q.sortDir(),
-                    q.filter(), q.filterColumn(), q.includeTotal());
+                    id, q.limit(), q.offset(), q.cursor(),
+                    q.sortBy(), q.sortDir(), q.filter(), q.filterColumn(), q.includeTotal());
             JsonSupport.sendJson(ctx, 200, result);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
@@ -2180,25 +2165,25 @@ public class CellRouter {
     }
 
     private void handleInsertDerivedRow(RoutingContext ctx) {
-        String dsId = "derived:" + DerivedDatasourceConfig.normalizeId(ctx.pathParam("id"));
-        executeGuardedInsert(ctx, dsId, ctx.pathParam("table"));
+        executeGuardedInsert(ctx, DerivedDatasourceConfig.DATASOURCE_ID, ctx.pathParam("id"));
     }
 
     private void handleUpdateDerivedRow(RoutingContext ctx) {
-        String dsId = "derived:" + DerivedDatasourceConfig.normalizeId(ctx.pathParam("id"));
         String override = HttpMethod.PUT.equals(ctx.request().method()) ? "PUT" : null;
-        executeGuardedUpdate(ctx, dsId, ctx.pathParam("table"), ctx.pathParam("pk"), override);
+        executeGuardedUpdate(ctx, DerivedDatasourceConfig.DATASOURCE_ID, ctx.pathParam("id"), ctx.pathParam("pk"), override);
     }
 
     private void handleDeleteDerivedRow(RoutingContext ctx) {
-        String dsId = "derived:" + DerivedDatasourceConfig.normalizeId(ctx.pathParam("id"));
-        executeGuardedDelete(ctx, dsId, ctx.pathParam("table"), ctx.pathParam("pk"));
+        executeGuardedDelete(ctx, DerivedDatasourceConfig.DATASOURCE_ID, ctx.pathParam("id"), ctx.pathParam("pk"));
     }
 
     private void handleQueryDerivedDatasource(RoutingContext ctx) {
         String id = ctx.pathParam("id");
         try {
-            iamService.requireTablePermission("derived:" + DerivedDatasourceConfig.normalizeId(id), "*", "read");
+            iamService.requireTablePermission(
+                    DerivedDatasourceConfig.DATASOURCE_ID,
+                    id != null && !id.isBlank() ? id : "*",
+                    "read");
             Map<String, Object> body = JsonSupport.readBodyMap(ctx);
             String sql = (String) body.get("sql");
             if (sql == null || sql.isBlank()) {
@@ -2207,7 +2192,7 @@ public class CellRouter {
             }
             @SuppressWarnings("unchecked")
             List<Object> params = (List<Object>) body.getOrDefault("params", List.of());
-            QueryResult result = derivedDataService.executeQuery(id, sql, params.toArray());
+            QueryResult result = derivedDataService.executeQuery(sql, params.toArray());
             JsonSupport.sendJson(ctx, 200, result);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());

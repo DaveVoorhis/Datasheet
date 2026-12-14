@@ -1,16 +1,16 @@
 package org.reldb.datasheet.cell.engine.rest;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import lombok.AccessLevel;
+import lombok.NoArgsConstructor;
 
 /**
  * Lightweight JSON pointer / JSONPath-subset extractor for unwrapping REST response envelopes.
  *
  * <p>Supports formats such as {@code $.data.items}, {@code /data/items}, or {@code data.items}.</p>
  */
+@NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class JsonPointerExtractor {
-
-    private JsonPointerExtractor() {
-    }
 
     public static JsonNode extract(JsonNode root, String pointer) {
         if (root == null || pointer == null || pointer.isBlank() || "$".equals(pointer.trim()) || "/".equals(pointer.trim())) {

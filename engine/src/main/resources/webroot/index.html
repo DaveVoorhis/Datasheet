@@ -61,8 +61,8 @@
 
         <section class="nav-section">
             <div class="nav-section-header">
-                <h2>Derived Datasources</h2>
-                <button id="derive-ds-btn" class="btn-mini" type="button" title="Create a live or materialized derived datasource from existing datasources">+ Derive</button>
+                <h2>Views</h2>
+                <button id="derive-ds-btn" class="btn-mini" type="button" title="Create a live or materialized view from existing datasources">+ View</button>
             </div>
             <div id="derived-nav" class="nav-list"></div>
         </section>
@@ -143,8 +143,12 @@
             </div>
             <div class="toolbar-actions">
                 <button id="share-active-ds-btn" class="btn btn-secondary hidden" title="Share this datasource via ds:// or manage its exposed URI">Share ds://</button>
-                <button id="refresh-derived-btn" class="btn btn-secondary hidden" title="Recompute materialized derived datasource from inputs">Refresh Derived</button>
-                <button id="edit-derived-btn" class="btn btn-secondary hidden" title="Edit derived datasource query and materialization settings">Edit Derivation</button>
+                <button id="edit-sql-btn" class="btn btn-secondary hidden" title="Edit SQL connection settings or disconnect datasource">Edit Source</button>
+                <button id="edit-rest-btn" class="btn btn-secondary hidden" title="Edit or unlink external REST datasource">Edit REST</button>
+                <button id="refresh-ds-btn" class="btn btn-secondary hidden" title="Refresh remote ds:// schema and metadata">Refresh ds://</button>
+                <button id="edit-ds-btn" class="btn btn-secondary hidden" title="Edit or unlink ds:// resource">Edit ds://</button>
+                <button id="refresh-derived-btn" class="btn btn-secondary hidden" title="Recompute materialized view from inputs">Refresh View</button>
+                <button id="edit-derived-btn" class="btn btn-secondary hidden" title="Edit view definition and materialization settings">Edit View</button>
                 <button id="manage-schema-btn" class="btn btn-secondary hidden" title="Rename/drop table or rename/drop columns">Schema</button>
                 <button id="add-column-btn" class="btn btn-secondary hidden" title="Add a new column via ALTER TABLE">+ Add Column</button>
                 <button id="add-row-btn" class="btn btn-secondary hidden" title="Insert a new row inline in the grid">+ Add Row</button>
@@ -743,30 +747,26 @@
     </div>
 </div>
 
-<!-- Create / Edit Derived Datasource Modal -->
+<!-- Create / Edit View Modal -->
 <div id="derive-modal" class="modal hidden">
     <div class="modal-card modal-card-xl">
         <div class="modal-header">
-            <h3 id="derive-modal-title">Create Derived Datasource</h3>
+            <h3 id="derive-modal-title">Create View</h3>
             <button id="derive-modal-close" class="btn btn-secondary">Close</button>
         </div>
-        <div class="tab-bar" role="tablist" aria-label="Derived definition mode">
+        <div class="tab-bar" role="tablist" aria-label="View definition mode">
             <button type="button" id="derive-mode-btn-sql" class="tab-btn active" data-derive-mode="SQL">SQL</button>
             <button type="button" id="derive-mode-btn-graph" class="tab-btn" data-derive-mode="GRAPH">Relational Graph</button>
             <button type="button" id="derive-mode-btn-qbe" class="tab-btn" data-derive-mode="QBE">Query-by-Example (QBE)</button>
         </div>
         <div class="modal-form modal-scroll">
-            <div class="form-grid-3">
+            <div class="form-grid">
                 <label class="form-field">
-                    <span>Derived ID</span>
+                    <span>View Name</span>
                     <input id="derive-id" type="text" placeholder="low-stock-summary">
                 </label>
                 <label class="form-field">
-                    <span>Output Table Name</span>
-                    <input id="derive-table" type="text" value="Results" placeholder="Results">
-                </label>
-                <label class="form-field">
-                    <span>Derivation Kind</span>
+                    <span>Definition Kind</span>
                     <select id="derive-kind">
                         <option value="CROSS_SOURCE_SQL">CROSS_SOURCE_SQL (Join any sources)</option>
                         <option value="SQL_QUERY">SQL_QUERY (Single queryable source)</option>
@@ -779,7 +779,7 @@
             <!-- Mode 1: SQL -->
             <div id="derive-pane-sql" class="derive-mode-pane">
                 <label id="derive-single-source-wrap" class="form-field hidden">
-                    <span>Source Datasource (SQL, ds:// with query, derived:*, or cell:system)</span>
+                    <span>Source Datasource (SQL, Views, ds:// with query, or cell:system)</span>
                     <select id="derive-source-ds"></select>
                 </label>
 
@@ -833,7 +833,7 @@
                 </label>
                 <label class="form-field">
                     <span>Description (optional)</span>
-                    <input id="derive-description" type="text" placeholder="Notes about this derived view">
+                    <input id="derive-description" type="text" placeholder="Notes about this view">
                 </label>
             </div>
 
@@ -856,9 +856,9 @@
             <div id="derive-error" class="inline-status error hidden"></div>
         </div>
         <div class="modal-footer">
-            <button type="button" id="derive-delete-btn" class="btn btn-danger hidden">Delete Derived</button>
+            <button type="button" id="derive-delete-btn" class="btn btn-danger hidden">Delete View</button>
             <button type="button" id="derive-preview-btn" class="btn btn-secondary">Preview Query</button>
-            <button type="button" id="derive-submit" class="btn btn-primary">Create Derived Datasource</button>
+            <button type="button" id="derive-submit" class="btn btn-primary">Create View</button>
         </div>
     </div>
 </div>

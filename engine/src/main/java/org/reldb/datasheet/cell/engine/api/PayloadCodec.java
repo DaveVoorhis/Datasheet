@@ -8,6 +8,8 @@ import com.fasterxml.jackson.dataformat.cbor.CBORFactory;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.ext.web.RoutingContext;
+import lombok.AccessLevel;
+import lombok.NoArgsConstructor;
 
 import java.util.Locale;
 
@@ -15,6 +17,7 @@ import java.util.Locale;
  * Negotiates and encodes/decodes JSON, CBOR ({@code application/cbor}), and MessagePack
  * ({@code application/msgpack}) payloads for high-volume datasets and streaming frames.
  */
+@NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class PayloadCodec {
 
     public enum Format {
@@ -46,9 +49,6 @@ public final class PayloadCodec {
     public static final ObjectMapper CBOR_MAPPER = new ObjectMapper(new CBORFactory())
             .registerModule(new JavaTimeModule())
             .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-
-    private PayloadCodec() {
-    }
 
     public static Format parseFormat(String raw) {
         if (raw == null || raw.isBlank()) {

@@ -1,5 +1,7 @@
 package org.reldb.datasheet.cell.engine;
 
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import java.awt.Desktop;
@@ -7,7 +9,6 @@ import java.awt.GraphicsEnvironment;
 import java.net.URI;
 import java.util.List;
 import java.util.Locale;
-import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -20,6 +21,7 @@ import java.util.function.Supplier;
  * {@code rundll32} on Windows, {@code xdg-open} on Linux/Unix).
  */
 @Slf4j
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public final class BrowserLauncher {
 
     @FunctionalInterface
@@ -36,17 +38,6 @@ public final class BrowserLauncher {
     private final Supplier<String> osNameSupplier;
     private final DesktopBrowser desktopBrowser;
     private final CommandRunner commandRunner;
-
-    BrowserLauncher(
-            BooleanSupplier headlessCheck,
-            Supplier<String> osNameSupplier,
-            DesktopBrowser desktopBrowser,
-            CommandRunner commandRunner) {
-        this.headlessCheck = Objects.requireNonNull(headlessCheck, "headlessCheck");
-        this.osNameSupplier = Objects.requireNonNull(osNameSupplier, "osNameSupplier");
-        this.desktopBrowser = Objects.requireNonNull(desktopBrowser, "desktopBrowser");
-        this.commandRunner = Objects.requireNonNull(commandRunner, "commandRunner");
-    }
 
     public BrowserLauncher() {
         this(

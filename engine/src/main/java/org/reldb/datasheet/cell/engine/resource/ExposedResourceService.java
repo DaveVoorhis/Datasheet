@@ -175,7 +175,7 @@ public class ExposedResourceService {
         }
         TableMetadata meta = provider.inspectTable(res.datasourceId(), canonicalTable);
 
-        boolean effectiveReadOnly = isEffectiveReadOnly(res, provider);
+        boolean effectiveReadOnly = res.readOnly() || provider.isTableReadOnly(res.datasourceId(), canonicalTable);
         List<ColumnMetadata> cols = effectiveReadOnly
                 ? meta.columns().stream()
                         .map(c -> new ColumnMetadata(
@@ -238,7 +238,7 @@ public class ExposedResourceService {
         if (iamService != null) {
             iamService.requireTablePermission(res.datasourceId(), canonicalTable, action);
         }
-        if (isEffectiveReadOnly(res, provider)) {
+        if (res.readOnly() || provider.isTableReadOnly(res.datasourceId(), canonicalTable)) {
             throw new SecurityException("Exposed resource '" + res.resourceName() + "' is read-only");
         }
         return res;
@@ -265,7 +265,10 @@ public class ExposedResourceService {
         map.put("sourceKind", res.sourceKind());
         map.put("description", res.description());
         map.put("includedTables", res.includedTables());
-        map.put("readOnly", provider != null ? isEffectiveReadOnly(res, provider) : res.readOnly());
+        boolean effectiveRo = provider != null && (res.includedTables().size() == 1
+                ? (res.readOnly() || provider.isTableReadOnly(res.datasourceId(), res.includedTables().getFirst()))
+                : isEffectiveReadOnly(res, provider));
+        map.put("readOnly", provider != null ? effectiveRo : res.readOnly());
         map.put("configuredReadOnly", res.readOnly());
         map.put("allowQuery", provider != null && isEffectiveAllowQuery(res, provider));
         map.put("configuredAllowQuery", res.allowQuery());

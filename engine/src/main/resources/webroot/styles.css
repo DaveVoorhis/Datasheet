@@ -2777,6 +2777,29 @@ tr.virtual-spacer td {
     gap: 8px;
 }
 
+.derive-mode-warn-text {
+    line-height: 1.45;
+}
+
+.derive-mode-warn-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.btn-sm {
+    padding: 4px 10px;
+    font-size: 12px;
+}
+
+.nav-item-badges {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
 .dgraph-shell {
     display: flex;
     flex-direction: column;

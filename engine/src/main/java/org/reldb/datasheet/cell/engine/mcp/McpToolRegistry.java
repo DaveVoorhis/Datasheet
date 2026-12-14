@@ -277,7 +277,7 @@ public class McpToolRegistry {
         register(new ToolSpec(
                 "get_cell_info",
                 "Get Cell Info",
-                "Inspect this Datasheet Cell's identity, active Datasheet, connected SQL/REST/ds:///derived datasources, Git repositories, hosted REST endpoints, plugins, hooks, and peer Cells.",
+                "Inspect this Datasheet Cell's identity, active Datasheet, connected SQL/REST/ds:// datasources, Views, Git repositories, hosted REST endpoints, plugins, hooks, and peer Cells.",
                 schema(Map.of(), List.of()),
                 readOnlyHints(),
                 this::handleGetCellInfo));
@@ -285,7 +285,7 @@ public class McpToolRegistry {
         register(new ToolSpec(
                 "list_datasources",
                 "List Datasources",
-                "List all unified datasources in the active Datasheet across SQL (JDBC), external REST (rest:<id>), Derived (derived:<id>), Git (git:<repo>), linked ds:// resources (ds:<id>), and system (cell:system).",
+                "List all unified datasources in the active Datasheet across SQL (JDBC), Views ('views'), external REST (rest:<id>), Git (git:<repo>), linked ds:// resources (ds:<id>), and system (cell:system).",
                 schema(Map.of(
                         "includeTables", prop("boolean", "Whether to include table/resource names for each datasource (default: true)")
                 ), List.of()),
@@ -362,11 +362,10 @@ public class McpToolRegistry {
 
         register(new ToolSpec(
                 "create_derived_datasource",
-                "Create Derived Datasource",
-                "Create or preview a derived datasource ('derived:<id>') from existing datasources via SQL (SQL_QUERY / CROSS_SOURCE_SQL), relational Graph (GRAPH), or Query-by-Example (QBE). Supports live virtual or materialized (and optionally editable) SQLite snapshots.",
+                "Create Derived View",
+                "Create or preview a derived View ('views/<id>', URI 'ds://<cellId>/views/<id>') from existing datasources via SQL (SQL_QUERY / CROSS_SOURCE_SQL), relational Graph (GRAPH), or Query-by-Example (QBE). Supports live virtual or materialized (and optionally editable) SQLite snapshots.",
                 schema(Map.ofEntries(
-                        Map.entry("id", prop("string", "Derived datasource ID (mounted as 'derived:<id>')")),
-                        Map.entry("tableName", prop("string", "Exposed table name (default: 'Data')")),
+                        Map.entry("id", prop("string", "View name / ID (addressed under datasourceId='views', tableName='<id>', URI 'ds://<cellId>/views/<id>')")),
                         Map.entry("definitionMode", Map.of("type", "string", "enum", List.of("SQL", "GRAPH", "QBE"), "description", "Authoring mode (default: SQL)")),
                         Map.entry("kind", Map.of("type", "string", "enum", List.of("SQL_QUERY", "CROSS_SOURCE_SQL"), "description", "Derivation execution kind")),
                         Map.entry("sourceDatasourceId", prop("string", "Query-capable datasource ID for SQL_QUERY")),
@@ -386,11 +385,10 @@ public class McpToolRegistry {
 
         register(new ToolSpec(
                 "update_derived_datasource",
-                "Update Derived Datasource",
-                "Edit an existing derived datasource's query, relational graph, QBE definition, inputs, tableName, materialization, or editability flags.",
+                "Update Derived View",
+                "Edit an existing View's query, relational graph, QBE definition, inputs, materialization, or editability flags.",
                 schema(Map.ofEntries(
-                        Map.entry("id", prop("string", "Derived datasource ID (with or without 'derived:' prefix)")),
-                        Map.entry("tableName", prop("string", "Updated table name")),
+                        Map.entry("id", prop("string", "View name / ID")),
                         Map.entry("definitionMode", Map.of("type", "string", "enum", List.of("SQL", "GRAPH", "QBE"), "description", "Updated authoring mode")),
                         Map.entry("kind", Map.of("type", "string", "enum", List.of("SQL_QUERY", "CROSS_SOURCE_SQL"), "description", "Updated derivation kind")),
                         Map.entry("sourceDatasourceId", prop("string", "Updated sourceDatasourceId")),
@@ -475,9 +473,9 @@ public class McpToolRegistry {
         register(new ToolSpec(
                 "unregister_datasource",
                 "Unregister Datasource",
-                "Detach/unregister a SQL datasource, external REST datasource ('rest:<id>'), linked ds:// datasource ('ds:<id>'), or derived datasource ('derived:<id>') from the active Datasheet.",
+                "Detach/unregister a SQL datasource, external REST datasource ('rest:<id>'), or linked ds:// datasource ('ds:<id>') from the active Datasheet. (Use delete_derived_datasource to remove individual Views.)",
                 schema(Map.of(
-                        "datasourceId", prop("string", "Datasource ID to unregister (e.g. 'crm', 'rest:partner', 'ds:remote-inv', 'derived:report')")
+                        "datasourceId", prop("string", "Datasource ID to unregister (e.g. 'crm', 'rest:partner', 'ds:remote-inv')")
                 ), List.of("datasourceId")),
                 writeHints(true),
                 this::handleUnregisterDatasource));
@@ -628,7 +626,7 @@ public class McpToolRegistry {
         register(new ToolSpec(
                 "list_rows",
                 "List Datasheet Rows",
-                "Query rows from any datasheet (SQL, 'rest:<id>', 'derived:<id>', 'git:<repo>', 'ds:<id>', or 'cell:system') with pagination, sorting, and case-insensitive substring filtering.",
+                "Query rows from any datasheet (SQL, 'views', 'rest:<id>', 'git:<repo>', 'ds:<id>', or 'cell:system') with pagination, sorting, and case-insensitive substring filtering.",
                 schema(Map.ofEntries(
                         Map.entry("datasourceId", prop("string", "Datasource ID")),
                         Map.entry("tableName", prop("string", "Table or virtual resource name")),
@@ -1008,22 +1006,21 @@ public class McpToolRegistry {
             items.add(item);
         }
 
-        for (Map<String, Object> d : derivedCatalog.listSummaries()) {
-            String shortId = String.valueOf(d.get("id"));
-            String fullId = String.valueOf(d.get("datasourceId"));
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("id", fullId);
-            item.put("shortId", shortId);
-            item.put("kind", "DERIVED");
-            item.put("derivationKind", d.get("kind"));
-            item.put("materialized", d.get("materialized"));
-            item.put("editable", d.get("editable"));
-            item.put("readOnly", d.get("readOnly"));
-            item.put("supportsQuery", true);
+        List<Map<String, Object>> viewSummaries = derivedCatalog.listSummaries();
+        if (!viewSummaries.isEmpty()) {
+            Map<String, Object> viewsItem = new LinkedHashMap<>();
+            viewsItem.put("id", DerivedDatasourceConfig.DATASOURCE_ID);
+            viewsItem.put("kind", "VIEW");
+            viewsItem.put("uri", "ds://" + config.cellId() + "/views");
+            viewsItem.put("readOnly", false);
+            viewsItem.put("supportsQuery", true);
+            viewsItem.put("views", viewSummaries);
             if (includeTables) {
-                item.put("tables", filterReadableTables(fullId, derivedDataService.listTables(shortId)));
+                viewsItem.put("tables", filterReadableTables(
+                        DerivedDatasourceConfig.DATASOURCE_ID,
+                        derivedDataService.listTables()));
             }
-            items.add(item);
+            items.add(viewsItem);
         }
 
         for (String repo : gitManager.listRepositories()) {
@@ -1221,7 +1218,6 @@ public class McpToolRegistry {
         String id = requireText(args, "id");
         DerivedDatasourceConfig existing = derivedCatalog.get(id);
 
-        String tableName = optText(args, "tableName") != null ? optText(args, "tableName") : existing.tableName();
         DerivedDatasourceConfig.DerivationKind kind = optText(args, "kind") != null
                 ? DerivedDatasourceConfig.DerivationKind.valueOf(optText(args, "kind").toUpperCase())
                 : existing.kind();
@@ -1255,7 +1251,7 @@ public class McpToolRegistry {
         boolean refresh = !args.has("refresh") || args.path("refresh").asBoolean(true);
 
         DerivedDatasourceConfig updated = new DerivedDatasourceConfig(
-                existing.id(), tableName, kind, sourceDatasourceId, inputs,
+                existing.id(), kind, sourceDatasourceId, inputs,
                 sql, primaryKeyColumn, materialized, editable, readOnly, description,
                 defMode, graph, qbe);
         derivedDataService.createOrUpdate(updated, refresh);
@@ -1387,9 +1383,7 @@ public class McpToolRegistry {
         requireAdmin();
         String dsId = requireText(args, "datasourceId");
         boolean removed;
-        if (dsId.toLowerCase().startsWith("derived:")) {
-            removed = derivedDataService.delete(dsId);
-        } else if (dsId.toLowerCase().startsWith("ds:")) {
+        if (dsId.toLowerCase().startsWith("ds:")) {
             removed = externalDsCatalog.unregister(dsId);
         } else if (dsId.toLowerCase().startsWith("rest:")) {
             removed = restCatalog.unregister(dsId);

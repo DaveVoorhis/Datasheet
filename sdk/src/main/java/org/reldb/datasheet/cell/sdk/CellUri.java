@@ -35,6 +35,7 @@ public final class CellUri {
     public static final String ENDPOINTS_SEGMENT = "endpoints";
     public static final String RESOURCES_SEGMENT = "resources";
     public static final String DATASHEETS_SEGMENT = "datasheets";
+    public static final String VIEWS_SEGMENT = "views";
     public static final String REST_PREFIX = "rest:";
 
     private final String cellId;
@@ -98,6 +99,25 @@ public final class CellUri {
                 cellId,
                 List.of(DATASHEETS_SEGMENT, datasheetId.trim(), datasourceId.trim(), tableName.trim()),
                 Collections.emptyMap());
+    }
+
+    public static CellUri forViews(String cellId) {
+        return new CellUri(cellId, List.of(VIEWS_SEGMENT), Collections.emptyMap());
+    }
+
+    public static CellUri forView(String cellId, String viewName) {
+        return forView(cellId, viewName, Collections.emptyMap());
+    }
+
+    public static CellUri forView(String cellId, String viewName, Map<String, String> queryParams) {
+        if (viewName == null || viewName.isBlank()) {
+            throw new IllegalArgumentException("View name must not be blank");
+        }
+        return new CellUri(cellId, List.of(VIEWS_SEGMENT, viewName.trim()), queryParams);
+    }
+
+    public static CellUri forDatasheetView(String cellId, String datasheetId, String viewName) {
+        return forDatasheetTable(cellId, datasheetId, VIEWS_SEGMENT, viewName);
     }
 
     public static CellUri forTable(String cellId, String datasourceId, String tableName) {
@@ -174,6 +194,14 @@ public final class CellUri {
         return !segments.isEmpty() && DATASHEETS_SEGMENT.equalsIgnoreCase(segments.getFirst());
     }
 
+    public boolean isViewUri() {
+        return !segments.isEmpty() && VIEWS_SEGMENT.equalsIgnoreCase(segments.getFirst());
+    }
+
+    public String getViewName() {
+        return isViewUri() && segments.size() >= 2 ? segments.get(1) : null;
+    }
+
     public String getDatasheetId() {
         return isDatasheetUri() && segments.size() >= 2 ? segments.get(1) : null;
     }
@@ -224,6 +252,9 @@ public final class CellUri {
         if (isDatasheetUri()) {
             return segments.size() >= 4 ? segments.get(2) : null;
         }
+        if (isViewUri()) {
+            return VIEWS_SEGMENT;
+        }
         return segments.size() >= 2 ? segments.getFirst() : null;
     }
 
@@ -233,6 +264,9 @@ public final class CellUri {
         }
         if (isDatasheetUri()) {
             return segments.size() >= 4 ? segments.get(3) : null;
+        }
+        if (isViewUri()) {
+            return getViewName();
         }
         return segments.size() >= 2 ? segments.get(1) : null;
     }

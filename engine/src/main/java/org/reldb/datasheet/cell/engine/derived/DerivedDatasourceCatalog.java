@@ -10,7 +10,7 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Thread-safe catalog of derived datasources ({@code derived:<id>}) defined in the active Datasheet.
+ * Thread-safe catalog of derived Views ({@code views/<id>}) defined in the active Datasheet.
  */
 @Slf4j
 public class DerivedDatasourceCatalog {
@@ -30,25 +30,22 @@ public class DerivedDatasourceCatalog {
                 prev != null ? prev.lastRefreshedAt() : null,
                 prev != null ? prev.lastRowCount() : null,
                 null));
-        log.info("Registered derived datasource '{}' ({}, materialized={}, editable={})",
-                config.fullDatasourceId(), config.kind(), config.materialized(), config.editable());
+        log.info("Registered view '{}' ({}, materialized={}, editable={})",
+                config.id(), config.kind(), config.materialized(), config.editable());
         return config;
     }
 
     public void updateRefreshStatus(String id, long rowCount, String error) {
-        String key = DerivedDatasourceConfig.normalizeId(id);
-        Entry existing = entries.get(key);
-        if (existing != null) {
-            entries.put(key, new Entry(
-                    existing.config(),
-                    Instant.now().toString(),
-                    rowCount,
-                    error));
-        }
+        findEntry(id).ifPresent(existing -> entries.put(existing.config().id(), new Entry(
+                existing.config(),
+                Instant.now().toString(),
+                rowCount,
+                error)));
     }
 
     public boolean unregister(String id) {
-        return entries.remove(DerivedDatasourceConfig.normalizeId(id)) != null;
+        Optional<Entry> existing = findEntry(id);
+        return existing.isPresent() && entries.remove(existing.get().config().id()) != null;
     }
 
     public void clear() {
@@ -56,26 +53,30 @@ public class DerivedDatasourceCatalog {
     }
 
     public boolean contains(String id) {
-        if (id == null) {
-            return false;
-        }
-        return entries.containsKey(DerivedDatasourceConfig.normalizeId(id));
+        return findEntry(id).isPresent();
     }
 
     public DerivedDatasourceConfig get(String id) {
-        String key = DerivedDatasourceConfig.normalizeId(id);
-        Entry entry = entries.get(key);
-        if (entry == null) {
-            throw new IllegalArgumentException("Unknown derived datasource: " + id);
-        }
-        return entry.config();
+        return findEntry(id)
+                .map(Entry::config)
+                .orElseThrow(() -> new IllegalArgumentException("Unknown view: " + id));
     }
 
     public Optional<Entry> findEntry(String id) {
-        if (id == null) {
+        String key = DerivedDatasourceConfig.normalizeId(id);
+        if (key.isEmpty()) {
             return Optional.empty();
         }
-        return Optional.ofNullable(entries.get(DerivedDatasourceConfig.normalizeId(id)));
+        Entry direct = entries.get(key);
+        if (direct != null) {
+            return Optional.of(direct);
+        }
+        for (Entry e : entries.values()) {
+            if (e.config().id().equalsIgnoreCase(key)) {
+                return Optional.of(e);
+            }
+        }
+        return Optional.empty();
     }
 
     public List<DerivedDatasourceConfig> listConfigs() {
@@ -96,8 +97,7 @@ public class DerivedDatasourceCatalog {
         DerivedDatasourceConfig cfg = e.config();
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", cfg.id());
-        m.put("datasourceId", cfg.fullDatasourceId());
-        m.put("tableName", cfg.tableName());
+        m.put("datasourceId", DerivedDatasourceConfig.DATASOURCE_ID);
         m.put("kind", cfg.kind().name());
         m.put("sourceDatasourceId", cfg.sourceDatasourceId());
         m.put("inputs", cfg.inputs());

@@ -1,5 +1,8 @@
 package org.reldb.datasheet.cell.engine.config;
 
+import lombok.AccessLevel;
+import lombok.NoArgsConstructor;
+
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -7,12 +10,10 @@ import java.util.regex.Pattern;
  * Resolves {@code ${ENV_VAR}} and {@code ${ENV_VAR:default}} placeholders against
  * process environment variables (falling back to JVM system properties).
  */
+@NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class EnvPlaceholderResolver {
 
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_.-]*)(?::([^}]*))?}");
-
-    private EnvPlaceholderResolver() {
-    }
 
     public static String resolve(String raw) {
         if (raw == null || !raw.contains("${")) {

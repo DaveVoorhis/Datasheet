@@ -2,6 +2,7 @@ package org.reldb.datasheet.cell.engine.mcp;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.Getter;
+import lombok.experimental.StandardException;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
@@ -349,15 +350,11 @@ public class McpServerService {
         }
     }
 
+    @StandardException
     private static final class InvalidParamsException extends RuntimeException {
-        InvalidParamsException(String message) {
-            super(message);
-        }
     }
 
+    @StandardException
     private static final class ResourceNotFoundException extends RuntimeException {
-        ResourceNotFoundException(String message) {
-            super(message);
-        }
     }
 }

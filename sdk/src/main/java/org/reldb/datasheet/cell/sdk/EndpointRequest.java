@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import lombok.Builder;
 import lombok.Getter;
 
 import java.util.Collections;
@@ -30,6 +31,7 @@ public final class EndpointRequest {
     private final String datasourceId;
     private final String transactionId;
 
+    @Builder
     @JsonCreator
     public EndpointRequest(
             @JsonProperty("method") String method,
@@ -52,10 +54,6 @@ public final class EndpointRequest {
         this.rawBody = rawBody;
         this.datasourceId = datasourceId;
         this.transactionId = transactionId;
-    }
-
-    public static Builder builder() {
-        return new Builder();
     }
 
     @JsonIgnore
@@ -99,74 +97,5 @@ public final class EndpointRequest {
             return result;
         }
         return Collections.emptyMap();
-    }
-
-    public static final class Builder {
-        private String method = "GET";
-        private String path = "/";
-        private String pathTemplate;
-        private Map<String, String> pathParams = Collections.emptyMap();
-        private Map<String, String> queryParams = Collections.emptyMap();
-        private Map<String, String> headers = Collections.emptyMap();
-        private Object body;
-        private String rawBody;
-        private String datasourceId;
-        private String transactionId;
-
-        public Builder method(String method) {
-            this.method = method;
-            return this;
-        }
-
-        public Builder path(String path) {
-            this.path = path;
-            return this;
-        }
-
-        public Builder pathTemplate(String pathTemplate) {
-            this.pathTemplate = pathTemplate;
-            return this;
-        }
-
-        public Builder pathParams(Map<String, String> pathParams) {
-            this.pathParams = pathParams;
-            return this;
-        }
-
-        public Builder queryParams(Map<String, String> queryParams) {
-            this.queryParams = queryParams;
-            return this;
-        }
-
-        public Builder headers(Map<String, String> headers) {
-            this.headers = headers;
-            return this;
-        }
-
-        public Builder body(Object body) {
-            this.body = body;
-            return this;
-        }
-
-        public Builder rawBody(String rawBody) {
-            this.rawBody = rawBody;
-            return this;
-        }
-
-        public Builder datasourceId(String datasourceId) {
-            this.datasourceId = datasourceId;
-            return this;
-        }
-
-        public Builder transactionId(String transactionId) {
-            this.transactionId = transactionId;
-            return this;
-        }
-
-        public EndpointRequest build() {
-            return new EndpointRequest(
-                    method, path, pathTemplate, pathParams, queryParams,
-                    headers, body, rawBody, datasourceId, transactionId);
-        }
     }
 }

@@ -1,5 +1,8 @@
 package org.reldb.datasheet.cell.engine.endpoint;
 
+import lombok.AccessLevel;
+import lombok.NoArgsConstructor;
+
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -12,12 +15,10 @@ import java.util.Optional;
 /**
  * Matches request paths against REST path templates supporting both {@code :param} and {@code {param}} syntax.
  */
+@NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class PathTemplateMatcher {
 
     public record MatchResult(Map<String, String> pathParams, int literalScore) {
-    }
-
-    private PathTemplateMatcher() {
     }
 
     public static Optional<MatchResult> match(String pathTemplate, String actualPath) {

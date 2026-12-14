@@ -107,6 +107,33 @@ class CellUriTest {
     }
 
     @Test
+    void parsesViewUris() {
+        CellUri viewsRoot = CellUri.parse("ds://local-cell/views");
+        assertTrue(viewsRoot.isViewUri());
+        assertFalse(viewsRoot.isResourceUri());
+        assertNull(viewsRoot.getViewName());
+        assertEquals("views", viewsRoot.getDatasourceId());
+        assertNull(viewsRoot.getTableName());
+        assertEquals(viewsRoot, CellUri.forViews("local-cell"));
+
+        CellUri viewUri = CellUri.parse("ds://local-cell/views/Blah?limit=10");
+        assertTrue(viewUri.isViewUri());
+        assertEquals("Blah", viewUri.getViewName());
+        assertEquals("views", viewUri.getDatasourceId());
+        assertEquals("Blah", viewUri.getTableName());
+        assertEquals("10", viewUri.getQueryParams().get("limit"));
+        assertEquals(viewUri, CellUri.forView("local-cell", "Blah", Map.of("limit", "10")));
+        assertEquals("ds://local-cell/views/Blah", CellUri.forView("local-cell", "Blah").toString());
+
+        CellUri scopedView = CellUri.forDatasheetView("local-cell", "ops-ws", "Blah");
+        assertEquals("ds://local-cell/datasheets/ops-ws/views/Blah", scopedView.toString());
+        assertTrue(scopedView.isDatasheetUri());
+        assertEquals("ops-ws", scopedView.getDatasheetId());
+        assertEquals("views", scopedView.getDatasourceId());
+        assertEquals("Blah", scopedView.getTableName());
+    }
+
+    @Test
     void rejectsNonDatasheetScheme() {
         assertThrows(IllegalArgumentException.class, () -> CellUri.parse("http://localhost/table"));
     }

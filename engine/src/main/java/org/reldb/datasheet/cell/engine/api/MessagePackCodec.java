@@ -12,6 +12,9 @@ import com.fasterxml.jackson.databind.node.LongNode;
 import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
+import lombok.AccessLevel;
+import lombok.NoArgsConstructor;
+import lombok.RequiredArgsConstructor;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -23,12 +26,10 @@ import java.util.Map;
  * Dependency-free MessagePack encoder/decoder over Jackson {@link JsonNode} trees
  * with explicit recursion-depth and length-bounds validation.
  */
+@NoArgsConstructor(access = AccessLevel.PRIVATE)
 final class MessagePackCodec {
 
     private static final int MAX_DEPTH = 128;
-
-    private MessagePackCodec() {
-    }
 
     static byte[] encode(Object value) throws IOException {
         JsonNode tree = value instanceof JsonNode node ? node : PayloadCodec.JSON_MAPPER.valueToTree(value);
@@ -221,13 +222,10 @@ final class MessagePackCodec {
         out.write((int) (v & 0xff));
     }
 
+    @RequiredArgsConstructor
     private static final class Reader {
         private final byte[] buf;
         private int pos;
-
-        Reader(byte[] buf) {
-            this.buf = buf;
-        }
 
         JsonNode readNode(int depth) throws IOException {
             if (depth > MAX_DEPTH) {

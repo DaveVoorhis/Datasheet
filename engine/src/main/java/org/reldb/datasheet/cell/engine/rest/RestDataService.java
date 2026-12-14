@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.engine.catalog.PageCursor;
 import org.reldb.datasheet.cell.engine.config.EnvPlaceholderResolver;
@@ -39,21 +40,15 @@ import java.util.Set;
  * {@link QueryResult} grids, CRUD operations, and imperative actions.
  */
 @Slf4j
+@RequiredArgsConstructor
 public class RestDataService {
 
     private final RestDatasourceCatalog catalog;
     private final HookRegistry hookRegistry;
-    private final HttpClient httpClient;
-    private final ObjectMapper mapper;
-
-    public RestDataService(RestDatasourceCatalog catalog, HookRegistry hookRegistry) {
-        this.catalog = catalog;
-        this.hookRegistry = hookRegistry;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
-                .build();
-        this.mapper = new ObjectMapper().registerModule(new JavaTimeModule());
-    }
+    private final HttpClient httpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(5))
+            .build();
+    private final ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule());
 
     public List<String> listResources(String restId) {
         return catalog.get(restId).resources().stream()

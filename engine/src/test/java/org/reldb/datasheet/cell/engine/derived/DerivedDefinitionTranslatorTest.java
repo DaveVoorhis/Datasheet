@@ -218,4 +218,37 @@ class DerivedDefinitionTranslatorTest {
         assertFalse(q.lossless());
         assertFalse(q.warnings().isEmpty());
     }
+
+    @Test
+    void usesViewIdDirectlyAndFlagsLossyHavingOrDisconnectedNodes() {
+        DerivedDatasourceConfig cfg = new DerivedDatasourceConfig(
+                "low-stock", DerivedDatasourceConfig.DerivationKind.SQL_QUERY,
+                "demo-sqlite", List.of(), "SELECT * FROM Inventory",
+                null, false, false, true, null);
+        assertEquals("low-stock", cfg.id());
+
+        DerivedDefinitionTranslator.TranslationResult havingToQbe = DerivedDefinitionTranslator.translate(
+                DerivedDefinitionMode.SQL, DerivedDefinitionMode.QBE,
+                DerivedDatasourceConfig.DerivationKind.SQL_QUERY, "demo-sqlite", List.of(),
+                "SELECT category, COUNT(*) AS cnt FROM Inventory GROUP BY category HAVING COUNT(*) > 1",
+                null, null, TEST_SCHEMAS);
+        assertFalse(havingToQbe.lossless());
+        assertTrue(havingToQbe.warnings().stream().anyMatch(w -> w.contains("HAVING")));
+
+        DerivedGraphSpec disconnected = new DerivedGraphSpec(
+                List.of(
+                        new DerivedGraphSpec.GraphNode("n1", DerivedGraphSpec.NodeOp.RELATION, null, 0, 0,
+                                Map.of("datasourceId", "demo-sqlite", "tableName", "Inventory", "alias", "inv")),
+                        new DerivedGraphSpec.GraphNode("n2", DerivedGraphSpec.NodeOp.RELATION, null, 0, 120,
+                                Map.of("datasourceId", "demo-sqlite", "tableName", "Orders", "alias", "ord"))
+                ),
+                List.of(),
+                "n1");
+        DerivedDefinitionTranslator.TranslationResult graphToSql = DerivedDefinitionTranslator.translate(
+                DerivedDefinitionMode.GRAPH, DerivedDefinitionMode.SQL,
+                DerivedDatasourceConfig.DerivationKind.CROSS_SOURCE_SQL, null, List.of(),
+                null, disconnected, null, TEST_SCHEMAS);
+        assertFalse(graphToSql.lossless());
+        assertTrue(graphToSql.warnings().stream().anyMatch(w -> w.contains("disconnected")));
+    }
 }

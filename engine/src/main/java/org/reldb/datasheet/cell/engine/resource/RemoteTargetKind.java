@@ -64,6 +64,23 @@ enum RemoteTargetKind {
         }
     },
 
+    VIEW("VIEW") {
+        @Override
+        String schemaUrl(String baseUrl, String remoteName, String tableName) {
+            return baseUrl + "/api/v1/views/" + encode(tableName) + "/schema";
+        }
+
+        @Override
+        String rowsUrl(String baseUrl, String remoteName, String tableName) {
+            return baseUrl + "/api/v1/views/" + encode(tableName) + "/rows";
+        }
+
+        @Override
+        String tablesUrl(String baseUrl, String remoteName) {
+            return baseUrl + "/api/v1/views";
+        }
+    },
+
     GIT_TABLE("TABLE") {
         @Override
         String schemaUrl(String baseUrl, String remoteName, String tableName) {
@@ -125,6 +142,9 @@ enum RemoteTargetKind {
         }
         if ("REST".equalsIgnoreCase(cfg.targetKind())) {
             return REST;
+        }
+        if ("VIEW".equalsIgnoreCase(cfg.targetKind())) {
+            return VIEW;
         }
         if (cfg.remoteResourceName() != null && cfg.remoteResourceName().toLowerCase().startsWith("git:")) {
             return GIT_TABLE;

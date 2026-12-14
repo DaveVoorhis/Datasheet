@@ -31,7 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * End-to-end integration tests for:
  * <ol>
  *     <li>First-class persisted Datasheet manifests (create blank/cloned, switch, metadata, export redaction, import, delete guard, restart persistence).</li>
- *     <li>Derived datasources ({@code derived:<id>}): live {@code SQL_QUERY}, {@code CROSS_SOURCE_SQL} across SQL + REST, chaining &amp; cycle detection,
+ *     <li>Views ({@code views/<id>}, URI {@code ds://<cellId>/views/<id>}): live {@code SQL_QUERY}, {@code CROSS_SOURCE_SQL} across SQL + REST, chaining &amp; cycle detection,
  *         materialized &amp; hook-guarded editable snapshots, refresh, and {@code ds://} sharing of derived tables.</li>
  *     <li>Editable datasource definitions (SQL, REST with secret preservation, {@code ds://}) and SQL table schema editing
  *         (renameTable, renameColumn, dropColumn, dropTable).</li>
@@ -88,10 +88,9 @@ class DatasheetAndDerivedIntegrationTest {
                     "dept", "Engineering",
                     "amount", 125000.0));
 
-            // Create a live SQL_QUERY derived datasource inside finance-q1
-            postJson(http, baseUrl + "/api/v1/derived", 201, Map.of(
+            // Create a live SQL_QUERY view inside finance-q1
+            postJson(http, baseUrl + "/api/v1/views", 201, Map.of(
                     "id", "big-budgets",
-                    "tableName", "BigBudgets",
                     "kind", "SQL_QUERY",
                     "sourceDatasourceId", "ledgers",
                     "sql", "SELECT id, dept, amount FROM Budgets WHERE amount >= 100000",
@@ -165,7 +164,7 @@ class DatasheetAndDerivedIntegrationTest {
             assertEquals("ledgers", info.path("datasources").get(0).path("id").asText());
             assertEquals(1, info.path("derivedDatasources").size());
 
-            JsonNode derivedRows = getJson(http, baseUrl + "/api/v1/derived/big-budgets/tables/BigBudgets/rows");
+            JsonNode derivedRows = getJson(http, baseUrl + "/api/v1/views/big-budgets/rows");
             assertEquals(1, derivedRows.path("rows").size());
             assertEquals("Engineering", derivedRows.path("rows").get(0).path("dept").asText());
 
@@ -218,7 +217,6 @@ class DatasheetAndDerivedIntegrationTest {
             // 2. Preview CROSS_SOURCE_SQL joining demo-sqlite.Inventory + rest:vendors.Suppliers
             Map<String, Object> crossSpec = new LinkedHashMap<>();
             crossSpec.put("id", "inv-with-vendor");
-            crossSpec.put("tableName", "EnrichedInventory");
             crossSpec.put("kind", "CROSS_SOURCE_SQL");
             crossSpec.put("primaryKeyColumn", "id");
             crossSpec.put("inputs", List.of(
@@ -236,7 +234,7 @@ class DatasheetAndDerivedIntegrationTest {
             crossSpec.put("editable", true);
             crossSpec.put("readOnly", false);
 
-            JsonNode preview = postJson(http, baseUrl + "/api/v1/derived/preview", 200, crossSpec);
+            JsonNode preview = postJson(http, baseUrl + "/api/v1/views/preview", 200, crossSpec);
             assertEquals(4, preview.path("rowCount").asInt());
             assertEquals("Apex Fasteners", preview.path("rows").get(0).path("supplier").asText());
             assertEquals("vendor-secret-123", lastSeenAuth.get());
@@ -244,20 +242,20 @@ class DatasheetAndDerivedIntegrationTest {
             // Reject non-SELECT SQL
             Map<String, Object> badSql = new LinkedHashMap<>(crossSpec);
             badSql.put("sql", "DROP TABLE inv");
-            HttpResponse<String> badSqlRes = postRaw(http, baseUrl + "/api/v1/derived/preview", badSql);
+            HttpResponse<String> badSqlRes = postRaw(http, baseUrl + "/api/v1/views/preview", badSql);
             assertEquals(400, badSqlRes.statusCode());
 
-            // 3. Create materialized + editable derived datasource
-            JsonNode createdDerived = postJson(http, baseUrl + "/api/v1/derived", 201, crossSpec);
+            // 3. Create materialized + editable view
+            JsonNode createdDerived = postJson(http, baseUrl + "/api/v1/views", 201, crossSpec);
             assertEquals("created", createdDerived.path("status").asText());
             assertEquals(4, createdDerived.path("lastRowCount").asInt());
             assertFalse(createdDerived.path("readOnly").asBoolean());
 
-            // Attach PriceGuardPlugin hook onto the materialized derived table!
+            // Attach PriceGuardPlugin hook onto the materialized view!
             postJson(http, baseUrl + "/api/v1/logic/hooks", 201, Map.of(
                     "hookId", "hook-derived-price-guard",
-                    "datasourceId", "derived:inv-with-vendor",
-                    "tableName", "EnrichedInventory",
+                    "datasourceId", "views",
+                    "tableName", "inv-with-vendor",
                     "columnName", "price",
                     "pluginName", "PriceGuardPlugin",
                     "className", "org.reldb.datasheet.plugins.PriceGuardPlugin",
@@ -265,48 +263,56 @@ class DatasheetAndDerivedIntegrationTest {
                     "gitCommitHash", "HEAD",
                     "runtime", "jvm-inprocess"));
 
-            // >20% price increase on derived:inv-with-vendor -> blocked by hook (422)
+            // >20% price increase on views/inv-with-vendor -> blocked by hook (422)
             HttpResponse<String> rejectedPatch = patchRaw(
-                    http, baseUrl + "/api/v1/derived/inv-with-vendor/tables/EnrichedInventory/rows/1",
+                    http, baseUrl + "/api/v1/views/inv-with-vendor/rows/1",
                     Map.of("price", 120.0));
             assertEquals(422, rejectedPatch.statusCode());
 
-            // <=20% update + insert + delete work on materialized editable derived table
+            // <=20% update + insert + delete work on materialized editable view
             JsonNode okPatch = patchJson(
-                    http, baseUrl + "/api/v1/derived/inv-with-vendor/tables/EnrichedInventory/rows/1",
+                    http, baseUrl + "/api/v1/views/inv-with-vendor/rows/1",
                     Map.of("price", 50.0, "supplier", "Edited Local"));
             assertEquals(50.0, okPatch.path("row").path("price").asDouble(), 0.001);
             assertEquals("Edited Local", okPatch.path("row").path("supplier").asText());
 
             // Refresh re-syncs from upstream inputs (restoring price=45, supplier='Apex Fasteners')
-            JsonNode refreshed = postJson(http, baseUrl + "/api/v1/derived/inv-with-vendor/refresh", 200, Map.of());
+            JsonNode refreshed = postJson(http, baseUrl + "/api/v1/views/inv-with-vendor/refresh", 200, Map.of());
             assertEquals("refreshed", refreshed.path("status").asText());
-            JsonNode rowsAfterRefresh = getJson(http, baseUrl + "/api/v1/derived/inv-with-vendor/tables/EnrichedInventory/rows");
+            JsonNode rowsAfterRefresh = getJson(http, baseUrl + "/api/v1/views/inv-with-vendor/rows");
             assertEquals(45.0, rowsAfterRefresh.path("rows").get(0).path("price").asDouble(), 0.001);
             assertEquals("Apex Fasteners", rowsAfterRefresh.path("rows").get(0).path("supplier").asText());
 
-            // 4. Chain a second derived datasource from derived:inv-with-vendor
-            postJson(http, baseUrl + "/api/v1/derived", 201, Map.of(
+            // 4. Chain a second view from views/inv-with-vendor
+            postJson(http, baseUrl + "/api/v1/views", 201, Map.of(
                     "id", "high-lead-items",
-                    "tableName", "HighLead",
                     "kind", "SQL_QUERY",
-                    "sourceDatasourceId", "derived:inv-with-vendor",
-                    "sql", "SELECT sku, supplier, leadDays FROM EnrichedInventory WHERE leadDays >= 10",
+                    "sourceDatasourceId", "views",
+                    "sql", "SELECT sku, supplier, leadDays FROM \"inv-with-vendor\" WHERE leadDays >= 10",
                     "materialized", false));
-            JsonNode chainedRows = getJson(http, baseUrl + "/api/v1/derived/high-lead-items/tables/HighLead/rows");
+            JsonNode chainedRows = getJson(http, baseUrl + "/api/v1/views/high-lead-items/rows");
             assertEquals(1, chainedRows.path("rows").size());
             assertEquals("OhmWorks", chainedRows.path("rows").get(0).path("supplier").asText());
 
             // Cycle detection: updating inv-with-vendor to depend on high-lead-items must return 400
-            HttpResponse<String> cycleRes = patchRaw(http, baseUrl + "/api/v1/derived/inv-with-vendor", Map.of(
+            HttpResponse<String> cycleRes = patchRaw(http, baseUrl + "/api/v1/views/inv-with-vendor", Map.of(
                     "kind", "SQL_QUERY",
-                    "sourceDatasourceId", "derived:high-lead-items",
-                    "sql", "SELECT * FROM HighLead"));
+                    "sourceDatasourceId", "views",
+                    "sql", "SELECT * FROM \"high-lead-items\""));
             assertEquals(400, cycleRes.statusCode());
 
-            // 5. Expose derived:inv-with-vendor via ds://, link it, and read rows through ds://
+            // 5. Link inv-with-vendor directly via ds://derive-cell/views/inv-with-vendor AND via exposed resource
+            JsonNode linkedDirectView = postJson(http, baseUrl + "/api/v1/ds", 201, Map.of(
+                    "id", "linked-direct-view",
+                    "resourceUri", "ds://derive-cell/views/inv-with-vendor",
+                    "peerBaseUrl", baseUrl));
+            assertEquals("ds:linked-direct-view", linkedDirectView.path("datasourceId").asText());
+            JsonNode directViewRows = getJson(http, baseUrl + "/api/v1/ds/linked-direct-view/tables/inv-with-vendor/rows");
+            assertEquals(4, directViewRows.path("rows").size());
+
             JsonNode exposed = postJson(http, baseUrl + "/api/v1/resources", 201, Map.of(
-                    "datasourceId", "derived:inv-with-vendor",
+                    "datasourceId", "views",
+                    "includedTables", List.of("inv-with-vendor"),
                     "resourceName", "enriched-feed",
                     "readOnly", true,
                     "allowQuery", true));
@@ -318,7 +324,7 @@ class DatasheetAndDerivedIntegrationTest {
                     "peerBaseUrl", baseUrl));
             assertEquals("ds:linked-enriched", linked.path("datasourceId").asText());
 
-            JsonNode dsRows = getJson(http, baseUrl + "/api/v1/ds/linked-enriched/tables/EnrichedInventory/rows");
+            JsonNode dsRows = getJson(http, baseUrl + "/api/v1/ds/linked-enriched/tables/inv-with-vendor/rows");
             assertEquals(4, dsRows.path("rows").size());
         } finally {
             mockApi.stop(0);
@@ -464,7 +470,6 @@ class DatasheetAndDerivedIntegrationTest {
             // 2. create_derived_datasource -> update_derived_datasource -> refresh_derived_datasource
             JsonNode createdDerived = callMcpTool(http, mcpUrl, 3, "create_derived_datasource", Map.of(
                     "id", "electronics",
-                    "tableName", "Electronics",
                     "kind", "SQL_QUERY",
                     "sourceDatasourceId", "demo-sqlite",
                     "sql", "SELECT id, sku, name, price, stock FROM Inventory WHERE category = 'Electronics'",
@@ -472,7 +477,13 @@ class DatasheetAndDerivedIntegrationTest {
                     "materialized", true,
                     "editable", true));
             assertEquals("created", createdDerived.path("structuredContent").path("status").asText());
+            assertEquals("views", createdDerived.path("structuredContent").path("datasourceId").asText());
             assertEquals(2, createdDerived.path("structuredContent").path("lastRowCount").asInt());
+
+            // Verify MCP resource ds://mcp-ds-cell/views/electronics/rows reads directly
+            JsonNode mcpViewRes = mcpRpc(http, mcpUrl, 31, "resources/read", Map.of(
+                    "uri", "ds://mcp-ds-cell/views/electronics/rows"));
+            assertTrue(mcpViewRes.path("result").path("contents").get(0).path("text").asText().contains("SKU-"));
 
             JsonNode updatedDerived = callMcpTool(http, mcpUrl, 4, "update_derived_datasource", Map.of(
                     "id", "electronics",
@@ -676,21 +687,20 @@ class DatasheetAndDerivedIntegrationTest {
                     ),
                     "outputNodeId", "n4");
 
-            JsonNode createdGraph = postJson(http, baseUrl + "/api/v1/derived", 201, Map.of(
+            JsonNode createdGraph = postJson(http, baseUrl + "/api/v1/views", 201, Map.of(
                     "id", "graph-low-stock",
-                    "tableName", "GraphLowStock",
                     "definitionMode", "GRAPH",
                     "graph", graphSpec,
                     "materialized", false));
             assertEquals("GRAPH", createdGraph.path("definitionMode").asText());
             assertTrue(createdGraph.path("sql").asText().contains("price * stock AS stock_val"));
 
-            JsonNode graphRows = getJson(http, baseUrl + "/api/v1/derived/graph-low-stock/tables/GraphLowStock/rows");
+            JsonNode graphRows = getJson(http, baseUrl + "/api/v1/views/graph-low-stock/rows");
             assertEquals(2, graphRows.path("rows").size());
             assertTrue(graphRows.path("rows").get(0).has("stock_val"));
 
-            // 2. Translate SQL -> QBE via REST /api/v1/derived/translate
-            JsonNode translated = postJson(http, baseUrl + "/api/v1/derived/translate", 200, Map.of(
+            // 2. Translate SQL -> QBE via REST /api/v1/views/translate
+            JsonNode translated = postJson(http, baseUrl + "/api/v1/views/translate", 200, Map.of(
                     "sourceMode", "SQL",
                     "targetMode", "QBE",
                     "kind", "CROSS_SOURCE_SQL",
@@ -700,10 +710,9 @@ class DatasheetAndDerivedIntegrationTest {
             assertTrue(translated.path("lossless").asBoolean());
             assertEquals(1, translated.path("qbe").path("tables").size());
 
-            // 3. Create derived datasource in QBE mode via MCP & verify translate_derived_definition tool
+            // 3. Create view in QBE mode via MCP & verify translate_derived_definition tool
             JsonNode mcpQbe = callMcpTool(http, mcpUrl, 1, "create_derived_datasource", Map.of(
                     "id", "qbe-electronics",
-                    "tableName", "QbeElectronics",
                     "definitionMode", "QBE",
                     "qbe", Map.of(
                             "tables", List.of(Map.of(
@@ -719,7 +728,7 @@ class DatasheetAndDerivedIntegrationTest {
                             "distinct", false)));
             assertEquals("QBE", mcpQbe.path("structuredContent").path("definitionMode").asText());
 
-            JsonNode qbeRows = getJson(http, baseUrl + "/api/v1/derived/qbe-electronics/tables/QbeElectronics/rows");
+            JsonNode qbeRows = getJson(http, baseUrl + "/api/v1/views/qbe-electronics/rows");
             assertEquals(2, qbeRows.path("rows").size());
 
             JsonNode mcpTrans = callMcpTool(http, mcpUrl, 2, "translate_derived_definition", Map.of(
@@ -736,11 +745,11 @@ class DatasheetAndDerivedIntegrationTest {
             restarted.start();
             baseUrl = "http://127.0.0.1:" + restarted.getActualPort();
 
-            JsonNode gMeta = getJson(http, baseUrl + "/api/v1/derived/graph-low-stock");
+            JsonNode gMeta = getJson(http, baseUrl + "/api/v1/views/graph-low-stock");
             assertEquals("GRAPH", gMeta.path("definitionMode").asText());
             assertEquals(4, gMeta.path("graph").path("nodes").size());
 
-            JsonNode qMeta = getJson(http, baseUrl + "/api/v1/derived/qbe-electronics");
+            JsonNode qMeta = getJson(http, baseUrl + "/api/v1/views/qbe-electronics");
             assertEquals("QBE", qMeta.path("definitionMode").asText());
             assertEquals(1, qMeta.path("qbe").path("tables").size());
         }

@@ -44,6 +44,13 @@ public interface GridDataProvider {
     }
 
     /**
+     * Whether a specific table/view within a datasource is read-only.
+     */
+    default boolean isTableReadOnly(String datasourceId, String tableName) {
+        return isReadOnly(datasourceId);
+    }
+
+    /**
      * Whether {@link #executeQuery(String, String, Object...)} is supported for this datasource.
      */
     default boolean supportsQuery(String datasourceId) {

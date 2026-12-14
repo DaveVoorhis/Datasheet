@@ -3,6 +3,8 @@ package org.reldb.datasheet.cell.engine.rest;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import lombok.AccessLevel;
+import lombok.NoArgsConstructor;
 import org.reldb.datasheet.cell.engine.config.EnvPlaceholderResolver;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
@@ -29,6 +31,7 @@ import java.util.Set;
  * query parameters, column metadata, and callable RPC/action {@link RestActionMapping}s
  * with synthesized sample JSON request bodies.
  */
+@NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class OpenApiImporter {
 
     private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
@@ -46,9 +49,6 @@ public final class OpenApiImporter {
         public static ImportOptions all() {
             return new ImportOptions(List.of(), List.of());
         }
-    }
-
-    private OpenApiImporter() {
     }
 
     /**

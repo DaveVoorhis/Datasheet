@@ -14,9 +14,9 @@ import java.util.concurrent.CountDownLatch;
  * Main entry point for starting a standalone Datasheet Cell Engine,
  * or running as a local MCP stdio server ({@code --mcp-stdio}).
  *
- * <p>Pass {@code --open} (or {@code --open-browser}, or set
- * {@code DATASHEET_OPEN_BROWSER=true}) to automatically launch the default
- * web browser once the HTTP server is listening.
+ * <p>Automatically launches the default web browser once the HTTP server is
+ * listening unless {@code --noopen} (or {@code DATASHEET_OPEN_BROWSER=false})
+ * is specified, or {@code --mcp-stdio} mode is active.
  */
 public final class CellEngineMain {
 
@@ -81,8 +81,10 @@ public final class CellEngineMain {
         if (isStdioMode(args, env)) {
             return false;
         }
-        return hasAnyFlag(args, "--open", "--open-browser")
-                || Boolean.parseBoolean(env.getOrDefault("DATASHEET_OPEN_BROWSER", "false"));
+        if (hasAnyFlag(args, "--noopen", "--no-open")) {
+            return false;
+        }
+        return Boolean.parseBoolean(env.getOrDefault("DATASHEET_OPEN_BROWSER", "true"));
     }
 
     private static boolean hasAnyFlag(String[] args, String... flags) {

@@ -583,8 +583,8 @@ public class DatasheetManager {
             try {
                 derivedDataService.createOrUpdate(derived, false);
             } catch (Exception e) {
-                log.warn("Failed hydrating derived datasource '{}' in datasheet '{}': {}",
-                        derived.fullDatasourceId(), manifest.id(), e.getMessage());
+                log.warn("Failed hydrating view '{}' in datasheet '{}': {}",
+                        derived.id(), manifest.id(), e.getMessage());
                 derivedCatalog.updateRefreshStatus(derived.id(), 0L, e.getMessage());
             }
         }

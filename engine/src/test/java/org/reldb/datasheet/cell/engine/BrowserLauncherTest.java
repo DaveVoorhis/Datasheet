@@ -151,14 +151,19 @@ class BrowserLauncherTest {
 
     @Test
     void cellEngineMainParsesOpenBrowserFlagsAndEnv() {
-        assertFalse(CellEngineMain.shouldOpenBrowser(new String[0], Map.of()));
-        assertTrue(CellEngineMain.shouldOpenBrowser(new String[]{"--open"}, Map.of()));
-        assertTrue(CellEngineMain.shouldOpenBrowser(new String[]{"--OPEN-BROWSER"}, Map.of()));
+        // Default launches browser unless --noopen, DATASHEET_OPEN_BROWSER=false, or --mcp-stdio is set
+        assertTrue(CellEngineMain.shouldOpenBrowser(new String[0], Map.of()));
+        assertFalse(CellEngineMain.shouldOpenBrowser(new String[]{"--noopen"}, Map.of()));
+        assertFalse(CellEngineMain.shouldOpenBrowser(new String[]{"--NOOPEN"}, Map.of()));
+        assertFalse(CellEngineMain.shouldOpenBrowser(new String[]{"--no-open"}, Map.of()));
+        assertFalse(CellEngineMain.shouldOpenBrowser(new String[0], Map.of("DATASHEET_OPEN_BROWSER", "false")));
         assertTrue(CellEngineMain.shouldOpenBrowser(new String[0], Map.of("DATASHEET_OPEN_BROWSER", "true")));
+        assertFalse(CellEngineMain.shouldOpenBrowser(
+                new String[]{"--noopen"}, Map.of("DATASHEET_OPEN_BROWSER", "true")));
 
         // MCP stdio mode never opens a browser automatically
-        assertFalse(CellEngineMain.shouldOpenBrowser(new String[]{"--mcp-stdio", "--open"}, Map.of()));
+        assertFalse(CellEngineMain.shouldOpenBrowser(new String[]{"--mcp-stdio"}, Map.of()));
         assertFalse(CellEngineMain.shouldOpenBrowser(
-                new String[]{"--open"}, Map.of("DATASHEET_MCP_STDIO", "true", "DATASHEET_OPEN_BROWSER", "true")));
+                new String[0], Map.of("DATASHEET_MCP_STDIO", "true", "DATASHEET_OPEN_BROWSER", "true")));
     }
 }

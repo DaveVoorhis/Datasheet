@@ -241,8 +241,66 @@ export class DerivedGraphEditor {
     }
 
     setNodeSchemas(nodeSchemas = {}) {
-        this.nodeSchemas = nodeSchemas || {};
+        const next = nodeSchemas || {};
+        if (JSON.stringify(this.nodeSchemas) === JSON.stringify(next)) {
+            return;
+        }
+        this.nodeSchemas = next;
+        if (this.inspectorEl && this.inspectorEl.contains(document.activeElement)) {
+            this.syncInspectorSchemaSuggestions();
+            return;
+        }
         void this.renderInspector();
+    }
+
+    syncInspectorSchemaSuggestions() {
+        const node = this.spec.nodes.find(n => n.id === this.selectedNodeId);
+        if (!node || !this.inspectorEl) return;
+        const body = this.inspectorEl.querySelector(".dgraph-insp-body");
+        if (!body) return;
+        const upstreamCols = this.getUpstreamColumns(node.id);
+        const leftCols = this.getUpstreamColumns(node.id, "left");
+        const rightCols = this.getUpstreamColumns(node.id, "right");
+
+        if (node.op === "PROJECT") {
+            const chipsWrap = body.querySelector(".dgraph-col-chips");
+            const colsIn = body.querySelector('input[data-inspector-field="columns"]');
+            if (chipsWrap && colsIn && !chipsWrap.contains(document.activeElement)) {
+                this.renderInspectorColumnChips(chipsWrap, upstreamCols, node.params || {}, colsIn);
+            }
+        } else if (node.op === "RENAME") {
+            this.syncDatalistInBody(body, `dg-cols-${node.id}`, upstreamCols,
+                body.querySelectorAll('input[data-inspector-field="rename-from"]'));
+        } else if (node.op === "JOIN" || node.op === "MATCHING" || node.op === "NOT_MATCHING") {
+            this.syncDatalistInBody(body, `dg-l-${node.id}`, leftCols,
+                body.querySelectorAll('input[data-inspector-field="join-left"]'));
+            this.syncDatalistInBody(body, `dg-r-${node.id}`, rightCols,
+                body.querySelectorAll('input[data-inspector-field="join-right"]'));
+        } else if (node.op === "ORDER") {
+            this.syncDatalistInBody(body, `dg-ord-${node.id}`, upstreamCols,
+                body.querySelectorAll('input[data-inspector-field="order-column"]'));
+        }
+    }
+
+    syncDatalistInBody(body, listId, options, inputs) {
+        let dl = body.querySelector(`#${CSS.escape(listId)}`);
+        if (!options || options.length === 0) {
+            if (dl) dl.remove();
+            inputs.forEach(inp => inp.removeAttribute("list"));
+            return;
+        }
+        if (!dl) {
+            dl = document.createElement("datalist");
+            dl.id = listId;
+            body.appendChild(dl);
+        }
+        dl.innerHTML = "";
+        for (const o of options) {
+            const opt = document.createElement("option");
+            opt.value = o;
+            dl.appendChild(opt);
+        }
+        inputs.forEach(inp => inp.setAttribute("list", listId));
     }
 
     setTutorialD(expr = "") {
@@ -1041,6 +1099,7 @@ export class DerivedGraphEditor {
                     row.className = "dgraph-pair-row";
                     const fromIn = document.createElement("input");
                     fromIn.type = "text";
+                    fromIn.dataset.inspectorField = "rename-from";
                     fromIn.placeholder = "old_col";
                     fromIn.value = r.from || "";
                     if (upstreamCols.length) fromIn.setAttribute("list", `dg-cols-${node.id}`);
@@ -1050,6 +1109,7 @@ export class DerivedGraphEditor {
                     arrow.textContent = "AS";
                     const toIn = document.createElement("input");
                     toIn.type = "text";
+                    toIn.dataset.inspectorField = "rename-to";
                     toIn.placeholder = "new_col";
                     toIn.value = r.to || "";
                     toIn.addEventListener("input", () => { r.to = toIn.value.trim(); this.renderNodes(); this.onChange(); });
@@ -1085,6 +1145,7 @@ export class DerivedGraphEditor {
                     row.className = "dgraph-pair-row";
                     const aliasIn = document.createElement("input");
                     aliasIn.type = "text";
+                    aliasIn.dataset.inspectorField = "extend-alias";
                     aliasIn.placeholder = "new_attr";
                     aliasIn.value = ext.alias || "";
                     aliasIn.addEventListener("input", () => { ext.alias = aliasIn.value.trim(); this.renderNodes(); this.onChange(); });
@@ -1093,6 +1154,7 @@ export class DerivedGraphEditor {
                     assign.textContent = ":=";
                     const exprIn = document.createElement("input");
                     exprIn.type = "text";
+                    exprIn.dataset.inspectorField = "extend-expression";
                     exprIn.placeholder = "price * stock";
                     exprIn.value = ext.expression || "";
                     exprIn.addEventListener("input", () => { ext.expression = exprIn.value; this.renderNodes(); this.onChange(); });
@@ -1202,6 +1264,7 @@ export class DerivedGraphEditor {
                     row.className = "dgraph-join-row";
                     const lIn = document.createElement("input");
                     lIn.type = "text";
+                    lIn.dataset.inspectorField = "join-left";
                     lIn.placeholder = "left_col";
                     lIn.value = c.leftColumn || "";
                     if (leftCols.length) lIn.setAttribute("list", `dg-l-${node.id}`);
@@ -1212,6 +1275,7 @@ export class DerivedGraphEditor {
 
                     const rIn = document.createElement("input");
                     rIn.type = "text";
+                    rIn.dataset.inspectorField = "join-right";
                     rIn.placeholder = "right_col";
                     rIn.value = c.rightColumn || "";
                     if (rightCols.length) rIn.setAttribute("list", `dg-r-${node.id}`);
@@ -1268,6 +1332,7 @@ export class DerivedGraphEditor {
                     row.className = "dgraph-pair-row";
                     const colIn = document.createElement("input");
                     colIn.type = "text";
+                    colIn.dataset.inspectorField = "order-column";
                     colIn.placeholder = "column";
                     colIn.value = o.column || "";
                     if (upstreamCols.length) colIn.setAttribute("list", `dg-ord-${node.id}`);

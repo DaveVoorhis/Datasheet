@@ -3,6 +3,7 @@ package org.reldb.datasheet.cell.engine.peer;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDispatcher;
 import org.reldb.datasheet.cell.engine.iam.IamContext;
@@ -28,30 +29,23 @@ import java.util.Optional;
  * REST/HTTP client for Cell-to-Cell and Cell-to-REST invocations using {@code ds://} URIs,
  * including 2PC participant phase callbacks and Bearer JWT propagation.
  */
+@RequiredArgsConstructor
 public class PeerCellClient {
 
     public record ParticipantPhaseResponse(boolean ok, String vote, String message) {
     }
 
     private final CellRegistry registry;
-    private final HttpClient httpClient;
-    private final ObjectMapper mapper;
+    private final HttpClient httpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(5))
+            .build();
+    private final ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule());
     private final String localCellId;
     private final RestDataService localRestDataService;
     @Setter
     private volatile EndpointDispatcher localEndpointDispatcher;
     @Setter
     private volatile TransactionCoordinator transactionCoordinator;
-
-    public PeerCellClient(CellRegistry registry, String localCellId, RestDataService localRestDataService) {
-        this.registry = registry;
-        this.localCellId = localCellId;
-        this.localRestDataService = localRestDataService;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
-                .build();
-        this.mapper = new ObjectMapper().registerModule(new JavaTimeModule());
-    }
 
     public CellResponse invokeFunction(String rawCellUri, String functionName, Object payload) {
         CellUri uri = CellUri.parse(rawCellUri);

@@ -1,5 +1,6 @@
 package org.reldb.datasheet.cell.engine.stream;
 
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import java.time.Instant;
@@ -14,6 +15,7 @@ import java.util.function.Consumer;
  * active SSE and WebSocket clients.
  */
 @Slf4j
+@RequiredArgsConstructor
 public class GridEventBus {
 
     public interface Subscription extends AutoCloseable {
@@ -24,10 +26,6 @@ public class GridEventBus {
     private final String cellId;
     private final AtomicLong sequence = new AtomicLong(0);
     private final List<Consumer<GridChangeEvent>> subscribers = new CopyOnWriteArrayList<>();
-
-    public GridEventBus(String cellId) {
-        this.cellId = cellId;
-    }
 
     public Subscription subscribe(Consumer<GridChangeEvent> listener) {
         subscribers.add(listener);

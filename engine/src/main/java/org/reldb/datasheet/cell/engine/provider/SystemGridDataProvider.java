@@ -482,15 +482,18 @@ public class SystemGridDataProvider implements GridDataProvider {
                     tables));
         }
 
-        for (DerivedDatasourceConfig d : derivedCatalog.listConfigs()) {
+        if (!derivedCatalog.listConfigs().isEmpty()) {
+            List<String> viewNames = derivedCatalog.listConfigs().stream()
+                    .map(DerivedDatasourceConfig::id)
+                    .toList();
             rows.add(datasourceRow(
-                    d.fullDatasourceId(),
-                    "DERIVED",
+                    DerivedDatasourceConfig.DATASOURCE_ID,
+                    "VIEW",
                     false,
-                    d.effectiveReadOnly(),
+                    false,
                     true,
-                    d.kind().name() + (d.materialized() ? " (materialized)" : " (live)"),
-                    List.of(d.tableName())));
+                    "Derived Views (" + viewNames.size() + ")",
+                    viewNames));
         }
 
         rows.add(datasourceRow(

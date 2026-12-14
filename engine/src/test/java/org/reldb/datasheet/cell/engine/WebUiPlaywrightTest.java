@@ -2247,19 +2247,28 @@ class WebUiPlaywrightTest {
             assertThat(page.locator("#ds-location-input")).isVisible();
         };
 
-        // 1. Edit SQL Datasource renders inside <main class="workspace">
+        // 1. Edit SQL Datasource renders inside <main class="workspace"> and hides heading toolbar
         page.locator("#edit-sql-btn").click();
         assertThat(page.locator("#sql-modal")).isVisible();
         assertInlineWorkspacePanel("#sql-modal");
         assertSidebarAndLocationAccessible.run();
 
-        // 2. Manage Schema renders inside <main class="workspace"> and closes prior panel cleanly
-        page.locator("#manage-schema-btn").click();
+        // 2. Opening another panel from sidebar closes prior panel cleanly; closing restores toolbar
+        page.locator("#manage-datasheet-btn").click();
         assertThat(page.locator("#sql-modal")).not().isVisible();
+        assertThat(page.locator("#datasheet-modal")).isVisible();
+        assertInlineWorkspacePanel("#datasheet-modal");
+        page.locator("#ds-ws-modal-close").click();
+        assertThat(page.locator("#datasheet-modal")).not().isVisible();
+        assertThat(page.locator("header.toolbar")).isVisible();
+
+        // Manage Schema renders inside <main class="workspace"> and hides heading toolbar
+        page.locator("#manage-schema-btn").click();
         assertThat(page.locator("#schema-modal")).isVisible();
         assertInlineWorkspacePanel("#schema-modal");
         page.locator("#schema-modal-close").click();
         assertThat(page.locator("#schema-modal")).not().isVisible();
+        assertThat(page.locator("header.toolbar")).isVisible();
 
         // 3. Create View & Edit View render inside <main class="workspace">
         page.locator("#derive-ds-btn").click();
@@ -2292,12 +2301,14 @@ class WebUiPlaywrightTest {
     }
 
     private void assertInlineWorkspacePanel(String selector) {
+        assertThat(page.locator("header.toolbar")).not().isVisible();
         Object layoutObj = page.evaluate("""
                 (sel) => {
                     const el = document.querySelector(sel);
                     const ws = document.querySelector('main.workspace');
                     const sidebar = document.getElementById('sidebar');
                     const loc = document.querySelector('.location-bar');
+                    const toolbar = document.querySelector('header.toolbar');
                     const cs = getComputedStyle(el);
                     const er = el.getBoundingClientRect();
                     const wr = ws.getBoundingClientRect();
@@ -2307,8 +2318,10 @@ class WebUiPlaywrightTest {
                         insideWorkspace: ws.contains(el),
                         isFixed: cs.position === 'fixed',
                         hasModalClass: el.classList.contains('modal'),
+                        toolbarHidden: getComputedStyle(toolbar).display === 'none',
                         leftOk: er.left >= sr.right - 2,
-                        topOk: er.top >= lr.bottom - 2 && er.top >= wr.top - 2
+                        topOk: er.top >= lr.bottom - 2 && er.top >= wr.top - 2,
+                        fillsClientHeight: Math.abs(er.bottom - wr.bottom) <= 2
                     };
                 }
                 """, selector);
@@ -2318,8 +2331,10 @@ class WebUiPlaywrightTest {
         assertEquals(Boolean.TRUE, layout.get("insideWorkspace"), selector + " must be inside <main.workspace>");
         assertEquals(Boolean.FALSE, layout.get("isFixed"), selector + " must not use position: fixed");
         assertEquals(Boolean.FALSE, layout.get("hasModalClass"), selector + " must not use .modal overlay class");
+        assertEquals(Boolean.TRUE, layout.get("toolbarHidden"), selector + " must hide header.toolbar");
         assertEquals(Boolean.TRUE, layout.get("leftOk"), selector + " must sit inside main area right of #sidebar");
         assertEquals(Boolean.TRUE, layout.get("topOk"), selector + " must sit below .location-bar inside workspace");
+        assertEquals(Boolean.TRUE, layout.get("fillsClientHeight"), selector + " must fill client height below .location-bar");
     }
 
     @Test

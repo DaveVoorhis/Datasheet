@@ -261,6 +261,7 @@ body {
     overflow: hidden;
 }
 
+.workspace.has-workspace-panel .toolbar,
 .workspace.has-workspace-panel #plugin-strip,
 .workspace.has-workspace-panel #params-bar,
 .workspace.has-workspace-panel #grid-bar,

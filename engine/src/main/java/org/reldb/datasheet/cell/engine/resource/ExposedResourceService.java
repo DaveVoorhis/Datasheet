@@ -141,6 +141,44 @@ public class ExposedResourceService {
         }
     }
 
+    public int renameDatasourceReferences(String oldDatasourceId, String newDatasourceId) {
+        int count = 0;
+        for (ExposedDatasourceResource res : List.copyOf(resources.values())) {
+            if (res.datasourceId() != null && res.datasourceId().equalsIgnoreCase(oldDatasourceId)) {
+                resources.put(res.resourceName(), new ExposedDatasourceResource(
+                        res.resourceName(), newDatasourceId, res.sourceKind(), res.description(),
+                        res.includedTables(), res.readOnly(), res.allowQuery(), res.enabled(), res.createdAt()));
+                count++;
+            }
+        }
+        return count;
+    }
+
+    public int renameViewReferences(String oldViewName, String newViewName) {
+        int count = 0;
+        for (ExposedDatasourceResource res : List.copyOf(resources.values())) {
+            if ("views".equalsIgnoreCase(res.datasourceId()) && !res.includedTables().isEmpty()) {
+                boolean matched = false;
+                List<String> updatedTables = new ArrayList<>(res.includedTables().size());
+                for (String t : res.includedTables()) {
+                    if (t.equalsIgnoreCase(oldViewName)) {
+                        updatedTables.add(newViewName);
+                        matched = true;
+                    } else {
+                        updatedTables.add(t);
+                    }
+                }
+                if (matched) {
+                    resources.put(res.resourceName(), new ExposedDatasourceResource(
+                            res.resourceName(), res.datasourceId(), res.sourceKind(), res.description(),
+                            updatedTables, res.readOnly(), res.allowQuery(), res.enabled(), res.createdAt()));
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
     public List<Map<String, Object>> listSummaries(String cellId) {
         return resources.values().stream()
                 .sorted((a, b) -> a.resourceName().compareToIgnoreCase(b.resourceName()))

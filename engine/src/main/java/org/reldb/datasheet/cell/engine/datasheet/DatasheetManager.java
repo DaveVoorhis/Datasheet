@@ -43,7 +43,9 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -89,6 +91,7 @@ public class DatasheetManager {
     private volatile String activeName = "Default Datasheet";
     private volatile String activeDescription;
     private volatile String activeCreatedAt = Instant.now().toString();
+    private final List<DatasourceRenameRecord> activeRenames = new ArrayList<>();
 
     public synchronized void initializeOnStartup(String runtimeMode) throws Exception {
         Path dsRoot = datasheetsRoot();
@@ -247,7 +250,8 @@ public class DatasheetManager {
                     current.hooks(),
                     current.endpoints(),
                     current.peers(),
-                    current.lookups());
+                    current.lookups(),
+                    current.datasourceRenames());
         } else {
             created = DatasheetManifest.empty(cleanId, name, description);
         }
@@ -305,7 +309,8 @@ public class DatasheetManager {
                         loaded.hooks(),
                         loaded.endpoints(),
                         loaded.peers(),
-                        loaded.lookups());
+                        loaded.lookups(),
+                        loaded.datasourceRenames());
         if (!cleanId.equals(loaded.id())) {
             writeManifestFile(normalized, normalizedDir);
         }
@@ -362,7 +367,8 @@ public class DatasheetManager {
                 existing.hooks(),
                 existing.endpoints(),
                 existing.peers(),
-                existing.lookups());
+                existing.lookups(),
+                existing.datasourceRenames());
         writeManifestFile(updated, dataDirFor(cleanId));
         return updated;
     }
@@ -429,7 +435,8 @@ public class DatasheetManager {
                 incoming.hooks(),
                 incoming.endpoints(),
                 incoming.peers(),
-                incoming.lookups());
+                incoming.lookups(),
+                incoming.datasourceRenames());
         writeManifestFile(normalized, targetDir);
         if (activate) {
             if (cleanId.equals(activeId)) {
@@ -488,7 +495,8 @@ public class DatasheetManager {
                 hookRegistry.listAll(),
                 endpointRegistry.listNonGitManaged(),
                 cellRegistry.listPeersExcluding(config.cellId()),
-                lookupRegistry != null ? lookupRegistry.listAll() : List.of());
+                lookupRegistry != null ? lookupRegistry.listAll() : List.of(),
+                List.copyOf(activeRenames));
     }
 
     private void hydrateManifest(DatasheetManifest manifest) {
@@ -511,6 +519,10 @@ public class DatasheetManager {
         this.activeName = manifest.name();
         this.activeDescription = manifest.description();
         this.activeCreatedAt = manifest.createdAt();
+        this.activeRenames.clear();
+        if (manifest.datasourceRenames() != null) {
+            this.activeRenames.addAll(manifest.datasourceRenames());
+        }
 
         Path dsDir = dataDirFor(manifest.id());
         try {
@@ -614,6 +626,366 @@ public class DatasheetManager {
         for (ExposedDatasourceResource res : manifest.exposedResources()) {
             exposedResourceService.restore(res);
         }
+    }
+
+    public synchronized Map<String, Object> renameDatasource(String kindHint, String oldId, String newId) throws Exception {
+        if (oldId == null || oldId.isBlank()) {
+            throw new IllegalArgumentException("Source datasource id must not be blank");
+        }
+        if (newId == null || newId.isBlank()) {
+            throw new IllegalArgumentException("New datasource id must not be blank");
+        }
+        String kind = resolveRenameKind(kindHint, oldId);
+        String cleanNew = validateNewDatasourceName(kind, newId);
+
+        String oldCanonicalDs;
+        String newCanonicalDs;
+        String oldRecordId;
+        String newRecordId;
+        String oldViewName = null;
+        String newViewName = null;
+        String oldRepoName = null;
+        String newRepoName = null;
+
+        switch (kind) {
+            case "SQL" -> {
+                String actualOld = catalog.listConfigs().stream()
+                        .map(DatasourceConfig::id)
+                        .filter(id -> id.equalsIgnoreCase(oldId.trim()))
+                        .findFirst()
+                        .orElseThrow(() -> new IllegalArgumentException("Unknown SQL datasource: " + oldId));
+                if (actualOld.equals(cleanNew)) {
+                    return Map.of(
+                            "status", "unchanged",
+                            "kind", "SQL",
+                            "oldId", actualOld,
+                            "newId", cleanNew,
+                            "updatedReferences", Map.of("total", 0));
+                }
+                catalog.rename(actualOld, cleanNew);
+                if (migrationService != null) {
+                    migrationService.renameDatasourceMigrations(actualOld, cleanNew);
+                }
+                oldCanonicalDs = actualOld;
+                newCanonicalDs = cleanNew;
+                oldRecordId = actualOld;
+                newRecordId = cleanNew;
+            }
+            case "REST" -> {
+                var oldCfg = restCatalog.get(oldId);
+                if (oldCfg.id().equals(cleanNew)) {
+                    return Map.of(
+                            "status", "unchanged",
+                            "kind", "REST",
+                            "oldId", "rest:" + oldCfg.id(),
+                            "newId", "rest:" + cleanNew,
+                            "updatedReferences", Map.of("total", 0));
+                }
+                var newCfg = restCatalog.rename(oldCfg.id(), cleanNew);
+                oldCanonicalDs = "rest:" + oldCfg.id();
+                newCanonicalDs = "rest:" + newCfg.id();
+                oldRecordId = oldCanonicalDs;
+                newRecordId = newCanonicalDs;
+            }
+            case "DS" -> {
+                var oldCfg = externalDsCatalog.get(oldId);
+                if (oldCfg.id().equals(cleanNew)) {
+                    return Map.of(
+                            "status", "unchanged",
+                            "kind", "DS",
+                            "oldId", oldCfg.fullDatasourceId(),
+                            "newId", "ds:" + cleanNew,
+                            "updatedReferences", Map.of("total", 0));
+                }
+                var newCfg = externalDsCatalog.rename(oldCfg.id(), cleanNew);
+                oldCanonicalDs = oldCfg.fullDatasourceId();
+                newCanonicalDs = newCfg.fullDatasourceId();
+                oldRecordId = oldCanonicalDs;
+                newRecordId = newCanonicalDs;
+            }
+            case "VIEW" -> {
+                String bareOld = stripViewPrefix(oldId);
+                var oldCfg = derivedCatalog.get(bareOld);
+                if (oldCfg.id().equals(cleanNew)) {
+                    return Map.of(
+                            "status", "unchanged",
+                            "kind", "VIEW",
+                            "oldId", "views/" + oldCfg.id(),
+                            "newId", "views/" + cleanNew,
+                            "updatedReferences", Map.of("total", 0));
+                }
+                var newCfg = derivedDataService.rename(oldCfg.id(), cleanNew);
+                oldViewName = oldCfg.id();
+                newViewName = newCfg.id();
+                oldCanonicalDs = DerivedDatasourceConfig.DATASOURCE_ID;
+                newCanonicalDs = DerivedDatasourceConfig.DATASOURCE_ID;
+                oldRecordId = "views/" + oldCfg.id();
+                newRecordId = "views/" + newCfg.id();
+            }
+            case "GIT" -> {
+                String bareOld = GitRepositoryManager.normalizeRepoName(oldId);
+                String actualOld = gitManager.listRepositories().stream()
+                        .filter(r -> r.equalsIgnoreCase(bareOld))
+                        .findFirst()
+                        .orElseThrow(() -> new IllegalArgumentException("Unknown Git repository: " + oldId));
+                if (actualOld.equals(cleanNew)) {
+                    return Map.of(
+                            "status", "unchanged",
+                            "kind", "GIT",
+                            "oldId", "git:" + actualOld,
+                            "newId", "git:" + cleanNew,
+                            "updatedReferences", Map.of("total", 0));
+                }
+                gitManager.renameRepository(actualOld, cleanNew, dataDirFor(activeId).resolve("repos"));
+                oldRepoName = actualOld;
+                newRepoName = cleanNew;
+                oldCanonicalDs = "git:" + actualOld;
+                newCanonicalDs = "git:" + cleanNew;
+                oldRecordId = oldCanonicalDs;
+                newRecordId = newCanonicalDs;
+            }
+            default -> throw new IllegalArgumentException("Unsupported datasource kind for rename: " + kind);
+        }
+
+        boolean isView = "VIEW".equals(kind);
+        boolean isGit = "GIT".equals(kind);
+
+        int updatedViews = DatasourceRenameSupport.updateDerivedReferences(
+                derivedCatalog, kind, oldCanonicalDs, newCanonicalDs, oldViewName, newViewName);
+        int updatedResources = isView
+                ? exposedResourceService.renameViewReferences(oldViewName, newViewName)
+                : exposedResourceService.renameDatasourceReferences(oldCanonicalDs, newCanonicalDs);
+        int updatedHooks = isView
+                ? hookRegistry.renameViewReferences(oldViewName, newViewName)
+                : (isGit
+                        ? hookRegistry.renameGitRepoReferences(oldRepoName, newRepoName)
+                        : hookRegistry.renameDatasourceReferences(oldCanonicalDs, newCanonicalDs));
+        int updatedLookups = lookupRegistry == null ? 0 : (isView
+                ? lookupRegistry.renameViewReferences(oldViewName, newViewName)
+                : (isGit
+                        ? lookupRegistry.renameGitRepoReferences(oldRepoName, newRepoName)
+                        : lookupRegistry.renameDatasourceReferences(oldCanonicalDs, newCanonicalDs)));
+        int updatedEndpoints = isView
+                ? endpointRegistry.renameViewReferences(oldViewName, newViewName)
+                : (isGit
+                        ? endpointRegistry.renameGitRepoReferences(oldRepoName, newRepoName)
+                        : endpointRegistry.renameDatasourceReferences(oldCanonicalDs, newCanonicalDs));
+        int updatedGitManifests = DatasourceRenameSupport.updateGitEndpointManifests(
+                gitManager, manifestLoader, kind, oldCanonicalDs, newCanonicalDs, oldViewName, newViewName);
+
+        DatasourceRenameRecord record = recordDatasourceRename(kind, oldRecordId, newRecordId);
+        persistActive();
+
+        int totalUpdated = updatedViews + updatedResources + updatedHooks + updatedLookups
+                + updatedEndpoints + updatedGitManifests;
+        Map<String, Object> refBreakdown = new LinkedHashMap<>();
+        refBreakdown.put("views", updatedViews);
+        refBreakdown.put("exposedResources", updatedResources);
+        refBreakdown.put("hooks", updatedHooks);
+        refBreakdown.put("lookups", updatedLookups);
+        refBreakdown.put("endpoints", updatedEndpoints);
+        refBreakdown.put("gitEndpointManifests", updatedGitManifests);
+        refBreakdown.put("total", totalUpdated);
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("status", "renamed");
+        out.put("kind", kind);
+        out.put("oldId", oldRecordId);
+        out.put("newId", newRecordId);
+        out.put("bareOldId", isView ? oldViewName : (isGit ? oldRepoName : stripKindPrefix(kind, oldRecordId)));
+        out.put("bareNewId", cleanNew);
+        out.put("datasourceId", isView ? DerivedDatasourceConfig.DATASOURCE_ID : newCanonicalDs);
+        out.put("renamedAt", record.renamedAt());
+        out.put("updatedReferences", refBreakdown);
+        out.put("record", record);
+        return out;
+    }
+
+    public synchronized List<DatasourceRenameRecord> listDatasourceRenames() {
+        return List.copyOf(activeRenames);
+    }
+
+    public synchronized void clearRenameRecord(String kind, String id) {
+        if (id == null || id.isBlank()) {
+            return;
+        }
+        String normKind = kind == null ? "" : kind.trim().toUpperCase(Locale.ROOT);
+        String needle = normalizeComparableId(normKind, id);
+        boolean removed = activeRenames.removeIf(r ->
+                (normKind.isEmpty() || r.kind().equalsIgnoreCase(normKind))
+                        && normalizeComparableId(r.kind(), r.oldId()).equalsIgnoreCase(needle));
+        if (removed) {
+            persistActive();
+        }
+    }
+
+    public synchronized Optional<DatasourceRenameRecord> findDatasourceRename(String kind, String requestedId) {
+        if (requestedId == null || requestedId.isBlank()) {
+            return Optional.empty();
+        }
+        String normKind = kind == null ? "" : kind.trim().toUpperCase(Locale.ROOT);
+        String needle = normalizeComparableId(normKind, requestedId);
+        if (isCurrentlyActive(normKind, requestedId)) {
+            return Optional.empty();
+        }
+        for (int i = activeRenames.size() - 1; i >= 0; i--) {
+            DatasourceRenameRecord rec = activeRenames.get(i);
+            if ((normKind.isEmpty() || rec.kind().equalsIgnoreCase(normKind))
+                    && normalizeComparableId(rec.kind(), rec.oldId()).equalsIgnoreCase(needle)) {
+                return Optional.of(rec);
+            }
+        }
+        return Optional.empty();
+    }
+
+    public synchronized Optional<DatasourceRenameRecord> findDatasourceRenameAnyKind(String requestedId) {
+        if (requestedId == null || requestedId.isBlank()) {
+            return Optional.empty();
+        }
+        String trimmed = requestedId.trim();
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("rest:")) {
+            return findDatasourceRename("REST", trimmed);
+        }
+        if (lower.startsWith("ds:")) {
+            return findDatasourceRename("DS", trimmed);
+        }
+        if (lower.startsWith("git:")) {
+            return findDatasourceRename("GIT", trimmed);
+        }
+        if (lower.startsWith("views/") || lower.startsWith("views:")) {
+            return findDatasourceRename("VIEW", trimmed);
+        }
+        for (String candidateKind : List.of("SQL", "REST", "DS", "VIEW", "GIT")) {
+            Optional<DatasourceRenameRecord> found = findDatasourceRename(candidateKind, trimmed);
+            if (found.isPresent()) {
+                return found;
+            }
+        }
+        return Optional.empty();
+    }
+
+    private DatasourceRenameRecord recordDatasourceRename(String kind, String oldId, String newId) {
+        String now = Instant.now().toString();
+        String normNew = normalizeComparableId(kind, newId);
+        String normOld = normalizeComparableId(kind, oldId);
+
+        // If a previously retired name is now active again, drop the obsolete rename entry
+        activeRenames.removeIf(r -> r.kind().equalsIgnoreCase(kind)
+                && normalizeComparableId(kind, r.oldId()).equalsIgnoreCase(normNew));
+
+        // Collapse chained renames (A -> B, then B -> C becomes A -> C, B -> C)
+        for (int i = 0; i < activeRenames.size(); i++) {
+            DatasourceRenameRecord existing = activeRenames.get(i);
+            if (existing.kind().equalsIgnoreCase(kind)
+                    && normalizeComparableId(kind, existing.newId()).equalsIgnoreCase(normOld)) {
+                activeRenames.set(i, new DatasourceRenameRecord(kind, existing.oldId(), newId, now));
+            }
+        }
+
+        // Remove any previous entry with the same oldId to avoid duplicates
+        activeRenames.removeIf(r -> r.kind().equalsIgnoreCase(kind)
+                && normalizeComparableId(kind, r.oldId()).equalsIgnoreCase(normOld));
+
+        DatasourceRenameRecord created = new DatasourceRenameRecord(kind, oldId, newId, now);
+        activeRenames.add(created);
+        return created;
+    }
+
+    private boolean isCurrentlyActive(String kind, String requestedId) {
+        if (requestedId == null) {
+            return false;
+        }
+        return switch (kind) {
+            case "SQL" -> catalog.existsIgnoreCase(requestedId);
+            case "REST" -> restCatalog.contains(requestedId);
+            case "DS" -> externalDsCatalog.contains(requestedId);
+            case "VIEW" -> derivedCatalog.contains(stripViewPrefix(requestedId));
+            case "GIT" -> gitManager.listRepositories().stream()
+                    .anyMatch(r -> r.equalsIgnoreCase(GitRepositoryManager.normalizeRepoName(requestedId)));
+            default -> false;
+        };
+    }
+
+    private String resolveRenameKind(String kindHint, String oldId) {
+        if (kindHint != null && !kindHint.isBlank()) {
+            String upper = kindHint.trim().toUpperCase(Locale.ROOT);
+            return switch (upper) {
+                case "SQL", "JDBC" -> "SQL";
+                case "REST" -> "REST";
+                case "DS", "EXTERNAL_DS" -> "DS";
+                case "VIEW", "DERIVED", "VIEWS" -> "VIEW";
+                case "GIT" -> "GIT";
+                default -> throw new IllegalArgumentException("Unknown datasource kind: " + kindHint);
+            };
+        }
+        String trimmed = oldId.trim();
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("rest:")) return "REST";
+        if (lower.startsWith("ds:")) return "DS";
+        if (lower.startsWith("git:")) return "GIT";
+        if (lower.startsWith("views/") || lower.startsWith("views:")) return "VIEW";
+        if (catalog.existsIgnoreCase(trimmed)) return "SQL";
+        if (restCatalog.contains(trimmed)) return "REST";
+        if (externalDsCatalog.contains(trimmed)) return "DS";
+        if (derivedCatalog.contains(trimmed)) return "VIEW";
+        if (gitManager.listRepositories().stream().anyMatch(r -> r.equalsIgnoreCase(trimmed))) return "GIT";
+        throw new IllegalArgumentException("Datasource not found: " + oldId);
+    }
+
+    private static String validateNewDatasourceName(String kind, String rawNewId) {
+        String clean = switch (kind) {
+            case "REST" -> RestDatasourceCatalog.normalizeId(rawNewId);
+            case "DS" -> ExternalDsCatalog.normalizeId(rawNewId);
+            case "GIT" -> GitRepositoryManager.normalizeRepoName(rawNewId);
+            case "VIEW" -> stripViewPrefix(rawNewId);
+            default -> rawNewId.trim();
+        };
+        if (clean.isBlank() || !SAFE_ID.matcher(clean).matches()) {
+            throw new IllegalArgumentException("Invalid datasource name: " + rawNewId);
+        }
+        if ("SQL".equals(kind) && ("views".equalsIgnoreCase(clean) || "cell:system".equalsIgnoreCase(clean))) {
+            throw new IllegalArgumentException("Reserved datasource id: " + clean);
+        }
+        return clean;
+    }
+
+    private static String stripViewPrefix(String id) {
+        if (id == null) {
+            return "";
+        }
+        String trimmed = id.trim();
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("views/")) {
+            return trimmed.substring("views/".length()).trim();
+        }
+        if (lower.startsWith("views:")) {
+            return trimmed.substring("views:".length()).trim();
+        }
+        return trimmed;
+    }
+
+    private static String stripKindPrefix(String kind, String id) {
+        return switch (kind) {
+            case "REST" -> RestDatasourceCatalog.normalizeId(id);
+            case "DS" -> ExternalDsCatalog.normalizeId(id);
+            case "GIT" -> GitRepositoryManager.normalizeRepoName(id);
+            case "VIEW" -> stripViewPrefix(id);
+            default -> id == null ? "" : id.trim();
+        };
+    }
+
+    private static String normalizeComparableId(String kind, String id) {
+        if (id == null) {
+            return "";
+        }
+        return switch (kind) {
+            case "REST" -> RestDatasourceCatalog.normalizeId(id);
+            case "DS" -> ExternalDsCatalog.normalizeId(id);
+            case "GIT" -> GitRepositoryManager.normalizeRepoName(id);
+            case "VIEW" -> stripViewPrefix(id);
+            default -> id.trim();
+        };
     }
 
     private void applyDatasheetPaths(Path dsDir) {

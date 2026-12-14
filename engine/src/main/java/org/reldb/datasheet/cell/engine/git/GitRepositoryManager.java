@@ -49,6 +49,54 @@ public class GitRepositoryManager implements AutoCloseable {
         repoPaths.put(repoName, directory);
     }
 
+    public synchronized void renameRepository(String oldName, String newName, Path managedReposDir) throws IOException {
+        String cleanOld = normalizeRepoName(oldName);
+        String cleanNew = normalizeRepoName(newName);
+        if (cleanOld.isBlank() || cleanNew.isBlank()) {
+            throw new IllegalArgumentException("Git repository name must not be blank");
+        }
+        String actualOld = repoPaths.keySet().stream()
+                .filter(k -> k.equalsIgnoreCase(cleanOld))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Unknown Git repository: " + oldName));
+        if (actualOld.equals(cleanNew)) {
+            return;
+        }
+        if (!actualOld.equalsIgnoreCase(cleanNew)
+                && repoPaths.keySet().stream().anyMatch(k -> k.equalsIgnoreCase(cleanNew))) {
+            throw new IllegalArgumentException("Git repository already exists: git:" + cleanNew);
+        }
+        Path currentPath = repoPaths.get(actualOld).toAbsolutePath().normalize();
+        Path nextPath = currentPath;
+        if (managedReposDir != null) {
+            Path managedRoot = managedReposDir.toAbsolutePath().normalize();
+            if (currentPath.startsWith(managedRoot)) {
+                Path candidate = managedRoot.resolve(cleanNew).normalize();
+                if (!candidate.equals(currentPath)) {
+                    if (Files.exists(candidate)) {
+                        throw new IllegalArgumentException("Target Git repository directory already exists: " + candidate);
+                    }
+                    Files.createDirectories(managedRoot);
+                    Files.move(currentPath, candidate);
+                    nextPath = candidate;
+                }
+            }
+        }
+        repoPaths.remove(actualOld);
+        repoPaths.put(cleanNew, nextPath);
+        log.info("Renamed Git repository 'git:{}' -> 'git:{}' ({})", actualOld, cleanNew, nextPath);
+    }
+
+    public static String normalizeRepoName(String name) {
+        if (name == null) {
+            return "";
+        }
+        String trimmed = name.trim();
+        return trimmed.toLowerCase().startsWith("git:")
+                ? trimmed.substring("git:".length()).trim()
+                : trimmed;
+    }
+
     public List<String> listRepositories() {
         return repoPaths.keySet().stream().sorted(String::compareToIgnoreCase).toList();
     }

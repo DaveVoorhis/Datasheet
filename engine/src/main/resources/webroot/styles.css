@@ -261,6 +261,44 @@ body {
     overflow: hidden;
 }
 
+.workspace.has-workspace-panel #plugin-strip,
+.workspace.has-workspace-panel #params-bar,
+.workspace.has-workspace-panel #grid-bar,
+.workspace.has-workspace-panel #grid-container,
+.workspace.has-workspace-panel #pagination-bar,
+.workspace.has-workspace-panel #try-drawer {
+    display: none !important;
+}
+
+.workspace-panel {
+    position: static;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    overflow: hidden;
+}
+
+.workspace-panel.hidden {
+    display: none;
+}
+
+.workspace-panel > .modal-card {
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    border: none;
+    border-radius: 0;
+    background: var(--bg);
+}
+
+.workspace-panel .dgraph-workspace {
+    min-height: 360px;
+    max-height: 52vh;
+}
+
 .toolbar {
     display: flex;
     justify-content: space-between;

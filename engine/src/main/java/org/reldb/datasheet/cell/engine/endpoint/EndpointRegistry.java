@@ -119,6 +119,58 @@ public class EndpointRegistry {
         endpoints.clear();
     }
 
+    public int renameDatasourceReferences(String oldDatasourceId, String newDatasourceId) {
+        int count = 0;
+        for (EndpointDefinition ep : List.copyOf(endpoints.values())) {
+            if (ep.datasourceId() != null && ep.datasourceId().equalsIgnoreCase(oldDatasourceId)) {
+                endpoints.put(ep.endpointId(), new EndpointDefinition(
+                        ep.endpointId(), ep.method(), ep.pathTemplate(), ep.handlerKind(), ep.pluginName(),
+                        newDatasourceId, ep.tableName(), ep.sqlTemplate(), ep.defaultParams(),
+                        ep.gitRepo(), ep.gitCommitHash(), ep.runtime(), ep.description(),
+                        ep.requestSchema(), ep.responseSchema(), ep.enabled(), ep.managedByGit()));
+                count++;
+            }
+        }
+        return count;
+    }
+
+    public int renameViewReferences(String oldViewName, String newViewName) {
+        int count = 0;
+        for (EndpointDefinition ep : List.copyOf(endpoints.values())) {
+            if ("views".equalsIgnoreCase(ep.datasourceId())
+                    && ep.tableName() != null && ep.tableName().equalsIgnoreCase(oldViewName)) {
+                endpoints.put(ep.endpointId(), new EndpointDefinition(
+                        ep.endpointId(), ep.method(), ep.pathTemplate(), ep.handlerKind(), ep.pluginName(),
+                        ep.datasourceId(), newViewName, ep.sqlTemplate(), ep.defaultParams(),
+                        ep.gitRepo(), ep.gitCommitHash(), ep.runtime(), ep.description(),
+                        ep.requestSchema(), ep.responseSchema(), ep.enabled(), ep.managedByGit()));
+                count++;
+            }
+        }
+        return count;
+    }
+
+    public int renameGitRepoReferences(String oldRepoName, String newRepoName) {
+        int count = 0;
+        String oldDsId = "git:" + oldRepoName;
+        String newDsId = "git:" + newRepoName;
+        for (EndpointDefinition ep : List.copyOf(endpoints.values())) {
+            boolean dsMatch = ep.datasourceId() != null && ep.datasourceId().equalsIgnoreCase(oldDsId);
+            boolean repoMatch = ep.gitRepo() != null && ep.gitRepo().equalsIgnoreCase(oldRepoName);
+            if (dsMatch || repoMatch) {
+                endpoints.put(ep.endpointId(), new EndpointDefinition(
+                        ep.endpointId(), ep.method(), ep.pathTemplate(), ep.handlerKind(), ep.pluginName(),
+                        dsMatch ? newDsId : ep.datasourceId(),
+                        ep.tableName(), ep.sqlTemplate(), ep.defaultParams(),
+                        repoMatch ? newRepoName : ep.gitRepo(),
+                        ep.gitCommitHash(), ep.runtime(), ep.description(),
+                        ep.requestSchema(), ep.responseSchema(), ep.enabled(), ep.managedByGit()));
+                count++;
+            }
+        }
+        return count;
+    }
+
     public List<EndpointDefinition> listNonGitManaged() {
         return listAll().stream()
                 .filter(ep -> !ep.isManagedByGit())

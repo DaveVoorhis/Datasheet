@@ -27,7 +27,38 @@ public class RestDatasourceCatalog {
     }
 
     public boolean contains(String id) {
-        return configs.containsKey(normalizeId(id));
+        String key = normalizeId(id);
+        return configs.keySet().stream().anyMatch(k -> k.equalsIgnoreCase(key));
+    }
+
+    public synchronized RestDatasourceConfig rename(String oldId, String newId) {
+        String cleanOld = normalizeId(oldId);
+        String cleanNew = normalizeId(newId);
+        if (cleanOld.isBlank() || cleanNew.isBlank()) {
+            throw new IllegalArgumentException("REST datasource id must not be blank");
+        }
+        RestDatasourceConfig existing = get(cleanOld);
+        String actualOldKey = existing.id();
+        if (actualOldKey.equals(cleanNew)) {
+            return existing;
+        }
+        if (!actualOldKey.equalsIgnoreCase(cleanNew) && contains(cleanNew)) {
+            throw new IllegalArgumentException("REST datasource already exists: rest:" + cleanNew);
+        }
+        RestDatasourceConfig updated = new RestDatasourceConfig(
+                cleanNew,
+                existing.baseUrl(),
+                existing.authType(),
+                existing.authToken(),
+                existing.authHeader(),
+                existing.defaultHeaders(),
+                existing.resources(),
+                existing.operations(),
+                existing.readOnly());
+        configs.remove(actualOldKey);
+        configs.put(cleanNew, updated);
+        log.info("Renamed REST datasource 'rest:{}' -> 'rest:{}'", actualOldKey, cleanNew);
+        return updated;
     }
 
     public void clear() {
@@ -43,6 +74,12 @@ public class RestDatasourceCatalog {
     public RestDatasourceConfig get(String id) {
         String key = normalizeId(id);
         RestDatasourceConfig config = configs.get(key);
+        if (config == null) {
+            config = configs.values().stream()
+                    .filter(c -> c.id().equalsIgnoreCase(key))
+                    .findFirst()
+                    .orElse(null);
+        }
         if (config == null) {
             throw new IllegalArgumentException("Unknown REST datasource: " + id);
         }
@@ -79,6 +116,9 @@ public class RestDatasourceCatalog {
         if (id == null) {
             return "";
         }
-        return id.toLowerCase().startsWith("rest:") ? id.substring("rest:".length()) : id;
+        String trimmed = id.trim();
+        return trimmed.toLowerCase().startsWith("rest:")
+                ? trimmed.substring("rest:".length()).trim()
+                : trimmed;
     }
 }

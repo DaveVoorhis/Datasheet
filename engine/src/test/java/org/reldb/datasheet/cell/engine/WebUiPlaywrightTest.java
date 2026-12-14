@@ -603,6 +603,7 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#ds-nav .btn-icon")).hasCount(0);
         assertThat(page.locator("#ds-nav .share-pill")).hasCount(0);
         assertThat(page.locator("#refresh-ds-btn")).isVisible();
+        assertThat(page.locator("#refresh-ds-btn")).hasText("Sync ds://");
         assertThat(page.locator("#edit-ds-btn")).isVisible();
         assertThat(page.locator("#grid-title")).hasText("ds:inv-shared / Inventory");
         assertThat(page.locator("#grid-subtitle")).containsText("External ds:// from ui-test-cell");
@@ -956,9 +957,11 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#ds-location-input")).hasValue("ds://ui-test-cell/views/low-stock");
         assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(2);
         assertThat(page.locator("#refresh-derived-btn")).isVisible();
+        assertThat(page.locator("#refresh-derived-btn")).hasText("Recompute View");
+        assertThat(page.locator("#refresh-btn")).hasText("Reload Grid");
         assertThat(page.locator("#edit-derived-btn")).isVisible();
 
-        // 4. Edit stock on view row 0 (48 -> 99), commit, verify reload persistence, then Refresh View back to 48
+        // 4. Edit stock on view row 0 (48 -> 99), commit, verify reload persistence, then Recompute View back to 48
         Locator derivedStock0 = page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"stock\"]");
         assertThat(derivedStock0).hasValue("48");
         derivedStock0.fill("99");
@@ -971,7 +974,7 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"stock\"]")).hasValue("99");
 
         page.locator("#refresh-derived-btn").click();
-        assertThat(page.locator("#banner")).containsText("Refreshed view 'low-stock'");
+        assertThat(page.locator("#banner")).containsText("Recomputed view 'low-stock'");
         assertThat(page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"stock\"]")).hasValue("48");
 
         // 5. Edit view definition via toolbar Edit View button
@@ -2227,6 +2230,207 @@ class WebUiPlaywrightTest {
             assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(4);
             assertThat(locationInput).hasValue("ds://peer-cell/resources/peer-inv/Inventory");
             assertThat(page.locator("#ds-nav .nav-item[data-nav-key=\"ds:peer-inv-Inventory:Inventory\"]")).isVisible();
+        }
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void definitionEditorsRenderInsideMainWorkspaceNotAsModals() {
+        // Verify helper that an editor panel lives inline inside <main class="workspace">, is non-fixed,
+        // does not overlay #sidebar or .location-bar, and disappears when a sidebar item is clicked.
+        Runnable assertSidebarAndLocationAccessible = () -> {
+            assertThat(page.locator("#sidebar")).isVisible();
+            assertThat(page.locator("#ds-location-input")).isVisible();
+        };
+
+        // 1. Edit SQL Datasource renders inside <main class="workspace">
+        page.locator("#edit-sql-btn").click();
+        assertThat(page.locator("#sql-modal")).isVisible();
+        assertInlineWorkspacePanel("#sql-modal");
+        assertSidebarAndLocationAccessible.run();
+
+        // 2. Manage Schema renders inside <main class="workspace"> and closes prior panel cleanly
+        page.locator("#manage-schema-btn").click();
+        assertThat(page.locator("#sql-modal")).not().isVisible();
+        assertThat(page.locator("#schema-modal")).isVisible();
+        assertInlineWorkspacePanel("#schema-modal");
+        page.locator("#schema-modal-close").click();
+        assertThat(page.locator("#schema-modal")).not().isVisible();
+
+        // 3. Create View & Edit View render inside <main class="workspace">
+        page.locator("#derive-ds-btn").click();
+        assertThat(page.locator("#derive-modal")).isVisible();
+        assertInlineWorkspacePanel("#derive-modal");
+        // Click a sidebar item directly (proving sidebar is unobstructed by any modal backdrop)
+        page.locator("#git-nav .nav-item[data-nav-key=\"git:cell-logic:Source_Files\"]").click();
+        assertThat(page.locator("#derive-modal")).not().isVisible();
+        assertThat(page.locator("#grid-title")).hasText("git:cell-logic / Source_Files");
+
+        // 4. Edit Git panel renders inside <main class="workspace">
+        assertThat(page.locator("#edit-git-btn")).isVisible();
+        page.locator("#edit-git-btn").click();
+        assertThat(page.locator("#edit-git-modal")).isVisible();
+        assertInlineWorkspacePanel("#edit-git-modal");
+        page.locator("#edit-git-close").click();
+
+        // 5. Datasheet Workspaces & Logic Runtime panels render inside <main class="workspace">
+        page.locator("#manage-datasheet-btn").click();
+        assertThat(page.locator("#datasheet-modal")).isVisible();
+        assertInlineWorkspacePanel("#datasheet-modal");
+        page.locator("#ds-ws-modal-close").click();
+
+        page.locator("#logic-runtime-btn").click();
+        assertThat(page.locator("#logic-modal")).isVisible();
+        assertInlineWorkspacePanel("#logic-modal");
+        page.locator("#logic-modal-close").click();
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    private void assertInlineWorkspacePanel(String selector) {
+        Object layoutObj = page.evaluate("""
+                (sel) => {
+                    const el = document.querySelector(sel);
+                    const ws = document.querySelector('main.workspace');
+                    const sidebar = document.getElementById('sidebar');
+                    const loc = document.querySelector('.location-bar');
+                    const cs = getComputedStyle(el);
+                    const er = el.getBoundingClientRect();
+                    const wr = ws.getBoundingClientRect();
+                    const sr = sidebar.getBoundingClientRect();
+                    const lr = loc.getBoundingClientRect();
+                    return {
+                        insideWorkspace: ws.contains(el),
+                        isFixed: cs.position === 'fixed',
+                        hasModalClass: el.classList.contains('modal'),
+                        leftOk: er.left >= sr.right - 2,
+                        topOk: er.top >= lr.bottom - 2 && er.top >= wr.top - 2
+                    };
+                }
+                """, selector);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> layout = (Map<String, Object>) layoutObj;
+        assertNotNull(layout);
+        assertEquals(Boolean.TRUE, layout.get("insideWorkspace"), selector + " must be inside <main.workspace>");
+        assertEquals(Boolean.FALSE, layout.get("isFixed"), selector + " must not use position: fixed");
+        assertEquals(Boolean.FALSE, layout.get("hasModalClass"), selector + " must not use .modal overlay class");
+        assertEquals(Boolean.TRUE, layout.get("leftOk"), selector + " must sit inside main area right of #sidebar");
+        assertEquals(Boolean.TRUE, layout.get("topOk"), selector + " must sit below .location-bar inside workspace");
+    }
+
+    @Test
+    void uiRenamesAllDatasourceTypesRecordsHistoryAndAdvisesLocationBar() throws Exception {
+        // Setup: register REST datasource pointing at self /endpoints, create a View, and link a peer ds:// resource
+        Path peerDir = tempDir.resolve("rename-peer");
+        Files.createDirectories(peerDir);
+        CellConfig peerConfig = new CellConfig("rename-peer", "127.0.0.1", 0, peerDir, true, null);
+        try (CellEngineServer peerServer = new CellEngineServer(peerConfig);
+             HttpClient http = HttpClient.newHttpClient()) {
+            peerServer.start();
+            String peerBaseUrl = "http://127.0.0.1:" + peerServer.getActualPort();
+            peerServer.getExposedResourceService().expose("rename-peer",
+                    new ExposedResourceRequest("peer-inv", "demo-sqlite", "Peer inventory", List.of("Inventory"), true, true, true));
+
+            String selfUrl = "http://127.0.0.1:" + server.getActualPort();
+            HttpResponse<String> restRes = http.send(
+                    HttpRequest.newBuilder(URI.create(selfUrl + "/api/v1/rest"))
+                            .header("Content-Type", "application/json")
+                            .POST(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(Map.of(
+                                    "id", "ui-crm",
+                                    "baseUrl", selfUrl + "/endpoints",
+                                    "authType", "NONE",
+                                    "resources", List.of(Map.of(
+                                            "name", "Items",
+                                            "listPath", "/inventory/items",
+                                            "itemsPointer", "$.rows",
+                                            "primaryKeyField", "id"))))))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(201, restRes.statusCode(), restRes.body());
+
+            HttpResponse<String> dsRes = http.send(
+                    HttpRequest.newBuilder(URI.create(selfUrl + "/api/v1/ds"))
+                            .header("Content-Type", "application/json")
+                            .POST(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(Map.of(
+                                    "id", "ui-feed",
+                                    "resourceUri", "ds://rename-peer/resources/peer-inv",
+                                    "peerBaseUrl", peerBaseUrl))))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(201, dsRes.statusCode(), dsRes.body());
+
+            HttpResponse<String> viewRes = http.send(
+                    HttpRequest.newBuilder(URI.create(selfUrl + "/api/v1/views"))
+                            .header("Content-Type", "application/json")
+                            .POST(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(Map.of(
+                                    "id", "low-stock",
+                                    "kind", "SQL_QUERY",
+                                    "sourceDatasourceId", "demo-sqlite",
+                                    "sql", "SELECT id, sku, stock FROM Inventory",
+                                    "materialized", false,
+                                    "refresh", true))))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(201, viewRes.statusCode(), viewRes.body());
+
+            page.reload();
+            assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(4);
+
+            // 1. Rename SQL datasource: demo-sqlite -> inventory-db
+            page.locator("#edit-sql-btn").click();
+            assertThat(page.locator("#sql-rename-wrap")).isVisible();
+            page.locator("#sql-rename-input").fill("inventory-db");
+            page.locator("#sql-rename-btn").click();
+            assertThat(page.locator("#grid-title")).hasText("inventory-db / Inventory");
+            assertThat(page.locator("#ds-location-input")).hasValue("ds://ui-test-cell/inventory-db/Inventory");
+            assertThat(page.locator("#banner")).containsText("updated");
+
+            // 2. Rename View: low-stock -> low-stock-v2 (verify View still reads from updated SQL source)
+            page.locator("#derived-nav .nav-item[data-nav-key=\"views:low-stock\"]").click();
+            assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(4);
+            page.locator("#edit-derived-btn").click();
+            assertThat(page.locator("#derive-rename-wrap")).isVisible();
+            page.locator("#derive-rename-input").fill("low-stock-v2");
+            page.locator("#derive-rename-btn").click();
+            assertThat(page.locator("#grid-title")).hasText("View: low-stock-v2");
+            assertThat(page.locator("#ds-location-input")).hasValue("ds://ui-test-cell/views/low-stock-v2");
+            assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(4);
+
+            // 3. Rename REST datasource: ui-crm -> crm-v2
+            page.locator("#rest-nav .nav-item[data-nav-key=\"rest:ui-crm:Items\"]").click();
+            page.locator("#edit-rest-btn").click();
+            page.locator("#edit-rest-rename-input").fill("crm-v2");
+            page.locator("#edit-rest-rename-btn").click();
+            assertThat(page.locator("#grid-title")).hasText("rest:crm-v2 / Items");
+
+            // 4. Rename Linked ds:// datasource: ui-feed -> feed-v2
+            page.locator("#ds-nav .nav-item[data-nav-key=\"ds:ui-feed:Inventory\"]").click();
+            page.locator("#edit-ds-btn").click();
+            page.locator("#edit-ds-rename-input").fill("feed-v2");
+            page.locator("#edit-ds-rename-btn").click();
+            assertThat(page.locator("#grid-title")).hasText("ds:feed-v2 / Inventory");
+
+            // 5. Rename Git repo: cell-logic -> logic-v2
+            page.locator("#git-nav .nav-item[data-nav-key=\"git:cell-logic:Source_Files\"]").click();
+            page.locator("#edit-git-btn").click();
+            page.locator("#edit-git-rename-input").fill("logic-v2");
+            page.locator("#edit-git-rename-btn").click();
+            assertThat(page.locator("#grid-title")).hasText("git:logic-v2 / Source_Files");
+
+            // 6. Verify Datasheet Workspaces displays rename history
+            page.locator("#manage-datasheet-btn").click();
+            assertThat(page.locator("#ds-ws-renames-list")).containsText("demo-sqlite");
+            assertThat(page.locator("#ds-ws-renames-list")).containsText("inventory-db");
+            assertThat(page.locator("#ds-ws-renames-list")).containsText("views/low-stock-v2");
+            page.locator("#ds-ws-modal-close").click();
+
+            // 7. Navigating via location bar to old renamed ds:// URI displays advisory pointing to new name
+            Locator locInput = page.locator("#ds-location-input");
+            locInput.fill("ds://ui-test-cell/demo-sqlite/Inventory");
+            locInput.press("Enter");
+            assertThat(page.locator("#banner")).isVisible();
+            assertThat(page.locator("#banner")).containsText("inventory-db");
         }
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);

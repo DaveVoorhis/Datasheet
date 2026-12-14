@@ -12,6 +12,8 @@ import org.reldb.datasheet.cell.engine.catalog.ForeignKeySpec;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
 import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
+import org.reldb.datasheet.cell.engine.datasheet.DatasourceRenameRecord;
+import org.reldb.datasheet.cell.engine.datasheet.DatasourceRenamedException;
 import org.reldb.datasheet.cell.engine.datasheet.DatasheetManager;
 import org.reldb.datasheet.cell.engine.datasheet.DatasheetManifest;
 import org.reldb.datasheet.cell.engine.derived.DerivedDataService;
@@ -212,14 +214,68 @@ public class McpToolRegistry {
             return successResult(data);
         } catch (SecurityException e) {
             throw e;
+        } catch (DatasourceRenamedException e) {
+            DatasourceRenameRecord rec = e.getRenameRecord();
+            return errorResult(e.getMessage(), Map.of(
+                    "code", "DATASOURCE_RENAMED",
+                    "kind", rec.kind(),
+                    "oldId", rec.oldId(),
+                    "newId", rec.newId(),
+                    "renamedAt", rec.renamedAt(),
+                    "advice", "Update your reference from '" + rec.oldId() + "' to '" + rec.newId() + "'."));
         } catch (ToolExecutionException e) {
             return errorResult(e.getMessage(), e.details());
         } catch (Exception e) {
+            Optional<DatasourceRenameRecord> renameOpt = detectRenamedArg(safeArgs);
+            if (renameOpt.isPresent()) {
+                DatasourceRenameRecord rec = renameOpt.get();
+                return errorResult(rec.adviceMessage(), Map.of(
+                        "code", "DATASOURCE_RENAMED",
+                        "kind", rec.kind(),
+                        "oldId", rec.oldId(),
+                        "newId", rec.newId(),
+                        "renamedAt", rec.renamedAt(),
+                        "advice", "Update your reference from '" + rec.oldId() + "' to '" + rec.newId() + "'."));
+            }
             String msg = e.getMessage() == null || e.getMessage().isBlank()
                     ? e.getClass().getSimpleName()
                     : e.getMessage();
             return errorResult(msg, null);
         }
+    }
+
+    private Optional<DatasourceRenameRecord> detectRenamedArg(JsonNode args) {
+        if (args == null || !args.isObject()) {
+            return Optional.empty();
+        }
+        String dsId = optText(args, "datasourceId");
+        if ("views".equalsIgnoreCase(dsId)) {
+            String tbl = optText(args, "tableName");
+            if (tbl != null) {
+                Optional<DatasourceRenameRecord> viewRen = datasheetManager.findDatasourceRename("VIEW", tbl);
+                if (viewRen.isPresent()) {
+                    return viewRen;
+                }
+            }
+        }
+        if (dsId != null) {
+            Optional<DatasourceRenameRecord> found = datasheetManager.findDatasourceRenameAnyKind(dsId);
+            if (found.isPresent()) {
+                return found;
+            }
+        }
+        String id = optText(args, "id");
+        if (id != null) {
+            Optional<DatasourceRenameRecord> found = datasheetManager.findDatasourceRenameAnyKind(id);
+            if (found.isPresent()) {
+                return found;
+            }
+        }
+        String repo = optText(args, "repo");
+        if (repo != null) {
+            return datasheetManager.findDatasourceRename("GIT", repo);
+        }
+        return Optional.empty();
     }
 
     private void register(ToolSpec spec) {
@@ -401,6 +457,7 @@ public class McpToolRegistry {
                         Map.entry("editable", prop("boolean", "Toggle row editing when materialized")),
                         Map.entry("readOnly", prop("boolean", "Toggle readOnly")),
                         Map.entry("description", prop("string", "Updated description")),
+                        Map.entry("newId", prop("string", "Optional new View name to rename this View and update references")),
                         Map.entry("refresh", prop("boolean", "Re-materialize immediately if materialized (default: true)"))
                 ), List.of("id")),
                 writeHints(false),
@@ -465,10 +522,23 @@ public class McpToolRegistry {
                         Map.entry("peerBaseUrl", prop("string", "ds://: updated peer HTTP base URL")),
                         Map.entry("defaultQueryParams", prop("object", "ds://: updated default query params")),
                         Map.entry("description", prop("string", "ds://: updated description")),
-                        Map.entry("refresh", prop("boolean", "ds://: refresh remote schema after updating (default: false)"))
+                        Map.entry("refresh", prop("boolean", "ds://: refresh remote schema after updating (default: false)")),
+                        Map.entry("newId", prop("string", "Optional new datasource ID to rename this datasource and update references"))
                 ), List.of("datasourceId")),
                 writeHints(false),
                 this::handleEditDatasource));
+
+        register(new ToolSpec(
+                "rename_datasource",
+                "Rename Datasource",
+                "Rename any datasource (SQL, REST 'rest:<id>', linked 'ds:<id>', View 'views/<name>', or Git 'git:<repo>'), update internal references, and record the rename in the Datasheet so external references to the old name can be advised.",
+                schema(Map.of(
+                        "oldId", prop("string", "Current datasource or View ID (e.g. 'demo-sqlite', 'rest:partner', 'ds:feed', 'views/low-stock', 'git:cell-logic')"),
+                        "newId", prop("string", "New datasource or View ID"),
+                        "kind", Map.of("type", "string", "enum", List.of("SQL", "REST", "DS", "VIEW", "GIT"), "description", "Optional datasource kind (auto-detected if omitted)")
+                ), List.of("oldId", "newId")),
+                writeHints(false),
+                this::handleRenameDatasource));
 
         register(new ToolSpec(
                 "unregister_datasource",
@@ -1255,6 +1325,18 @@ public class McpToolRegistry {
                 sql, primaryKeyColumn, materialized, editable, readOnly, description,
                 defMode, graph, qbe);
         derivedDataService.createOrUpdate(updated, refresh);
+        String newId = optText(args, "newId");
+        if (newId != null && !DerivedDatasourceConfig.normalizeId(newId).equals(updated.id())) {
+            Map<String, Object> renameRes = datasheetManager.renameDatasource("VIEW", updated.id(), newId);
+            String finalViewId = String.valueOf(renameRes.get("bareNewId"));
+            Map<String, Object> out = new LinkedHashMap<>(
+                    DerivedDatasourceCatalog.summaryMap(derivedCatalog.findEntry(finalViewId).orElseThrow()));
+            out.put("status", "renamed");
+            out.put("oldId", renameRes.get("oldId"));
+            out.put("newId", renameRes.get("newId"));
+            out.put("updatedReferences", renameRes.get("updatedReferences"));
+            return out;
+        }
         datasheetManager.persistActive();
 
         Map<String, Object> out = new LinkedHashMap<>(
@@ -1310,7 +1392,7 @@ public class McpToolRegistry {
         return Map.of("status", "deleted", "id", DerivedDatasourceConfig.normalizeId(id));
     }
 
-    private Map<String, Object> handleEditDatasource(JsonNode args) {
+    private Map<String, Object> handleEditDatasource(JsonNode args) throws Exception {
         requireAdmin();
         String dsId = requireText(args, "datasourceId");
         String lower = dsId.toLowerCase();
@@ -1337,6 +1419,10 @@ public class McpToolRegistry {
                     existing.id(), baseUrl, authType, authToken, authHeader,
                     defaultHeaders, resources, operations, readOnly);
             restCatalog.register(updated);
+            String newId = optText(args, "newId");
+            if (newId != null && !RestDatasourceCatalog.normalizeId(newId).equals(updated.id())) {
+                return datasheetManager.renameDatasource("REST", updated.id(), newId);
+            }
             datasheetManager.persistActive();
             return Map.of("status", "updated", "datasourceId", "rest:" + updated.id(), "readOnly", updated.readOnly());
         }
@@ -1357,6 +1443,10 @@ public class McpToolRegistry {
             if (args.path("refresh").asBoolean(false)) {
                 updated = externalDsDataService.refresh(dsId);
             }
+            String newId = optText(args, "newId");
+            if (newId != null && !ExternalDsCatalog.normalizeId(newId).equals(updated.id())) {
+                return datasheetManager.renameDatasource("DS", updated.id(), newId);
+            }
             datasheetManager.persistActive();
             return Map.of("status", "updated", "datasourceId", updated.fullDatasourceId(), "readOnly", updated.effectiveReadOnly());
         }
@@ -1375,8 +1465,20 @@ public class McpToolRegistry {
 
         DatasourceConfig updated = new DatasourceConfig(existing.id(), jdbcUrl, username, password, driver, readOnly, maxPoolSize);
         catalog.register(updated);
+        String newId = optText(args, "newId");
+        if (newId != null && !newId.equals(updated.id())) {
+            return datasheetManager.renameDatasource("SQL", updated.id(), newId);
+        }
         datasheetManager.persistActive();
         return Map.of("status", "updated", "datasourceId", updated.id(), "readOnly", updated.readOnly());
+    }
+
+    private Map<String, Object> handleRenameDatasource(JsonNode args) throws Exception {
+        requireAdmin();
+        String oldId = requireText(args, "oldId");
+        String newId = requireText(args, "newId");
+        String kind = optText(args, "kind");
+        return datasheetManager.renameDatasource(kind, oldId, newId);
     }
 
     private Map<String, Object> handleUnregisterDatasource(JsonNode args) {

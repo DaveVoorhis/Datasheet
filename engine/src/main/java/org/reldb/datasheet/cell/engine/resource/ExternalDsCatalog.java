@@ -50,16 +50,57 @@ public class ExternalDsCatalog {
     }
 
     public boolean contains(String id) {
-        return configs.containsKey(normalizeId(id));
+        String key = normalizeId(id);
+        return configs.keySet().stream().anyMatch(k -> k.equalsIgnoreCase(key));
     }
 
     public ExternalDsConfig get(String id) {
         String key = normalizeId(id);
         ExternalDsConfig config = configs.get(key);
         if (config == null) {
+            config = configs.values().stream()
+                    .filter(c -> c.id().equalsIgnoreCase(key))
+                    .findFirst()
+                    .orElse(null);
+        }
+        if (config == null) {
             throw new IllegalArgumentException("Unknown external ds:// datasource: " + id);
         }
         return config;
+    }
+
+    public synchronized ExternalDsConfig rename(String oldId, String newId) {
+        String cleanOld = normalizeId(oldId);
+        String cleanNew = normalizeId(newId);
+        if (cleanOld.isBlank() || cleanNew.isBlank()) {
+            throw new IllegalArgumentException("External ds:// datasource id must not be blank");
+        }
+        ExternalDsConfig existing = get(cleanOld);
+        String actualOldKey = existing.id();
+        if (actualOldKey.equals(cleanNew)) {
+            return existing;
+        }
+        if (!actualOldKey.equalsIgnoreCase(cleanNew) && contains(cleanNew)) {
+            throw new IllegalArgumentException("External ds:// datasource already exists: ds:" + cleanNew);
+        }
+        ExternalDsConfig updated = new ExternalDsConfig(
+                cleanNew,
+                existing.resourceUri(),
+                existing.cellId(),
+                existing.peerBaseUrl(),
+                existing.targetKind(),
+                existing.remoteResourceName(),
+                existing.scopedTableName(),
+                existing.tables(),
+                existing.defaultQueryParams(),
+                existing.readOnly(),
+                existing.remoteReadOnly(),
+                existing.allowQuery(),
+                existing.description());
+        configs.remove(actualOldKey);
+        configs.put(cleanNew, updated);
+        log.info("Renamed external ds:// datasource 'ds:{}' -> 'ds:{}'", actualOldKey, cleanNew);
+        return updated;
     }
 
     public List<ExternalDsConfig> listAll() {

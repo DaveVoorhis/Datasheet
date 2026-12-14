@@ -90,6 +90,99 @@ public class LookupRegistry {
         entries.clear();
     }
 
+    public int renameDatasourceReferences(String oldDatasourceId, String newDatasourceId) {
+        int count = 0;
+        for (ColumnLookupConfig old : List.copyOf(entries.values())) {
+            boolean dsMatch = old.datasourceId().equalsIgnoreCase(oldDatasourceId);
+            boolean targetMatch = old.targetDatasourceId() != null
+                    && old.targetDatasourceId().equalsIgnoreCase(oldDatasourceId);
+            if (dsMatch || targetMatch) {
+                entries.remove(key(old.datasourceId(), old.tableName(), old.columnName()));
+                register(new ColumnLookupConfig(
+                        null,
+                        dsMatch ? newDatasourceId : old.datasourceId(),
+                        old.tableName(),
+                        old.columnName(),
+                        old.sourceType(),
+                        old.allowCustomValue(),
+                        targetMatch ? newDatasourceId : old.targetDatasourceId(),
+                        old.targetTable(),
+                        old.valueColumn(),
+                        old.displayColumns(),
+                        old.pluginName(),
+                        old.runtime(),
+                        old.gitRepo(),
+                        old.gitCommitHash(),
+                        old.staticOptions()));
+                count++;
+            }
+        }
+        return count;
+    }
+
+    public int renameViewReferences(String oldViewName, String newViewName) {
+        int count = 0;
+        for (ColumnLookupConfig old : List.copyOf(entries.values())) {
+            boolean dsMatch = "views".equalsIgnoreCase(old.datasourceId())
+                    && old.tableName().equalsIgnoreCase(oldViewName);
+            boolean targetMatch = "views".equalsIgnoreCase(old.targetDatasourceId())
+                    && old.targetTable() != null && old.targetTable().equalsIgnoreCase(oldViewName);
+            if (dsMatch || targetMatch) {
+                entries.remove(key(old.datasourceId(), old.tableName(), old.columnName()));
+                register(new ColumnLookupConfig(
+                        null,
+                        old.datasourceId(),
+                        dsMatch ? newViewName : old.tableName(),
+                        old.columnName(),
+                        old.sourceType(),
+                        old.allowCustomValue(),
+                        old.targetDatasourceId(),
+                        targetMatch ? newViewName : old.targetTable(),
+                        old.valueColumn(),
+                        old.displayColumns(),
+                        old.pluginName(),
+                        old.runtime(),
+                        old.gitRepo(),
+                        old.gitCommitHash(),
+                        old.staticOptions()));
+                count++;
+            }
+        }
+        return count;
+    }
+
+    public int renameGitRepoReferences(String oldRepoName, String newRepoName) {
+        int count = 0;
+        String oldDsId = "git:" + oldRepoName;
+        String newDsId = "git:" + newRepoName;
+        for (ColumnLookupConfig old : List.copyOf(entries.values())) {
+            boolean dsMatch = old.datasourceId().equalsIgnoreCase(oldDsId);
+            boolean targetMatch = old.targetDatasourceId() != null && old.targetDatasourceId().equalsIgnoreCase(oldDsId);
+            boolean repoMatch = old.gitRepo() != null && old.gitRepo().equalsIgnoreCase(oldRepoName);
+            if (dsMatch || targetMatch || repoMatch) {
+                entries.remove(key(old.datasourceId(), old.tableName(), old.columnName()));
+                register(new ColumnLookupConfig(
+                        null,
+                        dsMatch ? newDsId : old.datasourceId(),
+                        old.tableName(),
+                        old.columnName(),
+                        old.sourceType(),
+                        old.allowCustomValue(),
+                        targetMatch ? newDsId : old.targetDatasourceId(),
+                        old.targetTable(),
+                        old.valueColumn(),
+                        old.displayColumns(),
+                        old.pluginName(),
+                        old.runtime(),
+                        repoMatch ? newRepoName : old.gitRepo(),
+                        old.gitCommitHash(),
+                        old.staticOptions()));
+                count++;
+            }
+        }
+        return count;
+    }
+
     private static String key(String datasourceId, String tableName, String columnName) {
         return normalize(datasourceId) + "|" + normalize(tableName) + "|" + normalize(columnName);
     }

@@ -54,4 +54,55 @@ public class HookRegistry {
                 .filter(h -> h.matches(datasourceId, tableName, columnName))
                 .toList();
     }
+
+    public int renameDatasourceReferences(String oldDatasourceId, String newDatasourceId) {
+        int count = 0;
+        for (PluginHook h : List.copyOf(hooks.values())) {
+            if (h.datasourceId() != null && h.datasourceId().equalsIgnoreCase(oldDatasourceId)) {
+                hooks.put(h.hookId(), new PluginHook(
+                        h.hookId(), newDatasourceId, h.tableName(), h.columnName(),
+                        h.pluginName(), h.className(), h.gitRepo(), h.gitCommitHash(), h.runtime()));
+                count++;
+            }
+        }
+        return count;
+    }
+
+    public int renameViewReferences(String oldViewName, String newViewName) {
+        int count = 0;
+        for (PluginHook h : List.copyOf(hooks.values())) {
+            if ("views".equalsIgnoreCase(h.datasourceId())
+                    && h.tableName() != null && h.tableName().equalsIgnoreCase(oldViewName)) {
+                hooks.put(h.hookId(), new PluginHook(
+                        h.hookId(), h.datasourceId(), newViewName, h.columnName(),
+                        h.pluginName(), h.className(), h.gitRepo(), h.gitCommitHash(), h.runtime()));
+                count++;
+            }
+        }
+        return count;
+    }
+
+    public int renameGitRepoReferences(String oldRepoName, String newRepoName) {
+        int count = 0;
+        String oldDsId = "git:" + oldRepoName;
+        String newDsId = "git:" + newRepoName;
+        for (PluginHook h : List.copyOf(hooks.values())) {
+            boolean dsMatch = h.datasourceId() != null && h.datasourceId().equalsIgnoreCase(oldDsId);
+            boolean repoMatch = h.gitRepo() != null && h.gitRepo().equalsIgnoreCase(oldRepoName);
+            if (dsMatch || repoMatch) {
+                hooks.put(h.hookId(), new PluginHook(
+                        h.hookId(),
+                        dsMatch ? newDsId : h.datasourceId(),
+                        h.tableName(),
+                        h.columnName(),
+                        h.pluginName(),
+                        h.className(),
+                        repoMatch ? newRepoName : h.gitRepo(),
+                        h.gitCommitHash(),
+                        h.runtime()));
+                count++;
+            }
+        }
+        return count;
+    }
 }

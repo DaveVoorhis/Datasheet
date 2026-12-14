@@ -145,16 +145,17 @@
                 <button id="share-active-ds-btn" class="btn btn-secondary hidden" title="Share this datasource via ds:// or manage its exposed URI">Share ds://</button>
                 <button id="edit-sql-btn" class="btn btn-secondary hidden" title="Edit SQL connection settings or disconnect datasource">Edit Source</button>
                 <button id="edit-rest-btn" class="btn btn-secondary hidden" title="Edit or unlink external REST datasource">Edit REST</button>
-                <button id="refresh-ds-btn" class="btn btn-secondary hidden" title="Refresh remote ds:// schema and metadata">Refresh ds://</button>
+                <button id="refresh-ds-btn" class="btn btn-secondary hidden" title="Sync remote ds:// schema and metadata">Sync ds://</button>
                 <button id="edit-ds-btn" class="btn btn-secondary hidden" title="Edit or unlink ds:// resource">Edit ds://</button>
-                <button id="refresh-derived-btn" class="btn btn-secondary hidden" title="Recompute materialized view from inputs">Refresh View</button>
+                <button id="refresh-derived-btn" class="btn btn-secondary hidden" title="Recompute view from inputs">Recompute View</button>
                 <button id="edit-derived-btn" class="btn btn-secondary hidden" title="Edit view definition and materialization settings">Edit View</button>
+                <button id="edit-git-btn" class="btn btn-secondary hidden" title="Edit or rename Git repository">Edit Git</button>
                 <button id="manage-schema-btn" class="btn btn-secondary hidden" title="Rename/drop table or rename/drop columns">Schema</button>
                 <button id="add-column-btn" class="btn btn-secondary hidden" title="Add a new column via ALTER TABLE">+ Add Column</button>
                 <button id="add-row-btn" class="btn btn-secondary hidden" title="Insert a new row inline in the grid">+ Add Row</button>
                 <button id="openapi-btn" class="btn btn-secondary hidden">OpenAPI 3.1</button>
                 <button id="new-endpoint-btn" class="btn btn-secondary hidden">+ New Endpoint</button>
-                <button id="refresh-btn" class="btn btn-secondary">Refresh</button>
+                <button id="refresh-btn" class="btn btn-secondary" title="Reload grid rows and schema">Reload Grid</button>
                 <button id="discard-btn" class="btn btn-secondary hidden" title="Discard all unsaved edits and new rows">Discard</button>
                 <button id="commit-btn" class="btn btn-primary" disabled>Commit Changes (0)</button>
             </div>
@@ -251,11 +252,9 @@
                 </div>
             </div>
         </section>
-    </main>
-</div>
 
-<!-- Code / Git / OpenAPI / JSON Editor Modal -->
-<div id="code-modal" class="modal hidden">
+<!-- Code / Git / OpenAPI / JSON Editor Panel -->
+<div id="code-modal" class="workspace-panel hidden">
     <div class="modal-card">
         <div class="modal-header">
             <h3 id="modal-file-path">Editor</h3>
@@ -269,8 +268,8 @@
     </div>
 </div>
 
-<!-- Connect / Edit SQL Database Modal -->
-<div id="sql-modal" class="modal hidden">
+<!-- Connect / Edit SQL Database Panel -->
+<div id="sql-modal" class="workspace-panel hidden">
     <div class="modal-card modal-card-sm">
         <div class="modal-header">
             <h3 id="sql-modal-title">Connect SQL / JDBC Database</h3>
@@ -282,6 +281,14 @@
                 <button type="button" id="sql-preset-sqlite" class="btn-mini">SQLite File</button>
                 <button type="button" id="sql-preset-pg" class="btn-mini">PostgreSQL</button>
                 <button type="button" id="sql-preset-mysql" class="btn-mini">MySQL</button>
+            </div>
+            <div id="sql-rename-wrap" class="subpanel hidden">
+                <span class="ds-section-label">Rename SQL Datasource</span>
+                <div class="input-action-row">
+                    <input id="sql-rename-input" type="text" aria-label="New SQL datasource name" placeholder="new-datasource-id">
+                    <button type="button" id="sql-rename-btn" class="btn btn-secondary">Rename Datasource</button>
+                </div>
+                <div class="form-hint">Updates internal Views, Hooks, Lookups, Endpoints, and Shared ds:// references, and records the rename for external callers.</div>
             </div>
             <div class="form-grid">
                 <label class="form-field">
@@ -321,8 +328,8 @@
     </div>
 </div>
 
-<!-- Create SQL Table Modal -->
-<div id="table-modal" class="modal hidden">
+<!-- Create SQL Table Panel -->
+<div id="table-modal" class="workspace-panel hidden">
     <div class="modal-card modal-card-md">
         <div class="modal-header">
             <h3 id="table-modal-title">Create Table</h3>
@@ -352,99 +359,8 @@
     </div>
 </div>
 
-<!-- Add Column (ALTER TABLE) Modal -->
-<div id="add-column-modal" class="modal hidden">
-    <div class="modal-card modal-card-md">
-        <div class="modal-header">
-            <h3 id="add-col-modal-title">Add Column</h3>
-            <button id="add-col-modal-close" class="btn btn-secondary">Close</button>
-        </div>
-        <div class="modal-form modal-scroll">
-            <div class="form-grid">
-                <label class="form-field">
-                    <span>Column Name</span>
-                    <input id="add-col-name" type="text" placeholder="notes">
-                </label>
-                <label class="form-field">
-                    <span>Datasheet Type</span>
-                    <select id="add-col-type">
-                        <option value="STRING">STRING</option>
-                        <option value="TEXT">TEXT</option>
-                        <option value="INTEGER">INTEGER</option>
-                        <option value="DECIMAL">DECIMAL</option>
-                        <option value="BOOLEAN">BOOLEAN</option>
-                        <option value="DATE">DATE</option>
-                        <option value="TIMESTAMP">TIMESTAMP</option>
-                        <option value="JSON">JSON</option>
-                        <option value="BINARY">BINARY</option>
-                    </select>
-                </label>
-            </div>
-            <label class="form-check">
-                <input id="add-col-nullable" type="checkbox" checked>
-                <span>Allow NULL values (unchecking requires a default value)</span>
-            </label>
-            <label class="form-field">
-                <span>Default Value (optional when nullable; required when NOT NULL)</span>
-                <input id="add-col-default" type="text" placeholder="Optional default literal">
-            </label>
-            <div class="subpanel">
-                <span class="ds-section-label">Foreign Key Reference (Optional)</span>
-                <div class="form-grid">
-                    <label class="form-field">
-                        <span>Referenced Table</span>
-                        <select id="add-col-fk-table">
-                            <option value="">(None)</option>
-                        </select>
-                    </label>
-                    <label class="form-field">
-                        <span>Referenced Column</span>
-                        <input id="add-col-fk-column" type="text" list="add-col-fk-cols-list" placeholder="id">
-                        <datalist id="add-col-fk-cols-list"></datalist>
-                    </label>
-                </div>
-                <div class="form-grid-3">
-                    <label class="form-field">
-                        <span>On Delete</span>
-                        <select id="add-col-fk-on-delete">
-                            <option value="NO ACTION">NO ACTION</option>
-                            <option value="CASCADE">CASCADE</option>
-                            <option value="SET NULL">SET NULL</option>
-                            <option value="RESTRICT">RESTRICT</option>
-                            <option value="SET DEFAULT">SET DEFAULT</option>
-                        </select>
-                    </label>
-                    <label class="form-field">
-                        <span>Constraint Name (optional)</span>
-                        <input id="add-col-fk-name" type="text" placeholder="fk_table_col">
-                    </label>
-                    <label class="form-field">
-                        <span>On Update</span>
-                        <select id="add-col-fk-on-update">
-                            <option value="NO ACTION">NO ACTION</option>
-                            <option value="CASCADE">CASCADE</option>
-                            <option value="SET NULL">SET NULL</option>
-                            <option value="RESTRICT">RESTRICT</option>
-                            <option value="SET DEFAULT">SET DEFAULT</option>
-                        </select>
-                    </label>
-                </div>
-            </div>
-            <div class="form-field">
-                <span>DDL Preview</span>
-                <pre id="add-col-ddl-preview" class="ddl-preview">ALTER TABLE "" ADD COLUMN "" TEXT</pre>
-            </div>
-            <div id="add-col-error" class="inline-status error hidden"></div>
-        </div>
-        <div class="modal-footer">
-            <span class="form-hint">Executes via Liquibase changelog and refreshes the grid.</span>
-            <button id="add-col-submit" class="btn btn-primary">Add Column</button>
-        </div>
-    </div>
-</div>
-
-<!-- Link External REST API / OpenAPI Spec Modal -->
-<div id="rest-modal" class="modal hidden">
+<!-- Link External REST API / OpenAPI Spec Panel -->
+<div id="rest-modal" class="workspace-panel hidden">
     <div class="modal-card modal-card-lg">
         <div class="modal-header">
             <h3>Link External REST API</h3>
@@ -529,8 +445,8 @@
     </div>
 </div>
 
-<!-- Share / Edit ds:// Resource Modal -->
-<div id="expose-resource-modal" class="modal hidden">
+<!-- Share / Edit ds:// Resource Panel -->
+<div id="expose-resource-modal" class="workspace-panel hidden">
     <div class="modal-card modal-card-md">
         <div class="modal-header">
             <h3 id="expose-modal-title">Share Datasource via ds://</h3>
@@ -597,8 +513,8 @@
     </div>
 </div>
 
-<!-- Link External ds:// Resource Modal -->
-<div id="link-ds-modal" class="modal hidden">
+<!-- Link External ds:// Resource Panel -->
+<div id="link-ds-modal" class="workspace-panel hidden">
     <div class="modal-card modal-card-md">
         <div class="modal-header">
             <h3>Link External ds:// Resource</h3>
@@ -660,8 +576,8 @@
     </div>
 </div>
 
-<!-- Datasheet Workspace Manager Modal -->
-<div id="datasheet-modal" class="modal hidden">
+<!-- Datasheet Workspace Manager Panel -->
+<div id="datasheet-modal" class="workspace-panel hidden">
     <div class="modal-card modal-card-md">
         <div class="modal-header">
             <h3 id="ds-ws-modal-title">Datasheet Workspaces</h3>
@@ -695,6 +611,10 @@
             <div class="form-field">
                 <span>All Persisted Datasheets</span>
                 <div id="ds-ws-list" class="discovered-list"></div>
+            </div>
+            <div class="subpanel">
+                <span class="ds-section-label">Recorded Datasource Renames (External Reference Advisories)</span>
+                <div id="ds-ws-renames-list" class="columns-editor"></div>
             </div>
         </div>
         <div id="ds-ws-tab-create" class="modal-form modal-scroll hidden">
@@ -747,8 +667,8 @@
     </div>
 </div>
 
-<!-- Create / Edit View Modal -->
-<div id="derive-modal" class="modal hidden">
+<!-- Create / Edit View Panel -->
+<div id="derive-modal" class="workspace-panel hidden">
     <div class="modal-card modal-card-xl">
         <div class="modal-header">
             <h3 id="derive-modal-title">Create View</h3>
@@ -760,6 +680,14 @@
             <button type="button" id="derive-mode-btn-qbe" class="tab-btn" data-derive-mode="QBE">Query-by-Example (QBE)</button>
         </div>
         <div class="modal-form modal-scroll">
+            <div id="derive-rename-wrap" class="subpanel hidden">
+                <span class="ds-section-label">Rename View</span>
+                <div class="input-action-row">
+                    <input id="derive-rename-input" type="text" aria-label="New view name" placeholder="new-view-name">
+                    <button type="button" id="derive-rename-btn" class="btn btn-secondary">Rename View</button>
+                </div>
+                <div class="form-hint">Updates internal View, Hook, Lookup, Endpoint, and Shared ds:// references, and records the rename for external callers.</div>
+            </div>
             <div class="form-grid">
                 <label class="form-field">
                     <span>View Name</span>
@@ -863,8 +791,8 @@
     </div>
 </div>
 
-<!-- SQL Table Schema Management Modal -->
-<div id="schema-modal" class="modal hidden">
+<!-- SQL Table Schema Management Panel -->
+<div id="schema-modal" class="workspace-panel hidden">
     <div class="modal-card modal-card-lg">
         <div class="modal-header">
             <h3 id="schema-modal-title">Manage Table Schema</h3>
@@ -1083,14 +1011,25 @@
     </div>
 </div>
 
-<!-- Edit REST Datasource Modal -->
-<div id="edit-rest-modal" class="modal hidden">
+<!-- Edit REST Datasource Panel -->
+<div id="edit-rest-modal" class="workspace-panel hidden">
     <div class="modal-card modal-card-md">
         <div class="modal-header">
             <h3 id="edit-rest-title">Edit REST Datasource</h3>
             <button id="edit-rest-close" class="btn btn-secondary">Close</button>
         </div>
         <div class="modal-form modal-scroll">
+            <div id="edit-rest-rename-wrap" class="subpanel">
+                <span class="ds-section-label">Rename REST Datasource</span>
+                <div class="input-action-row">
+                    <div class="input-prefix-wrap" style="flex:1;">
+                        <span class="input-prefix">rest:</span>
+                        <input id="edit-rest-rename-input" type="text" aria-label="New REST datasource name" placeholder="new-rest-id">
+                    </div>
+                    <button type="button" id="edit-rest-rename-btn" class="btn btn-secondary">Rename REST</button>
+                </div>
+                <div class="form-hint">Updates internal Views, Hooks, Lookups, Endpoints, and Shared ds:// references, and records the rename for external callers.</div>
+            </div>
             <div class="form-grid">
                 <label class="form-field">
                     <span>Base URL</span>
@@ -1133,14 +1072,25 @@
     </div>
 </div>
 
-<!-- Edit Linked ds:// Datasource Modal -->
-<div id="edit-ds-modal" class="modal hidden">
+<!-- Edit Linked ds:// Datasource Panel -->
+<div id="edit-ds-modal" class="workspace-panel hidden">
     <div class="modal-card modal-card-sm">
         <div class="modal-header">
             <h3 id="edit-ds-title">Edit Linked ds:// Source</h3>
             <button id="edit-ds-close" class="btn btn-secondary">Close</button>
         </div>
         <div class="modal-form modal-scroll">
+            <div id="edit-ds-rename-wrap" class="subpanel">
+                <span class="ds-section-label">Rename Linked ds:// Datasource</span>
+                <div class="input-action-row">
+                    <div class="input-prefix-wrap" style="flex:1;">
+                        <span class="input-prefix">ds:</span>
+                        <input id="edit-ds-rename-input" type="text" aria-label="New ds:// datasource alias" placeholder="new-ds-alias">
+                    </div>
+                    <button type="button" id="edit-ds-rename-btn" class="btn btn-secondary">Rename ds://</button>
+                </div>
+                <div class="form-hint">Updates internal Views, Hooks, Lookups, Endpoints, and Shared ds:// references, and records the rename for external callers.</div>
+            </div>
             <label class="form-field">
                 <span>Resource URI</span>
                 <input id="edit-ds-uri" type="text" disabled>
@@ -1166,6 +1116,201 @@
         <div class="modal-footer">
             <button type="button" id="edit-ds-delete-btn" class="btn btn-danger">Unlink ds://</button>
             <button type="button" id="edit-ds-submit" class="btn btn-primary">Save ds:// Changes</button>
+        </div>
+    </div>
+</div>
+
+<!-- Edit Git Repository Panel -->
+<div id="edit-git-modal" class="workspace-panel hidden">
+    <div class="modal-card modal-card-sm">
+        <div class="modal-header">
+            <h3 id="edit-git-title">Edit Git Repository</h3>
+            <button id="edit-git-close" class="btn btn-secondary">Close</button>
+        </div>
+        <div class="modal-form modal-scroll">
+            <label class="form-field">
+                <span>Current Git Repository</span>
+                <input id="edit-git-id" type="text" disabled>
+            </label>
+            <div class="subpanel">
+                <span class="ds-section-label">Rename Git Repository</span>
+                <div class="input-action-row">
+                    <div class="input-prefix-wrap" style="flex:1;">
+                        <span class="input-prefix">git:</span>
+                        <input id="edit-git-rename-input" type="text" aria-label="New Git repository name" placeholder="new-repo-name">
+                    </div>
+                    <button type="button" id="edit-git-rename-btn" class="btn btn-primary">Rename Repository</button>
+                </div>
+                <div class="form-hint">Moves the repository within the Datasheet, updates Hooks, Lookups, Endpoints, Views, and Shared ds:// references, and records the rename for external callers.</div>
+            </div>
+            <div id="edit-git-error" class="inline-status error hidden"></div>
+        </div>
+        <div class="modal-footer">
+            <span class="form-hint">Git-as-a-Database repository settings</span>
+        </div>
+    </div>
+</div>
+
+<!-- Polyglot Runtimes & Git Artifact Builder Panel -->
+<div id="logic-modal" class="workspace-panel hidden">
+    <div class="modal-card modal-card-lg">
+        <div class="modal-header">
+            <h3 id="logic-modal-title">Cell Logic Runtimes, Workers &amp; Git Artifacts</h3>
+            <button id="logic-modal-close" class="btn btn-secondary" type="button">Close</button>
+        </div>
+        <div class="modal-form modal-scroll">
+            <div class="subpanel">
+                <span class="ds-section-label">Available Plugins &amp; Runtimes</span>
+                <div id="logic-plugins-list" class="columns-editor"></div>
+            </div>
+            <div class="subpanel">
+                <span class="ds-section-label">Registered Workers (jvm-container · python · js)</span>
+                <div id="logic-workers-list" class="columns-editor"></div>
+                <div class="form-grid-3" style="margin-top:8px;">
+                    <label class="form-field">
+                        <span>Runtime</span>
+                        <select id="worker-reg-runtime">
+                            <option value="jvm-container">jvm-container</option>
+                            <option value="python">python</option>
+                            <option value="js">js</option>
+                        </select>
+                    </label>
+                    <label class="form-field">
+                        <span>Worker ID (optional)</span>
+                        <input id="worker-reg-id" type="text" placeholder="py-worker-1">
+                    </label>
+                    <label class="form-field">
+                        <span>Worker Base URL</span>
+                        <input id="worker-reg-url" type="text" placeholder="http://127.0.0.1:9001">
+                    </label>
+                </div>
+                <div class="modal-inline-actions">
+                    <button id="worker-reg-submit" class="btn btn-secondary" type="button">+ Register Worker</button>
+                </div>
+            </div>
+            <div class="subpanel">
+                <span class="ds-section-label">Compile / Load Git Commit Artifact</span>
+                <div class="form-grid-3">
+                    <label class="form-field">
+                        <span>Git Repo</span>
+                        <input id="artifact-git-repo" type="text" value="cell-logic" placeholder="cell-logic">
+                    </label>
+                    <label class="form-field">
+                        <span>Commit Hash or Ref</span>
+                        <input id="artifact-git-ref" type="text" value="HEAD" placeholder="HEAD">
+                    </label>
+                    <label class="form-field">
+                        <span>Target Runtime</span>
+                        <select id="artifact-runtime">
+                            <option value="jvm-inprocess">jvm-inprocess</option>
+                            <option value="jvm-container">jvm-container</option>
+                            <option value="python">python</option>
+                            <option value="js">js</option>
+                        </select>
+                    </label>
+                </div>
+                <div class="modal-inline-actions">
+                    <button id="artifact-build-submit" class="btn btn-primary" type="button">Build &amp; Load Artifact</button>
+                </div>
+            </div>
+            <div id="logic-modal-status" class="inline-status hidden"></div>
+        </div>
+        <div class="modal-footer">
+            <span class="form-hint">Supports commit-pinned Java compilation, .jar/.py/.js extraction, and worker pool push.</span>
+            <button id="logic-refresh-btn" class="btn btn-secondary" type="button">Refresh</button>
+        </div>
+    </div>
+</div>
+    </main>
+</div>
+
+<!-- Add Column (ALTER TABLE) Modal -->
+<div id="add-column-modal" class="modal hidden">
+    <div class="modal-card modal-card-md">
+        <div class="modal-header">
+            <h3 id="add-col-modal-title">Add Column</h3>
+            <button id="add-col-modal-close" class="btn btn-secondary">Close</button>
+        </div>
+        <div class="modal-form modal-scroll">
+            <div class="form-grid">
+                <label class="form-field">
+                    <span>Column Name</span>
+                    <input id="add-col-name" type="text" placeholder="notes">
+                </label>
+                <label class="form-field">
+                    <span>Datasheet Type</span>
+                    <select id="add-col-type">
+                        <option value="STRING">STRING</option>
+                        <option value="TEXT">TEXT</option>
+                        <option value="INTEGER">INTEGER</option>
+                        <option value="DECIMAL">DECIMAL</option>
+                        <option value="BOOLEAN">BOOLEAN</option>
+                        <option value="DATE">DATE</option>
+                        <option value="TIMESTAMP">TIMESTAMP</option>
+                        <option value="JSON">JSON</option>
+                        <option value="BINARY">BINARY</option>
+                    </select>
+                </label>
+            </div>
+            <label class="form-check">
+                <input id="add-col-nullable" type="checkbox" checked>
+                <span>Allow NULL values (unchecking requires a default value)</span>
+            </label>
+            <label class="form-field">
+                <span>Default Value (optional when nullable; required when NOT NULL)</span>
+                <input id="add-col-default" type="text" placeholder="Optional default literal">
+            </label>
+            <div class="subpanel">
+                <span class="ds-section-label">Foreign Key Reference (Optional)</span>
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Referenced Table</span>
+                        <select id="add-col-fk-table">
+                            <option value="">(None)</option>
+                        </select>
+                    </label>
+                    <label class="form-field">
+                        <span>Referenced Column</span>
+                        <input id="add-col-fk-column" type="text" list="add-col-fk-cols-list" placeholder="id">
+                        <datalist id="add-col-fk-cols-list"></datalist>
+                    </label>
+                </div>
+                <div class="form-grid-3">
+                    <label class="form-field">
+                        <span>On Delete</span>
+                        <select id="add-col-fk-on-delete">
+                            <option value="NO ACTION">NO ACTION</option>
+                            <option value="CASCADE">CASCADE</option>
+                            <option value="SET NULL">SET NULL</option>
+                            <option value="RESTRICT">RESTRICT</option>
+                            <option value="SET DEFAULT">SET DEFAULT</option>
+                        </select>
+                    </label>
+                    <label class="form-field">
+                        <span>Constraint Name (optional)</span>
+                        <input id="add-col-fk-name" type="text" placeholder="fk_table_col">
+                    </label>
+                    <label class="form-field">
+                        <span>On Update</span>
+                        <select id="add-col-fk-on-update">
+                            <option value="NO ACTION">NO ACTION</option>
+                            <option value="CASCADE">CASCADE</option>
+                            <option value="SET NULL">SET NULL</option>
+                            <option value="RESTRICT">RESTRICT</option>
+                            <option value="SET DEFAULT">SET DEFAULT</option>
+                        </select>
+                    </label>
+                </div>
+            </div>
+            <div class="form-field">
+                <span>DDL Preview</span>
+                <pre id="add-col-ddl-preview" class="ddl-preview">ALTER TABLE "" ADD COLUMN "" TEXT</pre>
+            </div>
+            <div id="add-col-error" class="inline-status error hidden"></div>
+        </div>
+        <div class="modal-footer">
+            <span class="form-hint">Executes via Liquibase changelog and refreshes the grid.</span>
+            <button id="add-col-submit" class="btn btn-primary">Add Column</button>
         </div>
     </div>
 </div>
@@ -1237,77 +1382,6 @@
         <div class="modal-footer">
             <button id="auth-signout-btn" class="btn btn-danger" type="button">Clear Token</button>
             <button id="auth-save-btn" class="btn btn-primary" type="button">Apply JWT Token</button>
-        </div>
-    </div>
-</div>
-
-<!-- Polyglot Runtimes & Git Artifact Builder Modal -->
-<div id="logic-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="logic-modal-title">
-    <div class="modal-card modal-card-lg">
-        <div class="modal-header">
-            <h3 id="logic-modal-title">Cell Logic Runtimes, Workers &amp; Git Artifacts</h3>
-            <button id="logic-modal-close" class="btn btn-secondary" type="button">Close</button>
-        </div>
-        <div class="modal-form modal-scroll">
-            <div class="subpanel">
-                <span class="ds-section-label">Available Plugins &amp; Runtimes</span>
-                <div id="logic-plugins-list" class="columns-editor"></div>
-            </div>
-            <div class="subpanel">
-                <span class="ds-section-label">Registered Workers (jvm-container · python · js)</span>
-                <div id="logic-workers-list" class="columns-editor"></div>
-                <div class="form-grid-3" style="margin-top:8px;">
-                    <label class="form-field">
-                        <span>Runtime</span>
-                        <select id="worker-reg-runtime">
-                            <option value="jvm-container">jvm-container</option>
-                            <option value="python">python</option>
-                            <option value="js">js</option>
-                        </select>
-                    </label>
-                    <label class="form-field">
-                        <span>Worker ID (optional)</span>
-                        <input id="worker-reg-id" type="text" placeholder="py-worker-1">
-                    </label>
-                    <label class="form-field">
-                        <span>Worker Base URL</span>
-                        <input id="worker-reg-url" type="text" placeholder="http://127.0.0.1:9001">
-                    </label>
-                </div>
-                <div class="modal-inline-actions">
-                    <button id="worker-reg-submit" class="btn btn-secondary" type="button">+ Register Worker</button>
-                </div>
-            </div>
-            <div class="subpanel">
-                <span class="ds-section-label">Compile / Load Git Commit Artifact</span>
-                <div class="form-grid-3">
-                    <label class="form-field">
-                        <span>Git Repo</span>
-                        <input id="artifact-git-repo" type="text" value="cell-logic" placeholder="cell-logic">
-                    </label>
-                    <label class="form-field">
-                        <span>Commit Hash or Ref</span>
-                        <input id="artifact-git-ref" type="text" value="HEAD" placeholder="HEAD">
-                    </label>
-                    <label class="form-field">
-                        <span>Target Runtime</span>
-                        <select id="artifact-runtime">
-                            <option value="jvm-inprocess">jvm-inprocess</option>
-                            <option value="jvm-container">jvm-container</option>
-                            <option value="python">python</option>
-                            <option value="js">js</option>
-                        </select>
-                    </label>
-                </div>
-                <div class="modal-inline-actions">
-                    <button id="artifact-build-submit" class="btn btn-primary" type="button">Build &amp; Load Artifact</button>
-                </div>
-            </div>
-            <div id="logic-modal-status" class="inline-status hidden"></div>
-        </div>
-        <div class="modal-footer">
-            <span class="form-hint">Supports commit-pinned Java compilation, .jar/.py/.js extraction, and worker pool push.</span>
-            <button id="logic-refresh-btn" class="btn btn-secondary" type="button">Refresh</button>
         </div>
     </div>
 </div>

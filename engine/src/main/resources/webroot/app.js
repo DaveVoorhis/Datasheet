@@ -291,7 +291,9 @@ const els = {
     editDsBtn: document.getElementById("edit-ds-btn"),
     refreshDerivedBtn: document.getElementById("refresh-derived-btn"),
     editDerivedBtn: document.getElementById("edit-derived-btn"),
+    editGitBtn: document.getElementById("edit-git-btn"),
     manageSchemaBtn: document.getElementById("manage-schema-btn"),
+    workspaceEl: document.querySelector(".workspace"),
     addColumnBtn: document.getElementById("add-column-btn"),
     addRowBtn: document.getElementById("add-row-btn"),
     refreshBtn: document.getElementById("refresh-btn"),
@@ -320,6 +322,9 @@ const els = {
     sqlPresetPg: document.getElementById("sql-preset-pg"),
     sqlPresetMysql: document.getElementById("sql-preset-mysql"),
     sqlId: document.getElementById("sql-id"),
+    sqlRenameWrap: document.getElementById("sql-rename-wrap"),
+    sqlRenameInput: document.getElementById("sql-rename-input"),
+    sqlRenameBtn: document.getElementById("sql-rename-btn"),
     sqlDriver: document.getElementById("sql-driver"),
     sqlJdbcUrl: document.getElementById("sql-jdbc-url"),
     sqlUser: document.getElementById("sql-user"),
@@ -431,6 +436,7 @@ const els = {
     dsWsEditDesc: document.getElementById("ds-ws-edit-desc"),
     dsWsSaveMetaBtn: document.getElementById("ds-ws-save-meta-btn"),
     dsWsList: document.getElementById("ds-ws-list"),
+    dsWsRenamesList: document.getElementById("ds-ws-renames-list"),
     dsWsCreateId: document.getElementById("ds-ws-create-id"),
     dsWsCreateName: document.getElementById("ds-ws-create-name"),
     dsWsCreateDesc: document.getElementById("ds-ws-create-desc"),
@@ -464,6 +470,9 @@ const els = {
     deriveGraphNodePreview: document.getElementById("derive-graph-node-preview"),
     deriveQbeRoot: document.getElementById("derive-qbe-root"),
     deriveId: document.getElementById("derive-id"),
+    deriveRenameWrap: document.getElementById("derive-rename-wrap"),
+    deriveRenameInput: document.getElementById("derive-rename-input"),
+    deriveRenameBtn: document.getElementById("derive-rename-btn"),
     deriveKind: document.getElementById("derive-kind"),
     deriveSingleSourceWrap: document.getElementById("derive-single-source-wrap"),
     deriveSourceDs: document.getElementById("derive-source-ds"),
@@ -544,6 +553,9 @@ const els = {
     editRestModal: document.getElementById("edit-rest-modal"),
     editRestTitle: document.getElementById("edit-rest-title"),
     editRestClose: document.getElementById("edit-rest-close"),
+    editRestRenameWrap: document.getElementById("edit-rest-rename-wrap"),
+    editRestRenameInput: document.getElementById("edit-rest-rename-input"),
+    editRestRenameBtn: document.getElementById("edit-rest-rename-btn"),
     editRestBaseUrl: document.getElementById("edit-rest-base-url"),
     editRestAuthType: document.getElementById("edit-rest-auth-type"),
     editRestAuthToken: document.getElementById("edit-rest-auth-token"),
@@ -557,6 +569,9 @@ const els = {
     editDsModal: document.getElementById("edit-ds-modal"),
     editDsTitle: document.getElementById("edit-ds-title"),
     editDsClose: document.getElementById("edit-ds-close"),
+    editDsRenameWrap: document.getElementById("edit-ds-rename-wrap"),
+    editDsRenameInput: document.getElementById("edit-ds-rename-input"),
+    editDsRenameBtn: document.getElementById("edit-ds-rename-btn"),
     editDsUri: document.getElementById("edit-ds-uri"),
     editDsPeerUrl: document.getElementById("edit-ds-peer-url"),
     editDsDescription: document.getElementById("edit-ds-description"),
@@ -565,6 +580,14 @@ const els = {
     editDsError: document.getElementById("edit-ds-error"),
     editDsDeleteBtn: document.getElementById("edit-ds-delete-btn"),
     editDsSubmit: document.getElementById("edit-ds-submit"),
+    // Edit Git Repo Panel
+    editGitModal: document.getElementById("edit-git-modal"),
+    editGitTitle: document.getElementById("edit-git-title"),
+    editGitClose: document.getElementById("edit-git-close"),
+    editGitId: document.getElementById("edit-git-id"),
+    editGitRenameInput: document.getElementById("edit-git-rename-input"),
+    editGitRenameBtn: document.getElementById("edit-git-rename-btn"),
+    editGitError: document.getElementById("edit-git-error"),
     // Try Drawer
     tryDrawer: document.getElementById("try-drawer"),
     tryMethodBadge: document.getElementById("try-method-badge"),
@@ -1073,6 +1096,83 @@ async function apiJson(url, options = {}) {
     return { ok: res.ok, status: res.status, networkError: false, data };
 }
 
+function formatApiErrorMessage(data, fallbackStatus = "") {
+    if (!data || typeof data !== "object") {
+        return fallbackStatus ? `Request failed (${fallbackStatus})` : "Request failed";
+    }
+    const base = data.error || (fallbackStatus ? `Request failed (${fallbackStatus})` : "Request failed");
+    if (data.code === "DATASOURCE_RENAMED" && data.advice && !String(base).includes(data.advice)) {
+        return `${base} — ${data.advice}`;
+    }
+    return base;
+}
+
+function getWorkspacePanels() {
+    return [
+        els.codeModal, els.sqlModal, els.tableModal,
+        els.restModal, els.exposeModal, els.dsModal,
+        els.datasheetModal, els.deriveModal, els.schemaModal,
+        els.editRestModal, els.editDsModal, els.editGitModal,
+        els.logicModal
+    ].filter(Boolean);
+}
+
+function syncWorkspacePanelClass() {
+    if (!els.workspaceEl) return;
+    const anyOpen = getWorkspacePanels().some(p => !p.classList.contains("hidden"));
+    els.workspaceEl.classList.toggle("has-workspace-panel", anyOpen);
+}
+
+function closeAllWorkspacePanels(exceptPanel = null) {
+    for (const panel of getWorkspacePanels()) {
+        if (panel !== exceptPanel && !panel.classList.contains("hidden")) {
+            if (panel === els.deriveModal && typeof clearPendingModeSwitch === "function") {
+                clearPendingModeSwitch();
+            }
+            panel.classList.add("hidden");
+        }
+    }
+    syncWorkspacePanelClass();
+}
+
+function openWorkspacePanel(panelEl) {
+    if (!panelEl) return;
+    closeAllWorkspacePanels(panelEl);
+    panelEl.classList.remove("hidden");
+    syncWorkspacePanelClass();
+    if (els.workspaceEl) {
+        els.workspaceEl.scrollTop = 0;
+    }
+}
+
+function closeWorkspacePanel(panelEl) {
+    if (!panelEl) return;
+    if (panelEl === els.deriveModal && typeof clearPendingModeSwitch === "function") {
+        clearPendingModeSwitch();
+    }
+    panelEl.classList.add("hidden");
+    syncWorkspacePanelClass();
+}
+
+function isWorkspacePanelOpen() {
+    return getWorkspacePanels().some(p => !p.classList.contains("hidden"));
+}
+
+function migrateDatasourceViewStateKeys(kinds, oldId, newId) {
+    const wsId = state.cellInfo?.activeDatasheet?.id || "default";
+    for (const k of kinds) {
+        const prefix = `${wsId}::${k}:${oldId}:`;
+        for (const key of Object.keys(state.viewStates || {})) {
+            if (key.startsWith(prefix)) {
+                const suffix = key.slice(prefix.length);
+                const targetTable = (k === "derived" && suffix === oldId) ? newId : suffix;
+                state.viewStates[`${wsId}::${k}:${newId}:${targetTable}`] = state.viewStates[key];
+                delete state.viewStates[key];
+            }
+        }
+    }
+}
+
 async function copyText(text) {
     try {
         if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -1099,6 +1199,7 @@ function getActiveDatasourceId() {
 
 function clearWorkspaceGrid(options = {}) {
     const { syncLocation = true } = options;
+    closeAllWorkspacePanels();
     if (typeof closeLookupDropdown === "function") closeLookupDropdown();
     state.activeView = null;
     state.schema = null;
@@ -1714,6 +1815,7 @@ function updateContextualControls() {
     const isRest = state.activeView && state.activeView.kind === "rest";
     const isDs = Boolean(state.activeView && state.activeView.kind === "ds");
     const isDerived = Boolean(state.activeView && state.activeView.kind === "derived");
+    const isGit = Boolean(state.activeView && state.activeView.kind === "git");
     if (els.editSqlBtn) {
         els.editSqlBtn.classList.toggle("hidden", !isSql);
     }
@@ -1733,6 +1835,9 @@ function updateContextualControls() {
     }
     if (els.editDerivedBtn) {
         els.editDerivedBtn.classList.toggle("hidden", !isDerived);
+    }
+    if (els.editGitBtn) {
+        els.editGitBtn.classList.toggle("hidden", !isGit);
     }
     if (els.manageSchemaBtn) {
         els.manageSchemaBtn.classList.toggle("hidden", !canAddColumns());
@@ -2160,6 +2265,7 @@ function applyRestoredScroll(restoreScroll) {
 }
 
 async function openSqlTable(datasourceId, tableName, options = {}) {
+    closeAllWorkspacePanels();
     if (typeof closeLookupDropdown === "function") closeLookupDropdown();
     saveCurrentViewState();
     clearBanner();
@@ -2180,6 +2286,7 @@ async function openSqlTable(datasourceId, tableName, options = {}) {
 }
 
 async function openDerivedTable(derivedSummary, options = {}) {
+    closeAllWorkspacePanels();
     if (typeof closeLookupDropdown === "function") closeLookupDropdown();
     saveCurrentViewState();
     clearBanner();
@@ -2201,6 +2308,7 @@ async function openDerivedTable(derivedSummary, options = {}) {
 }
 
 async function openRestResource(restId, resourceMeta, options = {}) {
+    closeAllWorkspacePanels();
     if (typeof closeLookupDropdown === "function") closeLookupDropdown();
     saveCurrentViewState();
     clearBanner();
@@ -2221,6 +2329,7 @@ async function openRestResource(restId, resourceMeta, options = {}) {
 }
 
 async function openDsTable(dsSummary, tableName, options = {}) {
+    closeAllWorkspacePanels();
     if (typeof closeLookupDropdown === "function") closeLookupDropdown();
     saveCurrentViewState();
     clearBanner();
@@ -2266,7 +2375,9 @@ async function reloadActiveViewRows(options = {}) {
 
         if (!schemaRes.ok || !rowsRes.ok) {
             if (!schemaRes.networkError && !rowsRes.networkError) {
-                showBanner("error", `Failed to load SQL table: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
+                const errPayload = rowsRes.ok ? schemaRes.data : rowsRes.data;
+                const errStatus = rowsRes.ok ? schemaRes.status : rowsRes.status;
+                showBanner("error", `Failed to load SQL table: ${formatApiErrorMessage(errPayload, errStatus)}`);
             }
             return false;
         }
@@ -2304,7 +2415,9 @@ async function reloadActiveViewRows(options = {}) {
 
         if (!schemaRes.ok || !rowsRes.ok) {
             if (!schemaRes.networkError && !rowsRes.networkError) {
-                showBanner("error", `Failed to load view: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
+                const errPayload = rowsRes.ok ? schemaRes.data : rowsRes.data;
+                const errStatus = rowsRes.ok ? schemaRes.status : rowsRes.status;
+                showBanner("error", `Failed to load view: ${formatApiErrorMessage(errPayload, errStatus)}`);
             }
             return false;
         }
@@ -2342,7 +2455,9 @@ async function reloadActiveViewRows(options = {}) {
 
         if (!schemaRes.ok || !rowsRes.ok) {
             if (!schemaRes.networkError && !rowsRes.networkError) {
-                showBanner("error", `Failed to load ds:// resource: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
+                const errPayload = rowsRes.ok ? schemaRes.data : rowsRes.data;
+                const errStatus = rowsRes.ok ? schemaRes.status : rowsRes.status;
+                showBanner("error", `Failed to load ds:// resource: ${formatApiErrorMessage(errPayload, errStatus)}`);
             }
             return false;
         }
@@ -2380,7 +2495,9 @@ async function reloadActiveViewRows(options = {}) {
 
         if (!schemaRes.ok || !rowsRes.ok) {
             if (!schemaRes.networkError && !rowsRes.networkError) {
-                showBanner("error", `Failed to load REST resource: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
+                const errPayload = rowsRes.ok ? schemaRes.data : rowsRes.data;
+                const errStatus = rowsRes.ok ? schemaRes.status : rowsRes.status;
+                showBanner("error", `Failed to load REST resource: ${formatApiErrorMessage(errPayload, errStatus)}`);
             }
             return false;
         }
@@ -2496,7 +2613,9 @@ async function reloadActiveViewRows(options = {}) {
 
         if (!schemaRes.ok || !rowsRes.ok) {
             if (!schemaRes.networkError && !rowsRes.networkError) {
-                showBanner("error", "Failed to load Git virtual table.");
+                const errPayload = rowsRes.ok ? schemaRes.data : rowsRes.data;
+                const errStatus = rowsRes.ok ? schemaRes.status : rowsRes.status;
+                showBanner("error", `Failed to load Git virtual table: ${formatApiErrorMessage(errPayload, errStatus)}`);
             }
             return false;
         }
@@ -2677,6 +2796,7 @@ function computeVirtualWindow(totalRows) {
 }
 
 function openRestOperationsGrid(restSource, options = {}) {
+    closeAllWorkspacePanels();
     if (typeof closeLookupDropdown === "function") closeLookupDropdown();
     saveCurrentViewState();
     clearBanner();
@@ -2771,6 +2891,7 @@ function renderRestParamsBar(restId, resourceMeta) {
 }
 
 async function openEndpointsGrid(options = {}) {
+    closeAllWorkspacePanels();
     if (typeof closeLookupDropdown === "function") closeLookupDropdown();
     saveCurrentViewState();
     clearBanner();
@@ -2794,6 +2915,7 @@ async function openSystemTable(tableName, tableMeta = null, options = {}) {
     if (tableName === "Endpoints") {
         return await openEndpointsGrid(options);
     }
+    closeAllWorkspacePanels();
     if (typeof closeLookupDropdown === "function") closeLookupDropdown();
     saveCurrentViewState();
     clearBanner();
@@ -2818,6 +2940,7 @@ async function openSystemTable(tableName, tableMeta = null, options = {}) {
 }
 
 async function openGitTable(repoName, virtualTable, options = {}) {
+    closeAllWorkspacePanels();
     if (typeof closeLookupDropdown === "function") closeLookupDropdown();
     saveCurrentViewState();
     clearBanner();
@@ -5011,7 +5134,7 @@ function openGitEditor(filePath, content) {
     els.modalCommitMsg.value = `Update ${filePath} via Datasheet Grid`;
     els.modalCommitBtn.textContent = "Commit to Git";
     els.modalCommitBtn.classList.remove("hidden");
-    els.codeModal.classList.remove("hidden");
+    openWorkspacePanel(els.codeModal);
 }
 
 function openJsonCellModal(pkVal, col, val, td, chip, pendingInsert = null) {
@@ -5026,7 +5149,7 @@ function openJsonCellModal(pkVal, col, val, td, chip, pendingInsert = null) {
     els.modalCommitMsg.classList.add("hidden");
     els.modalCommitBtn.textContent = "Stage JSON Edit";
     els.modalCommitBtn.classList.toggle("hidden", !editable);
-    els.codeModal.classList.remove("hidden");
+    openWorkspacePanel(els.codeModal);
 }
 
 async function openOpenApiModal() {
@@ -5048,7 +5171,7 @@ async function openOpenApiModal() {
     els.modalCodeEditor.readOnly = true;
     els.modalCommitMsg.classList.add("hidden");
     els.modalCommitBtn.classList.add("hidden");
-    els.codeModal.classList.remove("hidden");
+    openWorkspacePanel(els.codeModal);
 }
 
 function openNewEndpointModal() {
@@ -5068,7 +5191,7 @@ function openNewEndpointModal() {
     els.modalCommitMsg.classList.add("hidden");
     els.modalCommitBtn.textContent = "Register Endpoint";
     els.modalCommitBtn.classList.remove("hidden");
-    els.codeModal.classList.remove("hidden");
+    openWorkspacePanel(els.codeModal);
 }
 
 async function handleModalSave() {
@@ -5087,12 +5210,12 @@ async function handleModalSave() {
         });
         if (!res.ok) {
             if (!res.networkError) {
-                els.codeModal.classList.add("hidden");
-                showBanner("error", `Git commit failed: ${res.data.error || res.status}`);
+                closeWorkspacePanel(els.codeModal);
+                showBanner("error", `Git commit failed: ${formatApiErrorMessage(res.data, res.status)}`);
             }
             return;
         }
-        els.codeModal.classList.add("hidden");
+        closeWorkspacePanel(els.codeModal);
         await loadCellInfo();
         await openGitTable(repo, "Source_Files");
         const extra = res.data.endpointsReloaded != null ? ` (hot-reloaded ${res.data.endpointsReloaded} endpoints)` : "";
@@ -5116,7 +5239,7 @@ async function handleModalSave() {
             if (pendingInsert) {
                 syncTrailingBlankRowDom(pendingInsert);
             }
-            els.codeModal.classList.add("hidden");
+            closeWorkspacePanel(els.codeModal);
         } catch (err) {
             showBanner("error", `Invalid JSON: ${err.message}`);
         }
@@ -5132,11 +5255,11 @@ async function handleModalSave() {
             });
             if (!res.ok) {
                 if (!res.networkError) {
-                    showBanner("error", `Failed to register endpoint: ${res.data.error || res.status}`);
+                    showBanner("error", `Failed to register endpoint: ${formatApiErrorMessage(res.data, res.status)}`);
                 }
                 return;
             }
-            els.codeModal.classList.add("hidden");
+            closeWorkspacePanel(els.codeModal);
             await loadCellInfo();
             await openEndpointsGrid();
             showBanner("ok", `Registered hosted endpoint ${res.data.method} ${res.data.pathTemplate}`);
@@ -5153,6 +5276,8 @@ function openConnectSqlModal() {
     if (els.sqlModalTitle) els.sqlModalTitle.textContent = "Connect SQL / JDBC Database";
     if (els.sqlPresetRow) els.sqlPresetRow.classList.remove("hidden");
     if (els.sqlDeleteBtn) els.sqlDeleteBtn.classList.add("hidden");
+    if (els.sqlRenameWrap) els.sqlRenameWrap.classList.add("hidden");
+    if (els.sqlRenameInput) els.sqlRenameInput.value = "";
     els.sqlConnectSubmit.textContent = "Connect Database";
     els.sqlId.disabled = false;
     els.sqlId.value = "";
@@ -5164,7 +5289,7 @@ function openConnectSqlModal() {
     els.sqlReadonly.checked = false;
     els.sqlTestResult.className = "inline-status hidden";
     els.sqlTestResult.textContent = "";
-    els.sqlModal.classList.remove("hidden");
+    openWorkspacePanel(els.sqlModal);
 }
 
 async function openEditSqlModal(datasourceId) {
@@ -5175,7 +5300,7 @@ async function openEditSqlModal(datasourceId) {
     });
     if (!res.ok) {
         if (!res.networkError) {
-            showBanner("error", `Failed to load SQL config: ${res.data?.error || res.status}`);
+            showBanner("error", `Failed to load SQL config: ${formatApiErrorMessage(res.data, res.status)}`);
         }
         return;
     }
@@ -5184,6 +5309,8 @@ async function openEditSqlModal(datasourceId) {
     if (els.sqlModalTitle) els.sqlModalTitle.textContent = `Edit SQL Datasource · ${cfg.id}`;
     if (els.sqlPresetRow) els.sqlPresetRow.classList.add("hidden");
     if (els.sqlDeleteBtn) els.sqlDeleteBtn.classList.remove("hidden");
+    if (els.sqlRenameWrap) els.sqlRenameWrap.classList.remove("hidden");
+    if (els.sqlRenameInput) els.sqlRenameInput.value = cfg.id || "";
     els.sqlConnectSubmit.textContent = "Save Changes";
     els.sqlId.value = cfg.id || "";
     els.sqlId.disabled = true;
@@ -5195,7 +5322,41 @@ async function openEditSqlModal(datasourceId) {
     els.sqlReadonly.checked = Boolean(cfg.readOnly);
     els.sqlTestResult.className = "inline-status hidden";
     els.sqlTestResult.textContent = "";
-    els.sqlModal.classList.remove("hidden");
+    openWorkspacePanel(els.sqlModal);
+}
+
+async function renameSqlDatasource() {
+    const editingId = state.sqlEditingId;
+    if (!editingId) return;
+    const newId = (els.sqlRenameInput?.value || "").trim();
+    if (!newId) {
+        els.sqlTestResult.className = "inline-status error";
+        els.sqlTestResult.textContent = "Enter a new datasource ID before renaming.";
+        return;
+    }
+    const wasActive = state.activeView && state.activeView.kind === "sql" && state.activeView.id === editingId;
+    const activeTable = wasActive ? state.activeView.table : null;
+    const res = await runWithRenameLiveGuard(() => apiJson(`/api/v1/datasources/${encodeURIComponent(editingId)}/rename`, {
+        method: "POST",
+        body: JSON.stringify({ newId }),
+        actionLabel: `Rename SQL datasource '${editingId}' to '${newId}'`,
+        retryFn: () => renameSqlDatasource(),
+        isMutation: true
+    }));
+    if (!res.ok) {
+        els.sqlTestResult.className = "inline-status error";
+        els.sqlTestResult.textContent = formatApiErrorMessage(res.data, res.status);
+        return;
+    }
+    const finalId = res.data.bareNewId || res.data.newId || newId;
+    migrateDatasourceViewStateKeys(["sql"], editingId, finalId);
+    closeWorkspacePanel(els.sqlModal);
+    await loadCellInfo({ autoOpenDefault: !wasActive });
+    if (wasActive && activeTable) {
+        await openSqlTable(finalId, activeTable);
+    }
+    const refsTotal = res.data.updatedReferences?.total || 0;
+    showBanner("ok", `Renamed SQL datasource '${editingId}' to '${finalId}' (${refsTotal} internal reference(s) updated).`);
 }
 
 function readSqlModalPayload() {
@@ -5257,7 +5418,7 @@ async function submitConnectSql() {
         els.sqlTestResult.textContent = res.data.error || `Failed to save (${res.status})`;
         return;
     }
-    els.sqlModal.classList.add("hidden");
+    closeWorkspacePanel(els.sqlModal);
     await loadCellInfo();
     if (editingId && state.activeView && state.activeView.kind === "sql" && state.activeView.id === editingId) {
         await reloadActiveViewRows();
@@ -5281,7 +5442,7 @@ async function disconnectSqlDatasource() {
         els.sqlTestResult.textContent = res.data?.error || `Disconnect failed (${res.status})`;
         return;
     }
-    els.sqlModal.classList.add("hidden");
+    closeWorkspacePanel(els.sqlModal);
     if (state.activeView && state.activeView.kind === "sql" && state.activeView.id === editingId) {
         clearWorkspaceGrid();
     }
@@ -5409,7 +5570,7 @@ function openCreateTableModal(datasourceId) {
     }
     addTableColumnRow({ name: "id", datasheetType: "INTEGER", primaryKey: true, autoIncrement: true, nullable: false });
     addTableColumnRow({ name: "name", datasheetType: "STRING", primaryKey: false, autoIncrement: false, nullable: false });
-    els.tableModal.classList.remove("hidden");
+    openWorkspacePanel(els.tableModal);
 }
 
 function addTableColumnRow(defaults = {}) {
@@ -5532,7 +5693,7 @@ async function submitCreateTable() {
         }
         return;
     }
-    els.tableModal.classList.add("hidden");
+    closeWorkspacePanel(els.tableModal);
     await loadCellInfo();
     await openSqlTable(dsId, tableName);
     showBanner("ok", `Created table '${tableName}' in '${dsId}'.`);
@@ -5723,7 +5884,7 @@ function openLinkRestModal() {
     els.oaPreviewBox.innerHTML = "";
     state.selectedPreviewPaths = null;
     switchRestModalTab("openapi");
-    els.restModal.classList.remove("hidden");
+    openWorkspacePanel(els.restModal);
 }
 
 function buildOpenApiRequestPayload() {
@@ -5823,7 +5984,7 @@ async function submitLinkRest() {
             }
             return;
         }
-        els.restModal.classList.add("hidden");
+        closeWorkspacePanel(els.restModal);
         await loadCellInfo();
         const linked = (state.cellInfo?.restDatasources || []).find(r => r.id === res.data.id);
         if (linked && (linked.operations || []).length > 0) {
@@ -5848,7 +6009,7 @@ async function submitLinkRest() {
             }
             return;
         }
-        els.restModal.classList.add("hidden");
+        closeWorkspacePanel(els.restModal);
         await loadCellInfo();
         showBanner("ok", `Linked external REST datasource '${res.data.datasourceId}' with ${(res.data.resources || []).length} virtual table(s).`);
     } catch (err) {
@@ -6073,7 +6234,7 @@ async function openExposeResourceModal(defaultDatasourceId = null, preselectedTa
     els.exposeError.textContent = "";
 
     updateExposeUriPreview();
-    els.exposeModal.classList.remove("hidden");
+    openWorkspacePanel(els.exposeModal);
     await loadExposeTables(dsId, preselectedTables);
 }
 
@@ -6103,7 +6264,7 @@ async function openEditExposedResourceModal(resourceSummary) {
     els.exposeError.textContent = "";
 
     updateExposeUriPreview();
-    els.exposeModal.classList.remove("hidden");
+    openWorkspacePanel(els.exposeModal);
     await loadExposeTables(dsId, resourceSummary.includedTables || []);
 }
 
@@ -6150,7 +6311,7 @@ async function submitExposeResource() {
         return;
     }
 
-    els.exposeModal.classList.add("hidden");
+    closeWorkspacePanel(els.exposeModal);
     await loadCellInfo();
     showBanner("ok", isEditing
         ? `Updated ${res.data.resourceUri}`
@@ -6189,7 +6350,7 @@ async function unexposeResource(resourceName) {
         return;
     }
     if (els.exposeModal && !els.exposeModal.classList.contains("hidden") && state.exposeEditingName === resourceName) {
-        els.exposeModal.classList.add("hidden");
+        closeWorkspacePanel(els.exposeModal);
     }
     await loadCellInfo();
     showBanner("ok", `Unshared ds:// resource '${resourceName}'.`);
@@ -6337,7 +6498,7 @@ function openLinkDsModal() {
     els.dsError.textContent = "";
     renderPeerPills();
     updatePeerUrlHint();
-    els.dsModal.classList.remove("hidden");
+    openWorkspacePanel(els.dsModal);
     els.dsResourceUri.focus();
 }
 
@@ -6421,7 +6582,7 @@ async function submitLinkExternalDs() {
         return;
     }
 
-    els.dsModal.classList.add("hidden");
+    closeWorkspacePanel(els.dsModal);
     await loadCellInfo();
     const linked = (state.cellInfo?.dsDatasources || []).find(d => d.id === res.data.id);
     if (linked && Array.isArray(linked.tables) && linked.tables.length > 0) {
@@ -6433,13 +6594,13 @@ async function submitLinkExternalDs() {
 async function refreshExternalDs(id) {
     const res = await apiJson(`/api/v1/ds/${encodeURIComponent(id)}/refresh`, {
         method: "POST",
-        actionLabel: `Refresh ds:${id}`,
+        actionLabel: `Sync ds:${id}`,
         retryFn: () => refreshExternalDs(id),
         isMutation: true
     });
     if (!res.ok) {
         if (!res.networkError) {
-            showBanner("error", `Failed to refresh ds:${id}: ${res.data?.error || res.status}`);
+            showBanner("error", `Failed to sync ds:${id}: ${res.data?.error || res.status}`);
         }
         return;
     }
@@ -6451,7 +6612,7 @@ async function refreshExternalDs(id) {
         }
         await reloadActiveViewRows();
     }
-    showBanner("ok", `Refreshed external ds:${id}.`);
+    showBanner("ok", `Synced external ds:${id}.`);
 }
 
 async function unlinkExternalDs(id) {
@@ -6567,6 +6728,33 @@ function renderDatasheetModalList() {
         card.appendChild(actionsDiv);
         els.dsWsList.appendChild(card);
     }
+    renderDatasourceRenamesList(info.datasourceRenames || []);
+}
+
+function renderDatasourceRenamesList(renames) {
+    if (!els.dsWsRenamesList) return;
+    els.dsWsRenamesList.innerHTML = "";
+    if (!Array.isArray(renames) || renames.length === 0) {
+        els.dsWsRenamesList.innerHTML = `<div class="nav-empty">No datasource renames recorded in this Datasheet.</div>`;
+        return;
+    }
+    for (const rec of renames) {
+        const card = document.createElement("div");
+        card.className = "ws-card";
+        const infoDiv = document.createElement("div");
+        infoDiv.className = "ws-card-info";
+        const titleDiv = document.createElement("div");
+        titleDiv.className = "ws-card-title";
+        titleDiv.innerHTML = `<span class="ds-badge">${escapeHtml(rec.kind || "SQL")}</span> <code>${escapeHtml(rec.oldId || "")}</code> → <code>${escapeHtml(rec.newId || "")}</code>`;
+        infoDiv.appendChild(titleDiv);
+        const metaDiv = document.createElement("div");
+        metaDiv.className = "ws-card-meta";
+        const whenPart = rec.renamedAt ? `Renamed at ${rec.renamedAt}. ` : "";
+        metaDiv.textContent = `${whenPart}${rec.advice || ""}`;
+        infoDiv.appendChild(metaDiv);
+        card.appendChild(infoDiv);
+        els.dsWsRenamesList.appendChild(card);
+    }
 }
 
 async function openDatasheetModal(initialTab = "workspaces") {
@@ -6580,7 +6768,7 @@ async function openDatasheetModal(initialTab = "workspaces") {
     if (els.dsWsImportOverwrite) els.dsWsImportOverwrite.checked = false;
     renderDatasheetModalList();
     switchDsWsTab(initialTab);
-    els.datasheetModal.classList.remove("hidden");
+    openWorkspacePanel(els.datasheetModal);
     if (initialTab === "create" && els.dsWsCreateId) {
         els.dsWsCreateId.focus();
     }
@@ -6604,7 +6792,7 @@ async function activateDatasheet(id, options = {}) {
         return false;
     }
     if (els.datasheetModal && !els.datasheetModal.classList.contains("hidden")) {
-        els.datasheetModal.classList.add("hidden");
+        closeWorkspacePanel(els.datasheetModal);
     }
     if (!preserveView) {
         saveCurrentViewState();
@@ -6642,7 +6830,7 @@ async function submitCreateDatasheet() {
         setDsWsError(res.data?.error || `Create Datasheet failed (${res.status})`);
         return;
     }
-    els.datasheetModal.classList.add("hidden");
+    closeWorkspacePanel(els.datasheetModal);
     saveCurrentViewState();
     clearWorkspaceGrid({ syncLocation: false });
     await loadCellInfo();
@@ -6738,7 +6926,7 @@ async function importDatasheetJson() {
         setDsWsError(res.data?.error || `Import failed (${res.status})`);
         return;
     }
-    els.datasheetModal.classList.add("hidden");
+    closeWorkspacePanel(els.datasheetModal);
     saveCurrentViewState();
     clearWorkspaceGrid({ syncLocation: false });
     await loadCellInfo();
@@ -7389,6 +7577,8 @@ async function openCreateDerivedModal() {
     if (els.deriveModalTitle) els.deriveModalTitle.textContent = "Create View";
     els.deriveId.value = "";
     els.deriveId.disabled = false;
+    if (els.deriveRenameWrap) els.deriveRenameWrap.classList.add("hidden");
+    if (els.deriveRenameInput) els.deriveRenameInput.value = "";
     els.deriveKind.value = "CROSS_SOURCE_SQL";
     populateDeriveSingleSourceSelect(getActiveDatasourceId() || null);
     els.deriveInputsList.innerHTML = "";
@@ -7422,7 +7612,7 @@ async function openCreateDerivedModal() {
     await deriveQbeEditor.setSpec({ tables: [], computedColumns: [], conditionBox: [], distinct: false, limit: null });
     setDeriveModeUi("SQL");
     syncDeriveKindAndEditableUi();
-    els.deriveModal.classList.remove("hidden");
+    openWorkspacePanel(els.deriveModal);
     els.deriveId.focus();
 }
 
@@ -7434,6 +7624,8 @@ async function openEditDerivedModal(derivedSummary) {
     if (els.deriveModalTitle) els.deriveModalTitle.textContent = `Edit View · ${derivedSummary.id}`;
     els.deriveId.value = derivedSummary.id;
     els.deriveId.disabled = true;
+    if (els.deriveRenameWrap) els.deriveRenameWrap.classList.remove("hidden");
+    if (els.deriveRenameInput) els.deriveRenameInput.value = derivedSummary.id || "";
     els.deriveKind.value = derivedSummary.kind || "CROSS_SOURCE_SQL";
     populateDeriveSingleSourceSelect(derivedSummary.sourceDatasourceId || null);
     els.deriveInputsList.innerHTML = "";
@@ -7469,7 +7661,40 @@ async function openEditDerivedModal(derivedSummary) {
     } else {
         setDeriveModeUi("SQL");
     }
-    els.deriveModal.classList.remove("hidden");
+    openWorkspacePanel(els.deriveModal);
+}
+
+async function renameDerivedView() {
+    const editingId = state.deriveEditingId;
+    if (!editingId) return;
+    const newId = (els.deriveRenameInput?.value || "").trim();
+    setDeriveError("");
+    if (!newId) {
+        setDeriveError("Enter a new View name before renaming.");
+        return;
+    }
+    const wasActive = state.activeView && state.activeView.kind === "derived" && state.activeView.id === editingId;
+    const res = await runWithRenameLiveGuard(() => apiJson(`/api/v1/views/${encodeURIComponent(editingId)}/rename`, {
+        method: "POST",
+        body: JSON.stringify({ newId }),
+        actionLabel: `Rename View '${editingId}' to '${newId}'`,
+        retryFn: () => renameDerivedView(),
+        isMutation: true
+    }));
+    if (!res.ok) {
+        setDeriveError(formatApiErrorMessage(res.data, res.status));
+        return;
+    }
+    const finalId = res.data.bareNewId || newId;
+    migrateDatasourceViewStateKeys(["derived"], editingId, finalId);
+    closeWorkspacePanel(els.deriveModal);
+    await loadCellInfo({ autoOpenDefault: !wasActive });
+    const saved = (state.cellInfo?.derivedDatasources || []).find(d => d.id === finalId);
+    if (saved && (wasActive || !state.activeView)) {
+        await openDerivedTable(saved);
+    }
+    const refsTotal = res.data.updatedReferences?.total || 0;
+    showBanner("ok", `Renamed View '${editingId}' to '${finalId}' (${refsTotal} internal reference(s) updated).`);
 }
 
 function readDerivedPayload() {
@@ -7613,7 +7838,7 @@ async function submitDerivedDatasource() {
         return;
     }
     clearPendingModeSwitch();
-    els.deriveModal.classList.add("hidden");
+    closeWorkspacePanel(els.deriveModal);
     await loadCellInfo();
     const saved = (state.cellInfo?.derivedDatasources || []).find(d => d.id === res.data.id);
     if (saved) {
@@ -7627,13 +7852,13 @@ async function submitDerivedDatasource() {
 async function refreshDerivedDatasource(id) {
     const res = await apiJson(`/api/v1/views/${encodeURIComponent(id)}/refresh`, {
         method: "POST",
-        actionLabel: `Refresh view ${id}`,
+        actionLabel: `Recompute view ${id}`,
         retryFn: () => refreshDerivedDatasource(id),
         isMutation: true
     });
     if (!res.ok) {
         if (!res.networkError) {
-            showBanner("error", `Failed to refresh view '${id}': ${res.data?.error || res.status}`);
+            showBanner("error", `Failed to recompute view '${id}': ${res.data?.error || res.status}`);
         }
         return;
     }
@@ -7646,7 +7871,7 @@ async function refreshDerivedDatasource(id) {
         }
         await reloadActiveViewRows();
     }
-    showBanner("ok", `Refreshed view '${id}' (${res.data.lastRowCount ?? 0} row(s)).`);
+    showBanner("ok", `Recomputed view '${id}' (${res.data.lastRowCount ?? 0} row(s)).`);
 }
 
 async function deleteDerivedDatasource(id) {
@@ -7663,8 +7888,7 @@ async function deleteDerivedDatasource(id) {
         return;
     }
     if (els.deriveModal && !els.deriveModal.classList.contains("hidden") && state.deriveEditingId === id) {
-        clearPendingModeSwitch();
-        els.deriveModal.classList.add("hidden");
+        closeWorkspacePanel(els.deriveModal);
     }
     if (state.activeView && state.activeView.kind === "derived" && state.activeView.id === id) {
         clearWorkspaceGrid();
@@ -8464,7 +8688,7 @@ function openSchemaModal(initialTab = "structure") {
     renderSchemaColumnsEditor();
     renderSchemaForeignKeys();
     switchSchemaTab(typeof initialTab === "string" ? initialTab : "structure");
-    els.schemaModal.classList.remove("hidden");
+    openWorkspacePanel(els.schemaModal);
 }
 
 async function submitRenameTable() {
@@ -8499,7 +8723,7 @@ async function submitRenameTable() {
         state.viewStates[newViewKey] = state.viewStates[oldViewKey];
         delete state.viewStates[oldViewKey];
     }
-    els.schemaModal.classList.add("hidden");
+    closeWorkspacePanel(els.schemaModal);
     await loadCellInfo();
     await openSqlTable(id, finalName);
     showBanner("ok", `Renamed table '${table}' to '${finalName}'.`);
@@ -8579,7 +8803,7 @@ async function submitDropTable() {
         return;
     }
     if (oldViewKey) delete state.viewStates[oldViewKey];
-    els.schemaModal.classList.add("hidden");
+    closeWorkspacePanel(els.schemaModal);
     clearWorkspaceGrid();
     await loadCellInfo();
     showBanner("ok", `Dropped table '${table}' from '${id}'.`);
@@ -8614,6 +8838,7 @@ async function openEditRestModal(restId) {
     const cfg = res.data;
     state.restEditingId = cfg.id;
     if (els.editRestTitle) els.editRestTitle.textContent = `Edit REST Datasource · rest:${cfg.id}`;
+    if (els.editRestRenameInput) els.editRestRenameInput.value = cfg.id || "";
     els.editRestBaseUrl.value = cfg.baseUrl || "";
     els.editRestAuthType.value = cfg.authType || "NONE";
     els.editRestAuthToken.value = cfg.hasAuthToken ? "***" : "";
@@ -8624,7 +8849,53 @@ async function openEditRestModal(restId) {
         operations: cfg.operations || []
     }, null, 2);
     setEditRestError("");
-    els.editRestModal.classList.remove("hidden");
+    openWorkspacePanel(els.editRestModal);
+}
+
+async function renameRestDatasource() {
+    const restId = state.restEditingId;
+    if (!restId) return;
+    const newId = (els.editRestRenameInput?.value || "").trim();
+    setEditRestError("");
+    if (!newId) {
+        setEditRestError("Enter a new REST datasource name before renaming.");
+        return;
+    }
+    const wasActive = state.activeView && (state.activeView.kind === "rest" || state.activeView.kind === "rest-ops") && state.activeView.id === restId;
+    const prevKind = state.activeView?.kind || null;
+    const prevTable = state.activeView?.table || null;
+    const res = await runWithRenameLiveGuard(() => apiJson(`/api/v1/rest/${encodeURIComponent(restId)}/rename`, {
+        method: "POST",
+        body: JSON.stringify({ newId }),
+        actionLabel: `Rename rest:${restId} to rest:${newId}`,
+        retryFn: () => renameRestDatasource(),
+        isMutation: true
+    }));
+    if (!res.ok) {
+        setEditRestError(formatApiErrorMessage(res.data, res.status));
+        return;
+    }
+    const finalId = res.data.bareNewId || newId;
+    migrateDatasourceViewStateKeys(["rest", "rest-ops"], restId, finalId);
+    closeWorkspacePanel(els.editRestModal);
+    await loadCellInfo({ autoOpenDefault: !wasActive });
+    if (wasActive) {
+        const updated = (state.cellInfo?.restDatasources || []).find(r => r.id === finalId);
+        if (updated) {
+            if (prevKind === "rest") {
+                const matchRes = (updated.resources || []).find(r => r.name === prevTable) || (updated.resources || [])[0];
+                if (matchRes) {
+                    await openRestResource(finalId, matchRes);
+                } else {
+                    openRestOperationsGrid(updated);
+                }
+            } else {
+                openRestOperationsGrid(updated);
+            }
+        }
+    }
+    const refsTotal = res.data.updatedReferences?.total || 0;
+    showBanner("ok", `Renamed REST datasource 'rest:${restId}' to 'rest:${finalId}' (${refsTotal} internal reference(s) updated).`);
 }
 
 async function submitEditRest() {
@@ -8669,7 +8940,7 @@ async function submitEditRest() {
         setEditRestError(res.data?.error || `Update REST failed (${res.status})`);
         return;
     }
-    els.editRestModal.classList.add("hidden");
+    closeWorkspacePanel(els.editRestModal);
     await loadCellInfo();
     if (state.activeView && (state.activeView.kind === "rest" || state.activeView.kind === "rest-ops") && state.activeView.id === restId) {
         const updated = (state.cellInfo?.restDatasources || []).find(r => r.id === restId);
@@ -8702,7 +8973,7 @@ async function deleteRestDatasource() {
         setEditRestError(res.data?.error || `Unlink failed (${res.status})`);
         return;
     }
-    els.editRestModal.classList.add("hidden");
+    closeWorkspacePanel(els.editRestModal);
     if (state.activeView && (state.activeView.kind === "rest" || state.activeView.kind === "rest-ops") && state.activeView.id === restId) {
         clearWorkspaceGrid();
     }
@@ -8725,13 +8996,51 @@ function openEditDsModal(dsSummary) {
     if (!els.editDsModal || !dsSummary) return;
     state.dsEditingId = dsSummary.id;
     if (els.editDsTitle) els.editDsTitle.textContent = `Edit Linked ds:// · ${dsSummary.datasourceId || "ds:" + dsSummary.id}`;
+    if (els.editDsRenameInput) els.editDsRenameInput.value = dsSummary.id || "";
     els.editDsUri.value = dsSummary.resourceUri || "";
     els.editDsPeerUrl.value = dsSummary.peerBaseUrl || "";
     els.editDsDescription.value = dsSummary.description || "";
     els.editDsReadonly.checked = Boolean(dsSummary.configuredReadOnly ?? dsSummary.readOnly);
     els.editDsRefresh.checked = true;
     setEditDsError("");
-    els.editDsModal.classList.remove("hidden");
+    openWorkspacePanel(els.editDsModal);
+}
+
+async function renameExternalDsDatasource() {
+    const id = state.dsEditingId;
+    if (!id) return;
+    const newId = (els.editDsRenameInput?.value || "").trim();
+    setEditDsError("");
+    if (!newId) {
+        setEditDsError("Enter a new ds:// alias before renaming.");
+        return;
+    }
+    const wasActive = state.activeView && state.activeView.kind === "ds" && state.activeView.id === id;
+    const prevTable = state.activeView?.table || null;
+    const res = await runWithRenameLiveGuard(() => apiJson(`/api/v1/ds/${encodeURIComponent(id)}/rename`, {
+        method: "POST",
+        body: JSON.stringify({ newId }),
+        actionLabel: `Rename ds:${id} to ds:${newId}`,
+        retryFn: () => renameExternalDsDatasource(),
+        isMutation: true
+    }));
+    if (!res.ok) {
+        setEditDsError(formatApiErrorMessage(res.data, res.status));
+        return;
+    }
+    const finalId = res.data.bareNewId || newId;
+    migrateDatasourceViewStateKeys(["ds"], id, finalId);
+    closeWorkspacePanel(els.editDsModal);
+    await loadCellInfo({ autoOpenDefault: !wasActive });
+    if (wasActive) {
+        const updated = (state.cellInfo?.dsDatasources || []).find(d => d.id === finalId);
+        if (updated) {
+            const targetTable = prevTable || (updated.tables || [])[0];
+            if (targetTable) await openDsTable(updated, targetTable);
+        }
+    }
+    const refsTotal = res.data.updatedReferences?.total || 0;
+    showBanner("ok", `Renamed linked ds:// datasource 'ds:${id}' to 'ds:${finalId}' (${refsTotal} internal reference(s) updated).`);
 }
 
 async function submitEditDs() {
@@ -8754,7 +9063,7 @@ async function submitEditDs() {
         setEditDsError(res.data?.error || `Update ds:// failed (${res.status})`);
         return;
     }
-    els.editDsModal.classList.add("hidden");
+    closeWorkspacePanel(els.editDsModal);
     await loadCellInfo();
     if (state.activeView && state.activeView.kind === "ds" && state.activeView.id === id) {
         const updated = (state.cellInfo?.dsDatasources || []).find(d => d.id === id);
@@ -8762,6 +9071,60 @@ async function submitEditDs() {
         await reloadActiveViewRows();
     }
     showBanner("ok", `Updated linked resource ds:${id}.`);
+}
+
+function setEditGitError(msg = "") {
+    if (!els.editGitError) return;
+    if (!msg) {
+        els.editGitError.textContent = "";
+        els.editGitError.classList.add("hidden");
+    } else {
+        els.editGitError.textContent = msg;
+        els.editGitError.classList.remove("hidden");
+    }
+}
+
+function openEditGitModal(repoName) {
+    if (!els.editGitModal || !repoName) return;
+    state.gitEditingRepo = repoName;
+    if (els.editGitTitle) els.editGitTitle.textContent = `Edit Git Repository · git:${repoName}`;
+    if (els.editGitId) els.editGitId.value = repoName;
+    if (els.editGitRenameInput) els.editGitRenameInput.value = repoName;
+    setEditGitError("");
+    openWorkspacePanel(els.editGitModal);
+}
+
+async function renameGitRepository() {
+    const repoName = state.gitEditingRepo;
+    if (!repoName) return;
+    const newId = (els.editGitRenameInput?.value || "").trim();
+    setEditGitError("");
+    if (!newId) {
+        setEditGitError("Enter a new repository name before renaming.");
+        return;
+    }
+    const wasActive = state.activeView && state.activeView.kind === "git" && state.activeView.id === repoName;
+    const prevTable = state.activeView?.table || "Source_Files";
+    const res = await runWithRenameLiveGuard(() => apiJson(`/api/v1/logic/repos/${encodeURIComponent(repoName)}/rename`, {
+        method: "POST",
+        body: JSON.stringify({ newId }),
+        actionLabel: `Rename git:${repoName} to git:${newId}`,
+        retryFn: () => renameGitRepository(),
+        isMutation: true
+    }));
+    if (!res.ok) {
+        setEditGitError(formatApiErrorMessage(res.data, res.status));
+        return;
+    }
+    const finalId = res.data.bareNewId || newId;
+    migrateDatasourceViewStateKeys(["git"], repoName, finalId);
+    closeWorkspacePanel(els.editGitModal);
+    await loadCellInfo({ autoOpenDefault: !wasActive });
+    if (wasActive) {
+        await openGitTable(finalId, prevTable);
+    }
+    const refsTotal = res.data.updatedReferences?.total || 0;
+    showBanner("ok", `Renamed Git repository 'git:${repoName}' to 'git:${finalId}' (${refsTotal} internal reference(s) updated).`);
 }
 
 // ==================== Event Listeners ====================
@@ -8868,6 +9231,13 @@ if (els.editDerivedBtn) {
         }
     });
 }
+if (els.editGitBtn) {
+    els.editGitBtn.addEventListener("click", () => {
+        if (state.activeView && state.activeView.kind === "git") {
+            openEditGitModal(state.activeView.id);
+        }
+    });
+}
 if (els.manageSchemaBtn) {
     els.manageSchemaBtn.addEventListener("click", () => openSchemaModal("structure"));
 }
@@ -8906,7 +9276,7 @@ if (els.manageDatasheetBtn) {
     els.manageDatasheetBtn.addEventListener("click", () => void openDatasheetModal("workspaces"));
 }
 if (els.dsWsModalClose) {
-    els.dsWsModalClose.addEventListener("click", () => els.datasheetModal.classList.add("hidden"));
+    els.dsWsModalClose.addEventListener("click", () => closeWorkspacePanel(els.datasheetModal));
 }
 if (els.dsWsTabBtnWorkspaces) els.dsWsTabBtnWorkspaces.addEventListener("click", () => switchDsWsTab("workspaces"));
 if (els.dsWsTabBtnCreate) els.dsWsTabBtnCreate.addEventListener("click", () => switchDsWsTab("create"));
@@ -9028,14 +9398,11 @@ document.addEventListener("keydown", (e) => {
         }
         return;
     }
-    const anyModalOpen = [
-        els.codeModal, els.sqlModal, els.tableModal, els.addColModal,
-        els.restModal, els.exposeModal, els.dsModal,
-        els.datasheetModal, els.deriveModal, els.schemaModal,
-        els.editRestModal, els.editDsModal, els.connectionModal,
-        els.authModal, els.logicModal
+    const anyOverlayModalOpen = [
+        els.addColModal, els.connectionModal, els.authModal
     ].some(m => m && !m.classList.contains("hidden"));
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "l" && !anyModalOpen && els.dsLocationInput) {
+    const anyModalOpen = anyOverlayModalOpen || isWorkspacePanelOpen();
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "l" && !anyOverlayModalOpen && els.dsLocationInput) {
         e.preventDefault();
         els.dsLocationInput.focus();
         els.dsLocationInput.select();
@@ -9063,11 +9430,14 @@ document.addEventListener("keydown", (e) => {
     }
 });
 
-els.modalClose.addEventListener("click", () => els.codeModal.classList.add("hidden"));
+els.modalClose.addEventListener("click", () => closeWorkspacePanel(els.codeModal));
 els.modalCommitBtn.addEventListener("click", handleModalSave);
 
 // SQL Connect / Edit modal events
-els.sqlModalClose.addEventListener("click", () => els.sqlModal.classList.add("hidden"));
+els.sqlModalClose.addEventListener("click", () => closeWorkspacePanel(els.sqlModal));
+if (els.sqlRenameBtn) {
+    els.sqlRenameBtn.addEventListener("click", () => void renameSqlDatasource());
+}
 els.sqlPresetSqlite.addEventListener("click", () => {
     els.sqlId.value = "extra-sqlite";
     els.sqlJdbcUrl.value = "jdbc:sqlite:db/extra.db";
@@ -9094,7 +9464,7 @@ els.sqlTestBtn.addEventListener("click", testSqlConnection);
 els.sqlConnectSubmit.addEventListener("click", submitConnectSql);
 
 // Create Table modal events
-els.tableModalClose.addEventListener("click", () => els.tableModal.classList.add("hidden"));
+els.tableModalClose.addEventListener("click", () => closeWorkspacePanel(els.tableModal));
 els.tableAddColBtn.addEventListener("click", () => addTableColumnRow());
 if (els.tableAddFkBtn) els.tableAddFkBtn.addEventListener("click", () => addTableFkRow());
 els.tableCreateSubmit.addEventListener("click", submitCreateTable);
@@ -9131,10 +9501,10 @@ els.addColSubmit.addEventListener("click", submitAddColumn);
 
 // Views modal events
 if (els.deriveModalClose) {
-    els.deriveModalClose.addEventListener("click", () => {
-        clearPendingModeSwitch();
-        els.deriveModal.classList.add("hidden");
-    });
+    els.deriveModalClose.addEventListener("click", () => closeWorkspacePanel(els.deriveModal));
+}
+if (els.deriveRenameBtn) {
+    els.deriveRenameBtn.addEventListener("click", () => void renameDerivedView());
 }
 if (els.deriveModeBtnSql) els.deriveModeBtnSql.addEventListener("click", () => void switchDeriveMode("SQL"));
 if (els.deriveModeBtnGraph) els.deriveModeBtnGraph.addEventListener("click", () => void switchDeriveMode("GRAPH"));
@@ -9160,7 +9530,7 @@ if (els.deriveDeleteBtn) {
 }
 
 // SQL Schema Management modal events
-if (els.schemaModalClose) els.schemaModalClose.addEventListener("click", () => els.schemaModal.classList.add("hidden"));
+if (els.schemaModalClose) els.schemaModalClose.addEventListener("click", () => closeWorkspacePanel(els.schemaModal));
 if (els.schemaTabBtnStructure) els.schemaTabBtnStructure.addEventListener("click", () => switchSchemaTab("structure"));
 if (els.schemaTabBtnLookups) els.schemaTabBtnLookups.addEventListener("click", () => switchSchemaTab("lookups"));
 if (els.schemaTabBtnMigrations) els.schemaTabBtnMigrations.addEventListener("click", () => switchSchemaTab("migrations"));
@@ -9195,25 +9565,31 @@ if (els.schemaMigExportBtn) els.schemaMigExportBtn.addEventListener("click", () 
 if (els.schemaMigDeployBtn) els.schemaMigDeployBtn.addEventListener("click", () => void deploySchemaMigrations());
 
 // Edit REST modal events
-if (els.editRestClose) els.editRestClose.addEventListener("click", () => els.editRestModal.classList.add("hidden"));
+if (els.editRestClose) els.editRestClose.addEventListener("click", () => closeWorkspacePanel(els.editRestModal));
+if (els.editRestRenameBtn) els.editRestRenameBtn.addEventListener("click", () => void renameRestDatasource());
 if (els.editRestSubmit) els.editRestSubmit.addEventListener("click", () => void submitEditRest());
 if (els.editRestDeleteBtn) els.editRestDeleteBtn.addEventListener("click", () => void deleteRestDatasource());
 
 // Edit Linked ds:// modal events
-if (els.editDsClose) els.editDsClose.addEventListener("click", () => els.editDsModal.classList.add("hidden"));
+if (els.editDsClose) els.editDsClose.addEventListener("click", () => closeWorkspacePanel(els.editDsModal));
+if (els.editDsRenameBtn) els.editDsRenameBtn.addEventListener("click", () => void renameExternalDsDatasource());
 if (els.editDsSubmit) els.editDsSubmit.addEventListener("click", () => void submitEditDs());
 if (els.editDsDeleteBtn) {
     els.editDsDeleteBtn.addEventListener("click", () => {
         if (state.dsEditingId) {
             const id = state.dsEditingId;
-            els.editDsModal.classList.add("hidden");
+            closeWorkspacePanel(els.editDsModal);
             void unlinkExternalDs(id);
         }
     });
 }
 
+// Edit Git Repo panel events
+if (els.editGitClose) els.editGitClose.addEventListener("click", () => closeWorkspacePanel(els.editGitModal));
+if (els.editGitRenameBtn) els.editGitRenameBtn.addEventListener("click", () => void renameGitRepository());
+
 // REST / OpenAPI modal events
-els.restModalClose.addEventListener("click", () => els.restModal.classList.add("hidden"));
+els.restModalClose.addEventListener("click", () => closeWorkspacePanel(els.restModal));
 els.restTabBtnOpenApi.addEventListener("click", () => switchRestModalTab("openapi"));
 els.restTabBtnManual.addEventListener("click", () => switchRestModalTab("manual"));
 els.oaPresetOpenAi.addEventListener("click", () => {
@@ -9253,7 +9629,7 @@ els.restLinkSubmit.addEventListener("click", submitLinkRest);
 
 // Share / Edit ds:// Resource modal events
 if (els.exposeModalClose) {
-    els.exposeModalClose.addEventListener("click", () => els.exposeModal.classList.add("hidden"));
+    els.exposeModalClose.addEventListener("click", () => closeWorkspacePanel(els.exposeModal));
 }
 if (els.exposeDatasourceSelect) {
     els.exposeDatasourceSelect.addEventListener("change", () => {
@@ -9299,7 +9675,7 @@ if (els.exposeSubmit) {
 
 // Link External ds:// Resource modal events
 if (els.dsModalClose) {
-    els.dsModalClose.addEventListener("click", () => els.dsModal.classList.add("hidden"));
+    els.dsModalClose.addEventListener("click", () => closeWorkspacePanel(els.dsModal));
 }
 if (els.dsDiscoverBtn) {
     els.dsDiscoverBtn.addEventListener("click", () => void discoverPeerResources());
@@ -9489,14 +9865,44 @@ function closeLiveStream() {
     }
 }
 
+function cancelPendingStreamRefresh() {
+    if (state.streamRefreshTimer !== null) {
+        window.clearTimeout(state.streamRefreshTimer);
+        state.streamRefreshTimer = null;
+    }
+}
+
+async function runWithRenameLiveGuard(task) {
+    cancelPendingStreamRefresh();
+    state.renameInFlight = true;
+    try {
+        return await task();
+    } finally {
+        cancelPendingStreamRefresh();
+        state.renameInFlight = false;
+    }
+}
+
 function handleIncomingStreamEvent(evt) {
     if (!evt || typeof evt !== "object") return;
     if (evt.type === "subscribed" || evt.type === "pong") return;
     state.streamEventCount += 1;
     updateStreamPill();
 
-    if (connectionState.disconnected || state.unloading) return;
+    if (connectionState.disconnected || state.unloading || state.renameInFlight) return;
     const eventType = String(evt.eventType || "");
+    if (eventType === "DATASOURCE_RENAMED") {
+        if (state.streamRefreshTimer !== null) {
+            window.clearTimeout(state.streamRefreshTimer);
+        }
+        state.streamRefreshTimer = window.setTimeout(() => {
+            state.streamRefreshTimer = null;
+            if (!state.renameInFlight) {
+                void loadCellInfo({ autoOpenDefault: false });
+            }
+        }, 180);
+        return;
+    }
     const activeDs = getActiveDatasourceId();
     const matchesActiveDs = Boolean(
         activeDs && evt.datasourceId && String(evt.datasourceId).toLowerCase() === activeDs.toLowerCase()
@@ -9639,7 +10045,7 @@ async function openLogicModal() {
         els.logicModalStatus.className = "inline-status hidden";
         els.logicModalStatus.textContent = "";
     }
-    els.logicModal.classList.remove("hidden");
+    openWorkspacePanel(els.logicModal);
     await refreshLogicModalData();
 }
 
@@ -9811,7 +10217,7 @@ if (els.logicRuntimeBtn) {
     els.logicRuntimeBtn.addEventListener("click", () => void openLogicModal());
 }
 if (els.logicModalClose) {
-    els.logicModalClose.addEventListener("click", () => els.logicModal.classList.add("hidden"));
+    els.logicModalClose.addEventListener("click", () => closeWorkspacePanel(els.logicModal));
 }
 if (els.logicRefreshBtn) {
     els.logicRefreshBtn.addEventListener("click", () => void refreshLogicModalData());
@@ -10082,6 +10488,18 @@ function renderLocationDatalist(info) {
     els.dsLocationDatalist.appendChild(frag);
 }
 
+function findRecordedRenameAdvisory(candidateId) {
+    const renames = state.cellInfo?.datasourceRenames || [];
+    const target = String(candidateId || "").trim().toLowerCase();
+    if (!target) return null;
+    for (const rec of renames) {
+        const oldId = String(rec.oldId || "").toLowerCase();
+        if (oldId === target) return rec;
+        if (rec.kind === "VIEW" && oldId === `views/${target}`) return rec;
+    }
+    return null;
+}
+
 async function openDatasourceTarget(dsIdArg, tableArg = null, options = {}) {
     const { displayUri = null, queryParams = null } = options;
     const info = state.cellInfo;
@@ -10113,6 +10531,10 @@ async function openDatasourceTarget(dsIdArg, tableArg = null, options = {}) {
         }
         const derived = viewsList.find(d => String(d.id).toLowerCase() === table.toLowerCase());
         if (!derived) {
+            const ren = findRecordedRenameAdvisory(`views/${table}`);
+            if (ren) {
+                return { ok: false, error: ren.advice || `View '${table}' was renamed to '${ren.newId}'.` };
+            }
             return { ok: false, error: `View '${table}' was not found in this Datasheet.` };
         }
         const loaded = await openDerivedTable(derived, { displayUri });
@@ -10123,6 +10545,10 @@ async function openDatasourceTarget(dsIdArg, tableArg = null, options = {}) {
         const restId = dsId.slice("rest:".length);
         const rs = (info.restDatasources || []).find(r => String(r.id).toLowerCase() === restId.toLowerCase());
         if (!rs) {
+            const ren = findRecordedRenameAdvisory(dsId);
+            if (ren) {
+                return { ok: false, error: ren.advice || `REST datasource '${dsId}' was renamed to '${ren.newId}'.` };
+            }
             return { ok: false, error: `REST datasource 'rest:${restId}' was not found in this Datasheet.` };
         }
         if (table && table.toLowerCase() === "operations" && (rs.operations || []).length > 0) {
@@ -10158,6 +10584,10 @@ async function openDatasourceTarget(dsIdArg, tableArg = null, options = {}) {
         const repoArg = dsId.slice("git:".length);
         const repo = (info.gitRepos || []).find(r => String(r).toLowerCase() === repoArg.toLowerCase());
         if (!repo) {
+            const ren = findRecordedRenameAdvisory(dsId);
+            if (ren) {
+                return { ok: false, error: ren.advice || `Git repository '${dsId}' was renamed to '${ren.newId}'.` };
+            }
             return { ok: false, error: `Git repository 'git:${repoArg}' was not found.` };
         }
         const virtualTables = ["Commits", "Branches", "Source_Files"];
@@ -10177,6 +10607,10 @@ async function openDatasourceTarget(dsIdArg, tableArg = null, options = {}) {
                 || String(d.datasourceId || "").toLowerCase() === dsLower
         );
         if (!linked) {
+            const ren = findRecordedRenameAdvisory(dsId);
+            if (ren) {
+                return { ok: false, error: ren.advice || `Linked external datasource '${dsId}' was renamed to '${ren.newId}'.` };
+            }
             return { ok: false, error: `Linked external datasource 'ds:${linkArg}' was not found in this Datasheet.` };
         }
         const tables = linked.tables || [];
@@ -10214,6 +10648,10 @@ async function openDatasourceTarget(dsIdArg, tableArg = null, options = {}) {
         return { ok: Boolean(loaded) };
     }
 
+    const ren = findRecordedRenameAdvisory(dsId);
+    if (ren) {
+        return { ok: false, error: ren.advice || `Datasource '${dsId}' was renamed to '${ren.newId}'.` };
+    }
     return { ok: false, error: `Datasource '${dsId}' was not found in the active Datasheet.` };
 }
 
@@ -10452,8 +10890,11 @@ async function navigateRemoteDsUri(parsed) {
     if (!previewRes.ok) {
         const peerMap = state.cellInfo?.peers || {};
         const knownPeer = Object.keys(peerMap).some(k => k.toLowerCase() === targetCellId.toLowerCase());
-        const errMsg = previewRes.data?.error || `Unable to resolve ${cleanUriNoQuery} (${previewRes.status}).`;
-        if (!knownPeer && typeof openLinkDsModal === "function") {
+        const isRenamed = previewRes.status === 410 || previewRes.data?.code === "DATASOURCE_RENAMED";
+        const errMsg = isRenamed
+            ? formatApiErrorMessage(previewRes.data, previewRes.status)
+            : (previewRes.data?.error || `Unable to resolve ${cleanUriNoQuery} (${previewRes.status}).`);
+        if (!isRenamed && !knownPeer && typeof openLinkDsModal === "function") {
             openLinkDsModal();
             if (els.dsResourceUri) {
                 els.dsResourceUri.value = raw;

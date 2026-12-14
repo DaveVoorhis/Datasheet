@@ -6,6 +6,7 @@ import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceConfig;
 import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
+import org.reldb.datasheet.cell.engine.datasheet.DatasourceRenamedException;
 import org.reldb.datasheet.cell.engine.datasheet.DatasheetManager;
 import org.reldb.datasheet.cell.engine.derived.DerivedDataService;
 import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceCatalog;
@@ -208,6 +209,7 @@ public class McpResourceProvider {
             info.put("derivedDatasources", derivedCatalog.listSummaries());
             info.put("exposedResources", exposedResourceService.listSummaries(config.cellId()));
             info.put("dsDatasources", externalDsCatalog.listSummaries());
+            info.put("datasourceRenames", datasheetManager.listDatasourceRenames());
             info.put("endpoints", endpointRegistry.listAll());
             info.put("gitRepos", gitManager.listRepositories());
             info.put("plugins", logicExecutor.listAvailablePlugins());
@@ -238,17 +240,31 @@ public class McpResourceProvider {
                 && "files".equalsIgnoreCase(segments.get(1))) {
             String repo = segments.getFirst().substring("git:".length());
             String filePath = String.join("/", segments.subList(2, segments.size()));
-            String content = gitManager.readFile(repo, filePath)
-                    .orElseThrow(() -> new IllegalArgumentException(
-                            "File not found in repo '" + repo + "': " + filePath));
-            String mime = filePath.endsWith(".json") ? "application/json" : "text/plain";
-            return List.of(Map.of("uri", rawUri, "mimeType", mime, "text", content));
+            try {
+                String content = gitManager.readFile(repo, filePath)
+                        .orElseThrow(() -> new IllegalArgumentException(
+                                "File not found in repo '" + repo + "': " + filePath));
+                String mime = filePath.endsWith(".json") ? "application/json" : "text/plain";
+                return List.of(Map.of("uri", rawUri, "mimeType", mime, "text", content));
+            } catch (IllegalArgumentException e) {
+                datasheetManager.findDatasourceRename("GIT", repo).ifPresent(rec -> {
+                    throw new DatasourceRenamedException(rec);
+                });
+                throw e;
+            }
         }
 
         if (segments.size() == 2 && "views".equalsIgnoreCase(segments.getFirst())) {
             String viewName = segments.get(1);
-            QueryResult qr = derivedDataService.listRows(viewName, 50, 0, null, null, null, null, null, true);
-            return List.of(jsonContent(rawUri, qr));
+            try {
+                QueryResult qr = derivedDataService.listRows(viewName, 50, 0, null, null, null, null, null, true);
+                return List.of(jsonContent(rawUri, qr));
+            } catch (IllegalArgumentException e) {
+                datasheetManager.findDatasourceRename("VIEW", viewName).ifPresent(rec -> {
+                    throw new DatasourceRenamedException(rec);
+                });
+                throw e;
+            }
         }
 
         if (segments.size() == 1 && "views".equalsIgnoreCase(segments.getFirst())) {
@@ -263,17 +279,28 @@ public class McpResourceProvider {
             String tableName = segments.get(1);
             String aspect = segments.get(2);
 
-            if ("schema".equalsIgnoreCase(aspect)) {
-                GridDataProvider provider = providerRegistry.resolve(dsId);
-                TableMetadata meta = provider.inspectTable(provider.canonicalizeDatasourceId(dsId), tableName);
-                return List.of(jsonContent(rawUri, meta));
-            }
-
-            if ("rows".equalsIgnoreCase(aspect)) {
-                GridDataProvider provider = providerRegistry.resolve(dsId);
-                String canonical = provider.canonicalizeDatasourceId(dsId);
-                QueryResult qr = provider.listRows(canonical, tableName, Map.of(), 50, 0, null, null, null, null, null, true);
-                return List.of(jsonContent(rawUri, qr));
+            if ("schema".equalsIgnoreCase(aspect) || "rows".equalsIgnoreCase(aspect)) {
+                try {
+                    GridDataProvider provider = providerRegistry.resolve(dsId);
+                    String canonical = provider.canonicalizeDatasourceId(dsId);
+                    if ("schema".equalsIgnoreCase(aspect)) {
+                        TableMetadata meta = provider.inspectTable(canonical, tableName);
+                        return List.of(jsonContent(rawUri, meta));
+                    }
+                    QueryResult qr = provider.listRows(canonical, tableName, Map.of(), 50, 0, null, null, null, null, null, true);
+                    return List.of(jsonContent(rawUri, qr));
+                } catch (IllegalArgumentException e) {
+                    if ("views".equalsIgnoreCase(dsId)) {
+                        datasheetManager.findDatasourceRename("VIEW", tableName).ifPresent(rec -> {
+                            throw new DatasourceRenamedException(rec);
+                        });
+                    } else {
+                        datasheetManager.findDatasourceRenameAnyKind(dsId).ifPresent(rec -> {
+                            throw new DatasourceRenamedException(rec);
+                        });
+                    }
+                    throw e;
+                }
             }
         }
 

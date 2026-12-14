@@ -43,6 +43,18 @@ public class DerivedDatasourceCatalog {
                 error)));
     }
 
+    public synchronized void renameEntry(String oldId, DerivedDatasourceConfig newConfig) {
+        Entry prev = findEntry(oldId)
+                .orElseThrow(() -> new IllegalArgumentException("Unknown view: " + oldId));
+        entries.remove(prev.config().id());
+        entries.put(newConfig.id(), new Entry(
+                newConfig,
+                prev.lastRefreshedAt(),
+                prev.lastRowCount(),
+                prev.lastError()));
+        log.info("Renamed view '{}' -> '{}'", prev.config().id(), newConfig.id());
+    }
+
     public boolean unregister(String id) {
         Optional<Entry> existing = findEntry(id);
         return existing.isPresent() && entries.remove(existing.get().config().id()) != null;

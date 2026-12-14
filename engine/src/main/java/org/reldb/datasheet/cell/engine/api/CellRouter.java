@@ -24,6 +24,8 @@ import org.reldb.datasheet.cell.engine.catalog.ForeignKeySpec;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
 import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
+import org.reldb.datasheet.cell.engine.datasheet.DatasourceRenameRecord;
+import org.reldb.datasheet.cell.engine.datasheet.DatasourceRenamedException;
 import org.reldb.datasheet.cell.engine.datasheet.DatasheetManager;
 import org.reldb.datasheet.cell.engine.datasheet.DatasheetManifest;
 import org.reldb.datasheet.cell.engine.derived.DerivedDataService;
@@ -209,9 +211,12 @@ public class CellRouter {
 
         // --- SQL Datasource & Grid Surface ---
         router.get("/api/v1/datasources").blockingHandler(blocking(this::handleListDatasources), false);
+        router.get("/api/v1/datasources/renames").blockingHandler(blocking(this::handleListDatasourceRenames), false);
+        router.post("/api/v1/datasources/rename").blockingHandler(blocking(this::handleRenameDatasource), false);
         router.post("/api/v1/datasources/test").blockingHandler(blocking(this::handleTestDatasource), false);
         router.post("/api/v1/datasources").blockingHandler(blocking(this::handleRegisterDatasource), false);
         router.get("/api/v1/datasources/:id/config").blockingHandler(blocking(this::handleGetDatasourceConfig), false);
+        router.post("/api/v1/datasources/:id/rename").blockingHandler(blocking(this::handleRenameSqlDatasource), false);
         router.patch("/api/v1/datasources/:id").blockingHandler(blocking(this::handleUpdateDatasourceConfig), false);
         router.put("/api/v1/datasources/:id").blockingHandler(blocking(this::handleUpdateDatasourceConfig), false);
         router.delete("/api/v1/datasources/:id").blockingHandler(blocking(this::handleUnregisterDatasource), false);
@@ -250,6 +255,7 @@ public class CellRouter {
         router.post("/api/v1/rest/preview-openapi").blockingHandler(blocking(this::handlePreviewOpenApi), false);
         router.post("/api/v1/rest/import-openapi").blockingHandler(blocking(this::handleImportOpenApiRestDatasource), false);
         router.get("/api/v1/rest/:id/config").blockingHandler(blocking(this::handleGetRestDatasourceConfig), false);
+        router.post("/api/v1/rest/:id/rename").blockingHandler(blocking(this::handleRenameRestDatasource), false);
         router.patch("/api/v1/rest/:id").blockingHandler(blocking(this::handleUpdateRestDatasource), false);
         router.put("/api/v1/rest/:id").blockingHandler(blocking(this::handleUpdateRestDatasource), false);
         router.delete("/api/v1/rest/:id").blockingHandler(blocking(this::handleUnregisterRestDatasource), false);
@@ -270,6 +276,7 @@ public class CellRouter {
         router.post("/api/v1/views/query").blockingHandler(blocking(this::handleQueryDerivedDatasource), false);
         router.post("/api/v1/views").blockingHandler(blocking(this::handleCreateDerivedDatasource), false);
         router.get("/api/v1/views/:id").blockingHandler(blocking(this::handleGetDerivedDatasource), false);
+        router.post("/api/v1/views/:id/rename").blockingHandler(blocking(this::handleRenameDerivedDatasource), false);
         router.patch("/api/v1/views/:id").blockingHandler(blocking(this::handleUpdateDerivedDatasource), false);
         router.put("/api/v1/views/:id").blockingHandler(blocking(this::handleUpdateDerivedDatasource), false);
         router.delete("/api/v1/views/:id").blockingHandler(blocking(this::handleDeleteDerivedDatasource), false);
@@ -303,6 +310,7 @@ public class CellRouter {
         router.post("/api/v1/ds/discover").blockingHandler(blocking(this::handleDiscoverPeerResources), false);
         router.post("/api/v1/ds/preview").blockingHandler(blocking(this::handlePreviewExternalDs), false);
         router.post("/api/v1/ds").blockingHandler(blocking(this::handleLinkExternalDs), false);
+        router.post("/api/v1/ds/:id/rename").blockingHandler(blocking(this::handleRenameExternalDs), false);
         router.patch("/api/v1/ds/:id").blockingHandler(blocking(this::handleUpdateExternalDs), false);
         router.post("/api/v1/ds/:id/refresh").blockingHandler(blocking(this::handleRefreshExternalDs), false);
         router.delete("/api/v1/ds/:id").blockingHandler(blocking(this::handleUnregisterExternalDs), false);
@@ -347,6 +355,8 @@ public class CellRouter {
         router.delete("/api/v1/logic/workers/:id").blockingHandler(blocking(this::handleRemoveWorker), false);
 
         router.get("/api/v1/logic/repos").blockingHandler(blocking(this::handleListRepos), false);
+        router.post("/api/v1/logic/repos/:repo/rename").blockingHandler(blocking(this::handleRenameGitRepo), false);
+        router.patch("/api/v1/logic/repos/:repo").blockingHandler(blocking(this::handleRenameGitRepo), false);
         router.get("/api/v1/logic/repos/:repo/tables").blockingHandler(blocking(this::handleListGitTables), false);
         router.get("/api/v1/logic/repos/:repo/tables/:table/schema").blockingHandler(blocking(this::handleGitTableSchema), false);
         router.get("/api/v1/logic/repos/:repo/commits").blockingHandler(blocking(this::handleListCommits), false);
@@ -493,6 +503,7 @@ public class CellRouter {
         info.put("derivedDatasources", derivedCatalog.listSummaries());
         info.put("exposedResources", exposedResourceService.listSummaries(config.cellId()));
         info.put("dsDatasources", externalDsCatalog.listSummaries());
+        info.put("datasourceRenames", datasheetManager.listDatasourceRenames());
         info.put("endpoints", endpointRegistry.listAll());
         info.put("openapiUrl", "/api/v1/endpoints/openapi.json");
         info.put("mcp", Map.of(
@@ -934,11 +945,144 @@ public class CellRouter {
         }
     }
 
+    private void handleListDatasourceRenames(RoutingContext ctx) {
+        JsonSupport.sendJson(ctx, 200, Map.of(
+                "datasheetId", datasheetManager.getActiveId(),
+                "renames", datasheetManager.listDatasourceRenames()));
+    }
+
+    private void handleRenameDatasource(RoutingContext ctx) {
+        try {
+            iamService.requireAdmin();
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String kind = textOrNull(body, "kind");
+            String oldId = firstText(body, "oldId", "id", "datasourceId");
+            String newId = firstText(body, "newId", "newName");
+            Map<String, Object> result = datasheetManager.renameDatasource(kind, oldId, newId);
+            publishDatasourceRenamedEvent(result);
+            JsonSupport.sendJson(ctx, 200, result);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = (e.getMessage() != null && e.getMessage().toLowerCase().contains("not found")) ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleRenameSqlDatasource(RoutingContext ctx) {
+        executeScopedRename(ctx, "SQL", ctx.pathParam("id"));
+    }
+
+    private void handleRenameRestDatasource(RoutingContext ctx) {
+        executeScopedRename(ctx, "REST", ctx.pathParam("id"));
+    }
+
+    private void handleRenameExternalDs(RoutingContext ctx) {
+        executeScopedRename(ctx, "DS", ctx.pathParam("id"));
+    }
+
+    private void handleRenameDerivedDatasource(RoutingContext ctx) {
+        executeScopedRename(ctx, "VIEW", ctx.pathParam("id"));
+    }
+
+    private void handleRenameGitRepo(RoutingContext ctx) {
+        executeScopedRename(ctx, "GIT", ctx.pathParam("repo"));
+    }
+
+    private void executeScopedRename(RoutingContext ctx, String kind, String oldId) {
+        try {
+            iamService.requireAdmin();
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String newId = firstText(body, "newId", "newName", "id", "name");
+            Map<String, Object> result = datasheetManager.renameDatasource(kind, oldId, newId);
+            publishDatasourceRenamedEvent(result);
+            JsonSupport.sendJson(ctx, 200, result);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            if (rejectIfDatasourceRenamed(ctx, kind, oldId)) {
+                return;
+            }
+            int code = (e.getMessage() != null && e.getMessage().startsWith("Unknown")) ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void publishDatasourceRenamedEvent(Map<String, Object> result) {
+        if (eventBus != null && "renamed".equals(result.get("status"))) {
+            String dsId = String.valueOf(result.getOrDefault("datasourceId", result.get("newId")));
+            eventBus.publish("DATASOURCE_RENAMED", dsId, String.valueOf(result.get("oldId")));
+        }
+    }
+
+    private boolean rejectIfDatasourceRenamed(RoutingContext ctx, String kind, String requestedId) {
+        if (requestedId == null || requestedId.isBlank()) {
+            return false;
+        }
+        Optional<DatasourceRenameRecord> recOpt = (kind == null || kind.isBlank())
+                ? datasheetManager.findDatasourceRenameAnyKind(requestedId)
+                : datasheetManager.findDatasourceRename(kind, requestedId);
+        if (recOpt.isEmpty()) {
+            return false;
+        }
+        sendDatasourceRenamedAdvice(ctx, recOpt.get());
+        return true;
+    }
+
+    private void sendDatasourceRenamedAdvice(RoutingContext ctx, DatasourceRenameRecord rec) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("error", rec.adviceMessage());
+        payload.put("code", "DATASOURCE_RENAMED");
+        payload.put("kind", rec.kind());
+        payload.put("oldId", rec.oldId());
+        payload.put("newId", rec.newId());
+        payload.put("renamedAt", rec.renamedAt());
+        payload.put("advice", "Update your reference from '" + rec.oldId() + "' to '" + rec.newId() + "'.");
+        JsonSupport.sendJson(ctx, 410, payload);
+    }
+
+    private void sendMissingOrRenamedError(
+            RoutingContext ctx,
+            String kind,
+            String requestedId,
+            int fallbackStatus,
+            String message) {
+        if (rejectIfDatasourceRenamed(ctx, kind, requestedId)) {
+            return;
+        }
+        JsonSupport.sendError(ctx, fallbackStatus, message);
+    }
+
+    private boolean rejectIfDatasourceIdRenamed(RoutingContext ctx, String fullDatasourceId, String table) {
+        if (fullDatasourceId == null || fullDatasourceId.isBlank()) {
+            return false;
+        }
+        String lower = fullDatasourceId.toLowerCase();
+        if (DerivedDatasourceConfig.DATASOURCE_ID.equalsIgnoreCase(fullDatasourceId) && table != null && !table.isBlank()) {
+            return rejectIfDatasourceRenamed(ctx, "VIEW", table);
+        }
+        if (lower.startsWith("rest:")) {
+            return rejectIfDatasourceRenamed(ctx, "REST", fullDatasourceId);
+        }
+        if (lower.startsWith("ds:")) {
+            return rejectIfDatasourceRenamed(ctx, "DS", fullDatasourceId);
+        }
+        if (lower.startsWith("git:")) {
+            return rejectIfDatasourceRenamed(ctx, "GIT", fullDatasourceId);
+        }
+        return rejectIfDatasourceRenamed(ctx, "SQL", fullDatasourceId);
+    }
+
     private void handleRegisterDatasource(RoutingContext ctx) {
         iamService.requireAdmin();
         try {
             DatasourceConfig ds = JsonSupport.readBody(ctx, DatasourceConfig.class);
             catalog.register(ds);
+            datasheetManager.clearRenameRecord("SQL", ds.id());
             datasheetManager.persistActive();
             JsonSupport.sendJson(ctx, 201, Map.of("status", "registered", "id", ds.id()));
         } catch (IllegalArgumentException e) {
@@ -963,7 +1107,7 @@ public class CellRouter {
             out.put("maxPoolSize", cfg.maxPoolSize());
             JsonSupport.sendJson(ctx, 200, out);
         } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 404, e.getMessage());
+            sendMissingOrRenamedError(ctx, "SQL", id, 404, e.getMessage());
         }
     }
 
@@ -1001,6 +1145,16 @@ public class CellRouter {
 
             DatasourceConfig updated = new DatasourceConfig(id, jdbcUrl, username, password, driver, readOnly, maxPoolSize);
             catalog.register(updated);
+            String newId = firstText(body, "newId", "newName");
+            if (newId != null && !newId.equals(id)) {
+                Map<String, Object> renameRes = datasheetManager.renameDatasource("SQL", id, newId);
+                publishDatasourceRenamedEvent(renameRes);
+                Map<String, Object> out = new LinkedHashMap<>(renameRes);
+                out.put("readOnly", updated.readOnly());
+                out.put("driverClassName", updated.driverClassName() == null ? "" : updated.driverClassName());
+                JsonSupport.sendJson(ctx, 200, out);
+                return;
+            }
             datasheetManager.persistActive();
             JsonSupport.sendJson(ctx, 200, Map.of(
                     "status", "updated",
@@ -1008,7 +1162,7 @@ public class CellRouter {
                     "readOnly", updated.readOnly(),
                     "driverClassName", updated.driverClassName() == null ? "" : updated.driverClassName()));
         } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 404, e.getMessage());
+            sendMissingOrRenamedError(ctx, "SQL", id, catalog.exists(id) ? 400 : 404, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         }
@@ -1019,7 +1173,7 @@ public class CellRouter {
         String id = ctx.pathParam("id");
         boolean removed = catalog.unregister(id);
         if (!removed) {
-            JsonSupport.sendError(ctx, 404, "Datasource not found: " + id);
+            sendMissingOrRenamedError(ctx, "SQL", id, 404, "Datasource not found: " + id);
             return;
         }
         datasheetManager.persistActive();
@@ -1032,7 +1186,7 @@ public class CellRouter {
             List<String> tables = filterReadableTables(id, introspector.listTables(id));
             JsonSupport.sendJson(ctx, 200, Map.of("datasourceId", id, "tables", tables));
         } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 404, e.getMessage());
+            sendMissingOrRenamedError(ctx, "SQL", id, 404, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
@@ -1053,7 +1207,7 @@ public class CellRouter {
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 400, e.getMessage());
+            sendMissingOrRenamedError(ctx, "SQL", id, 400, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
@@ -1115,7 +1269,7 @@ public class CellRouter {
             TableMetadata metadata = enrichSchema(introspector.inspectTable(id, table));
             JsonSupport.sendJson(ctx, 200, metadata);
         } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 404, e.getMessage());
+            sendMissingOrRenamedError(ctx, "SQL", id, 404, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
@@ -1246,7 +1400,7 @@ public class CellRouter {
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 404, e.getMessage());
+            sendMissingOrRenamedError(ctx, "SQL", id, 404, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
@@ -1265,7 +1419,7 @@ public class CellRouter {
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 404, e.getMessage());
+            sendMissingOrRenamedError(ctx, "SQL", id, 404, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
@@ -1520,7 +1674,7 @@ public class CellRouter {
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 400, e.getMessage());
+            sendMissingOrRenamedError(ctx, "SQL", id, 400, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
@@ -1556,7 +1710,7 @@ public class CellRouter {
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 400, e.getMessage());
+            sendMissingOrRenamedError(ctx, "SQL", id, 400, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
@@ -1573,6 +1727,7 @@ public class CellRouter {
             iamService.requireAdmin();
             RestDatasourceConfig cfg = JsonSupport.readBody(ctx, RestDatasourceConfig.class);
             restCatalog.register(cfg);
+            datasheetManager.clearRenameRecord("REST", cfg.id());
             datasheetManager.persistActive();
             JsonSupport.sendJson(ctx, 201, Map.of(
                     "status", "registered",
@@ -1620,6 +1775,7 @@ public class CellRouter {
             RestDatasourceConfig cfg = OpenApiImporter.fromOpenApi(
                     id, baseUrl, authType, authToken, authHeader, spec, options);
             restCatalog.register(cfg);
+            datasheetManager.clearRenameRecord("REST", cfg.id());
             datasheetManager.persistActive();
             JsonSupport.sendJson(ctx, 201, Map.of(
                     "status", "imported",
@@ -1662,7 +1818,7 @@ public class CellRouter {
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 404, e.getMessage());
+            sendMissingOrRenamedError(ctx, "REST", id, 404, e.getMessage());
         }
     }
 
@@ -1727,6 +1883,18 @@ public class CellRouter {
                     existing.id(), baseUrl, authType, authToken, authHeader,
                     defaultHeaders, resources, operations, readOnly);
             restCatalog.register(updated);
+            String newId = firstText(body, "newId", "newName");
+            if (newId != null && !RestDatasourceCatalog.normalizeId(newId).equals(updated.id())) {
+                Map<String, Object> renameRes = datasheetManager.renameDatasource("REST", updated.id(), newId);
+                publishDatasourceRenamedEvent(renameRes);
+                Map<String, Object> out = new LinkedHashMap<>(renameRes);
+                out.put("baseUrl", updated.baseUrl());
+                out.put("readOnly", updated.readOnly());
+                out.put("resources", updated.resources().stream().map(RestResourceMapping::name).toList());
+                out.put("operations", updated.operations().stream().map(RestActionMapping::name).toList());
+                JsonSupport.sendJson(ctx, 200, out);
+                return;
+            }
             datasheetManager.persistActive();
 
             JsonSupport.sendJson(ctx, 200, Map.of(
@@ -1740,7 +1908,7 @@ public class CellRouter {
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 404, e.getMessage());
+            sendMissingOrRenamedError(ctx, "REST", id, restCatalog.contains(id) ? 400 : 404, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         }
@@ -1810,7 +1978,7 @@ public class CellRouter {
         try {
             iamService.requireAdmin();
             if (!restCatalog.unregister(id)) {
-                JsonSupport.sendError(ctx, 404, "REST datasource not found: " + id);
+                sendMissingOrRenamedError(ctx, "REST", id, 404, "REST datasource not found: " + id);
                 return;
             }
             datasheetManager.persistActive();
@@ -1829,7 +1997,7 @@ public class CellRouter {
                     "datasourceId", normDs,
                     "resources", resources));
         } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 404, e.getMessage());
+            sendMissingOrRenamedError(ctx, "REST", id, 404, e.getMessage());
         }
     }
 
@@ -1843,7 +2011,7 @@ public class CellRouter {
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 404, e.getMessage());
+            sendMissingOrRenamedError(ctx, "REST", id, 404, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 502, e.getMessage());
         }
@@ -1867,7 +2035,7 @@ public class CellRouter {
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 404, e.getMessage());
+            sendMissingOrRenamedError(ctx, "REST", id, 404, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 502, e.getMessage());
         }
@@ -1908,7 +2076,7 @@ public class CellRouter {
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 404, e.getMessage());
+            sendMissingOrRenamedError(ctx, "REST", id, 404, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 502, e.getMessage());
         }
@@ -1930,7 +2098,7 @@ public class CellRouter {
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 404, e.getMessage());
+            sendMissingOrRenamedError(ctx, "REST", id, 404, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 502, e.getMessage());
         }
@@ -2004,6 +2172,7 @@ public class CellRouter {
                 return;
             }
             DerivedDatasourceConfig saved = derivedDataService.createOrUpdate(cfg, refresh);
+            datasheetManager.clearRenameRecord("VIEW", saved.id());
             datasheetManager.persistActive();
             Map<String, Object> out = new LinkedHashMap<>(
                     DerivedDatasourceCatalog.summaryMap(derivedCatalog.findEntry(saved.id()).orElseThrow()));
@@ -2021,7 +2190,7 @@ public class CellRouter {
         derivedCatalog.findEntry(id)
                 .ifPresentOrElse(
                         entry -> JsonSupport.sendJson(ctx, 200, DerivedDatasourceCatalog.summaryMap(entry)),
-                        () -> JsonSupport.sendError(ctx, 404, "View not found: " + id));
+                        () -> sendMissingOrRenamedError(ctx, "VIEW", id, 404, "View not found: " + id));
     }
 
     private void handleUpdateDerivedDatasource(RoutingContext ctx) {
@@ -2075,6 +2244,20 @@ public class CellRouter {
                     sql, primaryKeyColumn, materialized, editable, readOnly, description,
                     defMode, graph, qbe);
             derivedDataService.createOrUpdate(updated, refresh);
+            String newId = firstText(body, "newId", "newName");
+            if (newId != null && !DerivedDatasourceConfig.normalizeId(newId).equals(updated.id())) {
+                Map<String, Object> renameRes = datasheetManager.renameDatasource("VIEW", updated.id(), newId);
+                publishDatasourceRenamedEvent(renameRes);
+                String finalViewId = String.valueOf(renameRes.get("bareNewId"));
+                Map<String, Object> out = new LinkedHashMap<>(
+                        DerivedDatasourceCatalog.summaryMap(derivedCatalog.findEntry(finalViewId).orElseThrow()));
+                out.put("status", "renamed");
+                out.put("oldId", renameRes.get("oldId"));
+                out.put("newId", renameRes.get("newId"));
+                out.put("updatedReferences", renameRes.get("updatedReferences"));
+                JsonSupport.sendJson(ctx, 200, out);
+                return;
+            }
             datasheetManager.persistActive();
 
             Map<String, Object> out = new LinkedHashMap<>(
@@ -2085,7 +2268,7 @@ public class CellRouter {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
             int code = e.getMessage() != null && e.getMessage().startsWith("Unknown view") ? 404 : 400;
-            JsonSupport.sendError(ctx, code, e.getMessage());
+            sendMissingOrRenamedError(ctx, "VIEW", id, code, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         }
@@ -2096,7 +2279,7 @@ public class CellRouter {
         try {
             iamService.requireAdmin();
             if (!derivedDataService.delete(id)) {
-                JsonSupport.sendError(ctx, 404, "View not found: " + id);
+                sendMissingOrRenamedError(ctx, "VIEW", id, 404, "View not found: " + id);
                 return;
             }
             datasheetManager.persistActive();
@@ -2125,7 +2308,7 @@ public class CellRouter {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
             int code = e.getMessage() != null && e.getMessage().startsWith("Unknown view") ? 404 : 400;
-            JsonSupport.sendError(ctx, code, e.getMessage());
+            sendMissingOrRenamedError(ctx, "VIEW", id, code, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
@@ -2140,7 +2323,7 @@ public class CellRouter {
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 404, e.getMessage());
+            sendMissingOrRenamedError(ctx, "VIEW", id, 404, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
@@ -2158,7 +2341,7 @@ public class CellRouter {
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 400, e.getMessage());
+            sendMissingOrRenamedError(ctx, "VIEW", id, 400, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
@@ -2428,6 +2611,8 @@ public class CellRouter {
             }
             String peerBaseUrl = textOrNull(body, "peerBaseUrl");
             JsonSupport.sendJson(ctx, 200, externalDsDataService.preview(rawUri, peerBaseUrl));
+        } catch (DatasourceRenamedException e) {
+            sendResourceException(ctx, e, 410);
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         } catch (Exception e) {
@@ -2450,6 +2635,7 @@ public class CellRouter {
             String description = textOrNull(body, "description");
 
             ExternalDsConfig cfg = externalDsDataService.link(id, rawUri, peerBaseUrl, readOnly, description);
+            datasheetManager.clearRenameRecord("DS", cfg.id());
             datasheetManager.persistActive();
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("status", "linked");
@@ -2464,6 +2650,8 @@ public class CellRouter {
             out.put("allowQuery", cfg.allowQuery());
             out.put("description", cfg.description());
             JsonSupport.sendJson(ctx, 201, out);
+        } catch (DatasourceRenamedException e) {
+            sendResourceException(ctx, e, 410);
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         } catch (Exception e) {
@@ -2496,6 +2684,12 @@ public class CellRouter {
             if (body.path("refresh").asBoolean(false)) {
                 updated = externalDsDataService.refresh(id);
             }
+            String newId = firstText(body, "newId", "newName");
+            if (newId != null && !ExternalDsCatalog.normalizeId(newId).equals(updated.id())) {
+                Map<String, Object> renameRes = datasheetManager.renameDatasource("DS", updated.id(), newId);
+                publishDatasourceRenamedEvent(renameRes);
+                updated = externalDsCatalog.get(String.valueOf(renameRes.get("bareNewId")));
+            }
             datasheetManager.persistActive();
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("status", "updated");
@@ -2513,7 +2707,7 @@ public class CellRouter {
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 404, e.getMessage());
+            sendMissingOrRenamedError(ctx, "DS", id, 404, e.getMessage());
         } catch (Exception e) {
             sendResourceException(ctx, e, 400);
         }
@@ -2542,7 +2736,7 @@ public class CellRouter {
         try {
             iamService.requireAdmin();
             if (!externalDsCatalog.unregister(id)) {
-                JsonSupport.sendError(ctx, 404, "External ds:// datasource not found: " + id);
+                sendMissingOrRenamedError(ctx, "DS", id, 404, "External ds:// datasource not found: " + id);
                 return;
             }
             datasheetManager.persistActive();
@@ -2561,6 +2755,9 @@ public class CellRouter {
                     "datasourceId", normDs,
                     "tables", tables));
         } catch (Exception e) {
+            if (!externalDsCatalog.contains(id) && rejectIfDatasourceRenamed(ctx, "DS", id)) {
+                return;
+            }
             sendResourceException(ctx, e, 502);
         }
     }
@@ -2573,6 +2770,9 @@ public class CellRouter {
             TableMetadata meta = enrichSchema(externalDsDataService.inspectTable(id, table));
             JsonSupport.sendJson(ctx, 200, meta);
         } catch (Exception e) {
+            if (!externalDsCatalog.contains(id) && rejectIfDatasourceRenamed(ctx, "DS", id)) {
+                return;
+            }
             sendResourceException(ctx, e, 502);
         }
     }
@@ -2588,6 +2788,9 @@ public class CellRouter {
                     q.cursor(), q.sortBy(), q.sortDir(), q.filter(), q.filterColumn(), q.includeTotal());
             JsonSupport.sendJson(ctx, 200, result);
         } catch (Exception e) {
+            if (!externalDsCatalog.contains(id) && rejectIfDatasourceRenamed(ctx, "DS", id)) {
+                return;
+            }
             sendResourceException(ctx, e, 502);
         }
     }
@@ -2623,6 +2826,9 @@ public class CellRouter {
             QueryResult result = externalDsDataService.executeQuery(id, sql, params.toArray());
             JsonSupport.sendJson(ctx, 200, result);
         } catch (Exception e) {
+            if (!externalDsCatalog.contains(id) && rejectIfDatasourceRenamed(ctx, "DS", id)) {
+                return;
+            }
             sendResourceException(ctx, e, 502);
         }
     }
@@ -2638,6 +2844,19 @@ public class CellRouter {
     }
 
     private static void sendResourceException(RoutingContext ctx, Exception e, int defaultStatus) {
+        if (e instanceof DatasourceRenamedException ren) {
+            DatasourceRenameRecord rec = ren.getRenameRecord();
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("error", rec.adviceMessage());
+            payload.put("code", "DATASOURCE_RENAMED");
+            payload.put("kind", rec.kind());
+            payload.put("oldId", rec.oldId());
+            payload.put("newId", rec.newId());
+            payload.put("renamedAt", rec.renamedAt());
+            payload.put("advice", "Update your reference from '" + rec.oldId() + "' to '" + rec.newId() + "'.");
+            JsonSupport.sendJson(ctx, 410, payload);
+            return;
+        }
         if (e instanceof RemoteRejectionException rej) {
             Map<String, Object> err = new LinkedHashMap<>();
             err.put("status", "REJECTED");
@@ -3036,6 +3255,10 @@ public class CellRouter {
 
     private void handleListGitTables(RoutingContext ctx) {
         String repo = ctx.pathParam("repo");
+        if (gitManager.listRepositories().stream().noneMatch(r -> r.equalsIgnoreCase(repo))) {
+            sendMissingOrRenamedError(ctx, "GIT", repo, 404, "Unknown Git repository: " + repo);
+            return;
+        }
         JsonSupport.sendJson(ctx, 200, Map.of(
                 "repo", repo,
                 "tables", GitGridSchemas.virtualTables()));
@@ -3045,12 +3268,16 @@ public class CellRouter {
         String repo = ctx.pathParam("repo");
         String table = ctx.pathParam("table");
         try {
+            if (gitManager.listRepositories().stream().noneMatch(r -> r.equalsIgnoreCase(repo))) {
+                sendMissingOrRenamedError(ctx, "GIT", repo, 404, "Unknown Git repository: " + repo);
+                return;
+            }
             iamService.requireTablePermission("git:" + repo, table, "read");
             JsonSupport.sendJson(ctx, 200, enrichSchema(GitGridSchemas.schemaFor(repo, table)));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 404, e.getMessage());
+            sendMissingOrRenamedError(ctx, "GIT", repo, 404, e.getMessage());
         }
     }
 
@@ -3063,7 +3290,7 @@ public class CellRouter {
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 404, e.getMessage());
+            sendMissingOrRenamedError(ctx, "GIT", repo, 404, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
@@ -3077,7 +3304,7 @@ public class CellRouter {
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 404, e.getMessage());
+            sendMissingOrRenamedError(ctx, "GIT", repo, 404, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
@@ -3092,7 +3319,7 @@ public class CellRouter {
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 404, e.getMessage());
+            sendMissingOrRenamedError(ctx, "GIT", repo, 404, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
@@ -3130,7 +3357,7 @@ public class CellRouter {
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 400, e.getMessage());
+            sendMissingOrRenamedError(ctx, "GIT", repo, 400, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
@@ -3318,6 +3545,9 @@ public class CellRouter {
             int code = (e.getMessage() != null && e.getMessage().toLowerCase().contains("disabled")) ? 409 : 500;
             JsonSupport.sendError(ctx, code, e.getMessage());
         } catch (IllegalArgumentException e) {
+            if (rejectIfDatasourceIdRenamed(ctx, datasourceId, table)) {
+                return;
+            }
             JsonSupport.sendError(ctx, 400, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
@@ -3361,6 +3591,9 @@ public class CellRouter {
             int code = (e.getMessage() != null && e.getMessage().toLowerCase().contains("disabled")) ? 409 : 500;
             JsonSupport.sendError(ctx, code, e.getMessage());
         } catch (IllegalArgumentException e) {
+            if (rejectIfDatasourceIdRenamed(ctx, datasourceId, table)) {
+                return;
+            }
             JsonSupport.sendError(ctx, 400, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
@@ -3390,6 +3623,9 @@ public class CellRouter {
             int code = (e.getMessage() != null && e.getMessage().toLowerCase().contains("disabled")) ? 409 : 500;
             JsonSupport.sendError(ctx, code, e.getMessage());
         } catch (IllegalArgumentException e) {
+            if (rejectIfDatasourceIdRenamed(ctx, datasourceId, table)) {
+                return;
+            }
             JsonSupport.sendError(ctx, 400, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());

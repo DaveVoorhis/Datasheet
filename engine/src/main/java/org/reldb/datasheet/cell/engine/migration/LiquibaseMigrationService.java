@@ -1912,6 +1912,33 @@ public class LiquibaseMigrationService {
         return history.stream().filter(r -> !r.pruned()).toList();
     }
 
+    public void renameDatasourceMigrations(String oldDatasourceId, String newDatasourceId) {
+        if (migrationsRoot == null || oldDatasourceId == null || newDatasourceId == null) {
+            return;
+        }
+        String oldSlug = sanitizeSlug(oldDatasourceId);
+        String newSlug = sanitizeSlug(newDatasourceId);
+        if (oldSlug.equals(newSlug)) {
+            return;
+        }
+        synchronized (lockFor(oldDatasourceId)) {
+            synchronized (lockFor(newDatasourceId)) {
+                Path oldDir = migrationsRoot.resolve(oldSlug).normalize();
+                Path newDir = migrationsRoot.resolve(newSlug).normalize();
+                if (Files.exists(oldDir) && !Files.exists(newDir)) {
+                    try {
+                        Files.createDirectories(migrationsRoot);
+                        Files.move(oldDir, newDir);
+                    } catch (IOException e) {
+                        throw new IllegalStateException(
+                                "Failed moving Liquibase migrations from '" + oldDatasourceId
+                                        + "' to '" + newDatasourceId + "': " + e.getMessage(), e);
+                    }
+                }
+            }
+        }
+    }
+
     private Object lockFor(String datasourceId) {
         return locks.computeIfAbsent(datasourceId, k -> new Object());
     }

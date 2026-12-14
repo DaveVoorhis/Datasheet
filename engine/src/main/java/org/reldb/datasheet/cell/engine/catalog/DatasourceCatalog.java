@@ -351,6 +351,55 @@ public class DatasourceCatalog implements AutoCloseable {
         return entries.containsKey(datasourceId);
     }
 
+    public boolean existsIgnoreCase(String datasourceId) {
+        if (datasourceId == null) {
+            return false;
+        }
+        return entries.keySet().stream().anyMatch(k -> k.equalsIgnoreCase(datasourceId.trim()));
+    }
+
+    public synchronized DatasourceConfig rename(String oldId, String newId) {
+        if (oldId == null || oldId.isBlank()) {
+            throw new IllegalArgumentException("Source datasource id must not be blank");
+        }
+        if (newId == null || newId.isBlank()) {
+            throw new IllegalArgumentException("New datasource id must not be blank");
+        }
+        String cleanOld = oldId.trim();
+        String cleanNew = newId.trim();
+        if ("views".equalsIgnoreCase(cleanNew)
+                || "cell:system".equalsIgnoreCase(cleanNew)
+                || cleanNew.toLowerCase(Locale.ROOT).startsWith("rest:")
+                || cleanNew.toLowerCase(Locale.ROOT).startsWith("ds:")
+                || cleanNew.toLowerCase(Locale.ROOT).startsWith("git:")) {
+            throw new IllegalArgumentException("Reserved or prefixed SQL datasource id: " + cleanNew);
+        }
+        Entry existing = entries.get(cleanOld);
+        if (existing == null) {
+            throw new IllegalArgumentException("Unknown datasource: " + cleanOld);
+        }
+        if (cleanOld.equals(cleanNew)) {
+            return existing.config();
+        }
+        if (!cleanOld.equalsIgnoreCase(cleanNew) && existsIgnoreCase(cleanNew)) {
+            throw new IllegalArgumentException("SQL datasource already exists: " + cleanNew);
+        }
+        DatasourceConfig oldCfg = existing.config();
+        DatasourceConfig updated = new DatasourceConfig(
+                cleanNew,
+                oldCfg.jdbcUrl(),
+                oldCfg.username(),
+                oldCfg.password(),
+                oldCfg.driverClassName(),
+                oldCfg.readOnly(),
+                oldCfg.maxPoolSize(),
+                oldCfg.xaDataSourceClassName(),
+                oldCfg.xaProperties());
+        register(updated);
+        unregister(cleanOld);
+        return updated;
+    }
+
     public List<DatasourceConfig> listConfigs() {
         return entries.values().stream()
                 .map(Entry::config)

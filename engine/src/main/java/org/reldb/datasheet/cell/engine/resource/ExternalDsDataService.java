@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
+import org.reldb.datasheet.cell.engine.datasheet.DatasourceRenameRecord;
+import org.reldb.datasheet.cell.engine.datasheet.DatasourceRenamedException;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.engine.execution.PluginHook;
 import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
@@ -728,6 +730,17 @@ public class ExternalDsDataService {
         if (status == 422 || "REJECTED".equalsIgnoreCase(statusFlag)) {
             String column = parsed.get("column") != null ? String.valueOf(parsed.get("column")) : null;
             throw new RemoteRejectionException(422, column, message);
+        }
+        if (status == 410) {
+            Object oldId = parsed.get("oldId");
+            Object newId = parsed.get("newId");
+            if (oldId != null && newId != null) {
+                String kind = parsed.get("kind") != null ? String.valueOf(parsed.get("kind")) : "SQL";
+                String renamedAt = parsed.get("renamedAt") != null ? String.valueOf(parsed.get("renamedAt")) : null;
+                throw new DatasourceRenamedException(new DatasourceRenameRecord(
+                        kind, String.valueOf(oldId), String.valueOf(newId), renamedAt));
+            }
+            throw new IllegalArgumentException(message);
         }
         if (status == 403) throw new SecurityException(message);
         if (status == 409) throw new IllegalStateException(message);

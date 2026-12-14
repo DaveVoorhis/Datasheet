@@ -40,7 +40,8 @@ public record DatasheetManifest(
         @JsonProperty("hooks") List<PluginHook> hooks,
         @JsonProperty("endpoints") List<EndpointDefinition> endpoints,
         @JsonProperty("peers") List<CellRegistry.PeerCell> peers,
-        @JsonProperty("lookups") List<ColumnLookupConfig> lookups) {
+        @JsonProperty("lookups") List<ColumnLookupConfig> lookups,
+        @JsonProperty("datasourceRenames") List<DatasourceRenameRecord> datasourceRenames) {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -73,6 +74,28 @@ public record DatasheetManifest(
         endpoints = endpoints == null ? List.of() : List.copyOf(endpoints);
         peers = peers == null ? List.of() : List.copyOf(peers);
         lookups = lookups == null ? List.of() : List.copyOf(lookups);
+        datasourceRenames = datasourceRenames == null ? List.of() : List.copyOf(datasourceRenames);
+    }
+
+    public DatasheetManifest(
+            String id,
+            String name,
+            String description,
+            String createdAt,
+            String updatedAt,
+            List<DatasourceConfig> sqlDatasources,
+            List<RestDatasourceConfig> restDatasources,
+            List<ExternalDsConfig> dsDatasources,
+            List<DerivedDatasourceConfig> derivedDatasources,
+            List<GitRepoSpec> gitRepos,
+            List<ExposedDatasourceResource> exposedResources,
+            List<PluginHook> hooks,
+            List<EndpointDefinition> endpoints,
+            List<CellRegistry.PeerCell> peers,
+            List<ColumnLookupConfig> lookups) {
+        this(id, name, description, createdAt, updatedAt,
+                sqlDatasources, restDatasources, dsDatasources, derivedDatasources,
+                gitRepos, exposedResources, hooks, endpoints, peers, lookups, List.of());
     }
 
     public DatasheetManifest(
@@ -100,7 +123,7 @@ public record DatasheetManifest(
         return new DatasheetManifest(
                 id, name, description, now, now,
                 List.of(), List.of(), List.of(), List.of(),
-                List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
+                List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
     }
 
     /**
@@ -138,7 +161,7 @@ public record DatasheetManifest(
         return new DatasheetManifest(
                 id, name, description, createdAt, updatedAt,
                 safeSql, safeRest, dsDatasources, derivedDatasources,
-                gitRepos, exposedResources, hooks, endpoints, peers, lookups);
+                gitRepos, exposedResources, hooks, endpoints, peers, lookups, datasourceRenames);
     }
 
     private static boolean isSensitiveHeader(String name) {

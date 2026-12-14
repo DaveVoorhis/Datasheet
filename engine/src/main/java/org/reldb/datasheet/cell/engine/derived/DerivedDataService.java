@@ -159,6 +159,72 @@ public class DerivedDataService implements AutoCloseable {
         return catalog.findEntry(key).orElseThrow();
     }
 
+    public synchronized DerivedDatasourceConfig rename(String oldId, String newId) throws Exception {
+        String cleanOld = DerivedDatasourceConfig.normalizeId(oldId);
+        String cleanNew = DerivedDatasourceConfig.normalizeId(newId);
+        if (cleanNew.isBlank() || !SAFE_IDENTIFIER.matcher(cleanNew.replace('-', '_')).matches()) {
+            throw new IllegalArgumentException("Invalid view name: " + newId);
+        }
+        DerivedDatasourceConfig existing = catalog.get(cleanOld);
+        String actualOld = existing.id();
+        if (actualOld.equals(cleanNew)) {
+            return existing;
+        }
+        if (!actualOld.equalsIgnoreCase(cleanNew) && catalog.contains(cleanNew)) {
+            throw new IllegalArgumentException("View already exists: " + cleanNew);
+        }
+
+        DerivedDatasourceConfig renamed = new DerivedDatasourceConfig(
+                cleanNew,
+                existing.kind(),
+                existing.sourceDatasourceId(),
+                existing.inputs(),
+                existing.sql(),
+                existing.primaryKeyColumn(),
+                existing.materialized(),
+                existing.editable(),
+                existing.readOnly(),
+                existing.description(),
+                existing.definitionMode(),
+                existing.graph(),
+                existing.qbe());
+
+        if (existing.materialized()) {
+            materializedCatalog.checkpointSqliteIfOpen(actualOld);
+            materializedCatalog.unregister(actualOld);
+            Path oldDb = materializedDbPath(actualOld);
+            Path newDb = materializedDbPath(cleanNew);
+            if (Files.exists(oldDb)) {
+                if (newDb.getParent() != null) {
+                    Files.createDirectories(newDb.getParent());
+                }
+                if (!oldDb.toAbsolutePath().normalize().equals(newDb.toAbsolutePath().normalize())) {
+                    Files.move(oldDb, newDb, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+                try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + newDb.toAbsolutePath())) {
+                    try (Statement st = conn.createStatement()) {
+                        if (actualOld.equalsIgnoreCase(cleanNew)) {
+                            String tmpName = "__ds_rename_" + System.nanoTime();
+                            st.executeUpdate("ALTER TABLE " + quoteId(actualOld) + " RENAME TO " + quoteId(tmpName));
+                            st.executeUpdate("ALTER TABLE " + quoteId(tmpName) + " RENAME TO " + quoteId(cleanNew));
+                        } else {
+                            st.executeUpdate("ALTER TABLE " + quoteId(actualOld) + " RENAME TO " + quoteId(cleanNew));
+                        }
+                    }
+                }
+            }
+            catalog.renameEntry(actualOld, renamed);
+            if (Files.exists(newDb)) {
+                ensureMaterializedRegistered(renamed);
+            } else {
+                materialize(renamed);
+            }
+        } else {
+            catalog.renameEntry(actualOld, renamed);
+        }
+        return renamed;
+    }
+
     public boolean delete(String id) {
         String key = DerivedDatasourceConfig.normalizeId(id);
         materializedCatalog.unregister(key);

@@ -14,7 +14,7 @@ It unifies relational databases (accessed via standard JDBC/ODBC drivers with Li
 | **Cell API** | The uniform REST-over-HTTP(S) surface exposed by every Cell for Datasheet workspaces, SQL/REST/`ds://`/Programmatic/View datasources, migrations, lookups, `cell:system` grids, hosted endpoints, Git grids, logic hooks, peers, and transactions. |
 | **Cell SDK** | The contract library (`org.reldb.datasheet.cell.sdk`) defining `CellPlugin`, `DatasourcePlugin`, `RestEndpointPlugin`, `DatasourceRequest`/`DatasourceResponse`, `EndpointRequest`/`EndpointResponse`, `LookupOption`, and the `CellContext` membrane API. |
 | **Cell Logic** | Version-controlled business rules, dynamic lookup providers, validators, programmatic datasource implementations, and REST endpoint handlers (Java JARs/sources compiled dynamically per Git commit, plus Python and Node.js worker runtimes). |
-| **Cell URI** | Location-transparent addressing using `ds://<cell-id>/<resource>` (e.g., `ds://local-cell/datasheets/default`, `ds://local-cell/demo-sqlite/Inventory`, `ds://local-cell/prog:fx-rates/ExchangeRates`, `ds://local-cell/resources/inventory-feed`, `ds://local-cell/endpoints/quotes/SKU-1001?qty=4`, or `ds://local-cell/rest:partner/products`). |
+| **Cell URI** | Location-transparent addressing using `ds://<cell-id>/<resource>` (e.g., `ds://local-cell/datasheets/default`, `ds://local-cell/inventory-sqlite/Inventory`, `ds://local-cell/prog:fx-rates/ExchangeRates`, `ds://local-cell/resources/inventory-feed`, `ds://local-cell/endpoints/quotes/SKU-1001?qty=4`, or `ds://local-cell/rest:partner/products`). |
 
 ## Repository Layout
 
@@ -64,7 +64,7 @@ mvn -pl engine test -Dtest=WebUiPlaywrightTest
 
 ## Run the Vertical Slice Prototype
 
-Start a local Cell Engine (automatically seeds multiple examples across every datasource type: two FK-linked SQLite databases [`demo-sqlite` with `Inventory`, `Locations`, `Suppliers`, `StockLevels`, `Orders`, `OrderItems`, plus `finance-sqlite` with `CostCenters`, `Budgets`, `Invoices`], two REST connectors [`rest:inventory-api`, `rest:cell-directory`], two exposed `ds://` feeds & two linked `ds://` datasources [`ds:shared-finance`, `ds:shared-notes`], three programmatic datasources [`prog:fx-rates`, `prog:fx-rates-eur`, `prog:work-notes`], four Derived Views [`low-stock-alerts` SQL, `orders-pipeline` Graph, `budget-utilization-qbe` QBE, `inventory-eur-rates` cross-source SQL+Programmatic], two JGit repositories [`git:cell-logic` containing `PriceGuardPlugin.java` & `endpoints.json`, plus `git:ops-policies`], `PriceGuardPlugin` attached to `Inventory.price`, and 8 hosted REST endpoints):
+Start a local Cell Engine (automatically seeds multiple examples across every datasource type: two FK-linked SQLite databases [`inventory-sqlite` with `Inventory`, `Locations`, `Suppliers`, `StockLevels`, `Orders`, `OrderItems`, plus `finance-sqlite` with `CostCenters`, `Budgets`, `Invoices`], two REST connectors [`rest:inventory-api`, `rest:cell-directory`], two exposed `ds://` feeds & two linked `ds://` datasources [`ds:shared-finance`, `ds:shared-notes`], three programmatic datasources [`prog:fx-rates`, `prog:fx-rates-eur`, `prog:work-notes`], four Derived Views [`low-stock-alerts` SQL, `orders-pipeline` Graph, `budget-utilization-qbe` QBE, `inventory-eur-rates` cross-source SQL+Programmatic], two JGit repositories [`git:cell-logic` containing `PriceGuardPlugin.java` & `endpoints.json`, plus `git:ops-policies`], `PriceGuardPlugin` attached to `Inventory.price`, and 8 hosted REST endpoints):
 
 ```bash
 java -jar engine/target/datasheet-engine-0.1.0-SNAPSHOT-all.jar
@@ -75,7 +75,7 @@ By default, starting `CellEngineMain` automatically opens **http://localhost:808
 - **Datasource Renaming & Stale-Reference Advisories:** Rename any datasource type (**SQL**, **REST**, **`ds://`**, **Programmatic**, **View**, or **Git**) directly from its **Edit** toolbar panel (or via `/api/v1/*/rename` and MCP `rename_datasource`). Renaming automatically updates internal references across Views (SQL, Relational Graph, and QBE definitions + materialized SQLite `.db` files/tables), Shared `ds://` resources, plugin hooks, column lookups, hosted endpoints (including Git `endpoints.json`), and Liquibase migration folders. Rename mappings are recorded in the Datasheet manifest (and viewable under **Manage → Recorded Datasource Renames**), so stale REST, peer `ds://`, MCP, or location-bar references to old names receive an HTTP `410 Gone` (`DATASOURCE_RENAMED`) advisory naming the replacement datasource.
 - **Live Streaming Sync & Binary Wire Protocols:** Look at the **Live: WS** status pill above the grid—changes made via REST, MCP, hosted endpoints, or peer Cells push over `/api/v1/ws/grid` (with automatic SSE `/api/v1/stream/events` fallback) and refresh the grid automatically; click the pill to pause/resume. Data/query/endpoint routes also support **CBOR** (`application/cbor`) and **MessagePack** (`application/msgpack`) via `Content-Type`, `Accept`, or `?format=cbor|msgpack`.
 - **Datasheet Workspaces:** Switch between persisted Datasheets in the sidebar dropdown, click **+ New** to create a blank or cloned workspace, or click **Manage** to rename, mount an existing directory, export (with secrets redacted), import, or delete workspaces.
-- **Edit, Lookups & Validate Live:** Edit a `price` cell in `demo-sqlite / Inventory` by <= 20% and click **Commit Changes** (or press `Enter` / `Cmd+S`) to save to SQLite; increasing `price` by > 20% is intercepted by `PriceGuardPlugin` and rejected with HTTP `422`. Columns backed by foreign keys or manual lookups (`STATIC`, `TABLE`, `CODE`) render dropdown selectors and resolve display labels in the grid. Deleting rows (individually or via multi-row **Select all** / **Delete selected**) prompts for confirmation; use **Discard** to revert staged changes, or `Escape` inside a cell to revert that cell. If the server disconnects, a recovery modal preserves unsaved edits until connectivity returns.
+- **Edit, Lookups & Validate Live:** Edit a `price` cell in `inventory-sqlite / Inventory` by <= 20% and click **Commit Changes** (or press `Enter` / `Cmd+S`) to save to SQLite; increasing `price` by > 20% is intercepted by `PriceGuardPlugin` and rejected with HTTP `422`. Columns backed by foreign keys or manual lookups (`STATIC`, `TABLE`, `CODE`) render dropdown selectors and resolve display labels in the grid. Deleting rows (individually or via multi-row **Select all** / **Delete selected**) prompts for confirmation; use **Discard** to revert staged changes, or `Escape` inside a cell to revert that cell. If the server disconnects, a recovery modal preserves unsaved edits until connectivity returns.
 - **Insert Rows Inline:** Click **+ Add Row** to add an editable row directly at the bottom of the grid with typed inputs, lookup dropdowns, boolean checkboxes, and JSON modal support—commit a single row with `✓`, remove it with `×`, or batch it with cell edits via **Commit Changes (N)**.
 - **Spreadsheet Grid Controls & Pagination:**
   - **Sort, Arrange & Filter:** Click any column header (`ASC` → `DESC` → unsorted) or `Shift+Click` for multi-column sorting (type-aware for numbers, booleans, dates, and natural strings, keeping blanks at the bottom), then click **Arrange sorted** to move sorted columns side-by-side on the left in precedence order. Press `/` to search all columns, or use the per-column **Filters** row (`!exclude`, `=null`/`!null`, `>`, `>=`, `<`, `<=`, `=`, `!=`, `min..max`, and boolean/lookup dropdowns).
@@ -104,16 +104,16 @@ curl http://localhost:8080/api/v1/cell/info
 curl http://localhost:8080/api/v1/datasheets
 
 # Reflect unified schema & attached plugins for Inventory
-curl http://localhost:8080/api/v1/datasources/demo-sqlite/tables/Inventory/schema
+curl http://localhost:8080/api/v1/datasources/inventory-sqlite/tables/Inventory/schema
 
 # Attempt a >20% price hike (rejected with HTTP 422 by PriceGuardPlugin)
-curl -i -X PATCH http://localhost:8080/api/v1/datasources/demo-sqlite/tables/Inventory/rows/1 \
+curl -i -X PATCH http://localhost:8080/api/v1/datasources/inventory-sqlite/tables/Inventory/rows/1 \
   -H "Content-Type: application/json" \
   -d '{"price": 99.99}'
 
 # Request rows encoded as binary CBOR or MessagePack
-curl -s "http://localhost:8080/api/v1/datasources/demo-sqlite/tables/Inventory/rows?format=cbor" --output rows.cbor
-curl -s -H "Accept: application/msgpack" http://localhost:8080/api/v1/datasources/demo-sqlite/tables/Inventory/rows --output rows.mpk
+curl -s "http://localhost:8080/api/v1/datasources/inventory-sqlite/tables/Inventory/rows?format=cbor" --output rows.cbor
+curl -s -H "Accept: application/msgpack" http://localhost:8080/api/v1/datasources/inventory-sqlite/tables/Inventory/rows --output rows.mpk
 
 # Call a hosted PLUGIN REST endpoint (GET with path & query parameters)
 curl "http://localhost:8080/endpoints/quotes/SKU-1001?qty=4&discount=0.10"
@@ -143,7 +143,7 @@ curl -N "http://localhost:8080/api/v1/stream/events"
 # Distributed 2PC across local XA/JDBC branches & peer Cells
 TX_ID=$(curl -s -X POST http://localhost:8080/api/v1/transactions -H "Content-Type: application/json" -d '{}' | jq -r .txId)
 curl -X POST http://localhost:8080/api/v1/transactions/$TX_ID/enlist -H "Content-Type: application/json" -d '{"participantUri": "ds://peer-cell"}'
-curl -X POST http://localhost:8080/api/v1/datasources/demo-sqlite/tables/Inventory/rows -H "Content-Type: application/json" -H "X-Datasheet-Tx: $TX_ID" -d '{"sku":"SKU-2PC","name":"Distributed Item","category":"Hardware","price":50,"stock":10,"status":"Active"}'
+curl -X POST http://localhost:8080/api/v1/datasources/inventory-sqlite/tables/Inventory/rows -H "Content-Type: application/json" -H "X-Datasheet-Tx: $TX_ID" -d '{"sku":"SKU-2PC","name":"Distributed Item","category":"Hardware","price":50,"stock":10,"status":"Active"}'
 curl -X POST http://localhost:8080/api/v1/transactions/$TX_ID/prepare -H "Content-Type: application/json" -d '{}'
 curl -X POST http://localhost:8080/api/v1/transactions/$TX_ID/commit -H "Content-Type: application/json" -d '{}'
 
@@ -167,17 +167,17 @@ curl -X POST http://localhost:8080/api/v1/programmatic/work-notes/tables/WorkNot
   -H "Content-Type: application/json" \
   -d '{"title": "Inspect FK orders", "owner": "alice", "priority": "HIGH", "completed": false}'
 
-# Expose demo-sqlite as a ds:// resource and inspect cell:system tables
+# Expose inventory-sqlite as a ds:// resource and inspect cell:system tables
 curl -X POST http://localhost:8080/api/v1/resources \
   -H "Content-Type: application/json" \
-  -d '{"datasourceId": "demo-sqlite", "resourceName": "inventory-feed", "includedTables": ["Inventory"]}'
+  -d '{"datasourceId": "inventory-sqlite", "resourceName": "inventory-feed", "includedTables": ["Inventory"]}'
 curl http://localhost:8080/api/v1/system/tables
 
 # View Git commit history as a grid result set
 curl http://localhost:8080/api/v1/logic/repos/cell-logic/commits
 
 # Rename a datasource (SQL, REST, DS, VIEW, or GIT), update internal references, and inspect recorded renames
-curl -X POST http://localhost:8080/api/v1/datasources/demo-sqlite/rename \
+curl -X POST http://localhost:8080/api/v1/datasources/inventory-sqlite/rename \
   -H "Content-Type: application/json" \
   -d '{"newId": "inventory-db"}'
 curl http://localhost:8080/api/v1/datasources/renames
@@ -277,7 +277,7 @@ DATASHEET_JS_WORKER_URL=http://localhost:9092 \
 | `DATASHEET_HOST` | `0.0.0.0` | HTTP bind address (`127.0.0.1` when `--mcp-stdio` is active) |
 | `DATASHEET_PORT` | `8080` | HTTP listen port (`0` ephemeral when `--mcp-stdio` is active and unset) |
 | `DATASHEET_DATA_DIR` | `.datasheet-data` | Root data directory storing `datasheets/<id>/` directories (`manifest.json`, `db/`, `repos/`, `derived/`, `migrations/`), `datasheets/registry.json`, `iam-policies.json`, and compiled artifact caches |
-| `DATASHEET_BOOTSTRAP_DEMO` | `true` | Seed multi-datasource demo (`demo-sqlite`, `finance-sqlite`, `rest:*`, `ds:*`, `prog:*`, 4 SQL/Graph/QBE Views, `git:cell-logic` & `git:ops-policies`, and 8 endpoints) on startup |
+| `DATASHEET_BOOTSTRAP_DEMO` | `true` | Seed multi-datasource demo (`inventory-sqlite`, `finance-sqlite`, `rest:*`, `ds:*`, `prog:*`, 4 SQL/Graph/QBE Views, `git:cell-logic` & `git:ops-policies`, and 8 endpoints) on startup |
 | `DATASHEET_WORKER_URL` | *(empty — in-process)* | Comma-separated base URL(s) of `ds-runtime-jvm` container worker(s) |
 | `DATASHEET_PYTHON_WORKER_URL` | *(empty)* | Comma-separated base URL(s) of `ds-runtime-python` worker(s) |
 | `DATASHEET_JS_WORKER_URL` | *(empty)* | Comma-separated base URL(s) of `ds-runtime-js` worker(s) |

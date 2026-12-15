@@ -40,7 +40,7 @@ import java.util.Map;
 /**
  * Seeds the multi-datasource default Datasheet vertical slice covering every datasource type:
  * <ul>
- *     <li>SQL ({@code demo-sqlite} with 6 FK-linked tables and {@code finance-sqlite} with 3 FK-linked tables).</li>
+ *     <li>SQL ({@code inventory-sqlite} with 6 FK-linked tables and {@code finance-sqlite} with 3 FK-linked tables).</li>
  *     <li>Git-as-a-Database ({@code git:cell-logic} and {@code git:ops-policies}).</li>
  *     <li>Hosted REST endpoints + {@link PluginHook} ({@code PriceGuardPlugin} on {@code Inventory.price}).</li>
  *     <li>Programmatic datasources ({@code prog:fx-rates} [RO USD], {@code prog:fx-rates-eur} [RO EUR], and {@code prog:work-notes} [RW]).</li>
@@ -53,7 +53,7 @@ import java.util.Map;
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class DemoBootstrapper {
 
-    public static final String DEMO_DATASOURCE_ID = "demo-sqlite";
+    public static final String DEMO_DATASOURCE_ID = "inventory-sqlite";
     public static final String DEMO_FINANCE_DATASOURCE_ID = "finance-sqlite";
     public static final String DEMO_TABLE_NAME = "Inventory";
     public static final String DEMO_REPO_NAME = "cell-logic";
@@ -124,7 +124,7 @@ public final class DemoBootstrapper {
                   "pathTemplate": "/quotes/:sku",
                   "handlerKind": "PLUGIN",
                   "pluginName": "InventoryQuotePlugin",
-                  "datasourceId": "demo-sqlite",
+                  "datasourceId": "inventory-sqlite",
                   "defaultParams": { "qty": "1", "discount": "0" },
                   "description": "Compute itemized quote for a SKU using InventoryQuotePlugin"
                 },
@@ -134,7 +134,7 @@ public final class DemoBootstrapper {
                   "pathTemplate": "/quotes/:sku/price",
                   "handlerKind": "PLUGIN",
                   "pluginName": "InventoryQuotePlugin",
-                  "datasourceId": "demo-sqlite",
+                  "datasourceId": "inventory-sqlite",
                   "description": "Update SKU price through hook-guarded CellContext.updateRow",
                   "requestSchema": {
                     "type": "object",
@@ -149,7 +149,7 @@ public final class DemoBootstrapper {
                   "method": "GET",
                   "pathTemplate": "/inventory/low-stock",
                   "handlerKind": "SQL",
-                  "datasourceId": "demo-sqlite",
+                  "datasourceId": "inventory-sqlite",
                   "sqlTemplate": "SELECT id, sku, name, category, price, stock, status FROM Inventory WHERE stock <= :threshold ORDER BY stock ASC",
                   "defaultParams": { "threshold": 50 },
                   "description": "Declarative SQL endpoint returning items with stock <= :threshold"
@@ -159,7 +159,7 @@ public final class DemoBootstrapper {
                   "method": "GET",
                   "pathTemplate": "/inventory/items",
                   "handlerKind": "TABLE_RESOURCE",
-                  "datasourceId": "demo-sqlite",
+                  "datasourceId": "inventory-sqlite",
                   "tableName": "Inventory",
                   "description": "List Inventory rows as a REST collection"
                 },
@@ -168,7 +168,7 @@ public final class DemoBootstrapper {
                   "method": "GET",
                   "pathTemplate": "/inventory/items/:id",
                   "handlerKind": "TABLE_RESOURCE",
-                  "datasourceId": "demo-sqlite",
+                  "datasourceId": "inventory-sqlite",
                   "tableName": "Inventory",
                   "description": "Fetch a single Inventory row by primary key"
                 },
@@ -177,7 +177,7 @@ public final class DemoBootstrapper {
                   "method": "POST",
                   "pathTemplate": "/inventory/items",
                   "handlerKind": "TABLE_RESOURCE",
-                  "datasourceId": "demo-sqlite",
+                  "datasourceId": "inventory-sqlite",
                   "tableName": "Inventory",
                   "description": "Create an Inventory item through hook-guarded INSERT"
                 },
@@ -186,7 +186,7 @@ public final class DemoBootstrapper {
                   "method": "PUT",
                   "pathTemplate": "/inventory/items/:id",
                   "handlerKind": "TABLE_RESOURCE",
-                  "datasourceId": "demo-sqlite",
+                  "datasourceId": "inventory-sqlite",
                   "tableName": "Inventory",
                   "description": "Update an Inventory item through hook-guarded PUT"
                 },
@@ -195,7 +195,7 @@ public final class DemoBootstrapper {
                   "method": "DELETE",
                   "pathTemplate": "/inventory/items/:id",
                   "handlerKind": "TABLE_RESOURCE",
-                  "datasourceId": "demo-sqlite",
+                  "datasourceId": "inventory-sqlite",
                   "tableName": "Inventory",
                   "description": "Delete an Inventory item through hook-guarded DELETE"
                 }
@@ -608,7 +608,7 @@ public final class DemoBootstrapper {
                 # Warehouse Reorder Policy
 
                 - Maintain safety stock above `reorder_point` across all Locations.
-                - Price edits exceeding 20% in `demo-sqlite / Inventory` require supervisor sign-off.
+                - Price edits exceeding 20% in `inventory-sqlite / Inventory` require supervisor sign-off.
                 """);
         v1Files.put("plugins/promo_guard.py", """
                 class PromoDiscountGuard:
@@ -768,7 +768,7 @@ public final class DemoBootstrapper {
         String cellId = (ctx.cellId() == null || ctx.cellId().isBlank()) ? "local-cell" : ctx.cellId();
         ExposedResourceService exposed = ctx.exposedResourceService();
         if (exposed != null) {
-            // Keep demo-sqlite unexposed by default so demo-sqlite UI workflows keep direct SQL sharing semantics,
+            // Keep inventory-sqlite unexposed by default so inventory-sqlite UI workflows keep direct SQL sharing semantics,
             // while exposing finance-sqlite and programmatic prog:work-notes as ready-to-use ds:// feeds.
             if (exposed.listAll().stream().noneMatch(r -> "finance-feed".equalsIgnoreCase(r.resourceName()))) {
                 exposed.expose(cellId, new ExposedResourceRequest(
@@ -989,7 +989,7 @@ public final class DemoBootstrapper {
                     true,
                     false,
                     true,
-                    "Cross-source View joining SQL Inventory (demo-sqlite) with programmatic prog:fx-rates (EUR)",
+                    "Cross-source View joining SQL Inventory (inventory-sqlite) with programmatic prog:fx-rates (EUR)",
                     DerivedDefinitionMode.SQL,
                     null,
                     null), true);

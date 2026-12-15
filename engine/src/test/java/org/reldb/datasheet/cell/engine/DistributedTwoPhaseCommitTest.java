@@ -68,7 +68,7 @@ class DistributedTwoPhaseCommitTest {
             assertEquals(201, postTxJson(http, baseA + "/api/v1/datasources/xa-h2/tables/Ledger/rows", tx1,
                     Map.of("name", "XA Entry 1")).statusCode());
             // Remote SQLite insert on Cell B with X-Datasheet-Tx: tx1
-            assertEquals(201, postTxJson(http, baseB + "/api/v1/datasources/demo-sqlite/tables/Inventory/rows", tx1,
+            assertEquals(201, postTxJson(http, baseB + "/api/v1/datasources/inventory-sqlite/tables/Inventory/rows", tx1,
                     Map.of("sku", "SKU-2PC-1", "name", "Remote TX Item", "category", "Hardware", "price", 150, "stock", 5, "status", "Active")).statusCode());
 
             // Verify uncommitted writes are NOT visible outside tx1
@@ -90,7 +90,7 @@ class DistributedTwoPhaseCommitTest {
             assertEquals("COMMITTED", commit1Json.get("participantStates").get("ds://part-cell").asText());
 
             assertTrue(get(http, baseA + "/api/v1/datasources/xa-h2/tables/Ledger/rows").body().contains("XA Entry 1"));
-            assertTrue(get(http, baseB + "/api/v1/datasources/demo-sqlite/tables/Inventory/rows").body().contains("SKU-2PC-1"));
+            assertTrue(get(http, baseB + "/api/v1/datasources/inventory-sqlite/tables/Inventory/rows").body().contains("SKU-2PC-1"));
 
             // 2. Rollback scenario: tx2 writes on both cells, then Coordinator rolls back
             String tx2 = JsonSupport.MAPPER.readTree(postJson(http, baseA + "/api/v1/transactions", Map.of()).body())
@@ -100,7 +100,7 @@ class DistributedTwoPhaseCommitTest {
 
             assertEquals(201, postTxJson(http, baseA + "/api/v1/datasources/xa-h2/tables/Ledger/rows", tx2,
                     Map.of("name", "XA Rollback Entry")).statusCode());
-            assertEquals(201, postTxJson(http, baseB + "/api/v1/datasources/demo-sqlite/tables/Inventory/rows", tx2,
+            assertEquals(201, postTxJson(http, baseB + "/api/v1/datasources/inventory-sqlite/tables/Inventory/rows", tx2,
                     Map.of("sku", "SKU-2PC-RB", "name", "Rolled Back Item", "category", "Hardware", "price", 99, "stock", 2, "status", "Active")).statusCode());
 
             HttpResponse<String> rb2 = postJson(http, baseA + "/api/v1/transactions/" + tx2 + "/rollback", Map.of());
@@ -108,7 +108,7 @@ class DistributedTwoPhaseCommitTest {
             assertEquals("ROLLED_BACK", JsonSupport.MAPPER.readTree(rb2.body()).get("state").asText());
 
             assertFalse(get(http, baseA + "/api/v1/datasources/xa-h2/tables/Ledger/rows").body().contains("XA Rollback Entry"));
-            assertFalse(get(http, baseB + "/api/v1/datasources/demo-sqlite/tables/Inventory/rows").body().contains("SKU-2PC-RB"));
+            assertFalse(get(http, baseB + "/api/v1/datasources/inventory-sqlite/tables/Inventory/rows").body().contains("SKU-2PC-RB"));
 
             // 3. Auto-abort on participant prepare failure: tx3 marked aborted on Cell B -> Prepare returns 409 & rolls back Cell A
             String tx3 = JsonSupport.MAPPER.readTree(postJson(http, baseA + "/api/v1/transactions", Map.of()).body())

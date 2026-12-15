@@ -31,7 +31,7 @@ class CellEngineIntegrationTest {
 
             // 1. Verify schema introspection + attached plugin metadata
             HttpResponse<String> schemaRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/demo-sqlite/tables/Inventory/schema"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/inventory-sqlite/tables/Inventory/schema"))
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, schemaRes.statusCode());
@@ -42,7 +42,7 @@ class CellEngineIntegrationTest {
 
             // 2. Verify valid price update (+11% -> approved)
             HttpResponse<String> okPatch = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/demo-sqlite/tables/Inventory/rows/1"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/inventory-sqlite/tables/Inventory/rows/1"))
                             .header("Content-Type", "application/json")
                             .method("PATCH", HttpRequest.BodyPublishers.ofString("{\"price\": 50.00}"))
                             .build(),
@@ -54,7 +54,7 @@ class CellEngineIntegrationTest {
 
             // 3. Verify excessive price increase (+100% -> rejected by PriceGuardPlugin with HTTP 422)
             HttpResponse<String> rejectedPatch = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/demo-sqlite/tables/Inventory/rows/1"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/inventory-sqlite/tables/Inventory/rows/1"))
                             .header("Content-Type", "application/json")
                             .method("PATCH", HttpRequest.BodyPublishers.ofString("{\"price\": 99.99}"))
                             .build(),
@@ -65,7 +65,7 @@ class CellEngineIntegrationTest {
             assertTrue(rejBody.get("reason").asText().contains("20%"));
 
             // 4. Verify RestCellContext (used by containerized workers) can query the Cell over REST
-            RestCellContext restCtx = new RestCellContext("test-cell", baseUrl, "demo-sqlite");
+            RestCellContext restCtx = new RestCellContext("test-cell", baseUrl, "inventory-sqlite");
             QueryResult checkPrice = restCtx.executeQuery("SELECT price FROM Inventory WHERE id = ?", 1);
             assertEquals(1, checkPrice.rowCount());
             assertEquals(50.0, checkPrice.getValue(0, "price").asDouble(), 0.001);

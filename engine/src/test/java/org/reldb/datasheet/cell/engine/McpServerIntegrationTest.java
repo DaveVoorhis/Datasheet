@@ -149,9 +149,9 @@ class McpServerIntegrationTest {
             assertFalse(sqlRes.path("isError").asBoolean());
             assertEquals(1, sqlRes.path("structuredContent").path("rowCount").asInt());
 
-            // 8. Verify hook guardrails on demo-sqlite / Inventory via MCP
+            // 8. Verify hook guardrails on inventory-sqlite / Inventory via MCP
             JsonNode rejectedPrice = callTool(http, mcpUrl, sessionId, 11, "update_row", Map.of(
-                    "datasourceId", "demo-sqlite",
+                    "datasourceId", "inventory-sqlite",
                     "tableName", "Inventory",
                     "primaryKey", "1",
                     "updates", Map.of("price", 99.99)));
@@ -279,10 +279,10 @@ class McpServerIntegrationTest {
             assertFalse(restRows.path("isError").asBoolean());
             assertEquals("Ship MCP", restRows.path("structuredContent").path("rows").get(0).path("title").asText());
 
-            // 2. Expose demo-sqlite on Cell A, then discover & link it on Cell B via MCP
+            // 2. Expose inventory-sqlite on Cell A, then discover & link it on Cell B via MCP
             callTool(http, mcpA, null, 3, "expose_resource", Map.of(
                     "action", "expose",
-                    "datasourceId", "demo-sqlite",
+                    "datasourceId", "inventory-sqlite",
                     "resourceName", "inv-share"));
 
             JsonNode discovered = callTool(http, mcpB, null, 4, "discover_peer_resources", Map.of(

@@ -168,10 +168,12 @@ class DatasheetAndDerivedIntegrationTest {
             assertEquals(1, derivedRows.path("rows").size());
             assertEquals("Engineering", derivedRows.path("rows").get(0).path("dept").asText());
 
-            // Switching back to 'default' brings back demo-sqlite and Inventory
+            // Switching back to 'default' brings back inventory-sqlite and Inventory
             postJson(http, baseUrl + "/api/v1/datasheets/default/activate", 200, Map.of());
             JsonNode afterSwitch = getJson(http, baseUrl + "/api/v1/cell/info");
-            assertEquals("demo-sqlite", afterSwitch.path("datasources").get(0).path("id").asText());
+            List<String> defaultDsIds = new java.util.ArrayList<>();
+            afterSwitch.path("datasources").forEach(ds -> defaultDsIds.add(ds.path("id").asText()));
+            assertTrue(defaultDsIds.contains("inventory-sqlite"), "Expected inventory-sqlite in " + defaultDsIds);
         }
     }
 
@@ -214,13 +216,13 @@ class DatasheetAndDerivedIntegrationTest {
                             "listPath", "/suppliers",
                             "primaryKeyField", "sku"))));
 
-            // 2. Preview CROSS_SOURCE_SQL joining demo-sqlite.Inventory + rest:vendors.Suppliers
+            // 2. Preview CROSS_SOURCE_SQL joining inventory-sqlite.Inventory + rest:vendors.Suppliers
             Map<String, Object> crossSpec = new LinkedHashMap<>();
             crossSpec.put("id", "inv-with-vendor");
             crossSpec.put("kind", "CROSS_SOURCE_SQL");
             crossSpec.put("primaryKeyColumn", "id");
             crossSpec.put("inputs", List.of(
-                    Map.of("alias", "inv", "datasourceId", "demo-sqlite", "tableName", "Inventory"),
+                    Map.of("alias", "inv", "datasourceId", "inventory-sqlite", "tableName", "Inventory"),
                     Map.of("alias", "sup", "datasourceId", "rest:vendors", "tableName", "Suppliers")));
             crossSpec.put("sql", """
                     SELECT inv.id, inv.sku, inv.name, inv.price, inv.stock,
@@ -431,7 +433,7 @@ class DatasheetAndDerivedIntegrationTest {
 
             // 4. ds:// config PATCH updates readOnly and description
             postJson(http, baseUrl + "/api/v1/resources", 201, Map.of(
-                    "datasourceId", "demo-sqlite",
+                    "datasourceId", "inventory-sqlite",
                     "resourceName", "inv-share"));
             postJson(http, baseUrl + "/api/v1/ds", 201, Map.of(
                     "id", "local-link",
@@ -471,7 +473,7 @@ class DatasheetAndDerivedIntegrationTest {
             JsonNode createdDerived = callMcpTool(http, mcpUrl, 3, "create_derived_datasource", Map.of(
                     "id", "electronics",
                     "kind", "SQL_QUERY",
-                    "sourceDatasourceId", "demo-sqlite",
+                    "sourceDatasourceId", "inventory-sqlite",
                     "sql", "SELECT id, sku, name, price, stock FROM Inventory WHERE category = 'Electronics'",
                     "primaryKeyColumn", "id",
                     "materialized", true,
@@ -595,18 +597,18 @@ class DatasheetAndDerivedIntegrationTest {
             assertTrue(Files.exists(cellDir.resolve("datasheets/cloned-ds/repos/cell-logic/.git")));
 
             // Mutate cloned Inventory row 1 and verify original 'default' datasheet Inventory row 1 stays untouched
-            postJson(http, baseUrl + "/api/v1/datasources/demo-sqlite/tables/Inventory/rows", 201, Map.of(
+            postJson(http, baseUrl + "/api/v1/datasources/inventory-sqlite/tables/Inventory/rows", 201, Map.of(
                     "sku", "SKU-CLONE-ONLY",
                     "name", "Clone Only Widget",
                     "category", "Test",
                     "price", 99.0,
                     "stock", 5,
                     "status", "Active"));
-            JsonNode cloneRows = getJson(http, baseUrl + "/api/v1/datasources/demo-sqlite/tables/Inventory/rows?limit=20");
+            JsonNode cloneRows = getJson(http, baseUrl + "/api/v1/datasources/inventory-sqlite/tables/Inventory/rows?limit=20");
             assertEquals(5, cloneRows.path("rows").size());
 
             postJson(http, baseUrl + "/api/v1/datasheets/default/activate", 200, Map.of());
-            JsonNode defaultRows = getJson(http, baseUrl + "/api/v1/datasources/demo-sqlite/tables/Inventory/rows?limit=20");
+            JsonNode defaultRows = getJson(http, baseUrl + "/api/v1/datasources/inventory-sqlite/tables/Inventory/rows?limit=20");
             assertEquals(4, defaultRows.path("rows").size());
 
             // 4. Deleting managed 'cloned-ds' removes its entire data directory cleanly
@@ -672,7 +674,7 @@ class DatasheetAndDerivedIntegrationTest {
             Map<String, Object> graphSpec = Map.of(
                     "nodes", List.of(
                             Map.of("id", "n1", "op", "RELATION", "x", 20, "y", 40,
-                                    "params", Map.of("datasourceId", "demo-sqlite", "tableName", "Inventory", "alias", "inv")),
+                                    "params", Map.of("datasourceId", "inventory-sqlite", "tableName", "Inventory", "alias", "inv")),
                             Map.of("id", "n2", "op", "RESTRICT", "x", 240, "y", 40,
                                     "params", Map.of("predicate", "stock < 100")),
                             Map.of("id", "n3", "op", "EXTEND", "x", 460, "y", 40,
@@ -704,7 +706,7 @@ class DatasheetAndDerivedIntegrationTest {
                     "sourceMode", "SQL",
                     "targetMode", "QBE",
                     "kind", "CROSS_SOURCE_SQL",
-                    "inputs", List.of(Map.of("alias", "inv", "datasourceId", "demo-sqlite", "tableName", "Inventory")),
+                    "inputs", List.of(Map.of("alias", "inv", "datasourceId", "inventory-sqlite", "tableName", "Inventory")),
                     "sql", "SELECT id, sku, stock FROM inv WHERE stock < 100 ORDER BY id ASC"));
             assertEquals("QBE", translated.path("mode").asText());
             assertTrue(translated.path("lossless").asBoolean());
@@ -718,7 +720,7 @@ class DatasheetAndDerivedIntegrationTest {
                             "tables", List.of(Map.of(
                                     "id", "t1",
                                     "alias", "inv",
-                                    "datasourceId", "demo-sqlite",
+                                    "datasourceId", "inventory-sqlite",
                                     "tableName", "Inventory",
                                     "rows", List.of(Map.of("negated", false, "cells", Map.of(
                                             "id", "P.AO.",

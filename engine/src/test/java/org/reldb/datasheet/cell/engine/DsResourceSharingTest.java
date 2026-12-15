@@ -92,9 +92,9 @@ class DsResourceSharingTest {
             HttpResponse<String> restReg = postJson(http, baseA + "/api/v1/rest", restCfg);
             assertEquals(201, restReg.statusCode(), restReg.body());
 
-            // 2. Expose demo-sqlite on cell-a with table whitelist [Inventory]
+            // 2. Expose inventory-sqlite on cell-a with table whitelist [Inventory]
             HttpResponse<String> exposeSql = postJson(http, baseA + "/api/v1/resources", Map.of(
-                    "datasourceId", "demo-sqlite",
+                    "datasourceId", "inventory-sqlite",
                     "resourceName", "inventory-feed",
                     "description", "Curated inventory feed",
                     "includedTables", List.of("Inventory"),
@@ -223,7 +223,7 @@ class DsResourceSharingTest {
 
             // Direct unexposed ds:// URIs (table-level & rest: level) also work cleanly
             HttpResponse<String> mountDirectTable = postJson(http, baseB + "/api/v1/ds", Map.of(
-                    "resourceUri", "ds://cell-a/demo-sqlite/Inventory",
+                    "resourceUri", "ds://cell-a/inventory-sqlite/Inventory",
                     "id", "direct-inv"));
             assertEquals(201, mountDirectTable.statusCode(), mountDirectTable.body());
             HttpResponse<String> mountDirectRest = postJson(http, baseB + "/api/v1/ds", Map.of(

@@ -142,7 +142,7 @@ public class DatasheetManager {
                     runtimeMode));
             this.activeId = DEFAULT_DATASHEET_ID;
             this.activeName = "Inventory & Operations Demo";
-            this.activeDescription = "Multi-datasource demo workspace: SQL FK schemas (demo-sqlite, finance-sqlite), programmatic plugins, loopback REST APIs, linked ds:// feeds, SQL/Graph/QBE Views, and polyglot Git repos";
+            this.activeDescription = "Multi-datasource demo workspace: SQL FK schemas (inventory-sqlite, finance-sqlite), programmatic plugins, loopback REST APIs, linked ds:// feeds, SQL/Graph/QBE Views, and polyglot Git repos";
             this.activeCreatedAt = Instant.now().toString();
             persistActive();
             writeActiveIdPointer(DEFAULT_DATASHEET_ID);

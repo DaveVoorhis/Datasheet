@@ -47,10 +47,10 @@ class StreamingAndBinaryPayloadTest {
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
             String wsUrl = "ws://127.0.0.1:" + server.getActualPort() + "/api/v1/ws/grid";
 
-            // 1. Open SSE subscription for demo-sqlite / Inventory
+            // 1. Open SSE subscription for inventory-sqlite / Inventory
             BlockingQueue<String> sseEvents = new LinkedBlockingQueue<>();
             CompletableFuture<HttpResponse<InputStream>> sseFuture = http.sendAsync(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/stream/events?datasourceId=demo-sqlite&tableName=Inventory"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/stream/events?datasourceId=inventory-sqlite&tableName=Inventory"))
                             .header("Accept", "text/event-stream")
                             .GET()
                             .build(),
@@ -114,8 +114,8 @@ class StreamingAndBinaryPayloadTest {
             Object pong = wsMessages.poll(5, TimeUnit.SECONDS);
             assertTrue(pong instanceof String && ((String) pong).contains("PONG"), "WS pong frame: " + pong);
 
-            // Switch WebSocket subscription to binary CBOR format filtered to demo-sqlite/Inventory
-            ws.sendText("{\"type\":\"subscribe\",\"datasourceId\":\"demo-sqlite\",\"tableName\":\"Inventory\",\"format\":\"cbor\"}", true)
+            // Switch WebSocket subscription to binary CBOR format filtered to inventory-sqlite/Inventory
+            ws.sendText("{\"type\":\"subscribe\",\"datasourceId\":\"inventory-sqlite\",\"tableName\":\"Inventory\",\"format\":\"cbor\"}", true)
                     .get(5, TimeUnit.SECONDS);
             byte[] subAckBytes = assertInstanceOf(byte[].class, wsMessages.poll(5, TimeUnit.SECONDS), "Expected binary CBOR SUBSCRIBED frame");
             Map<String, Object> subAck = PayloadCodec.decode(PayloadCodec.Format.CBOR, subAckBytes, new TypeReference<>() {});
@@ -131,7 +131,7 @@ class StreamingAndBinaryPayloadTest {
                     "stock", 15,
                     "status", "Active"));
             HttpResponse<byte[]> insertRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/demo-sqlite/tables/Inventory/rows"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/inventory-sqlite/tables/Inventory/rows"))
                             .header("Content-Type", "application/cbor")
                             .header("Accept", "application/msgpack")
                             .POST(HttpRequest.BodyPublishers.ofByteArray(cborInsertBody))
@@ -163,7 +163,7 @@ class StreamingAndBinaryPayloadTest {
 
             // Find pk of inserted row via ?format=cbor
             HttpResponse<byte[]> rowsCbor = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/demo-sqlite/tables/Inventory/rows?format=cbor"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/inventory-sqlite/tables/Inventory/rows?format=cbor"))
                             .GET()
                             .build(),
                     HttpResponse.BodyHandlers.ofByteArray());
@@ -180,7 +180,7 @@ class StreamingAndBinaryPayloadTest {
 
             byte[] msgPackPatch = PayloadCodec.encode(PayloadCodec.Format.MSGPACK, Map.of("stock", 42));
             HttpResponse<byte[]> patchRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/demo-sqlite/tables/Inventory/rows/" + newId))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/inventory-sqlite/tables/Inventory/rows/" + newId))
                             .header("Content-Type", "application/msgpack")
                             .header("Accept", "application/cbor")
                             .method("PATCH", HttpRequest.BodyPublishers.ofByteArray(msgPackPatch))

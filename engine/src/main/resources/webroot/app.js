@@ -1378,7 +1378,8 @@ async function loadCellInfo(options = {}) {
     if (!state.activeView && autoOpenDefault) {
         let opened = false;
         if (data.datasources && data.datasources.length > 0) {
-            const firstDs = data.datasources[0].id;
+            const preferredDs = data.datasources.find(d => d.id === "inventory-sqlite") || data.datasources[0];
+            const firstDs = preferredDs.id;
             const tRes = await apiJson(`/api/v1/datasources/${encodeURIComponent(firstDs)}/tables`, {
                 actionLabel: `Load tables for ${firstDs}`,
                 retryFn: () => loadCellInfo(options),
@@ -5585,7 +5586,7 @@ function openNewEndpointModal() {
         method: "GET",
         pathTemplate: "/inventory/category/:category",
         handlerKind: "SQL",
-        datasourceId: "demo-sqlite",
+        datasourceId: "inventory-sqlite",
         sqlTemplate: "SELECT * FROM Inventory WHERE category = :category",
         description: "Filter Inventory rows by category"
     }, null, 2);

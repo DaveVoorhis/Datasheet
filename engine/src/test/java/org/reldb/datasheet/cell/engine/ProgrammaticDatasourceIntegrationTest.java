@@ -420,9 +420,9 @@ class ProgrammaticDatasourceIntegrationTest {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
-            // 1. Verify all 6 tables in demo-sqlite (Inventory still first alphabetically)
+            // 1. Verify all 6 tables in inventory-sqlite (Inventory still first alphabetically)
             JsonNode tablesResp = JsonSupport.MAPPER.readTree(
-                    get(http, baseUrl + "/api/v1/datasources/demo-sqlite/tables").body());
+                    get(http, baseUrl + "/api/v1/datasources/inventory-sqlite/tables").body());
             JsonNode tables = tablesResp.path("tables");
             assertEquals(6, tables.size());
             assertEquals("Inventory", tables.get(0).asText());
@@ -432,7 +432,7 @@ class ProgrammaticDatasourceIntegrationTest {
 
             // 2. Inspect FKs on Orders, OrderItems, and StockLevels
             TableMetadata ordersSchema = JsonSupport.MAPPER.readValue(
-                    get(http, baseUrl + "/api/v1/datasources/demo-sqlite/tables/Orders/schema").body(),
+                    get(http, baseUrl + "/api/v1/datasources/inventory-sqlite/tables/Orders/schema").body(),
                     TableMetadata.class);
             assertEquals(2, ordersSchema.foreignKeys().size());
             assertTrue(ordersSchema.foreignKeys().stream().anyMatch(fk ->
@@ -441,7 +441,7 @@ class ProgrammaticDatasourceIntegrationTest {
                     fk.referencedTable().equals("Suppliers") && "SET NULL".equalsIgnoreCase(fk.onDelete())));
 
             TableMetadata stockSchema = JsonSupport.MAPPER.readValue(
-                    get(http, baseUrl + "/api/v1/datasources/demo-sqlite/tables/StockLevels/schema").body(),
+                    get(http, baseUrl + "/api/v1/datasources/inventory-sqlite/tables/StockLevels/schema").body(),
                     TableMetadata.class);
             assertEquals(java.util.Set.of("location_id", "inventory_id"), java.util.Set.copyOf(stockSchema.primaryKeyColumns()));
             assertEquals(2, stockSchema.foreignKeys().size());
@@ -450,7 +450,7 @@ class ProgrammaticDatasourceIntegrationTest {
             assertTrue(ordersSchema.lookups().stream().anyMatch(l -> "location_id".equalsIgnoreCase(l.columnName())));
             assertTrue(ordersSchema.lookups().stream().anyMatch(l -> "supplier_id".equalsIgnoreCase(l.columnName())));
             HttpResponse<String> lookupsRes = postJson(http, baseUrl + "/api/v1/lookups/options", Map.of(
-                    "datasourceId", "demo-sqlite",
+                    "datasourceId", "inventory-sqlite",
                     "tableName", "Orders",
                     "columnName", "location_id"));
             assertEquals(200, lookupsRes.statusCode(), lookupsRes.body());
@@ -458,24 +458,24 @@ class ProgrammaticDatasourceIntegrationTest {
             assertTrue(lookupsJson.path("options").toString().contains("London Hub"));
 
             // 4. RESTRICT: deleting Location 1 referenced by Order 1 fails
-            HttpResponse<String> restrictDel = delete(http, baseUrl + "/api/v1/datasources/demo-sqlite/tables/Locations/rows/1");
+            HttpResponse<String> restrictDel = delete(http, baseUrl + "/api/v1/datasources/inventory-sqlite/tables/Locations/rows/1");
             assertTrue(restrictDel.statusCode() >= 400 && restrictDel.body().contains("FOREIGN KEY"),
                     "Expected FK RESTRICT to block deleting Locations row 1, got " + restrictDel.statusCode() + ": " + restrictDel.body());
 
             // 5. SET NULL: deleting Supplier 1 sets Orders(id=1).supplier_id to null
-            HttpResponse<String> setNullDel = delete(http, baseUrl + "/api/v1/datasources/demo-sqlite/tables/Suppliers/rows/1");
+            HttpResponse<String> setNullDel = delete(http, baseUrl + "/api/v1/datasources/inventory-sqlite/tables/Suppliers/rows/1");
             assertEquals(200, setNullDel.statusCode(), setNullDel.body());
             QueryResult order1After = JsonSupport.MAPPER.readValue(
-                    get(http, baseUrl + "/api/v1/datasources/demo-sqlite/tables/Orders/rows?filter=PO-2026-001").body(),
+                    get(http, baseUrl + "/api/v1/datasources/inventory-sqlite/tables/Orders/rows?filter=PO-2026-001").body(),
                     QueryResult.class);
             assertEquals(1, order1After.rowCount());
             assertTrue(order1After.getValue(0, "supplier_id").isNull());
 
             // 6. CASCADE: deleting Order 1 removes OrderItems rows belonging to order_id=1 (rows 1 & 2)
-            HttpResponse<String> cascadeDel = delete(http, baseUrl + "/api/v1/datasources/demo-sqlite/tables/Orders/rows/1");
+            HttpResponse<String> cascadeDel = delete(http, baseUrl + "/api/v1/datasources/inventory-sqlite/tables/Orders/rows/1");
             assertEquals(200, cascadeDel.statusCode(), cascadeDel.body());
             QueryResult remainingItems = JsonSupport.MAPPER.readValue(
-                    get(http, baseUrl + "/api/v1/datasources/demo-sqlite/tables/OrderItems/rows").body(),
+                    get(http, baseUrl + "/api/v1/datasources/inventory-sqlite/tables/OrderItems/rows").body(),
                     QueryResult.class);
             assertEquals(4, remainingItems.rowCount());
             for (int i = 0; i < remainingItems.rowCount(); i++) {

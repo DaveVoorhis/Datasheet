@@ -2351,14 +2351,6 @@ tr.virtual-spacer td {
     border-color: var(--accent);
 }
 
-.datasheet-meta-line {
-    font-size: 11px;
-    color: var(--muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
 .subpanel {
     background: var(--panel-alt);
     border: 1px solid var(--border);
@@ -3635,4 +3627,101 @@ tr.virtual-spacer td {
     background: rgba(139, 92, 246, 0.18);
     border: 1px solid rgba(139, 92, 246, 0.45);
     color: #ddd6fe;
+}
+
+.nav-section-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.sql-tables-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+.sql-tables-actions {
+    display: inline-flex;
+    gap: 6px;
+}
+
+.sql-tables-picker {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    gap: 4px 10px;
+    max-height: 150px;
+    overflow-y: auto;
+    padding: 6px 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+}
+
+.sql-table-choice {
+    margin: 0;
+    font-size: 12px;
+}
+
+.col-type-custom {
+    color: var(--accent);
+}
+
+.schema-col-custom-type-select {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 4px;
+    padding: 3px 6px;
+    font-size: 11px;
+    max-width: 140px;
+}
+
+.types-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 220px;
+    overflow-y: auto;
+}
+
+.type-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+}
+
+.type-card-title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 12px;
+}
+
+.type-card-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.types-peer-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 6px 0;
+}
+
+.divider-line {
+    border: none;
+    border-top: 1px solid var(--border);
+    margin: 10px 0;
 }

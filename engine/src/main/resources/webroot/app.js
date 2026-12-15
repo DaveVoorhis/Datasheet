@@ -212,12 +212,16 @@ const state = {
     dsDiscoveredPeer: null,
     // Datasheet, Derived, Edit & Schema state
     sqlEditingId: null,
+    sqlDiscoveredTables: [],
+    sqlSelectedTables: new Set(),
     restEditingId: null,
     dsEditingId: null,
     progEditingId: null,
     deriveEditingId: null,
     deriveMode: "SQL",
     dsWsTab: "workspaces",
+    datasheetTypes: [],
+    typesEditingName: null,
     // Active per-view grid state preservation + Schema tabs + Lookup picker state
     viewStates: {}, // Record<fullViewKey, { sortSpecs, colFilters, globalFilter, showFilterRow, currentPageIndex, currentCursor, scrollTop, scrollLeft, activeCell, selectedRowIdx, selectedRowPks }>
     schemaModalTab: "structure",
@@ -254,7 +258,6 @@ const els = {
     cellBadge: document.getElementById("cell-badge"),
     authStatusBtn: document.getElementById("auth-status-btn"),
     datasheetSelect: document.getElementById("datasheet-select"),
-    datasheetMetaLine: document.getElementById("datasheet-meta-line"),
     newDatasheetBtn: document.getElementById("new-datasheet-btn"),
     manageDatasheetBtn: document.getElementById("manage-datasheet-btn"),
     sqlNav: document.getElementById("sql-nav"),
@@ -266,9 +269,9 @@ const els = {
     endpointsNav: document.getElementById("endpoints-nav"),
     gitNav: document.getElementById("git-nav"),
     logicRuntimeBtn: document.getElementById("logic-runtime-btn"),
+    typesBtn: document.getElementById("types-btn"),
     hooksList: document.getElementById("hooks-list"),
     systemNav: document.getElementById("system-nav"),
-    toggleSystemDsBtn: document.getElementById("toggle-system-ds-btn"),
     gridTitle: document.getElementById("grid-title"),
     gridSubtitle: document.getElementById("grid-subtitle"),
     gridContainer: document.getElementById("grid-container"),
@@ -308,7 +311,6 @@ const els = {
     pluginStrip: document.getElementById("plugin-strip"),
     paramsBar: document.getElementById("params-bar"),
     shareActiveDsBtn: document.getElementById("share-active-ds-btn"),
-    editSqlBtn: document.getElementById("edit-sql-btn"),
     editRestBtn: document.getElementById("edit-rest-btn"),
     refreshDsBtn: document.getElementById("refresh-ds-btn"),
     editDsBtn: document.getElementById("edit-ds-btn"),
@@ -363,6 +365,10 @@ const els = {
     sqlPresetSqlite: document.getElementById("sql-preset-sqlite"),
     sqlPresetPg: document.getElementById("sql-preset-pg"),
     sqlPresetMysql: document.getElementById("sql-preset-mysql"),
+    sqlPresetMariadb: document.getElementById("sql-preset-mariadb"),
+    sqlPresetOracle: document.getElementById("sql-preset-oracle"),
+    sqlPresetSybase: document.getElementById("sql-preset-sybase"),
+    sqlPresetSqlserver: document.getElementById("sql-preset-sqlserver"),
     sqlId: document.getElementById("sql-id"),
     sqlRenameWrap: document.getElementById("sql-rename-wrap"),
     sqlRenameInput: document.getElementById("sql-rename-input"),
@@ -372,6 +378,11 @@ const els = {
     sqlUser: document.getElementById("sql-user"),
     sqlPass: document.getElementById("sql-pass"),
     sqlReadonly: document.getElementById("sql-readonly"),
+    sqlAutoIncludeTables: document.getElementById("sql-auto-include-tables"),
+    sqlTablesWrap: document.getElementById("sql-tables-wrap"),
+    sqlDiscoverTablesBtn: document.getElementById("sql-discover-tables-btn"),
+    sqlIncludeAllBtn: document.getElementById("sql-include-all-btn"),
+    sqlTablesList: document.getElementById("sql-tables-list"),
     sqlTestResult: document.getElementById("sql-test-result"),
     sqlDeleteBtn: document.getElementById("sql-delete-btn"),
     sqlTestBtn: document.getElementById("sql-test-btn"),
@@ -695,7 +706,31 @@ const els = {
     artifactRuntime: document.getElementById("artifact-runtime"),
     artifactBuildSubmit: document.getElementById("artifact-build-submit"),
     logicModalStatus: document.getElementById("logic-modal-status"),
-    logicRefreshBtn: document.getElementById("logic-refresh-btn")
+    logicRefreshBtn: document.getElementById("logic-refresh-btn"),
+    typesModal: document.getElementById("types-modal"),
+    typesModalClose: document.getElementById("types-modal-close"),
+    typesRefreshBtn: document.getElementById("types-refresh-btn"),
+    typesList: document.getElementById("types-list"),
+    typeNameInput: document.getElementById("type-name-input"),
+    typeBaseSelect: document.getElementById("type-base-select"),
+    typeDescInput: document.getElementById("type-desc-input"),
+    typePatternInput: document.getElementById("type-pattern-input"),
+    typePluginInput: document.getElementById("type-plugin-input"),
+    typeEnumInput: document.getElementById("type-enum-input"),
+    typePlaceholderInput: document.getElementById("type-placeholder-input"),
+    typeShareableInput: document.getElementById("type-shareable-input"),
+    typeRegisterBtn: document.getElementById("type-register-btn"),
+    typeTestSelect: document.getElementById("type-test-select"),
+    typeTestValue: document.getElementById("type-test-value"),
+    typeTestBtn: document.getElementById("type-test-btn"),
+    typeTestResult: document.getElementById("type-test-result"),
+    typePeerUrl: document.getElementById("type-peer-url"),
+    typeDiscoverPeerBtn: document.getElementById("type-discover-peer-btn"),
+    typePeerDiscovered: document.getElementById("type-peer-discovered"),
+    typeLinkUri: document.getElementById("type-link-uri"),
+    typeLinkLocalName: document.getElementById("type-link-local-name"),
+    typeLinkBtn: document.getElementById("type-link-btn"),
+    typesStatus: document.getElementById("types-status")
 };
 
 const connectionState = {
@@ -1174,7 +1209,7 @@ function getWorkspacePanels() {
         els.restModal, els.exposeModal, els.dsModal,
         els.datasheetModal, els.deriveModal, els.schemaModal,
         els.editRestModal, els.editDsModal, els.progModal, els.editGitModal,
-        els.logicModal
+        els.logicModal, els.typesModal
     ].filter(Boolean);
 }
 
@@ -1303,20 +1338,6 @@ function renderDatasheetSwitcher(info) {
             els.datasheetSelect.title = active?.uri || `ds://${info.cellId}/datasheets/${activeId}`;
         }
     }
-    if (els.datasheetMetaLine) {
-        const sqlN = (info.datasources || []).length;
-        const restN = (info.restDatasources || []).length;
-        const dsN = (info.dsDatasources || []).length;
-        const progN = (info.programmaticDatasources || []).length;
-        const derN = (info.derivedDatasources || []).length;
-        const parts = [`${sqlN} SQL`, `${restN} REST`];
-        if (dsN > 0) parts.push(`${dsN} ds://`);
-        if (progN > 0) parts.push(`${progN} Prog`);
-        parts.push(`${derN} ${derN === 1 ? "View" : "Views"}`);
-        const desc = active?.description ? ` · ${active.description}` : "";
-        els.datasheetMetaLine.textContent = `${parts.join(" · ")}${desc}`;
-        els.datasheetMetaLine.title = `${parts.join(" · ")}${desc}`;
-    }
 }
 
 function findExposedForDatasource(datasourceId, tableName = null) {
@@ -1344,6 +1365,7 @@ async function loadCellInfo(options = {}) {
         return false;
     }
     state.cellInfo = data;
+    state.datasheetTypes = Array.isArray(data.datasheetTypes) ? data.datasheetTypes : [];
     updateCellBadgeConnectionState();
     await renderSidebar(data);
 
@@ -1555,6 +1577,12 @@ async function renderSidebar(info) {
             addTableBtn.addEventListener("click", () => openCreateTableModal(ds.id));
             actions.push(addTableBtn);
         }
+        const editDbBtn = document.createElement("button");
+        editDbBtn.className = "btn-mini sql-edit-btn";
+        editDbBtn.textContent = "Edit";
+        editDbBtn.title = `Edit SQL connection, tables, or remove ${ds.id}`;
+        editDbBtn.addEventListener("click", () => void openEditSqlModal(ds.id));
+        actions.push(editDbBtn);
 
         const tRes = await apiJson(`/api/v1/datasources/${encodeURIComponent(ds.id)}/tables`, {
             actionLabel: `List tables for ${ds.id}`,
@@ -1896,12 +1924,9 @@ async function renderSidebar(info) {
 }
 
 function syncSystemDatasourcesVisibility() {
-    if (!els.systemNav || !els.toggleSystemDsBtn) return;
+    if (!els.systemNav) return;
     const visible = Boolean(state.showSystemDatasources);
     els.systemNav.classList.toggle("hidden", !visible);
-    els.toggleSystemDsBtn.textContent = visible ? "Hide" : "Show";
-    els.toggleSystemDsBtn.setAttribute("aria-expanded", String(visible));
-    els.toggleSystemDsBtn.classList.toggle("active", visible);
     const systemSection = document.getElementById("system-section");
     if (systemSection) {
         systemSection.classList.toggle("is-collapsed", !visible);
@@ -1987,7 +2012,6 @@ function canAddColumns() {
 }
 
 function updateContextualControls() {
-    const isSql = Boolean(state.activeView && state.activeView.kind === "sql");
     const isEndpoints = state.activeView && state.activeView.kind === "endpoints";
     const isRestOps = state.activeView && state.activeView.kind === "rest-ops";
     const isRest = state.activeView && state.activeView.kind === "rest";
@@ -1996,9 +2020,6 @@ function updateContextualControls() {
     const isDerived = Boolean(state.activeView && state.activeView.kind === "derived");
     const isGit = Boolean(state.activeView && state.activeView.kind === "git");
     const isExposed = Boolean(state.activeView && state.activeView.kind === "exposed");
-    if (els.editSqlBtn) {
-        els.editSqlBtn.classList.toggle("hidden", !isSql);
-    }
     if (els.editRestBtn) {
         els.editRestBtn.classList.toggle("hidden", !(isRest || isRestOps));
     }
@@ -3992,10 +4013,13 @@ function renderGrid() {
         const titleRow = document.createElement("div");
         titleRow.className = "th-title-row";
 
+        const customDef = getCustomTypeDef(col.customType);
+        const displayType = col.customType ? `${col.customType} (${col.datasheetType})` : col.datasheetType;
+
         const nameSpan = document.createElement("span");
         nameSpan.className = "th-name";
         nameSpan.textContent = `${col.name}${col.primaryKey ? " (PK)" : ""}`;
-        nameSpan.title = `${col.name} (${col.datasheetType}) — Click to cycle sort (asc → desc → off); multiple columns stay active`;
+        nameSpan.title = `${col.name} (${displayType})${customDef?.description ? ` — ${customDef.description}` : ""} — Click to cycle sort (asc → desc → off); multiple columns stay active`;
 
         const sortSpan = document.createElement("span");
         sortSpan.className = "sort-indicator";
@@ -4018,8 +4042,11 @@ function renderGrid() {
         titleRow.append(nameSpan, sortSpan);
 
         const typeSpan = document.createElement("span");
-        typeSpan.className = "col-type";
-        typeSpan.textContent = col.datasheetType;
+        typeSpan.className = col.customType ? "col-type col-type-custom" : "col-type";
+        typeSpan.textContent = col.customType || col.datasheetType;
+        if (customDef) {
+            typeSpan.title = `Custom type '${col.customType}' (stored as ${col.datasheetType})${customDef.description ? `: ${customDef.description}` : ""}`;
+        }
 
         const resizer = document.createElement("div");
         resizer.className = "col-resizer";
@@ -4709,6 +4736,11 @@ function renderGridBody() {
                 input.dataset.colName = col.name;
                 if (col.datasheetType === "INTEGER") input.inputMode = "numeric";
                 else if (col.datasheetType === "DECIMAL") input.inputMode = "decimal";
+                const customDef = getCustomTypeDef(col.customType);
+                if (customDef?.placeholder) input.placeholder = customDef.placeholder;
+                if (customDef?.inputHint || customDef?.description) {
+                    input.title = customDef.inputHint || customDef.description;
+                }
                 input.value = displayVal ?? "";
                 input.dataset.original = val ?? "";
                 input.addEventListener("focus", () => setActiveCell(tr, td, rowIdx, col.name, false));
@@ -4803,6 +4835,8 @@ function renderGridBody() {
 function placeholderForNewCell(col) {
     if (col.primaryKey && col.datasheetType === "INTEGER") return "(auto)";
     if (col.primaryKey) return "PK (required)";
+    const customDef = getCustomTypeDef(col.customType);
+    if (customDef?.placeholder) return customDef.placeholder;
     if (col.defaultValue != null && col.defaultValue !== "") return `default: ${col.defaultValue}`;
     return col.nullable ? "NULL" : "required";
 }
@@ -5678,8 +5712,148 @@ async function handleModalSave() {
 
 // ==================== Connect / Edit SQL Database Modal ====================
 
+function getCustomTypeDef(typeName) {
+    if (!typeName) return null;
+    const upper = String(typeName).trim().toUpperCase();
+    return (state.datasheetTypes || []).find(t => String(t.name || "").toUpperCase() === upper) || null;
+}
+
+function populateDatasheetTypeSelect(selectEl, selectedValue = "STRING") {
+    if (!selectEl) return;
+    const builtins = ["STRING", "TEXT", "INTEGER", "DECIMAL", "BOOLEAN", "DATE", "TIMESTAMP", "JSON"];
+    const customs = (state.datasheetTypes || []).filter(t => !t.builtIn && t.name);
+    selectEl.innerHTML = "";
+    for (const t of builtins) {
+        const opt = document.createElement("option");
+        opt.value = t;
+        opt.textContent = t;
+        selectEl.appendChild(opt);
+    }
+    if (customs.length > 0) {
+        const grp = document.createElement("optgroup");
+        grp.label = "Custom / Shared Types";
+        for (const t of customs) {
+            const opt = document.createElement("option");
+            opt.value = t.name;
+            opt.textContent = `${t.name} (${t.baseType})`;
+            grp.appendChild(opt);
+        }
+        selectEl.appendChild(grp);
+    }
+    if (selectedValue) {
+        selectEl.value = selectedValue;
+    }
+}
+
+function renderSqlTablesPicker() {
+    if (!els.sqlTablesWrap || !els.sqlTablesList || !els.sqlAutoIncludeTables) return;
+    const autoInclude = Boolean(els.sqlAutoIncludeTables.checked);
+    const isEditing = Boolean(state.sqlEditingId);
+    const shouldShowWrap = isEditing || !autoInclude || state.sqlDiscoveredTables.length > 0;
+    els.sqlTablesWrap.classList.toggle("hidden", !shouldShowWrap);
+    els.sqlTablesList.innerHTML = "";
+    if (!state.sqlDiscoveredTables || state.sqlDiscoveredTables.length === 0) {
+        const hint = document.createElement("div");
+        hint.className = "form-hint";
+        hint.textContent = autoInclude
+            ? "All database tables are automatically included. Click Discover Tables to inspect or uncheck automatic inclusion to choose specific tables."
+            : "Click Discover Tables to load available tables from this database.";
+        els.sqlTablesList.appendChild(hint);
+        return;
+    }
+    for (const table of state.sqlDiscoveredTables) {
+        const label = document.createElement("label");
+        label.className = "form-check sql-table-choice";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.value = table;
+        cb.checked = autoInclude || state.sqlSelectedTables.has(table);
+        cb.disabled = autoInclude;
+        cb.addEventListener("change", () => {
+            if (cb.checked) state.sqlSelectedTables.add(table);
+            else state.sqlSelectedTables.delete(table);
+        });
+        const span = document.createElement("span");
+        span.textContent = table;
+        label.append(cb, span);
+        els.sqlTablesList.appendChild(label);
+    }
+}
+
+async function discoverSqlTables() {
+    if (state.sqlEditingId) {
+        const res = await apiJson(`/api/v1/datasources/${encodeURIComponent(state.sqlEditingId)}/tables?discover=true`, {
+            actionLabel: `Discover tables in '${state.sqlEditingId}'`,
+            retryFn: () => discoverSqlTables(),
+            isMutation: false
+        });
+        if (!res.ok) {
+            els.sqlTestResult.className = "inline-status error";
+            els.sqlTestResult.textContent = res.data?.error || `Failed to discover tables (${res.status})`;
+            return;
+        }
+        state.sqlDiscoveredTables = res.data.allTables || res.data.tables || [];
+        if (state.sqlSelectedTables.size === 0) {
+            for (const t of (res.data.tables || state.sqlDiscoveredTables)) {
+                state.sqlSelectedTables.add(t);
+            }
+        }
+        renderSqlTablesPicker();
+        return;
+    }
+    const payload = readSqlModalPayload();
+    const res = await apiJson("/api/v1/datasources/test", {
+        method: "POST",
+        body: JSON.stringify(payload),
+        actionLabel: "Discover tables for SQL connection",
+        retryFn: () => discoverSqlTables(),
+        isMutation: false
+    });
+    if (!res.ok) {
+        els.sqlTestResult.className = "inline-status error";
+        els.sqlTestResult.textContent = res.data?.error || `Connection failed (${res.status})`;
+        return;
+    }
+    state.sqlDiscoveredTables = res.data.tables || [];
+    if (state.sqlSelectedTables.size === 0) {
+        for (const t of state.sqlDiscoveredTables) {
+            state.sqlSelectedTables.add(t);
+        }
+    }
+    renderSqlTablesPicker();
+}
+
+async function includeAllSqlTables() {
+    if (els.sqlAutoIncludeTables) {
+        els.sqlAutoIncludeTables.checked = true;
+    }
+    state.sqlSelectedTables = new Set(state.sqlDiscoveredTables || []);
+    if (state.sqlEditingId) {
+        const res = await apiJson(`/api/v1/datasources/${encodeURIComponent(state.sqlEditingId)}/tables/sync`, {
+            method: "POST",
+            body: JSON.stringify({ autoIncludeTables: true }),
+            actionLabel: `Include all tables for '${state.sqlEditingId}'`,
+            retryFn: () => includeAllSqlTables(),
+            isMutation: true
+        });
+        if (res.ok) {
+            state.sqlDiscoveredTables = res.data.allTables || res.data.tables || [];
+            state.sqlSelectedTables = new Set(res.data.tables || state.sqlDiscoveredTables);
+            els.sqlTestResult.className = "inline-status ok";
+            els.sqlTestResult.textContent = `Automatically including all ${state.sqlDiscoveredTables.length} existing table(s).`;
+            await loadCellInfo();
+        } else {
+            els.sqlTestResult.className = "inline-status error";
+            els.sqlTestResult.textContent = res.data?.error || `Sync failed (${res.status})`;
+        }
+    }
+    renderSqlTablesPicker();
+}
+
 function openConnectSqlModal() {
     state.sqlEditingId = null;
+    state.sqlDiscoveredTables = [];
+    state.sqlSelectedTables = new Set();
     if (els.sqlModalTitle) els.sqlModalTitle.textContent = "Connect SQL / JDBC Database";
     if (els.sqlPresetRow) els.sqlPresetRow.classList.remove("hidden");
     if (els.sqlDeleteBtn) els.sqlDeleteBtn.classList.add("hidden");
@@ -5694,6 +5868,8 @@ function openConnectSqlModal() {
     els.sqlPass.value = "";
     els.sqlPass.placeholder = "Optional";
     els.sqlReadonly.checked = false;
+    if (els.sqlAutoIncludeTables) els.sqlAutoIncludeTables.checked = true;
+    renderSqlTablesPicker();
     els.sqlTestResult.className = "inline-status hidden";
     els.sqlTestResult.textContent = "";
     openWorkspacePanel(els.sqlModal);
@@ -5713,7 +5889,9 @@ async function openEditSqlModal(datasourceId) {
     }
     const cfg = res.data;
     state.sqlEditingId = cfg.id;
-    if (els.sqlModalTitle) els.sqlModalTitle.textContent = `Edit SQL Datasource · ${cfg.id}`;
+    state.sqlDiscoveredTables = [];
+    state.sqlSelectedTables = new Set(Array.isArray(cfg.includedTables) ? cfg.includedTables : []);
+    if (els.sqlModalTitle) els.sqlModalTitle.textContent = `Edit SQL Database · ${cfg.id}`;
     if (els.sqlPresetRow) els.sqlPresetRow.classList.add("hidden");
     if (els.sqlDeleteBtn) els.sqlDeleteBtn.classList.remove("hidden");
     if (els.sqlRenameWrap) els.sqlRenameWrap.classList.remove("hidden");
@@ -5727,8 +5905,26 @@ async function openEditSqlModal(datasourceId) {
     els.sqlPass.value = "";
     els.sqlPass.placeholder = cfg.hasPassword ? "(unchanged — enter to replace)" : "Optional";
     els.sqlReadonly.checked = Boolean(cfg.readOnly);
+    if (els.sqlAutoIncludeTables) {
+        els.sqlAutoIncludeTables.checked = cfg.autoIncludeTables !== false;
+    }
     els.sqlTestResult.className = "inline-status hidden";
     els.sqlTestResult.textContent = "";
+
+    const tablesRes = await apiJson(`/api/v1/datasources/${encodeURIComponent(datasourceId)}/tables?discover=true`, {
+        actionLabel: `Discover tables for '${datasourceId}'`,
+        retryFn: () => openEditSqlModal(datasourceId),
+        isMutation: false
+    });
+    if (tablesRes.ok) {
+        state.sqlDiscoveredTables = tablesRes.data.allTables || tablesRes.data.tables || [];
+        if (cfg.autoIncludeTables === false && Array.isArray(cfg.includedTables)) {
+            state.sqlSelectedTables = new Set(cfg.includedTables);
+        } else {
+            state.sqlSelectedTables = new Set(tablesRes.data.tables || state.sqlDiscoveredTables);
+        }
+    }
+    renderSqlTablesPicker();
     openWorkspacePanel(els.sqlModal);
 }
 
@@ -5767,12 +5963,15 @@ async function renameSqlDatasource() {
 }
 
 function readSqlModalPayload() {
+    const autoIncludeTables = els.sqlAutoIncludeTables ? Boolean(els.sqlAutoIncludeTables.checked) : true;
     const payload = {
         id: els.sqlId.value.trim(),
         jdbcUrl: els.sqlJdbcUrl.value.trim(),
         driverClassName: els.sqlDriver.value.trim() || null,
         username: els.sqlUser.value.trim() || null,
-        readOnly: els.sqlReadonly.checked
+        readOnly: els.sqlReadonly.checked,
+        autoIncludeTables,
+        includedTables: autoIncludeTables ? [] : Array.from(state.sqlSelectedTables)
     };
     if (els.sqlPass.value) {
         payload.password = els.sqlPass.value;
@@ -5794,6 +5993,13 @@ async function testSqlConnection() {
         isMutation: false
     });
     if (res.ok) {
+        state.sqlDiscoveredTables = res.data.tables || state.sqlDiscoveredTables;
+        if (state.sqlSelectedTables.size === 0) {
+            for (const t of (res.data.tables || [])) {
+                state.sqlSelectedTables.add(t);
+            }
+        }
+        renderSqlTablesPicker();
         els.sqlTestResult.className = "inline-status ok";
         els.sqlTestResult.textContent = `Connected to ${res.data.databaseProduct} (${res.data.tableCount} existing table(s)).`;
     } else {
@@ -5809,14 +6015,14 @@ async function submitConnectSql() {
         ? await apiJson(`/api/v1/datasources/${encodeURIComponent(editingId)}`, {
             method: "PATCH",
             body: JSON.stringify(payload),
-            actionLabel: `Update SQL datasource '${editingId}'`,
+            actionLabel: `Update SQL database '${editingId}'`,
             retryFn: () => submitConnectSql(),
             isMutation: true
         })
         : await apiJson("/api/v1/datasources", {
             method: "POST",
             body: JSON.stringify(payload),
-            actionLabel: `Connect SQL datasource${payload.id ? ` '${payload.id}'` : ""}`,
+            actionLabel: `Connect SQL database${payload.id ? ` '${payload.id}'` : ""}`,
             retryFn: () => submitConnectSql(),
             isMutation: true
         });
@@ -5831,8 +6037,8 @@ async function submitConnectSql() {
         await reloadActiveViewRows();
     }
     showBanner("ok", editingId
-        ? `Updated SQL datasource '${editingId}'.`
-        : `Connected SQL datasource '${payload.id}'.`);
+        ? `Updated SQL database '${editingId}'.`
+        : `Connected SQL database '${payload.id}'.`);
 }
 
 async function disconnectSqlDatasource() {
@@ -5840,13 +6046,13 @@ async function disconnectSqlDatasource() {
     if (!editingId) return;
     const res = await apiJson(`/api/v1/datasources/${encodeURIComponent(editingId)}`, {
         method: "DELETE",
-        actionLabel: `Disconnect SQL datasource '${editingId}'`,
+        actionLabel: `Remove SQL database connection '${editingId}'`,
         retryFn: () => disconnectSqlDatasource(),
         isMutation: true
     });
     if (!res.ok) {
         els.sqlTestResult.className = "inline-status error";
-        els.sqlTestResult.textContent = res.data?.error || `Disconnect failed (${res.status})`;
+        els.sqlTestResult.textContent = res.data?.error || `Remove failed (${res.status})`;
         return;
     }
     closeWorkspacePanel(els.sqlModal);
@@ -5854,7 +6060,7 @@ async function disconnectSqlDatasource() {
         clearWorkspaceGrid();
     }
     await loadCellInfo();
-    showBanner("ok", `Disconnected SQL datasource '${editingId}'.`);
+    showBanner("ok", `Removed SQL database connection '${editingId}'.`);
 }
 
 // ==================== Create SQL Table Modal ====================
@@ -5992,13 +6198,7 @@ function addTableColumnRow(defaults = {}) {
 
     const typeSelect = document.createElement("select");
     typeSelect.className = "col-type-select";
-    for (const t of ["STRING", "TEXT", "INTEGER", "DECIMAL", "BOOLEAN", "DATE", "TIMESTAMP", "JSON"]) {
-        const opt = document.createElement("option");
-        opt.value = t;
-        opt.textContent = t;
-        if (t === (defaults.datasheetType || "STRING")) opt.selected = true;
-        typeSelect.appendChild(opt);
-    }
+    populateDatasheetTypeSelect(typeSelect, defaults.datasheetType || "STRING");
 
     const pkLabel = document.createElement("label");
     const pkCb = document.createElement("input");
@@ -6113,7 +6313,7 @@ function openAddColumnModal() {
     const { id, table } = state.activeView;
     els.addColModalTitle.textContent = `Add Column to '${id} / ${table}'`;
     els.addColName.value = "";
-    els.addColType.value = "STRING";
+    populateDatasheetTypeSelect(els.addColType, "STRING");
     els.addColNullable.checked = true;
     els.addColDefault.value = "";
     if (els.addColFkTable) {
@@ -6140,11 +6340,13 @@ function openAddColumnModal() {
 }
 
 function previewSqlTypeForActiveDatasource(datasheetType) {
+    const customDef = getCustomTypeDef(datasheetType);
+    const effectiveType = customDef?.baseType || datasheetType;
     const ds = (state.cellInfo?.datasources || []).find(d => d.id === state.activeView?.id);
     const product = String(ds?.databaseProduct || "").toLowerCase();
     const sqlite = product.includes("sqlite");
     const postgres = product.includes("postgresql");
-    switch (datasheetType) {
+    switch (effectiveType) {
         case "INTEGER": return sqlite ? "INTEGER" : "BIGINT";
         case "DECIMAL": return sqlite ? "REAL" : "DOUBLE PRECISION";
         case "BOOLEAN": return sqlite ? "INTEGER" : "BOOLEAN";
@@ -6161,6 +6363,7 @@ function updateAddColumnPreview() {
     const table = state.activeView?.table || "";
     const colName = els.addColName.value.trim() || "<column_name>";
     const dsType = els.addColType.value;
+    const effectiveType = getCustomTypeDef(dsType)?.baseType || dsType;
     const sqlType = previewSqlTypeForActiveDatasource(dsType);
     const nullable = els.addColNullable.checked;
     const defVal = els.addColDefault.value.trim();
@@ -6170,7 +6373,7 @@ function updateAddColumnPreview() {
         ddl += " NOT NULL";
     }
     if (defVal !== "") {
-        const literal = (dsType === "INTEGER" || dsType === "DECIMAL")
+        const literal = (effectiveType === "INTEGER" || effectiveType === "DECIMAL")
             ? defVal
             : `'${defVal.replace(/'/g, "''")}'`;
         ddl += ` DEFAULT ${literal}`;
@@ -8396,7 +8599,24 @@ function renderSchemaColumnsEditor() {
 
         const typeSpan = document.createElement("span");
         typeSpan.className = "ds-badge";
-        typeSpan.textContent = col.primaryKey ? `${col.datasheetType}·PK` : col.datasheetType;
+        const baseLabel = col.customType ? `${col.customType} (${col.datasheetType})` : col.datasheetType;
+        typeSpan.textContent = col.primaryKey ? `${baseLabel}·PK` : baseLabel;
+
+        const customSelect = document.createElement("select");
+        customSelect.className = "schema-col-custom-type-select";
+        customSelect.setAttribute("aria-label", `Custom Datasheet type for column ${col.name}`);
+        const baseOpt = document.createElement("option");
+        baseOpt.value = "";
+        baseOpt.textContent = `(${col.datasheetType})`;
+        customSelect.appendChild(baseOpt);
+        for (const t of (state.datasheetTypes || []).filter(t => !t.builtIn)) {
+            const opt = document.createElement("option");
+            opt.value = t.name;
+            opt.textContent = t.name;
+            customSelect.appendChild(opt);
+        }
+        customSelect.value = col.customType || "";
+        customSelect.addEventListener("change", () => void updateSchemaColumnType(col.name, customSelect.value));
 
         const renameInput = document.createElement("input");
         renameInput.type = "text";
@@ -8418,9 +8638,35 @@ function renderSchemaColumnsEditor() {
         dropBtn.title = col.primaryKey ? "Cannot drop primary key column" : "Drop column";
         dropBtn.addEventListener("click", () => void submitDropColumn(col.name));
 
-        row.append(nameSpan, typeSpan, renameInput, renameBtn, dropBtn);
+        row.append(nameSpan, typeSpan, customSelect, renameInput, renameBtn, dropBtn);
         els.schemaColumnsList.appendChild(row);
     }
+}
+
+async function updateSchemaColumnType(columnName, typeName) {
+    if (!state.activeView || state.activeView.kind !== "sql") return;
+    const { id, table } = state.activeView;
+    const isClear = !typeName;
+    const res = await apiJson("/api/v1/types/columns", {
+        method: isClear ? "DELETE" : "PUT",
+        body: JSON.stringify({
+            datasourceId: id,
+            tableName: table,
+            columnName,
+            typeName: typeName || null
+        }),
+        actionLabel: `Update Datasheet type for '${columnName}'`,
+        retryFn: () => updateSchemaColumnType(columnName, typeName),
+        isMutation: true
+    });
+    if (!res.ok) {
+        setSchemaError(res.data?.error || `Failed to bind type (${res.status})`);
+        return;
+    }
+    setSchemaError("");
+    setSchemaOk(isClear ? `Reset column '${columnName}' to base type.` : `Bound '${columnName}' to Datasheet type '${typeName}'.`);
+    await openSqlTable(id, table);
+    renderSchemaColumnsEditor();
 }
 
 function renderSchemaForeignKeys() {
@@ -9839,13 +10085,6 @@ if (els.shareActiveDsBtn) {
         }
     });
 }
-if (els.editSqlBtn) {
-    els.editSqlBtn.addEventListener("click", () => {
-        if (state.activeView && state.activeView.kind === "sql") {
-            void openEditSqlModal(state.activeView.id);
-        }
-    });
-}
 if (els.editRestBtn) {
     els.editRestBtn.addEventListener("click", () => {
         if (state.activeView && (state.activeView.kind === "rest" || state.activeView.kind === "rest-ops")) {
@@ -10158,21 +10397,68 @@ els.sqlPresetSqlite.addEventListener("click", () => {
     els.sqlId.value = "extra-sqlite";
     els.sqlJdbcUrl.value = "jdbc:sqlite:db/extra.db";
     els.sqlDriver.value = "org.sqlite.JDBC";
+    els.sqlUser.value = "";
+    els.sqlPass.value = "";
 });
 els.sqlPresetPg.addEventListener("click", () => {
     els.sqlId.value = "analytics-pg";
     els.sqlJdbcUrl.value = "jdbc:postgresql://localhost:5432/analytics";
     els.sqlDriver.value = "org.postgresql.Driver";
-    els.sqlUser.value = "postgres";
-    els.sqlPass.value = "${PG_PASSWORD}";
+    els.sqlUser.value = "${ANALYTICS_PG_DB_USERNAME}";
+    els.sqlPass.value = "${ANALYTICS_PG_DB_PASSWORD}";
 });
 els.sqlPresetMysql.addEventListener("click", () => {
     els.sqlId.value = "orders-mysql";
     els.sqlJdbcUrl.value = "jdbc:mysql://localhost:3306/orders";
     els.sqlDriver.value = "com.mysql.cj.jdbc.Driver";
-    els.sqlUser.value = "root";
-    els.sqlPass.value = "${MYSQL_PASSWORD}";
+    els.sqlUser.value = "${ORDERS_MYSQL_DB_USERNAME}";
+    els.sqlPass.value = "${ORDERS_MYSQL_DB_PASSWORD}";
 });
+if (els.sqlPresetMariadb) {
+    els.sqlPresetMariadb.addEventListener("click", () => {
+        els.sqlId.value = "orders-mariadb";
+        els.sqlJdbcUrl.value = "jdbc:mariadb://localhost:3306/orders";
+        els.sqlDriver.value = "org.mariadb.jdbc.Driver";
+        els.sqlUser.value = "${ORDERS_MARIADB_DB_USERNAME}";
+        els.sqlPass.value = "${ORDERS_MARIADB_DB_PASSWORD}";
+    });
+}
+if (els.sqlPresetOracle) {
+    els.sqlPresetOracle.addEventListener("click", () => {
+        els.sqlId.value = "erp-oracle";
+        els.sqlJdbcUrl.value = "jdbc:oracle:thin:@//localhost:1521/FREEPDB1";
+        els.sqlDriver.value = "oracle.jdbc.OracleDriver";
+        els.sqlUser.value = "${ERP_ORACLE_DB_USERNAME}";
+        els.sqlPass.value = "${ERP_ORACLE_DB_PASSWORD}";
+    });
+}
+if (els.sqlPresetSybase) {
+    els.sqlPresetSybase.addEventListener("click", () => {
+        els.sqlId.value = "legacy-sybase";
+        els.sqlJdbcUrl.value = "jdbc:jtds:sybase://localhost:5000/mydb";
+        els.sqlDriver.value = "net.sourceforge.jtds.jdbc.Driver";
+        els.sqlUser.value = "${LEGACY_SYBASE_DB_USERNAME}";
+        els.sqlPass.value = "${LEGACY_SYBASE_DB_PASSWORD}";
+    });
+}
+if (els.sqlPresetSqlserver) {
+    els.sqlPresetSqlserver.addEventListener("click", () => {
+        els.sqlId.value = "reporting-mssql";
+        els.sqlJdbcUrl.value = "jdbc:sqlserver://localhost:1433;databaseName=reporting;encrypt=true;trustServerCertificate=true";
+        els.sqlDriver.value = "com.microsoft.sqlserver.jdbc.SQLServerDriver";
+        els.sqlUser.value = "${REPORTING_MSSQL_DB_USERNAME}";
+        els.sqlPass.value = "${REPORTING_MSSQL_DB_PASSWORD}";
+    });
+}
+if (els.sqlAutoIncludeTables) {
+    els.sqlAutoIncludeTables.addEventListener("change", () => renderSqlTablesPicker());
+}
+if (els.sqlDiscoverTablesBtn) {
+    els.sqlDiscoverTablesBtn.addEventListener("click", () => void discoverSqlTables());
+}
+if (els.sqlIncludeAllBtn) {
+    els.sqlIncludeAllBtn.addEventListener("click", () => void includeAllSqlTables());
+}
 if (els.sqlDeleteBtn) {
     els.sqlDeleteBtn.addEventListener("click", () => void disconnectSqlDatasource());
 }
@@ -10424,11 +10710,6 @@ if (els.dsLinkSubmit) {
 els.tryCloseBtn.addEventListener("click", () => els.tryDrawer.classList.add("hidden"));
 els.trySendBtn.addEventListener("click", sendTryRequest);
 
-if (els.toggleSystemDsBtn) {
-    els.toggleSystemDsBtn.addEventListener("click", () => {
-        setTreeSectionCollapsed("system", Boolean(state.showSystemDatasources));
-    });
-}
 document.querySelectorAll(".nav-section-toggle[data-section-key]").forEach(btn => {
     btn.addEventListener("click", () => {
         const key = btn.dataset.sectionKey;
@@ -10966,6 +11247,281 @@ if (els.workerRegSubmit) {
 }
 if (els.artifactBuildSubmit) {
     els.artifactBuildSubmit.addEventListener("click", () => void buildArtifactFromUi());
+}
+
+// ==================== Datasheet Types Workbench ====================
+
+function setTypesStatus(kind, message) {
+    if (!els.typesStatus) return;
+    if (!message) {
+        els.typesStatus.className = "inline-status hidden";
+        els.typesStatus.textContent = "";
+        return;
+    }
+    els.typesStatus.className = `inline-status ${kind || ""}`.trim();
+    els.typesStatus.textContent = message;
+}
+
+function renderDatasheetTypesPanel() {
+    if (!els.typesList) return;
+    const types = state.datasheetTypes || [];
+    els.typesList.innerHTML = "";
+    for (const t of types) {
+        const card = document.createElement("div");
+        card.className = "type-card";
+        card.dataset.typeName = t.name;
+
+        const info = document.createElement("div");
+        info.className = "type-card-info";
+        const badges = [`<span class="ds-badge">${escapeHtml(t.baseType || "STRING")}</span>`];
+        if (t.builtIn) badges.push(`<span class="ds-badge">Built-in</span>`);
+        else if (t.sourceUri && t.sourceCellId && t.sourceCellId !== state.cellInfo?.cellId) badges.push(`<span class="ds-badge ok">Linked ds://</span>`);
+        else if (t.pluginRef) badges.push(`<span class="ds-badge ok">Plugin</span>`);
+        else badges.push(`<span class="ds-badge">Declarative</span>`);
+        if (t.shareable) badges.push(`<span class="ds-badge ok">Shared</span>`);
+
+        const pluginLabel = t.pluginName ? (t.runtime ? `${t.runtime}:${t.pluginName}` : t.pluginName) : "";
+        info.innerHTML = `
+            <div class="type-card-title"><strong>${escapeHtml(t.name)}</strong> ${badges.join(" ")}</div>
+            <div class="form-hint">${escapeHtml(t.description || "")}${t.sourceUri ? ` · <code>${escapeHtml(t.sourceUri)}</code>` : ""}${pluginLabel ? ` · plugin: <code>${escapeHtml(pluginLabel)}</code>` : ""}</div>
+        `;
+        card.appendChild(info);
+
+        const actions = document.createElement("div");
+        actions.className = "type-card-actions";
+        if (!t.builtIn) {
+            const shareBtn = document.createElement("button");
+            shareBtn.type = "button";
+            shareBtn.className = "btn-mini";
+            shareBtn.textContent = t.shareable ? "Unshare" : "Share ds://";
+            shareBtn.addEventListener("click", () => void toggleShareDatasheetType(t.name, !t.shareable));
+            actions.appendChild(shareBtn);
+
+            const delBtn = document.createElement("button");
+            delBtn.type = "button";
+            delBtn.className = "btn-danger-mini";
+            delBtn.textContent = "Remove";
+            delBtn.addEventListener("click", () => void removeDatasheetType(t.name));
+            actions.appendChild(delBtn);
+        }
+        card.appendChild(actions);
+        els.typesList.appendChild(card);
+    }
+
+    if (els.typeTestSelect) {
+        const prev = els.typeTestSelect.value;
+        populateDatasheetTypeSelect(els.typeTestSelect, prev || (types.find(t => !t.builtIn)?.name || "STRING"));
+    }
+}
+
+async function refreshDatasheetTypes() {
+    const res = await apiJson("/api/v1/types", {
+        actionLabel: "Load Datasheet types",
+        retryFn: () => refreshDatasheetTypes(),
+        isMutation: false
+    });
+    if (!res.ok) {
+        setTypesStatus("error", res.data?.error || `Failed to load types (${res.status})`);
+        return;
+    }
+    state.datasheetTypes = Array.isArray(res.data?.types) ? res.data.types : [];
+    renderDatasheetTypesPanel();
+}
+
+async function openTypesModal() {
+    if (!els.typesModal) return;
+    setTypesStatus("", "");
+    if (els.typeTestResult) {
+        els.typeTestResult.className = "inline-status hidden";
+        els.typeTestResult.textContent = "";
+    }
+    openWorkspacePanel(els.typesModal);
+    await refreshDatasheetTypes();
+}
+
+async function registerCustomTypeFromUi() {
+    const name = (els.typeNameInput?.value || "").trim().toUpperCase();
+    if (!name) {
+        setTypesStatus("error", "Type name is required.");
+        return;
+    }
+    const enumRaw = (els.typeEnumInput?.value || "").trim();
+    const enumValues = enumRaw ? enumRaw.split(",").map(s => s.trim()).filter(Boolean) : [];
+    let pattern = (els.typePatternInput?.value || "").trim() || null;
+    if (!pattern && enumValues.length > 0) {
+        const escaped = enumValues.map(v => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+        pattern = `^(${escaped.join("|")})$`;
+    }
+    const pluginRaw = (els.typePluginInput?.value || "").trim();
+    let runtime = null;
+    let pluginName = null;
+    if (pluginRaw) {
+        const colonIdx = pluginRaw.indexOf(":");
+        if (colonIdx > 0) {
+            runtime = pluginRaw.slice(0, colonIdx).trim();
+            pluginName = pluginRaw.slice(colonIdx + 1).trim() || null;
+        } else {
+            pluginName = pluginRaw;
+        }
+    }
+    const payload = {
+        name,
+        baseType: els.typeBaseSelect?.value || "STRING",
+        description: (els.typeDescInput?.value || "").trim() || null,
+        pattern,
+        runtime,
+        pluginName,
+        placeholder: (els.typePlaceholderInput?.value || "").trim() || null,
+        shareable: Boolean(els.typeShareableInput?.checked)
+    };
+    const res = await apiJson("/api/v1/types", {
+        method: "POST",
+        body: JSON.stringify(payload),
+        actionLabel: `Register Datasheet type '${name}'`,
+        retryFn: () => registerCustomTypeFromUi(),
+        isMutation: true
+    });
+    if (!res.ok) {
+        setTypesStatus("error", res.data?.error || `Failed to register type (${res.status})`);
+        return;
+    }
+    if (els.typeNameInput) els.typeNameInput.value = "";
+    if (els.typeDescInput) els.typeDescInput.value = "";
+    if (els.typePatternInput) els.typePatternInput.value = "";
+    if (els.typePluginInput) els.typePluginInput.value = "";
+    if (els.typeEnumInput) els.typeEnumInput.value = "";
+    if (els.typePlaceholderInput) els.typePlaceholderInput.value = "";
+    setTypesStatus("ok", `Registered Datasheet type '${res.data?.type?.name || name}'.`);
+    await Promise.all([refreshDatasheetTypes(), loadCellInfo({ autoOpenDefault: false })]);
+}
+
+async function toggleShareDatasheetType(name, shareable) {
+    const res = await apiJson(`/api/v1/types/${encodeURIComponent(name)}/share`, {
+        method: "POST",
+        body: JSON.stringify({ shareable }),
+        actionLabel: `Update sharing for type '${name}'`,
+        retryFn: () => toggleShareDatasheetType(name, shareable),
+        isMutation: true
+    });
+    if (!res.ok) {
+        setTypesStatus("error", res.data?.error || `Failed to update sharing (${res.status})`);
+        return;
+    }
+    setTypesStatus("ok", `${shareable ? "Shared" : "Unshared"} type '${name}'.`);
+    await Promise.all([refreshDatasheetTypes(), loadCellInfo({ autoOpenDefault: false })]);
+}
+
+async function removeDatasheetType(name) {
+    const res = await apiJson(`/api/v1/types/${encodeURIComponent(name)}`, {
+        method: "DELETE",
+        actionLabel: `Remove Datasheet type '${name}'`,
+        retryFn: () => removeDatasheetType(name),
+        isMutation: true
+    });
+    if (!res.ok) {
+        setTypesStatus("error", res.data?.error || `Failed to remove type (${res.status})`);
+        return;
+    }
+    setTypesStatus("ok", `Removed Datasheet type '${name}'.`);
+    await Promise.all([refreshDatasheetTypes(), loadCellInfo({ autoOpenDefault: false })]);
+}
+
+async function testCustomTypeValueFromUi() {
+    const name = els.typeTestSelect?.value || "";
+    if (!name || !els.typeTestResult) return;
+    const value = els.typeTestValue?.value ?? "";
+    const res = await apiJson(`/api/v1/types/${encodeURIComponent(name)}/validate`, {
+        method: "POST",
+        body: JSON.stringify({ value }),
+        actionLabel: `Validate value for '${name}'`,
+        retryFn: () => testCustomTypeValueFromUi(),
+        isMutation: false
+    });
+    if (res.ok && res.data?.valid) {
+        els.typeTestResult.className = "inline-status ok";
+        els.typeTestResult.textContent = `Valid! Normalized: ${JSON.stringify(res.data.normalizedValue)} · Formatted: ${res.data.formattedValue ?? ""}`;
+    } else {
+        els.typeTestResult.className = "inline-status error";
+        els.typeTestResult.textContent = res.data?.error || "Invalid value";
+    }
+}
+
+async function discoverPeerTypesFromUi() {
+    const peerBaseUrl = (els.typePeerUrl?.value || "").trim();
+    if (!peerBaseUrl || !els.typePeerDiscovered) return;
+    const res = await apiJson("/api/v1/types/discover", {
+        method: "POST",
+        body: JSON.stringify({ peerBaseUrl }),
+        actionLabel: `Discover types from ${peerBaseUrl}`,
+        retryFn: () => discoverPeerTypesFromUi(),
+        isMutation: false
+    });
+    if (!res.ok) {
+        setTypesStatus("error", res.data?.error || `Discover failed (${res.status})`);
+        return;
+    }
+    const discovered = res.data?.types || [];
+    els.typePeerDiscovered.innerHTML = "";
+    if (discovered.length === 0) {
+        els.typePeerDiscovered.innerHTML = `<div class="form-hint">No shared types published by peer.</div>`;
+        return;
+    }
+    for (const t of discovered) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "btn-mini";
+        chip.textContent = `Use ${t.name} (${t.baseType})`;
+        chip.addEventListener("click", () => {
+            if (els.typeLinkUri) els.typeLinkUri.value = t.sourceUri || `ds://${t.sourceCellId}/types/${t.name}`;
+        });
+        els.typePeerDiscovered.appendChild(chip);
+    }
+    setTypesStatus("ok", `Discovered ${discovered.length} shared type(s) from peer.`);
+}
+
+async function linkPeerTypeFromUi() {
+    const typeUri = (els.typeLinkUri?.value || "").trim();
+    if (!typeUri) {
+        setTypesStatus("error", "Enter a ds:// type URI to link.");
+        return;
+    }
+    const peerBaseUrl = (els.typePeerUrl?.value || "").trim() || null;
+    const localName = (els.typeLinkLocalName?.value || "").trim() || null;
+    const res = await apiJson("/api/v1/types/link", {
+        method: "POST",
+        body: JSON.stringify({ typeUri, peerBaseUrl, localName }),
+        actionLabel: `Link peer Datasheet type ${typeUri}`,
+        retryFn: () => linkPeerTypeFromUi(),
+        isMutation: true
+    });
+    if (!res.ok) {
+        setTypesStatus("error", res.data?.error || `Link failed (${res.status})`);
+        return;
+    }
+    setTypesStatus("ok", `Linked remote type '${res.data?.type?.name}'.`);
+    await Promise.all([refreshDatasheetTypes(), loadCellInfo({ autoOpenDefault: false })]);
+}
+
+if (els.typesBtn) {
+    els.typesBtn.addEventListener("click", () => void openTypesModal());
+}
+if (els.typesModalClose) {
+    els.typesModalClose.addEventListener("click", () => closeWorkspacePanel(els.typesModal));
+}
+if (els.typesRefreshBtn) {
+    els.typesRefreshBtn.addEventListener("click", () => void refreshDatasheetTypes());
+}
+if (els.typeRegisterBtn) {
+    els.typeRegisterBtn.addEventListener("click", () => void registerCustomTypeFromUi());
+}
+if (els.typeTestBtn) {
+    els.typeTestBtn.addEventListener("click", () => void testCustomTypeValueFromUi());
+}
+if (els.typeDiscoverPeerBtn) {
+    els.typeDiscoverPeerBtn.addEventListener("click", () => void discoverPeerTypesFromUi());
+}
+if (els.typeLinkBtn) {
+    els.typeLinkBtn.addEventListener("click", () => void linkPeerTypeFromUi());
 }
 
 function applySidebarCollapsedState() {

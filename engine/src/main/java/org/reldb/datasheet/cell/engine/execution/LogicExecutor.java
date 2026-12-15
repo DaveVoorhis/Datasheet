@@ -4,6 +4,9 @@ import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
+import org.reldb.datasheet.cell.sdk.DatasheetTypeDefinition;
+import org.reldb.datasheet.cell.sdk.DatasheetTypeRequest;
+import org.reldb.datasheet.cell.sdk.DatasheetTypeResponse;
 import org.reldb.datasheet.cell.sdk.DatasourceRequest;
 import org.reldb.datasheet.cell.sdk.DatasourceResponse;
 import org.reldb.datasheet.cell.sdk.EndpointRequest;
@@ -68,6 +71,20 @@ public interface LogicExecutor {
         return listAvailablePlugins().stream()
                 .map(name -> Map.<String, Object>of("pluginName", name, "runtime", "jvm-inprocess"))
                 .toList();
+    }
+
+    default DatasheetTypeResponse executeType(
+            String pluginName,
+            String runtime,
+            String gitRepo,
+            String gitCommitHash,
+            DatasheetTypeRequest request,
+            CellContext context) {
+        return DatasheetTypeResponse.error(501, "Extensible datasheet types not supported by this LogicExecutor");
+    }
+
+    default List<DatasheetTypeDefinition> listDiscoveredTypeDefinitions() {
+        return List.of();
     }
 }
 

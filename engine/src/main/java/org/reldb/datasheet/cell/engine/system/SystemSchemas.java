@@ -28,6 +28,7 @@ public final class SystemSchemas {
     public static final String TABLE_EXPOSED_RESOURCES = "Exposed_Resources";
     public static final String TABLE_PEERS = "Peers";
     public static final String TABLE_TRANSACTIONS = "Transactions";
+    public static final String TABLE_TYPES = "Types";
 
     public static List<String> virtualTables() {
         return List.of(
@@ -39,7 +40,8 @@ public final class SystemSchemas {
                 TABLE_REST_OPERATIONS,
                 TABLE_EXPOSED_RESOURCES,
                 TABLE_PEERS,
-                TABLE_TRANSACTIONS);
+                TABLE_TRANSACTIONS,
+                TABLE_TYPES);
     }
 
     public static String canonicalizeTableName(String tableName) {
@@ -60,7 +62,8 @@ public final class SystemSchemas {
         return TABLE_PLUGINS.equals(canonical)
                 || TABLE_DATASOURCES.equals(canonical)
                 || TABLE_REST_OPERATIONS.equals(canonical)
-                || TABLE_TRANSACTIONS.equals(canonical);
+                || TABLE_TRANSACTIONS.equals(canonical)
+                || TABLE_TYPES.equals(canonical);
     }
 
     public static TableMetadata schemaFor(String tableName, List<PluginMetadata> attachedPlugins) {
@@ -186,6 +189,24 @@ public final class SystemSchemas {
                     List.of(
                             new ColumnMetadata("cellId", "STRING", DatasheetType.STRING, false, true, false, 128, null),
                             new ColumnMetadata("baseUrl", "STRING", DatasheetType.STRING, false, false, true, 255, null)),
+                    plugins,
+                    false);
+            case TABLE_TYPES -> new TableMetadata(
+                    SYSTEM_DATASOURCE_ID,
+                    TABLE_TYPES,
+                    "SYSTEM_VIRTUAL",
+                    List.of("name"),
+                    List.of(
+                            new ColumnMetadata("name", "STRING", DatasheetType.STRING, false, true, false, 64, null),
+                            new ColumnMetadata("baseType", "ENUM", DatasheetType.STRING, false, false, false, 32, null),
+                            new ColumnMetadata("builtIn", "BOOLEAN", DatasheetType.BOOLEAN, false, false, false, null, null),
+                            new ColumnMetadata("programmatic", "BOOLEAN", DatasheetType.BOOLEAN, false, false, false, null, null),
+                            new ColumnMetadata("shareable", "BOOLEAN", DatasheetType.BOOLEAN, false, false, false, null, null),
+                            new ColumnMetadata("pluginName", "STRING", DatasheetType.STRING, true, false, false, 128, null),
+                            new ColumnMetadata("runtime", "STRING", DatasheetType.STRING, true, false, false, 64, null),
+                            new ColumnMetadata("sourceCellId", "STRING", DatasheetType.STRING, true, false, false, 128, null),
+                            new ColumnMetadata("sourceUri", "STRING", DatasheetType.STRING, true, false, false, 255, null),
+                            new ColumnMetadata("description", "STRING", DatasheetType.STRING, true, false, false, 255, null)),
                     plugins,
                     false);
             default -> new TableMetadata(

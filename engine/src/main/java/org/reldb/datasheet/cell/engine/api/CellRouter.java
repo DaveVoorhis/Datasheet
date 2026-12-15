@@ -85,11 +85,16 @@ import org.reldb.datasheet.cell.engine.stream.GridEventBus;
 import org.reldb.datasheet.cell.engine.system.SystemSchemas;
 import org.reldb.datasheet.cell.engine.tx.DistributedTransaction;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
+import org.reldb.datasheet.cell.engine.type.ColumnTypeBinding;
+import org.reldb.datasheet.cell.engine.type.CustomDatasheetTypeConfig;
+import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
 import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
 import org.reldb.datasheet.cell.sdk.CellResponse;
 import org.reldb.datasheet.cell.sdk.CellUri;
 import org.reldb.datasheet.cell.sdk.ColumnLookupMetadata;
+import org.reldb.datasheet.cell.sdk.DatasheetTypeDefinition;
+import org.reldb.datasheet.cell.sdk.DatasheetTypeResponse;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
 import org.reldb.datasheet.cell.sdk.LookupOption;
 import org.reldb.datasheet.cell.sdk.QueryResult;
@@ -164,6 +169,8 @@ public class CellRouter {
     private volatile ProgrammaticDatasourceCatalog programmaticCatalog;
     @Setter
     private volatile ProgrammaticDataService programmaticDataService;
+    @Setter
+    private volatile DatasheetTypeService typeService;
 
     public Router build(Vertx vertx) {
         Router router = Router.router(vertx);
@@ -228,6 +235,7 @@ public class CellRouter {
         router.put("/api/v1/datasources/:id").blockingHandler(blocking(this::handleUpdateDatasourceConfig), false);
         router.delete("/api/v1/datasources/:id").blockingHandler(blocking(this::handleUnregisterDatasource), false);
         router.get("/api/v1/datasources/:id/tables").blockingHandler(blocking(this::handleListTables), false);
+        router.post("/api/v1/datasources/:id/tables/sync").blockingHandler(blocking(this::handleSyncSqlTables), false);
         router.post("/api/v1/datasources/:id/tables").blockingHandler(blocking(this::handleCreateTable), false);
         router.patch("/api/v1/datasources/:id/tables/:table").blockingHandler(blocking(this::handleRenameTable), false);
         router.delete("/api/v1/datasources/:id/tables/:table").blockingHandler(blocking(this::handleDropTable), false);
@@ -249,6 +257,21 @@ public class CellRouter {
         router.delete("/api/v1/lookups").blockingHandler(blocking(this::handleDeleteLookup), false);
         router.get("/api/v1/lookups/options").blockingHandler(blocking(this::handleResolveLookupOptions), false);
         router.post("/api/v1/lookups/options").blockingHandler(blocking(this::handleResolveLookupOptions), false);
+
+        // --- Extensible & Shareable Datasheet Types ---
+        router.get("/api/v1/types").blockingHandler(blocking(this::handleListTypes), false);
+        router.get("/api/v1/types/shared").blockingHandler(blocking(this::handleListSharedTypes), false);
+        router.post("/api/v1/types").blockingHandler(blocking(this::handleRegisterType), false);
+        router.post("/api/v1/types/discover").blockingHandler(blocking(this::handleDiscoverPeerTypes), false);
+        router.post("/api/v1/types/link").blockingHandler(blocking(this::handleLinkRemoteType), false);
+        router.put("/api/v1/types/columns").blockingHandler(blocking(this::handleAssignColumnType), false);
+        router.post("/api/v1/types/columns").blockingHandler(blocking(this::handleAssignColumnType), false);
+        router.delete("/api/v1/types/columns").blockingHandler(blocking(this::handleClearColumnType), false);
+        router.get("/api/v1/types/:name").blockingHandler(blocking(this::handleGetType), false);
+        router.post("/api/v1/types/:name/share").blockingHandler(blocking(this::handleShareType), false);
+        router.post("/api/v1/types/:name/validate").blockingHandler(blocking(this::handleValidateTypeValue), false);
+        router.post("/api/v1/types/:name/format").blockingHandler(blocking(this::handleFormatTypeValue), false);
+        router.delete("/api/v1/types/:name").blockingHandler(blocking(this::handleDeleteType), false);
         router.get("/api/v1/datasources/:id/tables/:table/rows").blockingHandler(blocking(this::handleListRows), false);
         router.post("/api/v1/datasources/:id/tables/:table/rows").blockingHandler(blocking(this::handleInsertRow), false);
         router.patch("/api/v1/datasources/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdateRow), false);
@@ -548,6 +571,10 @@ public class CellRouter {
         info.put("workers", workerPool.listAll());
         info.put("artifacts", artifactService.listArtifacts());
         info.put("peers", cellRegistry.listPeers());
+        if (typeService != null) {
+            info.put("datasheetTypes", typeService.listAllTypes());
+            info.put("sharedTypes", typeService.listSharedTypes());
+        }
         info.put("systemDatasource", buildSystemDatasourceSummary());
         JsonSupport.sendJson(ctx, 200, info);
     }
@@ -1137,6 +1164,8 @@ public class CellRouter {
             out.put("driverClassName", cfg.driverClassName());
             out.put("readOnly", cfg.readOnly());
             out.put("maxPoolSize", cfg.maxPoolSize());
+            out.put("autoIncludeTables", cfg.effectiveAutoIncludeTables());
+            out.put("includedTables", cfg.includedTables());
             JsonSupport.sendJson(ctx, 200, out);
         } catch (IllegalArgumentException e) {
             sendMissingOrRenamedError(ctx, "SQL", id, 404, e.getMessage());
@@ -1174,8 +1203,26 @@ public class CellRouter {
             Integer maxPoolSize = body.has("maxPoolSize") && !body.get("maxPoolSize").isNull()
                     ? Integer.valueOf(body.get("maxPoolSize").asInt())
                     : existing.maxPoolSize();
+            Boolean autoIncludeTables = body.has("autoIncludeTables") && !body.get("autoIncludeTables").isNull()
+                    ? Boolean.valueOf(body.get("autoIncludeTables").asBoolean())
+                    : existing.autoIncludeTables();
+            List<String> includedTables = existing.includedTables();
+            if (body.has("includedTables")) {
+                List<String> parsed = new ArrayList<>();
+                if (body.get("includedTables").isArray()) {
+                    for (JsonNode n : body.get("includedTables")) {
+                        if (n != null && !n.asText("").isBlank()) {
+                            parsed.add(n.asText().trim());
+                        }
+                    }
+                }
+                includedTables = List.copyOf(parsed);
+            }
 
-            DatasourceConfig updated = new DatasourceConfig(id, jdbcUrl, username, password, driver, readOnly, maxPoolSize);
+            DatasourceConfig updated = new DatasourceConfig(
+                    id, jdbcUrl, username, password, driver, readOnly, maxPoolSize,
+                    existing.xaDataSourceClassName(), existing.xaProperties(),
+                    autoIncludeTables, includedTables);
             catalog.register(updated);
             String newId = firstText(body, "newId", "newName");
             if (newId != null && !newId.equals(id)) {
@@ -1209,13 +1256,27 @@ public class CellRouter {
             return;
         }
         datasheetManager.persistActive();
+        eventBus.publish("DATASOURCE_REMOVED", id, null);
         JsonSupport.sendJson(ctx, 200, Map.of("status", "unregistered", "id", id));
     }
 
     private void handleListTables(RoutingContext ctx) {
         String id = ctx.pathParam("id");
+        boolean discover = Boolean.parseBoolean(ctx.queryParams().get("discover"));
         try {
             List<String> tables = filterReadableTables(id, introspector.listTables(id));
+            if (discover) {
+                DatasourceConfig cfg = catalog.getConfig(id);
+                List<String> allTables = filterReadableTables(id, introspector.discoverAllTables(id));
+                Map<String, Object> out = new LinkedHashMap<>();
+                out.put("datasourceId", id);
+                out.put("tables", tables);
+                out.put("allTables", allTables);
+                out.put("autoIncludeTables", cfg.effectiveAutoIncludeTables());
+                out.put("includedTables", cfg.includedTables());
+                JsonSupport.sendJson(ctx, 200, out);
+                return;
+            }
             JsonSupport.sendJson(ctx, 200, Map.of("datasourceId", id, "tables", tables));
         } catch (IllegalArgumentException e) {
             sendMissingOrRenamedError(ctx, "SQL", id, 404, e.getMessage());
@@ -1224,8 +1285,48 @@ public class CellRouter {
         }
     }
 
+    private void handleSyncSqlTables(RoutingContext ctx) {
+        iamService.requireAdmin();
+        String id = ctx.pathParam("id");
+        try {
+            DatasourceConfig existing = catalog.getConfig(id);
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            boolean autoInclude = !body.has("autoIncludeTables") || body.get("autoIncludeTables").asBoolean(true);
+            List<String> included = new ArrayList<>();
+            if (!autoInclude) {
+                if (body.has("includedTables") && body.get("includedTables").isArray()) {
+                    for (JsonNode n : body.get("includedTables")) {
+                        if (n != null && !n.asText("").isBlank()) {
+                            included.add(n.asText().trim());
+                        }
+                    }
+                } else {
+                    included.addAll(introspector.discoverAllTables(id));
+                }
+            }
+            DatasourceConfig updated = existing.withTableSelection(autoInclude, included);
+            catalog.register(updated);
+            datasheetManager.persistActive();
+            List<String> tables = filterReadableTables(id, introspector.listTables(id));
+            List<String> allTables = filterReadableTables(id, introspector.discoverAllTables(id));
+            eventBus.publish("SCHEMA_SYNCED", id, null);
+            JsonSupport.sendJson(ctx, 200, Map.of(
+                    "status", "synced",
+                    "datasourceId", id,
+                    "autoIncludeTables", updated.effectiveAutoIncludeTables(),
+                    "includedTables", updated.includedTables(),
+                    "tables", tables,
+                    "allTables", allTables));
+        } catch (IllegalArgumentException e) {
+            sendMissingOrRenamedError(ctx, "SQL", id, catalog.exists(id) ? 400 : 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
     private TableMetadata enrichSchema(TableMetadata meta) {
-        return lookupService != null ? lookupService.enrichSchema(meta) : meta;
+        TableMetadata enriched = lookupService != null ? lookupService.enrichSchema(meta) : meta;
+        return typeService != null ? typeService.enrichSchema(enriched) : enriched;
     }
 
     private void handleCreateTable(RoutingContext ctx) {
@@ -1234,6 +1335,15 @@ public class CellRouter {
         try {
             CreateTableRequest req = JsonSupport.readBody(ctx, CreateTableRequest.class);
             TableMetadata created = enrichSchema(dataService.createTable(id, req));
+            DatasourceConfig cfg = catalog.getConfig(id);
+            if (!cfg.effectiveAutoIncludeTables()) {
+                List<String> nextIncluded = new ArrayList<>(cfg.includedTables());
+                if (nextIncluded.stream().noneMatch(t -> t.equalsIgnoreCase(created.tableName()))) {
+                    nextIncluded.add(created.tableName());
+                    catalog.register(cfg.withTableSelection(false, nextIncluded));
+                }
+            }
+            datasheetManager.persistActive();
             eventBus.publish("SCHEMA_CREATED", id, created.tableName());
             JsonSupport.sendJson(ctx, 201, created);
         } catch (SecurityException e) {
@@ -1258,8 +1368,16 @@ public class CellRouter {
             TableMetadata updated = dataService.renameTable(id, table, newName);
             if (lookupRegistry != null) {
                 lookupRegistry.renameTable(id, table, updated.tableName());
-                datasheetManager.persistActive();
             }
+            DatasourceConfig cfg = catalog.getConfig(id);
+            if (!cfg.effectiveAutoIncludeTables()) {
+                List<String> nextIncluded = new ArrayList<>();
+                for (String inc : cfg.includedTables()) {
+                    nextIncluded.add(inc.equalsIgnoreCase(table) ? updated.tableName() : inc);
+                }
+                catalog.register(cfg.withTableSelection(false, nextIncluded));
+            }
+            datasheetManager.persistActive();
             TableMetadata enriched = enrichSchema(updated);
             eventBus.publish("SCHEMA_RENAMED", id, enriched.tableName());
             JsonSupport.sendJson(ctx, 200, enriched);
@@ -1280,8 +1398,15 @@ public class CellRouter {
             dataService.dropTable(id, table);
             if (lookupRegistry != null) {
                 lookupRegistry.dropTable(id, table);
-                datasheetManager.persistActive();
             }
+            DatasourceConfig cfg = catalog.getConfig(id);
+            if (!cfg.effectiveAutoIncludeTables()) {
+                List<String> nextIncluded = cfg.includedTables().stream()
+                        .filter(inc -> !inc.equalsIgnoreCase(table))
+                        .toList();
+                catalog.register(cfg.withTableSelection(false, nextIncluded));
+            }
+            datasheetManager.persistActive();
             eventBus.publish("SCHEMA_DROPPED", id, table);
             JsonSupport.sendJson(ctx, 200, Map.of("status", "dropped", "datasourceId", id, "tableName", table));
         } catch (SecurityException e) {
@@ -1314,6 +1439,7 @@ public class CellRouter {
         try {
             AddColumnRequest req = JsonSupport.readBody(ctx, AddColumnRequest.class);
             TableMetadata updated = enrichSchema(dataService.addColumn(id, table, req));
+            datasheetManager.persistActive();
             eventBus.publish("SCHEMA_ALTERED", id, updated.tableName());
             JsonSupport.sendJson(ctx, 201, updated);
         } catch (SecurityException e) {
@@ -1346,8 +1472,8 @@ public class CellRouter {
             TableMetadata updated = dataService.renameColumn(id, table, col, newName);
             if (lookupRegistry != null && newName != null) {
                 lookupRegistry.renameColumn(id, table, col, newName.trim());
-                datasheetManager.persistActive();
             }
+            datasheetManager.persistActive();
             TableMetadata enriched = enrichSchema(updated);
             eventBus.publish("SCHEMA_ALTERED", id, enriched.tableName());
             JsonSupport.sendJson(ctx, 200, enriched);
@@ -1367,9 +1493,10 @@ public class CellRouter {
         String col = ctx.pathParam("col");
         try {
             TableMetadata updated = dataService.dropColumn(id, table, col);
-            if (lookupRegistry != null && lookupRegistry.remove(id, table, col)) {
-                datasheetManager.persistActive();
+            if (lookupRegistry != null) {
+                lookupRegistry.remove(id, table, col);
             }
+            datasheetManager.persistActive();
             TableMetadata enriched = enrichSchema(updated);
             eventBus.publish("SCHEMA_ALTERED", id, enriched.tableName());
             JsonSupport.sendJson(ctx, 200, enriched);
@@ -3958,6 +4085,236 @@ public class CellRouter {
             return Integer.parseInt(raw.trim());
         } catch (NumberFormatException e) {
             return defaultValue;
+        }
+    }
+
+    // ==================== Extensible & Shareable Datasheet Types ====================
+
+    private void handleListTypes(RoutingContext ctx) {
+        List<DatasheetTypeDefinition> types = typeService != null ? typeService.listAllTypes() : List.of();
+        JsonSupport.sendJson(ctx, 200, Map.of("types", types));
+    }
+
+    private void handleListSharedTypes(RoutingContext ctx) {
+        List<DatasheetTypeDefinition> types = typeService != null ? typeService.listSharedTypes() : List.of();
+        JsonSupport.sendJson(ctx, 200, Map.of("cellId", config.cellId(), "types", types));
+    }
+
+    private void handleGetType(RoutingContext ctx) {
+        if (typeService == null) {
+            JsonSupport.sendError(ctx, 503, "DatasheetTypeService unavailable");
+            return;
+        }
+        String name = URLDecoder.decode(ctx.pathParam("name"), StandardCharsets.UTF_8);
+        Optional<DatasheetTypeDefinition> def = typeService.findType(name);
+        if (def.isEmpty()) {
+            JsonSupport.sendError(ctx, 404, "Unknown datasheet type: " + name);
+            return;
+        }
+        JsonSupport.sendJson(ctx, 200, Map.of("type", def.get()));
+    }
+
+    private void handleRegisterType(RoutingContext ctx) {
+        iamService.requireAdmin();
+        if (typeService == null) {
+            JsonSupport.sendError(ctx, 503, "DatasheetTypeService unavailable");
+            return;
+        }
+        try {
+            CustomDatasheetTypeConfig cfg = JsonSupport.readBody(ctx, CustomDatasheetTypeConfig.class);
+            CustomDatasheetTypeConfig saved = typeService.registerCustomType(cfg);
+            datasheetManager.persistActive();
+            DatasheetTypeDefinition def = saved.toDefinition(config.cellId());
+            eventBus.publish("TYPE_REGISTERED", null, def.name());
+            JsonSupport.sendJson(ctx, 201, Map.of("status", "registered", "type", def));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleShareType(RoutingContext ctx) {
+        iamService.requireAdmin();
+        if (typeService == null) {
+            JsonSupport.sendError(ctx, 503, "DatasheetTypeService unavailable");
+            return;
+        }
+        String name = URLDecoder.decode(ctx.pathParam("name"), StandardCharsets.UTF_8);
+        try {
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            boolean shareable = !body.has("shareable") || body.get("shareable").asBoolean(true);
+            CustomDatasheetTypeConfig updated = typeService.setShareable(name, shareable);
+            datasheetManager.persistActive();
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "updated", "type", updated.toDefinition(config.cellId())));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleDeleteType(RoutingContext ctx) {
+        iamService.requireAdmin();
+        if (typeService == null) {
+            JsonSupport.sendError(ctx, 503, "DatasheetTypeService unavailable");
+            return;
+        }
+        String name = URLDecoder.decode(ctx.pathParam("name"), StandardCharsets.UTF_8);
+        try {
+            boolean removed = typeService.unregisterCustomType(name);
+            if (!removed) {
+                JsonSupport.sendError(ctx, 404, "Custom datasheet type not found: " + name);
+                return;
+            }
+            datasheetManager.persistActive();
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "deleted", "name", name.trim().toUpperCase()));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleDiscoverPeerTypes(RoutingContext ctx) {
+        iamService.requireAdmin();
+        if (typeService == null) {
+            JsonSupport.sendError(ctx, 503, "DatasheetTypeService unavailable");
+            return;
+        }
+        try {
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String target = firstText(body, "peerBaseUrl", "baseUrl", "cellId", "peer", "typeUri", "uri");
+            if (target == null || target.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Provide 'peerBaseUrl', 'cellId', or 'typeUri'");
+                return;
+            }
+            List<DatasheetTypeDefinition> shared = typeService.discoverPeerSharedTypes(target);
+            JsonSupport.sendJson(ctx, 200, Map.of("types", shared));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 502, e.getMessage());
+        }
+    }
+
+    private void handleLinkRemoteType(RoutingContext ctx) {
+        iamService.requireAdmin();
+        if (typeService == null) {
+            JsonSupport.sendError(ctx, 503, "DatasheetTypeService unavailable");
+            return;
+        }
+        try {
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String uri = firstText(body, "typeUri", "uri", "sourceUri");
+            if (uri == null || uri.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Missing 'typeUri' field");
+                return;
+            }
+            String peerBaseUrl = firstText(body, "peerBaseUrl", "baseUrl");
+            String localName = firstText(body, "localName", "name");
+            CustomDatasheetTypeConfig linked = typeService.linkRemoteType(uri, peerBaseUrl, localName);
+            datasheetManager.persistActive();
+            JsonSupport.sendJson(ctx, 201, Map.of("status", "linked", "type", linked.toDefinition(config.cellId())));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 502, e.getMessage());
+        }
+    }
+
+    private void handleAssignColumnType(RoutingContext ctx) {
+        iamService.requireAdmin();
+        if (typeService == null) {
+            JsonSupport.sendError(ctx, 503, "DatasheetTypeService unavailable");
+            return;
+        }
+        try {
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String dsId = textOrNull(body, "datasourceId");
+            String table = textOrNull(body, "tableName");
+            String col = textOrNull(body, "columnName");
+            if (dsId == null || table == null || col == null) {
+                JsonSupport.sendError(ctx, 400, "Provide datasourceId, tableName, and columnName");
+                return;
+            }
+            String typeName = firstText(body, "typeName", "customType", "name");
+            ColumnTypeBinding binding = typeService.assignColumnType(dsId, table, col, typeName);
+            datasheetManager.persistActive();
+            eventBus.publish("SCHEMA_ALTERED", dsId, table);
+            JsonSupport.sendJson(ctx, 200, Map.of(
+                    "status", "updated",
+                    "binding", binding == null ? Map.of() : binding));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleClearColumnType(RoutingContext ctx) {
+        iamService.requireAdmin();
+        if (typeService == null) {
+            JsonSupport.sendError(ctx, 503, "DatasheetTypeService unavailable");
+            return;
+        }
+        try {
+            String dsId = ctx.queryParams().get("datasourceId");
+            String table = ctx.queryParams().get("tableName");
+            String col = ctx.queryParams().get("columnName");
+            if (dsId == null || table == null || col == null) {
+                JsonNode body = JsonSupport.readBodyTree(ctx);
+                if (dsId == null) dsId = textOrNull(body, "datasourceId");
+                if (table == null) table = textOrNull(body, "tableName");
+                if (col == null) col = textOrNull(body, "columnName");
+            }
+            if (dsId == null || table == null || col == null) {
+                JsonSupport.sendError(ctx, 400, "Provide datasourceId, tableName, and columnName");
+                return;
+            }
+            boolean cleared = typeService.clearColumnType(dsId, table, col);
+            datasheetManager.persistActive();
+            eventBus.publish("SCHEMA_ALTERED", dsId, table);
+            JsonSupport.sendJson(ctx, 200, Map.of("status", cleared ? "cleared" : "unchanged"));
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleValidateTypeValue(RoutingContext ctx) {
+        if (typeService == null) {
+            JsonSupport.sendError(ctx, 503, "DatasheetTypeService unavailable");
+            return;
+        }
+        String name = URLDecoder.decode(ctx.pathParam("name"), StandardCharsets.UTF_8);
+        try {
+            Map<String, Object> body = readOptionalJsonMap(ctx);
+            Object val = Boolean.TRUE.equals(body.get("nullValue")) ? null : body.get("value");
+            DatasheetTypeResponse resp = typeService.validateValue(
+                    name,
+                    val,
+                    body.get("datasourceId") == null ? null : String.valueOf(body.get("datasourceId")),
+                    body.get("tableName") == null ? null : String.valueOf(body.get("tableName")),
+                    body.get("columnName") == null ? null : String.valueOf(body.get("columnName")),
+                    Map.of());
+            JsonSupport.sendJson(ctx, resp.isValid() ? 200 : 422, resp);
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleFormatTypeValue(RoutingContext ctx) {
+        if (typeService == null) {
+            JsonSupport.sendError(ctx, 503, "DatasheetTypeService unavailable");
+            return;
+        }
+        String name = URLDecoder.decode(ctx.pathParam("name"), StandardCharsets.UTF_8);
+        try {
+            Map<String, Object> body = readOptionalJsonMap(ctx);
+            DatasheetTypeResponse resp = typeService.formatValue(name, body.get("value"));
+            JsonSupport.sendJson(ctx, 200, resp);
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
         }
     }
 }

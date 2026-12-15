@@ -7,6 +7,7 @@ import org.reldb.datasheet.cell.engine.iam.IamPrincipal;
 import org.reldb.datasheet.cell.engine.iam.IamService;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
 import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
+import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
@@ -37,6 +38,8 @@ public class ExposedResourceService {
     private final Map<String, ExposedDatasourceResource> resources = new ConcurrentHashMap<>();
     @Setter
     private volatile IamService iamService;
+    @Setter
+    private volatile DatasheetTypeService typeService;
 
     public ExposedDatasourceResource expose(String cellId, ExposedResourceRequest req) throws Exception {
         if (req == null || req.datasourceId() == null || req.datasourceId().isBlank()) {
@@ -212,13 +215,16 @@ public class ExposedResourceService {
             iamService.requireTablePermission(res.datasourceId(), canonicalTable, "read");
         }
         TableMetadata meta = provider.inspectTable(res.datasourceId(), canonicalTable);
+        if (typeService != null) {
+            meta = typeService.enrichSchema(meta);
+        }
 
         boolean effectiveReadOnly = res.readOnly() || provider.isTableReadOnly(res.datasourceId(), canonicalTable);
         List<ColumnMetadata> cols = effectiveReadOnly
                 ? meta.columns().stream()
                         .map(c -> new ColumnMetadata(
                                 c.name(), c.nativeType(), c.datasheetType(), c.nullable(),
-                                c.primaryKey(), false, c.maxLength(), c.defaultValue()))
+                                c.primaryKey(), false, c.maxLength(), c.defaultValue(), c.customType()))
                         .toList()
                 : meta.columns();
 
@@ -229,7 +235,9 @@ public class ExposedResourceService {
                 meta.primaryKeyColumns(),
                 cols,
                 meta.attachedPlugins(),
-                false);
+                false,
+                meta.foreignKeys(),
+                meta.lookups());
     }
 
     public QueryResult listRows(

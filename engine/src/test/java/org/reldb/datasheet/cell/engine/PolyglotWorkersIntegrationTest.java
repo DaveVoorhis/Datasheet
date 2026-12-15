@@ -19,6 +19,7 @@ import java.time.Duration;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -299,6 +300,37 @@ class PolyglotWorkersIntegrationTest {
             assertEquals(200, patchJson(http, baseUrl + "/api/v1/programmatic/js-todos/tables/Todos/rows/" + jsRowId,
                     Map.of("done", true)).statusCode());
             assertEquals(200, delete(http, baseUrl + "/api/v1/programmatic/js-todos/tables/Todos/rows/" + jsRowId).statusCode());
+
+            // 11. Programmatic polyglot DatasheetTypePlugins (Python SEMVER & JS HEX_COLOR)
+            HttpResponse<String> pyTypeReg = postJson(http, baseUrl + "/api/v1/types", Map.of(
+                    "name", "SEMVER",
+                    "baseType", "STRING",
+                    "pluginName", "PythonSemverTypePlugin",
+                    "runtime", "python",
+                    "shareable", true));
+            assertEquals(201, pyTypeReg.statusCode(), pyTypeReg.body());
+
+            HttpResponse<String> jsTypeReg = postJson(http, baseUrl + "/api/v1/types", Map.of(
+                    "name", "HEX_COLOR",
+                    "baseType", "STRING",
+                    "pluginName", "JsHexColorTypePlugin",
+                    "runtime", "js",
+                    "shareable", true));
+            assertEquals(201, jsTypeReg.statusCode(), jsTypeReg.body());
+
+            HttpResponse<String> pyValid = postJson(http, baseUrl + "/api/v1/types/SEMVER/validate", Map.of("value", "v1.2.3"));
+            assertEquals(200, pyValid.statusCode(), pyValid.body());
+            assertTrue(JsonSupport.MAPPER.readTree(pyValid.body()).path("valid").asBoolean());
+            assertEquals("1.2.3", JsonSupport.MAPPER.readTree(pyValid.body()).path("normalizedValue").asText());
+
+            HttpResponse<String> pyInvalid = postJson(http, baseUrl + "/api/v1/types/SEMVER/validate", Map.of("value", "not-semver"));
+            assertEquals(422, pyInvalid.statusCode(), pyInvalid.body());
+            assertFalse(JsonSupport.MAPPER.readTree(pyInvalid.body()).path("valid").asBoolean());
+
+            HttpResponse<String> jsValid = postJson(http, baseUrl + "/api/v1/types/HEX_COLOR/validate", Map.of("value", "#abc"));
+            assertEquals(200, jsValid.statusCode(), jsValid.body());
+            assertTrue(JsonSupport.MAPPER.readTree(jsValid.body()).path("valid").asBoolean());
+            assertEquals("#AABBCC", JsonSupport.MAPPER.readTree(jsValid.body()).path("normalizedValue").asText());
         } finally {
             if (pyProc != null) {
                 pyProc.destroyForcibly();

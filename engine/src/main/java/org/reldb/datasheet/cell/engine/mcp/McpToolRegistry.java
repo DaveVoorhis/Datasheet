@@ -62,8 +62,11 @@ import org.reldb.datasheet.cell.engine.rest.RestDatasourceConfig;
 import org.reldb.datasheet.cell.engine.rest.RestResourceMapping;
 import org.reldb.datasheet.cell.engine.tx.DistributedTransaction;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
+import org.reldb.datasheet.cell.engine.type.CustomDatasheetTypeConfig;
+import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
 import org.reldb.datasheet.cell.sdk.CellResponse;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
+import org.reldb.datasheet.cell.sdk.DatasheetTypeResponse;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
 import org.reldb.datasheet.cell.sdk.LookupOption;
 import org.reldb.datasheet.cell.sdk.QueryResult;
@@ -150,6 +153,8 @@ public class McpToolRegistry {
     private volatile ProgrammaticDatasourceCatalog programmaticCatalog;
     @Setter
     private volatile ProgrammaticDataService programmaticDataService;
+    @Setter
+    private volatile DatasheetTypeService typeService;
 
     private final Map<String, ToolSpec> tools = new LinkedHashMap<>();
 
@@ -380,6 +385,8 @@ public class McpToolRegistry {
                         "driverClassName", prop("string", "Optional explicit JDBC driver class name"),
                         "readOnly", prop("boolean", "Mount as read-only (default: false)"),
                         "maxPoolSize", prop("integer", "Optional HikariCP max pool size"),
+                        "autoIncludeTables", prop("boolean", "Automatically include all existing tables in this database (default: true)"),
+                        "includedTables", prop("array", "Explicit list of tables to include when autoIncludeTables is false"),
                         "testOnly", prop("boolean", "If true, only tests connectivity without registering (default: false)")
                 ), List.of("id", "jdbcUrl")),
                 writeHints(false),
@@ -617,9 +624,8 @@ public class McpToolRegistry {
                                         "type", "object",
                                         "properties", Map.of(
                                                 "name", prop("string", "Column name"),
-                                                "datasheetType", Map.of("type", "string",
-                                                        "enum", List.of("STRING", "TEXT", "INTEGER", "DECIMAL", "BOOLEAN", "DATE", "TIMESTAMP", "JSON", "BINARY"),
-                                                        "description", "Datasheet logical column type (default: STRING)"),
+                                                "datasheetType", prop("string", "Datasheet column type (built-in like STRING/INTEGER/DECIMAL/JSON or custom/programmatic type name like EMAIL/CURRENCY)"),
+                                                "customType", prop("string", "Optional custom/extensible Datasheet type name (e.g. EMAIL, CURRENCY)"),
                                                 "primaryKey", prop("boolean", "True if part of primary key (default: false)"),
                                                 "autoIncrement", prop("boolean", "True for auto-increment integer PK (default: false)"),
                                                 "nullable", prop("boolean", "Allow NULLs (default: true unless primaryKey)"),
@@ -642,9 +648,8 @@ public class McpToolRegistry {
                         "datasourceId", prop("string", "SQL datasource ID"),
                         "tableName", prop("string", "Existing table name"),
                         "name", prop("string", "New column name"),
-                        "datasheetType", Map.of("type", "string",
-                                "enum", List.of("STRING", "TEXT", "INTEGER", "DECIMAL", "BOOLEAN", "DATE", "TIMESTAMP", "JSON", "BINARY"),
-                                "description", "Datasheet logical column type (default: STRING)"),
+                        "datasheetType", prop("string", "Datasheet column type (built-in like STRING/INTEGER/DECIMAL/JSON or custom/programmatic type name like EMAIL/CURRENCY)"),
+                        "customType", prop("string", "Optional custom/extensible Datasheet type name (e.g. EMAIL, CURRENCY)"),
                         "nullable", prop("boolean", "Whether NULL is allowed (default: true). If false, defaultValue is required."),
                         "defaultValue", prop("string", "Optional SQL default value literal"),
                         "foreignKey", prop("object", "Optional FK constraint spec: { name, referencedTable, referencedColumns, onDelete, onUpdate }")
@@ -722,6 +727,40 @@ public class McpToolRegistry {
                 ), List.of("action")),
                 writeHints(false),
                 this::handleManageColumnLookup));
+
+        register(new ToolSpec(
+                "manage_datasheet_types",
+                "Manage Extensible & Shareable Datasheet Types",
+                "List fundamental and programmatic/shared Datasheet column types, register or delete custom DatasheetTypePlugin/declarative types, toggle ds:// sharing, discover/link peer ds:// types, assign a type to a column, or validate values.",
+                schema(Map.ofEntries(
+                        Map.entry("action", Map.of("type", "string",
+                                "enum", List.of("list", "list_shared", "register", "share", "unshare", "delete", "discover_peer", "link", "assign_column", "validate"),
+                                "description", "Datasheet type action")),
+                        Map.entry("name", prop("string", "Type name (e.g. EMAIL, CURRENCY, SEMVER)")),
+                        Map.entry("baseType", prop("string", "Underlying built-in DatasheetType (STRING, TEXT, INTEGER, DECIMAL, BOOLEAN, DATE, TIMESTAMP, JSON, BINARY)")),
+                        Map.entry("description", prop("string", "Type description")),
+                        Map.entry("defaultSqlType", prop("string", "Optional SQL DDL column type hint")),
+                        Map.entry("maxLength", prop("integer", "Optional max length")),
+                        Map.entry("pattern", prop("string", "Optional validation regex pattern")),
+                        Map.entry("placeholder", prop("string", "Optional UI input placeholder")),
+                        Map.entry("inputHint", prop("string", "Optional UI input hint")),
+                        Map.entry("align", prop("string", "Optional UI alignment (left, right, center)")),
+                        Map.entry("pluginName", prop("string", "Optional DatasheetTypePlugin name")),
+                        Map.entry("runtime", prop("string", "Optional plugin runtime (jvm-inprocess, jvm-container, python, js)")),
+                        Map.entry("gitRepo", prop("string", "Optional Git repository for plugin")),
+                        Map.entry("gitCommitHash", prop("string", "Optional Git commit hash for plugin")),
+                        Map.entry("config", prop("object", "Optional plugin config JSON")),
+                        Map.entry("shareable", prop("boolean", "Expose as ds://<cellId>/types/<name>")),
+                        Map.entry("typeUri", prop("string", "link: ds://<peerCellId>/types/<typeName> URI")),
+                        Map.entry("peerBaseUrl", prop("string", "discover_peer/link: peer Cell HTTP base URL or cellId")),
+                        Map.entry("localName", prop("string", "link: optional local alias for linked type")),
+                        Map.entry("datasourceId", prop("string", "assign_column/validate: datasource ID")),
+                        Map.entry("tableName", prop("string", "assign_column/validate: table name")),
+                        Map.entry("columnName", prop("string", "assign_column/validate: column name")),
+                        Map.entry("value", prop("string", "validate: sample value to validate"))
+                ), List.of("action")),
+                writeHints(false),
+                this::handleManageDatasheetTypes));
 
         // ---- 4. Using Datasheets (Query, Read, Hook-Guarded Write) ----
         register(new ToolSpec(
@@ -1265,8 +1304,14 @@ public class McpToolRegistry {
                 ? args.get("maxPoolSize").asInt()
                 : null;
         boolean testOnly = args.path("testOnly").asBoolean(false);
+        Boolean autoIncludeTables = args.has("autoIncludeTables") && !args.get("autoIncludeTables").isNull()
+                ? args.get("autoIncludeTables").asBoolean()
+                : Boolean.TRUE;
+        List<String> includedTables = readStringList(args, "includedTables");
 
-        DatasourceConfig cfg = new DatasourceConfig(id, jdbcUrl, username, password, driver, readOnly, maxPoolSize);
+        DatasourceConfig cfg = new DatasourceConfig(
+                id, jdbcUrl, username, password, driver, readOnly, maxPoolSize,
+                null, null, autoIncludeTables, includedTables);
         if (testOnly) {
             return catalog.testConnection(cfg);
         }
@@ -1635,7 +1680,8 @@ public class McpToolRegistry {
     }
 
     private TableMetadata enrichSchema(TableMetadata meta) {
-        return lookupService != null ? lookupService.enrichSchema(meta) : meta;
+        TableMetadata enriched = lookupService != null ? lookupService.enrichSchema(meta) : meta;
+        return typeService != null ? typeService.enrichSchema(enriched) : enriched;
     }
 
     private Map<String, Object> handleGetTableSchema(JsonNode args) throws Exception {
@@ -1659,7 +1705,12 @@ public class McpToolRegistry {
         List<CreateTableRequest.ColumnSpec> cols = new ArrayList<>();
         for (JsonNode c : colsNode) {
             String name = requireText(c, "name");
-            DatasheetType type = parseDatasheetType(optText(c, "datasheetType"));
+            String rawType = optText(c, "datasheetType");
+            String customType = optText(c, "customType");
+            DatasheetType type = parseDatasheetType(rawType, customType);
+            if (customType == null && rawType != null && !DatasheetTypeService.isBuiltInName(rawType)) {
+                customType = rawType.trim().toUpperCase();
+            }
             boolean pk = c.path("primaryKey").asBoolean(false);
             boolean autoInc = c.path("autoIncrement").asBoolean(false);
             Boolean nullable = c.has("nullable") && !c.get("nullable").isNull()
@@ -1670,7 +1721,7 @@ public class McpToolRegistry {
             if (c.has("references") && c.get("references").isObject()) {
                 refSpec = JsonSupport.MAPPER.treeToValue(c.get("references"), CreateTableRequest.ColumnReferenceSpec.class);
             }
-            cols.add(new CreateTableRequest.ColumnSpec(name, type, pk, autoInc, nullable, defaultVal, refSpec));
+            cols.add(new CreateTableRequest.ColumnSpec(name, type, pk, autoInc, nullable, defaultVal, refSpec, customType));
         }
         List<ForeignKeySpec> fks = new ArrayList<>();
         if (args.has("foreignKeys") && args.get("foreignKeys").isArray()) {
@@ -1679,6 +1730,7 @@ public class McpToolRegistry {
             }
         }
         TableMetadata created = enrichSchema(dataService.createTable(dsId, new CreateTableRequest(tableName, cols, fks)));
+        datasheetManager.persistActive();
         return JsonSupport.MAPPER.convertValue(created, new TypeReference<>() {});
     }
 
@@ -1687,7 +1739,12 @@ public class McpToolRegistry {
         String dsId = requireText(args, "datasourceId");
         String tableName = requireText(args, "tableName");
         String name = requireText(args, "name");
-        DatasheetType type = parseDatasheetType(optText(args, "datasheetType"));
+        String rawType = optText(args, "datasheetType");
+        String customType = optText(args, "customType");
+        DatasheetType type = parseDatasheetType(rawType, customType);
+        if (customType == null && rawType != null && !DatasheetTypeService.isBuiltInName(rawType)) {
+            customType = rawType.trim().toUpperCase();
+        }
         Boolean nullable = args.has("nullable") && !args.get("nullable").isNull()
                 ? args.get("nullable").asBoolean()
                 : Boolean.TRUE;
@@ -1698,7 +1755,8 @@ public class McpToolRegistry {
         }
 
         TableMetadata updated = enrichSchema(dataService.addColumn(
-                dsId, tableName, new AddColumnRequest(name, type, nullable, defaultValue, fkSpec)));
+                dsId, tableName, new AddColumnRequest(name, type, nullable, defaultValue, fkSpec, customType)));
+        datasheetManager.persistActive();
         return JsonSupport.MAPPER.convertValue(updated, new TypeReference<>() {});
     }
 
@@ -2479,11 +2537,104 @@ public class McpToolRegistry {
         return text.isBlank() ? null : text.trim();
     }
 
-    private static DatasheetType parseDatasheetType(String raw) {
+    private DatasheetType parseDatasheetType(String raw, String customType) {
         if (raw == null || raw.isBlank()) {
+            if (customType != null && !customType.isBlank() && typeService != null) {
+                return typeService.resolveBaseType(customType);
+            }
             return DatasheetType.STRING;
         }
-        return DatasheetType.valueOf(raw.trim().toUpperCase());
+        String norm = raw.trim().toUpperCase();
+        for (DatasheetType t : DatasheetType.values()) {
+            if (t.name().equals(norm)) {
+                return t;
+            }
+        }
+        if (typeService != null) {
+            return typeService.resolveBaseType(norm);
+        }
+        return DatasheetType.STRING;
+    }
+
+    private Map<String, Object> handleManageDatasheetTypes(JsonNode args) {
+        if (typeService == null) {
+            throw new IllegalStateException("DatasheetTypeService is unavailable");
+        }
+        String action = requireText(args, "action").toLowerCase();
+        return switch (action) {
+            case "list" -> Map.of("types", typeService.listAllTypes());
+            case "list_shared" -> Map.of("types", typeService.listSharedTypes());
+            case "register" -> {
+                requireAdmin();
+                String name = requireText(args, "name");
+                DatasheetType base = parseDatasheetType(optText(args, "baseType"), null);
+                Integer maxLen = args.has("maxLength") && args.get("maxLength").isNumber()
+                        ? args.get("maxLength").asInt() : null;
+                boolean shareable = args.path("shareable").asBoolean(false);
+                CustomDatasheetTypeConfig cfg = new CustomDatasheetTypeConfig(
+                        name, base, optText(args, "description"), optText(args, "defaultSqlType"),
+                        maxLen, optText(args, "defaultValue"), optText(args, "pattern"),
+                        optText(args, "placeholder"), optText(args, "inputHint"), optText(args, "align"),
+                        optText(args, "pluginName"), optText(args, "runtime"), optText(args, "gitRepo"),
+                        optText(args, "gitCommitHash"), readObjectMap(args, "config"), shareable, null, null);
+                CustomDatasheetTypeConfig saved = typeService.registerCustomType(cfg);
+                datasheetManager.persistActive();
+                yield Map.of("status", "registered", "type", saved.toDefinition(config.cellId()));
+            }
+            case "share", "unshare" -> {
+                requireAdmin();
+                String name = requireText(args, "name");
+                CustomDatasheetTypeConfig updated = typeService.setShareable(name, "share".equals(action));
+                datasheetManager.persistActive();
+                yield Map.of("status", "updated", "type", updated.toDefinition(config.cellId()));
+            }
+            case "delete" -> {
+                requireAdmin();
+                String name = requireText(args, "name");
+                boolean removed = typeService.unregisterCustomType(name);
+                if (!removed) {
+                    throw new IllegalArgumentException("Custom datasheet type not found: " + name);
+                }
+                datasheetManager.persistActive();
+                yield Map.of("status", "deleted", "name", name.trim().toUpperCase());
+            }
+            case "discover_peer" -> {
+                requireAdmin();
+                String target = optText(args, "peerBaseUrl");
+                if (target == null) target = optText(args, "typeUri");
+                if (target == null) {
+                    throw new IllegalArgumentException("Provide 'peerBaseUrl' or 'typeUri'");
+                }
+                yield Map.of("types", typeService.discoverPeerSharedTypes(target));
+            }
+            case "link" -> {
+                requireAdmin();
+                String uri = optText(args, "typeUri");
+                if (uri == null) uri = requireText(args, "name");
+                CustomDatasheetTypeConfig linked = typeService.linkRemoteType(
+                        uri, optText(args, "peerBaseUrl"), optText(args, "localName"));
+                datasheetManager.persistActive();
+                yield Map.of("status", "linked", "type", linked.toDefinition(config.cellId()));
+            }
+            case "assign_column" -> {
+                requireAdmin();
+                String dsId = requireText(args, "datasourceId");
+                String table = requireText(args, "tableName");
+                String col = requireText(args, "columnName");
+                String typeName = optText(args, "name");
+                var binding = typeService.assignColumnType(dsId, table, col, typeName);
+                datasheetManager.persistActive();
+                yield Map.of("status", "updated", "binding", binding == null ? Map.of() : binding);
+            }
+            case "validate" -> {
+                String name = requireText(args, "name");
+                Object val = args.has("value") && !args.get("value").isNull() ? args.get("value").asText() : null;
+                DatasheetTypeResponse resp = typeService.validateValue(
+                        name, val, optText(args, "datasourceId"), optText(args, "tableName"), optText(args, "columnName"), Map.of());
+                yield JsonSupport.MAPPER.convertValue(resp, new TypeReference<>() {});
+            }
+            default -> throw new IllegalArgumentException("Unknown manage_datasheet_types action: " + action);
+        };
     }
 
     private static Map<String, Object> readObjectMap(JsonNode node, String field) {

@@ -32,7 +32,6 @@
                 </div>
             </div>
             <select id="datasheet-select" class="datasheet-select" aria-label="Active Datasheet"></select>
-            <div id="datasheet-meta-line" class="datasheet-meta-line"></div>
         </section>
 
         <div id="sidebar-tree" class="sidebar-tree">
@@ -41,7 +40,7 @@
                     <h2>
                         <button type="button" class="nav-section-toggle" data-section-key="sql" aria-expanded="true" aria-controls="sql-nav">
                             <span class="tree-caret" aria-hidden="true">▾</span>
-                            <span class="nav-section-title">SQL Datasources</span>
+                            <span class="nav-section-title">SQL Databases</span>
                         </button>
                     </h2>
                     <button id="connect-sql-btn" class="btn-mini" type="button" title="Connect an additional SQL/JDBC database">+ Connect</button>
@@ -146,7 +145,10 @@
                             <span class="nav-section-title">Active Cell Logic</span>
                         </button>
                     </h2>
-                    <button id="logic-runtime-btn" class="btn-mini" type="button" title="Inspect polyglot workers and build/load Git plugin artifacts">Runtimes</button>
+                    <div class="nav-section-actions">
+                        <button id="types-btn" class="btn-mini" type="button" title="Manage extensible and shareable Datasheet types">Types</button>
+                        <button id="logic-runtime-btn" class="btn-mini" type="button" title="Inspect polyglot workers and build/load Git plugin artifacts">Runtimes</button>
+                    </div>
                 </div>
                 <div id="hooks-list" class="hooks-list nav-section-body tree-children"></div>
             </section>
@@ -159,7 +161,6 @@
                             <span class="nav-section-title">System Datasources</span>
                         </button>
                     </h2>
-                    <button id="toggle-system-ds-btn" class="btn-mini" type="button" aria-expanded="false" title="Show or hide system datasources (cell:system)">Show</button>
                 </div>
                 <div id="system-nav" class="nav-list nav-section-body tree-children hidden"></div>
             </section>
@@ -207,7 +208,6 @@
             </div>
             <div class="toolbar-actions">
                 <button id="share-active-ds-btn" class="btn btn-secondary hidden" title="Share this datasource via ds:// or manage its exposed URI">Share ds://</button>
-                <button id="edit-sql-btn" class="btn btn-secondary hidden" title="Edit SQL connection settings or disconnect datasource">Edit Source</button>
                 <button id="edit-rest-btn" class="btn btn-secondary hidden" title="Edit or unlink external REST datasource">Edit REST</button>
                 <button id="refresh-ds-btn" class="btn btn-secondary hidden" title="Sync remote ds:// schema and metadata">Sync ds://</button>
                 <button id="edit-ds-btn" class="btn btn-secondary hidden" title="Edit or unlink ds:// resource">Edit ds://</button>
@@ -397,18 +397,22 @@
                 <button type="button" id="sql-preset-sqlite" class="btn-mini">SQLite File</button>
                 <button type="button" id="sql-preset-pg" class="btn-mini">PostgreSQL</button>
                 <button type="button" id="sql-preset-mysql" class="btn-mini">MySQL</button>
+                <button type="button" id="sql-preset-mariadb" class="btn-mini">MariaDB</button>
+                <button type="button" id="sql-preset-oracle" class="btn-mini">Oracle</button>
+                <button type="button" id="sql-preset-sybase" class="btn-mini">Sybase</button>
+                <button type="button" id="sql-preset-sqlserver" class="btn-mini">SQL Server</button>
             </div>
             <div id="sql-rename-wrap" class="subpanel hidden">
-                <span class="ds-section-label">Rename SQL Datasource</span>
+                <span class="ds-section-label">Rename SQL Database</span>
                 <div class="input-action-row">
-                    <input id="sql-rename-input" type="text" aria-label="New SQL datasource name" placeholder="new-datasource-id">
-                    <button type="button" id="sql-rename-btn" class="btn btn-secondary">Rename Datasource</button>
+                    <input id="sql-rename-input" type="text" aria-label="New SQL database name" placeholder="new-datasource-id">
+                    <button type="button" id="sql-rename-btn" class="btn btn-secondary">Rename Database</button>
                 </div>
                 <div class="form-hint">Updates internal Views, Hooks, Lookups, Endpoints, and Shared ds:// references, and records the rename for external callers.</div>
             </div>
             <div class="form-grid">
                 <label class="form-field">
-                    <span>Datasource ID</span>
+                    <span>Database ID</span>
                     <input id="sql-id" type="text" placeholder="analytics-db">
                 </label>
                 <label class="form-field">
@@ -417,12 +421,12 @@
                 </label>
             </div>
             <label class="form-field">
-                <span>JDBC URL (supports <code>${ENV_VAR}</code>)</span>
+                <span>JDBC URL (supports <code>${DB_URL}</code> or <code>${&lt;DATASOURCE_ID&gt;_DB_URL}</code>)</span>
                 <input id="sql-jdbc-url" type="text" placeholder="jdbc:sqlite:db/analytics.db">
             </label>
             <div class="form-grid">
                 <label class="form-field">
-                    <span>Username</span>
+                    <span>Username (or <code>${DB_USERNAME}</code>)</span>
                     <input id="sql-user" type="text" placeholder="Optional">
                 </label>
                 <label class="form-field">
@@ -430,14 +434,30 @@
                     <input id="sql-pass" type="password" placeholder="Optional">
                 </label>
             </div>
+            <div class="form-hint">Supports <code>${DB_URL}</code>, <code>${DB_USERNAME}</code>, <code>${DB_PASSWORD}</code>, and datasource-scoped names like <code>${ANALYTICS_DB_DB_URL}</code>, <code>${ANALYTICS_DB_DB_USERNAME}</code>, or <code>${ANALYTICS_DB_DB_PASSWORD}</code>.</div>
             <label class="form-check">
                 <input id="sql-readonly" type="checkbox">
-                <span>Connect as read-only datasource</span>
+                <span>Connect as read-only database</span>
             </label>
+            <label class="form-check">
+                <input id="sql-auto-include-tables" type="checkbox" checked>
+                <span>Automatically include all existing tables</span>
+            </label>
+            <div id="sql-tables-wrap" class="subpanel hidden">
+                <div class="sql-tables-header">
+                    <span class="ds-section-label">Discovered Tables</span>
+                    <div class="sql-tables-actions">
+                        <button type="button" id="sql-discover-tables-btn" class="btn-mini">Discover Tables</button>
+                        <button type="button" id="sql-include-all-btn" class="btn-mini">Include All</button>
+                    </div>
+                </div>
+                <div id="sql-tables-list" class="sql-tables-picker"></div>
+                <div class="form-hint">Select which database tables appear as datasources in this database. Unchecked tables stay in the database but are hidden until included.</div>
+            </div>
             <div id="sql-test-result" class="inline-status hidden"></div>
         </div>
         <div class="modal-footer">
-            <button type="button" id="sql-delete-btn" class="btn btn-danger hidden">Disconnect</button>
+            <button type="button" id="sql-delete-btn" class="btn btn-danger hidden">Remove Connection</button>
             <button id="sql-test-btn" class="btn btn-secondary">Test Connection</button>
             <button id="sql-connect-submit" class="btn btn-primary">Connect Database</button>
         </div>
@@ -1410,6 +1430,111 @@
         <div class="modal-footer">
             <span class="form-hint">Supports commit-pinned Java compilation, .jar/.py/.js extraction, and worker pool push.</span>
             <button id="logic-refresh-btn" class="btn btn-secondary" type="button">Refresh</button>
+        </div>
+    </div>
+</div>
+<!-- Datasheet Types Panel -->
+<div id="types-modal" class="workspace-panel hidden">
+    <div class="modal-card modal-card-lg">
+        <div class="modal-header">
+            <h3>Datasheet Types (Extensible &amp; Shareable)</h3>
+            <button id="types-modal-close" class="btn btn-secondary">Close</button>
+        </div>
+        <div class="modal-form modal-scroll">
+            <p class="form-hint">Fundamental built-in types can be extended declaratively (regex, length/numeric bounds, enum choices) or programmatically via polyglot plugins (<code>DatasheetTypePlugin</code> across JVM, Python, Node.js, or Git), and shared across Cells via <code>ds://&lt;cell-id&gt;/types/&lt;name&gt;</code>.</p>
+            <div class="subpanel">
+                <div class="sql-tables-header">
+                    <span class="ds-section-label">Registered &amp; Discovered Types</span>
+                    <button type="button" id="types-refresh-btn" class="btn-mini">Refresh</button>
+                </div>
+                <div id="types-list" class="types-list"></div>
+            </div>
+            <div class="form-grid">
+                <div class="subpanel">
+                    <span class="ds-section-label">Define / Register Custom Type</span>
+                    <div class="form-grid">
+                        <label class="form-field">
+                            <span>Type Name</span>
+                            <input id="type-name-input" type="text" placeholder="PHONE_E164">
+                        </label>
+                        <label class="form-field">
+                            <span>Base Storage Type</span>
+                            <select id="type-base-select">
+                                <option value="STRING">STRING</option>
+                                <option value="TEXT">TEXT</option>
+                                <option value="INTEGER">INTEGER</option>
+                                <option value="DECIMAL">DECIMAL</option>
+                                <option value="BOOLEAN">BOOLEAN</option>
+                                <option value="DATE">DATE</option>
+                                <option value="TIMESTAMP">TIMESTAMP</option>
+                                <option value="BINARY">BINARY</option>
+                                <option value="JSON">JSON</option>
+                            </select>
+                        </label>
+                    </div>
+                    <label class="form-field">
+                        <span>Description</span>
+                        <input id="type-desc-input" type="text" placeholder="International phone number in E.164 format">
+                    </label>
+                    <div class="form-grid">
+                        <label class="form-field">
+                            <span>Validation Regex (optional)</span>
+                            <input id="type-pattern-input" type="text" placeholder="^\+[1-9]\d{6,14}$">
+                        </label>
+                        <label class="form-field">
+                            <span>Plugin Ref (optional, e.g. python:PythonSemverTypePlugin)</span>
+                            <input id="type-plugin-input" type="text" placeholder="Leave blank for declarative">
+                        </label>
+                    </div>
+                    <div class="form-grid">
+                        <label class="form-field">
+                            <span>Allowed Enum Values (comma-separated, optional)</span>
+                            <input id="type-enum-input" type="text" placeholder="LOW, MEDIUM, HIGH">
+                        </label>
+                        <label class="form-field">
+                            <span>Placeholder / Input Hint</span>
+                            <input id="type-placeholder-input" type="text" placeholder="+14155552671">
+                        </label>
+                    </div>
+                    <label class="form-check">
+                        <input id="type-shareable-input" type="checkbox" checked>
+                        <span>Shareable via <code>ds://</code> URI</span>
+                    </label>
+                    <div class="input-action-row">
+                        <button type="button" id="type-register-btn" class="btn btn-primary">Register Type</button>
+                    </div>
+                </div>
+                <div class="subpanel">
+                    <span class="ds-section-label">Test Validation &amp; Link Peer Type</span>
+                    <div class="form-grid">
+                        <label class="form-field">
+                            <span>Type to Test</span>
+                            <select id="type-test-select"></select>
+                        </label>
+                        <label class="form-field">
+                            <span>Sample Value</span>
+                            <input id="type-test-value" type="text" placeholder="Enter value to validate">
+                        </label>
+                    </div>
+                    <div class="input-action-row">
+                        <button type="button" id="type-test-btn" class="btn btn-secondary">Validate Sample</button>
+                    </div>
+                    <div id="type-test-result" class="inline-status hidden"></div>
+                    <hr class="divider-line">
+                    <span class="ds-section-label">Discover &amp; Link Shared Peer Type (ds://)</span>
+                    <div class="input-action-row">
+                        <input id="type-peer-url" type="text" aria-label="Peer Cell URL" placeholder="http://peer-cell:8080">
+                        <button type="button" id="type-discover-peer-btn" class="btn btn-secondary">Discover</button>
+                    </div>
+                    <div id="type-peer-discovered" class="types-peer-list"></div>
+                    <div class="input-action-row">
+                        <input id="type-link-uri" type="text" aria-label="Remote type ds:// URI" placeholder="ds://peer-cell/types/EMAIL">
+                        <input id="type-link-local-name" type="text" aria-label="Local type alias" placeholder="Local alias (optional)">
+                        <button type="button" id="type-link-btn" class="btn btn-secondary">Link Type</button>
+                    </div>
+                </div>
+            </div>
+            <div id="types-status" class="inline-status hidden"></div>
         </div>
     </div>
 </div>

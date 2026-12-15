@@ -27,6 +27,8 @@ import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceConfig;
 import org.reldb.datasheet.cell.engine.rest.RestQueryParamSpec;
 import org.reldb.datasheet.cell.engine.rest.RestResourceMapping;
+import org.reldb.datasheet.cell.engine.type.CustomDatasheetTypeConfig;
+import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
 import org.reldb.datasheet.cell.sdk.CellUri;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
@@ -994,5 +996,49 @@ public final class DemoBootstrapper {
                     null,
                     null), true);
         }
+    }
+
+    public static void seedDemoTypes(DatasheetTypeService typeService) {
+        if (typeService == null) {
+            return;
+        }
+        typeService.registerCustomType(new CustomDatasheetTypeConfig(
+                "EMAIL",
+                DatasheetType.STRING,
+                "Validated, normalized email address (lowercase, trimmed)",
+                "VARCHAR(320)",
+                320,
+                null,
+                "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$",
+                "user@example.com",
+                "email",
+                "left",
+                "EmailTypePlugin",
+                "jvm-inprocess",
+                null,
+                null,
+                Map.of(),
+                true,
+                null,
+                null));
+        typeService.registerCustomType(new CustomDatasheetTypeConfig(
+                "CURRENCY",
+                DatasheetType.DECIMAL,
+                "Monetary amount rounded to 2 decimal places with currency formatting",
+                "DECIMAL(19,4)",
+                null,
+                "0.00",
+                "^-?\\d+(\\.\\d{1,4})?$",
+                "0.00",
+                "decimal",
+                "right",
+                "CurrencyTypePlugin",
+                "jvm-inprocess",
+                null,
+                null,
+                Map.of("symbol", "$", "scale", 2),
+                true,
+                null,
+                null));
     }
 }

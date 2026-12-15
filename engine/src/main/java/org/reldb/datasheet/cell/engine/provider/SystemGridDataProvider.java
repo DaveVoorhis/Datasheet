@@ -32,6 +32,7 @@ import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.system.SystemSchemas;
 import org.reldb.datasheet.cell.engine.tx.DistributedTransaction;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
+import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.PluginMetadata;
 import org.reldb.datasheet.cell.sdk.QueryResult;
@@ -72,6 +73,8 @@ public class SystemGridDataProvider implements GridDataProvider {
     private volatile ProgrammaticDatasourceCatalog programmaticCatalog;
     @Setter
     private volatile ProgrammaticDataService programmaticDataService;
+    @Setter
+    private volatile DatasheetTypeService typeService;
 
     @Override
     public boolean supportsDatasource(String datasourceId) {
@@ -396,6 +399,7 @@ public class SystemGridDataProvider implements GridDataProvider {
             case SystemSchemas.TABLE_EXPOSED_RESOURCES -> loadExposedResourceRows();
             case SystemSchemas.TABLE_PEERS -> loadPeerRows();
             case SystemSchemas.TABLE_TRANSACTIONS -> loadTransactionRows();
+            case SystemSchemas.TABLE_TYPES -> loadTypeRows();
             default -> throw new IllegalArgumentException("Unknown system table: " + canonicalTable);
         };
         return new QueryResult(columns, rows);
@@ -655,6 +659,28 @@ public class SystemGridDataProvider implements GridDataProvider {
                     row.put("state", tx.getState().name());
                     row.put("participants", List.copyOf(tx.getParticipants()));
                     row.put("createdAt", tx.getCreatedAt().toString());
+                    return row;
+                })
+                .toList();
+    }
+
+    private List<Map<String, Object>> loadTypeRows() {
+        if (typeService == null) {
+            return List.of();
+        }
+        return typeService.listAllTypes().stream()
+                .map(def -> {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("name", def.name());
+                    row.put("baseType", def.baseType() == null ? "STRING" : def.baseType().name());
+                    row.put("builtIn", def.builtIn());
+                    row.put("programmatic", def.programmatic());
+                    row.put("shareable", def.shareable());
+                    row.put("pluginName", def.pluginName());
+                    row.put("runtime", def.runtime());
+                    row.put("sourceCellId", def.sourceCellId());
+                    row.put("sourceUri", def.sourceUri());
+                    row.put("description", def.description());
                     return row;
                 })
                 .toList();

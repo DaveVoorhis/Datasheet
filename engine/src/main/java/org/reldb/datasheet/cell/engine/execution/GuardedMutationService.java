@@ -9,8 +9,10 @@ import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
 import org.reldb.datasheet.cell.engine.resource.ExternalDsDataService;
 import org.reldb.datasheet.cell.engine.resource.RemoteRejectionException;
 import org.reldb.datasheet.cell.engine.stream.GridEventBus;
+import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
 import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
+import org.reldb.datasheet.cell.sdk.TableMetadata;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
 
 import java.util.ArrayList;
@@ -57,6 +59,8 @@ public class GuardedMutationService {
     private final ExternalDsDataService externalDsDataService;
     @Setter
     private volatile GridEventBus eventBus;
+    @Setter
+    private volatile DatasheetTypeService typeService;
 
     public CellContext createContext(String defaultDatasourceId, String txId) {
         LocalCellContext ctx = new LocalCellContext(
@@ -78,7 +82,17 @@ public class GuardedMutationService {
         GridDataProvider provider = providerRegistry.resolve(datasourceId);
         Map<String, Object> effective = new LinkedHashMap<>(values);
 
-        for (Map.Entry<String, Object> entry : values.entrySet()) {
+        if (typeService != null) {
+            TableMetadata schema = safeInspectSchema(provider, datasourceId, tableName);
+            DatasheetTypeService.ValidationOutcome typeOutcome =
+                    typeService.validateAndNormalizeRow(schema, datasourceId, tableName, effective, effective);
+            if (!typeOutcome.valid()) {
+                return MutationResult.rejected(typeOutcome.rejectedColumn(), typeOutcome.reason());
+            }
+            effective = new LinkedHashMap<>(typeOutcome.normalizedValues());
+        }
+
+        for (Map.Entry<String, Object> entry : List.copyOf(effective.entrySet())) {
             ActionResponse verdict = runHooks(
                     TriggerEvent.EventType.INSERT, datasourceId, tableName, null,
                     entry.getKey(), null, entry.getValue(), effective, txId);
@@ -118,9 +132,20 @@ public class GuardedMutationService {
         }
 
         Map<String, Object> existingRow = existingOpt.get();
+        Map<String, Object> candidateUpdates = new LinkedHashMap<>(updates);
+        if (typeService != null) {
+            TableMetadata schema = safeInspectSchema(provider, datasourceId, tableName);
+            Map<String, Object> mergedContext = mergeRow(existingRow, candidateUpdates);
+            DatasheetTypeService.ValidationOutcome typeOutcome =
+                    typeService.validateAndNormalizeRow(schema, datasourceId, tableName, candidateUpdates, mergedContext);
+            if (!typeOutcome.valid()) {
+                return MutationResult.rejected(typeOutcome.rejectedColumn(), typeOutcome.reason());
+            }
+            candidateUpdates = new LinkedHashMap<>(typeOutcome.normalizedValues());
+        }
         Map<String, Object> approvedUpdates = new LinkedHashMap<>();
 
-        for (Map.Entry<String, Object> entry : updates.entrySet()) {
+        for (Map.Entry<String, Object> entry : candidateUpdates.entrySet()) {
             String col = entry.getKey();
             Object oldVal = findCaseInsensitive(existingRow, col);
             Object newVal = entry.getValue();
@@ -243,6 +268,14 @@ public class GuardedMutationService {
             }
         }
         return matching;
+    }
+
+    private static TableMetadata safeInspectSchema(GridDataProvider provider, String datasourceId, String tableName) {
+        try {
+            return provider.inspectTable(datasourceId, tableName);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private static Object findCaseInsensitive(Map<String, Object> map, String key) {

@@ -35,6 +35,7 @@ import org.reldb.datasheet.cell.engine.resource.ExternalDsDataService;
 import org.reldb.datasheet.cell.engine.rest.RestDataService;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
+import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -149,6 +150,10 @@ public class McpServerService {
         this.toolRegistry.setProgrammaticDataService(programmaticDataService);
         this.resourceProvider.setProgrammaticCatalog(programmaticCatalog);
         this.resourceProvider.setProgrammaticDataService(programmaticDataService);
+    }
+
+    public void setTypeService(DatasheetTypeService typeService) {
+        this.toolRegistry.setTypeService(typeService);
     }
 
     public DispatchResult handleJsonRpc(String rawBody) {

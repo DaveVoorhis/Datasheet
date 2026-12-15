@@ -4,6 +4,9 @@ import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
+import org.reldb.datasheet.cell.sdk.DatasheetTypeDefinition;
+import org.reldb.datasheet.cell.sdk.DatasheetTypeRequest;
+import org.reldb.datasheet.cell.sdk.DatasheetTypeResponse;
 import org.reldb.datasheet.cell.sdk.DatasourceRequest;
 import org.reldb.datasheet.cell.sdk.DatasourceResponse;
 import org.reldb.datasheet.cell.sdk.EndpointRequest;
@@ -283,6 +286,47 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
                 .sorted(Map.Entry.comparingByKey(String::compareToIgnoreCase))
                 .forEach(e -> out.add(Map.of("pluginName", e.getKey(), "runtime", e.getValue())));
         return out;
+    }
+
+    @Override
+    public DatasheetTypeResponse executeType(
+            String pluginName,
+            String runtime,
+            String gitRepo,
+            String gitCommitHash,
+            DatasheetTypeRequest request,
+            CellContext context) {
+        String norm = normalizeTargetRuntime(runtime);
+        if ("python".equals(norm) || "js".equals(norm) || "jvm-container".equals(norm)) {
+            return containerExecutor.executeType(pluginName, norm, gitRepo, gitCommitHash, request, context);
+        }
+        if (gitRepo != null && !gitRepo.isBlank()) {
+            return inProcessExecutor.executeType(pluginName, norm, gitRepo, gitCommitHash, request, context);
+        }
+        DatasheetTypeResponse inProc = inProcessExecutor.executeType(pluginName, norm, null, null, request, context);
+        if (inProc.getStatusCode() != 404) {
+            return inProc;
+        }
+        for (String rt : List.of("python", "js", "jvm-container")) {
+            if (workerPool.hasWorkers(rt) && containerExecutor.listPluginsForRuntime(rt).contains(pluginName)) {
+                return containerExecutor.executeType(pluginName, rt, null, null, request, context);
+            }
+        }
+        return inProc;
+    }
+
+    @Override
+    public List<DatasheetTypeDefinition> listDiscoveredTypeDefinitions() {
+        Map<String, DatasheetTypeDefinition> byName = new LinkedHashMap<>();
+        if (!("jvm-container".equals(defaultJvmRuntime) && workerPool.hasWorkers("jvm-container"))) {
+            for (DatasheetTypeDefinition def : inProcessExecutor.listDiscoveredTypeDefinitions()) {
+                byName.put(def.name(), def);
+            }
+        }
+        for (DatasheetTypeDefinition def : containerExecutor.listDiscoveredTypeDefinitions()) {
+            byName.putIfAbsent(def.name(), def);
+        }
+        return List.copyOf(byName.values());
     }
 
     private String normalizeTargetRuntime(String requested) {

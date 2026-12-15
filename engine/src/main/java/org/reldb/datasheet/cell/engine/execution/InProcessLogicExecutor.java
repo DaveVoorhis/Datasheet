@@ -6,6 +6,10 @@ import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceConfig
 import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
 import org.reldb.datasheet.cell.sdk.CellPlugin;
+import org.reldb.datasheet.cell.sdk.DatasheetTypeDefinition;
+import org.reldb.datasheet.cell.sdk.DatasheetTypePlugin;
+import org.reldb.datasheet.cell.sdk.DatasheetTypeRequest;
+import org.reldb.datasheet.cell.sdk.DatasheetTypeResponse;
 import org.reldb.datasheet.cell.sdk.DatasourcePlugin;
 import org.reldb.datasheet.cell.sdk.DatasourceRequest;
 import org.reldb.datasheet.cell.sdk.DatasourceResponse;
@@ -125,6 +129,46 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
         List<LookupOption> options = plugin.provideLookupOptions(
                 datasourceId, tableName, columnName, params == null ? Map.of() : params);
         return options == null ? List.of() : options;
+    }
+
+    @Override
+    public DatasheetTypeResponse executeType(
+            String pluginName,
+            String runtime,
+            String gitRepo,
+            String gitCommitHash,
+            DatasheetTypeRequest request,
+            CellContext context) {
+        CellPlugin plugin = resolvePlugin(pluginName, null, gitRepo, gitCommitHash, runtime);
+        if (plugin == null) {
+            return DatasheetTypeResponse.error(404, "CellPlugin not found: " + pluginName);
+        }
+        if (!(plugin instanceof DatasheetTypePlugin typePlugin)) {
+            return DatasheetTypeResponse.error(400, "Plugin does not implement DatasheetTypePlugin: " + pluginName);
+        }
+        typePlugin.onAttach(context);
+        DatasheetTypeResponse response = typePlugin.handleType(request);
+        return response == null ? DatasheetTypeResponse.error(500, "DatasheetTypePlugin returned null response") : response;
+    }
+
+    @Override
+    public List<DatasheetTypeDefinition> listDiscoveredTypeDefinitions() {
+        java.util.ArrayList<DatasheetTypeDefinition> defs = new java.util.ArrayList<>();
+        for (CellPlugin plugin : plugins.values()) {
+            if (plugin instanceof DatasheetTypePlugin tp) {
+                for (DatasheetTypeDefinition d : tp.getTypeDefinitions()) {
+                    if (d != null) {
+                        defs.add(new DatasheetTypeDefinition(
+                                d.name(), d.baseType(), d.description(), d.defaultSqlType(),
+                                d.maxLength(), d.defaultValue(), d.pattern(), d.placeholder(),
+                                d.inputHint(), d.align(), false, true, tp.getName(),
+                                "jvm-inprocess", null, null, d.config(), d.shareable(),
+                                d.sourceCellId(), d.sourceUri()));
+                    }
+                }
+            }
+        }
+        return List.copyOf(defs);
     }
 
     @Override

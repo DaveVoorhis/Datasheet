@@ -86,7 +86,8 @@ public class DatasourceCatalog implements AutoCloseable {
             try (ResultSet rs = meta.getTables(conn.getCatalog(), null, "%", new String[]{"TABLE", "VIEW"})) {
                 while (rs.next()) {
                     String name = rs.getString("TABLE_NAME");
-                    if (isUserTable(name)) {
+                    String schema = rs.getString("TABLE_SCHEM");
+                    if (isUserSchema(schema) && isUserTable(name)) {
                         tables.add(name);
                     }
                 }
@@ -108,7 +109,7 @@ public class DatasourceCatalog implements AutoCloseable {
         if (entry == null) {
             return;
         }
-        String url = EnvPlaceholderResolver.resolve(entry.config().jdbcUrl());
+        String url = EnvPlaceholderResolver.resolveForDatasource(datasourceId, entry.config().jdbcUrl());
         if (url == null || !url.startsWith("jdbc:sqlite:") || isMemorySqliteUrl(url)) {
             return;
         }
@@ -118,6 +119,34 @@ public class DatasourceCatalog implements AutoCloseable {
         } catch (SQLException e) {
             log.debug("SQLite WAL checkpoint skipped for '{}': {}", datasourceId, e.getMessage());
         }
+    }
+
+    public static boolean isUserSchema(String schemaName) {
+        if (schemaName == null || schemaName.isBlank()) {
+            return true;
+        }
+        String lower = schemaName.trim().toLowerCase(Locale.ROOT);
+        return !"information_schema".equals(lower)
+                && !"pg_catalog".equals(lower)
+                && !"pg_toast".equals(lower)
+                && !"performance_schema".equals(lower)
+                && !"mysql".equals(lower)
+                && !"sys".equals(lower)
+                && !"system".equals(lower)
+                && !"ctxsys".equals(lower)
+                && !"mdsys".equals(lower)
+                && !"ordsys".equals(lower)
+                && !"orddata".equals(lower)
+                && !"xdb".equals(lower)
+                && !"outln".equals(lower)
+                && !"wmsys".equals(lower)
+                && !"dbsnmp".equals(lower)
+                && !"appqossys".equals(lower)
+                && !"lbacsys".equals(lower)
+                && !"dvsys".equals(lower)
+                && !"audsys".equals(lower)
+                && !"ojvmsys".equals(lower)
+                && !"gsmadmin_internal".equals(lower);
     }
 
     public static boolean isUserTable(String tableName) {
@@ -222,9 +251,9 @@ public class DatasourceCatalog implements AutoCloseable {
         if (config.jdbcUrl() == null || config.jdbcUrl().isBlank()) {
             throw new IllegalArgumentException("Datasource jdbcUrl must not be blank");
         }
-        String resolvedUrl = resolveSqliteJdbcUrl(EnvPlaceholderResolver.resolve(config.jdbcUrl()));
-        String resolvedUser = EnvPlaceholderResolver.resolve(config.username());
-        String resolvedPassword = EnvPlaceholderResolver.resolve(config.password());
+        String resolvedUrl = resolveSqliteJdbcUrl(EnvPlaceholderResolver.resolveForDatasource(config.id(), config.jdbcUrl()));
+        String resolvedUser = EnvPlaceholderResolver.resolveForDatasource(config.id(), config.username());
+        String resolvedPassword = EnvPlaceholderResolver.resolveForDatasource(config.id(), config.password());
 
         HikariConfig hikari = new HikariConfig();
         hikari.setPoolName(poolName);
@@ -269,19 +298,19 @@ public class DatasourceCatalog implements AutoCloseable {
             }
             Map<String, Object> props = new LinkedHashMap<>();
             if (config.jdbcUrl() != null) {
-                props.put("url", resolveSqliteJdbcUrl(EnvPlaceholderResolver.resolve(config.jdbcUrl())));
+                props.put("url", resolveSqliteJdbcUrl(EnvPlaceholderResolver.resolveForDatasource(config.id(), config.jdbcUrl())));
             }
             if (config.username() != null) {
-                props.put("user", EnvPlaceholderResolver.resolve(config.username()));
+                props.put("user", EnvPlaceholderResolver.resolveForDatasource(config.id(), config.username()));
             }
             if (config.password() != null) {
-                props.put("password", EnvPlaceholderResolver.resolve(config.password()));
+                props.put("password", EnvPlaceholderResolver.resolveForDatasource(config.id(), config.password()));
             }
             if (config.xaProperties() != null) {
                 props.putAll(config.xaProperties());
             }
             for (Map.Entry<String, Object> entry : props.entrySet()) {
-                applyXaProperty(xa, entry.getKey(), entry.getValue());
+                applyXaProperty(xa, config.id(), entry.getKey(), entry.getValue());
             }
             return xa;
         } catch (RuntimeException e) {
@@ -292,7 +321,7 @@ public class DatasourceCatalog implements AutoCloseable {
         }
     }
 
-    private static void applyXaProperty(XADataSource xa, String propName, Object val) {
+    private static void applyXaProperty(XADataSource xa, String datasourceId, String propName, Object val) {
         if (propName == null || propName.isBlank() || val == null) {
             return;
         }
@@ -304,7 +333,7 @@ public class DatasourceCatalog implements AutoCloseable {
             Class<?> paramType = m.getParameterTypes()[0];
             try {
                 if (paramType == String.class) {
-                    m.invoke(xa, EnvPlaceholderResolver.resolve(String.valueOf(val)));
+                    m.invoke(xa, EnvPlaceholderResolver.resolveForDatasource(datasourceId, String.valueOf(val)));
                     return;
                 }
                 if (paramType == int.class || paramType == Integer.class) {
@@ -394,7 +423,9 @@ public class DatasourceCatalog implements AutoCloseable {
                 oldCfg.readOnly(),
                 oldCfg.maxPoolSize(),
                 oldCfg.xaDataSourceClassName(),
-                oldCfg.xaProperties());
+                oldCfg.xaProperties(),
+                oldCfg.autoIncludeTables(),
+                oldCfg.includedTables());
         register(updated);
         unregister(cleanOld);
         return updated;
@@ -409,7 +440,12 @@ public class DatasourceCatalog implements AutoCloseable {
 
     public List<DatasourceConfig.Summary> listSummaries() {
         return entries.values().stream()
-                .map(e -> new DatasourceConfig.Summary(e.config().id(), e.config().readOnly(), e.databaseProduct()))
+                .map(e -> new DatasourceConfig.Summary(
+                        e.config().id(),
+                        e.config().readOnly(),
+                        e.databaseProduct(),
+                        e.config().effectiveAutoIncludeTables(),
+                        e.config().includedTables()))
                 .sorted((a, b) -> a.id().compareToIgnoreCase(b.id()))
                 .toList();
     }

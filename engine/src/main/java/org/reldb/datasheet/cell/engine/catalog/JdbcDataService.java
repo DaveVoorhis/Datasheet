@@ -5,6 +5,7 @@ import lombok.Setter;
 import org.reldb.datasheet.cell.engine.migration.LiquibaseMigrationService;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 import org.reldb.datasheet.cell.engine.tx.TxBranchManager;
+import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
 import org.reldb.datasheet.cell.sdk.QueryResult;
@@ -40,6 +41,8 @@ public class JdbcDataService {
     private volatile TransactionCoordinator transactionCoordinator;
     @Setter
     private volatile LiquibaseMigrationService migrationService;
+    @Setter
+    private volatile DatasheetTypeService typeService;
 
     public QueryResult listRows(
             String datasourceId,
@@ -657,8 +660,11 @@ public class JdbcDataService {
             if (col == null || col.name() == null || col.name().isBlank()) {
                 throw new IllegalArgumentException("Column name must not be blank");
             }
+            DatasheetType resolvedBase = (col.customType() != null && !col.customType().isBlank() && typeService != null)
+                    ? typeService.resolveBaseType(col.customType())
+                    : col.datasheetType();
             StringBuilder def = new StringBuilder(quoteId(col.name().trim())).append(' ');
-            if (col.primaryKey() && col.autoIncrement() && pkCols.size() == 1 && col.datasheetType() == DatasheetType.INTEGER) {
+            if (col.primaryKey() && col.autoIncrement() && pkCols.size() == 1 && resolvedBase == DatasheetType.INTEGER) {
                 if (sqlite) {
                     def.append("INTEGER PRIMARY KEY AUTOINCREMENT");
                     inlinePkUsed = true;
@@ -673,12 +679,15 @@ public class JdbcDataService {
                     inlinePkUsed = true;
                 }
             } else {
-                def.append(mapSqlType(col.datasheetType(), sqlite, postgres));
+                String sqlType = typeService != null
+                        ? typeService.resolveSqlColumnType(col.customType(), resolvedBase, sqlite, postgres)
+                        : mapSqlType(resolvedBase, sqlite, postgres);
+                def.append(sqlType);
                 if (!Boolean.TRUE.equals(col.nullable())) {
                     def.append(" NOT NULL");
                 }
                 if (col.defaultValue() != null && !col.defaultValue().isBlank()) {
-                    def.append(" DEFAULT ").append(formatDefaultLiteral(col.datasheetType(), col.defaultValue().trim(), sqlite));
+                    def.append(" DEFAULT ").append(formatDefaultLiteral(resolvedBase, col.defaultValue().trim(), sqlite));
                 }
             }
             colDefs.add(def.toString());
@@ -692,6 +701,13 @@ public class JdbcDataService {
         String ddl = "CREATE TABLE " + quoteId(tableName) + " (\n    "
                 + String.join(",\n    ", colDefs) + "\n)";
         executeUpdate(datasourceId, ddl);
+        if (typeService != null) {
+            for (CreateTableRequest.ColumnSpec col : request.columns()) {
+                if (col.customType() != null && !col.customType().isBlank()) {
+                    typeService.assignColumnType(datasourceId, tableName, col.name().trim(), col.customType());
+                }
+            }
+        }
         return introspector.inspectTable(datasourceId, tableName);
     }
 
@@ -734,20 +750,30 @@ public class JdbcDataService {
         boolean sqlite = product != null && product.toLowerCase().contains("sqlite");
         boolean postgres = product != null && product.toLowerCase().contains("postgresql");
 
+        DatasheetType resolvedBase = (request.customType() != null && !request.customType().isBlank() && typeService != null)
+                ? typeService.resolveBaseType(request.customType())
+                : request.datasheetType();
+        String sqlType = typeService != null
+                ? typeService.resolveSqlColumnType(request.customType(), resolvedBase, sqlite, postgres)
+                : mapSqlType(resolvedBase, sqlite, postgres);
+
         StringBuilder ddl = new StringBuilder("ALTER TABLE ")
                 .append(quoteId(schema.tableName()))
                 .append(" ADD COLUMN ")
                 .append(quoteId(colName))
                 .append(' ')
-                .append(mapSqlType(request.datasheetType(), sqlite, postgres));
+                .append(sqlType);
         if (!nullable) {
             ddl.append(" NOT NULL");
         }
         if (defaultVal != null && !defaultVal.isEmpty()) {
-            ddl.append(" DEFAULT ").append(formatDefaultLiteral(request.datasheetType(), defaultVal, sqlite));
+            ddl.append(" DEFAULT ").append(formatDefaultLiteral(resolvedBase, defaultVal, sqlite));
         }
 
         executeUpdate(datasourceId, ddl.toString());
+        if (typeService != null && request.customType() != null && !request.customType().isBlank()) {
+            typeService.assignColumnType(datasourceId, schema.tableName(), colName, request.customType());
+        }
         return introspector.inspectTable(datasourceId, schema.tableName());
     }
 

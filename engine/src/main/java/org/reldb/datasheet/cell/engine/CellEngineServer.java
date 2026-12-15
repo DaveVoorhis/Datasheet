@@ -48,6 +48,7 @@ import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.stream.GridEventBus;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 import org.reldb.datasheet.cell.engine.tx.TxBranchManager;
+import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -118,6 +119,8 @@ public class CellEngineServer implements AutoCloseable {
     @Getter
     private final DatasheetManager datasheetManager;
     @Getter
+    private final DatasheetTypeService typeService;
+    @Getter
     private final McpServerService mcpService;
     @Getter
     private final GridEventBus eventBus;
@@ -177,12 +180,18 @@ public class CellEngineServer implements AutoCloseable {
         this.exposedResourceService.setIamService(iamService);
 
         this.logicExecutor = new CompositeLogicExecutor(runtimeMode, workerPool, gitArtifactService);
+        this.typeService = new DatasheetTypeService(config.cellId(), logicExecutor, cellRegistry);
+        this.dataService.setTypeService(typeService);
+        this.migrationService.setTypeService(typeService);
+        this.exposedResourceService.setTypeService(typeService);
         this.programmaticDataService = new ProgrammaticDataService(programmaticCatalog, logicExecutor, hookRegistry);
         providerRegistry.register(new ProgrammaticGridDataProvider(programmaticCatalog, programmaticDataService));
         this.peerClient = new PeerCellClient(cellRegistry, config.cellId(), restDataService);
         this.mutationService = new GuardedMutationService(
                 config.cellId(), providerRegistry, dataService, hookRegistry, logicExecutor, peerClient, externalDsDataService);
         this.mutationService.setEventBus(eventBus);
+        this.mutationService.setTypeService(typeService);
+        this.typeService.setMutationService(mutationService);
         this.programmaticDataService.setMutationService(mutationService);
         this.lookupService = new LookupService(lookupRegistry, providerRegistry, logicExecutor, mutationService);
 
@@ -211,12 +220,14 @@ public class CellEngineServer implements AutoCloseable {
         this.datasheetManager.setMigrationService(migrationService);
         this.datasheetManager.setProgrammaticCatalog(programmaticCatalog);
         this.datasheetManager.setProgrammaticDataService(programmaticDataService);
+        this.datasheetManager.setTypeService(typeService);
         SystemGridDataProvider sysProvider = new SystemGridDataProvider(
                 config, catalog, restCatalog, externalDsCatalog, derivedCatalog, introspector,
                 restDataService, exposedResourceService, gitManager, hookRegistry,
                 logicExecutor, endpointRegistry, cellRegistry, txCoordinator, datasheetManager);
         sysProvider.setProgrammaticCatalog(programmaticCatalog);
         sysProvider.setProgrammaticDataService(programmaticDataService);
+        sysProvider.setTypeService(typeService);
         this.providerRegistry.register(sysProvider);
         this.mcpService = new McpServerService(
                 config, catalog, restCatalog, externalDsCatalog, derivedCatalog, introspector,
@@ -231,6 +242,7 @@ public class CellEngineServer implements AutoCloseable {
         this.mcpService.setLookupRegistry(lookupRegistry);
         this.mcpService.setLookupService(lookupService);
         this.mcpService.setProgrammaticServices(programmaticCatalog, programmaticDataService);
+        this.mcpService.setTypeService(typeService);
     }
 
     public void start() throws Exception {
@@ -249,6 +261,7 @@ public class CellEngineServer implements AutoCloseable {
         cellRouter.setLookupService(lookupService);
         cellRouter.setProgrammaticCatalog(programmaticCatalog);
         cellRouter.setProgrammaticDataService(programmaticDataService);
+        cellRouter.setTypeService(typeService);
 
         CompletableFuture<HttpServer> started = new CompletableFuture<>();
         vertx.createHttpServer()

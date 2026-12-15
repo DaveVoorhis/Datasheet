@@ -2,3 +2,5 @@ org.reldb.datasheet.plugins.PriceGuardPlugin
 org.reldb.datasheet.plugins.InventoryQuotePlugin
 org.reldb.datasheet.plugins.FxRatesDatasourcePlugin
 org.reldb.datasheet.plugins.WorkNotesDatasourcePlugin
+org.reldb.datasheet.plugins.EmailTypePlugin
+org.reldb.datasheet.plugins.CurrencyTypePlugin

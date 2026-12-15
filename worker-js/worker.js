@@ -9,6 +9,7 @@
  *   - POST /invoke/{plugin}
  *   - POST /endpoint/{plugin}
  *   - POST /datasource/{plugin}
+ *   - POST /type/{plugin}
  */
 
 const fs = require("node:fs");
@@ -28,6 +29,8 @@ function registerExportedPlugin(targetMap, fallbackName, candidate) {
             || candidate.prototype.handleRequest
             || candidate.prototype.handleDatasource
             || candidate.prototype.handle_datasource
+            || candidate.prototype.handleType
+            || candidate.prototype.handle_type
         )) {
             inst = new candidate();
         } else {
@@ -40,7 +43,8 @@ function registerExportedPlugin(targetMap, fallbackName, candidate) {
     const hasTrigger = typeof inst.handleTrigger === "function" || typeof inst.handle_trigger === "function";
     const hasRequest = typeof inst.handleRequest === "function" || typeof inst.handle_request === "function";
     const hasDatasource = typeof inst.handleDatasource === "function" || typeof inst.handle_datasource === "function";
-    if (!hasTrigger && !hasRequest && !hasDatasource) {
+    const hasType = typeof inst.handleType === "function" || typeof inst.handle_type === "function";
+    if (!hasTrigger && !hasRequest && !hasDatasource && !hasType) {
         return;
     }
     const name = typeof inst.getName === "function"
@@ -50,7 +54,8 @@ function registerExportedPlugin(targetMap, fallbackName, candidate) {
         name: String(name),
         target: inst,
         isEndpoint: hasRequest,
-        isDatasource: hasDatasource
+        isDatasource: hasDatasource,
+        isType: hasType
     });
 }
 
@@ -65,7 +70,7 @@ function loadJsFile(filePath, targetMap) {
                 registerExportedPlugin(targetMap, k, v);
             }
         }
-        if (typeof mod.handleTrigger === "function" || typeof mod.handleRequest === "function" || typeof mod.handleDatasource === "function") {
+        if (typeof mod.handleTrigger === "function" || typeof mod.handleRequest === "function" || typeof mod.handleDatasource === "function" || typeof mod.handleType === "function") {
             registerExportedPlugin(targetMap, mod.pluginName || stem, mod);
         }
         for (const [k, v] of Object.entries(mod)) {
@@ -183,6 +188,35 @@ function normalizeDatasourceResponse(result, target, operation) {
     return out;
 }
 
+function normalizeTypeResponse(result) {
+    if (!result || typeof result !== "object") {
+        return { statusCode: 500, valid: false, error: "DatasheetTypePlugin must return an object" };
+    }
+    const statusCode = Number(result.statusCode ?? result.status_code ?? 200) || 200;
+    const valid = result.valid !== undefined ? Boolean(result.valid) : statusCode < 400;
+    const out = { statusCode, valid };
+    if (result.error !== undefined && result.error !== null) {
+        out.error = String(result.error);
+    }
+    if (result.normalizedValue !== undefined) {
+        out.normalizedValue = result.normalizedValue;
+    } else if (result.normalized_value !== undefined) {
+        out.normalizedValue = result.normalized_value;
+    }
+    if (result.formattedValue !== undefined) {
+        out.formattedValue = result.formattedValue;
+    } else if (result.formatted_value !== undefined) {
+        out.formattedValue = result.formatted_value;
+    }
+    if (result.definition !== undefined && result.definition !== null) {
+        out.definition = result.definition;
+    }
+    if (Array.isArray(result.definitions)) {
+        out.definitions = result.definitions;
+    }
+    return out;
+}
+
 function readJsonBody(req) {
     return new Promise((resolve, reject) => {
         const chunks = [];
@@ -261,15 +295,18 @@ function startWorker() {
             const allPlugins = new Set(defaultPlugins.keys());
             const restEndpoints = new Set();
             const datasources = new Set();
+            const typePlugins = new Set();
             for (const [k, v] of defaultPlugins) {
                 if (v.isEndpoint) restEndpoints.add(k);
                 if (v.isDatasource) datasources.add(k);
+                if (v.isType) typePlugins.add(k);
             }
             for (const scoped of artifactPlugins.values()) {
                 for (const [k, v] of scoped) {
                     allPlugins.add(k);
                     if (v.isEndpoint) restEndpoints.add(k);
                     if (v.isDatasource) datasources.add(k);
+                    if (v.isType) typePlugins.add(k);
                 }
             }
             sendJson(res, 200, {
@@ -279,6 +316,7 @@ function startWorker() {
                 plugins: [...allPlugins].sort(),
                 restEndpoints: [...restEndpoints].sort(),
                 datasources: [...datasources].sort(),
+                typePlugins: [...typePlugins].sort(),
                 loadedArtifacts: [...artifactPlugins.keys()].sort()
             });
             return;
@@ -463,6 +501,44 @@ function startWorker() {
                 sendJson(res, 500, {
                     statusCode: 500,
                     error: `JS datasource error: ${err.message}`
+                });
+            }
+            return;
+        }
+
+        if (pathname.startsWith("/type/")) {
+            const pluginName = decodeURIComponent(pathname.slice("/type/".length));
+            const entry = resolvePlugin(pluginName, artifactKey);
+            if (!entry) {
+                sendJson(res, 404, {
+                    statusCode: 404,
+                    valid: false,
+                    error: `Plugin not loaded in JS worker: ${pluginName}`
+                });
+                return;
+            }
+            if (!entry.isType) {
+                sendJson(res, 400, {
+                    statusCode: 400,
+                    valid: false,
+                    error: `Plugin does not implement handleType: ${pluginName}`
+                });
+                return;
+            }
+            try {
+                const ctx = buildContext(req, body.datasourceId || null, null);
+                const target = entry.target;
+                if (typeof target.onAttach === "function") await target.onAttach(ctx);
+                else if (typeof target.on_attach === "function") await target.on_attach(ctx);
+
+                const fn = target.handleType || target.handle_type;
+                const raw = await fn.call(target, body, ctx);
+                sendJson(res, 200, normalizeTypeResponse(raw));
+            } catch (err) {
+                sendJson(res, 500, {
+                    statusCode: 500,
+                    valid: false,
+                    error: `JS type error: ${err.message}`
                 });
             }
             return;

@@ -9,6 +9,9 @@ import org.reldb.datasheet.cell.engine.iam.IamContext;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
+import org.reldb.datasheet.cell.sdk.DatasheetTypeDefinition;
+import org.reldb.datasheet.cell.sdk.DatasheetTypeRequest;
+import org.reldb.datasheet.cell.sdk.DatasheetTypeResponse;
 import org.reldb.datasheet.cell.sdk.DatasourceRequest;
 import org.reldb.datasheet.cell.sdk.DatasourceResponse;
 import org.reldb.datasheet.cell.sdk.EndpointRequest;
@@ -219,6 +222,99 @@ public class ContainerLogicExecutor implements LogicExecutor {
             names.addAll(fetchWorkerPlugins(node.baseUrl()));
         }
         return names.stream().sorted(String::compareToIgnoreCase).toList();
+    }
+
+    @Override
+    public DatasheetTypeResponse executeType(
+            String pluginName,
+            String runtime,
+            String gitRepo,
+            String gitCommitHash,
+            DatasheetTypeRequest request,
+            CellContext context) {
+        String effectiveRuntime = resolveEffectiveRuntime(runtime);
+        Optional<WorkerPoolRegistry.WorkerNode> nodeOpt = workerPool.nextWorker(effectiveRuntime);
+        if (nodeOpt.isEmpty()) {
+            return DatasheetTypeResponse.error(503, "No worker available for runtime '" + effectiveRuntime + "'");
+        }
+        String workerBaseUrl = nodeOpt.get().baseUrl();
+        try {
+            String artifactKey = ensureArtifactPrepared(workerBaseUrl, effectiveRuntime, gitRepo, gitCommitHash);
+            String payload = mapper.writeValueAsString(request);
+            URI uri = URI.create(workerBaseUrl + "/type/" + URLEncoder.encode(pluginName, StandardCharsets.UTF_8));
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(uri)
+                    .header("Content-Type", "application/json")
+                    .timeout(Duration.ofSeconds(20))
+                    .POST(HttpRequest.BodyPublishers.ofString(payload));
+            applyHeaders(reqBuilder, artifactKey);
+
+            HttpResponse<String> response = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
+            if (response.body() != null && !response.body().isBlank()) {
+                try {
+                    return mapper.readValue(response.body(), DatasheetTypeResponse.class);
+                } catch (Exception ignored) {
+                    // Fall through to generic error
+                }
+            }
+            return DatasheetTypeResponse.error(response.statusCode(), "Worker error: " + response.body());
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            log.error("Failed communicating with {} worker at {}", effectiveRuntime, workerBaseUrl, e);
+            return DatasheetTypeResponse.error(502, "Cell Worker unreachable (" + effectiveRuntime + "): " + e.getMessage());
+        }
+    }
+
+    @Override
+    public List<DatasheetTypeDefinition> listDiscoveredTypeDefinitions() {
+        List<DatasheetTypeDefinition> out = new java.util.ArrayList<>();
+        for (String rt : List.of("jvm-container", "python", "js")) {
+            for (WorkerPoolRegistry.WorkerNode node : workerPool.listWorkers(rt)) {
+                for (String pluginName : fetchWorkerTypePlugins(node.baseUrl())) {
+                    DatasheetTypeResponse resp = executeType(
+                            pluginName, rt, null, null,
+                            DatasheetTypeRequest.builder().operation(DatasheetTypeRequest.Operation.DESCRIBE).build(),
+                            null);
+                    if (resp != null && resp.isSuccess()) {
+                        List<DatasheetTypeDefinition> defs = resp.getDefinitions() != null && !resp.getDefinitions().isEmpty()
+                                ? resp.getDefinitions()
+                                : (resp.getDefinition() != null ? List.of(resp.getDefinition()) : List.of());
+                        for (DatasheetTypeDefinition d : defs) {
+                            if (d != null) {
+                                out.add(new DatasheetTypeDefinition(
+                                        d.name(), d.baseType(), d.description(), d.defaultSqlType(),
+                                        d.maxLength(), d.defaultValue(), d.pattern(), d.placeholder(),
+                                        d.inputHint(), d.align(), false, true, pluginName, rt,
+                                        null, null, d.config(), d.shareable(), d.sourceCellId(), d.sourceUri()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    private List<String> fetchWorkerTypePlugins(String workerBaseUrl) {
+        try {
+            HttpRequest request = HttpRequest.newBuilder(URI.create(workerBaseUrl + "/health"))
+                    .timeout(Duration.ofSeconds(5))
+                    .GET()
+                    .build();
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() == 200) {
+                JsonNode root = mapper.readTree(response.body());
+                Set<String> names = new LinkedHashSet<>();
+                if (root.has("typePlugins") && root.get("typePlugins").isArray()) {
+                    root.get("typePlugins").forEach(n -> names.add(n.asText()));
+                }
+                return List.copyOf(names);
+            }
+        } catch (Exception e) {
+            log.debug("Unable to query worker typePlugins at {}: {}", workerBaseUrl, e.getMessage());
+        }
+        return List.of();
     }
 
     public Map<String, Object> pushArtifactToWorkers(

@@ -132,7 +132,7 @@ public class ProgrammaticDataService {
                 ? raw.columns().stream()
                         .map(c -> new ColumnMetadata(
                                 c.name(), c.nativeType(), c.datasheetType(),
-                                c.nullable(), c.primaryKey(), false, c.maxLength(), c.defaultValue()))
+                                c.nullable(), c.primaryKey(), false, c.maxLength(), c.defaultValue(), c.customType()))
                         .toList()
                 : raw.columns();
 

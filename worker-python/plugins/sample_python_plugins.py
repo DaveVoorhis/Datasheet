@@ -180,3 +180,45 @@ class PythonScratchpadDatasourcePlugin:
             del store[pk]
             return {"affected": 1}
         return {"statusCode": 400, "error": f"Unsupported operation: {op}"}
+
+
+class PythonSemverTypePlugin:
+    """Sample Python DatasheetTypePlugin defining a SEMVER fundamental type."""
+
+    SEMVER_RE = r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$"
+
+    def get_name(self) -> str:
+        return "PythonSemverTypePlugin"
+
+    def on_attach(self, context: Any) -> None:
+        self.ctx = context
+
+    def handle_type(self, request: Dict[str, Any]) -> Dict[str, Any]:
+        import re
+        op = str(request.get("operation") or "DESCRIBE").upper()
+        definition = {
+            "name": "SEMVER",
+            "baseType": "STRING",
+            "description": "Semantic Version 2.0.0 string (Python-backed)",
+            "defaultSqlType": "VARCHAR(64)",
+            "maxLength": 64,
+            "pattern": self.SEMVER_RE,
+            "placeholder": "1.2.3",
+            "inputHint": "text",
+            "align": "left",
+        }
+        if op == "DESCRIBE":
+            return {"definition": definition, "definitions": [definition]}
+        val = request.get("value")
+        if op in ("VALIDATE", "PARSE"):
+            if val is None or str(val).strip() == "":
+                return {"valid": True, "normalizedValue": None}
+            cleaned = str(val).strip()
+            if cleaned.startswith("v") and len(cleaned) > 1 and cleaned[1].isdigit():
+                cleaned = cleaned[1:]
+            if not re.match(self.SEMVER_RE, cleaned):
+                return {"statusCode": 422, "valid": False, "error": f"Invalid SEMVER value: '{val}'"}
+            return {"valid": True, "normalizedValue": cleaned}
+        if op == "FORMAT":
+            return {"valid": True, "formattedValue": "" if val is None else f"v{str(val).strip().lstrip('v')}"}
+        return {"statusCode": 400, "valid": False, "error": f"Unsupported operation: {op}"}

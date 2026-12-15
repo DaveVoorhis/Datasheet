@@ -197,9 +197,56 @@ class JsTodoDatasourcePlugin {
     }
 }
 
+class JsHexColorTypePlugin {
+    getName() {
+        return "JsHexColorTypePlugin";
+    }
+
+    onAttach(context) {
+        this.ctx = context;
+    }
+
+    handleType(request) {
+        const op = String(request.operation || "DESCRIBE").toUpperCase();
+        const definition = {
+            name: "HEX_COLOR",
+            baseType: "STRING",
+            description: "Normalized CSS hex color (#RRGGBB) backed by Node.js plugin",
+            defaultSqlType: "VARCHAR(16)",
+            maxLength: 16,
+            pattern: "^#[0-9A-Fa-f]{6}$",
+            placeholder: "#3B82F6",
+            inputHint: "color",
+            align: "left"
+        };
+        if (op === "DESCRIBE") {
+            return { definition, definitions: [definition] };
+        }
+        const raw = request.value;
+        if (op === "VALIDATE" || op === "PARSE") {
+            if (raw === null || raw === undefined || String(raw).trim() === "") {
+                return { valid: true, normalizedValue: null };
+            }
+            let s = String(raw).trim();
+            if (/^#[0-9A-Fa-f]{3}$/.test(s)) {
+                s = "#" + s[1] + s[1] + s[2] + s[2] + s[3] + s[3];
+            }
+            if (!/^#[0-9A-Fa-f]{6}$/.test(s)) {
+                return { statusCode: 422, valid: false, error: `Invalid HEX_COLOR value: '${raw}'` };
+            }
+            return { valid: true, normalizedValue: s.toUpperCase() };
+        }
+        if (op === "FORMAT") {
+            return { valid: true, formattedValue: raw == null ? "" : String(raw).trim().toUpperCase() };
+        }
+        return { statusCode: 400, valid: false, error: `Unsupported operation: ${op}` };
+    }
+}
+
 module.exports = {
     JsSkuGuardPlugin,
     JsCatalogStatsPlugin,
     JsBuildInfoDatasourcePlugin,
-    JsTodoDatasourcePlugin
+    JsTodoDatasourcePlugin,
+    JsHexColorTypePlugin
 };

@@ -568,7 +568,8 @@ class WebUiPlaywrightTest {
         assertThat(toolbarShareBtn).hasClass(Pattern.compile(".*\\bis-shared\\b.*"));
         assertThat(page.locator("#sql-nav .share-pill")).hasCount(0);
         assertThat(page.locator("#sql-nav .btn-icon")).hasCount(0);
-        assertThat(page.locator("#edit-sql-btn")).isVisible();
+        assertThat(page.locator("#edit-sql-btn")).hasCount(0);
+        assertThat(page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] button.sql-edit-btn")).isVisible();
 
         Locator resourceNavItem = page.locator("#exposed-resources-nav .nav-item[data-resource-name=\"inv-shared\"]");
         assertThat(resourceNavItem).isVisible();
@@ -682,27 +683,26 @@ class WebUiPlaywrightTest {
 
     @Test
     void togglesSystemDatasourcesVisibilityPersistsAcrossReloadAndEditsSystemTables() {
-        Locator toggleBtn = page.locator("#toggle-system-ds-btn");
+        Locator systemToggle = page.locator(".nav-section-toggle[data-section-key=\"system\"]");
         Locator systemNav = page.locator("#system-nav");
 
-        // 1. System Datasources section starts collapsed/hidden by default
-        assertThat(toggleBtn).hasText("Show");
-        assertThat(toggleBtn).hasAttribute("aria-expanded", "false");
+        // 1. System Datasources section starts collapsed/hidden by default (no extra Show/Hide button)
+        assertThat(page.locator("#toggle-system-ds-btn")).hasCount(0);
+        assertThat(systemToggle).hasAttribute("aria-expanded", "false");
         assertThat(systemNav).not().isVisible();
 
-        // 2. Toggle to Show -> reveals cell:system and all 9 virtual tables, persists across reload
-        toggleBtn.click();
-        assertThat(toggleBtn).hasText("Hide");
-        assertThat(toggleBtn).hasAttribute("aria-expanded", "true");
+        // 2. Toggle via section header -> reveals cell:system and all 10 virtual tables, persists across reload
+        systemToggle.click();
+        assertThat(systemToggle).hasAttribute("aria-expanded", "true");
         assertThat(systemNav).isVisible();
         assertThat(systemNav.locator(".nav-group-title")).hasText("cell:system");
-        assertThat(systemNav.locator(".nav-item")).hasCount(9);
+        assertThat(systemNav.locator(".nav-item")).hasCount(10);
 
         page.reload();
-        assertThat(page.locator("#toggle-system-ds-btn")).hasText("Hide");
-        assertThat(page.locator("#toggle-system-ds-btn")).hasAttribute("aria-expanded", "true");
+        assertThat(page.locator(".nav-section-toggle[data-section-key=\"system\"]"))
+                .hasAttribute("aria-expanded", "true");
         assertThat(page.locator("#system-nav")).isVisible();
-        assertThat(page.locator("#system-nav .nav-item")).hasCount(9);
+        assertThat(page.locator("#system-nav .nav-item")).hasCount(10);
 
         // 3. Open read-only system table (Datasources) -> Read-Only badge, + Add Row hidden, no blank bottom row
         page.locator("#system-nav .nav-item[data-nav-key=\"system:cell:system:Datasources\"]").click();
@@ -771,13 +771,15 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#banner")).containsText("Deleted row 'peer-ui'");
         assertThat(page.locator("#grid-body tr", new Page.LocatorOptions().setHasText("peer-ui"))).hasCount(0);
 
-        // 5. Toggle back to Hide -> hides #system-nav and persists across reload
-        page.locator("#toggle-system-ds-btn").click();
-        assertThat(page.locator("#toggle-system-ds-btn")).hasText("Show");
+        // 5. Collapse system section -> hides #system-nav and persists across reload
+        page.locator(".nav-section-toggle[data-section-key=\"system\"]").click();
+        assertThat(page.locator(".nav-section-toggle[data-section-key=\"system\"]"))
+                .hasAttribute("aria-expanded", "false");
         assertThat(page.locator("#system-nav")).not().isVisible();
 
         page.reload();
-        assertThat(page.locator("#toggle-system-ds-btn")).hasText("Show");
+        assertThat(page.locator(".nav-section-toggle[data-section-key=\"system\"]"))
+                .hasAttribute("aria-expanded", "false");
         assertThat(page.locator("#system-nav")).not().isVisible();
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
@@ -897,12 +899,9 @@ class WebUiPlaywrightTest {
 
     @Test
     void createsSwitchesPersistsAndManagesDatasheetWorkspacesViaUi() {
-        // 1. Default workspace is active on boot
+        // 1. Default workspace is active on boot (sidebar box stays clean with no summary line)
         assertThat(page.locator("#datasheet-select")).hasValue("default");
-        assertThat(page.locator("#datasheet-meta-line")).containsText("2 SQL");
-        assertThat(page.locator("#datasheet-meta-line")).containsText("2 REST");
-        assertThat(page.locator("#datasheet-meta-line")).containsText("3 Prog");
-        assertThat(page.locator("#datasheet-meta-line")).containsText("4 Views");
+        assertThat(page.locator("#datasheet-meta-line")).hasCount(0);
 
         // 2. Create a new blank Datasheet workspace via "+ New"
         page.locator("#new-datasheet-btn").click();
@@ -1092,6 +1091,7 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#derive-modal")).not().isVisible();
 
         page.reload();
+        assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
         page.locator("#ds-location-input").fill("ds://ui-test-cell/views/poly-view");
         page.locator("#ds-location-input").press("Enter");
         assertThat(page.locator("#grid-title")).hasText("View: poly-view");
@@ -1204,10 +1204,12 @@ class WebUiPlaywrightTest {
 
     @Test
     void editsSqlConnectionAndManagesTableSchemaViaUi() {
-        // 1. Edit inventory connection via item panel -> toggle readOnly ON, save, verify Read-Only, then toggle OFF
-        page.locator("#edit-sql-btn").click();
+        // 1. Edit inventory database via sidebar Edit button -> toggle readOnly ON, save, verify Read-Only, then toggle OFF
+        Locator invEditBtn = page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] button.sql-edit-btn");
+        assertThat(invEditBtn).isVisible();
+        invEditBtn.click();
         assertThat(page.locator("#sql-modal")).isVisible();
-        assertThat(page.locator("#sql-modal-title")).containsText("Edit SQL Datasource · inventory");
+        assertThat(page.locator("#sql-modal-title")).containsText("Edit SQL Database · inventory");
         assertThat(page.locator("#sql-id")).isDisabled();
 
         page.locator("#sql-readonly").check();
@@ -1216,7 +1218,7 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#grid-subtitle")).containsText("Read-Only");
         assertThat(page.locator("#add-row-btn")).not().isVisible();
 
-        page.locator("#edit-sql-btn").click();
+        page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] button.sql-edit-btn").click();
         page.locator("#sql-readonly").uncheck();
         page.locator("#sql-connect-submit").click();
         assertThat(page.locator("#add-row-btn")).isVisible();
@@ -1609,13 +1611,13 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#grid-body tr.new-row")).hasCount(1);
 
         // Read-only table view removes blank bottom row; restoring writable brings it back
-        page.locator("#edit-sql-btn").click();
+        page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] button.sql-edit-btn").click();
         page.locator("#sql-readonly").check();
         page.locator("#sql-connect-submit").click();
         assertThat(page.locator("#add-row-btn")).not().isVisible();
         assertThat(page.locator("#grid-body tr.new-row")).hasCount(0);
 
-        page.locator("#edit-sql-btn").click();
+        page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] button.sql-edit-btn").click();
         page.locator("#sql-readonly").uncheck();
         page.locator("#sql-connect-submit").click();
         assertThat(page.locator("#add-row-btn")).isVisible();
@@ -1692,7 +1694,7 @@ class WebUiPlaywrightTest {
         assertEquals(List.of(keptSku1, keptSku4), visibleCellValues("sku"));
 
         // Read-only view hides multi-row selection controls and row checkboxes
-        page.locator("#edit-sql-btn").click();
+        page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] button.sql-edit-btn").click();
         page.locator("#sql-readonly").check();
         page.locator("#sql-connect-submit").click();
         assertThat(page.locator("#row-selection-controls")).not().isVisible();
@@ -1877,7 +1879,7 @@ class WebUiPlaywrightTest {
         assertEquals(List.of("120", "80"), expectedSortedFilteredPrices);
 
         // 2. Switch to cell:system / Datasources view and verify it has clean independent view state
-        page.locator("#toggle-system-ds-btn").click();
+        page.locator(".nav-section-toggle[data-section-key=\"system\"]").click();
         assertThat(page.locator("#system-nav")).isVisible();
         page.locator("#system-nav .nav-item[data-nav-key=\"system:cell:system:Datasources\"]").click();
         assertThat(page.locator("#grid-title")).hasText("cell:system / Datasources");
@@ -2270,8 +2272,8 @@ class WebUiPlaywrightTest {
             assertThat(page.locator("#ds-location-input")).isVisible();
         };
 
-        // 1. Edit SQL Datasource renders inside <main class="workspace"> and hides heading toolbar
-        page.locator("#edit-sql-btn").click();
+        // 1. Edit SQL Database renders inside <main class="workspace"> and hides heading toolbar
+        page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] button.sql-edit-btn").click();
         assertThat(page.locator("#sql-modal")).isVisible();
         assertInlineWorkspacePanel("#sql-modal");
         assertSidebarAndLocationAccessible.run();
@@ -2418,8 +2420,8 @@ class WebUiPlaywrightTest {
             page.reload();
             assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(4);
 
-            // 1. Rename SQL datasource: inventory -> inventory-db
-            page.locator("#edit-sql-btn").click();
+            // 1. Rename SQL database: inventory -> inventory-db
+            page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] button.sql-edit-btn").click();
             assertThat(page.locator("#sql-rename-wrap")).isVisible();
             page.locator("#sql-rename-input").fill("inventory-db");
             page.locator("#sql-rename-btn").click();
@@ -2628,12 +2630,143 @@ class WebUiPlaywrightTest {
                 .hasAttribute("aria-expanded", "true");
         assertThat(page.locator("#derived-nav .nav-item[data-nav-key=\"views:orders-pipeline\"]")).isVisible();
 
-        // 6. Re-expanding inventory reveals its tables and clicking opens content with Edit Source
+        // 6. Re-expanding inventory reveals its tables and clicking opens content; Edit button is on the database header
         page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] .nav-group-toggle").click();
         assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Inventory\"]")).isVisible();
         page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Inventory\"]").click();
         assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
-        assertThat(page.locator("#edit-sql-btn")).isVisible();
+        assertThat(page.locator("#edit-sql-btn")).hasCount(0);
+        assertThat(page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] button.sql-edit-btn")).isVisible();
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void connectsSqlDatabaseWithPresetsAutoIncludesTablesAndRemovesConnection() throws Exception {
+        // Verify sidebar uses "SQL Databases" heading
+        assertThat(page.locator(".nav-section[data-section-key=\"sql\"] .nav-section-title"))
+                .hasText("SQL Databases");
+
+        // Prepare a standalone SQLite database file with 2 existing tables
+        Path extraDb = tempDir.resolve("extra-multi.db");
+        try (java.sql.Connection conn = java.sql.DriverManager.getConnection("jdbc:sqlite:" + extraDb);
+             java.sql.Statement st = conn.createStatement()) {
+            st.execute("CREATE TABLE Customers (id INTEGER PRIMARY KEY, email TEXT)");
+            st.execute("INSERT INTO Customers (id, email) VALUES (1, 'a@example.com')");
+            st.execute("CREATE TABLE Audits (id INTEGER PRIMARY KEY, note TEXT)");
+            st.execute("INSERT INTO Audits (id, note) VALUES (1, 'init')");
+        }
+
+        // 1. Open + Connect panel and verify presets + updated labels
+        page.locator("#connect-sql-btn").click();
+        assertThat(page.locator("#sql-modal")).isVisible();
+        assertThat(page.locator("#sql-modal")).containsText("Connect as read-only database");
+        assertThat(page.locator("#sql-modal")).containsText("Automatically include all existing tables");
+
+        page.locator("#sql-preset-oracle").click();
+        assertThat(page.locator("#sql-jdbc-url")).hasValue("jdbc:oracle:thin:@//localhost:1521/FREEPDB1");
+        assertThat(page.locator("#sql-user")).hasValue("${ERP_ORACLE_DB_USERNAME}");
+        assertThat(page.locator("#sql-pass")).hasValue("${ERP_ORACLE_DB_PASSWORD}");
+
+        page.locator("#sql-preset-sybase").click();
+        assertThat(page.locator("#sql-jdbc-url")).hasValue("jdbc:jtds:sybase://localhost:5000/mydb");
+        assertThat(page.locator("#sql-user")).hasValue("${LEGACY_SYBASE_DB_USERNAME}");
+
+        page.locator("#sql-preset-sqlserver").click();
+        assertThat(page.locator("#sql-jdbc-url")).hasValue(Pattern.compile("jdbc:sqlserver://localhost:1433.*"));
+        assertThat(page.locator("#sql-user")).hasValue("${REPORTING_MSSQL_DB_USERNAME}");
+
+        page.locator("#sql-preset-mariadb").click();
+        assertThat(page.locator("#sql-jdbc-url")).hasValue("jdbc:mariadb://localhost:3306/orders");
+        assertThat(page.locator("#sql-user")).hasValue("${ORDERS_MARIADB_DB_USERNAME}");
+
+        // 2. Connect the new SQLite database with auto-include checked -> both tables appear
+        page.locator("#sql-id").fill("crm-extra");
+        page.locator("#sql-driver").fill("org.sqlite.JDBC");
+        page.locator("#sql-jdbc-url").fill("jdbc:sqlite:" + extraDb);
+        page.locator("#sql-user").fill("");
+        page.locator("#sql-pass").fill("");
+        assertThat(page.locator("#sql-auto-include-tables")).isChecked();
+        page.locator("#sql-connect-submit").click();
+        assertThat(page.locator("#sql-modal")).not().isVisible();
+
+        assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:crm-extra:Customers\"]")).isVisible();
+        assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:crm-extra:Audits\"]")).isVisible();
+
+        // 3. Edit database -> uncheck auto-include and exclude Audits
+        page.locator("#sql-nav .tree-group[data-group-key=\"sql:crm-extra\"] button.sql-edit-btn").click();
+        assertThat(page.locator("#sql-modal")).isVisible();
+        page.locator("#sql-auto-include-tables").uncheck();
+        Locator auditsCheckbox = page.locator("#sql-tables-list input[type=\"checkbox\"][value=\"Audits\"]");
+        assertThat(auditsCheckbox).isChecked();
+        auditsCheckbox.uncheck();
+        page.locator("#sql-connect-submit").click();
+        assertThat(page.locator("#sql-modal")).not().isVisible();
+
+        assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:crm-extra:Customers\"]")).isVisible();
+        assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:crm-extra:Audits\"]")).hasCount(0);
+
+        // 4. Edit database -> click Include All to re-include all tables, then Remove Connection
+        page.locator("#sql-nav .tree-group[data-group-key=\"sql:crm-extra\"] button.sql-edit-btn").click();
+        page.locator("#sql-include-all-btn").click();
+        assertThat(page.locator("#sql-test-result")).containsText("Automatically including all 2 existing table(s)");
+
+        page.locator("#sql-delete-btn").click();
+        assertThat(page.locator("#sql-modal")).not().isVisible();
+        assertThat(page.locator("#sql-nav .tree-group[data-group-key=\"sql:crm-extra\"]")).hasCount(0);
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void managesExtensibleAndShareableDatasheetTypesAndEnforcesValidationInUi() {
+        // 1. Open Datasheet Types workbench -> built-in & seeded shareable EMAIL / CURRENCY types appear
+        page.locator("#types-btn").click();
+        assertThat(page.locator("#types-modal")).isVisible();
+        assertThat(page.locator("#types-list .type-card[data-type-name=\"EMAIL\"]")).isVisible();
+        assertThat(page.locator("#types-list .type-card[data-type-name=\"CURRENCY\"]")).containsText("Shared");
+
+        // 2. Register a custom declarative type TICKET_CODE and validate sample values
+        page.locator("#type-name-input").fill("TICKET_CODE");
+        page.locator("#type-base-select").selectOption("STRING");
+        page.locator("#type-desc-input").fill("Support ticket code");
+        page.locator("#type-pattern-input").fill("^TKT-\\d{3}$");
+        page.locator("#type-placeholder-input").fill("TKT-101");
+        page.locator("#type-register-btn").click();
+        assertThat(page.locator("#types-list .type-card[data-type-name=\"TICKET_CODE\"]")).isVisible();
+
+        page.locator("#type-test-select").selectOption("TICKET_CODE");
+        page.locator("#type-test-value").fill("TKT-404");
+        page.locator("#type-test-btn").click();
+        assertThat(page.locator("#type-test-result")).containsText("Valid!");
+
+        page.locator("#type-test-value").fill("BAD");
+        page.locator("#type-test-btn").click();
+        assertThat(page.locator("#type-test-result")).containsText("does not match");
+
+        page.locator("#types-modal-close").click();
+        assertThat(page.locator("#types-modal")).not().isVisible();
+
+        // 3. Create a table on inventory using custom type TICKET_CODE and EMAIL
+        page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] button[title*=\"inventory\"]",
+                new Page.LocatorOptions().setHasText("+ Table")).click();
+        page.locator("#table-name-input").fill("Tickets");
+        page.locator("#table-columns-list .col-spec-row").nth(1).locator("input.col-name").fill("ticket_code");
+        page.locator("#table-columns-list .col-spec-row").nth(1).locator("select.col-type-select").selectOption("TICKET_CODE");
+        page.locator("#table-create-submit").click();
+        assertThat(page.locator("#grid-title")).hasText("inventory / Tickets");
+        assertThat(page.locator("#grid-head tr.header-row")).containsText("TICKET_CODE");
+
+        // 4. Attempting to commit an invalid value in grid shows validation error; valid value commits
+        Locator newTicketInput = page.locator("#grid-body tr.new-row input[data-col-name=\"ticket_code\"]").first();
+        newTicketInput.fill("INVALID-1");
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("does not match");
+
+        newTicketInput.fill("TKT-901");
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("Inserted 1 row(s)");
+        assertEquals(List.of("TKT-901"), visibleCellValues("ticket_code"));
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
     }

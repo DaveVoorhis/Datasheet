@@ -15,6 +15,7 @@ import org.reldb.datasheet.cell.engine.catalog.CreateTableRequest;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.ForeignKeySpec;
 import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
+import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
 import org.reldb.datasheet.cell.sdk.ForeignKeyMetadata;
@@ -59,6 +60,8 @@ public class LiquibaseMigrationService {
     @Getter
     @Setter
     private volatile Path migrationsRoot;
+    @Setter
+    private volatile DatasheetTypeService typeService;
     private final ConcurrentHashMap<String, Object> locks = new ConcurrentHashMap<>();
 
     public LiquibaseMigrationService(
@@ -102,9 +105,16 @@ public class LiquibaseMigrationService {
                 if (!newColNames.add(colName.toLowerCase(Locale.ROOT))) {
                     throw new IllegalArgumentException("Duplicate column name: " + colName);
                 }
+                DatasheetType baseType = col.datasheetType();
+                String customType = col.customType();
+                if (customType != null && !customType.isBlank()) {
+                    baseType = typeService != null
+                            ? typeService.resolveBaseType(customType)
+                            : (baseType == DatasheetType.UNKNOWN ? DatasheetType.STRING : baseType);
+                }
                 CreateTableRequest.ColumnSpec cleaned = new CreateTableRequest.ColumnSpec(
-                        colName, col.datasheetType(), col.primaryKey(), col.autoIncrement(),
-                        col.nullable(), col.defaultValue(), col.references());
+                        colName, baseType, col.primaryKey(), col.autoIncrement(),
+                        col.nullable(), col.defaultValue(), col.references(), customType);
                 cleanedCols.add(cleaned);
 
                 if (col.references() != null && col.references().table() != null && !col.references().table().isBlank()) {
@@ -160,6 +170,13 @@ public class LiquibaseMigrationService {
                     details);
 
             applyAndPersistRecord(datasourceId, history, record);
+            if (typeService != null) {
+                for (CreateTableRequest.ColumnSpec col : cleanedCols) {
+                    if (col.customType() != null && !col.customType().isBlank()) {
+                        typeService.assignColumnType(datasourceId, tableName, col.name(), col.customType());
+                    }
+                }
+            }
             return introspector.inspectTable(datasourceId, tableName);
         }
     }
@@ -220,8 +237,15 @@ public class LiquibaseMigrationService {
                         fkName, List.of(colName), refSchema.tableName(), refCols, fk.onDelete(), fk.onUpdate());
             }
 
+            DatasheetType baseType = request.datasheetType();
+            String customType = request.customType();
+            if (customType != null && !customType.isBlank()) {
+                baseType = typeService != null
+                        ? typeService.resolveBaseType(customType)
+                        : (baseType == DatasheetType.UNKNOWN ? DatasheetType.STRING : baseType);
+            }
             AddColumnRequest normalized = new AddColumnRequest(
-                    colName, request.datasheetType(), nullable, defaultVal, resolvedFk);
+                    colName, baseType, nullable, defaultVal, resolvedFk, customType);
 
             List<SchemaChangeRecord> history = loadHistory(datasourceId);
             String id = nextChangeId(history, "addcol-" + sanitizeSlug(schema.tableName()) + "-" + sanitizeSlug(colName));
@@ -238,6 +262,9 @@ public class LiquibaseMigrationService {
                     details);
 
             applyAndPersistRecord(datasourceId, history, record);
+            if (typeService != null && customType != null && !customType.isBlank()) {
+                typeService.assignColumnType(datasourceId, schema.tableName(), colName, customType);
+            }
             return introspector.inspectTable(datasourceId, schema.tableName());
         }
     }
@@ -270,6 +297,9 @@ public class LiquibaseMigrationService {
                     Map.of());
 
             applyAndPersistRecord(datasourceId, history, record);
+            if (typeService != null) {
+                typeService.renameTable(datasourceId, schema.tableName(), target);
+            }
             return introspector.inspectTable(datasourceId, target);
         }
     }
@@ -301,6 +331,9 @@ public class LiquibaseMigrationService {
 
             try {
                 applyAndPersistRecord(datasourceId, history, record);
+                if (typeService != null) {
+                    typeService.dropTable(datasourceId, schema.tableName());
+                }
             } catch (SQLException | RuntimeException e) {
                 deleteArchiveSilently(datasourceId, archiveRel);
                 throw e;
@@ -340,6 +373,9 @@ public class LiquibaseMigrationService {
                     Map.of());
 
             applyAndPersistRecord(datasourceId, history, record);
+            if (typeService != null) {
+                typeService.renameColumn(datasourceId, schema.tableName(), existing.name(), target);
+            }
             return introspector.inspectTable(datasourceId, schema.tableName());
         }
     }
@@ -390,6 +426,9 @@ public class LiquibaseMigrationService {
 
             try {
                 applyAndPersistRecord(datasourceId, history, record);
+                if (typeService != null) {
+                    typeService.dropColumn(datasourceId, schema.tableName(), existing.name());
+                }
             } catch (SQLException | RuntimeException e) {
                 deleteArchiveSilently(datasourceId, archiveRel);
                 throw e;
@@ -1326,7 +1365,9 @@ public class LiquibaseMigrationService {
 
         sb.append("        <createTable tableName=\"").append(escapeXml(req.tableName())).append("\">\n");
         for (CreateTableRequest.ColumnSpec col : req.columns()) {
-            String sqlType = mapSqlType(col.datasheetType(), false, postgres);
+            String sqlType = typeService != null
+                    ? typeService.resolveSqlColumnType(col.customType(), col.datasheetType(), false, postgres)
+                    : mapSqlType(col.datasheetType(), false, postgres);
             sb.append("            <column name=\"").append(escapeXml(col.name()))
                     .append("\" type=\"").append(escapeXml(sqlType)).append("\"");
             if (singleAutoIncPk && col.primaryKey() && col.autoIncrement()) {
@@ -1364,7 +1405,9 @@ public class LiquibaseMigrationService {
             String tableName,
             AddColumnRequest req,
             boolean postgres) {
-        String sqlType = mapSqlType(req.datasheetType(), false, postgres);
+        String sqlType = typeService != null
+                ? typeService.resolveSqlColumnType(req.customType(), req.datasheetType(), false, postgres)
+                : mapSqlType(req.datasheetType(), false, postgres);
         sb.append("        <addColumn tableName=\"").append(escapeXml(tableName)).append("\">\n");
         sb.append("            <column name=\"").append(escapeXml(req.name()))
                 .append("\" type=\"").append(escapeXml(sqlType)).append("\"");

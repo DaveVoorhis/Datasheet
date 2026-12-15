@@ -30,20 +30,51 @@ public class SchemaIntrospector {
     private final DatasourceCatalog catalog;
     private final HookRegistry hookRegistry;
 
-    public List<String> listTables(String datasourceId) throws SQLException {
+    public List<String> discoverAllTables(String datasourceId) throws SQLException {
         List<String> tables = new ArrayList<>();
         try (Connection conn = catalog.getConnection(datasourceId)) {
             DatabaseMetaData meta = conn.getMetaData();
-            try (ResultSet rs = meta.getTables(null, null, "%", new String[]{"TABLE", "VIEW"})) {
+            String catalogName = conn.getCatalog();
+            try (ResultSet rs = meta.getTables(catalogName, null, "%", new String[]{"TABLE", "VIEW"})) {
                 while (rs.next()) {
                     String name = rs.getString("TABLE_NAME");
-                    if (DatasourceCatalog.isUserTable(name)) {
+                    String schema = rs.getString("TABLE_SCHEM");
+                    if (DatasourceCatalog.isUserSchema(schema) && DatasourceCatalog.isUserTable(name)) {
                         tables.add(name);
+                    }
+                }
+            }
+            if (tables.isEmpty() && catalogName != null) {
+                try (ResultSet rs = meta.getTables(null, null, "%", new String[]{"TABLE", "VIEW"})) {
+                    while (rs.next()) {
+                        String name = rs.getString("TABLE_NAME");
+                        String schema = rs.getString("TABLE_SCHEM");
+                        if (DatasourceCatalog.isUserSchema(schema) && DatasourceCatalog.isUserTable(name)) {
+                            tables.add(name);
+                        }
                     }
                 }
             }
         }
         return tables;
+    }
+
+    public List<String> listTables(String datasourceId) throws SQLException {
+        List<String> allTables = discoverAllTables(datasourceId);
+        DatasourceConfig cfg = catalog.getConfig(datasourceId);
+        if (cfg.effectiveAutoIncludeTables()) {
+            return allTables;
+        }
+        if (cfg.includedTables().isEmpty()) {
+            return List.of();
+        }
+        Set<String> allowed = new LinkedHashSet<>();
+        for (String inc : cfg.includedTables()) {
+            allowed.add(inc.toLowerCase());
+        }
+        return allTables.stream()
+                .filter(t -> allowed.contains(t.toLowerCase()))
+                .toList();
     }
 
     public TableMetadata inspectTable(String datasourceId, String tableName) throws SQLException {

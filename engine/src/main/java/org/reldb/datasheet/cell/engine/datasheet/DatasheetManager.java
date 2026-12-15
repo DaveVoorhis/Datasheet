@@ -33,6 +33,7 @@ import org.reldb.datasheet.cell.engine.resource.ExternalDsCatalog;
 import org.reldb.datasheet.cell.engine.resource.ExternalDsConfig;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceConfig;
+import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
 import org.reldb.datasheet.cell.sdk.CellUri;
 
 import java.io.IOException;
@@ -92,6 +93,8 @@ public class DatasheetManager {
     private volatile ProgrammaticDatasourceCatalog programmaticCatalog;
     @Setter
     private volatile ProgrammaticDataService programmaticDataService;
+    @Setter
+    private volatile DatasheetTypeService typeService;
 
     @Getter
     private volatile String activeId = DEFAULT_DATASHEET_ID;
@@ -141,6 +144,7 @@ public class DatasheetManager {
                     hookRegistry,
                     manifestLoader,
                     runtimeMode));
+            DemoBootstrapper.seedDemoTypes(typeService);
             this.activeId = DEFAULT_DATASHEET_ID;
             this.activeName = "Inventory & Finance Demo";
             this.activeDescription = "Multi-datasource demo workspace: SQL FK schemas (inventory, finance), programmatic plugins, loopback REST APIs, linked ds:// feeds, SQL/Graph/QBE Views, and polyglot Git repos";
@@ -280,7 +284,9 @@ public class DatasheetManager {
                     current.lookups(),
                     current.datasourceRenames(),
                     current.programmaticDatasources(),
-                    current.defaultDatasourceId());
+                    current.defaultDatasourceId(),
+                    current.customTypes(),
+                    current.columnTypes());
         } else {
             created = DatasheetManifest.empty(cleanId, name, description);
         }
@@ -341,7 +347,9 @@ public class DatasheetManager {
                         loaded.lookups(),
                         loaded.datasourceRenames(),
                         loaded.programmaticDatasources(),
-                        loaded.defaultDatasourceId());
+                        loaded.defaultDatasourceId(),
+                        loaded.customTypes(),
+                        loaded.columnTypes());
         if (!cleanId.equals(loaded.id())) {
             writeManifestFile(normalized, normalizedDir);
         }
@@ -401,7 +409,9 @@ public class DatasheetManager {
                 existing.lookups(),
                 existing.datasourceRenames(),
                 existing.programmaticDatasources(),
-                existing.defaultDatasourceId());
+                existing.defaultDatasourceId(),
+                existing.customTypes(),
+                existing.columnTypes());
         writeManifestFile(updated, dataDirFor(cleanId));
         return updated;
     }
@@ -471,7 +481,9 @@ public class DatasheetManager {
                 incoming.lookups(),
                 incoming.datasourceRenames(),
                 incoming.programmaticDatasources(),
-                incoming.defaultDatasourceId());
+                incoming.defaultDatasourceId(),
+                incoming.customTypes(),
+                incoming.columnTypes());
         writeManifestFile(normalized, targetDir);
         if (activate) {
             if (cleanId.equals(activeId)) {
@@ -511,9 +523,15 @@ public class DatasheetManager {
                             cfg.readOnly(),
                             cfg.maxPoolSize(),
                             cfg.xaDataSourceClassName(),
-                            cfg.xaProperties());
+                            cfg.xaProperties(),
+                            cfg.autoIncludeTables(),
+                            cfg.includedTables());
                 })
                 .toList();
+
+        if (activeDefaultDatasourceId != null && !catalog.exists(activeDefaultDatasourceId)) {
+            activeDefaultDatasourceId = null;
+        }
 
         return new DatasheetManifest(
                 activeId,
@@ -533,7 +551,9 @@ public class DatasheetManager {
                 lookupRegistry != null ? lookupRegistry.listAll() : List.of(),
                 List.copyOf(activeRenames),
                 programmaticCatalog != null ? programmaticCatalog.listConfigs() : List.of(),
-                activeDefaultDatasourceId);
+                activeDefaultDatasourceId,
+                typeService != null ? typeService.listCustomTypeConfigs() : List.of(),
+                typeService != null ? typeService.listColumnBindings() : List.of());
     }
 
     private void hydrateManifest(DatasheetManifest manifest) {
@@ -544,6 +564,9 @@ public class DatasheetManager {
         hookRegistry.clear();
         if (lookupRegistry != null) {
             lookupRegistry.clear();
+        }
+        if (typeService != null) {
+            typeService.clearWorkspaceState();
         }
         endpointRegistry.clear();
         externalDsCatalog.clear();
@@ -680,6 +703,10 @@ public class DatasheetManager {
 
         for (ExposedDatasourceResource res : manifest.exposedResources()) {
             exposedResourceService.restore(res);
+        }
+
+        if (typeService != null) {
+            typeService.restoreWorkspaceState(manifest.customTypes(), manifest.columnTypes());
         }
     }
 
@@ -853,12 +880,17 @@ public class DatasheetManager {
                         : endpointRegistry.renameDatasourceReferences(oldCanonicalDs, newCanonicalDs));
         int updatedGitManifests = DatasourceRenameSupport.updateGitEndpointManifests(
                 gitManager, manifestLoader, kind, oldCanonicalDs, newCanonicalDs, oldViewName, newViewName);
+        int updatedTypeBindings = typeService == null ? 0 : (isView
+                ? typeService.renameViewReferences(oldViewName, newViewName)
+                : (isGit
+                        ? typeService.renameGitRepoReferences(oldRepoName, newRepoName)
+                        : typeService.renameDatasourceReferences(oldCanonicalDs, newCanonicalDs)));
 
         DatasourceRenameRecord record = recordDatasourceRename(kind, oldRecordId, newRecordId);
         persistActive();
 
         int totalUpdated = updatedViews + updatedResources + updatedHooks + updatedLookups
-                + updatedEndpoints + updatedGitManifests;
+                + updatedEndpoints + updatedGitManifests + updatedTypeBindings;
         Map<String, Object> refBreakdown = new LinkedHashMap<>();
         refBreakdown.put("views", updatedViews);
         refBreakdown.put("exposedResources", updatedResources);
@@ -866,6 +898,7 @@ public class DatasheetManager {
         refBreakdown.put("lookups", updatedLookups);
         refBreakdown.put("endpoints", updatedEndpoints);
         refBreakdown.put("gitEndpointManifests", updatedGitManifests);
+        refBreakdown.put("typeBindings", updatedTypeBindings);
         refBreakdown.put("total", totalUpdated);
 
         Map<String, Object> out = new LinkedHashMap<>();

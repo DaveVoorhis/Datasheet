@@ -36,6 +36,7 @@ public final class CellUri {
     public static final String RESOURCES_SEGMENT = "resources";
     public static final String DATASHEETS_SEGMENT = "datasheets";
     public static final String VIEWS_SEGMENT = "views";
+    public static final String TYPES_SEGMENT = "types";
     public static final String REST_PREFIX = "rest:";
     public static final String PROG_PREFIX = "prog:";
 
@@ -196,6 +197,13 @@ public final class CellUri {
         return new CellUri(cellId, List.of(normalizedId, tableName.trim()), Collections.emptyMap());
     }
 
+    public static CellUri forType(String cellId, String typeName) {
+        if (typeName == null || typeName.isBlank()) {
+            throw new IllegalArgumentException("Type name must not be blank");
+        }
+        return new CellUri(cellId, List.of(TYPES_SEGMENT, typeName.trim().toUpperCase()), Collections.emptyMap());
+    }
+
     public boolean isEndpointUri() {
         return !segments.isEmpty() && ENDPOINTS_SEGMENT.equalsIgnoreCase(segments.getFirst());
     }
@@ -210,6 +218,14 @@ public final class CellUri {
 
     public boolean isViewUri() {
         return !segments.isEmpty() && VIEWS_SEGMENT.equalsIgnoreCase(segments.getFirst());
+    }
+
+    public boolean isTypeUri() {
+        return !segments.isEmpty() && TYPES_SEGMENT.equalsIgnoreCase(segments.getFirst());
+    }
+
+    public String getTypeName() {
+        return isTypeUri() && segments.size() >= 2 ? segments.get(1) : null;
     }
 
     public String getViewName() {

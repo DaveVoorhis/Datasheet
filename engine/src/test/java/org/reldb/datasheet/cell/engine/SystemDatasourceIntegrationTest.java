@@ -77,15 +77,16 @@ class SystemDatasourceIntegrationTest {
             assertEquals("cell:system", sysSummary.path("id").asText());
             assertEquals("SYSTEM", sysSummary.path("kind").asText());
             assertTrue(sysSummary.path("system").asBoolean());
-            assertEquals(9, sysSummary.path("tables").size());
+            assertEquals(10, sysSummary.path("tables").size());
 
-            // 2. /api/v1/system/tables lists all 9 virtual tables
+            // 2. /api/v1/system/tables lists all 10 virtual tables
             HttpResponse<String> tablesRes = sendGet(http, baseA + "/api/v1/system/tables");
             assertEquals(200, tablesRes.statusCode());
             JsonNode tablesJson = JsonSupport.MAPPER.readTree(tablesRes.body());
             assertEquals("cell:system", tablesJson.path("datasourceId").asText());
             assertEquals("SYSTEM", tablesJson.path("sourceKind").asText());
-            assertEquals(9, tablesJson.path("tables").size());
+            assertEquals(10, tablesJson.path("tables").size());
+            assertTrue(tablesRes.body().contains("\"Types\""), tablesRes.body());
 
             // 3. Read virtual tables via uniform REST grid API and verify secret redaction
             String dsBody = sendGet(http, baseA + "/api/v1/system/tables/Datasources/rows").body();
@@ -273,11 +274,11 @@ class SystemDatasourceIntegrationTest {
             }
             assertNotNull(sysEntry, "list_datasources must include cell:system");
             assertTrue(sysEntry.path("system").asBoolean());
-            assertEquals(9, sysEntry.path("tables").size());
+            assertEquals(10, sysEntry.path("tables").size());
 
             JsonNode listTables = callTool(http, mcpUrl, sessionId, 3, "list_tables", Map.of("datasourceId", "cell:system"));
             assertFalse(listTables.path("isError").asBoolean());
-            assertEquals(9, listTables.path("structuredContent").path("tables").size());
+            assertEquals(10, listTables.path("structuredContent").path("tables").size());
 
             JsonNode mcpInsPeer = callTool(http, mcpUrl, sessionId, 4, "insert_row", Map.of(
                     "datasourceId", "cell:system",

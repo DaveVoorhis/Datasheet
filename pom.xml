@@ -14,6 +14,13 @@
         Distributed, database-agnostic, editable grid and polyglot logic platform
         built on the Uniform Cell Architecture.
     </description>
+    <licenses>
+        <license>
+            <name>The Apache Software License, Version 2.0</name>
+            <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+            <distribution>repo</distribution>
+        </license>
+    </licenses>
 
     <modules>
         <module>sdk</module>

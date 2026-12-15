@@ -412,6 +412,8 @@ public class CellRouter {
         router.put("/api/v1/files/:id").blockingHandler(blocking(this::handleUpdateFileDatasource), false);
         router.delete("/api/v1/files/:id").blockingHandler(blocking(this::handleUnregisterFileDatasource), false);
         router.get("/api/v1/files/:id/tables").blockingHandler(blocking(this::handleListFileTables), false);
+        router.get("/api/v1/files/:id/text").blockingHandler(blocking(this::handleGetFileText), false);
+        router.put("/api/v1/files/:id/text").blockingHandler(blocking(this::handlePutFileText), false);
         router.get("/api/v1/files/:id/tables/:table/schema").blockingHandler(blocking(this::handleFileSchema), false);
         router.post("/api/v1/files/:id/tables/:table/columns").blockingHandler(blocking(this::handleAddFileColumn), false);
         router.get("/api/v1/files/:id/tables/:table/rows").blockingHandler(blocking(this::handleListFileRows), false);
@@ -3591,6 +3593,7 @@ public class CellRouter {
             item.put("primaryKeyColumn", cfg.primaryKeyColumn());
             item.put("tableName", cfg.tableName());
             item.put("sheetName", cfg.sheetName());
+            item.put("txtMode", cfg.effectiveTxtMode());
             item.put("description", cfg.description());
             boolean ro = cfg.readOnly();
             if (fileDataService != null) {
@@ -3673,14 +3676,20 @@ public class CellRouter {
             String filePath = textOrNull(body, "filePath");
             String contentBase64 = textOrNull(body, "contentBase64");
             String uploadedName = textOrNull(body, "fileName");
-            if (contentBase64 != null) {
-                String targetName = uploadedName != null ? uploadedName : (filePath != null ? filePath : (id + ".csv"));
-                filePath = fileDataService.saveUploadedFile(targetName, contentBase64);
-            }
             String rawFormat = textOrNull(body, "format");
             FileDatasourceFormat format = rawFormat == null
                     ? FileDatasourceFormat.AUTO
                     : FileDatasourceFormat.valueOf(rawFormat.trim().toUpperCase());
+            if (contentBase64 != null) {
+                String fallbackExt = switch (format) {
+                    case TXT -> ".txt";
+                    case XLS -> ".xls";
+                    case XLSX -> ".xlsx";
+                    default -> ".csv";
+                };
+                String targetName = uploadedName != null ? uploadedName : (filePath != null ? filePath : (id + fallbackExt));
+                filePath = fileDataService.saveUploadedFile(targetName, contentBase64);
+            }
             boolean readOnly = body.path("readOnly").asBoolean(false);
             Boolean hasHeader = body.has("hasHeader") && !body.get("hasHeader").isNull()
                     ? body.get("hasHeader").asBoolean()
@@ -3703,16 +3712,17 @@ public class CellRouter {
                 }
             }
             String sheetName = textOrNull(body, "sheetName");
+            String txtMode = textOrNull(body, "txtMode");
             boolean splitSheets = body.path("splitSheets").asBoolean(false);
 
             FileDatasourceConfig baseCfg = new FileDatasourceConfig(
-                    id, filePath, format, readOnly, hasHeader, delimiter, charset, primaryKeyColumn, tableName, sheetName, description);
+                    id, filePath, format, readOnly, hasHeader, delimiter, charset, primaryKeyColumn, tableName, sheetName, txtMode, description);
             if (createIfMissing) {
                 fileDataService.createFileIfMissing(baseCfg, initialColumns, sheetName);
             }
 
             FileDatasourceFormat resolvedFmt = fileCatalog.resolveFormat(baseCfg);
-            if (splitSheets && resolvedFmt != FileDatasourceFormat.CSV) {
+            if (splitSheets && resolvedFmt.isExcel()) {
                 List<String> sheets = fileDataService.listWorkbookSheets(fileCatalog.resolveFilePath(baseCfg));
                 if (sheets.size() > 1) {
                     List<FileDatasourceConfig> toRegister = fileCatalog.buildSplitSheetConfigs(baseCfg, sheets);
@@ -3778,6 +3788,7 @@ public class CellRouter {
         out.put("primaryKeyColumn", cfg.primaryKeyColumn());
         out.put("tableName", cfg.tableName());
         out.put("sheetName", cfg.sheetName());
+        out.put("txtMode", cfg.effectiveTxtMode());
         out.put("description", cfg.description());
         out.put("tables", tables);
         return out;
@@ -3827,11 +3838,12 @@ public class CellRouter {
             String primaryKeyColumn = body.has("primaryKeyColumn") ? textOrNull(body, "primaryKeyColumn") : existing.primaryKeyColumn();
             String tableName = body.has("tableName") ? textOrNull(body, "tableName") : existing.tableName();
             String sheetName = body.has("sheetName") ? textOrNull(body, "sheetName") : existing.sheetName();
+            String txtMode = body.has("txtMode") ? textOrNull(body, "txtMode") : existing.txtMode();
             String description = body.has("description") ? textOrNull(body, "description") : existing.description();
 
             FileDatasourceConfig updated = new FileDatasourceConfig(
                     existing.id(), filePath, format, readOnly, hasHeader, delimiter,
-                    charset, primaryKeyColumn, tableName, sheetName, description);
+                    charset, primaryKeyColumn, tableName, sheetName, txtMode, description);
             fileCatalog.register(updated);
 
             String newId = firstText(body, "newId", "newName");
@@ -3858,6 +3870,7 @@ public class CellRouter {
             out.put("primaryKeyColumn", updated.primaryKeyColumn());
             out.put("tableName", updated.tableName());
             out.put("sheetName", updated.sheetName());
+            out.put("txtMode", updated.effectiveTxtMode());
             out.put("description", updated.description());
             out.put("tables", fileDataService.listTables(updated.id()));
             JsonSupport.sendJson(ctx, 200, out);
@@ -3882,6 +3895,44 @@ public class CellRouter {
             JsonSupport.sendJson(ctx, 200, Map.of("status", "unregistered", "id", FileDatasourceCatalog.normalizeId(id)));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
+        }
+    }
+
+    private void handleGetFileText(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String normDs = "file:" + FileDatasourceCatalog.normalizeId(id);
+        try {
+            List<String> tables = fileDataService.listTables(id);
+            String table = tables.isEmpty() ? id : tables.getFirst();
+            iamService.requireTablePermission(normDs, table, "read");
+            JsonSupport.sendJson(ctx, 200, fileDataService.readRawText(id));
+        } catch (IllegalArgumentException e) {
+            sendMissingOrRenamedError(ctx, "FILE", id, fileCatalog != null && fileCatalog.contains(id) ? 400 : 404, e.getMessage());
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 500);
+        }
+    }
+
+    private void handlePutFileText(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String normDs = "file:" + FileDatasourceCatalog.normalizeId(id);
+        try {
+            List<String> tables = fileDataService.listTables(id);
+            String table = tables.isEmpty() ? id : tables.getFirst();
+            iamService.requireTablePermission(normDs, table, "update");
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String content = body.has("content") && !body.get("content").isNull()
+                    ? body.get("content").asText()
+                    : "";
+            Map<String, Object> result = fileDataService.writeRawText(id, content);
+            eventBus.publish("ROW_UPDATED", normDs, table);
+            JsonSupport.sendJson(ctx, 200, result);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            sendMissingOrRenamedError(ctx, "FILE", id, fileCatalog != null && fileCatalog.contains(id) ? 400 : 404, e.getMessage());
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 500);
         }
     }
 

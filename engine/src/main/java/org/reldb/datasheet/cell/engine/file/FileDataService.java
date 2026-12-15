@@ -59,11 +59,13 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.regex.Pattern;
 
 /**
- * Reads and updates {@code .csv}, {@code .xls}, and {@code .xlsx} file datasources
+ * Reads and updates {@code .csv}, {@code .txt}, {@code .xls}, and {@code .xlsx} file datasources
  * in both read-only and update-able modes with per-file locking and atomic writes.
  */
 @RequiredArgsConstructor
 public class FileDataService {
+
+    public static final String TXT_COLUMN_NAME = "line";
 
     private static final Pattern INTEGER_LITERAL = Pattern.compile("-?(0|[1-9][0-9]*)");
     private static final Pattern DECIMAL_LITERAL = Pattern.compile("-?(0|[1-9][0-9]*)\\.[0-9]+");
@@ -93,7 +95,10 @@ public class FileDataService {
         Path path = requireExistingFile(cfg);
         FileDatasourceFormat fmt = catalog.resolveFormat(cfg);
         if (fmt == FileDatasourceFormat.CSV) {
-            return List.of(resolveCsvTableName(cfg, path));
+            return List.of(resolveSingleTableName(cfg, path, "data.csv"));
+        }
+        if (fmt == FileDatasourceFormat.TXT) {
+            return List.of(resolveSingleTableName(cfg, path, "data.txt"));
         }
         ReentrantReadWriteLock lock = lockFor(path);
         lock.readLock().lock();
@@ -151,7 +156,7 @@ public class FileDataService {
             Path fakeName = Path.of(uploadedName != null && !uploadedName.isBlank() ? uploadedName : "upload.csv");
             FileDatasourceFormat fmt = FileDatasourceFormat.resolve(effFmt, fakeName);
             out.put("format", fmt.name());
-            if (fmt == FileDatasourceFormat.CSV) {
+            if (!fmt.isExcel()) {
                 out.put("sheets", List.of());
             } else {
                 try (InputStream in = new java.io.ByteArrayInputStream(bytes);
@@ -181,7 +186,7 @@ public class FileDataService {
         FileDatasourceFormat fmt = FileDatasourceFormat.resolve(effFmt, abs);
         out.put("exists", true);
         out.put("format", fmt.name());
-        out.put("sheets", fmt == FileDatasourceFormat.CSV ? List.of() : listWorkbookSheets(abs));
+        out.put("sheets", !fmt.isExcel() ? List.of() : listWorkbookSheets(abs));
         return out;
     }
 
@@ -224,8 +229,13 @@ public class FileDataService {
                 .toList();
 
         List<String> pks = loaded.primaryKeyColumn() == null ? List.of() : List.of(loaded.primaryKeyColumn());
-        String tableType = catalog.resolveFormat(cfg) == FileDatasourceFormat.CSV ? "CSV_FILE" : "EXCEL_SHEET";
-        boolean canAddColumns = !readOnly && cfg.effectiveHasHeader();
+        FileDatasourceFormat fmt = catalog.resolveFormat(cfg);
+        String tableType = switch (fmt) {
+            case CSV -> "CSV_FILE";
+            case TXT -> "TXT_FILE";
+            default -> "EXCEL_SHEET";
+        };
+        boolean canAddColumns = !readOnly && cfg.effectiveHasHeader() && fmt != FileDatasourceFormat.TXT;
         return new TableMetadata(
                 cfg.fullDatasourceId(),
                 loaded.tableName(),
@@ -409,7 +419,14 @@ public class FileDataService {
                     throw new IllegalArgumentException("Unknown column: " + key);
                 }
                 DatasheetType colType = loaded.columnTypes().getOrDefault(matchedCol, DatasheetType.STRING);
-                normalizedRow.put(matchedCol, coerceValue(colType, entry.getValue()));
+                normalizedRow.put(
+                        matchedCol,
+                        fmt == FileDatasourceFormat.TXT
+                                ? coerceTxtLine(entry.getValue())
+                                : coerceValue(colType, entry.getValue()));
+            }
+            if (fmt == FileDatasourceFormat.TXT && normalizedRow.get(TXT_COLUMN_NAME) == null) {
+                normalizedRow.put(TXT_COLUMN_NAME, "");
             }
 
             if (loaded.primaryKeyColumn() != null) {
@@ -429,6 +446,8 @@ public class FileDataService {
 
             if (fmt == FileDatasourceFormat.CSV) {
                 writeCsvAfterInsert(cfg, path, targetColumns, loaded.rows(), normalizedRow);
+            } else if (fmt == FileDatasourceFormat.TXT) {
+                writeTxtAfterInsert(cfg, path, loaded.rows(), normalizedRow);
             } else {
                 writeExcelAfterInsert(path, loaded.physicalSheetName(), cfg.effectiveHasHeader(), targetColumns,
                         loaded.physicalRowIndices(), normalizedRow, initializeHeaders);
@@ -466,7 +485,11 @@ public class FileDataService {
                     throw new IllegalArgumentException("Unknown column: " + key);
                 }
                 DatasheetType colType = loaded.columnTypes().getOrDefault(matchedCol, DatasheetType.STRING);
-                coercedUpdates.put(matchedCol, coerceValue(colType, entry.getValue()));
+                coercedUpdates.put(
+                        matchedCol,
+                        fmt == FileDatasourceFormat.TXT
+                                ? coerceTxtLine(entry.getValue())
+                                : coerceValue(colType, entry.getValue()));
             }
 
             if (loaded.primaryKeyColumn() != null
@@ -486,7 +509,7 @@ public class FileDataService {
                 }
             }
 
-            if (fmt == FileDatasourceFormat.CSV) {
+            if (!fmt.isExcel()) {
                 List<Map<String, Object>> nextRows = new ArrayList<>(loaded.rows().size());
                 for (int i = 0; i < loaded.rows().size(); i++) {
                     Map<String, Object> rowCopy = new LinkedHashMap<>(loaded.rows().get(i));
@@ -495,7 +518,7 @@ public class FileDataService {
                     }
                     nextRows.add(rowCopy);
                 }
-                writeCsvAllRows(cfg, path, loaded.columns(), nextRows);
+                writeFlatAllRows(fmt, cfg, path, loaded.columns(), nextRows);
             } else {
                 int physicalRowIdx = loaded.physicalRowIndices().get(matchIdx);
                 writeExcelAfterUpdate(path, loaded.physicalSheetName(), loaded.columns(), physicalRowIdx,
@@ -522,14 +545,14 @@ public class FileDataService {
                 return 0;
             }
 
-            if (fmt == FileDatasourceFormat.CSV) {
+            if (!fmt.isExcel()) {
                 List<Map<String, Object>> nextRows = new ArrayList<>(loaded.rows().size() - 1);
                 for (int i = 0; i < loaded.rows().size(); i++) {
                     if (i != matchIdx) {
                         nextRows.add(loaded.rows().get(i));
                     }
                 }
-                writeCsvAllRows(cfg, path, loaded.columns(), nextRows);
+                writeFlatAllRows(fmt, cfg, path, loaded.columns(), nextRows);
             } else {
                 int physicalRowIdx = loaded.physicalRowIndices().get(matchIdx);
                 writeExcelAfterDelete(path, loaded.physicalSheetName(), physicalRowIdx);
@@ -541,7 +564,7 @@ public class FileDataService {
     }
 
     /**
-     * Creates a blank CSV, XLS, or XLSX file at {@code targetPath} if it does not already exist.
+     * Creates a blank CSV, TXT, XLS, or XLSX file at {@code targetPath} if it does not already exist.
      */
     public void createFileIfMissing(
             FileDatasourceConfig cfg,
@@ -566,7 +589,9 @@ public class FileDataService {
             if (Files.exists(path)) {
                 return;
             }
-            if (fmt == FileDatasourceFormat.CSV) {
+            if (fmt == FileDatasourceFormat.TXT) {
+                Files.writeString(path, "", cfg.effectiveCharset());
+            } else if (fmt == FileDatasourceFormat.CSV) {
                 if (cleanCols.isEmpty()) {
                     Files.writeString(path, "", cfg.effectiveCharset());
                 } else {
@@ -599,6 +624,11 @@ public class FileDataService {
             String defaultValue) throws Exception {
         FileDatasourceConfig cfg = catalog.get(dsId);
         assertWritable(cfg);
+        FileDatasourceFormat fmt = catalog.resolveFormat(cfg);
+        if (fmt == FileDatasourceFormat.TXT) {
+            throw new IllegalArgumentException(
+                    "Cannot add columns to plain text (.txt) file datasource '" + cfg.fullDatasourceId() + "'");
+        }
         if (!cfg.effectiveHasHeader()) {
             throw new IllegalArgumentException(
                     "Cannot add named columns to headerless file datasource '" + cfg.fullDatasourceId() + "'");
@@ -609,7 +639,6 @@ public class FileDataService {
         String cleanCol = columnName.trim();
 
         Path path = requireExistingFile(cfg);
-        FileDatasourceFormat fmt = catalog.resolveFormat(cfg);
 
         ReentrantReadWriteLock lock = lockFor(path);
         lock.writeLock().lock();
@@ -666,8 +695,8 @@ public class FileDataService {
             throw new IllegalArgumentException("Invalid fileName: " + fileName);
         }
         String lower = cleanName.toLowerCase(Locale.ROOT);
-        if (!lower.endsWith(".csv") && !lower.endsWith(".xls") && !lower.endsWith(".xlsx")) {
-            throw new IllegalArgumentException("Uploaded file must end with .csv, .xls, or .xlsx");
+        if (isUnsupportedFileExtension(lower)) {
+            throw new IllegalArgumentException("Uploaded file must end with .csv, .txt, .xls, or .xlsx");
         }
         String stripped = contentBase64.trim();
         int commaIdx = stripped.indexOf(',');
@@ -687,7 +716,7 @@ public class FileDataService {
     }
 
     /**
-     * Lists subdirectories and {@code .csv}/{@code .xls}/{@code .xlsx} files under the requested directory
+     * Lists subdirectories and {@code .csv}/{@code .txt}/{@code .xls}/{@code .xlsx} files under the requested directory
      * so UI callers can browse and select an existing file path.
      */
     public Map<String, Object> browseDirectory(String rawDir) throws IOException {
@@ -734,7 +763,7 @@ public class FileDataService {
                     dirs.add(item);
                 } else if (Files.isRegularFile(abs)) {
                     String lower = name.toLowerCase(Locale.ROOT);
-                    if (!lower.endsWith(".csv") && !lower.endsWith(".xls") && !lower.endsWith(".xlsx")) {
+                    if (isUnsupportedFileExtension(lower)) {
                         continue;
                     }
                     Map<String, Object> item = new LinkedHashMap<>();
@@ -767,6 +796,97 @@ public class FileDataService {
         return out;
     }
 
+    /**
+     * Reads the full plain-text content of a {@code .txt} file datasource.
+     */
+    public Map<String, Object> readRawText(String dsId) throws IOException {
+        FileDatasourceConfig cfg = catalog.get(dsId);
+        Path path = requireExistingFile(cfg);
+        FileDatasourceFormat fmt = catalog.resolveFormat(cfg);
+        if (fmt != FileDatasourceFormat.TXT) {
+            throw new IllegalArgumentException(
+                    "Raw text mode is only supported for .txt file datasources (got " + fmt + ")");
+        }
+        String tableName = resolveSingleTableName(cfg, path, "data.txt");
+        ReentrantReadWriteLock lock = lockFor(path);
+        lock.readLock().lock();
+        try {
+            String raw = Files.readString(path, cfg.effectiveCharset());
+            String content = stripBom(raw);
+            int lineCount = countLines(content);
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("datasourceId", cfg.fullDatasourceId());
+            out.put("tableName", tableName);
+            out.put("filePath", cfg.filePath());
+            out.put("charset", cfg.effectiveCharset().name());
+            out.put("readOnly", isReadOnly(dsId));
+            out.put("txtMode", cfg.effectiveTxtMode());
+            out.put("content", content);
+            out.put("lineCount", lineCount);
+            return out;
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
+    /**
+     * Atomically replaces the plain-text content of an update-able {@code .txt} file datasource.
+     */
+    public Map<String, Object> writeRawText(String dsId, String content) throws IOException {
+        FileDatasourceConfig cfg = catalog.get(dsId);
+        assertWritable(cfg);
+        Path path = requireExistingFile(cfg);
+        FileDatasourceFormat fmt = catalog.resolveFormat(cfg);
+        if (fmt != FileDatasourceFormat.TXT) {
+            throw new IllegalArgumentException(
+                    "Raw text mode is only supported for .txt file datasources (got " + fmt + ")");
+        }
+        String tableName = resolveSingleTableName(cfg, path, "data.txt");
+        String normalized = content == null ? "" : content;
+        ReentrantReadWriteLock lock = lockFor(path);
+        lock.writeLock().lock();
+        try {
+            Path parent = path.toAbsolutePath().normalize().getParent();
+            Path tmp = parent != null
+                    ? Files.createTempFile(Files.createDirectories(parent), ".ds-txt-", ".tmp")
+                    : Files.createTempFile(".ds-txt-", ".tmp");
+            boolean moved = false;
+            try {
+                Files.writeString(tmp, normalized, cfg.effectiveCharset());
+                moveAtomically(tmp, path);
+                moved = true;
+            } finally {
+                if (!moved) {
+                    Files.deleteIfExists(tmp);
+                }
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("status", "saved");
+            out.put("datasourceId", cfg.fullDatasourceId());
+            out.put("tableName", tableName);
+            out.put("charset", cfg.effectiveCharset().name());
+            out.put("readOnly", isReadOnly(dsId));
+            out.put("txtMode", cfg.effectiveTxtMode());
+            out.put("lineCount", countLines(normalized));
+            return out;
+        } finally {
+            lock.writeLock().unlock();
+        }
+    }
+
+    private static int countLines(String content) {
+        if (content == null || content.isEmpty()) {
+            return 0;
+        }
+        int count = 1;
+        for (int i = 0; i < content.length(); i++) {
+            if (content.charAt(i) == '\n' && i + 1 < content.length()) {
+                count++;
+            }
+        }
+        return count;
+    }
+
     // ==================== Internal Loading & Resolution ====================
 
     private LoadedTable loadTable(FileDatasourceConfig cfg, String tableName) throws Exception {
@@ -786,14 +906,37 @@ public class FileDataService {
             Path path,
             FileDatasourceFormat fmt,
             String tableName) throws Exception {
-        if (fmt == FileDatasourceFormat.CSV) {
-            return loadCsv(cfg, path, tableName);
+        return switch (fmt) {
+            case CSV -> loadCsv(cfg, path, tableName);
+            case TXT -> loadTxt(cfg, path, tableName);
+            default -> loadExcelSheet(cfg, path, tableName);
+        };
+    }
+
+    private LoadedTable loadTxt(FileDatasourceConfig cfg, Path path, String requestedTable) throws Exception {
+        String canonicalTable = resolveSingleTableName(cfg, path, "data.txt");
+        if (requestedTable != null && !requestedTable.isBlank() && !canonicalTable.equalsIgnoreCase(requestedTable.trim())) {
+            throw new IllegalArgumentException(
+                    "Unknown table '" + requestedTable + "' in text file datasource '" + cfg.fullDatasourceId()
+                            + "' (expected '" + canonicalTable + "')");
         }
-        return loadExcelSheet(cfg, path, tableName);
+
+        List<String> lines = Files.readAllLines(path, cfg.effectiveCharset());
+        List<Map<String, Object>> rows = new ArrayList<>(lines.size());
+        for (int i = 0; i < lines.size(); i++) {
+            String line = i == 0 ? stripBom(lines.get(i)) : lines.get(i);
+            Map<String, Object> row = new LinkedHashMap<>(1);
+            row.put(TXT_COLUMN_NAME, line);
+            rows.add(row);
+        }
+
+        List<String> headers = List.of(TXT_COLUMN_NAME);
+        Map<String, DatasheetType> types = Map.of(TXT_COLUMN_NAME, DatasheetType.STRING);
+        return finalizeLoadedTable(cfg, canonicalTable, canonicalTable, headers, rows, List.of(), types);
     }
 
     private LoadedTable loadCsv(FileDatasourceConfig cfg, Path path, String requestedTable) throws Exception {
-        String canonicalTable = resolveCsvTableName(cfg, path);
+        String canonicalTable = resolveSingleTableName(cfg, path, "data.csv");
         if (requestedTable != null && !requestedTable.isBlank() && !canonicalTable.equalsIgnoreCase(requestedTable.trim())) {
             throw new IllegalArgumentException(
                     "Unknown table '" + requestedTable + "' in CSV datasource '" + cfg.fullDatasourceId()
@@ -976,6 +1119,58 @@ public class FileDataService {
     }
 
     // ==================== Write Operations ====================
+
+    private void writeFlatAllRows(
+            FileDatasourceFormat fmt,
+            FileDatasourceConfig cfg,
+            Path path,
+            List<String> columns,
+            List<Map<String, Object>> rows) throws IOException {
+        if (fmt == FileDatasourceFormat.TXT) {
+            writeTxtAllRows(cfg, path, rows);
+        } else {
+            writeCsvAllRows(cfg, path, columns, rows);
+        }
+    }
+
+    private void writeTxtAfterInsert(
+            FileDatasourceConfig cfg,
+            Path path,
+            List<Map<String, Object>> existingRows,
+            Map<String, Object> newRow) throws IOException {
+        List<Map<String, Object>> allRows = new ArrayList<>(existingRows.size() + 1);
+        allRows.addAll(existingRows);
+        allRows.add(newRow);
+        writeTxtAllRows(cfg, path, allRows);
+    }
+
+    private void writeTxtAllRows(
+            FileDatasourceConfig cfg,
+            Path path,
+            List<Map<String, Object>> rows) throws IOException {
+        Path parent = path.toAbsolutePath().normalize().getParent();
+        Path tmp;
+        if (parent != null) {
+            Files.createDirectories(parent);
+            tmp = Files.createTempFile(parent, ".ds-txt-", ".tmp");
+        } else {
+            tmp = Files.createTempFile(".ds-txt-", ".tmp");
+        }
+        boolean moved = false;
+        try {
+            List<String> lines = new ArrayList<>(rows.size());
+            for (Map<String, Object> row : rows) {
+                lines.add(coerceTxtLine(row.get(TXT_COLUMN_NAME)));
+            }
+            Files.write(tmp, lines, cfg.effectiveCharset());
+            moveAtomically(tmp, path);
+            moved = true;
+        } finally {
+            if (!moved) {
+                Files.deleteIfExists(tmp);
+            }
+        }
+    }
 
     private void writeCsvAfterInsert(
             FileDatasourceConfig cfg,
@@ -1576,11 +1771,29 @@ public class FileDataService {
         throw new IllegalArgumentException("Unknown sheet '" + requestedTable + "' in Excel datasource '" + dsLabel + "'");
     }
 
-    private static String resolveCsvTableName(FileDatasourceConfig cfg, Path path) {
+    private static String coerceTxtLine(Object value) {
+        if (value == null) {
+            return "";
+        }
+        String text = String.valueOf(value);
+        if (text.indexOf('\n') >= 0 || text.indexOf('\r') >= 0) {
+            throw new IllegalArgumentException("Text file 'line' values cannot contain newline characters");
+        }
+        return text;
+    }
+
+    private static boolean isUnsupportedFileExtension(String lowerFileName) {
+        return !lowerFileName.endsWith(".csv")
+                && !lowerFileName.endsWith(".txt")
+                && !lowerFileName.endsWith(".xls")
+                && !lowerFileName.endsWith(".xlsx");
+    }
+
+    private static String resolveSingleTableName(FileDatasourceConfig cfg, Path path, String fallbackName) {
         if (cfg.tableName() != null && !cfg.tableName().isBlank()) {
             return cfg.tableName();
         }
-        String fileName = path.getFileName() == null ? "data.csv" : path.getFileName().toString();
+        String fileName = path.getFileName() == null ? fallbackName : path.getFileName().toString();
         int dot = fileName.lastIndexOf('.');
         String stem = dot > 0 ? fileName.substring(0, dot) : fileName;
         return stem.isBlank() ? "data" : stem;

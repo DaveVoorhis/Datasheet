@@ -4,8 +4,10 @@ import com.microsoft.playwright.Browser;
 import com.microsoft.playwright.BrowserContext;
 import com.microsoft.playwright.BrowserType;
 import com.microsoft.playwright.Dialog;
+import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
+import com.microsoft.playwright.options.BoundingBox;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
@@ -24,8 +26,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -127,6 +131,26 @@ class FileDatasourcePlaywrightTest {
             }
         }
 
+        // Verify sidebar section title is "Files"
+        assertThat(page.locator("section[data-section-key='file'] .nav-section-title")).hasText("Files");
+
+        // Prepare a single-tab .xlsx workbook
+        Path singleXlsxPath = externalDir.resolve("single.xlsx");
+        try (Workbook wb = new XSSFWorkbook()) {
+            Sheet only = wb.createSheet("OnlyTab");
+            Row h = only.createRow(0);
+            h.createCell(0).setCellValue("label");
+            Row r = only.createRow(1);
+            r.createCell(0).setCellValue("solo");
+            try (OutputStream out = Files.newOutputStream(singleXlsxPath)) {
+                wb.write(out);
+            }
+        }
+
+        // Prepare a .txt file
+        Path txtPath = externalDir.resolve("notes.txt");
+        Files.writeString(txtPath, "Line one\nLine two\n", StandardCharsets.UTF_8);
+
         // 1. Add read-only CSV via UI (+ File) using the "Choose file" path picker
         assertThat(page.locator("#link-file-btn")).hasText("+ File");
         page.locator("#link-file-btn").click();
@@ -153,39 +177,61 @@ class FileDatasourcePlaywrightTest {
 
         assertThat(page.locator("#grid-title")).hasText("file:regions-ro / regions");
         assertThat(page.locator("#grid-subtitle")).containsText("Read-Only");
+        // CSV appears as a single line in #file-nav (without "file:" prefix, not inside a collapsible .tree-group) with type "CSV"
+        var csvNavBtn = page.locator("#file-nav > button.nav-item[data-nav-key='file:regions-ro:regions']");
+        assertThat(csvNavBtn).hasCount(1);
+        assertThat(csvNavBtn.locator(".nav-item-text")).hasText("regions-ro");
+        assertThat(csvNavBtn.locator(".col-type")).hasText("CSV");
+        assertThat(page.locator("#file-nav")).not().containsText("file:");
+        assertThat(page.locator("#file-nav .tree-group[data-group-key='file:regions-ro']")).hasCount(0);
         assertThat(page.locator("#add-row-btn")).isHidden();
         assertThat(page.locator("#add-column-btn")).isHidden();
         assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(2);
         // No editable cell inputs in read-only mode
         assertThat(page.locator("#grid-body input.cell-input")).hasCount(0);
 
-        // 2. Add multi-tab Excel workbook via UI: default mode mounts distinct datasources per tab (<id>-<tab>)
-        page.locator("#link-file-btn").click();
-        assertThat(page.locator("#file-modal")).isVisible();
-        page.locator("#file-id").fill("split-budgets");
-        page.locator("#file-path").fill(xlsxPath.toString());
-        assertThat(page.locator("#file-excel-sheets-wrap")).isVisible();
-        assertThat(page.locator("#file-sheets-detected-hint")).containsText("Q1, Summary");
-        assertThat(page.locator("#file-sheet-mode")).hasValue("SPLIT");
-        page.locator("#file-submit").click();
-
-        assertThat(page.locator("#file-nav")).containsText("file:split-budgets-Q1");
-        assertThat(page.locator("#file-nav")).containsText("file:split-budgets-Summary");
-        assertThat(page.locator("#grid-title")).hasText("file:split-budgets-Q1 / Q1");
-        page.locator("#file-nav button.nav-item[data-nav-key='file:split-budgets-Summary:Summary']").click();
-        assertThat(page.locator("#grid-title")).hasText("file:split-budgets-Summary / Summary");
-        assertThat(page.locator("#grid-body input.cell-input[data-col-name='note']").first()).hasValue("FY26 Q1");
-
-        // 2b. Mount the workbook as a single datasource (WORKBOOK mode) and test inline edit, add column, rename & toggle read-only
+        // 2. Add multi-tab Excel workbook via UI: default mode is WORKBOOK (tabs under expandable workbook item)
         page.locator("#link-file-btn").click();
         assertThat(page.locator("#file-modal")).isVisible();
         page.locator("#file-id").fill("budgets-xlsx");
         page.locator("#file-path").fill(xlsxPath.toString());
         assertThat(page.locator("#file-excel-sheets-wrap")).isVisible();
-        page.locator("#file-sheet-mode").selectOption("WORKBOOK");
+        assertThat(page.locator("#file-sheets-detected-hint")).containsText("Q1, Summary");
+        assertThat(page.locator("#file-sheet-mode")).hasValue("WORKBOOK");
         page.locator("#file-readonly").uncheck();
         page.locator("#file-submit").click();
 
+        assertThat(page.locator("#grid-title")).hasText("file:budgets-xlsx / Q1");
+        // Multi-tab XLSX renders as an expandable group (without "file:" prefix or "(XLSX)") with RW + XLSX on the right and each tab on its own line
+        var multiTabGroup = page.locator("#file-nav > .tree-group[data-group-key='file:budgets-xlsx']");
+        assertThat(multiTabGroup).hasCount(1);
+        assertThat(multiTabGroup.locator(".nav-group-header .nav-group-title")).hasText("budgets-xlsx");
+        assertThat(multiTabGroup.locator(".nav-group-header .nav-group-actions .ds-badge")).hasText("RW");
+        assertThat(multiTabGroup.locator(".nav-group-header .nav-group-actions .col-type")).hasText("XLSX");
+        assertThat(multiTabGroup.locator("button.nav-item[data-nav-key='file:budgets-xlsx:Q1']")).hasCount(1);
+        // Verify horizontal alignment between single-line file items and multi-tab workbook parent item
+        var csvTitleBox = requireBoundingBox(csvNavBtn.locator(".nav-item-text"));
+        var csvTypeBox = requireBoundingBox(csvNavBtn.locator(".col-type"));
+        var multiTitleBox = requireBoundingBox(multiTabGroup.locator(".nav-group-header .nav-group-title"));
+        var multiTypeBox = requireBoundingBox(multiTabGroup.locator(".nav-group-header .nav-group-actions .col-type"));
+        assertEquals(csvTitleBox.x, multiTitleBox.x, 1.0);
+        assertEquals(csvTypeBox.x + csvTypeBox.width, multiTypeBox.x + multiTypeBox.width, 1.0);
+        assertThat(multiTabGroup.locator("button.nav-item[data-nav-key='file:budgets-xlsx:Summary']")).hasCount(1);
+        assertThat(page.locator("#file-nav")).not().containsText("file:");
+
+        // 2a. Mount a single-tab XLSX workbook and verify it renders as a single line (no expandable group)
+        page.locator("#link-file-btn").click();
+        page.locator("#file-id").fill("single-xlsx");
+        page.locator("#file-path").fill(singleXlsxPath.toString());
+        page.locator("#file-submit").click();
+        var singleXlsxNav = page.locator("#file-nav > button.nav-item[data-nav-key='file:single-xlsx:OnlyTab']");
+        assertThat(singleXlsxNav).hasCount(1);
+        assertThat(singleXlsxNav.locator(".nav-item-text")).hasText("single-xlsx");
+        assertThat(singleXlsxNav.locator(".col-type")).hasText("XLSX");
+        assertThat(page.locator("#file-nav .tree-group[data-group-key='file:single-xlsx']")).hasCount(0);
+
+        // 2b. Switch back to budgets-xlsx Q1 and test inline edit, add column, rename & toggle read-only
+        multiTabGroup.locator("button.nav-item[data-nav-key='file:budgets-xlsx:Q1']").click();
         assertThat(page.locator("#grid-title")).hasText("file:budgets-xlsx / Q1");
         assertThat(page.locator("#grid-subtitle")).containsText("Update-able");
         assertThat(page.locator("#add-row-btn")).isVisible();
@@ -235,7 +281,8 @@ class FileDatasourcePlaywrightTest {
         page.locator("#file-rename-input").fill("annual-budgets");
         page.locator("#file-rename-btn").click();
         assertThat(page.locator("#grid-title")).hasText("file:annual-budgets / Summary");
-        assertThat(page.locator("#file-nav")).containsText("file:annual-budgets");
+        assertThat(page.locator("#file-nav")).containsText("annual-budgets");
+        assertThat(page.locator("#file-nav")).not().containsText("file:");
 
         // Switch back to Q1 via sidebar and verify persisted Excel edits
         page.locator("#file-nav button.nav-item[data-nav-key='file:annual-budgets:Q1']").click();
@@ -290,6 +337,113 @@ class FileDatasourcePlaywrightTest {
         page.locator("#commit-btn").click();
         assertThat(page.locator("#banner")).containsText("Committed");
 
+        // 4. Mount .txt file via UI, verify single-line sidebar item (no "file:" prefix) with TXT badge, single 'line' column, and inline edit/insert
+        page.locator("#link-file-btn").click();
+        assertThat(page.locator("#file-modal")).isVisible();
+        page.locator("#file-id").fill("notes-txt");
+        page.locator("#file-path").fill(txtPath.toString());
+        assertThat(page.locator("#file-excel-sheets-wrap")).isHidden();
+        assertThat(page.locator("#file-txt-mode-wrap")).isVisible();
+        assertThat(page.locator("#file-txt-mode")).hasValue("ROWS");
+        page.locator("#file-readonly").uncheck();
+        page.locator("#file-submit").click();
+
+        assertThat(page.locator("#grid-title")).hasText("file:notes-txt / notes");
+        var txtNavBtn = page.locator("#file-nav > button.nav-item[data-nav-key='file:notes-txt:notes']");
+        assertThat(txtNavBtn).hasCount(1);
+        assertThat(txtNavBtn.locator(".nav-item-text")).hasText("notes-txt");
+        assertThat(txtNavBtn.locator(".col-type")).hasText("TXT");
+        assertThat(page.locator("#file-nav")).not().containsText("file:");
+        assertThat(page.locator("#file-nav .tree-group[data-group-key='file:notes-txt']")).hasCount(0);
+
+        assertThat(page.locator("#add-column-btn")).isHidden();
+        assertThat(page.locator("#add-row-btn")).isVisible();
+        assertThat(page.locator("#txt-view-mode-toggle")).isVisible();
+        assertThat(page.locator("#txt-mode-rows-btn")).hasClass(java.util.regex.Pattern.compile(".*\\bactive\\b.*"));
+        assertThat(page.locator("#txt-mode-text-btn")).not().hasClass(java.util.regex.Pattern.compile(".*\\bactive\\b.*"));
+        assertThat(page.locator("#grid-head tr.header-row th")).hasCount(2); // '#' gutter + 'line'
+        assertThat(page.locator("#grid-head tr.header-row th.sortable-col")).hasCount(1);
+        assertThat(page.locator("#grid-head tr.header-row th.sortable-col .th-name")).hasText("line");
+        assertThat(page.locator("#grid-head tr.header-row th.sortable-col .col-type")).hasText("STRING");
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(2);
+        assertThat(page.locator("#grid-body input.cell-input[data-col-name='line']").first()).hasValue("Line one");
+
+        page.locator("#grid-body input.cell-input[data-col-name='line']").first().fill("Line one edited");
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("Committed");
+
+        page.locator("#add-row-btn").click();
+        var txtNewRow = page.locator("#grid-body tr.new-row").first();
+        txtNewRow.locator("input[data-col-name='line']").fill("Line three");
+        txtNewRow.locator("button.btn-ok-mini").click();
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(3);
+        assertEquals(List.of("Line one edited", "Line two", "Line three"), Files.readAllLines(txtPath, StandardCharsets.UTF_8));
+
+        // 4a. Toggle directly on the .txt display to Text Editor and back to Row View without shifting the top bar
+        var rowToolbarBox = requireBoundingBox(page.locator(".toolbar"));
+        var rowEditBtnBox = requireBoundingBox(page.locator("#edit-file-btn"));
+        page.locator("#txt-mode-text-btn").click();
+        assertThat(page.locator("#txt-editor-view")).isVisible();
+        assertThat(page.locator("#txt-mode-text-btn")).hasClass(java.util.regex.Pattern.compile(".*\\bactive\\b.*"));
+        assertThat(page.locator("#txt-editor-textarea")).hasValue("Line one edited\nLine two\nLine three\n");
+        var textToolbarBox = requireBoundingBox(page.locator(".toolbar"));
+        var textEditBtnBox = requireBoundingBox(page.locator("#edit-file-btn"));
+        assertEquals(rowToolbarBox.height, textToolbarBox.height, 1.0);
+        assertEquals(rowEditBtnBox.x, textEditBtnBox.x, 1.0);
+        page.locator("#txt-mode-rows-btn").click();
+        assertThat(page.locator("#txt-editor-view")).isHidden();
+        assertThat(page.locator("#grid-container")).isVisible();
+        assertThat(page.locator("#txt-mode-rows-btn")).hasClass(java.util.regex.Pattern.compile(".*\\bactive\\b.*"));
+
+        // 4b. Change default in Edit File to Text Editor, save, edit full text, and verify re-opening defaults to Edit File setting
+        page.locator("#edit-file-btn").click();
+        assertThat(page.locator("#file-modal")).isVisible();
+        assertThat(page.locator("#file-txt-mode-wrap")).isVisible();
+        page.locator("#file-txt-mode").selectOption("TEXT");
+        page.locator("#file-submit").click();
+
+        assertThat(page.locator("#txt-editor-view")).isVisible();
+        assertThat(page.locator("#grid-container")).isHidden();
+        assertThat(page.locator("#txt-editor-textarea")).hasValue("Line one edited\nLine two\nLine three\n");
+        page.locator("#txt-editor-textarea").fill("Alpha text\nBeta text\n");
+        assertThat(page.locator("#commit-btn")).hasText("Commit Changes (1)");
+        assertThat(page.locator("#commit-btn")).isEnabled();
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("Saved 2 line(s)");
+        assertThat(page.locator("#commit-btn")).hasText("Commit Changes (0)");
+        assertEquals(List.of("Alpha text", "Beta text"), Files.readAllLines(txtPath, StandardCharsets.UTF_8));
+
+        // Navigate away and back via sidebar: must default to Text Editor as set in Edit File
+        page.locator("#file-nav > button.nav-item[data-nav-key='file:regions-ro:regions']").click();
+        assertThat(page.locator("#txt-view-mode-toggle")).isHidden();
+        txtNavBtn.click();
+        assertThat(page.locator("#txt-editor-view")).isVisible();
+        assertThat(page.locator("#txt-mode-text-btn")).hasClass(java.util.regex.Pattern.compile(".*\\bactive\\b.*"));
+
+        // Switch default back to Rows mode in Edit File
+        page.locator("#edit-file-btn").click();
+        page.locator("#file-txt-mode").selectOption("ROWS");
+        page.locator("#file-submit").click();
+        assertThat(page.locator("#txt-editor-view")).isHidden();
+        assertThat(page.locator("#grid-container")).isVisible();
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(2);
+        assertThat(page.locator("#grid-body input.cell-input[data-col-name='line']").first()).hasValue("Alpha text");
+
+        // 4c. Long datasource/table names must truncate URI chip instead of overlapping toolbar buttons
+        page.locator("#edit-file-btn").click();
+        page.locator("#file-table-name").fill("VeryLongTableNameForTestingTopBarButtonOverlapPrevention");
+        page.locator("#file-rename-input").fill("VeryLongDatasourceIdForTestingTopBarButtonOverlapPrevention");
+        page.locator("#file-rename-btn").click();
+        assertThat(page.locator("#grid-title")).containsText("file:VeryLongDatasourceIdForTestingTopBarButtonOverlapPrevention");
+        var uriChipBox = requireBoundingBox(page.locator(".subtitle-uri-chip"));
+        var toolbarActionsBox = requireBoundingBox(page.locator(".toolbar-actions"));
+        assertTrue(uriChipBox.x + uriChipBox.width <= toolbarActionsBox.x,
+                "Expected URI chip (" + (uriChipBox.x + uriChipBox.width) + ") not to overlap toolbar actions (" + toolbarActionsBox.x + ")");
+
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    private static BoundingBox requireBoundingBox(Locator locator) {
+        return Objects.requireNonNull(locator.boundingBox(), () -> "Expected bounding box for locator: " + locator);
     }
 }

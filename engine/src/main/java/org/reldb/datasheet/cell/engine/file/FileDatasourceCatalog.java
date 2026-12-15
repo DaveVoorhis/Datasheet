@@ -13,7 +13,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Thread-safe catalog of CSV and Excel spreadsheet datasources ({@code file:<id>}).
+ * Thread-safe catalog of CSV, plain text, and Excel spreadsheet file datasources ({@code file:<id>}).
  */
 @Slf4j
 public class FileDatasourceCatalog {
@@ -88,6 +88,7 @@ public class FileDatasourceCatalog {
                 existing.primaryKeyColumn(),
                 existing.tableName(),
                 existing.sheetName(),
+                existing.txtMode(),
                 existing.description());
         configs.remove(actualOldKey);
         configs.put(cleanNew, updated);
@@ -163,6 +164,7 @@ public class FileDatasourceCatalog {
                     summary.put("primaryKeyColumn", cfg.primaryKeyColumn());
                     summary.put("tableName", cfg.tableName());
                     summary.put("sheetName", cfg.sheetName());
+                    summary.put("txtMode", cfg.effectiveTxtMode());
                     summary.put("description", cfg.description());
                     return summary;
                 })
@@ -201,6 +203,7 @@ public class FileDatasourceCatalog {
                     baseCfg.primaryKeyColumn(),
                     baseCfg.tableName(),
                     tab,
+                    baseCfg.txtMode(),
                     baseCfg.description()));
         }
         return result;

@@ -9,6 +9,7 @@ import java.util.Locale;
 public enum FileDatasourceFormat {
     AUTO,
     CSV,
+    TXT,
     XLS,
     XLSX;
 
@@ -23,6 +24,9 @@ public enum FileDatasourceFormat {
         if (name.endsWith(".csv")) {
             return CSV;
         }
+        if (name.endsWith(".txt")) {
+            return TXT;
+        }
         if (name.endsWith(".xls")) {
             return XLS;
         }
@@ -30,7 +34,7 @@ public enum FileDatasourceFormat {
             return XLSX;
         }
         throw new IllegalArgumentException(
-                "Unsupported file extension for '" + filePath.getFileName() + "'. Supported: .csv, .xls, .xlsx");
+                "Unsupported file extension for '" + filePath.getFileName() + "'. Supported: .csv, .txt, .xls, .xlsx");
     }
 
     public boolean isExcel() {

@@ -440,22 +440,23 @@ public class McpToolRegistry {
 
         register(new ToolSpec(
                 "register_file_datasource",
-                "Register CSV/Excel File Datasource",
-                "Mount a .csv, .xls, or .xlsx Excel spreadsheet file as a virtual Datasheet ('file:<id>') in either read-only or update-able mode.",
+                "Register File Datasource",
+                "Mount a .csv, .txt, .xls, or .xlsx file as a virtual Datasheet ('file:<id>') in either read-only or update-able mode.",
                 schema(Map.ofEntries(
                         Map.entry("id", prop("string", "Short ID (mounted as 'file:<id>')")),
-                        Map.entry("filePath", prop("string", "Path to .csv, .xls, or .xlsx file (absolute or relative to Datasheet directory)")),
-                        Map.entry("format", Map.of("type", "string", "enum", List.of("AUTO", "CSV", "XLS", "XLSX"), "description", "File format (default: AUTO from extension)")),
+                        Map.entry("filePath", prop("string", "Path to .csv, .txt, .xls, or .xlsx file (absolute or relative to Datasheet directory)")),
+                        Map.entry("format", Map.of("type", "string", "enum", List.of("AUTO", "CSV", "TXT", "XLS", "XLSX"), "description", "File format (default: AUTO from extension)")),
                         Map.entry("readOnly", prop("boolean", "Mount as read-only (default: false)")),
-                        Map.entry("hasHeader", prop("boolean", "Whether row 1 is a header row (default: true)")),
+                        Map.entry("hasHeader", prop("boolean", "Whether row 1 is a header row (default: true; ignored for .txt)")),
                         Map.entry("delimiter", prop("string", "CSV delimiter character (default: ',')")),
-                        Map.entry("charset", prop("string", "CSV charset (default: 'UTF-8')")),
-                        Map.entry("primaryKeyColumn", prop("string", "Optional primary key column name (auto-detects unique 'id' or uses virtual '_row')")),
-                        Map.entry("tableName", prop("string", "Optional table name override (defaults to filename stem for CSV or sheet name)")),
+                        Map.entry("charset", prop("string", "File charset (default: 'UTF-8')")),
+                        Map.entry("primaryKeyColumn", prop("string", "Optional primary key column name (none by default)")),
+                        Map.entry("tableName", prop("string", "Optional table name override (defaults to filename stem for CSV/TXT or sheet name)")),
                         Map.entry("description", prop("string", "Optional description")),
                         Map.entry("createIfMissing", prop("boolean", "Create a new empty file if it does not exist yet (default: false)")),
                         Map.entry("columns", prop("array", "Optional column headers when createIfMissing=true")),
                         Map.entry("sheetName", prop("string", "Optional single Excel tab/sheet name to mount (or initial sheet name when createIfMissing=true)")),
+                        Map.entry("txtMode", Map.of("type", "string", "enum", List.of("ROWS", "TEXT"), "description", "For .txt files: 'ROWS' (default grid) or 'TEXT' (plain text editor)")),
                         Map.entry("splitSheets", prop("boolean", "When true on an Excel workbook with multiple tabs, mount each tab as a distinct file:<id>-<sheet> datasource"))
                 ), List.of("id", "filePath")),
                 writeHints(false),
@@ -592,13 +593,14 @@ public class McpToolRegistry {
                         Map.entry("gitCommitHash", prop("string", "Programmatic: updated gitCommitHash")),
                         Map.entry("supportsQuery", prop("boolean", "Programmatic: updated supportsQuery override")),
                         Map.entry("config", prop("object", "Programmatic: updated plugin config map")),
-                        Map.entry("filePath", prop("string", "File: updated CSV/Excel file path")),
-                        Map.entry("format", prop("string", "File: updated format (AUTO, CSV, XLS, XLSX)")),
+                        Map.entry("filePath", prop("string", "File: updated file path")),
+                        Map.entry("format", prop("string", "File: updated format (AUTO, CSV, TXT, XLS, XLSX)")),
                         Map.entry("hasHeader", prop("boolean", "File: whether row 1 is a header row")),
                         Map.entry("delimiter", prop("string", "File: CSV delimiter character")),
-                        Map.entry("charset", prop("string", "File: CSV charset")),
+                        Map.entry("charset", prop("string", "File: file charset")),
                         Map.entry("primaryKeyColumn", prop("string", "File: optional primary key column")),
-                        Map.entry("tableName", prop("string", "File: optional CSV table name")),
+                        Map.entry("tableName", prop("string", "File: optional table name")),
+                        Map.entry("txtMode", prop("string", "File: for .txt files, editing mode ('ROWS' or 'TEXT')")),
                         Map.entry("description", prop("string", "ds://, Programmatic, or File: updated description")),
                         Map.entry("refresh", prop("boolean", "ds://: refresh remote schema after updating (default: false)")),
                         Map.entry("newId", prop("string", "Optional new datasource ID to rename this datasource and update references"))
@@ -1465,16 +1467,17 @@ public class McpToolRegistry {
         boolean createIfMissing = args.path("createIfMissing").asBoolean(false);
         List<String> columns = readStringList(args, "columns");
         String sheetName = optText(args, "sheetName");
+        String txtMode = optText(args, "txtMode");
         boolean splitSheets = args.path("splitSheets").asBoolean(false);
 
         FileDatasourceConfig cfg = new FileDatasourceConfig(
-                id, filePath, format, readOnly, hasHeader, delimiter, charset, primaryKeyColumn, tableName, sheetName, description);
+                id, filePath, format, readOnly, hasHeader, delimiter, charset, primaryKeyColumn, tableName, sheetName, txtMode, description);
         if (createIfMissing) {
             fileDataService.createFileIfMissing(cfg, columns, sheetName);
         }
 
         FileDatasourceFormat resolvedFmt = fileCatalog.resolveFormat(cfg);
-        if (splitSheets && resolvedFmt != FileDatasourceFormat.CSV) {
+        if (splitSheets && resolvedFmt.isExcel()) {
             List<String> sheets = fileDataService.listWorkbookSheets(fileCatalog.resolveFilePath(cfg));
             if (sheets.size() > 1) {
                 List<Map<String, Object>> created = new ArrayList<>(sheets.size());
@@ -1788,11 +1791,12 @@ public class McpToolRegistry {
             String primaryKeyColumn = args.has("primaryKeyColumn") ? optText(args, "primaryKeyColumn") : existing.primaryKeyColumn();
             String tableName = args.has("tableName") ? optText(args, "tableName") : existing.tableName();
             String sheetName = args.has("sheetName") ? optText(args, "sheetName") : existing.sheetName();
+            String txtMode = args.has("txtMode") ? optText(args, "txtMode") : existing.txtMode();
             String description = args.has("description") ? optText(args, "description") : existing.description();
 
             FileDatasourceConfig updated = new FileDatasourceConfig(
                     existing.id(), filePath, format, readOnly, hasHeader, delimiter,
-                    charset, primaryKeyColumn, tableName, sheetName, description);
+                    charset, primaryKeyColumn, tableName, sheetName, txtMode, description);
             fileCatalog.register(updated);
             String newId = optText(args, "newId");
             if (newId != null && !FileDatasourceCatalog.normalizeId(newId).equals(updated.id())) {

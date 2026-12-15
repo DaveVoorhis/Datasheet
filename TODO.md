@@ -1,5 +1,5 @@
 ## Features
 
-- Add an Apache 2.0 LICENSE file, contextualised for this product.
+- Need to be able to specify start row and column (possibly per tab) for .XLS/.XLSX datasources to allow skipping over headings and legends.
 
 ## Bugs

@@ -92,10 +92,10 @@
                     <h2>
                         <button type="button" class="nav-section-toggle" data-section-key="file" aria-expanded="true" aria-controls="file-nav">
                             <span class="tree-caret" aria-hidden="true">▾</span>
-                            <span class="nav-section-title">CSV &amp; Excel</span>
+                            <span class="nav-section-title">Files</span>
                         </button>
                     </h2>
-                    <button id="link-file-btn" class="btn-mini" type="button" title="Mount a .csv, .xls, or .xlsx spreadsheet file (update-able or read-only)">+ File</button>
+                    <button id="link-file-btn" class="btn-mini" type="button" title="Mount a .csv, .txt, .xls, or .xlsx file (update-able or read-only)">+ File</button>
                 </div>
                 <div id="file-nav" class="nav-list nav-section-body tree-children"></div>
             </section>
@@ -237,7 +237,11 @@
                 <button id="refresh-ds-btn" class="btn btn-secondary hidden" title="Sync remote ds:// schema and metadata">Sync ds://</button>
                 <button id="edit-ds-btn" class="btn btn-secondary hidden" title="Edit or unlink ds:// resource">Edit ds://</button>
                 <button id="edit-prog-btn" class="btn btn-secondary hidden" title="Edit, rename, or unmount programmatic datasource">Edit Prog</button>
-                <button id="edit-file-btn" class="btn btn-secondary hidden" title="Edit, rename, or unmount CSV/Excel file datasource">Edit File</button>
+                <div id="txt-view-mode-toggle" class="mode-toggle hidden" role="group" aria-label="Text file display mode">
+                    <button id="txt-mode-rows-btn" class="mode-btn active" type="button" title="View and edit .txt lines as grid rows">Row View</button>
+                    <button id="txt-mode-text-btn" class="mode-btn" type="button" title="View and edit .txt file in the plain text editor">Text Editor</button>
+                </div>
+                <button id="edit-file-btn" class="btn btn-secondary hidden" title="Edit, rename, or unmount file datasource">Edit File</button>
                 <button id="refresh-derived-btn" class="btn btn-secondary hidden" title="Recompute view from inputs">Recompute View</button>
                 <button id="edit-derived-btn" class="btn btn-secondary hidden" title="Edit view definition and materialization settings">Edit View</button>
                 <button id="edit-git-btn" class="btn btn-secondary hidden" title="Edit or rename Git repository">Edit Git</button>
@@ -340,6 +344,14 @@
                     <div id="exposed-detail-tables" class="table-chips"></div>
                 </div>
             </div>
+        </section>
+
+        <section id="txt-editor-view" class="txt-editor-view hidden" aria-label="Plain Text File Editor">
+            <div class="txt-editor-toolbar">
+                <span id="txt-editor-path" class="txt-editor-path"></span>
+                <span id="txt-editor-stats" class="form-hint"></span>
+            </div>
+            <textarea id="txt-editor-textarea" class="txt-editor-textarea" aria-label="Plain text file contents" spellcheck="false"></textarea>
         </section>
 
         <footer id="pagination-bar" class="pagination-bar hidden">
@@ -1318,11 +1330,11 @@
     </div>
 </div>
 
-<!-- Mount / Edit CSV & Excel File Datasource Panel -->
+<!-- Mount / Edit File Datasource Panel -->
 <div id="file-modal" class="workspace-panel hidden">
     <div class="modal-card modal-card-md">
         <div class="modal-header">
-            <h3 id="file-modal-title">Add CSV / Excel File Datasource</h3>
+            <h3 id="file-modal-title">Add File Datasource</h3>
             <button id="file-modal-close" class="btn btn-secondary">Close</button>
         </div>
         <div class="modal-form modal-scroll">
@@ -1348,8 +1360,9 @@
                 <label class="form-field">
                     <span>Format</span>
                     <select id="file-format">
-                        <option value="AUTO">Auto-detect (.csv / .xls / .xlsx)</option>
+                        <option value="AUTO">Auto-detect (.csv / .txt / .xls / .xlsx)</option>
                         <option value="CSV">CSV (.csv)</option>
+                        <option value="TXT">Text (.txt)</option>
                         <option value="XLS">Excel 97-2003 (.xls)</option>
                         <option value="XLSX">Excel Workbook (.xlsx)</option>
                     </select>
@@ -1359,13 +1372,13 @@
                 <div class="form-field">
                     <label for="file-path">File Path</label>
                     <div class="input-action-row">
-                        <input id="file-path" type="text" placeholder="files/sales.csv or /path/to/workbook.xlsx" style="flex:1;">
+                        <input id="file-path" type="text" placeholder="files/sales.csv, files/notes.txt, or /path/to/workbook.xlsx" style="flex:1;">
                         <button type="button" id="file-choose-path-btn" class="btn btn-secondary">Choose file</button>
                     </div>
                 </div>
                 <label class="form-field">
                     <span>Upload Local File (optional)</span>
-                    <input id="file-upload-input" type="file" accept=".csv,.xls,.xlsx">
+                    <input id="file-upload-input" type="file" accept=".csv,.txt,.xls,.xlsx">
                 </label>
             </div>
             <div id="file-excel-sheets-wrap" class="subpanel hidden">
@@ -1375,9 +1388,9 @@
                     <label class="form-field">
                         <span>How to Present Tabs</span>
                         <select id="file-sheet-mode">
-                            <option value="SPLIT">Distinct datasource per tab (&lt;id&gt;-&lt;tab&gt;)</option>
-                            <option value="WORKBOOK">Single datasource for entire workbook</option>
+                            <option value="WORKBOOK" selected>All tabs under workbook item (expandable)</option>
                             <option value="SINGLE">Single specific tab only</option>
+                            <option value="SPLIT">Distinct datasource per tab (&lt;id&gt;-&lt;tab&gt;)</option>
                         </select>
                     </label>
                     <label id="file-sheet-single-wrap" class="form-field hidden">
@@ -1386,10 +1399,23 @@
                     </label>
                 </div>
             </div>
+            <div id="file-txt-mode-wrap" class="subpanel hidden">
+                <span class="ds-section-label">Text File Editing Mode</span>
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Edit &amp; Display Mode</span>
+                        <select id="file-txt-mode">
+                            <option value="ROWS">Rows (Grid — one row per line)</option>
+                            <option value="TEXT">Text Editor (plain text)</option>
+                        </select>
+                    </label>
+                </div>
+                <div class="form-hint">Switch between line-by-line grid rows and full-file plain text editing.</div>
+            </div>
             <div id="file-create-wrap">
                 <label class="form-check">
                     <input id="file-create-missing" type="checkbox">
-                    <span>Create new empty .csv/.xls/.xlsx file if path does not exist</span>
+                    <span>Create new empty .csv/.txt/.xls/.xlsx file if path does not exist</span>
                 </label>
                 <div id="file-create-fields" class="form-grid hidden">
                     <label class="form-field">
@@ -1408,11 +1434,11 @@
                     <input id="file-pk-col" type="text" placeholder="Optional column name (none by default)">
                 </label>
                 <label class="form-field">
-                    <span>CSV Table Name (optional)</span>
+                    <span>Table Name (optional)</span>
                     <input id="file-table-name" type="text" placeholder="Defaults to file name">
                 </label>
             </div>
-            <div class="form-grid">
+            <div id="file-csv-options-wrap" class="form-grid">
                 <label class="form-field">
                     <span>CSV Delimiter</span>
                     <select id="file-delimiter">
@@ -1423,7 +1449,7 @@
                     </select>
                 </label>
                 <label class="form-field">
-                    <span>CSV Charset</span>
+                    <span>Charset</span>
                     <input id="file-charset" type="text" value="UTF-8" placeholder="UTF-8">
                 </label>
             </div>
@@ -1435,7 +1461,7 @@
                 <input id="file-readonly" type="checkbox">
                 <span>Mount as read-only file datasource</span>
             </label>
-            <label class="form-check">
+            <label id="file-has-header-wrap" class="form-check">
                 <input id="file-has-header" type="checkbox" checked>
                 <span>First row contains column headers</span>
             </label>
@@ -1443,7 +1469,7 @@
         </div>
         <div class="modal-footer">
             <button type="button" id="file-delete-btn" class="btn btn-danger hidden">Unmount</button>
-            <span class="form-hint">Supports .csv, .xls, and .xlsx in read-only or update-able mode.</span>
+            <span class="form-hint">Supports .csv, .txt, .xls, and .xlsx in read-only or update-able mode.</span>
             <button type="button" id="file-submit" class="btn btn-primary">Add File Datasource</button>
         </div>
     </div>
@@ -1822,7 +1848,7 @@
 <div id="file-browser-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="file-browser-title">
     <div class="modal-card modal-card-md">
         <div class="modal-header">
-            <h3 id="file-browser-title">Choose CSV / Excel File</h3>
+            <h3 id="file-browser-title">Choose File</h3>
             <button type="button" id="file-browser-close" class="btn btn-secondary">Close</button>
         </div>
         <div class="modal-form modal-scroll">
@@ -1839,7 +1865,7 @@
             <div id="file-browser-error" class="inline-status error hidden"></div>
         </div>
         <div class="modal-footer">
-            <span id="file-browser-selected-hint" class="form-hint">Select a .csv, .xls, or .xlsx file (double-click to choose immediately).</span>
+            <span id="file-browser-selected-hint" class="form-hint">Select a .csv, .txt, .xls, or .xlsx file (double-click to choose immediately).</span>
             <button type="button" id="file-browser-select-btn" class="btn btn-primary" disabled>Choose Selected File</button>
         </div>
     </div>

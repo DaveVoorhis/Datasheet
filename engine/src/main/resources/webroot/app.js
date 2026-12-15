@@ -221,6 +221,8 @@ const state = {
     progEditingId: null,
     fileEditingId: null,
     fileUploadPayload: null,
+    txtEditorOriginal: "",
+    txtEditorMeta: null,
     deriveEditingId: null,
     deriveMode: "SQL",
     dsWsTab: "workspaces",
@@ -323,6 +325,9 @@ const els = {
     refreshDsBtn: document.getElementById("refresh-ds-btn"),
     editDsBtn: document.getElementById("edit-ds-btn"),
     editProgBtn: document.getElementById("edit-prog-btn"),
+    txtViewModeToggle: document.getElementById("txt-view-mode-toggle"),
+    txtModeRowsBtn: document.getElementById("txt-mode-rows-btn"),
+    txtModeTextBtn: document.getElementById("txt-mode-text-btn"),
     editFileBtn: document.getElementById("edit-file-btn"),
     refreshDerivedBtn: document.getElementById("refresh-derived-btn"),
     editDerivedBtn: document.getElementById("edit-derived-btn"),
@@ -344,6 +349,10 @@ const els = {
     exposedDetailStatus: document.getElementById("exposed-detail-status"),
     exposedDetailTablesLabel: document.getElementById("exposed-detail-tables-label"),
     exposedDetailTables: document.getElementById("exposed-detail-tables"),
+    txtEditorView: document.getElementById("txt-editor-view"),
+    txtEditorPath: document.getElementById("txt-editor-path"),
+    txtEditorStats: document.getElementById("txt-editor-stats"),
+    txtEditorTextarea: document.getElementById("txt-editor-textarea"),
     manageSchemaBtn: document.getElementById("manage-schema-btn"),
     sqlSessionBtn: document.getElementById("sql-session-btn"),
     workspaceEl: document.querySelector(".workspace"),
@@ -678,6 +687,10 @@ const els = {
     fileSheetMode: document.getElementById("file-sheet-mode"),
     fileSheetSingleWrap: document.getElementById("file-sheet-single-wrap"),
     fileSheetSelect: document.getElementById("file-sheet-select"),
+    fileTxtModeWrap: document.getElementById("file-txt-mode-wrap"),
+    fileTxtMode: document.getElementById("file-txt-mode"),
+    fileCsvOptionsWrap: document.getElementById("file-csv-options-wrap"),
+    fileHasHeaderWrap: document.getElementById("file-has-header-wrap"),
     fileBrowserModal: document.getElementById("file-browser-modal"),
     fileBrowserClose: document.getElementById("file-browser-close"),
     fileBrowserDirInput: document.getElementById("file-browser-dir-input"),
@@ -2085,14 +2098,14 @@ async function renderSidebar(info) {
         }
     }
 
-    // 3b0. CSV & Excel File Datasources (file:<id>)
+    // 3b0. File Datasources (file:<id>)
     if (els.fileNav) {
         els.fileNav.innerHTML = "";
         const fileSources = info.fileDatasources || [];
         if (fileSources.length === 0) {
             const empty = document.createElement("div");
             empty.className = "nav-empty";
-            empty.textContent = "No CSV/Excel files — click + File";
+            empty.textContent = "No files — click + File";
             els.fileNav.appendChild(empty);
         } else {
             for (const f of fileSources) {
@@ -2117,28 +2130,56 @@ async function renderSidebar(info) {
                 }
 
                 const fmtLabel = f.format || f.configuredFormat || "FILE";
-                const children = [];
-                if (tables.length === 0) {
-                    const empty = document.createElement("div");
-                    empty.className = "nav-empty";
-                    empty.textContent = f.probeError ? "File unavailable" : "No sheets/tables";
-                    children.push(empty);
-                }
-                for (const table of tables) {
+                const displayName = f.id;
+                const fullId = f.datasourceId || `file:${f.id}`;
+                const isMultiTabExcel = (fmtLabel === "XLS" || fmtLabel === "XLSX") && tables.length > 1;
+
+                if (!isMultiTabExcel) {
                     const btn = document.createElement("button");
-                    btn.className = "nav-item";
-                    btn.dataset.navKey = `file:${f.id}:${table}`;
-                    btn.innerHTML = `<span>${escapeHtml(table)}</span><span class="col-type">${escapeHtml(fmtLabel)}</span>`;
-                    btn.addEventListener("click", () => openFileTable(f, table));
-                    children.push(btn);
+                    btn.type = "button";
+                    btn.className = `nav-item${tables.length === 0 ? " is-disabled" : ""}`;
+                    const singleTable = tables.length === 1 ? tables[0] : (f.tableName || f.id);
+                    if (tables.length === 1) {
+                        btn.dataset.navKey = `file:${f.id}:${singleTable}`;
+                    }
+                    btn.title = f.probeError
+                        ? `${fullId} · ${f.filePath} (${f.probeError})`
+                        : `${fullId} · ${f.filePath}`;
+                    const rwBadgeHtml = `<span class="ds-badge ${f.readOnly ? "ro" : "ok"}">${f.readOnly ? "RO" : "RW"}</span>`;
+                    const errBadgeHtml = tables.length === 0 && f.probeError
+                        ? `<span class="ds-badge ro">ERR</span>`
+                        : "";
+                    btn.innerHTML = `<span class="nav-item-text">${escapeHtml(displayName)}</span><span class="nav-item-badges">${errBadgeHtml}${rwBadgeHtml}<span class="col-type">${escapeHtml(fmtLabel)}</span></span>`;
+                    btn.addEventListener("click", () => {
+                        if (tables.length === 1) {
+                            void openFileTable(f, singleTable);
+                        } else {
+                            openFileModal(f);
+                        }
+                    });
+                    els.fileNav.appendChild(btn);
+                } else {
+                    const children = [];
+                    for (const table of tables) {
+                        const btn = document.createElement("button");
+                        btn.type = "button";
+                        btn.className = "nav-item";
+                        btn.dataset.navKey = `file:${f.id}:${table}`;
+                        btn.innerHTML = `<span class="nav-item-text">${escapeHtml(table)}</span><span class="col-type">${escapeHtml(fmtLabel)}</span>`;
+                        btn.addEventListener("click", () => openFileTable(f, table));
+                        children.push(btn);
+                    }
+                    const fmtBadge = document.createElement("span");
+                    fmtBadge.className = "col-type";
+                    fmtBadge.textContent = fmtLabel;
+                    els.fileNav.appendChild(buildCollapsibleNavGroup({
+                        groupKey: `file:${f.id}`,
+                        titleText: displayName,
+                        titleAttr: `${fullId} · ${f.filePath}`,
+                        badges: [rwBadge, fmtBadge],
+                        children
+                    }));
                 }
-                els.fileNav.appendChild(buildCollapsibleNavGroup({
-                    groupKey: `file:${f.id}`,
-                    titleText: `${f.datasourceId || "file:" + f.id} (${fmtLabel})`,
-                    titleAttr: `${f.datasourceId || "file:" + f.id} · ${f.filePath}`,
-                    badges: [rwBadge],
-                    children
-                }));
             }
         }
     }
@@ -2379,7 +2420,51 @@ function canInsertOrDeleteRows() {
     return false;
 }
 
+function isTxtFileMeta(meta) {
+    if (!meta) return false;
+    return String(meta.format || meta.configuredFormat || "").toUpperCase() === "TXT";
+}
+
+function isTxtTextMode(meta) {
+    return isTxtFileMeta(meta) && String(meta.txtMode || "ROWS").toUpperCase() === "TEXT";
+}
+
+function getEffectiveTxtViewMode() {
+    if (!state.activeView || state.activeView.kind !== "file" || !isTxtFileMeta(state.activeView.meta)) {
+        return null;
+    }
+    if (state.activeView.txtViewMode === "TEXT" || state.activeView.txtViewMode === "ROWS") {
+        return state.activeView.txtViewMode;
+    }
+    return isTxtTextMode(state.activeView.meta) ? "TEXT" : "ROWS";
+}
+
+function isTxtEditorActive() {
+    return getEffectiveTxtViewMode() === "TEXT";
+}
+
+function isTxtEditorDirty() {
+    if (!isTxtEditorActive() || !els.txtEditorTextarea) return false;
+    return els.txtEditorTextarea.value !== state.txtEditorOriginal;
+}
+
+function updateTxtEditorControls() {
+    if (!els.txtEditorTextarea) return;
+    const active = isTxtEditorActive();
+    const ro = Boolean(state.txtEditorMeta?.readOnly ?? state.activeView?.meta?.readOnly);
+    const current = els.txtEditorTextarea.value || "";
+    const dirty = active && current !== state.txtEditorOriginal;
+    els.txtEditorTextarea.readOnly = ro;
+    if (els.txtEditorStats) {
+        const lineCount = current.length === 0 ? 0 : current.split(/\r?\n/).length - (current.endsWith("\n") ? 1 : 0);
+        const chars = current.length;
+        els.txtEditorStats.textContent = `${lineCount} line${lineCount === 1 ? "" : "s"} · ${chars} chars${dirty ? " · Unsaved changes" : ""}`;
+    }
+    updateCommitButton();
+}
+
 function canAddColumns() {
+    if (isTxtEditorActive()) return false;
     const kind = state.activeView?.kind;
     return Boolean((kind === "sql" || kind === "file") && state.schema && state.schema.canAddColumns);
 }
@@ -2391,6 +2476,9 @@ function updateContextualControls() {
     const isDs = Boolean(state.activeView && state.activeView.kind === "ds");
     const isProg = Boolean(state.activeView && state.activeView.kind === "prog");
     const isFile = Boolean(state.activeView && state.activeView.kind === "file");
+    const isTxtFile = isFile && isTxtFileMeta(state.activeView?.meta);
+    const txtMode = isTxtFile ? getEffectiveTxtViewMode() : null;
+    const isTxtEditor = txtMode === "TEXT";
     const isDerived = Boolean(state.activeView && state.activeView.kind === "derived");
     const isGit = Boolean(state.activeView && state.activeView.kind === "git");
     const isExposed = Boolean(state.activeView && state.activeView.kind === "exposed");
@@ -2405,6 +2493,15 @@ function updateContextualControls() {
     }
     if (els.editProgBtn) {
         els.editProgBtn.classList.toggle("hidden", !isProg);
+    }
+    if (els.txtViewModeToggle) {
+        els.txtViewModeToggle.classList.toggle("hidden", !isTxtFile);
+    }
+    if (els.txtModeRowsBtn) {
+        els.txtModeRowsBtn.classList.toggle("active", txtMode === "ROWS");
+    }
+    if (els.txtModeTextBtn) {
+        els.txtModeTextBtn.classList.toggle("active", txtMode === "TEXT");
     }
     if (els.editFileBtn) {
         els.editFileBtn.classList.toggle("hidden", !isFile);
@@ -2440,8 +2537,17 @@ function updateContextualControls() {
     if (els.exposedResourceView) {
         els.exposedResourceView.classList.toggle("hidden", !isExposed);
     }
+    if (els.txtEditorView) {
+        els.txtEditorView.classList.toggle("hidden", !isTxtEditor);
+    }
     if (els.gridContainer) {
-        els.gridContainer.classList.toggle("hidden", isExposed);
+        els.gridContainer.classList.toggle("hidden", isExposed || isTxtEditor);
+    }
+    if (els.gridBar && (isExposed || isTxtEditor)) {
+        els.gridBar.classList.add("hidden");
+    }
+    if (els.paginationBar && (isExposed || isTxtEditor)) {
+        els.paginationBar.classList.add("hidden");
     }
     if (els.refreshBtn) {
         els.refreshBtn.classList.toggle("hidden", isExposed);
@@ -2457,7 +2563,13 @@ function updateContextualControls() {
         els.sqlSessionBtn.classList.toggle("hidden", !isSql);
     }
     els.addColumnBtn.classList.toggle("hidden", !canAddColumns());
-    els.addRowBtn.classList.toggle("hidden", !canInsertOrDeleteRows());
+    const showAddRow = canInsertOrDeleteRows();
+    els.addRowBtn.classList.toggle("hidden", !showAddRow);
+    els.addRowBtn.disabled = isTxtEditor;
+    els.addRowBtn.title = isTxtEditor
+        ? "Switch to Row View to insert rows"
+        : "Insert a new row inline in the grid";
+    updateCommitButton();
 
     if (els.shareActiveDsBtn) {
         const activeDs = getActiveDatasourceId();
@@ -2538,10 +2650,16 @@ function ensureTrailingBlankRow() {
 function resetPendingChanges() {
     state.dirtyEdits.clear();
     state.pendingInserts = [];
+    state.txtEditorOriginal = "";
+    state.txtEditorMeta = null;
+    if (els.txtEditorTextarea) {
+        els.txtEditorTextarea.value = "";
+    }
     updateCommitButton();
 }
 
 function isServerPaginatedView() {
+    if (isTxtEditorActive()) return false;
     return Boolean(state.activeView && (
         state.activeView.kind === "sql" ||
         state.activeView.kind === "derived" ||
@@ -2852,7 +2970,13 @@ function updateActiveSubtitle() {
         const exposed = findExposedForDatasource(`file:${id}`, table).find(r => r.enabled);
         const directUri = `ds://${state.cellInfo.cellId}/file:${id}/${table}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${table}` : directUri));
-        appendText(`· ${meta?.format || "FILE"} (${meta?.filePath || ""}) · ${countText}`);
+        const fileCountText = isTxtEditorActive()
+            ? (() => {
+                const lc = state.txtEditorMeta?.lineCount ?? 0;
+                return `${lc} ${lc === 1 ? "row" : "rows"}`;
+            })()
+            : countText;
+        appendText(`· ${meta?.format || "FILE"} (${meta?.filePath || ""}) · ${fileCountText}`);
         const rwBadge = document.createElement("span");
         rwBadge.className = `ds-badge ${meta?.readOnly ? "ro" : "ok"}`;
         rwBadge.textContent = meta?.readOnly ? "Read-Only" : "Update-able";
@@ -3045,6 +3169,9 @@ async function openFileTable(fileSummary, tableName, options = {}) {
         id: fileSummary.id,
         table: tableName,
         meta: fileSummary,
+        txtViewMode: isTxtFileMeta(fileSummary)
+            ? (options.txtViewMode || (isTxtTextMode(fileSummary) ? "TEXT" : "ROWS"))
+            : null,
         displayUri: options.displayUri || null
     };
     state.schema = null;
@@ -3163,7 +3290,7 @@ async function reloadActiveViewRows(options = {}) {
     if (!state.activeView) return false;
     const { kind, id, table, meta } = state.activeView;
     const { cursor = state.currentCursor, preserveSchema = false, preserveFilterFocus = false, restoreScroll = null, preserveScroll = false, skipIfEditing = false } = options;
-    const isEditingBlocked = () => skipIfEditing && (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || Boolean(state.activeLookupDropdown));
+    const isEditingBlocked = () => skipIfEditing && (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || Boolean(state.activeLookupDropdown) || isTxtEditorDirty());
     if (isEditingBlocked()) return false;
     const renderAndRestore = (useFilterBody = false) => {
         const scrollTarget = restoreScroll || (preserveScroll && els.gridContainer
@@ -3325,6 +3452,34 @@ async function reloadActiveViewRows(options = {}) {
         }
         return true;
     } else if (kind === "file") {
+        if (isTxtEditorActive()) {
+            const textRes = await apiJson(`/api/v1/files/${encodeURIComponent(id)}/text`, reqMeta(`Load text for file:${id}`));
+            if (reqSeq !== state.fetchSeq || isEditingBlocked()) return false;
+            if (!textRes.ok) {
+                if (!textRes.networkError) {
+                    showBanner("error", `Failed to load text file: ${formatApiErrorMessage(textRes.data, textRes.status)}`);
+                }
+                return false;
+            }
+            const content = typeof textRes.data?.content === "string" ? textRes.data.content : "";
+            state.schema = null;
+            state.rows = [];
+            state.pageInfo = null;
+            state.txtEditorOriginal = content;
+            state.txtEditorMeta = textRes.data;
+            if (els.txtEditorTextarea) {
+                els.txtEditorTextarea.value = content;
+            }
+            if (els.txtEditorPath) {
+                els.txtEditorPath.textContent = `${textRes.data?.filePath || meta?.filePath || ""} (${textRes.data?.charset || "UTF-8"})`;
+            }
+            els.gridTitle.textContent = `file:${id} / ${table}`;
+            els.pluginStrip.classList.add("hidden");
+            updateContextualControls();
+            updateActiveSubtitle();
+            updateTxtEditorControls();
+            return true;
+        }
         const qs = buildServerRowsQuery(cursor, true);
         const rowsPromise = apiJson(`/api/v1/files/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${qs}`, reqMeta(`Load file:${id} / ${table}`));
         const schemaPromise = (preserveSchema && state.schema)
@@ -5621,6 +5776,13 @@ function discardPendingInsert(tempId) {
 }
 
 function discardAllPendingChanges() {
+    if (isTxtEditorActive()) {
+        if (!isTxtEditorDirty() || !els.txtEditorTextarea) return;
+        els.txtEditorTextarea.value = state.txtEditorOriginal;
+        clearBanner();
+        updateTxtEditorControls();
+        return;
+    }
     if (state.dirtyEdits.size === 0 && getDirtyPendingInserts().length === 0) return;
     resetPendingChanges();
     clearBanner();
@@ -5849,7 +6011,9 @@ async function deleteSelectedRows() {
 }
 
 function updateCommitButton() {
-    const count = state.dirtyEdits.size + getDirtyPendingInserts().length;
+    const count = isTxtEditorActive()
+        ? (isTxtEditorDirty() ? 1 : 0)
+        : (state.dirtyEdits.size + getDirtyPendingInserts().length);
     els.commitBtn.textContent = `Commit Changes (${count})`;
     els.commitBtn.disabled = count === 0;
     if (els.discardBtn) {
@@ -5859,6 +6023,14 @@ function updateCommitButton() {
 }
 
 async function commitDirtyEdits() {
+    if (isTxtEditorActive()) {
+        if (!isTxtEditorDirty() || !isEditableView()) {
+            return;
+        }
+        clearBanner();
+        await saveTxtEditorContent();
+        return;
+    }
     const dirtyInserts = getDirtyPendingInserts();
     if ((state.dirtyEdits.size === 0 && dirtyInserts.length === 0) || !isEditableView()) {
         return;
@@ -11027,6 +11199,74 @@ const fileSheetProbeState = {
     debounceTimer: null
 };
 
+function isTxtFormatInModal() {
+    const format = (els.fileFormat?.value || "AUTO").trim().toUpperCase();
+    if (format === "TXT") return true;
+    if (format !== "AUTO") return false;
+    const target = (state.fileUploadPayload?.fileName || els.filePath?.value || "").trim().toLowerCase();
+    return target.endsWith(".txt");
+}
+
+function syncFileFormatFieldsUi() {
+    const isTxt = isTxtFormatInModal();
+    if (els.fileTxtModeWrap) {
+        els.fileTxtModeWrap.classList.toggle("hidden", !isTxt);
+    }
+    if (els.fileCsvOptionsWrap) {
+        // Charset applies to TXT too; hide only CSV delimiter when editing TXT.
+        const delimiterField = els.fileDelimiter?.closest(".form-field");
+        if (delimiterField) {
+            delimiterField.classList.toggle("hidden", isTxt);
+        }
+    }
+    if (els.fileHasHeaderWrap) {
+        els.fileHasHeaderWrap.classList.toggle("hidden", isTxt);
+    }
+    if (els.fileCreateFields && isTxt) {
+        els.fileCreateFields.classList.add("hidden");
+    } else if (els.fileCreateFields && els.fileCreateMissing?.checked && !isTxt) {
+        els.fileCreateFields.classList.remove("hidden");
+    }
+}
+
+async function switchActiveTxtViewMode(nextMode) {
+    if (!state.activeView || state.activeView.kind !== "file" || !isTxtFileMeta(state.activeView.meta)) return;
+    const target = nextMode === "TEXT" ? "TEXT" : "ROWS";
+    if (getEffectiveTxtViewMode() === target) return;
+    const hasDirtyGrid = state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0;
+    if ((hasDirtyGrid || isTxtEditorDirty()) && !confirmDestructiveAction("Discard unsaved edits and switch view mode?")) {
+        return;
+    }
+    state.activeView.txtViewMode = target;
+    resetPendingChanges();
+    await reloadActiveViewRows({ preserveSchema: false });
+}
+
+async function saveTxtEditorContent() {
+    if (!isTxtEditorActive() || !els.txtEditorTextarea) return false;
+    const { id } = state.activeView;
+    const content = els.txtEditorTextarea.value;
+    const res = await apiJson(`/api/v1/files/${encodeURIComponent(id)}/text`, {
+        method: "PUT",
+        body: JSON.stringify({ content }),
+        actionLabel: `Save text for file:${id}`,
+        retryFn: () => saveTxtEditorContent(),
+        isMutation: true
+    });
+    if (!res.ok) {
+        if (!res.networkError) {
+            showBanner("error", `Failed to save text file: ${formatApiErrorMessage(res.data, res.status)}`);
+        }
+        return false;
+    }
+    state.txtEditorOriginal = content;
+    state.txtEditorMeta = res.data;
+    updateActiveSubtitle();
+    updateTxtEditorControls();
+    showBanner("ok", `Saved ${res.data?.lineCount ?? 0} line(s) to file:${id}.`);
+    return true;
+}
+
 function syncFileExcelSheetModeUi() {
     if (!els.fileSheetSingleWrap || !els.fileSheetMode) return;
     const editing = Boolean(state.fileEditingId);
@@ -11095,7 +11335,7 @@ async function probeFileSheetsForModal() {
         els.fileSheetSelect.value = sheets.includes(prev) ? prev : sheets[0];
     }
     if (els.fileSheetMode && !fileSheetProbeState.modeTouched) {
-        els.fileSheetMode.value = "SPLIT";
+        els.fileSheetMode.value = "WORKBOOK";
     }
     els.fileExcelSheetsWrap.classList.remove("hidden");
     syncFileExcelSheetModeUi();
@@ -11148,6 +11388,7 @@ function applySelectedFileBrowserEntry(entry) {
         els.fileBrowserModal.classList.add("hidden");
     }
     fileSheetProbeState.modeTouched = false;
+    syncFileFormatFieldsUi();
     void probeFileSheetsForModal();
     if (els.filePath) {
         els.filePath.focus();
@@ -11167,12 +11408,12 @@ function renderFileBrowserEntries(entries) {
     fileBrowserState.selectedEntry = null;
     if (els.fileBrowserSelectBtn) els.fileBrowserSelectBtn.disabled = true;
     if (els.fileBrowserSelectedHint) {
-        els.fileBrowserSelectedHint.textContent = "Select a .csv, .xls, or .xlsx file (double-click to choose immediately).";
+        els.fileBrowserSelectedHint.textContent = "Select a .csv, .txt, .xls, or .xlsx file (double-click to choose immediately).";
     }
     if (!Array.isArray(entries) || entries.length === 0) {
         const empty = document.createElement("div");
         empty.className = "file-browser-empty";
-        empty.textContent = "No folders or .csv/.xls/.xlsx files in this directory.";
+        empty.textContent = "No folders or .csv/.txt/.xls/.xlsx files in this directory.";
         els.fileBrowserList.appendChild(empty);
         return;
     }
@@ -11280,7 +11521,7 @@ function openFileModal(fileSummary = null) {
     if (els.fileModalTitle) {
         els.fileModalTitle.textContent = editing
             ? `Edit File Datasource · file:${fileSummary.id}`
-            : "Add CSV / Excel File Datasource";
+            : "Add File Datasource";
     }
     if (els.fileRenameWrap) els.fileRenameWrap.classList.toggle("hidden", !editing);
     if (els.fileRenameInput) els.fileRenameInput.value = editing ? fileSummary.id : "";
@@ -11294,9 +11535,12 @@ function openFileModal(fileSummary = null) {
     fileSheetProbeState.seq++;
     fileSheetProbeState.sheets = [];
     fileSheetProbeState.modeTouched = false;
-    if (els.fileSheetMode) els.fileSheetMode.value = "SPLIT";
+    if (els.fileSheetMode) els.fileSheetMode.value = "WORKBOOK";
     if (els.fileExcelSheetsWrap) els.fileExcelSheetsWrap.classList.add("hidden");
     syncFileExcelSheetModeUi();
+    if (els.fileTxtMode) {
+        els.fileTxtMode.value = editing && fileSummary.txtMode === "TEXT" ? "TEXT" : "ROWS";
+    }
     if (els.fileCreateWrap) els.fileCreateWrap.classList.toggle("hidden", editing);
     if (els.fileCreateMissing) els.fileCreateMissing.checked = false;
     if (els.fileCreateFields) els.fileCreateFields.classList.add("hidden");
@@ -11317,6 +11561,7 @@ function openFileModal(fileSummary = null) {
     }
     if (els.fileDeleteBtn) els.fileDeleteBtn.classList.toggle("hidden", !editing);
     if (els.fileSubmit) els.fileSubmit.textContent = editing ? "Save Changes" : "Add File Datasource";
+    syncFileFormatFieldsUi();
     setFileError("");
     openWorkspacePanel(els.fileModal);
 }
@@ -11333,6 +11578,7 @@ async function submitFileModal() {
     const primaryKeyColumn = (els.filePkCol?.value || "").trim();
     const tableName = (els.fileTableName?.value || "").trim();
     const description = (els.fileDescription?.value || "").trim();
+    const txtMode = isTxtFormatInModal() ? (els.fileTxtMode?.value || "ROWS") : null;
     const editingId = state.fileEditingId;
     const createIfMissing = !editingId && Boolean(els.fileCreateMissing?.checked);
 
@@ -11341,7 +11587,7 @@ async function submitFileModal() {
         return;
     }
     if (!filePath && !state.fileUploadPayload) {
-        setFileError("Provide a file path or choose a local .csv/.xls/.xlsx file to upload.");
+        setFileError("Provide a file path or choose a local .csv/.txt/.xls/.xlsx file to upload.");
         return;
     }
 
@@ -11355,6 +11601,7 @@ async function submitFileModal() {
         charset: charset || "UTF-8",
         primaryKeyColumn: primaryKeyColumn || null,
         tableName: tableName || null,
+        txtMode,
         description: description || null
     };
     if (state.fileUploadPayload) {
@@ -11377,7 +11624,7 @@ async function submitFileModal() {
             sheets = await probeFileSheetsForModal();
         }
         if (sheets.length > 1) {
-            const mode = els.fileSheetMode?.value || "SPLIT";
+            const mode = els.fileSheetMode?.value || "WORKBOOK";
             if (mode === "SPLIT") {
                 body.splitSheets = true;
             } else if (mode === "SINGLE") {
@@ -11419,8 +11666,8 @@ async function submitFileModal() {
     const targetId = createdList && createdList.length > 0 ? createdList[0].id : (res.data?.id || id);
     const saved = (state.cellInfo?.fileDatasources || []).find(f => f.id === targetId);
     if (saved && Array.isArray(saved.tables) && saved.tables.length > 0) {
-        const targetTable = (editingId && state.activeView?.kind === "file" && state.activeView.id === editingId)
-            ? (state.activeView.table || saved.tables[0])
+        const targetTable = (editingId && state.activeView?.kind === "file" && state.activeView.id === editingId && saved.tables.includes(state.activeView.table))
+            ? state.activeView.table
             : saved.tables[0];
         await openFileTable(saved, targetTable);
     }
@@ -11557,7 +11804,16 @@ els.refreshBtn.addEventListener("click", async () => {
         await loadCellInfo();
         return;
     }
-    const hadPending = (state.dirtyEdits.size + getDirtyPendingInserts().length) > 0;
+    const hadPending = isTxtEditorActive()
+        ? isTxtEditorDirty()
+        : (state.dirtyEdits.size + getDirtyPendingInserts().length) > 0;
+    if (isTxtEditorActive()) {
+        if (hadPending && !confirmDestructiveAction("Discard unsaved text edits and reload from disk?")) {
+            return;
+        }
+        await reloadActiveViewRows({ preserveSchema: true });
+        return;
+    }
     if (state.activeView.kind === "rest-ops") {
         const loaded = await loadCellInfo();
         if (!loaded) return;
@@ -12127,12 +12383,34 @@ if (els.fileChoosePathBtn) els.fileChoosePathBtn.addEventListener("click", () =>
 if (els.filePath) {
     els.filePath.addEventListener("input", () => {
         fileSheetProbeState.modeTouched = false;
+        syncFileFormatFieldsUi();
         scheduleFileSheetProbe();
     });
-    els.filePath.addEventListener("change", () => void probeFileSheetsForModal());
+    els.filePath.addEventListener("change", () => {
+        syncFileFormatFieldsUi();
+        void probeFileSheetsForModal();
+    });
 }
 if (els.fileFormat) {
-    els.fileFormat.addEventListener("change", () => void probeFileSheetsForModal());
+    els.fileFormat.addEventListener("change", () => {
+        syncFileFormatFieldsUi();
+        void probeFileSheetsForModal();
+    });
+}
+if (els.txtEditorTextarea) {
+    els.txtEditorTextarea.addEventListener("input", () => updateTxtEditorControls());
+    els.txtEditorTextarea.addEventListener("keydown", (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+            e.preventDefault();
+            void saveTxtEditorContent();
+        }
+    });
+}
+if (els.txtModeRowsBtn) {
+    els.txtModeRowsBtn.addEventListener("click", () => void switchActiveTxtViewMode("ROWS"));
+}
+if (els.txtModeTextBtn) {
+    els.txtModeTextBtn.addEventListener("click", () => void switchActiveTxtViewMode("TEXT"));
 }
 if (els.fileSheetMode) {
     els.fileSheetMode.addEventListener("change", () => {
@@ -12176,9 +12454,7 @@ if (els.fileBrowserSelectBtn) {
 }
 if (els.fileCreateMissing) {
     els.fileCreateMissing.addEventListener("change", () => {
-        if (els.fileCreateFields) {
-            els.fileCreateFields.classList.toggle("hidden", !els.fileCreateMissing.checked);
-        }
+        syncFileFormatFieldsUi();
         void probeFileSheetsForModal();
     });
 }
@@ -12187,6 +12463,7 @@ if (els.fileUploadInput) {
         const file = els.fileUploadInput.files && els.fileUploadInput.files[0];
         if (!file) {
             state.fileUploadPayload = null;
+            syncFileFormatFieldsUi();
             void probeFileSheetsForModal();
             return;
         }
@@ -12203,6 +12480,7 @@ if (els.fileUploadInput) {
                 els.fileId.value = suggestFileIdFromName(file.name);
             }
             fileSheetProbeState.modeTouched = false;
+            syncFileFormatFieldsUi();
             void probeFileSheetsForModal();
         };
         reader.readAsDataURL(file);
@@ -12548,7 +12826,7 @@ function handleIncomingStreamEvent(evt) {
         eventType === "GIT_COMMIT";
 
     if (!shouldRefreshGrid && !shouldRefreshMeta) return;
-    if (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || state.activeLookupDropdown) return;
+    if (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || state.activeLookupDropdown || isTxtEditorDirty()) return;
 
     if (state.streamRefreshTimer !== null) {
         window.clearTimeout(state.streamRefreshTimer);
@@ -12558,7 +12836,7 @@ function handleIncomingStreamEvent(evt) {
         if (shouldRefreshMeta) {
             void loadCellInfo();
         }
-        if (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || state.activeLookupDropdown) {
+        if (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || state.activeLookupDropdown || isTxtEditorDirty()) {
             return;
         }
         if (shouldRefreshGrid && state.activeView) {

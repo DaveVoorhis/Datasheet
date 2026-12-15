@@ -140,7 +140,7 @@ public class McpResourceProvider {
             }
         }
 
-        // CSV & Excel file datasources
+        // File datasources (CSV, TXT, Excel)
         if (fileCatalog != null && fileDataService != null) {
             for (FileDatasourceConfig fileCfg : fileCatalog.listConfigs()) {
                 try {

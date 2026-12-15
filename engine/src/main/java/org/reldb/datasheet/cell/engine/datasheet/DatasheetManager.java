@@ -1116,7 +1116,7 @@ public class DatasheetManager {
                 case "DS", "EXTERNAL_DS" -> "DS";
                 case "VIEW", "DERIVED", "VIEWS" -> "VIEW";
                 case "PROGRAMMATIC", "PROG" -> "PROGRAMMATIC";
-                case "FILE", "CSV", "EXCEL", "XLS", "XLSX" -> "FILE";
+                case "FILE", "CSV", "TXT", "TEXT", "EXCEL", "XLS", "XLSX" -> "FILE";
                 case "GIT" -> "GIT";
                 default -> throw new IllegalArgumentException("Unknown datasource kind: " + kindHint);
             };

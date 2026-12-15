@@ -11,7 +11,7 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * Persisted configuration for a file-backed datasource ({@code file:<id>}) targeting
- * a {@code .csv}, {@code .xls}, or {@code .xlsx} spreadsheet in read-only or update-able mode.
+ * a {@code .csv}, {@code .txt}, {@code .xls}, or {@code .xlsx} file in read-only or update-able mode.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -26,6 +26,7 @@ public record FileDatasourceConfig(
         @JsonProperty("primaryKeyColumn") String primaryKeyColumn,
         @JsonProperty("tableName") String tableName,
         @JsonProperty("sheetName") String sheetName,
+        @JsonProperty("txtMode") String txtMode,
         @JsonProperty("description") String description) {
 
     @JsonCreator
@@ -48,6 +49,7 @@ public record FileDatasourceConfig(
         primaryKeyColumn = (primaryKeyColumn == null || primaryKeyColumn.isBlank()) ? null : primaryKeyColumn.trim();
         tableName = (tableName == null || tableName.isBlank()) ? null : tableName.trim();
         sheetName = (sheetName == null || sheetName.isBlank()) ? null : sheetName.trim();
+        txtMode = normalizeTxtMode(txtMode);
         description = (description == null || description.isBlank()) ? null : description.trim();
     }
 
@@ -61,12 +63,44 @@ public record FileDatasourceConfig(
             String charset,
             String primaryKeyColumn,
             String tableName,
+            String sheetName,
             String description) {
-        this(id, filePath, format, readOnly, hasHeader, delimiter, charset, primaryKeyColumn, tableName, null, description);
+        this(id, filePath, format, readOnly, hasHeader, delimiter, charset, primaryKeyColumn, tableName, sheetName, null, description);
+    }
+
+    public FileDatasourceConfig(
+            String id,
+            String filePath,
+            FileDatasourceFormat format,
+            boolean readOnly,
+            Boolean hasHeader,
+            String delimiter,
+            String charset,
+            String primaryKeyColumn,
+            String tableName,
+            String description) {
+        this(id, filePath, format, readOnly, hasHeader, delimiter, charset, primaryKeyColumn, tableName, null, null, description);
     }
 
     public FileDatasourceConfig(String id, String filePath, boolean readOnly) {
-        this(id, filePath, FileDatasourceFormat.AUTO, readOnly, Boolean.TRUE, null, null, null, null, null, null);
+        this(id, filePath, FileDatasourceFormat.AUTO, readOnly, Boolean.TRUE, null, null, null, null, null, null, null);
+    }
+
+    public static String normalizeTxtMode(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String upper = raw.trim().toUpperCase(java.util.Locale.ROOT);
+        return switch (upper) {
+            case "TEXT", "EDITOR" -> "TEXT";
+            case "ROWS", "GRID" -> "ROWS";
+            default -> throw new IllegalArgumentException("Unsupported txtMode '" + raw + "'. Expected ROWS or TEXT");
+        };
+    }
+
+    @JsonIgnore
+    public String effectiveTxtMode() {
+        return "TEXT".equalsIgnoreCase(txtMode) ? "TEXT" : "ROWS";
     }
 
     @JsonIgnore

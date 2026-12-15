@@ -628,7 +628,7 @@ class FileDatasourceIntegrationTest {
             assertTrue(Files.isRegularFile(cellADir.resolve("datasheets/cloned-ws/files/notes.csv")));
         }
 
-        // Restart cellA and verify persisted file datasources survive restart
+            // Restart cellA and verify persisted file datasources survive restart
         try (CellEngineServer restarted = new CellEngineServer(new CellConfig("file-cell-a", "127.0.0.1", 0, cellADir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             restarted.start();
@@ -636,6 +636,152 @@ class FileDatasourceIntegrationTest {
             String infoBody = sendGet(http, baseUrl + "/api/v1/cell/info").body();
             assertTrue(infoBody.contains("file:workbook-prices"), infoBody);
             assertTrue(infoBody.contains("file:csv-notes"), infoBody);
+        }
+    }
+
+    @Test
+    void txtFileDatasourceReadOnlyAndUpdateAbleModes(@TempDir Path tempDir) throws Exception {
+        Path cellDir = tempDir.resolve("cell-txt");
+        Path dataFiles = tempDir.resolve("txt-files");
+        Files.createDirectories(dataFiles);
+
+        Path roTxtPath = dataFiles.resolve("server-log.txt");
+        Files.writeString(roTxtPath, "\uFEFFalpha line\n\n42\nomega line\n", StandardCharsets.UTF_8);
+
+        Path rwTxtPath = dataFiles.resolve("todo-lines.txt");
+        Files.writeString(rwTxtPath, "Buy milk\nWrite tests\n", StandardCharsets.UTF_8);
+
+        CellConfig cfg = new CellConfig("txt-cell", "127.0.0.1", 0, cellDir, false, null);
+        try (CellEngineServer server = new CellEngineServer(cfg);
+             HttpClient http = HttpClient.newHttpClient()) {
+            server.start();
+            String baseUrl = "http://127.0.0.1:" + server.getActualPort();
+
+            // Directory browse & probe include .txt
+            HttpResponse<String> browseRes = sendGet(http, baseUrl + "/api/v1/files/browse?dir=" + java.net.URLEncoder.encode(dataFiles.toString(), StandardCharsets.UTF_8));
+            assertEquals(200, browseRes.statusCode(), browseRes.body());
+            assertTrue(browseRes.body().contains("server-log.txt"), browseRes.body());
+
+            HttpResponse<String> probeRes = sendJson(http, "POST", baseUrl + "/api/v1/files/probe", Map.of(
+                    "filePath", roTxtPath.toString()));
+            assertEquals(200, probeRes.statusCode(), probeRes.body());
+            JsonNode probeJson = JsonSupport.MAPPER.readTree(probeRes.body());
+            assertEquals("TXT", probeJson.path("format").asText());
+            assertEquals(0, probeJson.path("sheets").size());
+
+            // 1. Register read-only .txt file
+            HttpResponse<String> regRo = sendJson(http, "POST", baseUrl + "/api/v1/files", Map.of(
+                    "id", "log-ro",
+                    "filePath", roTxtPath.toString(),
+                    "readOnly", true));
+            assertEquals(201, regRo.statusCode(), regRo.body());
+            JsonNode roJson = JsonSupport.MAPPER.readTree(regRo.body());
+            assertEquals("TXT", roJson.path("format").asText());
+            assertEquals(List.of("server-log"), JsonSupport.MAPPER.convertValue(roJson.path("tables"), List.class));
+
+            TableMetadata roSchema = JsonSupport.MAPPER.readValue(
+                    sendGet(http, baseUrl + "/api/v1/files/log-ro/tables/server-log/schema").body(),
+                    TableMetadata.class);
+            assertEquals("TXT_FILE", roSchema.tableType());
+            assertFalse(roSchema.canAddColumns());
+            assertTrue(roSchema.primaryKeyColumns().isEmpty());
+            assertEquals(1, roSchema.columns().size());
+            ColumnMetadata roCol = roSchema.columns().getFirst();
+            assertEquals("line", roCol.name());
+            assertEquals(DatasheetType.STRING, roCol.datasheetType());
+            assertFalse(roCol.editable());
+
+            QueryResult roRows = JsonSupport.MAPPER.readValue(
+                    sendGet(http, baseUrl + "/api/v1/files/log-ro/tables/server-log/rows?includeTotal=true").body(),
+                    QueryResult.class);
+            assertEquals(4L, roRows.getPageInfo().totalCount());
+            assertEquals(List.of("line"), roRows.getColumns());
+            assertEquals("alpha line", roRows.getRows().get(0).get("line"));
+            assertEquals("", roRows.getRows().get(1).get("line"));
+            assertEquals("42", roRows.getRows().get(2).get("line"));
+            assertEquals("omega line", roRows.getRows().get(3).get("line"));
+
+            // Read-only .txt rejects mutations (both row and raw text)
+            assertEquals(403, sendJson(http, "POST", baseUrl + "/api/v1/files/log-ro/tables/server-log/rows",
+                    Map.of("line", "blocked")).statusCode());
+            assertEquals(403, sendJson(http, "PUT", baseUrl + "/api/v1/files/log-ro/text",
+                    Map.of("content", "blocked")).statusCode());
+            HttpResponse<String> roTextRes = sendGet(http, baseUrl + "/api/v1/files/log-ro/text");
+            assertEquals(200, roTextRes.statusCode(), roTextRes.body());
+            JsonNode roTextJson = JsonSupport.MAPPER.readTree(roTextRes.body());
+            assertEquals("alpha line\n\n42\nomega line\n", roTextJson.path("content").asText());
+            assertTrue(roTextJson.path("readOnly").asBoolean());
+
+            // 2. Register update-able .txt file
+            HttpResponse<String> regRw = sendJson(http, "POST", baseUrl + "/api/v1/files", Map.of(
+                    "id", "todo-rw",
+                    "filePath", rwTxtPath.toString(),
+                    "readOnly", false));
+            assertEquals(201, regRw.statusCode(), regRw.body());
+            assertEquals("ROWS", JsonSupport.MAPPER.readTree(regRw.body()).path("txtMode").asText());
+
+            TableMetadata rwSchema = JsonSupport.MAPPER.readValue(
+                    sendGet(http, baseUrl + "/api/v1/files/todo-rw/tables/todo-lines/schema").body(),
+                    TableMetadata.class);
+            assertEquals(1, rwSchema.columns().size());
+            assertEquals("line", rwSchema.columns().getFirst().name());
+            assertEquals(DatasheetType.STRING, rwSchema.columns().getFirst().datasheetType());
+            assertTrue(rwSchema.columns().getFirst().editable());
+            assertFalse(rwSchema.canAddColumns());
+
+            // Adding a column to .txt is rejected
+            assertEquals(400, sendJson(http, "POST", baseUrl + "/api/v1/files/todo-rw/tables/todo-lines/columns",
+                    Map.of("name", "extra")).statusCode());
+
+            // Insert, update, delete rows
+            HttpResponse<String> insRes = sendJson(http, "POST", baseUrl + "/api/v1/files/todo-rw/tables/todo-lines/rows",
+                    Map.of("line", "Ship release"));
+            assertEquals(201, insRes.statusCode(), insRes.body());
+
+            HttpResponse<String> updRes = sendJson(http, "PATCH", baseUrl + "/api/v1/files/todo-rw/tables/todo-lines/rows/2",
+                    Map.of("line", "Write thorough tests"));
+            assertEquals(200, updRes.statusCode(), updRes.body());
+
+            HttpResponse<String> delRes = sendDelete(http, baseUrl + "/api/v1/files/todo-rw/tables/todo-lines/rows/1");
+            assertEquals(200, delRes.statusCode(), delRes.body());
+
+            // Newline in 'line' value is rejected
+            assertEquals(400, sendJson(http, "POST", baseUrl + "/api/v1/files/todo-rw/tables/todo-lines/rows",
+                    Map.of("line", "one\ntwo")).statusCode());
+
+            List<String> diskLines = Files.readAllLines(rwTxtPath, StandardCharsets.UTF_8);
+            assertEquals(List.of("Write thorough tests", "Ship release"), diskLines);
+
+            // Switch txtMode to TEXT and edit raw text via /api/v1/files/:id/text
+            HttpResponse<String> patchModeRes = sendJson(http, "PATCH", baseUrl + "/api/v1/files/todo-rw",
+                    Map.of("txtMode", "TEXT"));
+            assertEquals(200, patchModeRes.statusCode(), patchModeRes.body());
+            assertEquals("TEXT", JsonSupport.MAPPER.readTree(patchModeRes.body()).path("txtMode").asText());
+
+            HttpResponse<String> putTextRes = sendJson(http, "PUT", baseUrl + "/api/v1/files/todo-rw/text",
+                    Map.of("content", "Edited line A\nEdited line B\nEdited line C\n"));
+            assertEquals(200, putTextRes.statusCode(), putTextRes.body());
+            assertEquals(3, JsonSupport.MAPPER.readTree(putTextRes.body()).path("lineCount").asInt());
+            assertEquals(List.of("Edited line A", "Edited line B", "Edited line C"),
+                    Files.readAllLines(rwTxtPath, StandardCharsets.UTF_8));
+
+            // 3. Create-if-missing empty .txt file still exposes single 'line' STRING attribute
+            HttpResponse<String> createEmpty = sendJson(http, "POST", baseUrl + "/api/v1/files", Map.of(
+                    "id", "scratch-txt",
+                    "filePath", "files/scratch.txt",
+                    "createIfMissing", true));
+            assertEquals(201, createEmpty.statusCode(), createEmpty.body());
+            TableMetadata emptySchema = JsonSupport.MAPPER.readValue(
+                    sendGet(http, baseUrl + "/api/v1/files/scratch-txt/tables/scratch/schema").body(),
+                    TableMetadata.class);
+            assertEquals(1, emptySchema.columns().size());
+            assertEquals("line", emptySchema.columns().getFirst().name());
+            assertEquals(DatasheetType.STRING, emptySchema.columns().getFirst().datasheetType());
+
+            HttpResponse<String> insEmpty = sendJson(http, "POST", baseUrl + "/api/v1/files/scratch-txt/tables/scratch/rows",
+                    Map.of("line", "First line"));
+            assertEquals(201, insEmpty.statusCode(), insEmpty.body());
+            assertEquals(List.of("First line"), Files.readAllLines(cellDir.resolve("datasheets/default/files/scratch.txt")));
         }
     }
 

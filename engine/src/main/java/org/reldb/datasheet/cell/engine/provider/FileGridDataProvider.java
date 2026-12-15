@@ -11,8 +11,8 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * {@link GridDataProvider} implementation backed by {@code .csv}, {@code .xls}, and {@code .xlsx}
- * spreadsheet files ({@code file:<id>}), supporting both read-only and update-able modes.
+ * {@link GridDataProvider} implementation backed by {@code .csv}, {@code .txt}, {@code .xls}, and {@code .xlsx}
+ * files ({@code file:<id>}), supporting both read-only and update-able modes.
  */
 @RequiredArgsConstructor
 public class FileGridDataProvider implements GridDataProvider {

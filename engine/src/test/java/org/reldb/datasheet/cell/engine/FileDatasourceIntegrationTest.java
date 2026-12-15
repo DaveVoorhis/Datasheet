@@ -1108,6 +1108,140 @@ class FileDatasourceIntegrationTest {
         }
     }
 
+    @Test
+    void viewsSupportSpreadsheetColumnNamesWithSpacesAndSpecialCharacters(@TempDir Path tempDir) throws Exception {
+        Path cellDir = tempDir.resolve("cell-spaces");
+        Path xlsxPath = tempDir.resolve("sales_workbook.xlsx");
+        try (Workbook wb = new XSSFWorkbook()) {
+            Sheet tx = wb.createSheet("Sales_Transactions");
+            Row h1 = tx.createRow(0);
+            h1.createCell(0).setCellValue("Transaction ID");
+            h1.createCell(1).setCellValue("Order Count");
+            h1.createCell(2).setCellValue("Unit Price ($)");
+            h1.createCell(3).setCellValue("Col \"Quote\"");
+            Row r1 = tx.createRow(1);
+            r1.createCell(0).setCellValue("TX-100");
+            r1.createCell(1).setCellValue(4);
+            r1.createCell(2).setCellValue(12.5);
+            r1.createCell(3).setCellValue("Alpha");
+            Row r2 = tx.createRow(2);
+            r2.createCell(0).setCellValue("TX-101");
+            r2.createCell(1).setCellValue(9);
+            r2.createCell(2).setCellValue(7.25);
+            r2.createCell(3).setCellValue("Beta");
+
+            try (OutputStream out = Files.newOutputStream(xlsxPath)) {
+                wb.write(out);
+            }
+        }
+
+        try (CellEngineServer server = new CellEngineServer(
+                new CellConfig("spaces-cell", "127.0.0.1", 0, cellDir, false, null));
+             HttpClient http = HttpClient.newHttpClient()) {
+            server.start();
+            String baseUrl = "http://127.0.0.1:" + server.getActualPort();
+
+            HttpResponse<String> reg = sendJson(http, "POST", baseUrl + "/api/v1/files", Map.of(
+                    "id", "sample_test_workbook",
+                    "filePath", xlsxPath.toString()));
+            assertEquals(201, reg.statusCode(), reg.body());
+
+            List<Map<String, Object>> inputs = List.of(Map.of(
+                    "alias", "test",
+                    "datasourceId", "file:sample_test_workbook",
+                    "tableName", "Sales_Transactions"));
+
+            // 1. Preview Query on virtual CROSS_SOURCE_SQL view with spaces/quotes in column names
+            HttpResponse<String> previewResp = sendJson(http, "POST", baseUrl + "/api/v1/views/preview", Map.of(
+                    "id", "Blat",
+                    "kind", "CROSS_SOURCE_SQL",
+                    "inputs", inputs,
+                    "sql", "SELECT * FROM test",
+                    "materialized", false));
+            assertEquals(200, previewResp.statusCode(), previewResp.body());
+            JsonNode previewJson = JsonSupport.MAPPER.readTree(previewResp.body());
+            assertEquals(2, previewJson.path("rowCount").asInt());
+            assertEquals("Transaction ID", previewJson.path("columns").get(0).asText());
+            assertEquals("Order Count", previewJson.path("columns").get(1).asText());
+            assertEquals("Unit Price ($)", previewJson.path("columns").get(2).asText());
+            assertEquals("Col \"Quote\"", previewJson.path("columns").get(3).asText());
+
+            // 2. Create virtual view, inspect schema, list/sort/filter rows, and recompute/refresh
+            HttpResponse<String> createVirtual = sendJson(http, "POST", baseUrl + "/api/v1/views", Map.of(
+                    "id", "Blat",
+                    "kind", "CROSS_SOURCE_SQL",
+                    "inputs", inputs,
+                    "sql", "SELECT * FROM test",
+                    "materialized", false,
+                    "readOnly", true));
+            assertEquals(201, createVirtual.statusCode(), createVirtual.body());
+
+            TableMetadata virtualSchema = JsonSupport.MAPPER.readValue(
+                    sendGet(http, baseUrl + "/api/v1/views/Blat/schema").body(),
+                    TableMetadata.class);
+            assertEquals(4, virtualSchema.columns().size());
+            assertEquals("Transaction ID", virtualSchema.columns().getFirst().name());
+
+            HttpResponse<String> refreshVirtual = sendJson(http, "POST", baseUrl + "/api/v1/views/Blat/refresh", Map.of());
+            assertEquals(200, refreshVirtual.statusCode(), refreshVirtual.body());
+
+            QueryResult virtualSorted = JsonSupport.MAPPER.readValue(
+                    sendGet(http, baseUrl + "/api/v1/views/Blat/rows?sortBy=Order%20Count&sortDir=DESC").body(),
+                    QueryResult.class);
+            assertEquals(2, virtualSorted.rowCount());
+            assertEquals("TX-101", virtualSorted.getRows().getFirst().get("Transaction ID"));
+
+            // 3. Create materialized & editable view with explicit PK column containing a space
+            HttpResponse<String> createMat = sendJson(http, "POST", baseUrl + "/api/v1/views", Map.of(
+                    "id", "Blat_Mat",
+                    "kind", "CROSS_SOURCE_SQL",
+                    "inputs", inputs,
+                    "sql", "SELECT \"Transaction ID\", \"Order Count\", \"Unit Price ($)\" FROM test",
+                    "primaryKeyColumn", "Transaction ID",
+                    "materialized", true,
+                    "editable", true,
+                    "readOnly", false));
+            assertEquals(201, createMat.statusCode(), createMat.body());
+
+            TableMetadata matSchema = JsonSupport.MAPPER.readValue(
+                    sendGet(http, baseUrl + "/api/v1/views/Blat_Mat/schema").body(),
+                    TableMetadata.class);
+            assertEquals(List.of("Transaction ID"), matSchema.primaryKeyColumns());
+
+            // List, sort, filter, and refresh materialized view via JdbcDataService
+            QueryResult matRows = JsonSupport.MAPPER.readValue(
+                    sendGet(http, baseUrl + "/api/v1/views/Blat_Mat/rows?sortBy=Order%20Count&sortDir=DESC&filter=9&filterColumn=Order%20Count").body(),
+                    QueryResult.class);
+            assertEquals(1, matRows.rowCount());
+            assertEquals("TX-101", matRows.getRows().getFirst().get("Transaction ID"));
+
+            // Insert, update, and delete on materialized editable view with spaced PK & columns
+            HttpResponse<String> insResp = sendJson(http, "POST", baseUrl + "/api/v1/views/Blat_Mat/rows", Map.of(
+                    "Transaction ID", "TX-102",
+                    "Order Count", 15,
+                    "Unit Price ($)", 3.5));
+            assertEquals(201, insResp.statusCode(), insResp.body());
+
+            HttpResponse<String> updResp = sendJson(http, "PATCH", baseUrl + "/api/v1/views/Blat_Mat/rows/TX-102", Map.of(
+                    "Order Count", 18));
+            assertEquals(200, updResp.statusCode(), updResp.body());
+
+            HttpResponse<String> delResp = sendDelete(http, baseUrl + "/api/v1/views/Blat_Mat/rows/TX-102");
+            assertEquals(200, delResp.statusCode(), delResp.body());
+
+            HttpResponse<String> refreshMat = sendJson(http, "POST", baseUrl + "/api/v1/views/Blat_Mat/refresh", Map.of());
+            assertEquals(200, refreshMat.statusCode(), refreshMat.body());
+
+            // 4. Query across views using /api/v1/views/query
+            HttpResponse<String> queryViewsResp = sendJson(http, "POST", baseUrl + "/api/v1/views/query", Map.of(
+                    "sql", "SELECT \"Transaction ID\", \"Order Count\" FROM \"Blat\" WHERE \"Order Count\" > 5"));
+            assertEquals(200, queryViewsResp.statusCode(), queryViewsResp.body());
+            QueryResult queryResult = JsonSupport.MAPPER.readValue(queryViewsResp.body(), QueryResult.class);
+            assertEquals(1, queryResult.rowCount());
+            assertEquals("TX-101", queryResult.getRows().getFirst().get("Transaction ID"));
+        }
+    }
+
     private static void createSampleWorkbook(Path target, boolean legacyXls) throws Exception {
         try (Workbook wb = legacyXls ? new HSSFWorkbook() : new XSSFWorkbook()) {
             Sheet items = wb.createSheet("Items");

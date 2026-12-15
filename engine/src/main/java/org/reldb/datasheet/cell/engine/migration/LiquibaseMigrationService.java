@@ -2168,8 +2168,10 @@ public class LiquibaseMigrationService {
     }
 
     private static String quoteId(String identifier) {
-        validateIdentifier(identifier);
-        return "\"" + identifier + "\"";
+        if (identifier == null || identifier.isBlank() || identifier.indexOf('\0') >= 0) {
+            throw new IllegalArgumentException("Invalid SQL identifier: " + identifier);
+        }
+        return "\"" + identifier.replace("\"", "\"\"") + "\"";
     }
 
     private static boolean eqIgnoreCase(String a, String b) {

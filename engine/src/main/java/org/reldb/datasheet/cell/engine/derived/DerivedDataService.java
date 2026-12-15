@@ -1005,9 +1005,9 @@ public class DerivedDataService implements AutoCloseable {
     }
 
     private static String quoteId(String identifier) {
-        if (identifier == null || !SAFE_IDENTIFIER.matcher(identifier).matches()) {
+        if (identifier == null || identifier.isBlank() || identifier.indexOf('\0') >= 0) {
             throw new IllegalArgumentException("Invalid SQL identifier: " + identifier);
         }
-        return "\"" + identifier + "\"";
+        return "\"" + identifier.replace("\"", "\"\"") + "\"";
     }
 }

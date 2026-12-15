@@ -9407,8 +9407,9 @@ async function openCreateDerivedModal() {
     const defaultDs = getActiveDatasourceId() || (state.cellInfo?.datasources?.[0]?.id || "");
     const defaultTable = state.activeView?.table || null;
     if (defaultDs) {
+        const rawAlias = (defaultTable || "src").toLowerCase().replace(/[^a-z0-9_]+/g, "_");
         await addDeriveInputRow({
-            alias: defaultTable ? defaultTable.toLowerCase().replace(/[^a-z0-9_]+/g, "_") : "src",
+            alias: /^[a-z_]/.test(rawAlias) ? rawAlias : `t_${rawAlias}`,
             datasourceId: defaultDs,
             tableName: defaultTable
         });

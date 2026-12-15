@@ -37,14 +37,15 @@ public final class DerivedDefinitionTranslator {
             Pattern.CASE_INSENSITIVE);
     private static final Pattern EXAMPLE_VAR_LEAD = Pattern.compile("^(_[A-Za-z][A-Za-z0-9_]*)(?:\\s+(.*))?$");
     private static final Pattern EXAMPLE_VAR_TOKEN = Pattern.compile("(?<![A-Za-z0-9_'])(_[A-Za-z][A-Za-z0-9_]*)(?![A-Za-z0-9_'])");
-    private static final Pattern AS_ALIAS_SUFFIX = Pattern.compile("^(.*?)\\s+AS\\s+([A-Za-z_][A-Za-z0-9_]*)$", Pattern.CASE_INSENSITIVE);
-    private static final Pattern SIMPLE_COL_REF = Pattern.compile("^(?:([A-Za-z_][A-Za-z0-9_]*)\\.)?([A-Za-z_][A-Za-z0-9_]*)$");
+    private static final String IDENT_PART = "[A-Za-z_][A-Za-z0-9_]*|\"(?:\"\"|[^\"])+\"|`[^`]+`|\\[[^]]+]";
+    private static final Pattern AS_ALIAS_SUFFIX = Pattern.compile("^(.*?)\\s+AS\\s+(" + IDENT_PART + ")$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SIMPLE_COL_REF = Pattern.compile("^(?:(" + IDENT_PART + ")\\.)?(" + IDENT_PART + ")$");
     private static final Pattern AGG_CALL = Pattern.compile("^(COUNT|SUM|AVG|MIN|MAX)\\s*\\(\\s*(DISTINCT\\s+)?(.+?)\\s*\\)$", Pattern.CASE_INSENSITIVE);
     private static final Pattern SIMPLE_CMP = Pattern.compile(
-            "^(?:([A-Za-z_][A-Za-z0-9_]*)\\.)?([A-Za-z_][A-Za-z0-9_]*)\\s*(=|!=|<>|<=|>=|<|>|\\bNOT\\s+LIKE\\b|\\bLIKE\\b|\\bIS\\s+NOT\\s+NULL\\b|\\bIS\\s+NULL\\b|\\bNOT\\s+IN\\b|\\bIN\\b|\\bBETWEEN\\b)(.*)$",
+            "^(?:(" + IDENT_PART + ")\\.)?(" + IDENT_PART + ")\\s*(=|!=|<>|<=|>=|<|>|\\bNOT\\s+LIKE\\b|\\bLIKE\\b|\\bIS\\s+NOT\\s+NULL\\b|\\bIS\\s+NULL\\b|\\bNOT\\s+IN\\b|\\bIN\\b|\\bBETWEEN\\b)(.*)$",
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
     private static final Pattern EQUI_JOIN_PRED = Pattern.compile(
-            "^([A-Za-z_][A-Za-z0-9_]*)\\.([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*([A-Za-z_][A-Za-z0-9_]*)\\.([A-Za-z_][A-Za-z0-9_]*)$");
+            "^(" + IDENT_PART + ")\\.(" + IDENT_PART + ")\\s*=\\s*(" + IDENT_PART + ")\\.(" + IDENT_PART + ")$");
 
     @FunctionalInterface
     public interface SchemaResolver {
@@ -1376,7 +1377,7 @@ public final class DerivedDefinitionTranslator {
         Matcher asM = AS_ALIAS_SUFFIX.matcher(rest);
         if (asM.matches()) {
             rest = asM.group(1).trim();
-            outputAlias = asM.group(2).trim();
+            outputAlias = DerivedSqlParser.unquoteIdent(asM.group(2));
         }
 
         // Parse leading QBE dot commands: P., AO., DO., G., SUM., COUNT., AVG., MIN., MAX.
@@ -1573,9 +1574,9 @@ public final class DerivedDefinitionTranslator {
                         Matcher eq = EQUI_JOIN_PRED.matcher(part);
                         if (eq.matches()) {
                             Map<String, Object> c = new LinkedHashMap<>();
-                            c.put("leftColumn", eq.group(2));
+                            c.put("leftColumn", DerivedSqlParser.unquoteIdent(eq.group(2)));
                             c.put("op", "=");
-                            c.put("rightColumn", eq.group(4));
+                            c.put("rightColumn", DerivedSqlParser.unquoteIdent(eq.group(4)));
                             conds.add(c);
                         } else {
                             extraOn.add(part);
@@ -2138,9 +2139,10 @@ public final class DerivedDefinitionTranslator {
             String sortCmd = ("DESC".equalsIgnoreCase(o.direction()) ? "DO" : "AO")
                     + (orderBy.size() > 1 ? "(" + (oi + 1) + ")" : "") + ".";
             String expr = o.exprSql().trim();
+            String unquotedExpr = DerivedSqlParser.unquoteIdent(expr);
             ColTarget ct = resolveCol.apply(expr);
             if (ct == null) {
-                ct = aliasTargets.get(expr.toLowerCase(Locale.ROOT));
+                ct = aliasTargets.get(unquotedExpr.toLowerCase(Locale.ROOT));
             }
             if (ct != null) {
                 addPrefix.accept(ct, sortCmd);
@@ -2148,7 +2150,7 @@ public final class DerivedDefinitionTranslator {
                 // Check computed cols
                 for (int ci = 0; ci < computedCols.size(); ci++) {
                     DerivedQbeSpec.QbeComputedColumn cc = computedCols.get(ci);
-                    if (expr.equalsIgnoreCase(cc.alias()) || expr.equalsIgnoreCase(cc.expression())) {
+                    if (unquotedExpr.equalsIgnoreCase(cc.alias()) || expr.equalsIgnoreCase(cc.expression())) {
                         computedCols.set(ci, new DerivedQbeSpec.QbeComputedColumn(
                                 cc.alias(), cc.expression(), o.direction(), cc.include()));
                         break;
@@ -2190,7 +2192,7 @@ public final class DerivedDefinitionTranslator {
                 }
                 if (alias != null) {
                     if (!cell.isEmpty()) cell.append(' ');
-                    cell.append("AS ").append(alias);
+                    cell.append("AS ").append(quoteIfNeeded(alias));
                 }
                 rowCells.put(col, cell.toString().trim());
             }

@@ -17,6 +17,7 @@ class DerivedDefinitionTranslatorTest {
         case "Inventory" -> List.of("id", "sku", "name", "category", "price", "stock", "status");
         case "Suppliers" -> List.of("sku", "supplier", "leadDays");
         case "Orders" -> List.of("id", "sku", "qty");
+        case "Sales_Transactions" -> List.of("Transaction ID", "Order Count", "Unit Price ($)");
         default -> List.of();
     };
 
@@ -250,5 +251,48 @@ class DerivedDefinitionTranslatorTest {
                 null, disconnected, null, TEST_SCHEMAS);
         assertFalse(graphToSql.lossless());
         assertTrue(graphToSql.warnings().stream().anyMatch(w -> w.contains("disconnected")));
+    }
+
+    @Test
+    void translatesColumnNamesWithSpacesBetweenSqlGraphAndQbe() {
+        String sql = "SELECT \"Transaction ID\", \"Order Count\" FROM test WHERE \"Order Count\" > 5 ORDER BY \"Order Count\" DESC";
+        List<DerivedDatasourceConfig.DerivedInput> inputs = List.of(
+                new DerivedDatasourceConfig.DerivedInput("test", "file:sample_test_workbook", "Sales_Transactions", Map.of()));
+
+        DerivedDefinitionTranslator.TranslationResult toGraph = DerivedDefinitionTranslator.translate(
+                DerivedDefinitionMode.SQL, DerivedDefinitionMode.GRAPH,
+                DerivedDatasourceConfig.DerivationKind.CROSS_SOURCE_SQL, null, inputs, sql, null, null, TEST_SCHEMAS);
+        assertTrue(toGraph.lossless(), () -> String.valueOf(toGraph.warnings()));
+        assertNotNull(toGraph.graph());
+
+        DerivedDefinitionTranslator.TranslationResult toQbe = DerivedDefinitionTranslator.translate(
+                DerivedDefinitionMode.GRAPH, DerivedDefinitionMode.QBE,
+                toGraph.kind(), toGraph.sourceDatasourceId(), toGraph.inputs(), null, toGraph.graph(), null, TEST_SCHEMAS);
+        assertTrue(toQbe.lossless(), () -> String.valueOf(toQbe.warnings()));
+        Map<String, String> cells = toQbe.qbe().tables().getFirst().rows().getFirst().cells();
+        assertEquals("P.", cells.get("Transaction ID"));
+        assertTrue(cells.get("Order Count").contains("P.DO."), cells.get("Order Count"));
+        assertTrue(cells.get("Order Count").contains("> 5"), cells.get("Order Count"));
+
+        DerivedDefinitionTranslator.TranslationResult backToSql = DerivedDefinitionTranslator.translate(
+                DerivedDefinitionMode.QBE, DerivedDefinitionMode.SQL,
+                toQbe.kind(), toQbe.sourceDatasourceId(), toQbe.inputs(), null, null, toQbe.qbe(), TEST_SCHEMAS);
+        assertTrue(backToSql.sql().contains("\"Transaction ID\""), backToSql.sql());
+        assertTrue(backToSql.sql().contains("\"Order Count\" > 5"), backToSql.sql());
+        assertTrue(backToSql.sql().contains("ORDER BY \"Order Count\" DESC"), backToSql.sql());
+
+        String aliasedSql = "SELECT \"Transaction ID\", \"Order Count\" AS \"Total Orders\" FROM test WHERE \"Order Count\" > 5 ORDER BY \"Total Orders\" DESC";
+        DerivedDefinitionTranslator.TranslationResult aliasedQbe = DerivedDefinitionTranslator.translate(
+                DerivedDefinitionMode.SQL, DerivedDefinitionMode.QBE,
+                DerivedDatasourceConfig.DerivationKind.CROSS_SOURCE_SQL, null, inputs, aliasedSql, null, null, TEST_SCHEMAS);
+        assertTrue(aliasedQbe.lossless(), () -> String.valueOf(aliasedQbe.warnings()));
+        String orderCell = aliasedQbe.qbe().tables().getFirst().rows().getFirst().cells().get("Order Count");
+        assertTrue(orderCell.contains("AS \"Total Orders\""), orderCell);
+
+        DerivedDefinitionTranslator.TranslationResult aliasedBack = DerivedDefinitionTranslator.translate(
+                DerivedDefinitionMode.QBE, DerivedDefinitionMode.SQL,
+                aliasedQbe.kind(), aliasedQbe.sourceDatasourceId(), aliasedQbe.inputs(), null, null, aliasedQbe.qbe(), TEST_SCHEMAS);
+        assertTrue(aliasedBack.sql().contains("\"Order Count\" AS \"Total Orders\""), aliasedBack.sql());
+        assertTrue(aliasedBack.sql().contains("ORDER BY \"Total Orders\" DESC"), aliasedBack.sql());
     }
 }

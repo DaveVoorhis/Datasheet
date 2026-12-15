@@ -24,15 +24,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 /**
  * Generic, DBMS-agnostic CRUD and parameterized query service over JDBC.
  */
 @RequiredArgsConstructor
 public class JdbcDataService {
-
-    private static final Pattern SAFE_IDENTIFIER = Pattern.compile("[A-Za-z_][A-Za-z0-9_$-]*");
 
     private final DatasourceCatalog catalog;
     private final SchemaIntrospector introspector;
@@ -1020,9 +1017,9 @@ public class JdbcDataService {
     }
 
     static String quoteId(String identifier) {
-        if (identifier == null || !SAFE_IDENTIFIER.matcher(identifier).matches()) {
+        if (identifier == null || identifier.isBlank() || identifier.indexOf('\0') >= 0) {
             throw new IllegalArgumentException("Invalid SQL identifier: " + identifier);
         }
-        return "\"" + identifier + "\"";
+        return "\"" + identifier.replace("\"", "\"\"") + "\"";
     }
 }

@@ -11,6 +11,7 @@ public enum DatasheetType {
     BOOLEAN,
     DATE,
     TIMESTAMP,
+    UUID,
     BINARY,
     JSON,
     UNKNOWN

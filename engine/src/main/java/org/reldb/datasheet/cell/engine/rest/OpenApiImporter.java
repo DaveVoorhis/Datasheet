@@ -403,10 +403,13 @@ public final class OpenApiImporter {
                 continue;
             }
             JsonNode propSchema = resolveRef(f.getValue(), spec);
-            DatasheetType dsType = mapJsonSchemaType(propSchema.path("type").asText());
+            String jsonType = propSchema.path("type").asText();
+            String jsonFormat = propSchema.path("format").asText("");
+            DatasheetType dsType = mapJsonSchemaType(jsonType, jsonFormat);
             boolean isPk = colName.equalsIgnoreCase(rb.pkField);
+            String nativeType = dsType == DatasheetType.UUID ? "uuid" : propSchema.path("type").asText("string");
             rb.columns.add(new ColumnMetadata(
-                    colName, propSchema.path("type").asText("string"), dsType, !isPk, isPk, !isPk, null, null));
+                    colName, nativeType, dsType, !isPk, isPk, !isPk, null, null));
         }
     }
 
@@ -498,6 +501,9 @@ public final class OpenApiImporter {
         if ("array".equals(type)) {
             Object item = synthesizeSample(node.path("items"), spec, depth + 1, seenRefs);
             return item == null ? List.of() : List.of(item);
+        }
+        if ("string".equals(type) && "uuid".equalsIgnoreCase(node.path("format").asText(""))) {
+            return "00000000-0000-4000-8000-000000000000";
         }
         return switch (type) {
             case "integer" -> 1;
@@ -610,7 +616,10 @@ public final class OpenApiImporter {
         return node;
     }
 
-    private static DatasheetType mapJsonSchemaType(String jsonType) {
+    private static DatasheetType mapJsonSchemaType(String jsonType, String jsonFormat) {
+        if ("string".equalsIgnoreCase(jsonType) && "uuid".equalsIgnoreCase(jsonFormat)) {
+            return DatasheetType.UUID;
+        }
         return switch (jsonType == null ? "" : jsonType.toLowerCase()) {
             case "integer" -> DatasheetType.INTEGER;
             case "number" -> DatasheetType.DECIMAL;

@@ -112,6 +112,10 @@ public class LiquibaseMigrationService {
                             ? typeService.resolveBaseType(customType)
                             : (baseType == DatasheetType.UNKNOWN ? DatasheetType.STRING : baseType);
                 }
+                if (baseType == DatasheetType.UUID && col.defaultValue() != null && !col.defaultValue().isBlank()
+                        && DatasheetTypeService.parseUuidOrNull(col.defaultValue().trim()) == null) {
+                    throw new IllegalArgumentException("Invalid UUID default value: " + col.defaultValue().trim());
+                }
                 CreateTableRequest.ColumnSpec cleaned = new CreateTableRequest.ColumnSpec(
                         colName, baseType, col.primaryKey(), col.autoIncrement(),
                         col.nullable(), col.defaultValue(), col.references(), customType);
@@ -243,6 +247,10 @@ public class LiquibaseMigrationService {
                 baseType = typeService != null
                         ? typeService.resolveBaseType(customType)
                         : (baseType == DatasheetType.UNKNOWN ? DatasheetType.STRING : baseType);
+            }
+            if (baseType == DatasheetType.UUID && defaultVal != null && !defaultVal.isEmpty()
+                    && DatasheetTypeService.parseUuidOrNull(defaultVal) == null) {
+                throw new IllegalArgumentException("Invalid UUID default value: " + defaultVal);
             }
             AddColumnRequest normalized = new AddColumnRequest(
                     colName, baseType, nullable, defaultVal, resolvedFk, customType);
@@ -1449,6 +1457,12 @@ public class LiquibaseMigrationService {
         } else if (type == DatasheetType.BOOLEAN) {
             boolean b = "true".equalsIgnoreCase(raw) || "1".equals(raw);
             sb.append(" defaultValueBoolean=\"").append(b).append("\"");
+        } else if (type == DatasheetType.UUID) {
+            UUID parsed = DatasheetTypeService.parseUuidOrNull(raw);
+            if (parsed == null) {
+                throw new IllegalArgumentException("Invalid UUID default value: " + raw);
+            }
+            sb.append(" defaultValue=\"").append(escapeXml(parsed.toString())).append("\"");
         } else {
             sb.append(" defaultValue=\"").append(escapeXml(raw)).append("\"");
         }
@@ -1766,10 +1780,11 @@ public class LiquibaseMigrationService {
                 if (!(pkObj instanceof Map<?, ?> pkMap)) {
                     continue;
                 }
-                ps.setObject(1, val);
+                ps.setObject(1, coerceArchiveValue(archivedCol, val));
                 int paramIdx = 2;
                 for (String pk : pkCols) {
-                    ps.setObject(paramIdx++, pkMap.get(pk));
+                    ColumnMetadata pkMeta = schema.findColumn(pk).orElse(null);
+                    ps.setObject(paramIdx++, coerceArchiveValue(pkMeta, pkMap.get(pk)));
                 }
                 restored += ps.executeUpdate();
             }
@@ -1785,7 +1800,8 @@ public class LiquibaseMigrationService {
         if (!(rowsObj instanceof List<?> rawList) || rawList.isEmpty()) {
             return 0;
         }
-        List<String> colNames = archivedSchema.columns().stream().map(ColumnMetadata::name).toList();
+        List<ColumnMetadata> cols = archivedSchema.columns();
+        List<String> colNames = cols.stream().map(ColumnMetadata::name).toList();
         if (colNames.isEmpty()) {
             return 0;
         }
@@ -1801,8 +1817,9 @@ public class LiquibaseMigrationService {
                 if (!(item instanceof Map<?, ?> rowMap)) {
                     continue;
                 }
-                for (int i = 0; i < colNames.size(); i++) {
-                    ps.setObject(i + 1, rowMap.get(colNames.get(i)));
+                for (int i = 0; i < cols.size(); i++) {
+                    ColumnMetadata col = cols.get(i);
+                    ps.setObject(i + 1, coerceArchiveValue(col, rowMap.get(col.name())));
                 }
                 restored += ps.executeUpdate();
             }
@@ -2085,18 +2102,18 @@ public class LiquibaseMigrationService {
         return raw.trim().replaceAll("[^A-Za-z0-9._-]+", "_");
     }
 
+    private static Object coerceArchiveValue(ColumnMetadata col, Object val) {
+        if (col != null && col.datasheetType() == DatasheetType.UUID && val instanceof String s) {
+            UUID parsed = DatasheetTypeService.parseUuidOrNull(s);
+            if (parsed != null) {
+                return parsed;
+            }
+        }
+        return val;
+    }
+
     static String mapSqlType(DatasheetType type, boolean sqlite, boolean postgres) {
-        return switch (type) {
-            case INTEGER -> sqlite ? "INTEGER" : "BIGINT";
-            case DECIMAL -> sqlite ? "REAL" : "DOUBLE PRECISION";
-            case BOOLEAN -> sqlite ? "INTEGER" : "BOOLEAN";
-            case DATE -> sqlite ? "TEXT" : "DATE";
-            case TIMESTAMP -> sqlite ? "TEXT" : "TIMESTAMP";
-            case TEXT -> "TEXT";
-            case JSON -> postgres ? "JSONB" : "TEXT";
-            case BINARY -> postgres ? "BYTEA" : "BLOB";
-            case STRING, UNKNOWN -> sqlite ? "TEXT" : "VARCHAR(255)";
-        };
+        return DatasheetTypeService.mapBaseSqlType(type, sqlite, postgres);
     }
 
     static String formatDefaultLiteral(DatasheetType type, String raw) {
@@ -2116,6 +2133,13 @@ public class LiquibaseMigrationService {
                 return "0";
             }
             throw new IllegalArgumentException("Invalid boolean default value: " + raw);
+        }
+        if (type == DatasheetType.UUID) {
+            UUID parsed = DatasheetTypeService.parseUuidOrNull(raw);
+            if (parsed == null) {
+                throw new IllegalArgumentException("Invalid UUID default value: " + raw);
+            }
+            return "'" + parsed + "'";
         }
         return "'" + raw.replace("'", "''") + "'";
     }

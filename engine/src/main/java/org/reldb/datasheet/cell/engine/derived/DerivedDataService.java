@@ -11,6 +11,7 @@ import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
 import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
+import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
 import org.reldb.datasheet.cell.sdk.PluginMetadata;
@@ -36,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
@@ -441,11 +443,7 @@ public class DerivedDataService implements AutoCloseable {
         }
         for (String col : cols) {
             DatasheetType inferred = inferColumnType(col, raw.getRows());
-            String sqlType = switch (inferred) {
-                case INTEGER, BOOLEAN -> "INTEGER";
-                case DECIMAL -> "REAL";
-                default -> "TEXT";
-            };
+            String sqlType = toSqliteColumnType(inferred);
             StringBuilder def = new StringBuilder(quoteId(col)).append(' ').append(sqlType);
             if (!synthesizePk && col.equals(chosenPk)) {
                 def.append(" PRIMARY KEY");
@@ -689,11 +687,7 @@ public class DerivedDataService implements AutoCloseable {
         List<String> defs = new ArrayList<>();
         List<String> colNames = new ArrayList<>();
         for (ColumnMetadata col : cols) {
-            String sqlType = switch (col.datasheetType()) {
-                case INTEGER, BOOLEAN -> "INTEGER";
-                case DECIMAL -> "REAL";
-                default -> "TEXT";
-            };
+            String sqlType = toSqliteColumnType(col.datasheetType());
             defs.add(quoteId(col.name()) + " " + sqlType);
             colNames.add(col.name());
         }
@@ -731,11 +725,7 @@ public class DerivedDataService implements AutoCloseable {
         List<String> defs = new ArrayList<>();
         for (String col : cols) {
             DatasheetType t = inferColumnType(col, result.getRows());
-            String sqlType = switch (t) {
-                case INTEGER, BOOLEAN -> "INTEGER";
-                case DECIMAL -> "REAL";
-                default -> "TEXT";
-            };
+            String sqlType = toSqliteColumnType(t);
             defs.add(quoteId(col) + " " + sqlType);
         }
         conn.setAutoCommit(false);
@@ -841,6 +831,18 @@ public class DerivedDataService implements AutoCloseable {
         return null;
     }
 
+    private static String toSqliteColumnType(DatasheetType type) {
+        if (type == null) {
+            return "TEXT";
+        }
+        return switch (type) {
+            case INTEGER, BOOLEAN -> "INTEGER";
+            case DECIMAL -> "REAL";
+            case UUID -> "UUID";
+            default -> "TEXT";
+        };
+    }
+
     private static DatasheetType inferColumnType(String colName, List<Map<String, Object>> rows) {
         DatasheetType detected = null;
         for (Map<String, Object> row : rows) {
@@ -857,6 +859,8 @@ public class DerivedDataService implements AutoCloseable {
                 sample = DatasheetType.DECIMAL;
             } else if (val instanceof Map<?, ?> || val instanceof List<?>) {
                 sample = DatasheetType.JSON;
+            } else if (val instanceof UUID || (val instanceof String s && DatasheetTypeService.parseUuidOrNull(s) != null)) {
+                sample = DatasheetType.UUID;
             } else {
                 sample = DatasheetType.STRING;
             }

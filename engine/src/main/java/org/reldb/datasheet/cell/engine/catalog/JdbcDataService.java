@@ -23,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
@@ -901,17 +902,7 @@ public class JdbcDataService {
     }
 
     private static String mapSqlType(DatasheetType type, boolean sqlite, boolean postgres) {
-        return switch (type) {
-            case INTEGER -> sqlite ? "INTEGER" : "BIGINT";
-            case DECIMAL -> sqlite ? "REAL" : "DOUBLE PRECISION";
-            case BOOLEAN -> sqlite ? "INTEGER" : "BOOLEAN";
-            case DATE -> sqlite ? "TEXT" : "DATE";
-            case TIMESTAMP -> sqlite ? "TEXT" : "TIMESTAMP";
-            case TEXT -> "TEXT";
-            case JSON -> postgres ? "JSONB" : "TEXT";
-            case BINARY -> postgres ? "BYTEA" : "BLOB";
-            case STRING, UNKNOWN -> sqlite ? "TEXT" : "VARCHAR(255)";
-        };
+        return DatasheetTypeService.mapBaseSqlType(type, sqlite, postgres);
     }
 
     private static String formatDefaultLiteral(DatasheetType type, String raw, boolean sqlite) {
@@ -931,6 +922,13 @@ public class JdbcDataService {
                 return sqlite ? "0" : "FALSE";
             }
             throw new IllegalArgumentException("Invalid boolean default value: " + raw);
+        }
+        if (type == DatasheetType.UUID) {
+            UUID parsed = DatasheetTypeService.parseUuidOrNull(raw);
+            if (parsed == null) {
+                throw new IllegalArgumentException("Invalid UUID default value: " + raw);
+            }
+            return "'" + parsed + "'";
         }
         return "'" + raw.replace("'", "''") + "'";
     }
@@ -986,6 +984,10 @@ public class JdbcDataService {
                 } catch (NumberFormatException ignored) {
                     return value;
                 }
+            }
+            if (col.datasheetType() == DatasheetType.UUID) {
+                UUID parsed = DatasheetTypeService.parseUuidOrNull(s);
+                return parsed != null ? parsed : value;
             }
         }
         return value;

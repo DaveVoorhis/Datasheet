@@ -3671,6 +3671,7 @@ function defaultColWidth(col) {
     if (col.datasheetType === "BOOLEAN") return 92;
     if (col.datasheetType === "INTEGER") return 105;
     if (col.datasheetType === "DECIMAL") return 115;
+    if (col.datasheetType === "UUID") return 285;
     if (col.datasheetType === "JSON") return 210;
     if (col.name === "description" || col.name === "sqlTemplate" || col.name === "content") return 260;
     if (col.name === "name" || col.name === "pathTemplate" || col.name === "path") return 195;
@@ -3871,6 +3872,8 @@ function compareGridValues(a, b, col, dir) {
         } else {
             cmp = String(a).localeCompare(String(b));
         }
+    } else if (col.datasheetType === "UUID") {
+        cmp = valueToFilterString(a).toLowerCase().localeCompare(valueToFilterString(b).toLowerCase());
     } else {
         cmp = valueToFilterString(a).localeCompare(valueToFilterString(b), undefined, { numeric: true, sensitivity: "base" });
     }
@@ -4906,6 +4909,8 @@ function renderGridBody() {
             const td = document.createElement("td");
             if (isNumericType(col.datasheetType)) {
                 td.classList.add("num-cell");
+            } else if (col.datasheetType === "UUID") {
+                td.classList.add("uuid-cell");
             }
             const val = row[col.name];
             const editKey = pkVal !== null ? `${pkVal}::${col.name}` : null;
@@ -4983,6 +4988,7 @@ function renderGridBody() {
                 input.dataset.colName = col.name;
                 if (col.datasheetType === "INTEGER") input.inputMode = "numeric";
                 else if (col.datasheetType === "DECIMAL") input.inputMode = "decimal";
+                else if (col.datasheetType === "UUID") input.spellcheck = false;
                 const customDef = getCustomTypeDef(col.customType);
                 if (customDef?.placeholder) input.placeholder = customDef.placeholder;
                 if (customDef?.inputHint || customDef?.description) {
@@ -5081,6 +5087,7 @@ function renderGridBody() {
 
 function placeholderForNewCell(col) {
     if (col.primaryKey && col.datasheetType === "INTEGER") return "(auto)";
+    if (col.primaryKey && col.datasheetType === "UUID") return "PK (UUID required)";
     if (col.primaryKey) return "PK (required)";
     const customDef = getCustomTypeDef(col.customType);
     if (customDef?.placeholder) return customDef.placeholder;
@@ -5198,6 +5205,8 @@ function renderPendingInsertRow(pending, schema, showTryCol, navRowIdx, visibleR
         td.className = "new-row-cell";
         if (isNumericType(col.datasheetType)) {
             td.classList.add("num-cell");
+        } else if (col.datasheetType === "UUID") {
+            td.classList.add("uuid-cell");
         }
         const val = pending.values[col.name];
         const isTouched = pending.touched.has(col.name);
@@ -5259,6 +5268,8 @@ function renderPendingInsertRow(pending, schema, showTryCol, navRowIdx, visibleR
                 input.inputMode = "numeric";
             } else if (col.datasheetType === "DECIMAL") {
                 input.inputMode = "decimal";
+            } else if (col.datasheetType === "UUID") {
+                input.spellcheck = false;
             }
             input.placeholder = placeholderForNewCell(col);
             input.value = val ?? "";
@@ -5387,6 +5398,12 @@ function buildInsertPayload(pending, schema) {
                 throw new Error(`Column '${col.name}' must be a number.`);
             }
             payload[col.name] = parsed;
+        } else if (col.datasheetType === "UUID") {
+            const trimmed = str.trim();
+            if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmed)) {
+                throw new Error(`Column '${col.name}' must be a valid UUID.`);
+            }
+            payload[col.name] = trimmed.toLowerCase();
         } else {
             payload[col.name] = str;
         }
@@ -5967,7 +5984,7 @@ function getCustomTypeDef(typeName) {
 
 function populateDatasheetTypeSelect(selectEl, selectedValue = "STRING") {
     if (!selectEl) return;
-    const builtins = ["STRING", "TEXT", "INTEGER", "DECIMAL", "BOOLEAN", "DATE", "TIMESTAMP", "JSON"];
+    const builtins = ["STRING", "TEXT", "INTEGER", "DECIMAL", "BOOLEAN", "DATE", "TIMESTAMP", "UUID", "JSON"];
     const customs = (state.datasheetTypes || []).filter(t => !t.builtIn && t.name);
     selectEl.innerHTML = "";
     for (const t of builtins) {
@@ -6599,6 +6616,7 @@ function previewSqlTypeForActiveDatasource(datasheetType) {
         case "BOOLEAN": return sqlite ? "INTEGER" : "BOOLEAN";
         case "DATE": return sqlite ? "TEXT" : "DATE";
         case "TIMESTAMP": return sqlite ? "TEXT" : "TIMESTAMP";
+        case "UUID": return "UUID";
         case "TEXT": return "TEXT";
         case "JSON": return postgres ? "JSONB" : "TEXT";
         case "BINARY": return postgres ? "BYTEA" : "BLOB";
@@ -12108,6 +12126,9 @@ function compareSqlResultValues(a, b, colType) {
         if (!Number.isNaN(na) && !Number.isNaN(nb)) {
             return na - nb;
         }
+    }
+    if (colType === "UUID") {
+        return String(a).toLowerCase().localeCompare(String(b).toLowerCase());
     }
     return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
 }

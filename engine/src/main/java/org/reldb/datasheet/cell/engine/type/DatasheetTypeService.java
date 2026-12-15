@@ -34,6 +34,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
@@ -61,6 +62,8 @@ public class DatasheetTypeService {
     }
 
     private static final Pattern SAFE_TYPE_NAME = Pattern.compile("[A-Za-z][A-Za-z0-9_-]*");
+    private static final Pattern UUID_PATTERN = Pattern.compile(
+            "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
     private static final Map<DatasheetType, DatasheetTypeDefinition> BUILTIN_TYPES = buildBuiltinTypes();
 
     private final String cellId;
@@ -87,6 +90,7 @@ public class DatasheetTypeService {
         map.put(DatasheetType.BOOLEAN, builtinDef(DatasheetType.BOOLEAN, "Logical true/false value", "BOOLEAN", null, "checkbox", "center"));
         map.put(DatasheetType.DATE, builtinDef(DatasheetType.DATE, "Calendar date (YYYY-MM-DD)", "DATE", null, "date", "left"));
         map.put(DatasheetType.TIMESTAMP, builtinDef(DatasheetType.TIMESTAMP, "Date and time timestamp", "TIMESTAMP", null, "datetime", "left"));
+        map.put(DatasheetType.UUID, builtinDef(DatasheetType.UUID, "Universally unique identifier (UUID)", "UUID", 36, "uuid", "left"));
         map.put(DatasheetType.JSON, builtinDef(DatasheetType.JSON, "Structured JSON object or array", "TEXT", null, "json", "left"));
         map.put(DatasheetType.BINARY, builtinDef(DatasheetType.BINARY, "Binary byte payload", "BLOB", null, "binary", "left"));
         return Map.copyOf(map);
@@ -258,6 +262,7 @@ public class DatasheetTypeService {
             case BOOLEAN -> sqlite ? "INTEGER" : "BOOLEAN";
             case DATE -> sqlite ? "TEXT" : "DATE";
             case TIMESTAMP -> sqlite ? "TEXT" : "TIMESTAMP";
+            case UUID -> "UUID";
             case TEXT -> "TEXT";
             case JSON -> postgres ? "JSONB" : "TEXT";
             case BINARY -> postgres ? "BYTEA" : "BLOB";
@@ -540,6 +545,18 @@ public class DatasheetTypeService {
                 customTypeName = schema.findColumn(colName).map(ColumnMetadata::customType).orElse(null);
             }
             if (customTypeName == null || customTypeName.isBlank() || isBuiltInName(customTypeName)) {
+                ColumnMetadata colMeta = schema == null ? null : schema.findColumn(colName).orElse(null);
+                DatasheetType builtInType = isBuiltInName(customTypeName)
+                        ? resolveBaseType(customTypeName)
+                        : (colMeta == null ? null : colMeta.datasheetType());
+                if (builtInType == DatasheetType.UUID) {
+                    DatasheetTypeResponse resp = validateBuiltIn(DatasheetType.UUID, entry.getValue());
+                    if (!resp.isValid() || !resp.isSuccess()) {
+                        return ValidationOutcome.invalid(colName,
+                                resp.getError() != null ? resp.getError() : "Validation failed for type UUID");
+                    }
+                    normalized.put(colName, resp.getNormalizedValue());
+                }
                 continue;
             }
             DatasheetTypeResponse resp = validateValue(
@@ -629,6 +646,10 @@ public class DatasheetTypeService {
             if (resp != null && resp.isSuccess()) {
                 return resp;
             }
+        }
+        if (def.builtIn() && def.baseType() == DatasheetType.UUID) {
+            UUID parsed = parseUuidOrNull(value);
+            return DatasheetTypeResponse.formatted(parsed != null ? parsed.toString() : String.valueOf(value).trim());
         }
         return DatasheetTypeResponse.formatted(String.valueOf(value));
     }
@@ -756,9 +777,44 @@ public class DatasheetTypeService {
         return DatasheetTypeResponse.valid(baseRes.getNormalizedValue());
     }
 
+    /**
+     * Parses a canonical 8-4-4-4-12 UUID value, returning {@code null} when absent or malformed.
+     */
+    public static UUID parseUuidOrNull(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof UUID u) {
+            return u;
+        }
+        String str = String.valueOf(value).trim();
+        if (str.isEmpty() || !UUID_PATTERN.matcher(str).matches()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(str);
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+    }
+
     private static DatasheetTypeResponse validateBuiltIn(DatasheetType type, Object value) {
         if (value == null) {
             return DatasheetTypeResponse.valid(null);
+        }
+        if (type == DatasheetType.UUID) {
+            if (value instanceof UUID u) {
+                return DatasheetTypeResponse.valid(u.toString());
+            }
+            String str = String.valueOf(value).trim();
+            if (str.isEmpty()) {
+                return DatasheetTypeResponse.valid(null);
+            }
+            UUID parsed = parseUuidOrNull(str);
+            if (parsed == null) {
+                return DatasheetTypeResponse.invalid("Invalid UUID value: '" + value + "'");
+            }
+            return DatasheetTypeResponse.valid(parsed.toString());
         }
         if (type == DatasheetType.INTEGER) {
             try {

@@ -11,6 +11,7 @@ import org.reldb.datasheet.cell.engine.rest.JsonPointerExtractor;
 import org.reldb.datasheet.cell.engine.rest.OpenApiImporter;
 import org.reldb.datasheet.cell.engine.rest.RestActionMapping;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceConfig;
+import org.reldb.datasheet.cell.sdk.DatasheetType;
 
 import java.util.List;
 import java.util.Map;
@@ -232,5 +233,65 @@ class RestEndpointUnitTest {
         } finally {
             System.clearProperty(key);
         }
+    }
+
+    @Test
+    void openApiImporterMapsUuidFormatToDatasheetTypeUuid() {
+        String yaml = """
+                openapi: 3.1.0
+                info:
+                  title: UUID API
+                  version: "1.0"
+                servers:
+                  - url: https://api.example.com
+                paths:
+                  /accounts:
+                    get:
+                      operationId: listAccounts
+                      responses:
+                        "200":
+                          description: OK
+                          content:
+                            application/json:
+                              schema:
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    id:
+                                      type: string
+                                      format: uuid
+                                    name:
+                                      type: string
+                    post:
+                      operationId: createAccount
+                      requestBody:
+                        content:
+                          application/json:
+                            schema:
+                              type: object
+                              properties:
+                                id:
+                                  type: string
+                                  format: uuid
+                      responses:
+                        "201":
+                          description: Created
+                """;
+        JsonNode spec = OpenApiImporter.parseSpec(yaml);
+        RestDatasourceConfig cfg = OpenApiImporter.fromOpenApi("uuid-api", null, "NONE", null, null, spec);
+        assertEquals(1, cfg.resources().size());
+        var idCol = cfg.resources().getFirst().columns().stream()
+                .filter(c -> "id".equals(c.name()))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(DatasheetType.UUID, idCol.datasheetType());
+
+        RestActionMapping createOp = cfg.operations().stream()
+                .filter(op -> "createAccount".equals(op.name()))
+                .findFirst()
+                .orElseThrow();
+        Map<?, ?> sampleBody = assertInstanceOf(Map.class, createOp.sampleBody());
+        assertEquals("00000000-0000-4000-8000-000000000000", sampleBody.get("id"));
     }
 }

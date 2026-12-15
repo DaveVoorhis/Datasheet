@@ -2929,6 +2929,62 @@ class WebUiPlaywrightTest {
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
     }
 
+    @Test
+    void createsUuidColumnTableAndValidatesNormalizesInUi() {
+        // 1. Verify UUID appears in the Types workbench built-in list & baseType dropdown
+        page.locator("#types-btn").click();
+        assertThat(page.locator("#types-modal")).isVisible();
+        assertThat(page.locator("#types-list .type-card[data-type-name=\"UUID\"]")).isVisible();
+        assertThat(page.locator("#type-base-select option[value=\"UUID\"]")).hasCount(1);
+        page.locator("#types-modal-close").click();
+
+        // 2. Create a table with a UUID primary key and label via the Create Table modal
+        page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] button[title*=\"inventory\"]",
+                new Page.LocatorOptions().setHasText("+ Table")).click();
+        page.locator("#table-name-input").fill("UuidDevices");
+        Locator pkRow = page.locator("#table-columns-list .col-spec-row").nth(0);
+        pkRow.locator("select.col-type-select").selectOption("UUID");
+        pkRow.locator("input.col-ai").uncheck();
+        page.locator("#table-columns-list .col-spec-row").nth(1).locator("input.col-name").fill("device_name");
+        page.locator("#table-create-submit").click();
+        assertThat(page.locator("#grid-title")).hasText("inventory / UuidDevices");
+        assertThat(page.locator("#grid-head tr.header-row")).containsText("UUID");
+
+        // 3. Add a nullable UUID column via Add Column modal and check DDL preview
+        page.locator("#add-column-btn").click();
+        page.locator("#add-col-name").fill("owner_uuid");
+        page.locator("#add-col-type").selectOption("UUID");
+        assertThat(page.locator("#add-col-ddl-preview")).containsText("\"owner_uuid\" UUID");
+        page.locator("#add-col-submit").click();
+        assertThat(page.locator("#add-column-modal")).not().isVisible();
+        assertThat(page.locator("#grid-head tr.header-row")).containsText("owner_uuid");
+
+        // 4. Attempting to commit an invalid UUID shows client/server validation error; valid uppercase UUID normalizes
+        Locator newRow = page.locator("#grid-body tr.new-row").first();
+        newRow.locator("input[data-col-name=\"id\"]").fill("not-a-uuid");
+        newRow.locator("input[data-col-name=\"device_name\"]").fill("Sensor-A");
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("valid UUID");
+
+        String rawUpperUuid = "550E8400-E29B-41D4-A716-446655440000";
+        String ownerUpperUuid = "123E4567-E89B-12D3-A456-426614174000";
+        newRow.locator("input[data-col-name=\"id\"]").fill(rawUpperUuid);
+        newRow.locator("input[data-col-name=\"owner_uuid\"]").fill(ownerUpperUuid);
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("Inserted 1 row(s)");
+        assertThat(page.locator("#grid-body tr:not(.new-row)").first()).containsText(rawUpperUuid.toLowerCase());
+        assertEquals(List.of(ownerUpperUuid.toLowerCase()), visibleCellValues("owner_uuid"));
+
+        // 5. Editing an existing UUID cell with an invalid value rejects on server (HTTP 422)
+        Locator existingOwner = page.locator("#grid-body tr:not(.new-row)").first()
+                .locator("input[data-col-name=\"owner_uuid\"]");
+        existingOwner.fill("bad-uuid");
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("Invalid UUID");
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
     private static BoundingBox requireBoundingBox(Locator locator) {
         BoundingBox box = locator.boundingBox();
         assertNotNull(box);

@@ -939,6 +939,12 @@ body {
     cursor: pointer;
 }
 
+.data-grid td.uuid-cell,
+.data-grid td.uuid-cell .cell-input {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+}
+
 .data-grid td.cell-readonly {
     color: #cbd5e1;
     white-space: nowrap;

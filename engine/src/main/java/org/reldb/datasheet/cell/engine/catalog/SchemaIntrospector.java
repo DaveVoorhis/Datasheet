@@ -416,6 +416,7 @@ public class SchemaIntrospector {
     public static DatasheetType mapType(int jdbcType, String nativeType) {
         if (nativeType != null) {
             String upper = nativeType.toUpperCase();
+            if (upper.contains("UUID") || upper.contains("UNIQUEIDENTIFIER")) return DatasheetType.UUID;
             if (upper.contains("JSON")) return DatasheetType.JSON;
             if (upper.contains("BOOL")) return DatasheetType.BOOLEAN;
             if (upper.contains("INT")) return DatasheetType.INTEGER;

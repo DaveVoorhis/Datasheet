@@ -11,6 +11,7 @@ import org.reldb.datasheet.cell.engine.catalog.PageCursor;
 import org.reldb.datasheet.cell.engine.config.EnvPlaceholderResolver;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.engine.execution.PluginHook;
+import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
 import org.reldb.datasheet.cell.sdk.CellResponse;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
@@ -33,6 +34,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -500,6 +502,9 @@ public class RestDataService {
         if (value instanceof Integer || value instanceof Long) return DatasheetType.INTEGER;
         if (value instanceof Number) return DatasheetType.DECIMAL;
         if (value instanceof Map<?, ?> || value instanceof List<?>) return DatasheetType.JSON;
+        if (value instanceof UUID || (value instanceof String s && DatasheetTypeService.parseUuidOrNull(s) != null)) {
+            return DatasheetType.UUID;
+        }
         return DatasheetType.STRING;
     }
 

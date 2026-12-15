@@ -33,6 +33,10 @@ class CellUriAndTypesTest {
         assertEquals("EMAIL", typed.customType());
         assertEquals(DatasheetType.STRING, typed.datasheetType());
         assertEquals("EMAIL", typed.effectiveTypeName());
+
+        ColumnMetadata uuidCol = new ColumnMetadata("external_id", "UUID", DatasheetType.UUID, false, true, false, 36, null);
+        assertEquals(DatasheetType.UUID, uuidCol.datasheetType());
+        assertEquals("UUID", uuidCol.effectiveTypeName());
     }
 
     @Test

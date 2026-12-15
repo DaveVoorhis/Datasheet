@@ -833,6 +833,68 @@ const HEARTBEAT_INTERVAL_MS = 2500;
 const HEARTBEAT_TIMEOUT_MS = 2000;
 const WS_CLOSE_PROBE_DELAY_MS = 850;
 
+function createFrontendClientId() {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+        return crypto.randomUUID();
+    }
+    return `fe-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+let frontendClientId = createFrontendClientId();
+let frontendCloseBeaconSent = false;
+/** @type {number|null} */
+let authKeepaliveTimerId = null;
+
+function stopAuthKeepaliveLoop() {
+    if (authKeepaliveTimerId !== null) {
+        window.clearInterval(authKeepaliveTimerId);
+        authKeepaliveTimerId = null;
+    }
+}
+
+function startAuthKeepaliveLoop() {
+    if (authKeepaliveTimerId !== null) return;
+    authKeepaliveTimerId = window.setInterval(() => {
+        if (state.unloading) return;
+        void fetch(`/api/v1/heartbeat?clientId=${encodeURIComponent(frontendClientId)}`, {
+            method: "GET",
+            cache: "no-store"
+        }).catch(() => {});
+    }, 15000);
+}
+
+async function notifyFrontendOpened() {
+    if (state.unloading) return;
+    try {
+        await fetch(`/api/v1/frontend/open?clientId=${encodeURIComponent(frontendClientId)}`, {
+            method: "POST",
+            cache: "no-store"
+        });
+    } catch {
+        // ignore; heartbeat or websocket will register once reachable
+    }
+}
+
+function notifyFrontendClosed() {
+    if (frontendCloseBeaconSent) return;
+    frontendCloseBeaconSent = true;
+    const url = `/api/v1/frontend/close?clientId=${encodeURIComponent(frontendClientId)}`;
+    try {
+        if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+            if (navigator.sendBeacon(url)) {
+                return;
+            }
+        }
+    } catch {
+        // fall back to keepalive fetch
+    }
+    try {
+        void fetch(url, { method: "POST", keepalive: true, cache: "no-store" });
+    } catch {
+        // ignore during unload
+    }
+}
+
 const heartbeatState = {
     /** @type {number|null} */
     timerId: null,
@@ -884,7 +946,7 @@ async function probeHeartbeatHttp() {
         timerId = window.setTimeout(() => ac.abort(), HEARTBEAT_TIMEOUT_MS);
     }
     try {
-        const res = await fetch("/api/v1/heartbeat", {
+        const res = await fetch(`/api/v1/heartbeat?clientId=${encodeURIComponent(frontendClientId)}`, {
             method: "GET",
             cache: "no-store",
             ...(controller ? { signal: controller.signal } : {})
@@ -1103,6 +1165,7 @@ function markConnectionRestored({ showOkBanner = false } = {}) {
     if (showOkBanner) {
         showBanner("ok", "Reconnected to Cell Engine.");
     }
+    void notifyFrontendOpened();
     if (state.liveStreamEnabled && !state.wsConn && !state.sseConn) {
         connectLiveStream();
     }
@@ -11145,8 +11208,10 @@ function connectSseFallback() {
     if (state.unloading || !state.liveStreamEnabled || connectionState.disconnected) return;
     closeLiveStream();
     if (typeof EventSource === "undefined") return;
-    const tokenQs = state.authToken ? `?token=${encodeURIComponent(state.authToken)}` : "";
-    const es = new EventSource(`/api/v1/stream/events${tokenQs}`);
+    const params = new URLSearchParams();
+    if (state.authToken) params.set("token", state.authToken);
+    params.set("clientId", frontendClientId);
+    const es = new EventSource(`/api/v1/stream/events?${params.toString()}`);
     state.sseConn = es;
     es.onopen = () => {
         state.streamTransport = "sse";
@@ -11198,8 +11263,10 @@ function connectLiveStream() {
     }
 
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const tokenQs = state.authToken ? `?token=${encodeURIComponent(state.authToken)}` : "";
-    const wsUrl = `${proto}//${window.location.host}/api/v1/ws/grid${tokenQs}`;
+    const params = new URLSearchParams();
+    if (state.authToken) params.set("token", state.authToken);
+    params.set("clientId", frontendClientId);
+    const wsUrl = `${proto}//${window.location.host}/api/v1/ws/grid?${params.toString()}`;
     let openedOnce = false;
     try {
         const ws = new WebSocket(wsUrl);
@@ -11414,6 +11481,7 @@ if (els.authSaveBtn) {
             return;
         }
         els.authModal.classList.add("hidden");
+        stopAuthKeepaliveLoop();
         await loadCellInfo();
         connectLiveStream();
         startHeartbeatLoop();
@@ -12462,13 +12530,29 @@ if (els.sqlSessionEditor) {
 
 window.addEventListener("beforeunload", () => {
     state.unloading = true;
+    stopAuthKeepaliveLoop();
     stopHeartbeatLoop();
     closeLiveStream();
+    notifyFrontendClosed();
 });
 window.addEventListener("pagehide", () => {
     state.unloading = true;
+    stopAuthKeepaliveLoop();
     stopHeartbeatLoop();
     closeLiveStream();
+    notifyFrontendClosed();
+});
+window.addEventListener("pageshow", (event) => {
+    if (event.persisted) {
+        state.unloading = false;
+        frontendClientId = createFrontendClientId();
+        frontendCloseBeaconSent = false;
+        void notifyFrontendOpened();
+        if (state.cellInfo) {
+            connectLiveStream();
+            startHeartbeatLoop();
+        }
+    }
 });
 
 // ==================== Browser-Style ds:// Location Bar & History ====================
@@ -13329,12 +13413,15 @@ if (els.locHomeBtn) {
 }
 
 async function bootstrapApp() {
+    void notifyFrontendOpened();
     const iam = await refreshIamStatus();
     if (iam?.authEnabled && !iam?.authenticated) {
         updateCellBadgeConnectionState();
+        startAuthKeepaliveLoop();
         openAuthModal("Authentication required. Paste a valid Bearer JWT token to continue.");
         return;
     }
+    stopAuthKeepaliveLoop();
     const loaded = await loadCellInfo();
     if (loaded) {
         connectLiveStream();

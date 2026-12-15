@@ -113,4 +113,21 @@ class CellEngineLaunchTest {
                 new String[]{"--open", "--mcp-stdio"},
                 Map.of()));
     }
+
+    @Test
+    void daemonModeDefaultsToFalseAndHonorsCliAndEnvFlags() {
+        assertFalse(CellEngineMain.isDaemonMode(new String[0], Map.of()));
+        assertTrue(CellEngineMain.isDaemonMode(new String[]{"--daemon"}, Map.of()));
+        assertTrue(CellEngineMain.isDaemonMode(new String[]{"--DAEMON"}, Map.of()));
+        assertTrue(CellEngineMain.isDaemonMode(new String[0], Map.of("DATASHEET_DAEMON", "true")));
+        assertFalse(CellEngineMain.isDaemonMode(
+                new String[]{"--no-daemon"},
+                Map.of("DATASHEET_DAEMON", "true")));
+        assertFalse(CellEngineMain.isDaemonMode(
+                new String[]{"--daemon", "--no-daemon"},
+                Map.of()));
+        assertTrue(CellEngineMain.isDaemonMode(
+                new String[]{"--no-daemon", "--daemon"},
+                Map.of()));
+    }
 }

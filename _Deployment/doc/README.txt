@@ -27,6 +27,7 @@ The Datasheet -- Distributed, database-agnostic, editable grid and polyglot logi
    --port <port>        HTTP listen port (default: 8080)
    --cell-id <id>       Cell identifier (default: local-cell)
    --noopen             Start headless without opening a browser
+   --daemon             Keep the backend running after the frontend closes
    --mcp-stdio          Run as a local MCP JSON-RPC 2.0 server over stdio
    --help               Display CLI options
 
@@ -36,7 +37,7 @@ For headless server deployments or MCP stdio integrations, use the scripts in
 the StandAloneServer archive:
 
    Datasheet.sh / Datasheet.cmd             Launch engine + open browser
-   DatasheetServer.sh / DatasheetServer.cmd Headless server (--noopen)
+   DatasheetServer.sh / DatasheetServer.cmd Headless daemon server (--noopen --daemon)
    DatasheetMcp.sh / DatasheetMcp.cmd       MCP stdio server (--mcp-stdio)
 
 Drop additional JDBC driver JARs into the lib/ directory to make them

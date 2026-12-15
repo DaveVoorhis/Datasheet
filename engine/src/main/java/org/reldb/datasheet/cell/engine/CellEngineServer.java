@@ -129,6 +129,8 @@ public class CellEngineServer implements AutoCloseable {
     private final GridEventBus eventBus;
     @Getter
     private final IamService iamService;
+    @Getter
+    private final FrontendSessionTracker frontendSessionTracker;
 
     private HttpServer httpServer;
     @Getter
@@ -143,6 +145,7 @@ public class CellEngineServer implements AutoCloseable {
                 : "jvm-container";
 
         this.vertx = Vertx.vertx();
+        this.frontendSessionTracker = new FrontendSessionTracker(vertx);
         this.eventBus = new GridEventBus(config.cellId());
         this.iamService = new IamService(config);
         this.catalog = new DatasourceCatalog();
@@ -251,9 +254,14 @@ public class CellEngineServer implements AutoCloseable {
         this.mcpService.setTypeService(typeService);
     }
 
+    public void setOnAllFrontendsClosed(Runnable onAllFrontendsClosed) {
+        frontendSessionTracker.setOnAllFrontendsClosed(onAllFrontendsClosed);
+    }
+
     public void start() throws Exception {
         String runtimeMode = config.workerBaseUrl() == null ? "jvm-inprocess" : "jvm-container";
         datasheetManager.initializeOnStartup(runtimeMode);
+        frontendSessionTracker.start();
 
         CellRouter cellRouter = new CellRouter(
                 config, catalog, restCatalog, externalDsCatalog, derivedCatalog, introspector,
@@ -269,6 +277,7 @@ public class CellEngineServer implements AutoCloseable {
         cellRouter.setProgrammaticDataService(programmaticDataService);
         cellRouter.setTypeService(typeService);
         cellRouter.setSqlSessionManager(sqlSessionManager);
+        cellRouter.setFrontendTracker(frontendSessionTracker);
 
         CompletableFuture<HttpServer> started = new CompletableFuture<>();
         vertx.createHttpServer()
@@ -340,6 +349,11 @@ public class CellEngineServer implements AutoCloseable {
 
     @Override
     public void close() {
+        try {
+            frontendSessionTracker.close();
+        } catch (Throwable e) {
+            log.warn("Error closing frontend session tracker", e);
+        }
         try {
             datasheetManager.persistActive();
         } catch (Throwable e) {

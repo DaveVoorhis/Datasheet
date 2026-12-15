@@ -16,6 +16,7 @@ import io.vertx.ext.web.handler.StaticHandler;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.cell.engine.FrontendSessionTracker;
 import org.reldb.datasheet.cell.engine.catalog.AddColumnRequest;
 import org.reldb.datasheet.cell.engine.catalog.CreateTableRequest;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
@@ -112,6 +113,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -174,6 +176,8 @@ public class CellRouter {
     private volatile DatasheetTypeService typeService;
     @Setter
     private volatile SqlSessionManager sqlSessionManager;
+    @Setter
+    private volatile FrontendSessionTracker frontendTracker;
 
     public Router build(Vertx vertx) {
         Router router = Router.router(vertx);
@@ -195,6 +199,8 @@ public class CellRouter {
         router.head("/api/v1/health").handler(this::handleHeartbeat);
         router.get("/api/v1/heartbeat").handler(this::handleHeartbeat);
         router.head("/api/v1/heartbeat").handler(this::handleHeartbeat);
+        router.post("/api/v1/frontend/open").handler(this::handleFrontendOpen);
+        router.post("/api/v1/frontend/close").handler(this::handleFrontendClose);
         router.get("/api/v1/iam/status").handler(this::handleIamStatus);
 
         // --- Offline IAM Authentication Middleware for /api/* and /endpoints* ---
@@ -455,6 +461,14 @@ public class CellRouter {
         router.post("/mcp/messages").blockingHandler(mcpHttp::handleLegacyMessages, false);
 
         // --- Dynamic Grid UI (Single Pane of Glass) ---
+        Handler<RoutingContext> pageLoadNotifier = ctx -> {
+            if (frontendTracker != null) {
+                frontendTracker.notePageLoad();
+            }
+            ctx.next();
+        };
+        router.get("/").handler(pageLoadNotifier);
+        router.get("/index.html").handler(pageLoadNotifier);
         router.route("/*").handler(StaticHandler.create("webroot").setCachingEnabled(false));
 
         router.errorHandler(500, ctx -> {
@@ -529,10 +543,61 @@ public class CellRouter {
     }
 
     private void handleHeartbeat(RoutingContext ctx) {
+        if (frontendTracker != null) {
+            String clientId = ctx.queryParams().get("clientId");
+            if (clientId != null && !clientId.isBlank()) {
+                frontendTracker.clientHeartbeat(clientId);
+            }
+        }
         ctx.response()
                 .setStatusCode(204)
                 .putHeader("Cache-Control", "no-store")
                 .end();
+    }
+
+    private void handleFrontendOpen(RoutingContext ctx) {
+        if (frontendTracker != null) {
+            String clientId = extractFrontendClientId(ctx);
+            if (clientId != null) {
+                frontendTracker.clientOpened(clientId);
+            }
+        }
+        ctx.response()
+                .setStatusCode(204)
+                .putHeader("Cache-Control", "no-store")
+                .end();
+    }
+
+    private void handleFrontendClose(RoutingContext ctx) {
+        if (frontendTracker != null) {
+            String clientId = extractFrontendClientId(ctx);
+            if (clientId != null) {
+                frontendTracker.clientClosed(clientId);
+            }
+        }
+        ctx.response()
+                .setStatusCode(204)
+                .putHeader("Cache-Control", "no-store")
+                .end();
+    }
+
+    private static String extractFrontendClientId(RoutingContext ctx) {
+        String queryClientId = ctx.queryParams().get("clientId");
+        if (queryClientId != null && !queryClientId.isBlank()) {
+            return queryClientId;
+        }
+        try {
+            String rawBody = ctx.body().asString();
+            if (rawBody != null && !rawBody.isBlank()) {
+                JsonNode node = JsonSupport.MAPPER.readTree(rawBody);
+                String bodyClientId = textOrNull(node, "clientId");
+                if (bodyClientId != null && !bodyClientId.isBlank()) {
+                    return bodyClientId;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
     private void handleIamStatus(RoutingContext ctx) {
@@ -684,6 +749,7 @@ public class CellRouter {
     private void handleSseEvents(RoutingContext ctx) {
         String dsFilter = ctx.queryParams().get("datasourceId");
         String tableFilter = ctx.queryParams().get("tableName");
+        String clientId = ctx.queryParams().get("clientId");
         IamPrincipal principal = ctx.get(CTX_PRINCIPAL);
         if (iamService != null && iamService.isAuthEnabled() && dsFilter != null && !dsFilter.isBlank()) {
             if (!iamService.hasTablePermission(principal, dsFilter, tableFilter == null ? "*" : tableFilter, "read")) {
@@ -698,6 +764,11 @@ public class CellRouter {
                 .putHeader("Cache-Control", "no-cache")
                 .putHeader("Connection", "keep-alive");
         resp.write("event: connected\ndata: {\"cellId\":\"" + config.cellId() + "\",\"status\":\"CONNECTED\"}\n\n");
+
+        AtomicBoolean socketClosed = new AtomicBoolean(false);
+        if (frontendTracker != null && clientId != null && !clientId.isBlank()) {
+            frontendTracker.socketConnected(clientId);
+        }
 
         GridEventBus.Subscription sub = eventBus.subscribe(event -> {
             if (event.matchesFilter(dsFilter, tableFilter)) {
@@ -729,6 +800,10 @@ public class CellRouter {
         Runnable cleanup = () -> {
             ctx.vertx().cancelTimer(keepaliveId);
             sub.close();
+            if (socketClosed.compareAndSet(false, true)
+                    && frontendTracker != null && clientId != null && !clientId.isBlank()) {
+                frontendTracker.socketDisconnected(clientId);
+            }
         };
         resp.closeHandler(v -> cleanup.run());
         resp.exceptionHandler(err -> cleanup.run());
@@ -738,6 +813,7 @@ public class CellRouter {
         IamPrincipal principal = ctx.get(CTX_PRINCIPAL);
         String initialDs = ctx.queryParams().get("datasourceId");
         String initialTable = ctx.queryParams().get("tableName");
+        String clientId = ctx.queryParams().get("clientId");
         PayloadCodec.Format initialFormat = PayloadCodec.parseFormat(ctx.queryParams().get("format"));
 
         if (iamService != null && iamService.isAuthEnabled() && initialDs != null && !initialDs.isBlank()) {
@@ -752,6 +828,10 @@ public class CellRouter {
         AtomicReference<PayloadCodec.Format> formatRef = new AtomicReference<>(initialFormat);
 
         ctx.request().toWebSocket().onSuccess(ws -> {
+            AtomicBoolean socketClosed = new AtomicBoolean(false);
+            if (frontendTracker != null && clientId != null && !clientId.isBlank()) {
+                frontendTracker.socketConnected(clientId);
+            }
             sendWsFrame(ws, formatRef.get(), Map.of(
                     "eventType", "CONNECTED",
                     "cellId", config.cellId(),
@@ -774,9 +854,16 @@ public class CellRouter {
             });
 
             ws.textMessageHandler(msg -> handleWsClientMessage(
-                    ws, principal, msg, dsFilterRef, tableFilterRef, formatRef));
-            ws.closeHandler(v -> sub.close());
-            ws.exceptionHandler(err -> sub.close());
+                    ws, principal, clientId, msg, dsFilterRef, tableFilterRef, formatRef));
+            Runnable onWsClose = () -> {
+                sub.close();
+                if (socketClosed.compareAndSet(false, true)
+                        && frontendTracker != null && clientId != null && !clientId.isBlank()) {
+                    frontendTracker.socketDisconnected(clientId);
+                }
+            };
+            ws.closeHandler(v -> onWsClose.run());
+            ws.exceptionHandler(err -> onWsClose.run());
         }).onFailure(err -> {
             if (!ctx.response().ended()) {
                 JsonSupport.sendError(ctx, 400, "WebSocket upgrade failed: " + err.getMessage());
@@ -787,6 +874,7 @@ public class CellRouter {
     private void handleWsClientMessage(
             io.vertx.core.http.ServerWebSocket ws,
             IamPrincipal principal,
+            String clientId,
             String rawMsg,
             AtomicReference<String> dsFilterRef,
             AtomicReference<String> tableFilterRef,
@@ -795,6 +883,9 @@ public class CellRouter {
             JsonNode node = JsonSupport.MAPPER.readTree(rawMsg);
             String type = textOrNull(node, "type");
             if ("ping".equalsIgnoreCase(type)) {
+                if (frontendTracker != null && clientId != null && !clientId.isBlank()) {
+                    frontendTracker.clientHeartbeat(clientId);
+                }
                 sendWsFrame(ws, formatRef.get(), Map.of("eventType", "PONG", "cellId", config.cellId()));
             } else if ("subscribe".equalsIgnoreCase(type)) {
                 String newDs = textOrNull(node, "datasourceId");

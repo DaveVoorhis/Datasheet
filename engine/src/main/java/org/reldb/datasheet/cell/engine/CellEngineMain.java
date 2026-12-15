@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Main entry point for starting a standalone Datasheet Cell Engine,
@@ -22,6 +23,9 @@ import java.util.concurrent.CountDownLatch;
  * <p>Automatically launches the default web browser once the HTTP server is
  * listening unless {@code --noopen} (or {@code DATASHEET_OPEN_BROWSER=false})
  * is specified, or {@code --mcp-stdio} mode is active.
+ *
+ * <p>By default, shuts down automatically once the frontend closes unless
+ * {@code --daemon} (or {@code DATASHEET_DAEMON=true}) is specified.
  */
 public final class CellEngineMain {
 
@@ -32,8 +36,16 @@ public final class CellEngineMain {
         }
 
         Map<String, String> env = System.getenv();
-        Properties sysProps = System.getProperties();
         boolean stdioMode = isStdioMode(args, env);
+        boolean shutdownByHook = run(args, env, System.getProperties());
+        if (!stdioMode && !shutdownByHook) {
+            System.exit(0);
+        }
+    }
+
+    static boolean run(String[] args, Map<String, String> env, Properties sysProps) throws Exception {
+        boolean stdioMode = isStdioMode(args, env);
+        boolean daemonMode = isDaemonMode(args, env);
         boolean openBrowser = !stdioMode && shouldOpenBrowser(args, env);
 
         InputStream protocolIn = System.in;
@@ -60,14 +72,16 @@ public final class CellEngineMain {
                 server.start();
                 new McpStdioTransport(server.getMcpService(), protocolIn, protocolOut).run();
             }
-            return;
+            return false;
         }
 
         CountDownLatch shutdownLatch = new CountDownLatch(1);
         CountDownLatch closedLatch = new CountDownLatch(1);
+        AtomicBoolean shutdownInitiatedByHook = new AtomicBoolean(false);
         try (CellEngineServer server = new CellEngineServer(config)) {
             CellConfig finalConfig = config;
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            Thread shutdownHook = new Thread(() -> {
+                shutdownInitiatedByHook.set(true);
                 log.info("Shutting down Datasheet Cell Engine '{}'...", finalConfig.cellId());
                 shutdownLatch.countDown();
                 try {
@@ -77,21 +91,53 @@ public final class CellEngineMain {
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
-            }, "cell-engine-shutdown"));
-            server.start();
-            if (openBrowser) {
-                registerDesktopLifecycleHandlers(server, shutdownLatch);
-                BrowserLauncher.openAsync(server.getSelfUrl());
+            }, "cell-engine-shutdown");
+            Runtime.getRuntime().addShutdownHook(shutdownHook);
+
+            if (!daemonMode) {
+                server.setOnAllFrontendsClosed(() -> {
+                    log.info("Frontend closed; shutting down Datasheet Cell Engine '{}'...", finalConfig.cellId());
+                    shutdownLatch.countDown();
+                });
             }
-            shutdownLatch.await();
+
+            try {
+                server.start();
+                if (openBrowser) {
+                    registerDesktopLifecycleHandlers(server, shutdownLatch);
+                    BrowserLauncher.openAsync(server.getSelfUrl());
+                }
+                shutdownLatch.await();
+            } finally {
+                try {
+                    Runtime.getRuntime().removeShutdownHook(shutdownHook);
+                } catch (IllegalStateException ignored) {
+                    // JVM shutdown already in progress.
+                }
+            }
         } finally {
             closedLatch.countDown();
         }
+        return shutdownInitiatedByHook.get();
     }
 
     static boolean isStdioMode(String[] args, Map<String, String> env) {
         return hasAnyFlag(args, "--mcp-stdio")
-                || Boolean.parseBoolean(env.getOrDefault("DATASHEET_MCP_STDIO", "false"));
+                || (env != null && Boolean.parseBoolean(env.getOrDefault("DATASHEET_MCP_STDIO", "false")));
+    }
+
+    static boolean isDaemonMode(String[] args, Map<String, String> env) {
+        boolean daemon = env != null && Boolean.parseBoolean(env.getOrDefault("DATASHEET_DAEMON", "false"));
+        if (args != null) {
+            for (String arg : args) {
+                if ("--daemon".equalsIgnoreCase(arg)) {
+                    daemon = true;
+                } else if ("--no-daemon".equalsIgnoreCase(arg) || "--nodaemon".equalsIgnoreCase(arg)) {
+                    daemon = false;
+                }
+            }
+        }
+        return daemon;
     }
 
     static boolean shouldOpenBrowser(String[] args, Map<String, String> env) {
@@ -123,8 +169,10 @@ public final class CellEngineMain {
                 });
             }
             if (desktop.isSupported(Desktop.Action.APP_EVENT_REOPENED)) {
-                desktop.addAppEventListener((AppReopenedListener) event ->
-                        BrowserLauncher.openAsync(server.getSelfUrl()));
+                desktop.addAppEventListener((AppReopenedListener) event -> {
+                    server.getFrontendSessionTracker().notePageLoad();
+                    BrowserLauncher.openAsync(server.getSelfUrl());
+                });
             }
         } catch (Throwable ignored) {
             // Desktop lifecycle integration is optional (e.g. headless or non-macOS environments).
@@ -143,6 +191,7 @@ public final class CellEngineMain {
                   --no-bootstrap         Do not seed demo Inventory datasheet when empty
                   --noopen, --no-open    Start without opening the default web browser
                   --open                 Force opening the default web browser on startup
+                  --daemon               Keep backend running after the frontend closes (env: DATASHEET_DAEMON)
                   --mcp-stdio            Run MCP JSON-RPC 2.0 server over stdin/stdout
                   -h, --help, -?         Show this help message
                 """);

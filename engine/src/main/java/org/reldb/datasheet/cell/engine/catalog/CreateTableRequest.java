@@ -1,5 +1,6 @@
 package org.reldb.datasheet.cell.engine.catalog;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -67,7 +68,7 @@ public record CreateTableRequest(
                 @JsonProperty("name") String name,
                 @JsonProperty("datasheetType") String rawDatasheetType,
                 @JsonProperty("primaryKey") boolean primaryKey,
-                @JsonProperty("autoIncrement") boolean autoIncrement,
+                @JsonProperty("autoIncrement") @JsonAlias("autoGenerate") boolean autoIncrement,
                 @JsonProperty("nullable") Boolean nullable,
                 @JsonProperty("defaultValue") String defaultValue,
                 @JsonProperty("references") ColumnReferenceSpec references,

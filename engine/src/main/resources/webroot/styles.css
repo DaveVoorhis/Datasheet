@@ -2444,8 +2444,8 @@ tr.virtual-spacer td {
 }
 
 .schema-col-row {
-    display: grid;
-    grid-template-columns: 135px 80px 1fr auto auto;
+    display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     align-items: center;
     padding: 6px 8px;
@@ -2456,11 +2456,29 @@ tr.virtual-spacer td {
 }
 
 .schema-col-name {
+    min-width: 110px;
+    max-width: 160px;
     font-weight: 600;
     color: var(--text);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.schema-col-row .schema-col-custom-type-select,
+.schema-col-row .schema-col-rename-input {
+    flex: 1 1 110px;
+    min-width: 90px;
+}
+
+.schema-col-autogen {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+    cursor: pointer;
 }
 
 .schema-col-row input {
@@ -2703,7 +2721,8 @@ tr.virtual-spacer td {
     word-break: break-word;
 }
 
-.cell-lookup-wrap {
+.cell-lookup-wrap,
+.cell-uuid-wrap {
     display: flex;
     align-items: center;
     gap: 2px;
@@ -2711,9 +2730,33 @@ tr.virtual-spacer td {
     min-width: 0;
 }
 
-.cell-lookup-wrap .cell-input {
+.cell-lookup-wrap .cell-input,
+.cell-uuid-wrap .cell-input {
     flex: 1;
     min-width: 0;
+}
+
+.cell-uuid-gen-btn {
+    flex-shrink: 0;
+    height: 22px;
+    padding: 0 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    color: var(--accent);
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.cell-uuid-gen-btn:hover {
+    background: rgba(56, 189, 248, 0.28);
+    border-color: var(--accent);
+    color: #e0f2fe;
 }
 
 .lookup-picker-btn {

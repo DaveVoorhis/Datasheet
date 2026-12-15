@@ -670,7 +670,12 @@ class WebUiPlaywrightTest {
         toggleBtn.click();
         assertThat(toggleBtn).hasText("Disable");
 
-        // 8. Delete/unshare via main content area Unshare button
+        // 8. Delete/unshare via main content area Unshare button (dismiss cancels, accept unshares)
+        page.onceDialog(Dialog::dismiss);
+        page.locator("#delete-exposed-btn").click();
+        assertThat(page.locator("#exposed-resources-nav .nav-item[data-resource-name=\"inv-shared\"]")).hasCount(1);
+
+        page.onceDialog(Dialog::accept);
         page.locator("#delete-exposed-btn").click();
         assertThat(page.locator("#banner")).containsText("Unshared ds:// resource 'inv-shared'");
         assertThat(page.locator("#exposed-resources-nav .nav-item[data-resource-name=\"inv-shared\"]")).hasCount(0);
@@ -1247,16 +1252,27 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#grid-head tr.header-row")).containsText("title");
 
         Locator tempColRow = page.locator("#schema-columns-list .schema-col-row[data-column-name=\"temp_col\"]");
+        page.onceDialog(Dialog::dismiss);
+        tempColRow.locator("button.btn-danger-mini").click();
+        assertThat(page.locator("#schema-columns-list .schema-col-row[data-column-name=\"temp_col\"]")).hasCount(1);
+
+        page.onceDialog(Dialog::accept);
         tempColRow.locator("button.btn-danger-mini").click();
         assertThat(page.locator("#grid-head tr.header-row")).not().containsText("temp_col");
 
-        // 4. Rename table ScratchItems -> RenamedItems, then Drop table
+        // 4. Rename table ScratchItems -> RenamedItems, then Drop table (dismiss keeps table, accept drops)
         page.locator("#schema-rename-table-input").fill("RenamedItems");
         page.locator("#schema-rename-table-submit").click();
         assertThat(page.locator("#schema-modal")).not().isVisible();
         assertThat(page.locator("#grid-title")).hasText("inventory / RenamedItems");
 
         page.locator("#manage-schema-btn").click();
+        page.onceDialog(Dialog::dismiss);
+        page.locator("#schema-drop-table-btn").click();
+        assertThat(page.locator("#schema-modal")).isVisible();
+        assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:RenamedItems\"]")).hasCount(1);
+
+        page.onceDialog(Dialog::accept);
         page.locator("#schema-drop-table-btn").click();
         assertThat(page.locator("#schema-modal")).not().isVisible();
         assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:RenamedItems\"]")).hasCount(0);
@@ -2143,6 +2159,7 @@ class WebUiPlaywrightTest {
         // 2. Open Schema Modal -> Drop 'temp_note' column
         page.locator("#manage-schema-btn").click();
         assertThat(page.locator("#schema-modal")).isVisible();
+        page.onceDialog(Dialog::accept);
         page.locator("#schema-columns-list .schema-col-row[data-column-name=\"temp_note\"] button",
                 new Page.LocatorOptions().setHasText("Drop")).click();
         assertThat(page.locator("#schema-columns-list .schema-col-row[data-column-name=\"temp_note\"]")).hasCount(0);
@@ -2155,6 +2172,7 @@ class WebUiPlaywrightTest {
                 new Page.LocatorOptions().setHasText("DROP_COLUMN")).first();
         assertThat(dropCard).isVisible();
         assertThat(dropCard).containsText("Archived");
+        page.onceDialog(Dialog::accept);
         dropCard.locator("button", new Locator.LocatorOptions().setHasText("Revert (Restore)")).click();
 
         // Audit immediately flags REVERSION_DATA_LOSS_RISK & restored row count banner appears
@@ -2169,6 +2187,11 @@ class WebUiPlaywrightTest {
         // 4. Re-open Migrations tab, click Prune Reversions & Export Clean XML
         page.locator("#manage-schema-btn").click();
         page.locator("#schema-tab-btn-migrations").click();
+        page.onceDialog(Dialog::dismiss);
+        page.locator("#schema-mig-prune-btn").click();
+        assertThat(page.locator("#schema-mig-audit-summary")).containsText("BLOCKED");
+
+        page.onceDialog(Dialog::accept);
         page.locator("#schema-mig-prune-btn").click();
         assertThat(page.locator("#schema-mig-audit-summary")).containsText("SAFE TO DEPLOY");
 
@@ -2782,6 +2805,11 @@ class WebUiPlaywrightTest {
         page.locator("#sql-include-all-btn").click();
         assertThat(page.locator("#sql-test-result")).containsText("Automatically including all 2 existing table(s)");
 
+        page.onceDialog(Dialog::dismiss);
+        page.locator("#sql-delete-btn").click();
+        assertThat(page.locator("#sql-modal")).isVisible();
+
+        page.onceDialog(Dialog::accept);
         page.locator("#sql-delete-btn").click();
         assertThat(page.locator("#sql-modal")).not().isVisible();
         assertThat(page.locator("#sql-nav .tree-group[data-group-key=\"sql:crm-extra\"]")).hasCount(0);
@@ -3051,6 +3079,108 @@ class WebUiPlaywrightTest {
         existingOwner.fill("bad-uuid");
         page.locator("#commit-btn").click();
         assertThat(page.locator("#banner")).containsText("Invalid UUID");
+        page.locator("#discard-btn").click();
+
+        // 6. On manual UUID PK table, clicking inline Gen button generates a valid UUID v4 and allows insert
+        Locator manualNewRow = page.locator("#grid-body tr.new-row").first();
+        Locator genBtn = manualNewRow.locator("button.cell-uuid-gen-btn");
+        assertThat(genBtn).isVisible();
+        genBtn.click();
+        String clientGenUuid = manualNewRow.locator("input[data-col-name=\"id\"]").inputValue();
+        assertTrue(clientGenUuid.matches("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"),
+                "Expected generated UUID v4, got: " + clientGenUuid);
+        manualNewRow.locator("input[data-col-name=\"device_name\"]").fill("Sensor-ClientGen");
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("Inserted 1 row(s)");
+        assertThat(page.locator("#grid-body")).containsText(clientGenUuid);
+
+        // 7. Toggle Auto UUID ON in Schema modal for UuidDevices -> placeholder becomes (auto UUID) and insert without id works
+        page.locator("#manage-schema-btn").click();
+        assertThat(page.locator("#schema-modal")).isVisible();
+        Locator autoCb = page.locator("#schema-columns-list .schema-col-row[data-column-name=\"id\"] input.schema-col-autogen-cb");
+        assertThat(autoCb).isVisible();
+        assertThat(autoCb).not().isChecked();
+        autoCb.check();
+        assertThat(page.locator("#schema-columns-list .schema-col-row[data-column-name=\"id\"]")).containsText("UUID·PK·Auto");
+        page.locator("#schema-modal-close").click();
+
+        Locator autoRowAfterToggle = page.locator("#grid-body tr.new-row").first();
+        assertEquals("(auto UUID)", autoRowAfterToggle.locator("input[data-col-name=\"id\"]").getAttribute("placeholder"));
+        autoRowAfterToggle.locator("input[data-col-name=\"device_name\"]").fill("Sensor-ToggledAuto");
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("Inserted 1 row(s)");
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(3);
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void createsAutoGeneratedUuidPrimaryKeyTableAndConfirmsDestructiveActionsInUi() {
+        // 1. Create a table with AutoGen UUID PK (label switches to AutoGen when UUID is selected, checkbox remains checked)
+        page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] button[title*=\"inventory\"]",
+                new Page.LocatorOptions().setHasText("+ Table")).click();
+        assertThat(page.locator("#table-modal")).isVisible();
+        page.locator("#table-name-input").fill("AutoUuidItems");
+
+        Locator pkRow = page.locator("#table-columns-list .col-spec-row").nth(0);
+        pkRow.locator("select.col-type-select").selectOption("UUID");
+        assertThat(pkRow.locator(".col-ai-text")).hasText("AutoGen");
+        assertThat(pkRow.locator("input.col-ai")).isChecked();
+        page.locator("#table-columns-list .col-spec-row").nth(1).locator("input.col-name").fill("title");
+        page.locator("#table-create-submit").click();
+        assertThat(page.locator("#table-modal")).not().isVisible();
+        assertThat(page.locator("#grid-title")).hasText("inventory / AutoUuidItems");
+
+        // 2. Insert a row leaving id blank -> server auto-generates UUID v4 primary key
+        Locator newRow = page.locator("#grid-body tr.new-row").first();
+        assertEquals("(auto UUID)", newRow.locator("input[data-col-name=\"id\"]").getAttribute("placeholder"));
+        newRow.locator("input[data-col-name=\"title\"]").fill("Auto-Generated Item");
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("Inserted 1 row(s)");
+
+        Locator savedRow = page.locator("#grid-body tr:not(.new-row)").first();
+        String serverUuid = savedRow.locator("td.uuid-cell").first().innerText().trim();
+        assertTrue(serverUuid.matches("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"),
+                "Expected server-generated UUID v4, got: " + serverUuid);
+        assertEquals("Auto-Generated Item", savedRow.locator("input[data-col-name=\"title\"]").inputValue());
+
+        // 3. Verify confirmation prompts guard Delete View, Remove Type, Unlink REST, and SQL Session Rollback
+        page.locator("#derived-nav .nav-item[data-nav-key=\"views:low-stock-alerts\"]").click();
+        page.locator("#edit-derived-btn").click();
+        assertThat(page.locator("#derive-modal")).isVisible();
+        page.onceDialog(Dialog::dismiss);
+        page.locator("#derive-delete-btn").click();
+        assertThat(page.locator("#derive-modal")).isVisible();
+        assertThat(page.locator("#derived-nav .nav-item[data-nav-key=\"views:low-stock-alerts\"]")).hasCount(1);
+        page.locator("#derive-modal-close").click();
+
+        page.locator("#rest-nav .nav-item[data-nav-key=\"rest:inventory-api:Items\"]").click();
+        page.locator("#edit-rest-btn").click();
+        assertThat(page.locator("#edit-rest-modal")).isVisible();
+        page.onceDialog(Dialog::dismiss);
+        page.locator("#edit-rest-delete-btn").click();
+        assertThat(page.locator("#edit-rest-modal")).isVisible();
+        page.locator("#edit-rest-close").click();
+
+        page.locator("#types-btn").click();
+        assertThat(page.locator("#types-modal")).isVisible();
+        page.onceDialog(Dialog::dismiss);
+        page.locator("#types-list .type-card[data-type-name=\"EMAIL\"] button",
+                new Page.LocatorOptions().setHasText("Remove")).click();
+        assertThat(page.locator("#types-list .type-card[data-type-name=\"EMAIL\"]")).hasCount(1);
+        page.locator("#types-modal-close").click();
+
+        page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] button.sql-session-open-btn").click();
+        page.locator("#sql-session-editor").fill("BEGIN; INSERT INTO Inventory (sku, name, category, price, stock, status) VALUES ('SKU-RB', 'Rollback Check', 'Hardware', 10, 1, 'Active');");
+        page.locator("#sql-session-run-btn").click();
+        assertThat(page.locator("#sql-session-rollback-btn")).isVisible();
+        page.onceDialog(Dialog::dismiss);
+        page.locator("#sql-session-rollback-btn").click();
+        assertThat(page.locator("#sql-session-tx-badge")).isVisible();
+        page.onceDialog(Dialog::accept);
+        page.locator("#sql-session-rollback-btn").click();
+        assertThat(page.locator("#sql-session-status")).containsText("Transaction rolled back");
+        page.locator("#sql-session-close-btn").click();
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
     }

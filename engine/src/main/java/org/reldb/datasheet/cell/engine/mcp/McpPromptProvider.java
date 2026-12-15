@@ -59,7 +59,7 @@ public class McpPromptProvider {
 
                         Steps:
                         1. %s
-                        2. Design a clean table schema using DatasheetType values (STRING, TEXT, INTEGER, DECIMAL, BOOLEAN, DATE, TIMESTAMP, UUID, JSON) and an auto-increment primary key column (e.g. `id`), OR combine existing datasources with `create_derived_datasource` (kind=`SQL_QUERY` or `CROSS_SOURCE_SQL`, materialized/editable if needed).
+                        2. Design a clean table schema using DatasheetType values (STRING, TEXT, INTEGER, DECIMAL, BOOLEAN, DATE, TIMESTAMP, UUID, JSON) and an auto-increment INTEGER or auto-generated UUID primary key column (e.g. `id`), OR combine existing datasources with `create_derived_datasource` (kind=`SQL_QUERY` or `CROSS_SOURCE_SQL`, materialized/editable if needed).
                         3. Call `create_table` (and `manage_table_schema` / `edit_datasource` to evolve schemas/settings) or `create_derived_datasource`.
                         4. Optionally seed starter rows via `insert_row` and expose CRUD routes via `manage_endpoint` (TABLE_RESOURCE) or share via `expose_resource`.
                         """.formatted(purpose, targetHint);

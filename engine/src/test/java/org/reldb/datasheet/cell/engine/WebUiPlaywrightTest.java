@@ -101,7 +101,7 @@ class WebUiPlaywrightTest {
 
         page.navigate(baseUrl + "/");
         try {
-            assertThat(page.locator("#grid-title")).hasText("inventory-sqlite / Inventory");
+            assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
             assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(4);
         } catch (AssertionError err) {
             throw new AssertionError(err.getMessage() + " | pageErrors=" + pageErrors, err);
@@ -395,7 +395,7 @@ class WebUiPlaywrightTest {
 
         // 2. Switch back to Inventory and add a column via + Add Column modal
         page.locator("#sql-nav .nav-item", new Page.LocatorOptions().setHasText("Inventory")).click();
-        assertThat(page.locator("#grid-title")).hasText("inventory-sqlite / Inventory");
+        assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
 
         page.locator("#add-column-btn").click();
         assertThat(page.locator("#add-column-modal")).isVisible();
@@ -439,7 +439,7 @@ class WebUiPlaywrightTest {
         Locator ordersNav = page.locator("#sql-nav .nav-item", new Page.LocatorOptions().setHasText("LargeOrders"));
         assertThat(ordersNav).isVisible();
         ordersNav.click();
-        assertThat(page.locator("#grid-title")).hasText("inventory-sqlite / LargeOrders");
+        assertThat(page.locator("#grid-title")).hasText("inventory / LargeOrders");
 
         // 1. Default mode is Explicit Pagination ("Pages")
         assertThat(page.locator("#mode-pages-btn")).hasClass(Pattern.compile(".*active.*"));
@@ -545,14 +545,14 @@ class WebUiPlaywrightTest {
 
     @Test
     void sharesDatasourceAndLinksExternalDsResourceViaUi() {
-        // 1. Share active datasource (inventory-sqlite) via toolbar Share ds:// button + interactive table chip
+        // 1. Share active datasource (inventory) via toolbar Share ds:// button + interactive table chip
         Locator toolbarShareBtn = page.locator("#share-active-ds-btn");
         assertThat(toolbarShareBtn).isVisible();
         assertThat(toolbarShareBtn).hasText("Share ds://");
         toolbarShareBtn.click();
 
         assertThat(page.locator("#expose-resource-modal")).isVisible();
-        assertThat(page.locator("#expose-datasource-select")).hasValue("inventory-sqlite");
+        assertThat(page.locator("#expose-datasource-select")).hasValue("inventory");
         page.locator("#expose-resource-name").fill("inv-shared");
         Locator inventoryChip = page.locator("#expose-tables-picker .table-chip[data-table=\"Inventory\"]");
         assertThat(inventoryChip).isVisible();
@@ -673,8 +673,8 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#banner")).containsText("Unshared ds:// resource 'inv-shared'");
         assertThat(page.locator("#exposed-resources-nav .nav-item[data-resource-name=\"inv-shared\"]")).hasCount(0);
 
-        page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory-sqlite:Inventory\"]").click();
-        assertThat(page.locator("#grid-title")).hasText("inventory-sqlite / Inventory");
+        page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Inventory\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
         assertEquals("99", page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"stock\"]").inputValue());
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
@@ -710,7 +710,7 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#grid-subtitle")).containsText("Read-Only");
         assertThat(page.locator("#add-row-btn")).not().isVisible();
         assertThat(page.locator("#grid-body tr.new-row")).hasCount(0);
-        assertThat(page.locator("#grid-body")).containsText("inventory-sqlite");
+        assertThat(page.locator("#grid-body")).containsText("inventory");
         assertThat(page.locator("#grid-body")).containsText("cell:system");
 
         // 3b. Open writable Datasheets system table -> create, rename, and delete a Datasheet row
@@ -804,10 +804,10 @@ class WebUiPlaywrightTest {
         assertThat(connModal).isVisible();
         assertThat(connModal).hasClass(Pattern.compile(".*\\bmodal-connection\\b.*"));
         assertThat(page.locator("#conn-modal-title")).hasText("Connection to Cell Engine Lost");
-        assertThat(page.locator("#conn-error-summary")).containsText("Commit changes to inventory-sqlite / Inventory");
+        assertThat(page.locator("#conn-error-summary")).containsText("Commit changes to inventory / Inventory");
         assertThat(page.locator("#conn-pending-warning")).isVisible();
         assertThat(page.locator("#conn-pending-warning")).containsText("1 unsaved grid change(s)");
-        assertThat(page.locator("#conn-detail-request")).containsText("PATCH /api/v1/datasources/inventory-sqlite/tables/Inventory/rows/");
+        assertThat(page.locator("#conn-detail-request")).containsText("PATCH /api/v1/datasources/inventory/tables/Inventory/rows/");
         assertThat(page.locator("#cell-badge")).containsText("Offline");
         assertThat(page.locator("#cell-badge")).hasClass(Pattern.compile(".*\\bbadge-error\\b.*"));
 
@@ -924,7 +924,7 @@ class WebUiPlaywrightTest {
 
         // 4. Switch back to 'default' via sidebar dropdown
         page.locator("#datasheet-select").selectOption("default");
-        assertThat(page.locator("#grid-title")).hasText("inventory-sqlite / Inventory");
+        assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
         assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(4);
 
         // 5. Open Manage modal -> Export ops-ws -> Delete inactive ops-ws
@@ -1204,10 +1204,10 @@ class WebUiPlaywrightTest {
 
     @Test
     void editsSqlConnectionAndManagesTableSchemaViaUi() {
-        // 1. Edit inventory-sqlite connection via item panel -> toggle readOnly ON, save, verify Read-Only, then toggle OFF
+        // 1. Edit inventory connection via item panel -> toggle readOnly ON, save, verify Read-Only, then toggle OFF
         page.locator("#edit-sql-btn").click();
         assertThat(page.locator("#sql-modal")).isVisible();
-        assertThat(page.locator("#sql-modal-title")).containsText("Edit SQL Datasource · inventory-sqlite");
+        assertThat(page.locator("#sql-modal-title")).containsText("Edit SQL Datasource · inventory");
         assertThat(page.locator("#sql-id")).isDisabled();
 
         page.locator("#sql-readonly").check();
@@ -1221,13 +1221,13 @@ class WebUiPlaywrightTest {
         page.locator("#sql-connect-submit").click();
         assertThat(page.locator("#add-row-btn")).isVisible();
 
-        // 2. Create a scratch table via "+ Table" on inventory-sqlite so we can exercise rename/drop column & rename/drop table
-        page.locator("#sql-nav button[title*=\"inventory-sqlite\"]", new Page.LocatorOptions().setHasText("+ Table")).click();
+        // 2. Create a scratch table via "+ Table" on inventory so we can exercise rename/drop column & rename/drop table
+        page.locator("#sql-nav button[title*=\"inventory\"]", new Page.LocatorOptions().setHasText("+ Table")).click();
         assertThat(page.locator("#table-modal")).isVisible();
         page.locator("#table-name-input").fill("ScratchItems");
         page.locator("#table-create-submit").click();
         assertThat(page.locator("#table-modal")).not().isVisible();
-        assertThat(page.locator("#grid-title")).hasText("inventory-sqlite / ScratchItems");
+        assertThat(page.locator("#grid-title")).hasText("inventory / ScratchItems");
         assertThat(page.locator("#manage-schema-btn")).isVisible();
 
         // 3. Add a temporary column, then rename 'name' -> 'title' and drop 'temp_col' in Schema modal
@@ -1251,12 +1251,12 @@ class WebUiPlaywrightTest {
         page.locator("#schema-rename-table-input").fill("RenamedItems");
         page.locator("#schema-rename-table-submit").click();
         assertThat(page.locator("#schema-modal")).not().isVisible();
-        assertThat(page.locator("#grid-title")).hasText("inventory-sqlite / RenamedItems");
+        assertThat(page.locator("#grid-title")).hasText("inventory / RenamedItems");
 
         page.locator("#manage-schema-btn").click();
         page.locator("#schema-drop-table-btn").click();
         assertThat(page.locator("#schema-modal")).not().isVisible();
-        assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory-sqlite:RenamedItems\"]")).hasCount(0);
+        assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:RenamedItems\"]")).hasCount(0);
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
     }
@@ -1290,7 +1290,7 @@ class WebUiPlaywrightTest {
                 "status", "Active"));
         try (HttpClient http = HttpClient.newHttpClient()) {
             HttpResponse<String> resp = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/inventory-sqlite/tables/Inventory/rows"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString(payload))
                             .build(),
@@ -1367,7 +1367,7 @@ class WebUiPlaywrightTest {
 
             assertThat(authPage.locator("#auth-modal")).not().isVisible();
             assertThat(authPage.locator("#auth-status-btn")).containsText("ui-admin");
-            assertThat(authPage.locator("#grid-title")).hasText("inventory-sqlite / Inventory");
+            assertThat(authPage.locator("#grid-title")).hasText("inventory / Inventory");
             assertThat(authPage.locator("#grid-body tr:not(.new-row)")).hasCount(4);
             assertThat(authPage.locator("#stream-status-pill")).containsText("Live: WS");
 
@@ -1401,7 +1401,7 @@ class WebUiPlaywrightTest {
 
         // Reload preserves maximised grid state
         page.reload();
-        assertThat(page.locator("#grid-title")).hasText("inventory-sqlite / Inventory");
+        assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
         assertThat(appShell).hasClass(Pattern.compile(".*sidebar-collapsed.*"));
         assertThat(sidebar).not().isVisible();
         assertThat(toggleBtn).hasAttribute("aria-expanded", "false");
@@ -1444,7 +1444,7 @@ class WebUiPlaywrightTest {
 
         page.reload();
         page.locator("#sql-nav .nav-item", new Page.LocatorOptions().setHasText("WideLedger")).click();
-        assertThat(page.locator("#grid-title")).hasText("inventory-sqlite / WideLedger");
+        assertThat(page.locator("#grid-title")).hasText("inventory / WideLedger");
 
         // Verify no right-side add-column or row-action columns exist: 1 left control column + 10 data columns = 11 headers
         assertThat(page.locator("#grid-head tr.header-row th")).hasCount(11);
@@ -1557,7 +1557,7 @@ class WebUiPlaywrightTest {
 
         page.reload();
         page.locator("#sql-nav .nav-item", new Page.LocatorOptions().setHasText("TallRoster")).click();
-        assertThat(page.locator("#grid-title")).hasText("inventory-sqlite / TallRoster");
+        assertThat(page.locator("#grid-title")).hasText("inventory / TallRoster");
         assertThat(page.locator("#grid-body tr.new-row")).hasCount(1);
         assertThat(page.locator("#commit-btn")).hasText("Commit Changes (0)");
 
@@ -1861,7 +1861,7 @@ class WebUiPlaywrightTest {
 
     @Test
     void preservesSortFilterAndSearchStateWhenSwitchingBetweenDatasourceViews() {
-        // 1. On inventory-sqlite / Inventory: sort by price DESC, apply column filter and global search
+        // 1. On inventory / Inventory: sort by price DESC, apply column filter and global search
         Locator priceHeader = page.locator("#grid-head tr.header-row th.sortable-col",
                 new Page.LocatorOptions().setHasText("price"));
         priceHeader.click(); // ASC
@@ -1883,9 +1883,9 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#grid-title")).hasText("cell:system / Datasources");
         assertThat(page.locator("#grid-search-input")).hasValue("");
 
-        // 3. Switch back to inventory-sqlite / Inventory -> sort order, column filter, and global search are restored!
-        page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory-sqlite:Inventory\"]").click();
-        assertThat(page.locator("#grid-title")).hasText("inventory-sqlite / Inventory");
+        // 3. Switch back to inventory / Inventory -> sort order, column filter, and global search are restored!
+        page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Inventory\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
 
         Locator restoredPriceHeader = page.locator("#grid-head tr.header-row th.sortable-col",
                 new Page.LocatorOptions().setHasText("price"));
@@ -1905,7 +1905,7 @@ class WebUiPlaywrightTest {
     @Test
     void createsCompositeForeignKeyTableAndPopulatesGridWithAutomaticFkLookupPickers() {
         // 1. Create parent table 'Teams' with composite PK (org_id, team_code) via UI Create Table modal
-        page.locator("#sql-nav button[title=\"Create a new table in inventory-sqlite\"]").click();
+        page.locator("#sql-nav button[title=\"Create a new table in inventory\"]").click();
         assertThat(page.locator("#table-modal")).isVisible();
         page.locator("#table-name-input").fill("Teams");
 
@@ -1924,7 +1924,7 @@ class WebUiPlaywrightTest {
 
         page.locator("#table-create-submit").click();
         assertThat(page.locator("#table-modal")).not().isVisible();
-        assertThat(page.locator("#grid-title")).hasText("inventory-sqlite / Teams");
+        assertThat(page.locator("#grid-title")).hasText("inventory / Teams");
 
         // Insert two team rows via Grid pending insert
         Locator newTeamRow = page.locator("#grid-body tr.new-row").first();
@@ -1941,7 +1941,7 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(2);
 
         // 2. Create child table 'Members' with composite FK -> Teams(org_id, team_code) ON DELETE CASCADE via UI
-        page.locator("#sql-nav button[title=\"Create a new table in inventory-sqlite\"]").click();
+        page.locator("#sql-nav button[title=\"Create a new table in inventory\"]").click();
         assertThat(page.locator("#table-modal")).isVisible();
         page.locator("#table-name-input").fill("Members");
 
@@ -1970,7 +1970,7 @@ class WebUiPlaywrightTest {
         } catch (AssertionError err) {
             throw new AssertionError(err.getMessage() + " | tableCreateError=" + page.locator("#table-create-error").textContent() + " | banner=" + page.locator("#banner").textContent(), err);
         }
-        assertThat(page.locator("#grid-title")).hasText("inventory-sqlite / Members");
+        assertThat(page.locator("#grid-title")).hasText("inventory / Members");
 
         // 3. Verify Schema modal lists the composite FK
         page.locator("#manage-schema-btn").click();
@@ -2119,7 +2119,7 @@ class WebUiPlaywrightTest {
 
         // 1. Initial resource displays its ds:// URI in the location blank and populates autocomplete datalist
         assertThat(locationInput).isVisible();
-        assertThat(locationInput).hasValue("ds://ui-test-cell/inventory-sqlite/Inventory");
+        assertThat(locationInput).hasValue("ds://ui-test-cell/inventory/Inventory");
         assertThat(backBtn).isDisabled();
         assertThat(forwardBtn).isDisabled();
 
@@ -2132,7 +2132,7 @@ class WebUiPlaywrightTest {
                 .toList();
         assertTrue(datalistValues.contains("ds://ui-test-cell/datasheets/default"),
                 "Expected default datasheet URI in datalist: " + datalistValues);
-        assertTrue(datalistValues.contains("ds://ui-test-cell/inventory-sqlite/Inventory"),
+        assertTrue(datalistValues.contains("ds://ui-test-cell/inventory/Inventory"),
                 "Expected Inventory table URI in datalist: " + datalistValues);
         assertTrue(datalistValues.contains("ds://ui-test-cell/cell:system/Endpoints"),
                 "Expected Endpoints URI in datalist: " + datalistValues);
@@ -2159,8 +2159,8 @@ class WebUiPlaywrightTest {
         assertThat(forwardBtn).isEnabled();
 
         backBtn.click();
-        assertThat(page.locator("#grid-title")).hasText("inventory-sqlite / Inventory");
-        assertThat(locationInput).hasValue("ds://ui-test-cell/inventory-sqlite/Inventory");
+        assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
+        assertThat(locationInput).hasValue("ds://ui-test-cell/inventory/Inventory");
 
         forwardBtn.click();
         assertThat(page.locator("#grid-title")).hasText("git:cell-logic / Commits");
@@ -2194,8 +2194,8 @@ class WebUiPlaywrightTest {
         locationInput.fill("ds://ui-test-cell/datasheets/default");
         locationInput.press("Enter");
         assertThat(page.locator("#datasheet-select")).hasValue("default");
-        assertThat(page.locator("#grid-title")).hasText("inventory-sqlite / Inventory");
-        assertThat(locationInput).hasValue("ds://ui-test-cell/inventory-sqlite/Inventory");
+        assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
+        assertThat(locationInput).hasValue("ds://ui-test-cell/inventory/Inventory");
 
         // 8. Scoped datasheet + resource ds:// URI switches datasheet AND opens the scoped system table
         locationInput.fill("ds://ui-test-cell/datasheets/ops-ws/cell:system/Datasheets");
@@ -2220,7 +2220,7 @@ class WebUiPlaywrightTest {
     void locationBarOpensLocalSharedAndRemotePeerDsResourcesViaUris() throws Exception {
         Locator locationInput = page.locator("#ds-location-input");
 
-        // 1. Share local inventory-sqlite as 'local-inv' and verify location bar reflects exposed URI & card Open button works
+        // 1. Share local inventory as 'local-inv' and verify location bar reflects exposed URI & card Open button works
         page.locator("#share-active-ds-btn").click();
         assertThat(page.locator("#expose-resource-modal")).isVisible();
         page.locator("#expose-resource-name").fill("local-inv");
@@ -2235,7 +2235,7 @@ class WebUiPlaywrightTest {
         page.locator("#exposed-resources-nav .nav-item[data-resource-name=\"local-inv\"]").click();
         assertThat(page.locator("#exposed-resource-view")).isVisible();
         page.locator("#open-exposed-btn").click();
-        assertThat(page.locator("#grid-title")).hasText("inventory-sqlite / Inventory");
+        assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
         assertThat(locationInput).hasValue("ds://ui-test-cell/resources/local-inv/Inventory");
 
         // 2. Navigate directly via ds:// URI to a shared resource hosted on a peer Cell
@@ -2246,7 +2246,7 @@ class WebUiPlaywrightTest {
             peerServer.start();
             String peerBaseUrl = "http://127.0.0.1:" + peerServer.getActualPort();
             peerServer.getExposedResourceService().expose("peer-cell",
-                    new ExposedResourceRequest("peer-inv", "inventory-sqlite", "Peer inventory", List.of("Inventory"), true, true, true));
+                    new ExposedResourceRequest("peer-inv", "inventory", "Peer inventory", List.of("Inventory"), true, true, true));
             server.getCellRegistry().register("peer-cell", peerBaseUrl);
 
             locationInput.fill("ds://peer-cell/resources/peer-inv/Inventory");
@@ -2371,7 +2371,7 @@ class WebUiPlaywrightTest {
             peerServer.start();
             String peerBaseUrl = "http://127.0.0.1:" + peerServer.getActualPort();
             peerServer.getExposedResourceService().expose("rename-peer",
-                    new ExposedResourceRequest("peer-inv", "inventory-sqlite", "Peer inventory", List.of("Inventory"), true, true, true));
+                    new ExposedResourceRequest("peer-inv", "inventory", "Peer inventory", List.of("Inventory"), true, true, true));
 
             String selfUrl = "http://127.0.0.1:" + server.getActualPort();
             HttpResponse<String> restRes = http.send(
@@ -2407,7 +2407,7 @@ class WebUiPlaywrightTest {
                             .POST(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(Map.of(
                                     "id", "low-stock",
                                     "kind", "SQL_QUERY",
-                                    "sourceDatasourceId", "inventory-sqlite",
+                                    "sourceDatasourceId", "inventory",
                                     "sql", "SELECT id, sku, stock FROM Inventory",
                                     "materialized", false,
                                     "refresh", true))))
@@ -2418,7 +2418,7 @@ class WebUiPlaywrightTest {
             page.reload();
             assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(4);
 
-            // 1. Rename SQL datasource: inventory-sqlite -> inventory-db
+            // 1. Rename SQL datasource: inventory -> inventory-db
             page.locator("#edit-sql-btn").click();
             assertThat(page.locator("#sql-rename-wrap")).isVisible();
             page.locator("#sql-rename-input").fill("inventory-db");
@@ -2461,14 +2461,14 @@ class WebUiPlaywrightTest {
 
             // 6. Verify Datasheet Workspaces displays rename history
             page.locator("#manage-datasheet-btn").click();
-            assertThat(page.locator("#ds-ws-renames-list")).containsText("inventory-sqlite");
+            assertThat(page.locator("#ds-ws-renames-list")).containsText("inventory");
             assertThat(page.locator("#ds-ws-renames-list")).containsText("inventory-db");
             assertThat(page.locator("#ds-ws-renames-list")).containsText("views/low-stock-v2");
             page.locator("#ds-ws-modal-close").click();
 
             // 7. Navigating via location bar to old renamed ds:// URI displays advisory pointing to new name
             Locator locInput = page.locator("#ds-location-input");
-            locInput.fill("ds://ui-test-cell/inventory-sqlite/Inventory");
+            locInput.fill("ds://ui-test-cell/inventory/Inventory");
             locInput.press("Enter");
             assertThat(page.locator("#banner")).isVisible();
             assertThat(page.locator("#banner")).containsText("inventory-db");
@@ -2489,17 +2489,17 @@ class WebUiPlaywrightTest {
             page.onPageError(pageErrors::add);
 
             page.navigate(baseUrl + "/");
-            assertThat(page.locator("#grid-title")).hasText("inventory-sqlite / Inventory");
+            assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
 
-            // 1. Multi-table FK Demo: sidebar shows all 6 inventory-sqlite tables, Orders has FK dropdowns
-            assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory-sqlite:Locations\"]")).isVisible();
-            assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory-sqlite:Suppliers\"]")).isVisible();
-            assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory-sqlite:StockLevels\"]")).isVisible();
-            assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory-sqlite:Orders\"]")).isVisible();
-            assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory-sqlite:OrderItems\"]")).isVisible();
+            // 1. Multi-table FK Demo: sidebar shows all 6 inventory tables, Orders has FK dropdowns
+            assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Locations\"]")).isVisible();
+            assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Suppliers\"]")).isVisible();
+            assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:StockLevels\"]")).isVisible();
+            assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Orders\"]")).isVisible();
+            assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:OrderItems\"]")).isVisible();
 
-            page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory-sqlite:Orders\"]").click();
-            assertThat(page.locator("#grid-title")).hasText("inventory-sqlite / Orders");
+            page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Orders\"]").click();
+            assertThat(page.locator("#grid-title")).hasText("inventory / Orders");
             assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(4);
             Locator firstOrdersRow = page.locator("#grid-body tr:not(.new-row)").first();
             assertThat(firstOrdersRow.locator("input[data-col-name=\"location_id\"]")).isVisible();
@@ -2550,7 +2550,7 @@ class WebUiPlaywrightTest {
             assertThat(page.locator("#prog-nav .nav-item[data-nav-key=\"prog:ui-notes-v2:WorkNotes\"]")).hasCount(0);
 
             // 3. Multi-datasource demo sections are all populated and inspectable in the Web UI
-            assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:finance-sqlite:Budgets\"]")).isVisible();
+            assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:finance:Budgets\"]")).isVisible();
             assertThat(page.locator("#rest-nav .nav-item[data-nav-key=\"rest:inventory-api:Items\"]")).isVisible();
             assertThat(page.locator("#rest-nav .nav-item[data-nav-key=\"rest:cell-directory:HostedEndpoints\"]")).isVisible();
             assertThat(page.locator("#ds-nav .nav-item[data-nav-key=\"ds:shared-finance:Budgets\"]")).isVisible();
@@ -2585,10 +2585,10 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#new-datasheet-btn")).isVisible();
         assertThat(page.locator("#manage-datasheet-btn")).isVisible();
 
-        // 2. Group-level collapse/expand (inventory-sqlite inside #sql-nav)
-        Locator demoGroupToggle = page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory-sqlite\"] .nav-group-toggle");
-        Locator demoInventoryItem = page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory-sqlite:Inventory\"]");
-        Locator financeBudgetsItem = page.locator("#sql-nav .nav-item[data-nav-key=\"sql:finance-sqlite:Budgets\"]");
+        // 2. Group-level collapse/expand (inventory inside #sql-nav)
+        Locator demoGroupToggle = page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] .nav-group-toggle");
+        Locator demoInventoryItem = page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Inventory\"]");
+        Locator financeBudgetsItem = page.locator("#sql-nav .nav-item[data-nav-key=\"sql:finance:Budgets\"]");
         assertThat(demoGroupToggle).hasAttribute("aria-expanded", "true");
         assertThat(demoInventoryItem).isVisible();
         assertThat(financeBudgetsItem).isVisible();
@@ -2611,10 +2611,10 @@ class WebUiPlaywrightTest {
 
         // 4. Reload preserves both group and section collapsed states
         page.reload();
-        assertThat(page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory-sqlite\"] .nav-group-toggle"))
+        assertThat(page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] .nav-group-toggle"))
                 .hasAttribute("aria-expanded", "false");
-        assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory-sqlite:Inventory\"]")).not().isVisible();
-        assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:finance-sqlite:Budgets\"]")).isVisible();
+        assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Inventory\"]")).not().isVisible();
+        assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:finance:Budgets\"]")).isVisible();
         assertThat(page.locator(".nav-section-toggle[data-section-key=\"derived\"]"))
                 .hasAttribute("aria-expanded", "false");
         assertThat(page.locator("#derived-nav")).not().isVisible();
@@ -2628,11 +2628,11 @@ class WebUiPlaywrightTest {
                 .hasAttribute("aria-expanded", "true");
         assertThat(page.locator("#derived-nav .nav-item[data-nav-key=\"views:orders-pipeline\"]")).isVisible();
 
-        // 6. Re-expanding inventory-sqlite reveals its tables and clicking opens content with Edit Source
-        page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory-sqlite\"] .nav-group-toggle").click();
-        assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory-sqlite:Inventory\"]")).isVisible();
-        page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory-sqlite:Inventory\"]").click();
-        assertThat(page.locator("#grid-title")).hasText("inventory-sqlite / Inventory");
+        // 6. Re-expanding inventory reveals its tables and clicking opens content with Edit Source
+        page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] .nav-group-toggle").click();
+        assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Inventory\"]")).isVisible();
+        page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Inventory\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
         assertThat(page.locator("#edit-sql-btn")).isVisible();
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);

@@ -1378,8 +1378,9 @@ async function loadCellInfo(options = {}) {
     if (!state.activeView && autoOpenDefault) {
         let opened = false;
         if (data.datasources && data.datasources.length > 0) {
-            const preferredDs = data.datasources.find(d => d.id === "inventory-sqlite") || data.datasources[0];
-            const firstDs = preferredDs.id;
+            const preferredId = data.activeDatasheet?.defaultDatasourceId;
+            const firstDs = (preferredId && data.datasources.find(d => d.id === preferredId)?.id)
+                || data.datasources[0].id;
             const tRes = await apiJson(`/api/v1/datasources/${encodeURIComponent(firstDs)}/tables`, {
                 actionLabel: `Load tables for ${firstDs}`,
                 retryFn: () => loadCellInfo(options),
@@ -5581,14 +5582,18 @@ function openNewEndpointModal() {
     state.modalContext = null;
     els.modalFilePath.textContent = "Register New Hosted REST Endpoint";
     els.modalCodeEditor.readOnly = false;
+    const activeDs = getActiveDatasourceId() || state.cellInfo?.datasources?.[0]?.id || "datasource-id";
+    const activeTable = (state.activeView?.kind === "sql" && state.activeView?.table)
+        ? state.activeView.table
+        : "TableName";
     els.modalCodeEditor.value = JSON.stringify({
-        endpointId: "ep-by-category",
+        endpointId: "ep-example",
         method: "GET",
-        pathTemplate: "/inventory/category/:category",
+        pathTemplate: "/items/:id",
         handlerKind: "SQL",
-        datasourceId: "inventory-sqlite",
-        sqlTemplate: "SELECT * FROM Inventory WHERE category = :category",
-        description: "Filter Inventory rows by category"
+        datasourceId: activeDs,
+        sqlTemplate: `SELECT * FROM ${activeTable} WHERE id = :id`,
+        description: `Query ${activeTable} by id`
     }, null, 2);
     els.modalCommitMsg.classList.add("hidden");
     els.modalCommitBtn.textContent = "Register Endpoint";
@@ -6257,28 +6262,18 @@ function switchRestModalTab(tab) {
 }
 
 function openLinkRestModal() {
-    const base = window.location.origin;
     els.restConfigEditor.value = JSON.stringify({
-        id: "self-inventory",
-        baseUrl: `${base}/endpoints`,
+        id: "partner-api",
+        baseUrl: "https://api.example.com/v1",
         authType: "NONE",
         resources: [
             {
-                name: "InventoryItems",
-                listPath: "/inventory/items",
-                itemPath: "/inventory/items/{id}",
+                name: "Items",
+                listPath: "/items",
+                itemPath: "/items/{id}",
                 primaryKeyField: "id",
                 itemsPointer: "$.rows",
                 updateMethod: "PUT"
-            },
-            {
-                name: "LowStock",
-                listPath: "/inventory/low-stock",
-                itemsPointer: "$.rows",
-                readOnly: true,
-                queryParams: [
-                    { name: "threshold", defaultValue: "50", description: "Max stock level" }
-                ]
             }
         ]
     }, null, 2);
@@ -10882,7 +10877,14 @@ async function registerWorkerFromUi() {
 }
 
 async function buildArtifactFromUi() {
-    const gitRepo = els.artifactGitRepo?.value?.trim() || "cell-logic";
+    const gitRepo = els.artifactGitRepo?.value?.trim() || state.cellInfo?.gitRepos?.[0]?.name || "";
+    if (!gitRepo) {
+        if (els.logicModalStatus) {
+            els.logicModalStatus.className = "inline-status error";
+            els.logicModalStatus.textContent = "Git repository name is required.";
+        }
+        return;
+    }
     const commitHash = els.artifactGitRef?.value?.trim() || "HEAD";
     const runtime = els.artifactRuntime?.value || "jvm-inprocess";
     const res = await apiJson("/api/v1/logic/artifacts/build", {

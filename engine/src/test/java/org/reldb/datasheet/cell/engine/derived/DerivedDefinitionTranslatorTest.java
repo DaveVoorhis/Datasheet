@@ -25,7 +25,7 @@ class DerivedDefinitionTranslatorTest {
         DerivedGraphSpec graph = new DerivedGraphSpec(
                 List.of(
                         new DerivedGraphSpec.GraphNode("n1", DerivedGraphSpec.NodeOp.RELATION, null, 20, 40,
-                                Map.of("datasourceId", "inventory-sqlite", "tableName", "Inventory", "alias", "inv")),
+                                Map.of("datasourceId", "inventory", "tableName", "Inventory", "alias", "inv")),
                         new DerivedGraphSpec.GraphNode("n2", DerivedGraphSpec.NodeOp.RELATION, null, 20, 160,
                                 Map.of("datasourceId", "rest:vendors", "tableName", "Suppliers", "alias", "sup")),
                         new DerivedGraphSpec.GraphNode("n3", DerivedGraphSpec.NodeOp.JOIN, null, 240, 80,
@@ -69,7 +69,7 @@ class DerivedDefinitionTranslatorTest {
         DerivedGraphSpec graph = new DerivedGraphSpec(
                 List.of(
                         new DerivedGraphSpec.GraphNode("r1", DerivedGraphSpec.NodeOp.RELATION, null, 0, 0,
-                                Map.of("datasourceId", "inventory-sqlite", "tableName", "Inventory", "alias", "inv")),
+                                Map.of("datasourceId", "inventory", "tableName", "Inventory", "alias", "inv")),
                         new DerivedGraphSpec.GraphNode("r2", DerivedGraphSpec.NodeOp.RELATION, null, 0, 100,
                                 Map.of("datasourceId", "rest:vendors", "tableName", "Suppliers", "alias", "sup")),
                         new DerivedGraphSpec.GraphNode("m1", DerivedGraphSpec.NodeOp.NOT_MATCHING, null, 200, 40,
@@ -121,7 +121,7 @@ class DerivedDefinitionTranslatorTest {
     void compilesQbeWithExampleJoinsAggregatesConditionBoxAndNegation() {
         DerivedQbeSpec qbe = new DerivedQbeSpec(
                 List.of(
-                        new DerivedQbeSpec.QbeTable("t1", "inv", "inventory-sqlite", "Inventory",
+                        new DerivedQbeSpec.QbeTable("t1", "inv", "inventory", "Inventory",
                                 List.of("id", "sku", "name", "price", "stock"), false,
                                 List.of(new DerivedQbeSpec.QbeRow(false, Map.of(
                                         "id", "P.AO.",
@@ -134,7 +134,7 @@ class DerivedDefinitionTranslatorTest {
                                 List.of(new DerivedQbeSpec.QbeRow(false, Map.of(
                                         "sku", "_s",
                                         "supplier", "P.")))),
-                        new DerivedQbeSpec.QbeTable("t3", "ord", "inventory-sqlite", "Orders",
+                        new DerivedQbeSpec.QbeTable("t3", "ord", "inventory", "Orders",
                                 List.of("id", "sku", "qty"), false,
                                 List.of(new DerivedQbeSpec.QbeRow(true, Map.of(
                                         "sku", "_s",
@@ -161,7 +161,7 @@ class DerivedDefinitionTranslatorTest {
     void translatesInterchangeablyBetweenSqlGraphAndQbe() {
         String sql = "SELECT inv.id, inv.sku, inv.name, sup.supplier FROM inv LEFT JOIN sup ON inv.sku = sup.sku WHERE inv.stock < 100 ORDER BY inv.id ASC";
         List<DerivedDatasourceConfig.DerivedInput> inputs = List.of(
-                new DerivedDatasourceConfig.DerivedInput("inv", "inventory-sqlite", "Inventory", Map.of()),
+                new DerivedDatasourceConfig.DerivedInput("inv", "inventory", "Inventory", Map.of()),
                 new DerivedDatasourceConfig.DerivedInput("sup", "rest:vendors", "Suppliers", Map.of()));
 
         // SQL -> GRAPH
@@ -203,8 +203,8 @@ class DerivedDefinitionTranslatorTest {
     void handlesSetOperationsInGraphAndReportsLossyWarningInQbe() {
         String unionSql = "SELECT id, sku FROM a UNION SELECT id, sku FROM b";
         List<DerivedDatasourceConfig.DerivedInput> inputs = List.of(
-                new DerivedDatasourceConfig.DerivedInput("a", "inventory-sqlite", "Inventory", Map.of()),
-                new DerivedDatasourceConfig.DerivedInput("b", "inventory-sqlite", "Orders", Map.of()));
+                new DerivedDatasourceConfig.DerivedInput("a", "inventory", "Inventory", Map.of()),
+                new DerivedDatasourceConfig.DerivedInput("b", "inventory", "Orders", Map.of()));
 
         DerivedDefinitionTranslator.TranslationResult g = DerivedDefinitionTranslator.translate(
                 DerivedDefinitionMode.SQL, DerivedDefinitionMode.GRAPH,
@@ -223,13 +223,13 @@ class DerivedDefinitionTranslatorTest {
     void usesViewIdDirectlyAndFlagsLossyHavingOrDisconnectedNodes() {
         DerivedDatasourceConfig cfg = new DerivedDatasourceConfig(
                 "low-stock", DerivedDatasourceConfig.DerivationKind.SQL_QUERY,
-                "inventory-sqlite", List.of(), "SELECT * FROM Inventory",
+                "inventory", List.of(), "SELECT * FROM Inventory",
                 null, false, false, true, null);
         assertEquals("low-stock", cfg.id());
 
         DerivedDefinitionTranslator.TranslationResult havingToQbe = DerivedDefinitionTranslator.translate(
                 DerivedDefinitionMode.SQL, DerivedDefinitionMode.QBE,
-                DerivedDatasourceConfig.DerivationKind.SQL_QUERY, "inventory-sqlite", List.of(),
+                DerivedDatasourceConfig.DerivationKind.SQL_QUERY, "inventory", List.of(),
                 "SELECT category, COUNT(*) AS cnt FROM Inventory GROUP BY category HAVING COUNT(*) > 1",
                 null, null, TEST_SCHEMAS);
         assertFalse(havingToQbe.lossless());
@@ -238,9 +238,9 @@ class DerivedDefinitionTranslatorTest {
         DerivedGraphSpec disconnected = new DerivedGraphSpec(
                 List.of(
                         new DerivedGraphSpec.GraphNode("n1", DerivedGraphSpec.NodeOp.RELATION, null, 0, 0,
-                                Map.of("datasourceId", "inventory-sqlite", "tableName", "Inventory", "alias", "inv")),
+                                Map.of("datasourceId", "inventory", "tableName", "Inventory", "alias", "inv")),
                         new DerivedGraphSpec.GraphNode("n2", DerivedGraphSpec.NodeOp.RELATION, null, 0, 120,
-                                Map.of("datasourceId", "inventory-sqlite", "tableName", "Orders", "alias", "ord"))
+                                Map.of("datasourceId", "inventory", "tableName", "Orders", "alias", "ord"))
                 ),
                 List.of(),
                 "n1");

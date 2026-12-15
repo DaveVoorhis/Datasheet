@@ -97,6 +97,7 @@ public class DatasheetManager {
     private volatile String activeId = DEFAULT_DATASHEET_ID;
     private volatile String activeName = "Default Datasheet";
     private volatile String activeDescription;
+    private volatile String activeDefaultDatasourceId;
     private volatile String activeCreatedAt = Instant.now().toString();
     private final List<DatasourceRenameRecord> activeRenames = new ArrayList<>();
 
@@ -141,8 +142,9 @@ public class DatasheetManager {
                     manifestLoader,
                     runtimeMode));
             this.activeId = DEFAULT_DATASHEET_ID;
-            this.activeName = "Inventory & Operations Demo";
-            this.activeDescription = "Multi-datasource demo workspace: SQL FK schemas (inventory-sqlite, finance-sqlite), programmatic plugins, loopback REST APIs, linked ds:// feeds, SQL/Graph/QBE Views, and polyglot Git repos";
+            this.activeName = "Inventory & Finance Demo";
+            this.activeDescription = "Multi-datasource demo workspace: SQL FK schemas (inventory, finance), programmatic plugins, loopback REST APIs, linked ds:// feeds, SQL/Graph/QBE Views, and polyglot Git repos";
+            this.activeDefaultDatasourceId = DemoBootstrapper.DEMO_DATASOURCE_ID;
             this.activeCreatedAt = Instant.now().toString();
             persistActive();
             writeActiveIdPointer(DEFAULT_DATASHEET_ID);
@@ -150,6 +152,7 @@ public class DatasheetManager {
             this.activeId = DEFAULT_DATASHEET_ID;
             this.activeName = "Default Datasheet";
             this.activeDescription = "Blank workspace datasheet";
+            this.activeDefaultDatasourceId = null;
             this.activeCreatedAt = Instant.now().toString();
             manifestLoader.loadAllRepos();
             persistActive();
@@ -181,6 +184,9 @@ public class DatasheetManager {
         m.put("id", activeId);
         m.put("name", activeName);
         m.put("description", activeDescription);
+        if (activeDefaultDatasourceId != null) {
+            m.put("defaultDatasourceId", activeDefaultDatasourceId);
+        }
         m.put("createdAt", activeCreatedAt);
         m.put("dataDir", dataDirFor(activeId).toString());
         m.put("uri", CellUri.forDatasheet(config.cellId(), activeId).toString());
@@ -273,7 +279,8 @@ public class DatasheetManager {
                     current.peers(),
                     current.lookups(),
                     current.datasourceRenames(),
-                    current.programmaticDatasources());
+                    current.programmaticDatasources(),
+                    current.defaultDatasourceId());
         } else {
             created = DatasheetManifest.empty(cleanId, name, description);
         }
@@ -333,7 +340,8 @@ public class DatasheetManager {
                         loaded.peers(),
                         loaded.lookups(),
                         loaded.datasourceRenames(),
-                        loaded.programmaticDatasources());
+                        loaded.programmaticDatasources(),
+                        loaded.defaultDatasourceId());
         if (!cleanId.equals(loaded.id())) {
             writeManifestFile(normalized, normalizedDir);
         }
@@ -392,7 +400,8 @@ public class DatasheetManager {
                 existing.peers(),
                 existing.lookups(),
                 existing.datasourceRenames(),
-                existing.programmaticDatasources());
+                existing.programmaticDatasources(),
+                existing.defaultDatasourceId());
         writeManifestFile(updated, dataDirFor(cleanId));
         return updated;
     }
@@ -461,7 +470,8 @@ public class DatasheetManager {
                 incoming.peers(),
                 incoming.lookups(),
                 incoming.datasourceRenames(),
-                incoming.programmaticDatasources());
+                incoming.programmaticDatasources(),
+                incoming.defaultDatasourceId());
         writeManifestFile(normalized, targetDir);
         if (activate) {
             if (cleanId.equals(activeId)) {
@@ -522,7 +532,8 @@ public class DatasheetManager {
                 cellRegistry.listPeersExcluding(config.cellId()),
                 lookupRegistry != null ? lookupRegistry.listAll() : List.of(),
                 List.copyOf(activeRenames),
-                programmaticCatalog != null ? programmaticCatalog.listConfigs() : List.of());
+                programmaticCatalog != null ? programmaticCatalog.listConfigs() : List.of(),
+                activeDefaultDatasourceId);
     }
 
     private void hydrateManifest(DatasheetManifest manifest) {
@@ -550,6 +561,7 @@ public class DatasheetManager {
         this.activeId = manifest.id();
         this.activeName = manifest.name();
         this.activeDescription = manifest.description();
+        this.activeDefaultDatasourceId = manifest.defaultDatasourceId();
         this.activeCreatedAt = manifest.createdAt();
         this.activeRenames.clear();
         if (manifest.datasourceRenames() != null) {
@@ -708,6 +720,9 @@ public class DatasheetManager {
                 catalog.rename(actualOld, cleanNew);
                 if (migrationService != null) {
                     migrationService.renameDatasourceMigrations(actualOld, cleanNew);
+                }
+                if (actualOld.equals(activeDefaultDatasourceId)) {
+                    activeDefaultDatasourceId = cleanNew;
                 }
                 oldCanonicalDs = actualOld;
                 newCanonicalDs = cleanNew;

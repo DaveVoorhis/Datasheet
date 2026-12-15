@@ -89,7 +89,7 @@ class SystemDatasourceIntegrationTest {
 
             // 3. Read virtual tables via uniform REST grid API and verify secret redaction
             String dsBody = sendGet(http, baseA + "/api/v1/system/tables/Datasources/rows").body();
-            assertTrue(dsBody.contains("inventory-sqlite"));
+            assertTrue(dsBody.contains("inventory"));
             assertTrue(dsBody.contains("rest:ext-api"));
             assertTrue(dsBody.contains("git:cell-logic"));
             assertTrue(dsBody.contains("cell:system"));
@@ -227,7 +227,7 @@ class SystemDatasourceIntegrationTest {
                     "method", "GET",
                     "pathTemplate", "/sys-test/items",
                     "handlerKind", "SQL",
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "sqlTemplate", "SELECT sku, name FROM Inventory"));
             assertEquals(201, addEp.statusCode());
             assertTrue(cellA.getEndpointRegistry().findById("ep-sys-test").isPresent());
@@ -244,7 +244,7 @@ class SystemDatasourceIntegrationTest {
 
             HttpResponse<String> remoteRows = sendGet(http, baseB + "/api/v1/ds/cell-a-sys/tables/Datasources/rows");
             assertEquals(200, remoteRows.statusCode());
-            assertTrue(remoteRows.body().contains("inventory-sqlite"));
+            assertTrue(remoteRows.body().contains("inventory"));
             assertTrue(remoteRows.body().contains("cell:system"));
 
             // 8. MCP uniform tool + resource access on cell:system
@@ -317,7 +317,7 @@ class SystemDatasourceIntegrationTest {
                     "uri", "ds://sys-cell-a/cell:system/Datasources/rows"));
             String sysRowsText = readSysRows.path("result").path("contents").get(0).path("text").asText();
             assertTrue(sysRowsText.contains("cell:system"));
-            assertTrue(sysRowsText.contains("inventory-sqlite"));
+            assertTrue(sysRowsText.contains("inventory"));
         } finally {
             mockRest.stop(0);
         }

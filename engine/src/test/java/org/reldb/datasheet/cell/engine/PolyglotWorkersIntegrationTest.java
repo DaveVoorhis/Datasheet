@@ -133,14 +133,14 @@ class PolyglotWorkersIntegrationTest {
             // 1. Register built-in Python trigger hook (PythonStockGuardPlugin) & JS trigger hook (JsSkuGuardPlugin)
             assertEquals(201, postJson(http, baseUrl + "/api/v1/logic/hooks", Map.of(
                     "hookId", "py-stock-hook",
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "tableName", "Inventory",
                     "columnName", "stock",
                     "pluginName", "PythonStockGuardPlugin",
                     "runtime", "python")).statusCode());
             assertEquals(201, postJson(http, baseUrl + "/api/v1/logic/hooks", Map.of(
                     "hookId", "js-sku-hook",
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "tableName", "Inventory",
                     "columnName", "sku",
                     "pluginName", "JsSkuGuardPlugin",
@@ -148,21 +148,21 @@ class PolyglotWorkersIntegrationTest {
 
             // Negative stock -> rejected by Python worker
             HttpResponse<String> negStock = postJson(http,
-                    baseUrl + "/api/v1/datasources/inventory-sqlite/tables/Inventory/rows",
+                    baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows",
                     Map.of("sku", "SKU-500", "name", "Switch", "category", "Hardware", "price", 30, "stock", -3, "status", "Active"));
             assertEquals(422, negStock.statusCode(), negStock.body());
             assertTrue(negStock.body().contains("PythonStockGuardPlugin"));
 
             // Bad SKU -> rejected by JS worker
             HttpResponse<String> badSku = postJson(http,
-                    baseUrl + "/api/v1/datasources/inventory-sqlite/tables/Inventory/rows",
+                    baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows",
                     Map.of("sku", "BAD-CODE", "name", "Switch", "category", "Hardware", "price", 30, "stock", 5, "status", "Active"));
             assertEquals(422, badSku.statusCode(), badSku.body());
             assertTrue(badSku.body().contains("JsSkuGuardPlugin"));
 
             // Valid row passes both Python & JS hooks
             HttpResponse<String> validRow = postJson(http,
-                    baseUrl + "/api/v1/datasources/inventory-sqlite/tables/Inventory/rows",
+                    baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows",
                     Map.of("sku", "SKU-500", "name", "Switch", "category", "Hardware", "price", 30, "stock", 5, "status", "Active"));
             assertEquals(201, validRow.statusCode(), validRow.body());
 
@@ -173,7 +173,7 @@ class PolyglotWorkersIntegrationTest {
                     "pathTemplate", "/py/summary",
                     "handlerKind", "PLUGIN",
                     "pluginName", "PythonInventorySummaryPlugin",
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "runtime", "python")).statusCode());
             assertEquals(201, postJson(http, baseUrl + "/api/v1/endpoints", Map.of(
                     "endpointId", "js-stats",
@@ -181,7 +181,7 @@ class PolyglotWorkersIntegrationTest {
                     "pathTemplate", "/js/stats",
                     "handlerKind", "PLUGIN",
                     "pluginName", "JsCatalogStatsPlugin",
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "runtime", "js")).statusCode());
 
             HttpResponse<String> pyEp = get(http, baseUrl + "/endpoints/py/summary");
@@ -219,7 +219,7 @@ class PolyglotWorkersIntegrationTest {
                     "runtime", "python",
                     "gitRepo", "cell-logic",
                     "gitCommitHash", pyCommit,
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "tableName", "Inventory",
                     "columnName", "name",
                     "eventType", "INSERT",
@@ -233,7 +233,7 @@ class PolyglotWorkersIntegrationTest {
                     "pathTemplate", "/js/badge",
                     "handlerKind", "PLUGIN",
                     "pluginName", "JsBadgePlugin",
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "runtime", "js",
                     "gitRepo", "cell-logic",
                     "gitCommitHash", jsCommit)).statusCode());

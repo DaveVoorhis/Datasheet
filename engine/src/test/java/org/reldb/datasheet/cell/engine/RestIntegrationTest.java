@@ -177,17 +177,17 @@ class RestIntegrationTest {
             assertEquals(200, delRes.statusCode(), delRes.body());
 
             // --- Phase 2: RestCellContext verb-aware callEndpoint & guarded CRUD ---
-            RestCellContext restCtx = new RestCellContext("test-cell", baseUrl, "inventory-sqlite");
+            RestCellContext restCtx = new RestCellContext("test-cell", baseUrl, "inventory");
             CellResponse epCall = restCtx.callEndpoint(
                     "GET", "ds://test-cell/endpoints/quotes/SKU-1001", Map.of("qty", "2"), null);
             assertTrue(epCall.success(), String.valueOf(epCall.error()));
             JsonNode epCallBody = JsonSupport.MAPPER.valueToTree(epCall.body());
             assertEquals(100.0, epCallBody.get("total").asDouble(), 0.001);
 
-            ActionResponse ctxRejected = restCtx.updateRow("inventory-sqlite", "Inventory", "1", Map.of("price", 200.0));
+            ActionResponse ctxRejected = restCtx.updateRow("inventory", "Inventory", "1", Map.of("price", 200.0));
             assertFalse(ctxRejected.isApproved());
 
-            ActionResponse ctxApproved = restCtx.updateRow("inventory-sqlite", "Inventory", "1", Map.of("price", 55.0));
+            ActionResponse ctxApproved = restCtx.updateRow("inventory", "Inventory", "1", Map.of("price", 55.0));
             assertTrue(ctxApproved.isApproved(), String.valueOf(ctxApproved.getReason()));
         }
     }
@@ -348,7 +348,7 @@ class RestIntegrationTest {
             assertEquals(200, deleteRestRes.statusCode());
 
             // 8. RestCellContext proxies ds://test-cell/rest:ext-api/... with Cell-managed API key
-            RestCellContext restCtx = new RestCellContext("test-cell", baseUrl, "inventory-sqlite");
+            RestCellContext restCtx = new RestCellContext("test-cell", baseUrl, "inventory");
             CellResponse proxyCall = restCtx.callEndpoint(
                     "GET", "ds://test-cell/rest:ext-api/products", Map.of("category", "Hardware"), null);
             assertTrue(proxyCall.success());
@@ -411,7 +411,7 @@ class RestIntegrationTest {
                           "method": "GET",
                           "pathTemplate": "/inventory/categories",
                           "handlerKind": "SQL",
-                          "datasourceId": "inventory-sqlite",
+                          "datasourceId": "inventory",
                           "sqlTemplate": "SELECT category, COUNT(*) AS item_count FROM Inventory GROUP BY category ORDER BY category ASC",
                           "description": "Category counts hot-reloaded from Git"
                         }

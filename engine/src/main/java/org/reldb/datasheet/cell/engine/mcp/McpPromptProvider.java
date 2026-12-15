@@ -26,7 +26,7 @@ public class McpPromptProvider {
                         "Analyze Datasheet Contents",
                         "Inspect a datasheet's schema, attached hooks, and rows, then summarize insights or answer analytical questions.",
                         List.of(
-                                arg("datasourceId", "Datasource ID (e.g. inventory-sqlite, rest:partner, ds:feed)", true),
+                                arg("datasourceId", "Datasource ID (e.g. inventory, rest:partner, ds:feed)", true),
                                 arg("tableName", "Table or virtual resource name", true),
                                 arg("question", "Specific question or analysis goal", false)
                         )),

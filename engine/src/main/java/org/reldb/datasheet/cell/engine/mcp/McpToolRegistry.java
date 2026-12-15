@@ -530,7 +530,7 @@ public class McpToolRegistry {
                 "Edit Datasource Definition",
                 "Edit connection/configuration properties of an existing SQL datasource, external REST datasource ('rest:<id>'), linked ds:// datasource ('ds:<id>'), or programmatic datasource ('prog:<id>').",
                 schema(Map.ofEntries(
-                        Map.entry("datasourceId", prop("string", "Target datasource ID (e.g. 'inventory-sqlite', 'rest:partner', 'ds:feed', 'prog:fx-rates')")),
+                        Map.entry("datasourceId", prop("string", "Target datasource ID (e.g. 'inventory', 'rest:partner', 'ds:feed', 'prog:fx-rates')")),
                         Map.entry("readOnly", prop("boolean", "Toggle read-only mode")),
                         Map.entry("jdbcUrl", prop("string", "SQL: updated JDBC URL")),
                         Map.entry("username", prop("string", "SQL: updated username")),
@@ -564,7 +564,7 @@ public class McpToolRegistry {
                 "Rename Datasource",
                 "Rename any datasource (SQL, REST 'rest:<id>', linked 'ds:<id>', Programmatic 'prog:<id>', View 'views/<name>', or Git 'git:<repo>'), update internal references, and record the rename in the Datasheet so external references to the old name can be advised.",
                 schema(Map.of(
-                        "oldId", prop("string", "Current datasource or View ID (e.g. 'inventory-sqlite', 'rest:partner', 'ds:feed', 'prog:rates', 'views/low-stock', 'git:cell-logic')"),
+                        "oldId", prop("string", "Current datasource or View ID (e.g. 'inventory', 'rest:partner', 'ds:feed', 'prog:rates', 'views/low-stock', 'git:cell-logic')"),
                         "newId", prop("string", "New datasource or View ID"),
                         "kind", Map.of("type", "string", "enum", List.of("SQL", "REST", "DS", "PROGRAMMATIC", "VIEW", "GIT"), "description", "Optional datasource kind (auto-detected if omitted)")
                 ), List.of("oldId", "newId")),

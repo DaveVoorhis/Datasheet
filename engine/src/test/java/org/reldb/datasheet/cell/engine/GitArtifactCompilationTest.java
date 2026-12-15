@@ -147,7 +147,7 @@ class GitArtifactCompilationTest {
             Map<String, Object> invokeV1Body = Map.of(
                     "gitRepo", "cell-logic",
                     "gitCommitHash", commitV1,
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "tableName", "Inventory",
                     "columnName", "price",
                     "eventType", "INSERT",
@@ -161,7 +161,7 @@ class GitArtifactCompilationTest {
             Map<String, Object> invokeV2Body = Map.of(
                     "gitRepo", "cell-logic",
                     "gitCommitHash", commitV2,
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "tableName", "Inventory",
                     "columnName", "price",
                     "eventType", "INSERT",
@@ -174,7 +174,7 @@ class GitArtifactCompilationTest {
             // Register a Table Hook pinned to commitV1 -> blocks price=75 insert (422)
             HttpResponse<String> hookV1Res = postJson(http, baseUrl + "/api/v1/logic/hooks", Map.of(
                     "hookId", "hook-margin-v1",
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "tableName", "Inventory",
                     "columnName", "price",
                     "pluginName", "CustomMarginGuard",
@@ -184,7 +184,7 @@ class GitArtifactCompilationTest {
             assertEquals(201, hookV1Res.statusCode(), hookV1Res.body());
 
             HttpResponse<String> blockedInsert = postJson(http,
-                    baseUrl + "/api/v1/datasources/inventory-sqlite/tables/Inventory/rows",
+                    baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows",
                     Map.of("sku", "SKU-901", "name", "Mid Sensor", "category", "Hardware", "price", 75, "stock", 10, "status", "Active"));
             assertEquals(422, blockedInsert.statusCode(), blockedInsert.body());
             assertTrue(blockedInsert.body().contains("v1 min 100"));
@@ -193,7 +193,7 @@ class GitArtifactCompilationTest {
             assertEquals(200, delete(http, baseUrl + "/api/v1/logic/hooks/hook-margin-v1").statusCode());
             assertEquals(201, postJson(http, baseUrl + "/api/v1/logic/hooks", Map.of(
                     "hookId", "hook-margin-v2",
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "tableName", "Inventory",
                     "columnName", "price",
                     "pluginName", "CustomMarginGuard",
@@ -202,7 +202,7 @@ class GitArtifactCompilationTest {
                     "runtime", "jvm-inprocess")).statusCode());
 
             HttpResponse<String> allowedInsert = postJson(http,
-                    baseUrl + "/api/v1/datasources/inventory-sqlite/tables/Inventory/rows",
+                    baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows",
                     Map.of("sku", "SKU-901", "name", "Mid Sensor", "category", "Hardware", "price", 75, "stock", 10, "status", "Active"));
             assertEquals(201, allowedInsert.statusCode(), allowedInsert.body());
         }
@@ -263,7 +263,7 @@ class GitArtifactCompilationTest {
                     "pathTemplate", "/worker-git-quote",
                     "handlerKind", "PLUGIN",
                     "pluginName", "WorkerGitQuotePlugin",
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "runtime", "jvm-container",
                     "gitRepo", "cell-logic",
                     "gitCommitHash", commitHash));

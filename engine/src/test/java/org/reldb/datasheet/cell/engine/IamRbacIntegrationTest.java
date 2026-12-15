@@ -104,10 +104,10 @@ class IamRbacIntegrationTest {
                 "iss", ISSUER,
                 "aud", AUDIENCE,
                 "exp", now + 300,
-                "permissions", List.of("table:inventory-sqlite:Inventory:read")));
+                "permissions", List.of("table:inventory:Inventory:read")));
         IamPrincipal esPrincipal = verifier.verify(esToken);
         assertEquals("svc-es", esPrincipal.subject());
-        assertTrue(esPrincipal.permissions().contains("table:inventory-sqlite:Inventory:read"));
+        assertTrue(esPrincipal.permissions().contains("table:inventory:Inventory:read"));
 
         // 4. Reject expired / bad issuer / bad audience / tampered signature
         String expired = JwtVerifier.signHs256(SHARED_SECRET, Map.of(
@@ -179,15 +179,15 @@ class IamRbacIntegrationTest {
                     Map.of("jsonrpc", "2.0", "id", 1, "method", "tools/list")).statusCode());
 
             // 2. Admin sets up second table (AuditLog) and granular RBAC policies on Cell A
-            assertEquals(201, request(http, "POST", baseA + "/api/v1/datasources/inventory-sqlite/tables", adminToken,
+            assertEquals(201, request(http, "POST", baseA + "/api/v1/datasources/inventory/tables", adminToken,
                     Map.of("tableName", "AuditLog", "primaryKey", "id",
                             "columns", List.of(Map.of("name", "note", "type", "TEXT")))).statusCode());
 
-            // Grant role:inventory-editor read+insert on inventory-sqlite:Inventory, ALLOW POST /quote-check, ALLOW PriceGuardPlugin
+            // Grant role:inventory-editor read+insert on inventory:Inventory, ALLOW POST /quote-check, ALLOW PriceGuardPlugin
             assertEquals(201, request(http, "POST", baseA + "/api/v1/iam/policies", adminToken, Map.of(
                     "principal", "role:inventory-editor",
                     "targetType", "TABLE",
-                    "targetPattern", "inventory-sqlite:Inventory",
+                    "targetPattern", "inventory:Inventory",
                     "actions", List.of("read", "insert"),
                     "effect", "ALLOW")).statusCode());
             assertEquals(201, request(http, "POST", baseA + "/api/v1/iam/policies", adminToken, Map.of(
@@ -207,7 +207,7 @@ class IamRbacIntegrationTest {
             assertEquals(201, request(http, "POST", baseA + "/api/v1/iam/policies", adminToken, Map.of(
                     "principal", "role:inventory-reader",
                     "targetType", "TABLE",
-                    "targetPattern", "inventory-sqlite:Inventory",
+                    "targetPattern", "inventory:Inventory",
                     "actions", List.of("read"),
                     "effect", "ALLOW")).statusCode());
             assertEquals(201, request(http, "POST", baseB + "/api/v1/iam/policies", adminToken, Map.of(
@@ -218,31 +218,31 @@ class IamRbacIntegrationTest {
                     "effect", "ALLOW")).statusCode());
 
             // 3. Verify Cell A table filtering + read/insert allowed vs delete/AuditLog denied (403)
-            HttpResponse<String> editorTables = request(http, "GET", baseA + "/api/v1/datasources/inventory-sqlite/tables", editorToken, null);
+            HttpResponse<String> editorTables = request(http, "GET", baseA + "/api/v1/datasources/inventory/tables", editorToken, null);
             assertEquals(200, editorTables.statusCode());
             assertTrue(editorTables.body().contains("Inventory"));
             assertFalse(editorTables.body().contains("AuditLog"));
 
-            assertEquals(200, request(http, "GET", baseA + "/api/v1/datasources/inventory-sqlite/tables/Inventory/rows", editorToken, null).statusCode());
-            assertEquals(403, request(http, "GET", baseA + "/api/v1/datasources/inventory-sqlite/tables/AuditLog/rows", editorToken, null).statusCode());
-            HttpResponse<String> editorInsert = request(http, "POST", baseA + "/api/v1/datasources/inventory-sqlite/tables/Inventory/rows", editorToken,
+            assertEquals(200, request(http, "GET", baseA + "/api/v1/datasources/inventory/tables/Inventory/rows", editorToken, null).statusCode());
+            assertEquals(403, request(http, "GET", baseA + "/api/v1/datasources/inventory/tables/AuditLog/rows", editorToken, null).statusCode());
+            HttpResponse<String> editorInsert = request(http, "POST", baseA + "/api/v1/datasources/inventory/tables/Inventory/rows", editorToken,
                     Map.of("sku", "SKU-IAM-1", "name", "IAM Sensor", "category", "Security", "price", 90, "stock", 12, "status", "Active"));
             assertEquals(201, editorInsert.statusCode(), editorInsert.body());
-            assertEquals(403, request(http, "DELETE", baseA + "/api/v1/datasources/inventory-sqlite/tables/Inventory/rows/1", editorToken, null).statusCode());
+            assertEquals(403, request(http, "DELETE", baseA + "/api/v1/datasources/inventory/tables/Inventory/rows/1", editorToken, null).statusCode());
 
             // 4. Hosted endpoints & plugin invocation permissions
             assertEquals(200, request(http, "GET", baseA + "/endpoints/quotes/SKU-1001", editorToken, null).statusCode());
             assertEquals(403, request(http, "GET", baseA + "/endpoints/quotes/SKU-1001", readerToken, null).statusCode());
             assertEquals(200, request(http, "POST", baseA + "/api/v1/logic/invoke/PriceGuardPlugin", editorToken,
-                    Map.of("datasourceId", "inventory-sqlite", "tableName", "Inventory", "columnName", "price",
+                    Map.of("datasourceId", "inventory", "tableName", "Inventory", "columnName", "price",
                             "eventType", "INSERT", "newValue", 50)).statusCode());
             assertEquals(403, request(http, "POST", baseA + "/api/v1/logic/invoke/PriceGuardPlugin", readerToken,
-                    Map.of("datasourceId", "inventory-sqlite", "tableName", "Inventory", "columnName", "price",
+                    Map.of("datasourceId", "inventory", "tableName", "Inventory", "columnName", "price",
                             "eventType", "INSERT", "newValue", 50)).statusCode());
 
             // 5. Shared ds:// Cell A <-> Cell B with Caller JWT forwarding
             assertEquals(201, request(http, "POST", baseA + "/api/v1/resources", adminToken, Map.of(
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "resourceName", "shared-inv",
                     "includedTables", List.of("Inventory"),
                     "readOnly", false,
@@ -269,7 +269,7 @@ class IamRbacIntegrationTest {
                     "method", "tools/call",
                     "params", Map.of(
                             "name", "list_rows",
-                            "arguments", Map.of("datasourceId", "inventory-sqlite", "tableName", "Inventory", "limit", 5))));
+                            "arguments", Map.of("datasourceId", "inventory", "tableName", "Inventory", "limit", 5))));
             assertEquals(200, mcpRead.statusCode(), mcpRead.body());
             JsonNode mcpReadJson = JsonSupport.MAPPER.readTree(mcpRead.body());
             assertTrue(mcpReadJson.has("result"), mcpRead.body());
@@ -280,7 +280,7 @@ class IamRbacIntegrationTest {
                     "method", "tools/call",
                     "params", Map.of(
                             "name", "delete_row",
-                            "arguments", Map.of("datasourceId", "inventory-sqlite", "tableName", "Inventory", "primaryKey", 1))));
+                            "arguments", Map.of("datasourceId", "inventory", "tableName", "Inventory", "primaryKey", 1))));
             assertEquals(200, mcpDelete.statusCode(), mcpDelete.body());
             JsonNode mcpDeleteJson = JsonSupport.MAPPER.readTree(mcpDelete.body());
             assertEquals(-32003, mcpDeleteJson.path("error").path("code").asInt(), mcpDelete.body());

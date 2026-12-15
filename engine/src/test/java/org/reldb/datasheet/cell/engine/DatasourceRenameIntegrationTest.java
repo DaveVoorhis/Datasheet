@@ -61,11 +61,11 @@ class DatasourceRenameIntegrationTest {
                                 "listPath", "/orders",
                                 "primaryKeyField", "orderId"))));
 
-                // 2. Create Views referencing SQL (inventory-sqlite), REST (rest:crm), Graph, QBE, and materialized VIEW
+                // 2. Create Views referencing SQL (inventory), REST (rest:crm), Graph, QBE, and materialized VIEW
                 postJson(http, providerUrl + "/api/v1/views", 201, Map.of(
                         "id", "sql-low-stock",
                         "kind", "SQL_QUERY",
-                        "sourceDatasourceId", "inventory-sqlite",
+                        "sourceDatasourceId", "inventory",
                         "sql", "SELECT id, sku, stock FROM Inventory WHERE stock < 200",
                         "materialized", false,
                         "refresh", true));
@@ -74,7 +74,7 @@ class DatasourceRenameIntegrationTest {
                         "id", "cross-inv-crm",
                         "kind", "CROSS_SOURCE_SQL",
                         "inputs", List.of(
-                                Map.of("alias", "inv", "datasourceId", "inventory-sqlite", "tableName", "Inventory"),
+                                Map.of("alias", "inv", "datasourceId", "inventory", "tableName", "Inventory"),
                                 Map.of("alias", "ord", "datasourceId", "rest:crm", "tableName", "Orders")),
                         "sql", "SELECT inv.sku, ord.status FROM inv JOIN ord ON inv.sku = ord.sku",
                         "materialized", false,
@@ -87,7 +87,7 @@ class DatasourceRenameIntegrationTest {
                         "graph", Map.of(
                                 "nodes", List.of(
                                         Map.of("id", "n1", "op", "RELATION", "x", 20, "y", 20,
-                                                "params", Map.of("alias", "inv", "datasourceId", "inventory-sqlite", "tableName", "Inventory")),
+                                                "params", Map.of("alias", "inv", "datasourceId", "inventory", "tableName", "Inventory")),
                                         Map.of("id", "n2", "op", "PROJECT", "x", 220, "y", 20,
                                                 "params", Map.of("columns", List.of("inv.id", "inv.sku")))),
                                 "edges", List.of(Map.of(
@@ -97,7 +97,7 @@ class DatasourceRenameIntegrationTest {
                                         "toNodeId", "n2",
                                         "toPort", "in")),
                                 "outputNodeId", "n2"),
-                        "inputs", List.of(Map.of("alias", "inv", "datasourceId", "inventory-sqlite", "tableName", "Inventory")),
+                        "inputs", List.of(Map.of("alias", "inv", "datasourceId", "inventory", "tableName", "Inventory")),
                         "sql", "SELECT inv.id, inv.sku FROM inv",
                         "materialized", false,
                         "refresh", true));
@@ -110,7 +110,7 @@ class DatasourceRenameIntegrationTest {
                                 "tables", List.of(Map.of(
                                         "id", "t1",
                                         "alias", "inv",
-                                        "datasourceId", "inventory-sqlite",
+                                        "datasourceId", "inventory",
                                         "tableName", "Inventory",
                                         "columns", List.of("id", "sku"),
                                         "outerJoin", false,
@@ -121,7 +121,7 @@ class DatasourceRenameIntegrationTest {
                                         "include", true)),
                                 "conditionBox", List.of(),
                                 "distinct", false),
-                        "inputs", List.of(Map.of("alias", "inv", "datasourceId", "inventory-sqlite", "tableName", "Inventory")),
+                        "inputs", List.of(Map.of("alias", "inv", "datasourceId", "inventory", "tableName", "Inventory")),
                         "sql", "SELECT inv.sku FROM inv",
                         "materialized", false,
                         "refresh", true));
@@ -129,7 +129,7 @@ class DatasourceRenameIntegrationTest {
                 postJson(http, providerUrl + "/api/v1/views", 201, Map.of(
                         "id", "mat-summary",
                         "kind", "SQL_QUERY",
-                        "sourceDatasourceId", "inventory-sqlite",
+                        "sourceDatasourceId", "inventory",
                         "sql", "SELECT id, sku, stock FROM Inventory",
                         "primaryKeyColumn", "id",
                         "materialized", true,
@@ -143,9 +143,9 @@ class DatasourceRenameIntegrationTest {
                         "materialized", false,
                         "refresh", true));
 
-                // 3. Create Shared resources, Custom Endpoint, Lookup, and Liquibase table migration on inventory-sqlite
+                // 3. Create Shared resources, Custom Endpoint, Lookup, and Liquibase table migration on inventory
                 postJson(http, providerUrl + "/api/v1/resources", 201, Map.of(
-                        "datasourceId", "inventory-sqlite",
+                        "datasourceId", "inventory",
                         "resourceName", "shared-inv",
                         "includedTables", List.of("Inventory"),
                         "readOnly", false,
@@ -165,22 +165,22 @@ class DatasourceRenameIntegrationTest {
                         "method", "GET",
                         "pathTemplate", "/custom/inv/:sku",
                         "handlerKind", "SQL",
-                        "datasourceId", "inventory-sqlite",
+                        "datasourceId", "inventory",
                         "gitRepo", "cell-logic",
                         "sqlTemplate", "SELECT * FROM Inventory WHERE sku = :sku",
                         "description", "Check by SKU"));
 
-                // Upsert Lookup targeting inventory-sqlite and referencing git:cell-logic
+                // Upsert Lookup targeting inventory and referencing git:cell-logic
                 HttpResponse<String> lkpRes = http.send(
                         HttpRequest.newBuilder(URI.create(providerUrl + "/api/v1/lookups"))
                                 .header("Content-Type", "application/json")
                                 .PUT(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(Map.of(
-                                        "datasourceId", "inventory-sqlite",
+                                        "datasourceId", "inventory",
                                         "tableName", "Inventory",
                                         "columnName", "category",
                                         "sourceType", "TABLE",
                                         "allowCustomValue", true,
-                                        "targetDatasourceId", "inventory-sqlite",
+                                        "targetDatasourceId", "inventory",
                                         "targetTable", "Inventory",
                                         "valueColumn", "category",
                                         "displayColumns", List.of("category"),
@@ -189,15 +189,15 @@ class DatasourceRenameIntegrationTest {
                         HttpResponse.BodyHandlers.ofString());
                 assertEquals(200, lkpRes.statusCode(), lkpRes.body());
 
-                // Trigger a DDL migration so db/migrations/inventory-sqlite exists
-                postJson(http, providerUrl + "/api/v1/datasources/inventory-sqlite/tables/Inventory/columns", 201, Map.of(
+                // Trigger a DDL migration so db/migrations/inventory exists
+                postJson(http, providerUrl + "/api/v1/datasources/inventory/tables/Inventory/columns", 201, Map.of(
                         "name", "notes",
                         "datasheetType", "STRING",
                         "nullable", true));
-                assertTrue(Files.exists(providerDir.resolve("datasheets/default/migrations/inventory-sqlite")));
+                assertTrue(Files.exists(providerDir.resolve("datasheets/default/migrations/inventory")));
 
-                // 4. Rename SQL: inventory-sqlite -> warehouse-db, then chained warehouse-db -> core-db (via MCP tool)
-                JsonNode sqlRename = postJson(http, providerUrl + "/api/v1/datasources/inventory-sqlite/rename", 200,
+                // 4. Rename SQL: inventory -> warehouse-db, then chained warehouse-db -> core-db (via MCP tool)
+                JsonNode sqlRename = postJson(http, providerUrl + "/api/v1/datasources/inventory/rename", 200,
                         Map.of("newId", "warehouse-db"));
                 assertEquals("warehouse-db", sqlRename.path("newId").asText());
                 assertTrue(sqlRename.path("updatedReferences").path("total").asInt() >= 6);
@@ -208,7 +208,7 @@ class DatasourceRenameIntegrationTest {
                 assertEquals("core-db", mcpSqlRename.path("structuredContent").path("newId").asText());
 
                 // Verify migration folder moved to core-db
-                assertFalse(Files.exists(providerDir.resolve("datasheets/default/migrations/inventory-sqlite")));
+                assertFalse(Files.exists(providerDir.resolve("datasheets/default/migrations/inventory")));
                 assertTrue(Files.exists(providerDir.resolve("datasheets/default/migrations/core-db")));
 
                 // Verify SQL queries & views & custom endpoint still work under 'core-db'
@@ -263,20 +263,20 @@ class DatasourceRenameIntegrationTest {
                 assertEquals("core-db", firstLkp.path("targetDatasourceId").asText());
                 assertEquals("pricing-logic", firstLkp.path("gitRepo").asText());
 
-                // Verify cell info exposes datasourceRenames (including collapsed inventory-sqlite -> core-db)
+                // Verify cell info exposes datasourceRenames (including collapsed inventory -> core-db)
                 JsonNode cellInfo = getJson(http, providerUrl + "/api/v1/cell/info");
                 JsonNode updatedEndpoint = findInArray(cellInfo.path("endpoints"), "endpointId", "ep-inv-check");
                 assertEquals("core-db", updatedEndpoint.path("datasourceId").asText());
                 assertEquals("pricing-logic", updatedEndpoint.path("gitRepo").asText());
                 JsonNode renamesArr = cellInfo.path("datasourceRenames");
-                assertEquals("core-db", findRenameNewId(renamesArr, "inventory-sqlite"));
+                assertEquals("core-db", findRenameNewId(renamesArr, "inventory"));
                 assertEquals("core-db", findRenameNewId(renamesArr, "warehouse-db"));
                 assertEquals("rest:crm-v2", findRenameNewId(renamesArr, "rest:crm"));
                 assertEquals("views/exec-summary", findRenameNewId(renamesArr, "views/mat-summary"));
                 assertEquals("git:pricing-logic", findRenameNewId(renamesArr, "git:cell-logic"));
 
                 // 8. Verify HTTP 410 Gone external reference advisories on REST endpoints
-                assertRenamedGone(http, providerUrl + "/api/v1/datasources/inventory-sqlite/tables/Inventory/rows", "core-db");
+                assertRenamedGone(http, providerUrl + "/api/v1/datasources/inventory/tables/Inventory/rows", "core-db");
                 assertRenamedGone(http, providerUrl + "/api/v1/datasources/warehouse-db/tables/Inventory/rows", "core-db");
                 assertRenamedGone(http, providerUrl + "/api/v1/rest/crm/resources/Orders/rows", "rest:crm-v2");
                 assertRenamedGone(http, providerUrl + "/api/v1/views/mat-summary/rows", "views/exec-summary");
@@ -288,7 +288,7 @@ class DatasourceRenameIntegrationTest {
 
                 JsonNode staleToolRpc = mcpRpc(http, mcpUrl, 3, "tools/call", Map.of(
                         "name", "list_tables",
-                        "arguments", Map.of("datasourceId", "inventory-sqlite")));
+                        "arguments", Map.of("datasourceId", "inventory")));
                 JsonNode staleToolRes = staleToolRpc.path("result");
                 assertTrue(staleToolRes.path("isError").asBoolean());
                 String staleToolText = staleToolRes.path("content").get(0).path("text").asText();
@@ -306,9 +306,9 @@ class DatasourceRenameIntegrationTest {
                     consumer.start();
                     String consumerUrl = "http://127.0.0.1:" + consumer.getActualPort();
 
-                    // Consumer queries stale ds:// URI pointing at old SQL name 'inventory-sqlite' -> 410 Gone advisory
+                    // Consumer queries stale ds:// URI pointing at old SQL name 'inventory' -> 410 Gone advisory
                     HttpResponse<String> stalePreview = postRaw(http, consumerUrl + "/api/v1/ds/preview", Map.of(
-                            "resourceUri", "ds://provider-cell/inventory-sqlite/Inventory",
+                            "resourceUri", "ds://provider-cell/inventory/Inventory",
                             "peerBaseUrl", providerUrl));
                     assertEquals(410, stalePreview.statusCode(), stalePreview.body());
                     JsonNode stalePreviewJson = JsonSupport.MAPPER.readTree(stalePreview.body());
@@ -345,7 +345,7 @@ class DatasourceRenameIntegrationTest {
                 String restartedUrl = "http://127.0.0.1:" + restarted.getActualPort();
 
                 JsonNode infoAfterRestart = getJson(http, restartedUrl + "/api/v1/cell/info");
-                assertEquals("core-db", findRenameNewId(infoAfterRestart.path("datasourceRenames"), "inventory-sqlite"));
+                assertEquals("core-db", findRenameNewId(infoAfterRestart.path("datasourceRenames"), "inventory"));
                 assertEquals("views/exec-summary", findRenameNewId(infoAfterRestart.path("datasourceRenames"), "views/mat-summary"));
                 assertEquals(4, getJson(http, restartedUrl + "/api/v1/datasources/core-db/tables/Inventory/rows").path("rows").size());
                 assertEquals(4, getJson(http, restartedUrl + "/api/v1/views/exec-summary/rows").path("rows").size());

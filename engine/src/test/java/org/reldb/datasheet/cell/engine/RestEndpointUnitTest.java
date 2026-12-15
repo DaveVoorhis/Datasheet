@@ -74,28 +74,28 @@ class RestEndpointUnitTest {
         List<EndpointDefinition> defs = List.of(
                 new EndpointDefinition(
                         "ep-list", "GET", "/catalog/products", EndpointDefinition.HandlerKind.TABLE_RESOURCE,
-                        null, "inventory-sqlite", "Products", null, Map.of("limit", 25),
+                        null, "inventory", "Products", null, Map.of("limit", 25),
                         "cell-logic", "abc1234", "jvm-inprocess", "List products",
                         null, null, true, true),
                 new EndpointDefinition(
                         "ep-create", "POST", "/catalog/products", EndpointDefinition.HandlerKind.TABLE_RESOURCE,
-                        null, "inventory-sqlite", "Products", null, Map.of(),
+                        null, "inventory", "Products", null, Map.of(),
                         "cell-logic", "abc1234", "jvm-inprocess", "Create product",
                         Map.of("type", "object", "properties", Map.of("name", Map.of("type", "string"))),
                         null, true, true),
                 new EndpointDefinition(
                         "ep-patch", "PATCH", "/catalog/products/:id", EndpointDefinition.HandlerKind.TABLE_RESOURCE,
-                        null, "inventory-sqlite", "Products", null, Map.of(),
+                        null, "inventory", "Products", null, Map.of(),
                         "cell-logic", "abc1234", "jvm-inprocess", "Patch product",
                         null, null, true, true),
                 new EndpointDefinition(
                         "ep-delete", "DELETE", "/catalog/products/:id", EndpointDefinition.HandlerKind.TABLE_RESOURCE,
-                        null, "inventory-sqlite", "Products", null, Map.of(),
+                        null, "inventory", "Products", null, Map.of(),
                         "cell-logic", "abc1234", "jvm-inprocess", "Delete product",
                         null, null, true, true),
                 new EndpointDefinition(
                         "ep-disabled", "GET", "/hidden", EndpointDefinition.HandlerKind.SQL,
-                        null, "inventory-sqlite", null, "SELECT 1", Map.of(),
+                        null, "inventory", null, "SELECT 1", Map.of(),
                         null, null, null, "Disabled",
                         null, null, false, false)
         );

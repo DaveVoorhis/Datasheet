@@ -374,20 +374,20 @@ class SchemaFkMigrationLookupTest {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
-            // 1. Create parent & child table with composite FK on inventory-sqlite
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources/inventory-sqlite/tables", Map.of(
+            // 1. Create parent & child table with composite FK on inventory
+            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources/inventory/tables", Map.of(
                     "tableName", "warehouses",
                     "columns", List.of(
                             Map.of("name", "region", "datasheetType", "STRING", "primaryKey", true, "nullable", false),
                             Map.of("name", "code", "datasheetType", "STRING", "primaryKey", true, "nullable", false),
                             Map.of("name", "city", "datasheetType", "STRING", "nullable", false)
                     ))).statusCode());
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources/inventory-sqlite/tables/warehouses/rows",
+            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources/inventory/tables/warehouses/rows",
                     Map.of("region", "US", "code", "WEST-1", "city", "Seattle")).statusCode());
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources/inventory-sqlite/tables/warehouses/rows",
+            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources/inventory/tables/warehouses/rows",
                     Map.of("region", "EU", "code", "CENT-1", "city", "Berlin")).statusCode());
 
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources/inventory-sqlite/tables", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources/inventory/tables", Map.of(
                     "tableName", "shipments",
                     "columns", List.of(
                             Map.of("name", "id", "datasheetType", "INTEGER", "primaryKey", true, "autoIncrement", true, "nullable", false),
@@ -409,7 +409,7 @@ class SchemaFkMigrationLookupTest {
                     ))).statusCode());
 
             // 2. Check automatic composite FK lookup metadata and resolveOptions values map
-            HttpResponse<String> schemaRes = get(http, baseUrl + "/api/v1/datasources/inventory-sqlite/tables/shipments/schema");
+            HttpResponse<String> schemaRes = get(http, baseUrl + "/api/v1/datasources/inventory/tables/shipments/schema");
             assertEquals(200, schemaRes.statusCode());
             TableMetadata schema = JsonSupport.MAPPER.readValue(schemaRes.body(), TableMetadata.class);
             assertTrue(schema.findLookupForColumn("wh_code").isPresent());
@@ -417,7 +417,7 @@ class SchemaFkMigrationLookupTest {
             assertEquals("warehouses", schema.findLookupForColumn("wh_code").get().targetTable());
 
             HttpResponse<String> fkOptsRes = postJson(http, baseUrl + "/api/v1/lookups/options", Map.of(
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "tableName", "shipments",
                     "columnName", "wh_code",
                     "query", "Seattle"));
@@ -430,7 +430,7 @@ class SchemaFkMigrationLookupTest {
 
             // 3. Manual STATIC lookup on shipments.priority
             assertEquals(200, putJson(http, baseUrl + "/api/v1/lookups", Map.of(
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "tableName", "shipments",
                     "columnName", "priority",
                     "sourceType", "STATIC",
@@ -439,7 +439,7 @@ class SchemaFkMigrationLookupTest {
                             Map.of("value", "LOW", "label", "Low Priority")
                     ))).statusCode());
             HttpResponse<String> staticOpts = postJson(http, baseUrl + "/api/v1/lookups/options", Map.of(
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "tableName", "shipments",
                     "columnName", "priority",
                     "query", "high"));
@@ -447,29 +447,29 @@ class SchemaFkMigrationLookupTest {
 
             // 4. Manual TABLE lookup on shipments.item_sku -> Inventory
             assertEquals(200, putJson(http, baseUrl + "/api/v1/lookups", Map.of(
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "tableName", "shipments",
                     "columnName", "item_sku",
                     "sourceType", "TABLE",
-                    "targetDatasourceId", "inventory-sqlite",
+                    "targetDatasourceId", "inventory",
                     "targetTable", "Inventory",
                     "valueColumn", "sku",
                     "displayColumns", List.of("name"))).statusCode());
             HttpResponse<String> tableOpts = postJson(http, baseUrl + "/api/v1/lookups/options", Map.of(
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "tableName", "shipments",
                     "columnName", "item_sku"));
             assertTrue(JsonSupport.MAPPER.readTree(tableOpts.body()).get("options").size() >= 4);
 
             // 5. Manual CODE lookup via built-in InventoryQuotePlugin on Inventory.status
             assertEquals(200, putJson(http, baseUrl + "/api/v1/lookups", Map.of(
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "tableName", "Inventory",
                     "columnName", "status",
                     "sourceType", "CODE",
                     "pluginName", "InventoryQuotePlugin")).statusCode());
             HttpResponse<String> invStatusOpts = postJson(http, baseUrl + "/api/v1/lookups/options", Map.of(
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "tableName", "Inventory",
                     "columnName", "status"));
             JsonNode invOpts = JsonSupport.MAPPER.readTree(invStatusOpts.body()).get("options");
@@ -487,7 +487,7 @@ class SchemaFkMigrationLookupTest {
                     Map.of("gitRepo", "cell-logic", "commitHash", commitHash, "runtime", "jvm-inprocess")).statusCode());
 
             assertEquals(200, putJson(http, baseUrl + "/api/v1/lookups", Map.of(
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "tableName", "shipments",
                     "columnName", "service_tier",
                     "sourceType", "CODE",
@@ -497,7 +497,7 @@ class SchemaFkMigrationLookupTest {
                     "gitCommitHash", commitHash)).statusCode());
 
             HttpResponse<String> codeOpts = postJson(http, baseUrl + "/api/v1/lookups/options", Map.of(
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "tableName", "shipments",
                     "columnName", "service_tier",
                     "rowContext", Map.of("region", "EU")));
@@ -540,7 +540,7 @@ class SchemaFkMigrationLookupTest {
 
             // Create parent & child tables with FK via create_table tool
             JsonNode createCats = callTool(http, mcpUrl, sessionId, 2, "create_table", Map.of(
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "tableName", "categories",
                     "columns", List.of(
                             Map.of("name", "id", "datasheetType", "INTEGER", "primaryKey", true, "autoIncrement", true),
@@ -548,7 +548,7 @@ class SchemaFkMigrationLookupTest {
             assertFalse(createCats.path("isError").asBoolean());
 
             JsonNode createProducts = callTool(http, mcpUrl, sessionId, 3, "create_table", Map.of(
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "tableName", "products",
                     "columns", List.of(
                             Map.of("name", "id", "datasheetType", "INTEGER", "primaryKey", true, "autoIncrement", true),
@@ -566,13 +566,13 @@ class SchemaFkMigrationLookupTest {
 
             // Insert category & resolve automatic FK lookup options via manage_column_lookup
             assertFalse(callTool(http, mcpUrl, sessionId, 4, "insert_row", Map.of(
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "tableName", "categories",
                     "values", Map.of("title", "Electronics"))).path("isError").asBoolean());
 
             JsonNode fkOpts = callTool(http, mcpUrl, sessionId, 5, "manage_column_lookup", Map.of(
                     "action", "resolve_options",
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "tableName", "products",
                     "columnName", "cat_id"));
             assertFalse(fkOpts.path("isError").asBoolean());
@@ -581,7 +581,7 @@ class SchemaFkMigrationLookupTest {
             // Configure STATIC lookup via manage_column_lookup
             JsonNode setLkp = callTool(http, mcpUrl, sessionId, 6, "manage_column_lookup", Map.of(
                     "action", "set",
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "tableName", "products",
                     "columnName", "sku",
                     "sourceType", "STATIC",
@@ -591,7 +591,7 @@ class SchemaFkMigrationLookupTest {
             // Drop FK and rename column via manage_table_schema
             JsonNode dropFk = callTool(http, mcpUrl, sessionId, 7, "manage_table_schema", Map.of(
                     "action", "drop_foreign_key",
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "tableName", "products",
                     "foreignKeyName", "fk_prod_cat"));
             assertFalse(dropFk.path("isError").asBoolean());
@@ -600,13 +600,13 @@ class SchemaFkMigrationLookupTest {
             // List & export migrations via manage_schema_migrations
             JsonNode migList = callTool(http, mcpUrl, sessionId, 8, "manage_schema_migrations", Map.of(
                     "action", "list",
-                    "datasourceId", "inventory-sqlite"));
+                    "datasourceId", "inventory"));
             assertFalse(migList.path("isError").asBoolean());
             assertTrue(migList.path("structuredContent").path("history").size() >= 3);
 
             JsonNode migExport = callTool(http, mcpUrl, sessionId, 9, "manage_schema_migrations", Map.of(
                     "action", "export",
-                    "datasourceId", "inventory-sqlite",
+                    "datasourceId", "inventory",
                     "targetDbms", "h2",
                     "pruneReversions", true));
             assertFalse(migExport.path("isError").asBoolean());

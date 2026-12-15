@@ -348,10 +348,90 @@
 
         <section id="txt-editor-view" class="txt-editor-view hidden" aria-label="Plain Text File Editor">
             <div class="txt-editor-toolbar">
-                <span id="txt-editor-path" class="txt-editor-path"></span>
-                <span id="txt-editor-stats" class="form-hint"></span>
+                <div class="txt-editor-meta">
+                    <span id="txt-editor-path" class="txt-editor-path"></span>
+                    <span id="txt-editor-stats" class="form-hint"></span>
+                    <span id="txt-editor-cursor" class="txt-editor-cursor">Ln 1, Col 1</span>
+                </div>
+                <div class="txt-editor-actions">
+                    <button id="txt-undo-btn" class="btn-mini" type="button" disabled title="Undo (Cmd/Ctrl+Z)">Undo</button>
+                    <button id="txt-redo-btn" class="btn-mini" type="button" disabled title="Redo (Cmd/Ctrl+Shift+Z / Ctrl+Y)">Redo</button>
+                    <span class="txt-toolbar-sep" aria-hidden="true"></span>
+                    <button id="txt-find-btn" class="btn-mini" type="button" title="Find (Cmd/Ctrl+F)">Find</button>
+                    <button id="txt-replace-btn" class="btn-mini" type="button" title="Find and Replace (Ctrl+H / Cmd+Option+F)">Replace</button>
+                    <button id="txt-goto-btn" class="btn-mini" type="button" title="Go to Line (Ctrl+G / Alt+G)">Go to Line</button>
+                    <span class="txt-toolbar-sep" aria-hidden="true"></span>
+                    <button id="txt-wrap-btn" class="btn-mini active" type="button" aria-pressed="true" title="Toggle word wrap">Wrap</button>
+                    <button id="txt-linenums-btn" class="btn-mini active" type="button" aria-pressed="true" title="Toggle line numbers">Line #</button>
+                    <div class="txt-tools-dropdown">
+                        <button id="txt-tools-btn" class="btn-mini" type="button" aria-haspopup="true" aria-expanded="false" title="Text transformations and document utilities">Tools ▾</button>
+                        <div id="txt-tools-menu" class="txt-tools-menu hidden" role="menu">
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="upper">UPPERCASE <span class="txt-menu-hint">sel / line</span></button>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="lower">lowercase <span class="txt-menu-hint">sel / line</span></button>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="title">Title Case <span class="txt-menu-hint">sel / line</span></button>
+                            <div class="txt-menu-sep" role="separator"></div>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="sort-asc">Sort Lines (A → Z)</button>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="sort-desc">Sort Lines (Z → A)</button>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="dedupe-lines">Remove Duplicate Lines</button>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="remove-blank-lines">Remove Blank Lines</button>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="trim-trailing">Trim Trailing Whitespace</button>
+                            <div class="txt-menu-sep" role="separator"></div>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="duplicate-line">Duplicate Line / Selection</button>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="indent">Indent Lines <span class="txt-menu-hint">Tab</span></button>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="outdent">Outdent Lines <span class="txt-menu-hint">Shift+Tab</span></button>
+                            <div class="txt-menu-sep" role="separator"></div>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="copy-all" data-readonly-ok="true">Copy All Text</button>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="download" data-readonly-ok="true">Download .txt</button>
+                        </div>
+                    </div>
+                </div>
             </div>
-            <textarea id="txt-editor-textarea" class="txt-editor-textarea" aria-label="Plain text file contents" spellcheck="false"></textarea>
+
+            <div id="txt-find-bar" class="txt-find-bar hidden" role="region" aria-label="Find and Replace">
+                <div class="txt-find-row">
+                    <div class="txt-find-input-wrap">
+                        <input id="txt-find-input" class="txt-find-input" type="text" aria-label="Find text" placeholder="Find…">
+                        <div class="txt-find-flags">
+                            <button id="txt-find-case" class="txt-flag-btn" type="button" aria-pressed="false" title="Match Case (Aa)">Aa</button>
+                            <button id="txt-find-word" class="txt-flag-btn" type="button" aria-pressed="false" title="Whole Word (W)">W</button>
+                            <button id="txt-find-regex" class="txt-flag-btn" type="button" aria-pressed="false" title="Regular Expression (.*)">.*</button>
+                        </div>
+                    </div>
+                    <span id="txt-find-count" class="txt-find-count">No matches</span>
+                    <button id="txt-find-prev-btn" class="btn-mini" type="button" title="Previous match (Shift+Enter / Shift+F3)">▲ Prev</button>
+                    <button id="txt-find-next-btn" class="btn-mini" type="button" title="Next match (Enter / F3)">▼ Next</button>
+                    <button id="txt-find-toggle-replace-btn" class="btn-mini" type="button" aria-expanded="false" title="Toggle Replace fields">Replace…</button>
+                    <button id="txt-find-close-btn" class="btn-mini" type="button" title="Close Find (Escape)">✕</button>
+                </div>
+                <div id="txt-replace-row" class="txt-find-row hidden">
+                    <div class="txt-find-input-wrap">
+                        <input id="txt-replace-input" class="txt-find-input" type="text" aria-label="Replace text" placeholder="Replace with…">
+                    </div>
+                    <label class="txt-find-scope-label" title="Only replace inside the current text selection">
+                        <input id="txt-replace-in-sel" type="checkbox">
+                        <span>In selection</span>
+                    </label>
+                    <button id="txt-replace-one-btn" class="btn-mini" type="button" title="Replace current match">Replace</button>
+                    <button id="txt-replace-all-btn" class="btn-mini" type="button" title="Replace all matches">Replace All</button>
+                    <span id="txt-replace-status" class="form-hint"></span>
+                </div>
+            </div>
+
+            <div id="txt-goto-bar" class="txt-goto-bar hidden" role="region" aria-label="Go to Line">
+                <label class="txt-goto-label" for="txt-goto-input">Go to line[:column]</label>
+                <input id="txt-goto-input" class="txt-goto-input" type="text" placeholder="e.g. 25 or 25:8" aria-label="Line number">
+                <button id="txt-goto-submit-btn" class="btn-mini" type="button">Go</button>
+                <button id="txt-goto-close-btn" class="btn-mini" type="button" title="Close Go to Line (Escape)">✕</button>
+                <span id="txt-goto-hint" class="form-hint"></span>
+            </div>
+
+            <div id="txt-editor-surface" class="txt-editor-surface">
+                <div id="txt-editor-gutter" class="txt-editor-gutter" aria-hidden="true"></div>
+                <div id="txt-editor-stage" class="txt-editor-stage">
+                    <div id="txt-editor-highlights" class="txt-editor-highlights" aria-hidden="true"></div>
+                    <textarea id="txt-editor-textarea" class="txt-editor-textarea" aria-label="Plain text file contents" spellcheck="false"></textarea>
+                </div>
+            </div>
         </section>
 
         <footer id="pagination-bar" class="pagination-bar hidden">

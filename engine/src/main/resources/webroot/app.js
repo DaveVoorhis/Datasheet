@@ -1,5 +1,6 @@
 import { DerivedGraphEditor } from "./derived-graph-editor.js";
 import { DerivedQbeEditor } from "./derived-qbe-editor.js";
+import { TxtEditorController } from "./txt-editor-tools.js";
 
 const OPENAI_OPENAPI_PRESET_YAML = `openapi: 3.1.0
 info:
@@ -352,6 +353,40 @@ const els = {
     txtEditorView: document.getElementById("txt-editor-view"),
     txtEditorPath: document.getElementById("txt-editor-path"),
     txtEditorStats: document.getElementById("txt-editor-stats"),
+    txtEditorCursor: document.getElementById("txt-editor-cursor"),
+    txtUndoBtn: document.getElementById("txt-undo-btn"),
+    txtRedoBtn: document.getElementById("txt-redo-btn"),
+    txtFindBtn: document.getElementById("txt-find-btn"),
+    txtReplaceBtn: document.getElementById("txt-replace-btn"),
+    txtGotoBtn: document.getElementById("txt-goto-btn"),
+    txtWrapBtn: document.getElementById("txt-wrap-btn"),
+    txtLinenumsBtn: document.getElementById("txt-linenums-btn"),
+    txtToolsBtn: document.getElementById("txt-tools-btn"),
+    txtToolsMenu: document.getElementById("txt-tools-menu"),
+    txtFindBar: document.getElementById("txt-find-bar"),
+    txtFindInput: document.getElementById("txt-find-input"),
+    txtFindCase: document.getElementById("txt-find-case"),
+    txtFindWord: document.getElementById("txt-find-word"),
+    txtFindRegex: document.getElementById("txt-find-regex"),
+    txtFindCount: document.getElementById("txt-find-count"),
+    txtFindPrevBtn: document.getElementById("txt-find-prev-btn"),
+    txtFindNextBtn: document.getElementById("txt-find-next-btn"),
+    txtFindToggleReplaceBtn: document.getElementById("txt-find-toggle-replace-btn"),
+    txtFindCloseBtn: document.getElementById("txt-find-close-btn"),
+    txtReplaceRow: document.getElementById("txt-replace-row"),
+    txtReplaceInput: document.getElementById("txt-replace-input"),
+    txtReplaceInSel: document.getElementById("txt-replace-in-sel"),
+    txtReplaceOneBtn: document.getElementById("txt-replace-one-btn"),
+    txtReplaceAllBtn: document.getElementById("txt-replace-all-btn"),
+    txtReplaceStatus: document.getElementById("txt-replace-status"),
+    txtGotoBar: document.getElementById("txt-goto-bar"),
+    txtGotoInput: document.getElementById("txt-goto-input"),
+    txtGotoSubmitBtn: document.getElementById("txt-goto-submit-btn"),
+    txtGotoCloseBtn: document.getElementById("txt-goto-close-btn"),
+    txtGotoHint: document.getElementById("txt-goto-hint"),
+    txtEditorGutter: document.getElementById("txt-editor-gutter"),
+    txtEditorStage: document.getElementById("txt-editor-stage"),
+    txtEditorHighlights: document.getElementById("txt-editor-highlights"),
     txtEditorTextarea: document.getElementById("txt-editor-textarea"),
     manageSchemaBtn: document.getElementById("manage-schema-btn"),
     sqlSessionBtn: document.getElementById("sql-session-btn"),
@@ -831,6 +866,26 @@ const els = {
     sqlSessionResultBody: document.getElementById("sql-session-result-body"),
     sqlSessionMessageBox: document.getElementById("sql-session-message-box")
 };
+
+const txtEditor = new TxtEditorController({
+    els,
+    isActive: () => isTxtEditorActive(),
+    isReadOnly: () => Boolean(state.txtEditorMeta?.readOnly ?? state.activeView?.meta?.readOnly),
+    getFilename: () => {
+        const fp = state.txtEditorMeta?.filePath || state.activeView?.meta?.filePath || "";
+        const base = fp.split(/[\\/]/).pop();
+        return base || `${state.activeView?.id || "notes"}.txt`;
+    },
+    onChanged: () => updateTxtEditorControls(),
+    onSave: () => {
+        if (isTxtEditorDirty() && isEditableView()) {
+            void saveTxtEditorContent();
+        }
+    },
+    onShowBanner: (type, msg) => showBanner(type, msg),
+    readStorage,
+    writeStorage
+});
 
 const connectionState = {
     disconnected: false,
@@ -2466,6 +2521,7 @@ function updateTxtEditorControls() {
         const chars = current.length;
         els.txtEditorStats.textContent = `${lineCount} line${lineCount === 1 ? "" : "s"} · ${chars} chars${dirty ? " · Unsaved changes" : ""}`;
     }
+    txtEditor.syncControls();
     updateCommitButton();
 }
 
@@ -2658,9 +2714,7 @@ function resetPendingChanges() {
     state.pendingInserts = [];
     state.txtEditorOriginal = "";
     state.txtEditorMeta = null;
-    if (els.txtEditorTextarea) {
-        els.txtEditorTextarea.value = "";
-    }
+    txtEditor.clear();
     updateCommitButton();
 }
 
@@ -3473,9 +3527,6 @@ async function reloadActiveViewRows(options = {}) {
             state.pageInfo = null;
             state.txtEditorOriginal = content;
             state.txtEditorMeta = textRes.data;
-            if (els.txtEditorTextarea) {
-                els.txtEditorTextarea.value = content;
-            }
             if (els.txtEditorPath) {
                 els.txtEditorPath.textContent = `${textRes.data?.filePath || meta?.filePath || ""} (${textRes.data?.charset || "UTF-8"})`;
             }
@@ -3483,6 +3534,7 @@ async function reloadActiveViewRows(options = {}) {
             els.pluginStrip.classList.add("hidden");
             updateContextualControls();
             updateActiveSubtitle();
+            txtEditor.load(content);
             updateTxtEditorControls();
             return true;
         }
@@ -5784,7 +5836,7 @@ function discardPendingInsert(tempId) {
 function discardAllPendingChanges() {
     if (isTxtEditorActive()) {
         if (!isTxtEditorDirty() || !els.txtEditorTextarea) return;
-        els.txtEditorTextarea.value = state.txtEditorOriginal;
+        txtEditor.resetToOriginal(state.txtEditorOriginal);
         clearBanner();
         updateTxtEditorControls();
         return;
@@ -12452,7 +12504,11 @@ document.addEventListener("keydown", (e) => {
     }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
-        if (isEditableView() && (state.dirtyEdits.size + getDirtyPendingInserts().length) > 0) {
+        if (isTxtEditorActive()) {
+            if (isTxtEditorDirty() && isEditableView()) {
+                void saveTxtEditorContent();
+            }
+        } else if (isEditableView() && (state.dirtyEdits.size + getDirtyPendingInserts().length) > 0) {
             void commitDirtyEdits();
         }
         return;
@@ -12461,6 +12517,9 @@ document.addEventListener("keydown", (e) => {
         els.addColModal, els.connectionModal, els.authModal
     ].some(m => m && !m.classList.contains("hidden"));
     const anyModalOpen = anyOverlayModalOpen || isWorkspacePanelOpen();
+    if (!anyModalOpen && isTxtEditorActive() && txtEditor.handleGlobalKeyDown(e)) {
+        return;
+    }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "l" && !anyOverlayModalOpen && els.dsLocationInput) {
         e.preventDefault();
         els.dsLocationInput.focus();
@@ -12702,15 +12761,6 @@ if (els.fileFormat) {
     els.fileFormat.addEventListener("change", () => {
         syncFileFormatFieldsUi();
         void probeFileSheetsForModal();
-    });
-}
-if (els.txtEditorTextarea) {
-    els.txtEditorTextarea.addEventListener("input", () => updateTxtEditorControls());
-    els.txtEditorTextarea.addEventListener("keydown", (e) => {
-        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
-            e.preventDefault();
-            void saveTxtEditorContent();
-        }
     });
 }
 if (els.txtModeRowsBtn) {

@@ -568,6 +568,202 @@ class FileDatasourcePlaywrightTest {
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
     }
 
+    @Test
+    void plainTextEditorToolsFindReplaceTransformAndReadOnlyBehavior() throws Exception {
+        Path externalDir = tempDir.resolve("txt-tools");
+        Files.createDirectories(externalDir);
+
+        Path rwTxtPath = externalDir.resolve("notes.txt");
+        Files.writeString(rwTxtPath,
+                """
+                alpha item_1
+                Alpha item_2
+                alphabet soup
+                beta  \s
+
+                alpha item_1
+                gamma val=42
+                """,
+                StandardCharsets.UTF_8);
+
+        Path roTxtPath = externalDir.resolve("readonly.txt");
+        Files.writeString(roTxtPath, "First readonly line\nSecond readonly line\n", StandardCharsets.UTF_8);
+
+        // Mount writable .txt in TEXT mode
+        page.locator("#link-file-btn").click();
+        page.locator("#file-id").fill("notes-tools");
+        page.locator("#file-path").fill(rwTxtPath.toString());
+        page.locator("#file-txt-mode").selectOption("TEXT");
+        page.locator("#file-submit").click();
+
+        assertThat(page.locator("#txt-editor-view")).isVisible();
+        assertThat(page.locator("#txt-editor-gutter")).isVisible();
+        assertThat(page.locator("#txt-editor-gutter .txt-gutter-line")).hasCount(8);
+        assertThat(page.locator("#txt-editor-cursor")).hasText("Ln 1, Col 1");
+
+        // Toggle Line # and Wrap off/on
+        page.locator("#txt-linenums-btn").click();
+        assertThat(page.locator("#txt-editor-gutter")).isHidden();
+        page.locator("#txt-linenums-btn").click();
+        assertThat(page.locator("#txt-editor-gutter")).isVisible();
+
+        page.locator("#txt-wrap-btn").click();
+        assertThat(page.locator("#txt-editor-stage")).hasClass(java.util.regex.Pattern.compile(".*\\bno-wrap\\b.*"));
+        page.locator("#txt-wrap-btn").click();
+        assertThat(page.locator("#txt-editor-stage")).not().hasClass(java.util.regex.Pattern.compile(".*\\bno-wrap\\b.*"));
+
+        // Find: case-insensitive default finds alpha, Alpha, alphabet, alpha -> 4 matches
+        page.locator("#txt-find-btn").click();
+        assertThat(page.locator("#txt-find-bar")).isVisible();
+        page.locator("#txt-find-input").fill("alpha");
+        assertThat(page.locator("#txt-find-count")).hasText("1 of 4");
+        assertThat(page.locator("#txt-editor-highlights mark.txt-find-mark")).hasCount(4);
+
+        // Next / Prev stepping
+        page.locator("#txt-find-next-btn").click();
+        assertThat(page.locator("#txt-find-count")).hasText("2 of 4");
+        page.locator("#txt-find-prev-btn").click();
+        assertThat(page.locator("#txt-find-count")).hasText("1 of 4");
+
+        // Match Case -> 3 matches ("alpha", "alphabet", "alpha")
+        page.locator("#txt-find-case").click();
+        assertThat(page.locator("#txt-find-count")).hasText("1 of 3");
+
+        // Whole Word -> 2 matches ("alpha", "alpha")
+        page.locator("#txt-find-word").click();
+        assertThat(page.locator("#txt-find-count")).hasText("1 of 2");
+
+        // Reset Whole Word & Match Case, test Regex + invalid regex handling
+        page.locator("#txt-find-word").click();
+        page.locator("#txt-find-case").click();
+        page.locator("#txt-find-regex").click();
+        page.locator("#txt-find-input").fill("[unclosed");
+        assertThat(page.locator("#txt-find-count")).hasText("Invalid regex");
+
+        // Valid regex with capture group + Replace All
+        page.locator("#txt-find-input").fill("item_(\\d+)");
+        assertThat(page.locator("#txt-find-count")).hasText("1 of 3");
+        page.locator("#txt-replace-btn").click();
+        assertThat(page.locator("#txt-replace-row")).isVisible();
+        page.locator("#txt-replace-input").fill("id-$1");
+        page.locator("#txt-replace-all-btn").click();
+        assertThat(page.locator("#txt-replace-status")).hasText("Replaced 3 occurrences");
+        assertThat(page.locator("#txt-editor-textarea")).hasValue(
+                "alpha id-1\nAlpha id-2\nalphabet soup\nbeta   \n\nalpha id-1\ngamma val=42\n");
+
+        // Undo & Redo
+        assertThat(page.locator("#txt-undo-btn")).isEnabled();
+        page.locator("#txt-undo-btn").click();
+        assertThat(page.locator("#txt-editor-textarea")).hasValue(
+                "alpha item_1\nAlpha item_2\nalphabet soup\nbeta   \n\nalpha item_1\ngamma val=42\n");
+        assertThat(page.locator("#txt-redo-btn")).isEnabled();
+        page.locator("#txt-redo-btn").click();
+        assertThat(page.locator("#txt-editor-textarea")).hasValue(
+                "alpha id-1\nAlpha id-2\nalphabet soup\nbeta   \n\nalpha id-1\ngamma val=42\n");
+
+        // Single Replace (plain mode)
+        page.locator("#txt-find-regex").click(); // turn regex off
+        page.locator("#txt-find-input").fill("soup");
+        page.locator("#txt-replace-input").fill("broth");
+        page.locator("#txt-replace-one-btn").click();
+        assertThat(page.locator("#txt-editor-textarea")).hasValue(
+                "alpha id-1\nAlpha id-2\nalphabet broth\nbeta   \n\nalpha id-1\ngamma val=42\n");
+        page.locator("#txt-find-close-btn").click();
+        assertThat(page.locator("#txt-find-bar")).isHidden();
+
+        // Go to Line (line:col)
+        page.locator("#txt-goto-btn").click();
+        assertThat(page.locator("#txt-goto-bar")).isVisible();
+        page.locator("#txt-goto-input").fill("3:4");
+        page.locator("#txt-goto-submit-btn").click();
+        assertThat(page.locator("#txt-goto-bar")).isHidden();
+        assertThat(page.locator("#txt-editor-cursor")).hasText("Ln 3, Col 4");
+
+        // Tools menu: Trim Trailing Whitespace, Remove Blank Lines, Remove Duplicate Lines, Sort Lines
+        page.locator("#txt-tools-btn").click();
+        assertThat(page.locator("#txt-tools-menu")).isVisible();
+        page.locator("#txt-tools-menu button[data-txt-action='trim-trailing']").click();
+        assertThat(page.locator("#txt-editor-textarea")).hasValue(
+                "alpha id-1\nAlpha id-2\nalphabet broth\nbeta\n\nalpha id-1\ngamma val=42\n");
+
+        page.locator("#txt-tools-btn").click();
+        page.locator("#txt-tools-menu button[data-txt-action='remove-blank-lines']").click();
+        assertThat(page.locator("#txt-editor-textarea")).hasValue(
+                "alpha id-1\nAlpha id-2\nalphabet broth\nbeta\nalpha id-1\ngamma val=42\n");
+
+        page.locator("#txt-tools-btn").click();
+        page.locator("#txt-tools-menu button[data-txt-action='dedupe-lines']").click();
+        assertThat(page.locator("#txt-editor-textarea")).hasValue(
+                "alpha id-1\nAlpha id-2\nalphabet broth\nbeta\ngamma val=42\n");
+
+        page.locator("#txt-tools-btn").click();
+        page.locator("#txt-tools-menu button[data-txt-action='sort-desc']").click();
+        assertThat(page.locator("#txt-editor-textarea")).hasValue(
+                "gamma val=42\nbeta\nalphabet broth\nAlpha id-2\nalpha id-1\n");
+
+        // Case transform on current line (Go to Line 2 -> "beta" -> UPPERCASE)
+        page.locator("#txt-goto-btn").click();
+        page.locator("#txt-goto-input").fill("2:1");
+        page.locator("#txt-goto-submit-btn").click();
+        page.locator("#txt-tools-btn").click();
+        page.locator("#txt-tools-menu button[data-txt-action='upper']").click();
+        assertThat(page.locator("#txt-editor-textarea")).hasValue(
+                "gamma val=42\nBETA\nalphabet broth\nAlpha id-2\nalpha id-1\n");
+
+        // Tab indent & Shift+Tab outdent on current line (line 2)
+        page.locator("#txt-editor-textarea").press("Tab");
+        assertThat(page.locator("#txt-editor-textarea")).hasValue(
+                "gamma val=42\n    BETA\nalphabet broth\nAlpha id-2\nalpha id-1\n");
+        page.locator("#txt-editor-textarea").press("Shift+Tab");
+        assertThat(page.locator("#txt-editor-textarea")).hasValue(
+                "gamma val=42\nBETA\nalphabet broth\nAlpha id-2\nalpha id-1\n");
+
+        // Scoped Replace "In selection" (only replace "id" in last two lines, leaving anything earlier untouched)
+        page.evaluate("() => { const ta = document.getElementById('txt-editor-textarea'); const start = ta.value.indexOf('Alpha id-2'); ta.focus(); ta.setSelectionRange(start, ta.value.length); }");
+        page.locator("#txt-replace-btn").click();
+        page.locator("#txt-find-input").fill("id");
+        page.locator("#txt-replace-input").fill("rec");
+        page.locator("#txt-replace-in-sel").check();
+        assertThat(page.locator("#txt-find-count")).hasText("1 of 2");
+        page.locator("#txt-replace-all-btn").click();
+        assertThat(page.locator("#txt-replace-status")).hasText("Replaced 2 occurrences");
+        assertThat(page.locator("#txt-editor-textarea")).hasValue(
+                "gamma val=42\nBETA\nalphabet broth\nAlpha rec-2\nalpha rec-1\n");
+        page.locator("#txt-undo-btn").click();
+        page.locator("#txt-replace-in-sel").uncheck();
+        page.locator("#txt-find-close-btn").click();
+
+        // Commit changes and verify disk content
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("Saved 5 line(s)");
+        assertEquals("gamma val=42\nBETA\nalphabet broth\nAlpha id-2\nalpha id-1\n",
+                Files.readString(rwTxtPath, StandardCharsets.UTF_8));
+
+        // Mount read-only .txt in TEXT mode: Find & Go to Line work, Replace & mutating tools disabled
+        page.locator("#link-file-btn").click();
+        page.locator("#file-id").fill("ro-tools");
+        page.locator("#file-path").fill(roTxtPath.toString());
+        page.locator("#file-txt-mode").selectOption("TEXT");
+        page.locator("#file-readonly").check();
+        page.locator("#file-submit").click();
+
+        assertThat(page.locator("#txt-editor-view")).isVisible();
+        assertThat(page.locator("#txt-replace-btn")).isDisabled();
+        assertThat(page.locator("#txt-undo-btn")).isDisabled();
+        assertThat(page.locator("#txt-redo-btn")).isDisabled();
+
+        page.locator("#txt-find-btn").click();
+        page.locator("#txt-find-input").fill("readonly");
+        assertThat(page.locator("#txt-find-count")).hasText("1 of 2");
+        assertThat(page.locator("#txt-find-toggle-replace-btn")).isDisabled();
+
+        page.locator("#txt-tools-btn").click();
+        assertThat(page.locator("#txt-tools-menu button[data-txt-action='sort-asc']")).isDisabled();
+        assertThat(page.locator("#txt-tools-menu button[data-txt-action='copy-all']")).isEnabled();
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
     private static BoundingBox requireBoundingBox(Locator locator) {
         return Objects.requireNonNull(locator.boundingBox(), () -> "Expected bounding box for locator: " + locator);
     }

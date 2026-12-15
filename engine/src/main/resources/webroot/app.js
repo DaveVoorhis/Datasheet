@@ -563,15 +563,7 @@ const els = {
     schemaRenameTableSubmit: document.getElementById("schema-rename-table-submit"),
     schemaColumnsList: document.getElementById("schema-columns-list"),
     schemaFksList: document.getElementById("schema-fks-list"),
-    schemaFkCols: document.getElementById("schema-fk-cols"),
-    schemaFkLocalColsList: document.getElementById("schema-fk-local-cols-list"),
-    schemaFkRefTable: document.getElementById("schema-fk-ref-table"),
-    schemaFkRefCols: document.getElementById("schema-fk-ref-cols"),
-    schemaFkRefColsList: document.getElementById("schema-fk-ref-cols-list"),
-    schemaFkOnDelete: document.getElementById("schema-fk-on-delete"),
-    schemaFkOnUpdate: document.getElementById("schema-fk-on-update"),
-    schemaFkName: document.getElementById("schema-fk-name"),
-    schemaFkAddBtn: document.getElementById("schema-fk-add-btn"),
+    schemaFkBuilder: document.getElementById("schema-fk-builder"),
     schemaLookupsList: document.getElementById("schema-lookups-list"),
     schemaLkpColumn: document.getElementById("schema-lkp-column"),
     schemaLkpType: document.getElementById("schema-lkp-type"),
@@ -6375,63 +6367,358 @@ async function populateReferencedColumnsDatalist(datasourceId, tableName, datali
     }
 }
 
-function addTableFkRow(defaults = {}) {
+function getCreateTableColumnNames() {
+    if (!els.tableColumnsList) return [];
+    const seen = new Set();
+    const names = [];
+    for (const input of els.tableColumnsList.querySelectorAll(".col-spec-row .col-name")) {
+        const name = input.value.trim();
+        const key = name.toLowerCase();
+        if (name && !seen.has(key)) {
+            seen.add(key);
+            names.push(name);
+        }
+    }
+    return names;
+}
+
+function populateFkLocalSelect(selectEl, localColumns = [], preferredValue = null) {
+    if (!selectEl) return;
+    const prev = preferredValue !== null ? preferredValue : selectEl.value;
+    selectEl.innerHTML = "";
+    const blankOpt = document.createElement("option");
+    blankOpt.value = "";
+    blankOpt.textContent = "(Local col…)";
+    selectEl.appendChild(blankOpt);
+    for (const colName of localColumns) {
+        const opt = document.createElement("option");
+        opt.value = colName;
+        opt.textContent = colName;
+        if (prev && colName.toLowerCase() === prev.toLowerCase()) {
+            opt.selected = true;
+        }
+        selectEl.appendChild(opt);
+    }
+}
+
+function refreshCreateTableFkLocalSelects() {
     if (!els.tableFksList) return;
-    const dsId = state.tableTargetDatasource;
-    const tables = getSqlDatasourceTables(dsId);
+    for (const row of els.tableFksList.querySelectorAll(".fk-spec-row")) {
+        row._refreshLocalSelects?.();
+    }
+}
 
-    const row = document.createElement("div");
-    row.className = "fk-spec-row";
-
-    const localInput = document.createElement("input");
-    localInput.type = "text";
-    localInput.className = "fk-local-cols";
-    localInput.placeholder = "local_col (or a, b)";
-    localInput.value = defaults.columns || "";
-
-    const refTableSel = document.createElement("select");
-    refTableSel.className = "fk-ref-table";
+function populateFkRefTableSelect(selectEl, tables = [], selectedTable = "") {
+    if (!selectEl) return;
+    selectEl.innerHTML = "";
     const blankOpt = document.createElement("option");
     blankOpt.value = "";
     blankOpt.textContent = "(Ref table…)";
-    refTableSel.appendChild(blankOpt);
+    selectEl.appendChild(blankOpt);
     for (const t of tables) {
         const opt = document.createElement("option");
         opt.value = t;
         opt.textContent = t;
-        if (defaults.referencedTable && t.toLowerCase() === defaults.referencedTable.toLowerCase()) {
+        if (selectedTable && t.toLowerCase() === selectedTable.toLowerCase()) {
             opt.selected = true;
         }
-        refTableSel.appendChild(opt);
+        selectEl.appendChild(opt);
     }
+}
 
-    const refColsInput = document.createElement("input");
-    refColsInput.type = "text";
-    refColsInput.className = "fk-ref-cols";
-    refColsInput.placeholder = "ref_col (e.g. id)";
-    refColsInput.value = defaults.referencedColumns || "";
-
-    refTableSel.addEventListener("change", async () => {
-        if (!refTableSel.value || refColsInput.value.trim()) return;
-        const schema = await fetchSqlTableSchemaCached(dsId, refTableSel.value);
-        if (schema && Array.isArray(schema.primaryKeyColumns) && schema.primaryKeyColumns.length > 0 && !refColsInput.value.trim()) {
-            refColsInput.value = schema.primaryKeyColumns.join(", ");
+function populateFkRefSelect(selectEl, schema, preferredValue = null, pairIndex = 0) {
+    if (!selectEl) return;
+    selectEl.innerHTML = "";
+    const blankOpt = document.createElement("option");
+    blankOpt.value = "";
+    blankOpt.textContent = "(Ref col…)";
+    selectEl.appendChild(blankOpt);
+    if (!schema || !Array.isArray(schema.columns)) return;
+    const pks = Array.isArray(schema.primaryKeyColumns) ? schema.primaryKeyColumns : [];
+    const autoTarget = preferredValue
+        || (pks.length === 1 ? pks[0] : (pks.length > 1 && pairIndex < pks.length ? pks[pairIndex] : null));
+    for (const col of schema.columns) {
+        const opt = document.createElement("option");
+        opt.value = col.name;
+        opt.textContent = col.primaryKey ? `${col.name} (PK)` : col.name;
+        if (autoTarget && col.name.toLowerCase() === autoTarget.toLowerCase()) {
+            opt.selected = true;
         }
+        selectEl.appendChild(opt);
+    }
+}
+
+function syncFkPairRemoveButtons(fkRow) {
+    if (!fkRow?._pairsList) return;
+    const buttons = fkRow._pairsList.querySelectorAll(".fk-pair-remove");
+    const disable = buttons.length <= 1;
+    for (const btn of buttons) {
+        btn.disabled = disable;
+    }
+}
+
+function addFkPairRow(fkRow, defaults = {}) {
+    if (!fkRow?._pairsList) return;
+    const pairIndex = fkRow._pairsList.querySelectorAll(".fk-pair-row").length;
+    const pairRow = document.createElement("div");
+    pairRow.className = "fk-pair-row";
+
+    const localSel = document.createElement("select");
+    localSel.className = "fk-local-col";
+    localSel.setAttribute("aria-label", "Local column");
+    const localCols = fkRow._getLocalColumns ? fkRow._getLocalColumns() : [];
+    populateFkLocalSelect(localSel, localCols, defaults.localCol ?? "");
+
+    const arrow = document.createElement("span");
+    arrow.className = "fk-pair-arrow";
+    arrow.textContent = "→";
+    arrow.setAttribute("aria-hidden", "true");
+
+    const refSel = document.createElement("select");
+    refSel.className = "fk-ref-col";
+    refSel.setAttribute("aria-label", "Referenced column");
+    populateFkRefSelect(refSel, fkRow._refSchema || null, defaults.refCol ?? null, pairIndex);
+
+    const removePairBtn = document.createElement("button");
+    removePairBtn.type = "button";
+    removePairBtn.className = "btn-danger-mini fk-pair-remove";
+    removePairBtn.textContent = "×";
+    removePairBtn.title = "Remove column pair";
+    removePairBtn.addEventListener("click", () => {
+        if (fkRow._pairsList.querySelectorAll(".fk-pair-row").length <= 1) return;
+        pairRow.remove();
+        syncFkPairRemoveButtons(fkRow);
     });
+
+    pairRow.append(localSel, arrow, refSel, removePairBtn);
+    fkRow._pairsList.appendChild(pairRow);
+    syncFkPairRemoveButtons(fkRow);
+}
+
+/**
+ * Builds a reusable foreign-key editor row (shared by Create Table and Manage Schema)
+ * with `<select>` local/referenced column pair rows and an optional constraint name input.
+ */
+function createForeignKeyEditorRow(options = {}) {
+    const {
+        getDatasourceId = () => "",
+        getLocalColumns = () => [],
+        defaults = {},
+        removable = true,
+        nameInputId = "",
+        footerAction = null
+    } = options;
+
+    const row = document.createElement("div");
+    row.className = "fk-spec-row";
+    row._refSchema = null;
+    row._getLocalColumns = getLocalColumns;
+
+    const header = document.createElement("div");
+    header.className = "fk-spec-header";
+
+    const refTableSel = document.createElement("select");
+    refTableSel.className = "fk-ref-table";
+    refTableSel.setAttribute("aria-label", "Referenced table");
+    populateFkRefTableSelect(
+        refTableSel,
+        getSqlDatasourceTables(getDatasourceId()),
+        defaults.referencedTable || ""
+    );
 
     const onDeleteSel = buildFkActionSelect("fk-on-delete", defaults.onDelete || "NO ACTION");
     onDeleteSel.title = "ON DELETE action";
     const onUpdateSel = buildFkActionSelect("fk-on-update", defaults.onUpdate || "NO ACTION");
     onUpdateSel.title = "ON UPDATE action";
 
-    const removeBtn = document.createElement("button");
-    removeBtn.type = "button";
-    removeBtn.className = "btn-danger-mini";
-    removeBtn.textContent = "×";
-    removeBtn.title = "Remove foreign key";
-    removeBtn.addEventListener("click", () => row.remove());
+    const addPairBtn = document.createElement("button");
+    addPairBtn.type = "button";
+    addPairBtn.className = "btn-mini fk-add-pair-btn";
+    addPairBtn.textContent = "+ Column";
+    addPairBtn.title = "Add another column to make a composite foreign key";
+    addPairBtn.addEventListener("click", () => addFkPairRow(row));
 
-    row.append(localInput, refTableSel, refColsInput, onDeleteSel, onUpdateSel, removeBtn);
+    header.append(refTableSel, onDeleteSel, onUpdateSel, addPairBtn);
+    if (removable) {
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "btn-danger-mini";
+        removeBtn.textContent = "×";
+        removeBtn.title = "Remove foreign key";
+        removeBtn.addEventListener("click", () => row.remove());
+        header.appendChild(removeBtn);
+    }
+
+    const pairsList = document.createElement("div");
+    pairsList.className = "fk-pairs-list";
+    row._pairsList = pairsList;
+
+    const footer = document.createElement("div");
+    footer.className = "fk-spec-footer";
+
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.className = "fk-name";
+    if (nameInputId) nameInput.id = nameInputId;
+    nameInput.placeholder = "Constraint name (optional)";
+    nameInput.setAttribute("aria-label", "Constraint name");
+    nameInput.value = defaults.name || "";
+    footer.appendChild(nameInput);
+
+    if (footerAction) {
+        const actionBtn = document.createElement("button");
+        actionBtn.type = "button";
+        if (footerAction.id) actionBtn.id = footerAction.id;
+        actionBtn.className = footerAction.className || "btn btn-primary";
+        actionBtn.textContent = footerAction.label;
+        actionBtn.addEventListener("click", () => footerAction.onClick?.(row));
+        footer.appendChild(actionBtn);
+    }
+
+    async function loadRefSchema(selectedTable, defaultRefCols = []) {
+        row._refSchema = null;
+        if (!selectedTable) {
+            const pairs = pairsList.querySelectorAll(".fk-pair-row");
+            pairs.forEach((pair, idx) => {
+                populateFkRefSelect(pair.querySelector(".fk-ref-col"), null, null, idx);
+            });
+            return;
+        }
+        const dsId = getDatasourceId();
+        const schema = await fetchSqlTableSchemaCached(dsId, selectedTable);
+        if (refTableSel.value !== selectedTable) return;
+        row._refSchema = schema;
+        const pairs = pairsList.querySelectorAll(".fk-pair-row");
+        pairs.forEach((pair, idx) => {
+            const refSel = pair.querySelector(".fk-ref-col");
+            const preferred = defaultRefCols[idx] || null;
+            populateFkRefSelect(refSel, schema, preferred, idx);
+        });
+    }
+
+    refTableSel.addEventListener("change", () => void loadRefSchema(refTableSel.value));
+
+    row._refreshLocalSelects = () => {
+        const cols = getLocalColumns();
+        for (const sel of pairsList.querySelectorAll(".fk-local-col")) {
+            populateFkLocalSelect(sel, cols);
+        }
+    };
+
+    row._refreshRefTables = () => {
+        const prev = refTableSel.value;
+        const tables = getSqlDatasourceTables(getDatasourceId());
+        const stillPresent = prev && tables.some(t => t.toLowerCase() === prev.toLowerCase());
+        populateFkRefTableSelect(refTableSel, tables, stillPresent ? prev : "");
+        if (prev && !stillPresent) {
+            void loadRefSchema("");
+        }
+    };
+
+    row._reset = () => {
+        row._refSchema = null;
+        populateFkRefTableSelect(refTableSel, getSqlDatasourceTables(getDatasourceId()), "");
+        onDeleteSel.value = "NO ACTION";
+        onUpdateSel.value = "NO ACTION";
+        nameInput.value = "";
+        pairsList.innerHTML = "";
+        addFkPairRow(row);
+    };
+
+    row.append(header, pairsList, footer);
+
+    const defaultLocalCols = Array.isArray(defaults.columns)
+        ? defaults.columns
+        : parseCommaList(defaults.columns);
+    const defaultRefCols = Array.isArray(defaults.referencedColumns)
+        ? defaults.referencedColumns
+        : parseCommaList(defaults.referencedColumns);
+    if (defaultLocalCols.length > 0) {
+        defaultLocalCols.forEach((col, idx) => {
+            addFkPairRow(row, { localCol: col, refCol: defaultRefCols[idx] || null });
+        });
+    } else {
+        addFkPairRow(row);
+    }
+    if (defaults.referencedTable) {
+        void loadRefSchema(defaults.referencedTable, defaultRefCols);
+    }
+
+    return row;
+}
+
+function readForeignKeyEditorRow(row) {
+    if (!row) return { ok: true, empty: true, value: null };
+    const refTable = row.querySelector(".fk-ref-table")?.value || "";
+    const name = (row.querySelector(".fk-name")?.value || "").trim() || null;
+    const pairRows = Array.from(row.querySelectorAll(".fk-pair-row"));
+    const localCols = [];
+    const refCols = [];
+    let anyLocal = false;
+    let anyRef = false;
+    let missingLocal = false;
+    let missingRef = false;
+    let refSelectHasOptions = false;
+
+    for (const pair of pairRows) {
+        const localCol = pair.querySelector(".fk-local-col")?.value || "";
+        const refSel = pair.querySelector(".fk-ref-col");
+        const refCol = refSel?.value || "";
+        if (refSel && refSel.options.length > 1) {
+            refSelectHasOptions = true;
+        }
+        if (localCol) {
+            anyLocal = true;
+            localCols.push(localCol);
+        } else {
+            missingLocal = true;
+        }
+        if (refCol) {
+            anyRef = true;
+            refCols.push(refCol);
+        } else {
+            missingRef = true;
+        }
+    }
+
+    if (!refTable && !anyLocal && !anyRef && !name) {
+        return { ok: true, empty: true, value: null };
+    }
+    if (!refTable || missingLocal) {
+        return { ok: false, error: "Each Foreign Key requires local column(s) and a referenced table." };
+    }
+    if (missingRef && (anyRef || refSelectHasOptions)) {
+        return { ok: false, error: "Please select a referenced column for each Foreign Key column pair." };
+    }
+    if (new Set(localCols.map(c => c.toLowerCase())).size !== localCols.length) {
+        return { ok: false, error: "A Foreign Key cannot reference the same local column more than once." };
+    }
+    if (refCols.length > 0 && new Set(refCols.map(c => c.toLowerCase())).size !== refCols.length) {
+        return { ok: false, error: "A Foreign Key cannot reference the same target column more than once." };
+    }
+
+    return {
+        ok: true,
+        empty: false,
+        value: {
+            name,
+            columns: localCols,
+            referencedTable: refTable,
+            referencedColumns: refCols,
+            onDelete: row.querySelector(".fk-on-delete")?.value || "NO ACTION",
+            onUpdate: row.querySelector(".fk-on-update")?.value || "NO ACTION"
+        }
+    };
+}
+
+function addTableFkRow(defaults = {}) {
+    if (!els.tableFksList) return;
+    const row = createForeignKeyEditorRow({
+        getDatasourceId: () => state.tableTargetDatasource,
+        getLocalColumns: getCreateTableColumnNames,
+        defaults,
+        removable: true
+    });
     els.tableFksList.appendChild(row);
 }
 
@@ -6459,6 +6746,7 @@ function addTableColumnRow(defaults = {}) {
     nameInput.className = "col-name";
     nameInput.placeholder = "column_name";
     nameInput.value = defaults.name || "";
+    nameInput.addEventListener("input", () => refreshCreateTableFkLocalSelects());
 
     const typeSelect = document.createElement("select");
     typeSelect.className = "col-type-select";
@@ -6490,10 +6778,14 @@ function addTableColumnRow(defaults = {}) {
     removeBtn.className = "btn-danger-mini";
     removeBtn.textContent = "×";
     removeBtn.title = "Remove column";
-    removeBtn.addEventListener("click", () => row.remove());
+    removeBtn.addEventListener("click", () => {
+        row.remove();
+        refreshCreateTableFkLocalSelects();
+    });
 
     row.append(nameInput, typeSelect, pkLabel, aiLabel, nullLabel, removeBtn);
     els.tableColumnsList.appendChild(row);
+    refreshCreateTableFkLocalSelects();
 }
 
 function parseCommaList(text) {
@@ -6525,24 +6817,17 @@ async function submitCreateTable() {
     const foreignKeys = [];
     if (els.tableFksList) {
         for (const row of els.tableFksList.querySelectorAll(".fk-spec-row")) {
-            const localCols = parseCommaList(row.querySelector(".fk-local-cols")?.value);
-            const refTable = row.querySelector(".fk-ref-table")?.value || "";
-            const refCols = parseCommaList(row.querySelector(".fk-ref-cols")?.value);
-            if (!localCols.length && !refTable) continue;
-            if (!localCols.length || !refTable) {
+            const parsed = readForeignKeyEditorRow(row);
+            if (!parsed.ok) {
                 if (els.tableCreateError) {
-                    els.tableCreateError.textContent = "Each Foreign Key row requires both local column(s) and a referenced table.";
+                    els.tableCreateError.textContent = parsed.error;
                     els.tableCreateError.classList.remove("hidden");
                 }
                 return;
             }
-            foreignKeys.push({
-                columns: localCols,
-                referencedTable: refTable,
-                referencedColumns: refCols,
-                onDelete: row.querySelector(".fk-on-delete")?.value || "NO ACTION",
-                onUpdate: row.querySelector(".fk-on-update")?.value || "NO ACTION"
-            });
+            if (!parsed.empty && parsed.value) {
+                foreignKeys.push(parsed.value);
+            }
         }
     }
 
@@ -8935,9 +9220,38 @@ async function updateSchemaColumnType(columnName, typeName) {
     renderSchemaColumnsEditor();
 }
 
+function ensureSchemaFkBuilderRow(resetIfTargetChanged = false) {
+    if (!els.schemaFkBuilder || !state.activeView) return null;
+    const { id, table } = state.activeView;
+    const targetKey = `${id}::${table}`;
+    let builderRow = els.schemaFkBuilder.querySelector(".fk-spec-row");
+    if (!builderRow) {
+        builderRow = createForeignKeyEditorRow({
+            getDatasourceId: () => state.activeView?.id,
+            getLocalColumns: () => (state.schema?.columns || []).map(c => c.name),
+            removable: false,
+            nameInputId: "schema-fk-name",
+            footerAction: {
+                id: "schema-fk-add-btn",
+                label: "+ Add Foreign Key",
+                className: "btn btn-primary",
+                onClick: () => void submitAddSchemaForeignKey()
+            }
+        });
+        builderRow.dataset.targetKey = targetKey;
+        els.schemaFkBuilder.appendChild(builderRow);
+    } else if (resetIfTargetChanged && builderRow.dataset.targetKey !== targetKey) {
+        builderRow.dataset.targetKey = targetKey;
+        builderRow._reset();
+    } else {
+        builderRow._refreshRefTables();
+        builderRow._refreshLocalSelects();
+    }
+    return builderRow;
+}
+
 function renderSchemaForeignKeys() {
     if (!els.schemaFksList || !state.schema || !state.activeView) return;
-    const { id } = state.activeView;
     const fks = state.schema.foreignKeys || [];
     els.schemaFksList.innerHTML = "";
     if (!fks.length) {
@@ -8977,28 +9291,7 @@ function renderSchemaForeignKeys() {
         }
     }
 
-    if (els.schemaFkLocalColsList) {
-        els.schemaFkLocalColsList.innerHTML = "";
-        for (const col of (state.schema.columns || [])) {
-            const opt = document.createElement("option");
-            opt.value = col.name;
-            els.schemaFkLocalColsList.appendChild(opt);
-        }
-    }
-    if (els.schemaFkRefTable) {
-        const prevRef = els.schemaFkRefTable.value;
-        const tables = getSqlDatasourceTables(id);
-        els.schemaFkRefTable.innerHTML = `<option value="">(Select table…)</option>`;
-        for (const t of tables) {
-            const opt = document.createElement("option");
-            opt.value = t;
-            opt.textContent = t;
-            els.schemaFkRefTable.appendChild(opt);
-        }
-        if (prevRef && tables.includes(prevRef)) {
-            els.schemaFkRefTable.value = prevRef;
-        }
-    }
+    ensureSchemaFkBuilderRow(false);
 }
 
 async function submitAddSchemaForeignKey() {
@@ -9006,14 +9299,13 @@ async function submitAddSchemaForeignKey() {
     const { id, table } = state.activeView;
     setSchemaError("");
     setSchemaOk("");
-    const columns = parseCommaList(els.schemaFkCols?.value);
-    const referencedTable = els.schemaFkRefTable?.value || "";
-    const referencedColumns = parseCommaList(els.schemaFkRefCols?.value);
-    const onDelete = els.schemaFkOnDelete?.value || "NO ACTION";
-    const onUpdate = els.schemaFkOnUpdate?.value || "NO ACTION";
-    const name = (els.schemaFkName?.value || "").trim() || null;
-
-    if (!columns.length || !referencedTable) {
+    const builderRow = els.schemaFkBuilder?.querySelector(".fk-spec-row");
+    const parsed = readForeignKeyEditorRow(builderRow);
+    if (!parsed.ok) {
+        setSchemaError(parsed.error);
+        return;
+    }
+    if (parsed.empty || !parsed.value) {
         setSchemaError("Local column(s) and referenced table are required.");
         return;
     }
@@ -9022,8 +9314,8 @@ async function submitAddSchemaForeignKey() {
         `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/foreign-keys`,
         {
             method: "POST",
-            body: JSON.stringify({ name, columns, referencedTable, referencedColumns, onDelete, onUpdate }),
-            actionLabel: `Add FK on ${table} → ${referencedTable}`,
+            body: JSON.stringify(parsed.value),
+            actionLabel: `Add FK on ${table} → ${parsed.value.referencedTable}`,
             retryFn: () => submitAddSchemaForeignKey(),
             isMutation: true
         }
@@ -9032,14 +9324,12 @@ async function submitAddSchemaForeignKey() {
         setSchemaError(res.data?.error || `Add foreign key failed (${res.status})`);
         return;
     }
-    if (els.schemaFkCols) els.schemaFkCols.value = "";
-    if (els.schemaFkRefCols) els.schemaFkRefCols.value = "";
-    if (els.schemaFkName) els.schemaFkName.value = "";
+    builderRow?._reset();
     await reloadActiveViewRows();
     renderSchemaColumnsEditor();
     renderSchemaForeignKeys();
-    setSchemaOk(`Added foreign key → ${referencedTable}.`);
-    showBanner("ok", `Added foreign key on ${id} / ${table} → ${referencedTable}.`);
+    setSchemaOk(`Added foreign key → ${parsed.value.referencedTable}.`);
+    showBanner("ok", `Added foreign key on ${id} / ${table} → ${parsed.value.referencedTable}.`);
 }
 
 async function submitDropSchemaForeignKey(fkName) {
@@ -9641,6 +9931,7 @@ function openSchemaModal(initialTab = "structure") {
         els.schemaMigXmlPreview.classList.add("hidden");
     }
     renderSchemaColumnsEditor();
+    ensureSchemaFkBuilderRow(true);
     renderSchemaForeignKeys();
     switchSchemaTab(typeof initialTab === "string" ? initialTab : "structure");
     openWorkspacePanel(els.schemaModal);
@@ -10810,19 +11101,6 @@ if (els.schemaTabBtnLookups) els.schemaTabBtnLookups.addEventListener("click", (
 if (els.schemaTabBtnMigrations) els.schemaTabBtnMigrations.addEventListener("click", () => switchSchemaTab("migrations"));
 if (els.schemaRenameTableSubmit) els.schemaRenameTableSubmit.addEventListener("click", () => void submitRenameTable());
 if (els.schemaDropTableBtn) els.schemaDropTableBtn.addEventListener("click", () => void submitDropTable());
-if (els.schemaFkRefTable) {
-    els.schemaFkRefTable.addEventListener("change", () => {
-        if (els.schemaFkRefCols) els.schemaFkRefCols.value = "";
-        void populateReferencedColumnsDatalist(
-            state.activeView?.id,
-            els.schemaFkRefTable.value,
-            els.schemaFkRefColsList,
-            els.schemaFkRefCols,
-            true
-        );
-    });
-}
-if (els.schemaFkAddBtn) els.schemaFkAddBtn.addEventListener("click", () => void submitAddSchemaForeignKey());
 if (els.schemaLkpColumn) {
     els.schemaLkpColumn.addEventListener("change", () => {
         const existing = findColumnLookup(els.schemaLkpColumn.value);

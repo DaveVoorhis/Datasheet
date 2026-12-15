@@ -2596,14 +2596,50 @@ tr.virtual-spacer td {
 }
 
 .fk-spec-row {
-    display: grid;
-    grid-template-columns: 1fr 125px 1fr 100px 100px auto;
-    align-items: center;
+    display: flex;
+    flex-direction: column;
     gap: 6px;
-    padding: 6px 8px;
+    padding: 8px;
     background: var(--panel-alt);
     border: 1px solid var(--border);
     border-radius: 6px;
+}
+
+.fk-spec-header {
+    display: grid;
+    grid-template-columns: 1fr 110px 110px auto auto;
+    align-items: center;
+    gap: 6px;
+}
+
+.fk-pairs-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.fk-pair-row {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr auto;
+    align-items: center;
+    gap: 6px;
+}
+
+.fk-pair-arrow {
+    color: var(--muted);
+    font-size: 12px;
+    user-select: none;
+}
+
+.fk-spec-footer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.fk-spec-footer .fk-name {
+    flex: 1;
+    min-width: 0;
 }
 
 .fk-spec-row input[type="text"],

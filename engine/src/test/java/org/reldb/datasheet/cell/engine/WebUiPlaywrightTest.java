@@ -1962,10 +1962,16 @@ class WebUiPlaywrightTest {
 
         page.locator("#table-add-fk-btn").click();
         Locator fkRow = page.locator("#table-fks-list .fk-spec-row").first();
-        fkRow.locator(".fk-local-cols").fill("org_id, team_code");
         fkRow.locator(".fk-ref-table").selectOption("Teams");
-        fkRow.locator(".fk-ref-cols").fill("org_id, team_code");
         fkRow.locator(".fk-on-delete").selectOption("CASCADE");
+        Locator firstPair = fkRow.locator(".fk-pair-row").nth(0);
+        firstPair.locator(".fk-local-col").selectOption("org_id");
+        firstPair.locator(".fk-ref-col").selectOption("org_id");
+
+        fkRow.locator(".fk-add-pair-btn").click();
+        Locator secondPair = fkRow.locator(".fk-pair-row").nth(1);
+        secondPair.locator(".fk-local-col").selectOption("team_code");
+        secondPair.locator(".fk-ref-col").selectOption("team_code");
 
         page.locator("#table-create-submit").click();
         try {
@@ -2003,6 +2009,70 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(1);
         assertEquals(List.of("ORG-B"), visibleCellValues("org_id"));
         assertEquals(List.of("DATA"), visibleCellValues("team_code"));
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void createsSingleColumnForeignKeyTableUsingDropdownColumnSelectors() {
+        page.locator("#sql-nav button[title=\"Create a new table in inventory\"]").click();
+        assertThat(page.locator("#table-modal")).isVisible();
+        page.locator("#table-name-input").fill("StockAdjustments");
+
+        // Add FK row first, then add/edit local column to verify live local-column dropdown syncing
+        page.locator("#table-add-fk-btn").click();
+        Locator fkRow = page.locator("#table-fks-list .fk-spec-row").first();
+        Locator localSel = fkRow.locator(".fk-pair-row").first().locator(".fk-local-col");
+        Locator refTableSel = fkRow.locator(".fk-ref-table");
+        Locator refColSel = fkRow.locator(".fk-pair-row").first().locator(".fk-ref-col");
+
+        // Initially only default columns ("id", "name") are in the local-column dropdown
+        assertThat(localSel.locator("option[value=\"id\"]")).hasCount(1);
+        assertThat(localSel.locator("option[value=\"name\"]")).hasCount(1);
+
+        page.locator("#table-add-col-btn").click();
+        Locator cols = page.locator("#table-columns-list .col-spec-row");
+        cols.nth(2).locator(".col-name").fill("item_id");
+        cols.nth(2).locator(".col-type-select").selectOption("INTEGER");
+        cols.nth(2).locator(".col-nullable").uncheck();
+
+        page.locator("#table-add-col-btn").click();
+        cols.nth(3).locator(".col-name").fill("backup_item_id");
+        cols.nth(3).locator(".col-type-select").selectOption("INTEGER");
+
+        // Live sync makes "item_id" selectable immediately in the FK local column dropdown
+        localSel.selectOption("item_id");
+        assertThat(localSel).hasValue("item_id");
+
+        // Selecting Inventory populates its columns and auto-selects its single PK ("id")
+        refTableSel.selectOption("Inventory");
+        assertThat(refColSel).hasValue("id");
+        assertThat(refColSel.locator("option[value=\"sku\"]")).hasCount(1);
+        fkRow.locator(".fk-name").fill("fk_adjustments_item");
+
+        page.locator("#table-create-submit").click();
+        assertThat(page.locator("#table-modal")).not().isVisible();
+        assertThat(page.locator("#grid-title")).hasText("inventory / StockAdjustments");
+
+        page.locator("#manage-schema-btn").click();
+        assertThat(page.locator("#schema-fks-list .fk-card")).hasCount(1);
+        assertThat(page.locator("#schema-fks-list .fk-card").first()).containsText("fk_adjustments_item");
+        assertThat(page.locator("#schema-fks-list .fk-card").first()).containsText("(item_id) → Inventory(id)");
+
+        // Add a second named FK via Manage Schema using the shared dropdown pair builder
+        Locator schemaFkBuilder = page.locator("#schema-fk-builder .fk-spec-row");
+        assertThat(schemaFkBuilder).isVisible();
+        schemaFkBuilder.locator(".fk-ref-table").selectOption("Inventory");
+        Locator schemaPair = schemaFkBuilder.locator(".fk-pair-row").first();
+        schemaPair.locator(".fk-local-col").selectOption("backup_item_id");
+        assertThat(schemaPair.locator(".fk-ref-col")).hasValue("id");
+        page.locator("#schema-fk-name").fill("fk_adjustments_backup");
+        page.locator("#schema-fk-add-btn").click();
+
+        assertThat(page.locator("#schema-fks-list .fk-card")).hasCount(2);
+        assertThat(page.locator("#schema-fks-list .fk-card[data-fk-name=\"fk_adjustments_backup\"]"))
+                .containsText("(backup_item_id) → Inventory(id)");
+        page.locator("#schema-modal-close").click();
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
     }

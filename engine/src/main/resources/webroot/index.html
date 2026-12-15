@@ -969,48 +969,7 @@
             <div class="subpanel">
                 <span class="ds-section-label">Foreign Keys</span>
                 <div id="schema-fks-list" class="columns-editor"></div>
-                <div class="form-grid">
-                    <label class="form-field">
-                        <span>Local Column(s) (comma-separated for composite)</span>
-                        <input id="schema-fk-cols" type="text" list="schema-fk-local-cols-list" placeholder="category_id or tenant_id, user_id">
-                        <datalist id="schema-fk-local-cols-list"></datalist>
-                    </label>
-                    <label class="form-field">
-                        <span>Referenced Table</span>
-                        <select id="schema-fk-ref-table"></select>
-                    </label>
-                </div>
-                <div class="form-grid-3">
-                    <label class="form-field">
-                        <span>Referenced Column(s)</span>
-                        <input id="schema-fk-ref-cols" type="text" list="schema-fk-ref-cols-list" placeholder="id">
-                        <datalist id="schema-fk-ref-cols-list"></datalist>
-                    </label>
-                    <label class="form-field">
-                        <span>On Delete</span>
-                        <select id="schema-fk-on-delete">
-                            <option value="NO ACTION">NO ACTION</option>
-                            <option value="CASCADE">CASCADE</option>
-                            <option value="SET NULL">SET NULL</option>
-                            <option value="RESTRICT">RESTRICT</option>
-                            <option value="SET DEFAULT">SET DEFAULT</option>
-                        </select>
-                    </label>
-                    <label class="form-field">
-                        <span>On Update</span>
-                        <select id="schema-fk-on-update">
-                            <option value="NO ACTION">NO ACTION</option>
-                            <option value="CASCADE">CASCADE</option>
-                            <option value="SET NULL">SET NULL</option>
-                            <option value="RESTRICT">RESTRICT</option>
-                            <option value="SET DEFAULT">SET DEFAULT</option>
-                        </select>
-                    </label>
-                </div>
-                <div class="input-action-row">
-                    <input id="schema-fk-name" type="text" placeholder="Constraint name (optional)" aria-label="Constraint name">
-                    <button type="button" id="schema-fk-add-btn" class="btn btn-primary">+ Add Foreign Key</button>
-                </div>
+                <div id="schema-fk-builder"></div>
             </div>
         </div>
 

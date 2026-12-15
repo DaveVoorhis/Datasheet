@@ -1,5 +1,5 @@
 ## Features
 
-- Need to be able to specify start row and column (possibly per tab) for .XLS/.XLSX datasources to allow skipping over headings and legends.
+- Expand text file editing capability to include find, find-and-replace, etc.
 
 ## Bugs

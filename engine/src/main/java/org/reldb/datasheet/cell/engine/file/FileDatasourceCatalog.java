@@ -77,19 +77,7 @@ public class FileDatasourceCatalog {
         if (!actualOldKey.equalsIgnoreCase(cleanNew) && contains(cleanNew)) {
             throw new IllegalArgumentException("File datasource already exists: file:" + cleanNew);
         }
-        FileDatasourceConfig updated = new FileDatasourceConfig(
-                cleanNew,
-                existing.filePath(),
-                existing.format(),
-                existing.readOnly(),
-                existing.hasHeader(),
-                existing.delimiter(),
-                existing.charset(),
-                existing.primaryKeyColumn(),
-                existing.tableName(),
-                existing.sheetName(),
-                existing.txtMode(),
-                existing.description());
+        FileDatasourceConfig updated = existing.withId(cleanNew);
         configs.remove(actualOldKey);
         configs.put(cleanNew, updated);
         log.info("Renamed file datasource 'file:{}' -> 'file:{}'", actualOldKey, cleanNew);
@@ -164,6 +152,9 @@ public class FileDatasourceCatalog {
                     summary.put("primaryKeyColumn", cfg.primaryKeyColumn());
                     summary.put("tableName", cfg.tableName());
                     summary.put("sheetName", cfg.sheetName());
+                    summary.put("startRow", cfg.startRow());
+                    summary.put("startColumn", cfg.startColumn());
+                    summary.put("sheetOffsets", cfg.sheetOffsets());
                     summary.put("txtMode", cfg.effectiveTxtMode());
                     summary.put("description", cfg.description());
                     return summary;
@@ -192,17 +183,22 @@ public class FileDatasourceCatalog {
                 dsId = candidate + "-" + suffix++;
             }
             plannedIds.add(dsId.toLowerCase(Locale.ROOT));
+            FileDatasourceConfig.SheetOffset offset = baseCfg.effectiveOffsetForSheet(tab);
+            Boolean tabHasHeader = offset.hasHeader() != null ? offset.hasHeader() : baseCfg.hasHeader();
             result.add(new FileDatasourceConfig(
                     dsId,
                     baseCfg.filePath(),
                     baseCfg.format(),
                     baseCfg.readOnly(),
-                    baseCfg.hasHeader(),
+                    tabHasHeader,
                     baseCfg.delimiter(),
                     baseCfg.charset(),
                     baseCfg.primaryKeyColumn(),
                     baseCfg.tableName(),
                     tab,
+                    offset.startRow(),
+                    offset.startColumn(),
+                    null,
                     baseCfg.txtMode(),
                     baseCfg.description()));
         }

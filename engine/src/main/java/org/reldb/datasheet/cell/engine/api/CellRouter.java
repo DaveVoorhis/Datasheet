@@ -3593,6 +3593,9 @@ public class CellRouter {
             item.put("primaryKeyColumn", cfg.primaryKeyColumn());
             item.put("tableName", cfg.tableName());
             item.put("sheetName", cfg.sheetName());
+            item.put("startRow", cfg.startRow());
+            item.put("startColumn", cfg.startColumn());
+            item.put("sheetOffsets", cfg.sheetOffsets());
             item.put("txtMode", cfg.effectiveTxtMode());
             item.put("description", cfg.description());
             boolean ro = cfg.readOnly();
@@ -3712,11 +3715,30 @@ public class CellRouter {
                 }
             }
             String sheetName = textOrNull(body, "sheetName");
+            Integer startRow = FileDatasourceConfig.parseRowNumber(body.get("startRow"));
+            Integer startColumn = FileDatasourceConfig.parseColumnNumber(
+                    body.has("startColumn") ? body.get("startColumn") : body.get("startCol"));
+            Map<String, FileDatasourceConfig.SheetOffset> sheetOffsets =
+                    FileDatasourceConfig.parseSheetOffsets(body.get("sheetOffsets"));
             String txtMode = textOrNull(body, "txtMode");
             boolean splitSheets = body.path("splitSheets").asBoolean(false);
 
+            if (!splitSheets && sheetName != null && sheetOffsets != null) {
+                FileDatasourceConfig.SheetOffset resolvedOffset = new FileDatasourceConfig(
+                        id, filePath, format, readOnly, hasHeader, delimiter, charset, primaryKeyColumn,
+                        tableName, sheetName, startRow, startColumn, sheetOffsets, txtMode, description)
+                        .effectiveOffsetForSheet(sheetName);
+                startRow = resolvedOffset.startRow();
+                startColumn = resolvedOffset.startColumn();
+                if (!body.has("hasHeader") && resolvedOffset.hasHeader() != null) {
+                    hasHeader = resolvedOffset.hasHeader();
+                }
+                sheetOffsets = null;
+            }
+
             FileDatasourceConfig baseCfg = new FileDatasourceConfig(
-                    id, filePath, format, readOnly, hasHeader, delimiter, charset, primaryKeyColumn, tableName, sheetName, txtMode, description);
+                    id, filePath, format, readOnly, hasHeader, delimiter, charset, primaryKeyColumn,
+                    tableName, sheetName, startRow, startColumn, sheetOffsets, txtMode, description);
             if (createIfMissing) {
                 fileDataService.createFileIfMissing(baseCfg, initialColumns, sheetName);
             }
@@ -3788,6 +3810,9 @@ public class CellRouter {
         out.put("primaryKeyColumn", cfg.primaryKeyColumn());
         out.put("tableName", cfg.tableName());
         out.put("sheetName", cfg.sheetName());
+        out.put("startRow", cfg.startRow());
+        out.put("startColumn", cfg.startColumn());
+        out.put("sheetOffsets", cfg.sheetOffsets());
         out.put("txtMode", cfg.effectiveTxtMode());
         out.put("description", cfg.description());
         out.put("tables", tables);
@@ -3838,12 +3863,24 @@ public class CellRouter {
             String primaryKeyColumn = body.has("primaryKeyColumn") ? textOrNull(body, "primaryKeyColumn") : existing.primaryKeyColumn();
             String tableName = body.has("tableName") ? textOrNull(body, "tableName") : existing.tableName();
             String sheetName = body.has("sheetName") ? textOrNull(body, "sheetName") : existing.sheetName();
+            Integer startRow = body.has("startRow")
+                    ? FileDatasourceConfig.parseRowNumber(body.get("startRow"))
+                    : existing.startRow();
+            Integer startColumn = body.has("startColumn")
+                    ? FileDatasourceConfig.parseColumnNumber(body.get("startColumn"))
+                    : (body.has("startCol")
+                        ? FileDatasourceConfig.parseColumnNumber(body.get("startCol"))
+                        : existing.startColumn());
+            Map<String, FileDatasourceConfig.SheetOffset> sheetOffsets = body.has("sheetOffsets")
+                    ? FileDatasourceConfig.parseSheetOffsets(body.get("sheetOffsets"))
+                    : existing.sheetOffsets();
             String txtMode = body.has("txtMode") ? textOrNull(body, "txtMode") : existing.txtMode();
             String description = body.has("description") ? textOrNull(body, "description") : existing.description();
 
             FileDatasourceConfig updated = new FileDatasourceConfig(
                     existing.id(), filePath, format, readOnly, hasHeader, delimiter,
-                    charset, primaryKeyColumn, tableName, sheetName, txtMode, description);
+                    charset, primaryKeyColumn, tableName, sheetName, startRow, startColumn, sheetOffsets,
+                    txtMode, description);
             fileCatalog.register(updated);
 
             String newId = firstText(body, "newId", "newName");
@@ -3870,6 +3907,9 @@ public class CellRouter {
             out.put("primaryKeyColumn", updated.primaryKeyColumn());
             out.put("tableName", updated.tableName());
             out.put("sheetName", updated.sheetName());
+            out.put("startRow", updated.startRow());
+            out.put("startColumn", updated.startColumn());
+            out.put("sheetOffsets", updated.sheetOffsets());
             out.put("txtMode", updated.effectiveTxtMode());
             out.put("description", updated.description());
             out.put("tables", fileDataService.listTables(updated.id()));

@@ -440,6 +440,131 @@ class FileDatasourcePlaywrightTest {
         assertTrue(uriChipBox.x + uriChipBox.width <= toolbarActionsBox.x,
                 "Expected URI chip (" + (uriChipBox.x + uriChipBox.width) + ") not to overlap toolbar actions (" + toolbarActionsBox.x + ")");
 
+        // 5. Excel start row & column (single-tab) and per-tab offsets (multi-tab) via UI
+        Path singleHeadingXlsx = externalDir.resolve("heading-single.xlsx");
+        try (Workbook wb = new XSSFWorkbook()) {
+            Sheet s = wb.createSheet("Data");
+            s.createRow(0).createCell(0).setCellValue("Confidential Title");
+            Row hr = s.createRow(2);
+            hr.createCell(0).setCellValue("Legend");
+            hr.createCell(1).setCellValue("item");
+            hr.createCell(2).setCellValue("qty");
+            Row dr = s.createRow(3);
+            dr.createCell(0).setCellValue("L1");
+            dr.createCell(1).setCellValue("Bolt");
+            dr.createCell(2).setCellValue(100);
+            try (OutputStream out = Files.newOutputStream(singleHeadingXlsx)) {
+                wb.write(out);
+            }
+        }
+
+        page.locator("#link-file-btn").click();
+        page.locator("#file-id").fill("heading-single");
+        page.locator("#file-path").fill(singleHeadingXlsx.toString());
+        assertThat(page.locator("#file-excel-sheets-wrap")).isHidden();
+        assertThat(page.locator("#file-excel-start-wrap")).isVisible();
+        assertThat(page.locator("#file-has-header-wrap")).isVisible();
+        assertThat(page.locator("#file-has-header")).isChecked();
+        page.locator("#file-start-row").fill("3");
+        page.locator("#file-start-col").fill("B");
+        page.locator("#file-submit").click();
+
+        assertThat(page.locator("#grid-title")).hasText("file:heading-single / Data");
+        assertThat(page.locator("#grid-head tr.header-row th.sortable-col .th-name")).hasCount(2);
+        assertThat(page.locator("#grid-head tr.header-row th.sortable-col .th-name").nth(0)).hasText("item");
+        assertThat(page.locator("#grid-head tr.header-row th.sortable-col .th-name").nth(1)).hasText("qty");
+        assertThat(page.locator("#grid-body input.cell-input[data-col-name='item']").first()).hasValue("Bolt");
+
+        Path multiHeadingXlsx = externalDir.resolve("heading-multi.xlsx");
+        try (Workbook wb = new XSSFWorkbook()) {
+            Sheet q1 = wb.createSheet("East");
+            q1.createRow(0).createCell(0).setCellValue("East Banner");
+            Row eh = q1.createRow(3);
+            eh.createCell(0).setCellValue("Code");
+            eh.createCell(1).setCellValue("rep");
+            eh.createCell(2).setCellValue("total");
+            Row er = q1.createRow(4);
+            er.createCell(0).setCellValue("E-1");
+            er.createCell(1).setCellValue("Dana");
+            er.createCell(2).setCellValue(750);
+
+            Sheet west = wb.createSheet("West");
+            west.createRow(0).createCell(0).setCellValue("West Banner");
+            Row wh = west.createRow(1);
+            wh.createCell(0).setCellValue("K1");
+            wh.createCell(1).setCellValue("K2");
+            wh.createCell(2).setCellValue("city");
+            wh.createCell(3).setCellValue("units");
+            Row wr = west.createRow(2);
+            wr.createCell(0).setCellValue("w");
+            wr.createCell(1).setCellValue("note");
+            wr.createCell(2).setCellValue("Seattle");
+            wr.createCell(3).setCellValue(42);
+            try (OutputStream out = Files.newOutputStream(multiHeadingXlsx)) {
+                wb.write(out);
+            }
+        }
+
+        page.locator("#link-file-btn").click();
+        page.locator("#file-id").fill("heading-multi");
+        page.locator("#file-path").fill(multiHeadingXlsx.toString());
+        assertThat(page.locator("#file-excel-sheets-wrap")).isVisible();
+        assertThat(page.locator("#file-sheet-offsets-wrap")).isVisible();
+        assertThat(page.locator("#file-excel-start-wrap")).isHidden();
+        page.locator("#file-sheet-offsets-list input[data-sheet-name='East'][data-field='startRow']").fill("4");
+        page.locator("#file-sheet-offsets-list input[data-sheet-name='East'][data-field='startColumn']").fill("2");
+        page.locator("#file-sheet-offsets-list input[data-sheet-name='West'][data-field='startRow']").fill("2");
+        page.locator("#file-sheet-offsets-list input[data-sheet-name='West'][data-field='startColumn']").fill("C");
+        page.locator("#file-submit").click();
+
+        assertThat(page.locator("#grid-title")).hasText("file:heading-multi / East");
+        assertThat(page.locator("#grid-body input.cell-input[data-col-name='rep']").first()).hasValue("Dana");
+        assertThat(page.locator("#grid-body input.cell-input[data-col-name='total']").first()).hasValue("750");
+
+        page.locator("#file-nav button.nav-item[data-nav-key='file:heading-multi:West']").click();
+        assertThat(page.locator("#grid-title")).hasText("file:heading-multi / West");
+        assertThat(page.locator("#grid-body input.cell-input[data-col-name='city']").first()).hasValue("Seattle");
+        assertThat(page.locator("#grid-body input.cell-input[data-col-name='units']").first()).hasValue("42");
+
+        // Verify Edit File preserves per-tab offsets and supports per-tab hasHeader independently
+        page.locator("#edit-file-btn").click();
+        assertThat(page.locator("#file-sheet-offsets-wrap")).isVisible();
+        assertThat(page.locator("#file-has-header-wrap")).isHidden();
+        assertThat(page.locator("#file-sheet-offsets-list input[data-sheet-name='East'][data-field='startRow']")).hasValue("4");
+        assertThat(page.locator("#file-sheet-offsets-list input[data-sheet-name='East'][data-field='startColumn']")).hasValue("2");
+        assertThat(page.locator("#file-sheet-offsets-list input[data-sheet-name='East'][data-field='hasHeader']")).isChecked();
+        assertThat(page.locator("#file-sheet-offsets-list input[data-sheet-name='West'][data-field='startRow']")).hasValue("2");
+        assertThat(page.locator("#file-sheet-offsets-list input[data-sheet-name='West'][data-field='startColumn']")).hasValue("3");
+        assertThat(page.locator("#file-sheet-offsets-list input[data-sheet-name='West'][data-field='hasHeader']")).isChecked();
+
+        // Uncheck Headers ONLY on West (East stays checked)
+        page.locator("#file-sheet-offsets-list input[data-sheet-name='West'][data-field='hasHeader']").uncheck();
+        page.locator("#file-submit").click();
+
+        assertThat(page.locator("#grid-title")).hasText("file:heading-multi / West");
+        assertThat(page.locator("#grid-head tr.header-row th.sortable-col .th-name").nth(0)).hasText("col_1");
+        assertThat(page.locator("#grid-head tr.header-row th.sortable-col .th-name").nth(1)).hasText("col_2");
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(2);
+        assertThat(page.locator("#grid-body input.cell-input[data-col-name='col_1']").nth(0)).hasValue("city");
+        assertThat(page.locator("#grid-body input.cell-input[data-col-name='col_1']").nth(1)).hasValue("Seattle");
+
+        // East still uses its header row after row offset
+        page.locator("#file-nav button.nav-item[data-nav-key='file:heading-multi:East']").click();
+        assertThat(page.locator("#grid-title")).hasText("file:heading-multi / East");
+        assertThat(page.locator("#grid-head tr.header-row th.sortable-col .th-name").nth(0)).hasText("rep");
+        assertThat(page.locator("#grid-body input.cell-input[data-col-name='rep']").first()).hasValue("Dana");
+
+        // Re-open Edit File: mixed per-tab header checkboxes are preserved accurately
+        page.locator("#edit-file-btn").click();
+        assertThat(page.locator("#file-sheet-offsets-list input[data-sheet-name='East'][data-field='hasHeader']")).isChecked();
+        assertThat(page.locator("#file-sheet-offsets-list input[data-sheet-name='West'][data-field='hasHeader']")).not().isChecked();
+        page.locator("#file-sheet-offsets-list input[data-sheet-name='West'][data-field='hasHeader']").check();
+        page.locator("#file-submit").click();
+        page.locator("#file-nav button.nav-item[data-nav-key='file:heading-multi:West']").click();
+        assertThat(page.locator("#grid-head tr.header-row th.sortable-col .th-name").nth(0)).hasText("city");
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(1);
+        assertThat(page.locator("#grid-body input.cell-input[data-col-name='city']").first()).hasValue("Seattle");
+
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
     }
 

@@ -456,6 +456,9 @@ public class McpToolRegistry {
                         Map.entry("createIfMissing", prop("boolean", "Create a new empty file if it does not exist yet (default: false)")),
                         Map.entry("columns", prop("array", "Optional column headers when createIfMissing=true")),
                         Map.entry("sheetName", prop("string", "Optional single Excel tab/sheet name to mount (or initial sheet name when createIfMissing=true)")),
+                        Map.entry("startRow", prop("integer", "Optional 1-based starting row for Excel .xls/.xlsx sheets to skip leading headings (default: 1)")),
+                        Map.entry("startColumn", prop("string", "Optional 1-based starting column number or Excel column letter (e.g. 2 or 'B') for Excel .xls/.xlsx sheets to skip left legends (default: 1)")),
+                        Map.entry("sheetOffsets", prop("object", "Optional per-tab offset and header map for multi-tab Excel workbooks: {\"TabName\": {\"startRow\": 4, \"startColumn\": 2, \"hasHeader\": true}}")),
                         Map.entry("txtMode", Map.of("type", "string", "enum", List.of("ROWS", "TEXT"), "description", "For .txt files: 'ROWS' (default grid) or 'TEXT' (plain text editor)")),
                         Map.entry("splitSheets", prop("boolean", "When true on an Excel workbook with multiple tabs, mount each tab as a distinct file:<id>-<sheet> datasource"))
                 ), List.of("id", "filePath")),
@@ -600,6 +603,10 @@ public class McpToolRegistry {
                         Map.entry("charset", prop("string", "File: file charset")),
                         Map.entry("primaryKeyColumn", prop("string", "File: optional primary key column")),
                         Map.entry("tableName", prop("string", "File: optional table name")),
+                        Map.entry("sheetName", prop("string", "File: optional Excel sheet name")),
+                        Map.entry("startRow", prop("integer", "File: optional 1-based starting row for Excel .xls/.xlsx sheets")),
+                        Map.entry("startColumn", prop("string", "File: optional 1-based starting column number or Excel column letter for Excel .xls/.xlsx sheets")),
+                        Map.entry("sheetOffsets", prop("object", "File: optional per-tab offset and header map {\"TabName\": {\"startRow\": 4, \"startColumn\": 2, \"hasHeader\": true}}")),
                         Map.entry("txtMode", prop("string", "File: for .txt files, editing mode ('ROWS' or 'TEXT')")),
                         Map.entry("description", prop("string", "ds://, Programmatic, or File: updated description")),
                         Map.entry("refresh", prop("boolean", "ds://: refresh remote schema after updating (default: false)")),
@@ -1467,11 +1474,30 @@ public class McpToolRegistry {
         boolean createIfMissing = args.path("createIfMissing").asBoolean(false);
         List<String> columns = readStringList(args, "columns");
         String sheetName = optText(args, "sheetName");
+        Integer startRow = FileDatasourceConfig.parseRowNumber(args.get("startRow"));
+        Integer startColumn = FileDatasourceConfig.parseColumnNumber(
+                args.has("startColumn") ? args.get("startColumn") : args.get("startCol"));
+        Map<String, FileDatasourceConfig.SheetOffset> sheetOffsets =
+                FileDatasourceConfig.parseSheetOffsets(args.get("sheetOffsets"));
         String txtMode = optText(args, "txtMode");
         boolean splitSheets = args.path("splitSheets").asBoolean(false);
 
+        if (!splitSheets && sheetName != null && sheetOffsets != null) {
+            FileDatasourceConfig.SheetOffset resolvedOffset = new FileDatasourceConfig(
+                    id, filePath, format, readOnly, hasHeader, delimiter, charset, primaryKeyColumn,
+                    tableName, sheetName, startRow, startColumn, sheetOffsets, txtMode, description)
+                    .effectiveOffsetForSheet(sheetName);
+            startRow = resolvedOffset.startRow();
+            startColumn = resolvedOffset.startColumn();
+            if (!args.has("hasHeader") && resolvedOffset.hasHeader() != null) {
+                hasHeader = resolvedOffset.hasHeader();
+            }
+            sheetOffsets = null;
+        }
+
         FileDatasourceConfig cfg = new FileDatasourceConfig(
-                id, filePath, format, readOnly, hasHeader, delimiter, charset, primaryKeyColumn, tableName, sheetName, txtMode, description);
+                id, filePath, format, readOnly, hasHeader, delimiter, charset, primaryKeyColumn,
+                tableName, sheetName, startRow, startColumn, sheetOffsets, txtMode, description);
         if (createIfMissing) {
             fileDataService.createFileIfMissing(cfg, columns, sheetName);
         }
@@ -1491,6 +1517,8 @@ public class McpToolRegistry {
                     item.put("datasourceId", tabCfg.fullDatasourceId());
                     item.put("filePath", tabCfg.filePath());
                     item.put("sheetName", tabCfg.sheetName());
+                    if (tabCfg.startRow() != null) item.put("startRow", tabCfg.startRow());
+                    if (tabCfg.startColumn() != null) item.put("startColumn", tabCfg.startColumn());
                     item.put("format", resolvedFmt.name());
                     item.put("readOnly", fileDataService.isReadOnly(tabCfg.id()));
                     item.put("tables", tabTables);
@@ -1518,6 +1546,9 @@ public class McpToolRegistry {
         out.put("datasourceId", cfg.fullDatasourceId());
         out.put("filePath", cfg.filePath());
         out.put("sheetName", cfg.sheetName());
+        if (cfg.startRow() != null) out.put("startRow", cfg.startRow());
+        if (cfg.startColumn() != null) out.put("startColumn", cfg.startColumn());
+        if (cfg.sheetOffsets() != null) out.put("sheetOffsets", cfg.sheetOffsets());
         out.put("format", resolvedFmt.name());
         out.put("readOnly", fileDataService.isReadOnly(cfg.id()));
         out.put("tables", tables);
@@ -1791,12 +1822,24 @@ public class McpToolRegistry {
             String primaryKeyColumn = args.has("primaryKeyColumn") ? optText(args, "primaryKeyColumn") : existing.primaryKeyColumn();
             String tableName = args.has("tableName") ? optText(args, "tableName") : existing.tableName();
             String sheetName = args.has("sheetName") ? optText(args, "sheetName") : existing.sheetName();
+            Integer startRow = args.has("startRow")
+                    ? FileDatasourceConfig.parseRowNumber(args.get("startRow"))
+                    : existing.startRow();
+            Integer startColumn = args.has("startColumn")
+                    ? FileDatasourceConfig.parseColumnNumber(args.get("startColumn"))
+                    : (args.has("startCol")
+                        ? FileDatasourceConfig.parseColumnNumber(args.get("startCol"))
+                        : existing.startColumn());
+            Map<String, FileDatasourceConfig.SheetOffset> sheetOffsets = args.has("sheetOffsets")
+                    ? FileDatasourceConfig.parseSheetOffsets(args.get("sheetOffsets"))
+                    : existing.sheetOffsets();
             String txtMode = args.has("txtMode") ? optText(args, "txtMode") : existing.txtMode();
             String description = args.has("description") ? optText(args, "description") : existing.description();
 
             FileDatasourceConfig updated = new FileDatasourceConfig(
                     existing.id(), filePath, format, readOnly, hasHeader, delimiter,
-                    charset, primaryKeyColumn, tableName, sheetName, txtMode, description);
+                    charset, primaryKeyColumn, tableName, sheetName, startRow, startColumn, sheetOffsets,
+                    txtMode, description);
             fileCatalog.register(updated);
             String newId = optText(args, "newId");
             if (newId != null && !FileDatasourceCatalog.normalizeId(newId).equals(updated.id())) {

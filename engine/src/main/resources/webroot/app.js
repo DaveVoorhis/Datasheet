@@ -684,9 +684,15 @@ const els = {
     fileUploadInput: document.getElementById("file-upload-input"),
     fileExcelSheetsWrap: document.getElementById("file-excel-sheets-wrap"),
     fileSheetsDetectedHint: document.getElementById("file-sheets-detected-hint"),
+    fileSheetModeRow: document.getElementById("file-sheet-mode-row"),
     fileSheetMode: document.getElementById("file-sheet-mode"),
     fileSheetSingleWrap: document.getElementById("file-sheet-single-wrap"),
     fileSheetSelect: document.getElementById("file-sheet-select"),
+    fileSheetOffsetsWrap: document.getElementById("file-sheet-offsets-wrap"),
+    fileSheetOffsetsList: document.getElementById("file-sheet-offsets-list"),
+    fileExcelStartWrap: document.getElementById("file-excel-start-wrap"),
+    fileStartRow: document.getElementById("file-start-row"),
+    fileStartCol: document.getElementById("file-start-col"),
     fileTxtModeWrap: document.getElementById("file-txt-mode-wrap"),
     fileTxtMode: document.getElementById("file-txt-mode"),
     fileCsvOptionsWrap: document.getElementById("file-csv-options-wrap"),
@@ -11196,7 +11202,13 @@ const fileSheetProbeState = {
     seq: 0,
     sheets: [],
     modeTouched: false,
-    debounceTimer: null
+    debounceTimer: null,
+    lastTargetKey: null,
+    offsetsDraft: {},
+    editingSingleSheet: null,
+    fallbackStartRow: null,
+    fallbackStartColumn: null,
+    fallbackHasHeader: true
 };
 
 function isTxtFormatInModal() {
@@ -11205,6 +11217,150 @@ function isTxtFormatInModal() {
     if (format !== "AUTO") return false;
     const target = (state.fileUploadPayload?.fileName || els.filePath?.value || "").trim().toLowerCase();
     return target.endsWith(".txt");
+}
+
+function isExcelFormatInModal() {
+    const format = (els.fileFormat?.value || "AUTO").trim().toUpperCase();
+    if (format === "XLS" || format === "XLSX") return true;
+    if (format !== "AUTO") return false;
+    const target = (state.fileUploadPayload?.fileName || els.filePath?.value || "").trim().toLowerCase();
+    if (target.endsWith(".xls") || target.endsWith(".xlsx") || target.endsWith(".xlsm")) {
+        return true;
+    }
+    return Boolean(state.fileEditingId && (state.fileEditingFormat === "XLS" || state.fileEditingFormat === "XLSX"));
+}
+
+function parseOptionalStartRow(raw, label = "Start row") {
+    const trimmed = String(raw ?? "").trim();
+    if (!trimmed) return null;
+    if (!/^\d+$/.test(trimmed)) {
+        throw new Error(`${label} must be a whole number >= 1.`);
+    }
+    const n = Number.parseInt(trimmed, 10);
+    if (!Number.isFinite(n) || n < 1) {
+        throw new Error(`${label} must be >= 1.`);
+    }
+    return n;
+}
+
+function parseOptionalStartColumn(raw, label = "Start column") {
+    const trimmed = String(raw ?? "").trim();
+    if (!trimmed) return null;
+    if (/^\d+$/.test(trimmed)) {
+        const n = Number.parseInt(trimmed, 10);
+        if (!Number.isFinite(n) || n < 1) {
+            throw new Error(`${label} must be >= 1.`);
+        }
+        return n;
+    }
+    if (/^[A-Za-z]+$/.test(trimmed)) {
+        return trimmed.toUpperCase();
+    }
+    throw new Error(`${label} must be a 1-based column number or Excel column letters (e.g. A, B, AA).`);
+}
+
+function lookupOffsetDraft(sheetName) {
+    if (!sheetName) return null;
+    if (Object.prototype.hasOwnProperty.call(fileSheetProbeState.offsetsDraft, sheetName)) {
+        return fileSheetProbeState.offsetsDraft[sheetName];
+    }
+    const lower = String(sheetName).toLowerCase();
+    for (const [k, v] of Object.entries(fileSheetProbeState.offsetsDraft)) {
+        if (String(k).toLowerCase() === lower) {
+            return v;
+        }
+    }
+    return null;
+}
+
+function captureCurrentFileSheetOffsetsDraft() {
+    if (!els.fileSheetOffsetsList) return;
+    const rows = els.fileSheetOffsetsList.querySelectorAll(".file-sheet-offset-row");
+    for (const row of rows) {
+        const sheet = row.dataset.sheetName;
+        if (!sheet) continue;
+        const rowVal = (row.querySelector("input[data-field='startRow']")?.value || "").trim();
+        const colVal = (row.querySelector("input[data-field='startColumn']")?.value || "").trim();
+        const hasHdrEl = row.querySelector("input[data-field='hasHeader']");
+        const hasHdrVal = hasHdrEl ? Boolean(hasHdrEl.checked) : fileSheetProbeState.fallbackHasHeader;
+        if (rowVal || colVal || hasHdrVal !== fileSheetProbeState.fallbackHasHeader) {
+            fileSheetProbeState.offsetsDraft[sheet] = { startRow: rowVal, startColumn: colVal, hasHeader: hasHdrVal };
+        } else {
+            delete fileSheetProbeState.offsetsDraft[sheet];
+        }
+    }
+}
+
+function renderFileSheetOffsetsList(sheets) {
+    if (!els.fileSheetOffsetsList) return;
+    els.fileSheetOffsetsList.innerHTML = "";
+    if (!Array.isArray(sheets) || sheets.length <= 1) return;
+
+    const header = document.createElement("div");
+    header.className = "file-sheet-offset-header";
+    const hTab = document.createElement("span");
+    hTab.textContent = "Tab";
+    const hRow = document.createElement("span");
+    hRow.textContent = "Start Row";
+    const hCol = document.createElement("span");
+    hCol.textContent = "Start Column";
+    const hHdr = document.createElement("span");
+    hHdr.className = "file-sheet-offset-header-center";
+    hHdr.textContent = "Headers";
+    hHdr.title = "First row (at Start Row) contains column headers";
+    header.append(hTab, hRow, hCol, hHdr);
+    els.fileSheetOffsetsList.appendChild(header);
+
+    for (const tab of sheets) {
+        const row = document.createElement("div");
+        row.className = "file-sheet-offset-row";
+        row.dataset.sheetName = tab;
+
+        const tabLabel = document.createElement("span");
+        tabLabel.className = "file-sheet-offset-tab";
+        tabLabel.textContent = tab;
+        tabLabel.title = tab;
+
+        const saved = lookupOffsetDraft(tab);
+        const startRowInput = document.createElement("input");
+        startRowInput.type = "number";
+        startRowInput.min = "1";
+        startRowInput.placeholder = "1";
+        startRowInput.dataset.sheetName = tab;
+        startRowInput.dataset.field = "startRow";
+        startRowInput.setAttribute("aria-label", `${tab} start row`);
+        const initRow = saved?.startRow ?? fileSheetProbeState.fallbackStartRow;
+        if (initRow !== null && initRow !== undefined && String(initRow).trim() !== "") {
+            startRowInput.value = String(initRow);
+        }
+
+        const startColInput = document.createElement("input");
+        startColInput.type = "text";
+        startColInput.placeholder = "1 or A";
+        startColInput.dataset.sheetName = tab;
+        startColInput.dataset.field = "startColumn";
+        startColInput.setAttribute("aria-label", `${tab} start column`);
+        const initCol = saved?.startColumn ?? fileSheetProbeState.fallbackStartColumn;
+        if (initCol !== null && initCol !== undefined && String(initCol).trim() !== "") {
+            startColInput.value = String(initCol);
+        }
+
+        const hasHdrWrap = document.createElement("label");
+        hasHdrWrap.className = "file-sheet-offset-check";
+        hasHdrWrap.title = "First row (at Start Row) contains column headers";
+        const hasHdrCheck = document.createElement("input");
+        hasHdrCheck.type = "checkbox";
+        hasHdrCheck.dataset.sheetName = tab;
+        hasHdrCheck.dataset.field = "hasHeader";
+        hasHdrCheck.setAttribute("aria-label", `${tab} first row contains column headers`);
+        hasHdrCheck.checked = (saved && saved.hasHeader !== undefined && saved.hasHeader !== null)
+            ? Boolean(saved.hasHeader)
+            : Boolean(fileSheetProbeState.fallbackHasHeader);
+        hasHdrWrap.appendChild(hasHdrCheck);
+
+        row.append(tabLabel, startRowInput, startColInput, hasHdrWrap);
+        els.fileSheetOffsetsList.appendChild(row);
+    }
 }
 
 function syncFileFormatFieldsUi() {
@@ -11227,6 +11383,7 @@ function syncFileFormatFieldsUi() {
     } else if (els.fileCreateFields && els.fileCreateMissing?.checked && !isTxt) {
         els.fileCreateFields.classList.remove("hidden");
     }
+    syncFileExcelSheetModeUi();
 }
 
 async function switchActiveTxtViewMode(nextMode) {
@@ -11268,38 +11425,75 @@ async function saveTxtEditorContent() {
 }
 
 function syncFileExcelSheetModeUi() {
-    if (!els.fileSheetSingleWrap || !els.fileSheetMode) return;
+    const isExcel = isExcelFormatInModal();
     const editing = Boolean(state.fileEditingId);
-    const showSingle = !editing && els.fileSheetMode.value === "SINGLE";
-    els.fileSheetSingleWrap.classList.toggle("hidden", !showSingle);
+    const creating = !editing && Boolean(els.fileCreateMissing?.checked);
+    const editingSingle = editing && Boolean(fileSheetProbeState.editingSingleSheet);
+    const sheets = fileSheetProbeState.sheets || [];
+    const hasMultiSheets = isExcel && !creating && !editingSingle && sheets.length > 1;
+    const mode = els.fileSheetMode?.value || "WORKBOOK";
+    const showSingleSelect = hasMultiSheets && !editing && mode === "SINGLE";
+    const showPerTabOffsets = hasMultiSheets && (editing || mode === "WORKBOOK" || mode === "SPLIT");
+
+    if (els.fileExcelSheetsWrap) {
+        els.fileExcelSheetsWrap.classList.toggle("hidden", !hasMultiSheets);
+    }
+    if (els.fileSheetModeRow) {
+        els.fileSheetModeRow.classList.toggle("hidden", !hasMultiSheets || editing);
+    }
+    if (els.fileSheetSingleWrap) {
+        els.fileSheetSingleWrap.classList.toggle("hidden", !showSingleSelect);
+    }
+    if (els.fileSheetOffsetsWrap) {
+        els.fileSheetOffsetsWrap.classList.toggle("hidden", !showPerTabOffsets);
+    }
+    if (els.fileExcelStartWrap) {
+        els.fileExcelStartWrap.classList.toggle("hidden", !isExcel || showPerTabOffsets);
+    }
+    if (els.fileHasHeaderWrap) {
+        els.fileHasHeaderWrap.classList.toggle("hidden", isTxtFormatInModal() || showPerTabOffsets);
+    }
 }
 
 async function probeFileSheetsForModal() {
-    if (!els.fileExcelSheetsWrap || state.fileEditingId) {
-        if (els.fileExcelSheetsWrap) els.fileExcelSheetsWrap.classList.add("hidden");
+    if (!els.fileExcelSheetsWrap) {
         return [];
     }
-    if (els.fileCreateMissing?.checked) {
-        els.fileExcelSheetsWrap.classList.add("hidden");
+    const editing = Boolean(state.fileEditingId);
+    if (!editing && els.fileCreateMissing?.checked) {
         fileSheetProbeState.sheets = [];
+        syncFileExcelSheetModeUi();
         return [];
+    }
+    if (editing && fileSheetProbeState.editingSingleSheet) {
+        fileSheetProbeState.sheets = [fileSheetProbeState.editingSingleSheet];
+        syncFileExcelSheetModeUi();
+        return fileSheetProbeState.sheets;
     }
     const filePath = (els.filePath?.value || "").trim();
     const format = (els.fileFormat?.value || "AUTO").trim();
     const upload = state.fileUploadPayload;
     if (!filePath && !upload) {
-        els.fileExcelSheetsWrap.classList.add("hidden");
         fileSheetProbeState.sheets = [];
+        fileSheetProbeState.lastTargetKey = null;
+        syncFileExcelSheetModeUi();
         return [];
     }
     const lowerTarget = (upload?.fileName || filePath).toLowerCase();
     const looksLikeExcel = format === "XLS" || format === "XLSX"
-        || (format === "AUTO" && (lowerTarget.endsWith(".xls") || lowerTarget.endsWith(".xlsx")));
+        || (format === "AUTO" && (lowerTarget.endsWith(".xls") || lowerTarget.endsWith(".xlsx") || lowerTarget.endsWith(".xlsm")));
     if (!looksLikeExcel) {
-        els.fileExcelSheetsWrap.classList.add("hidden");
         fileSheetProbeState.sheets = [];
+        fileSheetProbeState.lastTargetKey = null;
+        syncFileExcelSheetModeUi();
         return [];
     }
+    const targetKey = `${format}|${upload ? `upload:${upload.fileName}:${upload.contentBase64?.length || 0}` : filePath}`;
+    if (targetKey === fileSheetProbeState.lastTargetKey && fileSheetProbeState.sheets.length > 0) {
+        syncFileExcelSheetModeUi();
+        return fileSheetProbeState.sheets;
+    }
+    captureCurrentFileSheetOffsetsDraft();
     const seq = ++fileSheetProbeState.seq;
     const res = await apiJson("/api/v1/files/probe", {
         method: "POST",
@@ -11315,31 +11509,43 @@ async function probeFileSheetsForModal() {
     });
     if (seq !== fileSheetProbeState.seq) return [];
     const sheets = (res.ok && Array.isArray(res.data?.sheets)) ? res.data.sheets : [];
-    fileSheetProbeState.sheets = sheets;
-    if (sheets.length <= 1) {
-        els.fileExcelSheetsWrap.classList.add("hidden");
-        return sheets;
+    if (res.ok) {
+        fileSheetProbeState.lastTargetKey = targetKey;
+    }
+    if (sheets.length > 0 || !editing) {
+        fileSheetProbeState.sheets = sheets;
+    }
+    if (fileSheetProbeState.sheets.length <= 1) {
+        syncFileExcelSheetModeUi();
+        return fileSheetProbeState.sheets;
     }
     if (els.fileSheetsDetectedHint) {
-        els.fileSheetsDetectedHint.textContent = `Detected ${sheets.length} tabs: ${sheets.join(", ")}`;
+        els.fileSheetsDetectedHint.textContent = `Detected ${fileSheetProbeState.sheets.length} tabs: ${fileSheetProbeState.sheets.join(", ")}`;
     }
-    if (els.fileSheetSelect) {
+    if (els.fileSheetSelect && !editing) {
         const prev = els.fileSheetSelect.value;
         els.fileSheetSelect.innerHTML = "";
-        for (const tab of sheets) {
+        for (const tab of fileSheetProbeState.sheets) {
             const opt = document.createElement("option");
             opt.value = tab;
             opt.textContent = tab;
             els.fileSheetSelect.appendChild(opt);
         }
-        els.fileSheetSelect.value = sheets.includes(prev) ? prev : sheets[0];
+        els.fileSheetSelect.value = fileSheetProbeState.sheets.includes(prev) ? prev : fileSheetProbeState.sheets[0];
     }
-    if (els.fileSheetMode && !fileSheetProbeState.modeTouched) {
+    if (!editing && els.fileSheetMode && !fileSheetProbeState.modeTouched) {
         els.fileSheetMode.value = "WORKBOOK";
     }
-    els.fileExcelSheetsWrap.classList.remove("hidden");
+    captureCurrentFileSheetOffsetsDraft();
+    const renderedTabs = Array.from(els.fileSheetOffsetsList?.querySelectorAll(".file-sheet-offset-row") || [])
+        .map(row => row.dataset.sheetName);
+    const tabsChanged = renderedTabs.length !== fileSheetProbeState.sheets.length
+        || renderedTabs.some((tab, idx) => tab !== fileSheetProbeState.sheets[idx]);
+    if (tabsChanged) {
+        renderFileSheetOffsetsList(fileSheetProbeState.sheets);
+    }
     syncFileExcelSheetModeUi();
-    return sheets;
+    return fileSheetProbeState.sheets;
 }
 
 function scheduleFileSheetProbe() {
@@ -11516,6 +11722,7 @@ function openFileModal(fileSummary = null) {
     if (!els.fileModal) return;
     const editing = Boolean(fileSummary && fileSummary.id);
     state.fileEditingId = editing ? fileSummary.id : null;
+    state.fileEditingFormat = editing ? (fileSummary.format || fileSummary.configuredFormat || null) : null;
     state.fileUploadPayload = null;
 
     if (els.fileModalTitle) {
@@ -11535,9 +11742,41 @@ function openFileModal(fileSummary = null) {
     fileSheetProbeState.seq++;
     fileSheetProbeState.sheets = [];
     fileSheetProbeState.modeTouched = false;
+    fileSheetProbeState.lastTargetKey = null;
+    fileSheetProbeState.offsetsDraft = {};
+    fileSheetProbeState.editingSingleSheet = editing ? (fileSummary.sheetName || null) : null;
+    fileSheetProbeState.fallbackStartRow = editing && fileSummary.startRow != null ? fileSummary.startRow : null;
+    fileSheetProbeState.fallbackStartColumn = editing && fileSummary.startColumn != null ? fileSummary.startColumn : null;
+    fileSheetProbeState.fallbackHasHeader = editing ? (fileSummary.hasHeader !== false) : true;
+    if (editing && fileSummary.sheetOffsets && typeof fileSummary.sheetOffsets === "object") {
+        for (const [tab, off] of Object.entries(fileSummary.sheetOffsets)) {
+            if (!off || typeof off !== "object") continue;
+            fileSheetProbeState.offsetsDraft[tab] = {
+                startRow: off.startRow != null ? String(off.startRow) : "",
+                startColumn: off.startColumn != null ? String(off.startColumn) : "",
+                hasHeader: (off.hasHeader !== null && off.hasHeader !== undefined)
+                    ? Boolean(off.hasHeader)
+                    : fileSheetProbeState.fallbackHasHeader
+            };
+        }
+    }
     if (els.fileSheetMode) els.fileSheetMode.value = "WORKBOOK";
+    if (els.fileSheetOffsetsList) els.fileSheetOffsetsList.innerHTML = "";
+    if (els.fileStartRow) {
+        els.fileStartRow.value = editing && fileSummary.startRow != null ? String(fileSummary.startRow) : "";
+    }
+    if (els.fileStartCol) {
+        els.fileStartCol.value = editing && fileSummary.startColumn != null ? String(fileSummary.startColumn) : "";
+    }
     if (els.fileExcelSheetsWrap) els.fileExcelSheetsWrap.classList.add("hidden");
-    syncFileExcelSheetModeUi();
+    if (editing && !fileSummary.sheetName && Array.isArray(fileSummary.tables) && fileSummary.tables.length > 1
+            && (fileSummary.format === "XLS" || fileSummary.format === "XLSX")) {
+        fileSheetProbeState.sheets = [...fileSummary.tables];
+        if (els.fileSheetsDetectedHint) {
+            els.fileSheetsDetectedHint.textContent = `Detected ${fileSheetProbeState.sheets.length} tabs: ${fileSheetProbeState.sheets.join(", ")}`;
+        }
+        renderFileSheetOffsetsList(fileSheetProbeState.sheets);
+    }
     if (els.fileTxtMode) {
         els.fileTxtMode.value = editing && fileSummary.txtMode === "TEXT" ? "TEXT" : "ROWS";
     }
@@ -11564,6 +11803,9 @@ function openFileModal(fileSummary = null) {
     syncFileFormatFieldsUi();
     setFileError("");
     openWorkspacePanel(els.fileModal);
+    if (editing && !fileSummary.sheetName && (fileSummary.format === "XLS" || fileSummary.format === "XLSX")) {
+        void probeFileSheetsForModal();
+    }
 }
 
 async function submitFileModal() {
@@ -11581,6 +11823,7 @@ async function submitFileModal() {
     const txtMode = isTxtFormatInModal() ? (els.fileTxtMode?.value || "ROWS") : null;
     const editingId = state.fileEditingId;
     const createIfMissing = !editingId && Boolean(els.fileCreateMissing?.checked);
+    const isExcel = isExcelFormatInModal();
 
     if (!id) {
         setFileError("Datasource ID is required.");
@@ -11608,6 +11851,18 @@ async function submitFileModal() {
         body.fileName = state.fileUploadPayload.fileName;
         body.contentBase64 = state.fileUploadPayload.contentBase64;
     }
+    let preProbeStartRow = null;
+    let preProbeStartCol = null;
+    if (!editingId && isExcel && fileSheetProbeState.sheets.length === 0) {
+        try {
+            preProbeStartRow = parseOptionalStartRow(els.fileStartRow?.value, "Start row");
+            preProbeStartCol = parseOptionalStartColumn(els.fileStartCol?.value, "Start column");
+        } catch (err) {
+            setFileError(err.message || String(err));
+            return;
+        }
+    }
+
     if (createIfMissing) {
         body.createIfMissing = true;
         const rawCols = (els.fileInitColumns?.value || "").trim();
@@ -11620,7 +11875,7 @@ async function submitFileModal() {
         }
     } else if (!editingId) {
         let sheets = fileSheetProbeState.sheets;
-        if (sheets.length === 0 && els.fileExcelSheetsWrap?.classList.contains("hidden")) {
+        if (sheets.length === 0 && isExcel) {
             sheets = await probeFileSheetsForModal();
         }
         if (sheets.length > 1) {
@@ -11633,6 +11888,58 @@ async function submitFileModal() {
                     body.sheetName = chosenSheet;
                 }
             }
+        }
+    }
+
+    if (isExcel) {
+        const showPerTabOffsets = els.fileSheetOffsetsWrap && !els.fileSheetOffsetsWrap.classList.contains("hidden");
+        try {
+            if (showPerTabOffsets) {
+                captureCurrentFileSheetOffsetsDraft();
+                const tabConfigs = [];
+                const rows = els.fileSheetOffsetsList?.querySelectorAll(".file-sheet-offset-row") || [];
+                for (const row of rows) {
+                    const tab = row.dataset.sheetName;
+                    if (!tab) continue;
+                    const sRow = parseOptionalStartRow(
+                        row.querySelector("input[data-field='startRow']")?.value,
+                        `Tab '${tab}' start row`);
+                    const sCol = parseOptionalStartColumn(
+                        row.querySelector("input[data-field='startColumn']")?.value,
+                        `Tab '${tab}' start column`);
+                    const hasHdrEl = row.querySelector("input[data-field='hasHeader']");
+                    const sHdr = hasHdrEl ? Boolean(hasHdrEl.checked) : true;
+                    tabConfigs.push({ tab, sRow, sCol, sHdr });
+                }
+                const allSameHasHeader = tabConfigs.length > 0 && tabConfigs.every(t => t.sHdr === tabConfigs[0].sHdr);
+                if (allSameHasHeader) {
+                    body.hasHeader = tabConfigs[0].sHdr;
+                } else {
+                    body.hasHeader = true;
+                }
+                const parsedOffsets = {};
+                for (const t of tabConfigs) {
+                    const entry = {};
+                    if (t.sRow !== null) entry.startRow = t.sRow;
+                    if (t.sCol !== null) entry.startColumn = t.sCol;
+                    if (!allSameHasHeader) {
+                        entry.hasHeader = t.sHdr;
+                    }
+                    if (Object.keys(entry).length > 0) {
+                        parsedOffsets[t.tab] = entry;
+                    }
+                }
+                body.sheetOffsets = Object.keys(parsedOffsets).length > 0 ? parsedOffsets : null;
+                body.startRow = body.sheetOffsets ? null : preProbeStartRow;
+                body.startColumn = body.sheetOffsets ? null : preProbeStartCol;
+            } else {
+                body.startRow = parseOptionalStartRow(els.fileStartRow?.value, "Start row");
+                body.startColumn = parseOptionalStartColumn(els.fileStartCol?.value, "Start column");
+                body.sheetOffsets = null;
+            }
+        } catch (err) {
+            setFileError(err.message || String(err));
+            return;
         }
     }
 

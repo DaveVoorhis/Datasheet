@@ -555,18 +555,7 @@ public class DatasheetManager {
                     if (portablePath.equals(cfg.filePath())) {
                         return cfg;
                     }
-                    return new FileDatasourceConfig(
-                            cfg.id(),
-                            portablePath,
-                            cfg.format(),
-                            cfg.readOnly(),
-                            cfg.hasHeader(),
-                            cfg.delimiter(),
-                            cfg.charset(),
-                            cfg.primaryKeyColumn(),
-                            cfg.tableName(),
-                            cfg.sheetName(),
-                            cfg.description());
+                    return cfg.withFilePath(portablePath);
                 })
                 .toList();
 

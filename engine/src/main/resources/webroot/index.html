@@ -1384,7 +1384,7 @@
             <div id="file-excel-sheets-wrap" class="subpanel hidden">
                 <span class="ds-section-label">Excel Workbook Tabs</span>
                 <div id="file-sheets-detected-hint" class="form-hint"></div>
-                <div class="form-grid" style="margin-top:6px;">
+                <div id="file-sheet-mode-row" class="form-grid" style="margin-top:6px;">
                     <label class="form-field">
                         <span>How to Present Tabs</span>
                         <select id="file-sheet-mode">
@@ -1398,6 +1398,25 @@
                         <select id="file-sheet-select"></select>
                     </label>
                 </div>
+                <div id="file-sheet-offsets-wrap" class="hidden" style="margin-top:6px;">
+                    <span class="ds-section-label">Per-Tab Start Row, Column &amp; Headers</span>
+                    <div class="form-hint" style="margin-bottom:6px;">Skip leading headings and left-side legends per tab (1-based; Column 1 = A), and set whether the first row of each tab range contains column headers.</div>
+                    <div id="file-sheet-offsets-list" class="file-sheet-offsets-list"></div>
+                </div>
+            </div>
+            <div id="file-excel-start-wrap" class="subpanel hidden">
+                <span class="ds-section-label">Excel Start Position (optional)</span>
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Start Row (1-based)</span>
+                        <input id="file-start-row" type="number" min="1" placeholder="1">
+                    </label>
+                    <label class="form-field">
+                        <span>Start Column (1-based or A, B, ...)</span>
+                        <input id="file-start-col" type="text" placeholder="1 or A">
+                    </label>
+                </div>
+                <div class="form-hint">Skip leading heading rows and left-side legend columns (1-based; Column 1 = A).</div>
             </div>
             <div id="file-txt-mode-wrap" class="subpanel hidden">
                 <span class="ds-section-label">Text File Editing Mode</span>

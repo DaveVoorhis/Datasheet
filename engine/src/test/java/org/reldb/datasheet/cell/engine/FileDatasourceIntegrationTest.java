@@ -785,6 +785,329 @@ class FileDatasourceIntegrationTest {
         }
     }
 
+    @Test
+    void excelStartRowAndColumnAndPerTabOffsetsSkipHeadingsAndLegends(@TempDir Path tempDir) throws Exception {
+        Path cellDir = tempDir.resolve("cell-excel-offsets");
+        Path dataFiles = tempDir.resolve("excel-files");
+        Files.createDirectories(dataFiles);
+
+        // 1. Multi-tab .xlsx where Tab1 has 3 heading rows + 1 left legend column (startRow=4, startColumn=2)
+        //    and Tab2 has 1 heading row + 2 left legend columns (startRow=2, startColumn=3)
+        Path multiXlsx = dataFiles.resolve("report.xlsx");
+        try (Workbook wb = new XSSFWorkbook()) {
+            Sheet tab1 = wb.createSheet("Quarterly");
+            tab1.createRow(0).createCell(0).setCellValue("ACME CORP CONFIDENTIAL REPORT");
+            tab1.createRow(1).createCell(0).setCellValue("Generated: 2026-12-15");
+            Row r3 = tab1.createRow(3);
+            r3.createCell(0).setCellValue("Legend:");
+            r3.createCell(1).setCellValue("dept");
+            r3.createCell(2).setCellValue("revenue");
+            Row r4 = tab1.createRow(4);
+            r4.createCell(0).setCellValue("North = US/CA");
+            r4.createCell(1).setCellValue("North");
+            r4.createCell(2).setCellValue(1200);
+            Row r5 = tab1.createRow(5);
+            r5.createCell(0).setCellValue("EMEA = EU/UK");
+            r5.createCell(1).setCellValue("EMEA");
+            r5.createCell(2).setCellValue(950);
+
+            Sheet tab2 = wb.createSheet("Targets");
+            tab2.createRow(0).createCell(0).setCellValue("Annual Targets Banner");
+            Row t1 = tab2.createRow(1);
+            t1.createCell(0).setCellValue("Key");
+            t1.createCell(1).setCellValue("Notes");
+            t1.createCell(2).setCellValue("year");
+            t1.createCell(3).setCellValue("goal");
+            Row t2 = tab2.createRow(2);
+            t2.createCell(0).setCellValue("L1");
+            t2.createCell(1).setCellValue("Baseline");
+            t2.createCell(2).setCellValue(2026);
+            t2.createCell(3).setCellValue(5000);
+
+            try (OutputStream out = Files.newOutputStream(multiXlsx)) {
+                wb.write(out);
+            }
+        }
+
+        // 2. Legacy .xls single sheet with headings & left legend (startRow=3, startColumn="B")
+        Path legacyXls = dataFiles.resolve("legacy-offset.xls");
+        try (Workbook wb = new HSSFWorkbook()) {
+            Sheet s = wb.createSheet("Ledger");
+            s.createRow(0).createCell(0).setCellValue("Legacy Ledger");
+            Row hr = s.createRow(2);
+            hr.createCell(0).setCellValue("Code");
+            hr.createCell(1).setCellValue("acct");
+            hr.createCell(2).setCellValue("balance");
+            Row dr = s.createRow(3);
+            dr.createCell(0).setCellValue("L-1");
+            dr.createCell(1).setCellValue("Cash");
+            dr.createCell(2).setCellValue(420.5);
+            try (OutputStream out = Files.newOutputStream(legacyXls)) {
+                wb.write(out);
+            }
+        }
+
+        try (CellEngineServer server = new CellEngineServer(
+                new CellConfig("excel-offset-cell", "127.0.0.1", 0, cellDir, false, null));
+             HttpClient http = HttpClient.newHttpClient()) {
+            server.start();
+            String baseUrl = "http://127.0.0.1:" + server.getActualPort();
+
+            // Register multi-tab workbook with per-tab offsets
+            HttpResponse<String> regMulti = sendJson(http, "POST", baseUrl + "/api/v1/files", Map.of(
+                    "id", "report-wb",
+                    "filePath", multiXlsx.toString(),
+                    "readOnly", false,
+                    "sheetOffsets", Map.of(
+                            "Quarterly", Map.of("startRow", 4, "startColumn", 2),
+                            "Targets", Map.of("startRow", 2, "startColumn", "C"))));
+            assertEquals(201, regMulti.statusCode(), regMulti.body());
+            JsonNode regNode = JsonSupport.MAPPER.readTree(regMulti.body());
+            assertEquals(4, regNode.path("sheetOffsets").path("Quarterly").path("startRow").asInt());
+            assertEquals(2, regNode.path("sheetOffsets").path("Quarterly").path("startColumn").asInt());
+            assertEquals(2, regNode.path("sheetOffsets").path("Targets").path("startRow").asInt());
+            assertEquals(3, regNode.path("sheetOffsets").path("Targets").path("startColumn").asInt());
+
+            // Verify Quarterly reads only B4:C6
+            QueryResult qRows = JsonSupport.MAPPER.readValue(
+                    sendGet(http, baseUrl + "/api/v1/files/report-wb/tables/Quarterly/rows").body(),
+                    QueryResult.class);
+            assertEquals(List.of("dept", "revenue"), qRows.getColumns());
+            assertEquals(2, qRows.rowCount());
+            assertEquals("North", qRows.getRows().get(0).get("dept"));
+            assertEquals(1200L, ((Number) qRows.getRows().get(0).get("revenue")).longValue());
+            assertEquals("EMEA", qRows.getRows().get(1).get("dept"));
+
+            // Verify Targets reads only C2:D3
+            QueryResult tRows = JsonSupport.MAPPER.readValue(
+                    sendGet(http, baseUrl + "/api/v1/files/report-wb/tables/Targets/rows").body(),
+                    QueryResult.class);
+            assertEquals(List.of("year", "goal"), tRows.getColumns());
+            assertEquals(1, tRows.rowCount());
+            assertEquals(2026L, ((Number) tRows.getRows().getFirst().get("year")).longValue());
+            assertEquals(5000L, ((Number) tRows.getRows().getFirst().get("goal")).longValue());
+
+            // Insert, update, add column, and delete on Quarterly; confirm headings & left legend survive intact
+            assertEquals(201, sendJson(http, "POST",
+                    baseUrl + "/api/v1/files/report-wb/tables/Quarterly/rows",
+                    Map.of("dept", "APAC", "revenue", 800)).statusCode());
+            assertEquals(200, sendJson(http, "PATCH",
+                    baseUrl + "/api/v1/files/report-wb/tables/Quarterly/rows/1",
+                    Map.of("revenue", 1350)).statusCode());
+            assertEquals(201, sendJson(http, "POST",
+                    baseUrl + "/api/v1/files/report-wb/tables/Quarterly/columns",
+                    Map.of("name", "status", "defaultValue", "active")).statusCode());
+            assertEquals(200, sendDelete(http,
+                    baseUrl + "/api/v1/files/report-wb/tables/Quarterly/rows/2").statusCode());
+
+            QueryResult qAfter = JsonSupport.MAPPER.readValue(
+                    sendGet(http, baseUrl + "/api/v1/files/report-wb/tables/Quarterly/rows").body(),
+                    QueryResult.class);
+            assertEquals(List.of("dept", "revenue", "status"), qAfter.getColumns());
+            assertEquals(2, qAfter.rowCount());
+            assertEquals("North", qAfter.getRows().getFirst().get("dept"));
+            assertEquals(1350L, ((Number) qAfter.getRows().getFirst().get("revenue")).longValue());
+            assertEquals("active", qAfter.getRows().getFirst().get("status"));
+            assertEquals("APAC", qAfter.getRows().get(1).get("dept"));
+            assertEquals(800L, ((Number) qAfter.getRows().get(1).get("revenue")).longValue());
+
+            try (InputStream in = Files.newInputStream(multiXlsx);
+                 Workbook wb = WorkbookFactory.create(in)) {
+                Sheet s = wb.getSheet("Quarterly");
+                assertEquals("ACME CORP CONFIDENTIAL REPORT", s.getRow(0).getCell(0).getStringCellValue());
+                assertEquals("Generated: 2026-12-15", s.getRow(1).getCell(0).getStringCellValue());
+                assertEquals("Legend:", s.getRow(3).getCell(0).getStringCellValue());
+                assertEquals("North = US/CA", s.getRow(4).getCell(0).getStringCellValue());
+                assertEquals("EMEA = EU/UK", s.getRow(5).getCell(0).getStringCellValue());
+                assertEquals("status", s.getRow(3).getCell(3).getStringCellValue());
+            }
+
+            // Register splitSheets with per-tab offsets and verify each split datasource gets its tab's startRow/startColumn
+            HttpResponse<String> regSplit = sendJson(http, "POST", baseUrl + "/api/v1/files", Map.of(
+                    "id", "split-rep",
+                    "filePath", multiXlsx.toString(),
+                    "splitSheets", true,
+                    "sheetOffsets", Map.of(
+                            "Quarterly", Map.of("startRow", 4, "startColumn", 2),
+                            "Targets", Map.of("startRow", 2, "startColumn", 3))));
+            assertEquals(201, regSplit.statusCode(), regSplit.body());
+            QueryResult splitTargets = JsonSupport.MAPPER.readValue(
+                    sendGet(http, baseUrl + "/api/v1/files/split-rep-Targets/tables/Targets/rows").body(),
+                    QueryResult.class);
+            assertEquals(List.of("year", "goal"), splitTargets.getColumns());
+            assertEquals(5000L, ((Number) splitTargets.getRows().getFirst().get("goal")).longValue());
+
+            // Register legacy .xls via MCP with startRow & startColumn letter
+            JsonNode mcpReg = callMcpTool(http, baseUrl, "register_file_datasource", Map.of(
+                    "id", "legacy-off",
+                    "filePath", legacyXls.toString(),
+                    "startRow", 3,
+                    "startColumn", "B"));
+            assertFalse(mcpReg.path("isError").asBoolean(false), mcpReg.toString());
+            QueryResult ledgerRows = JsonSupport.MAPPER.readValue(
+                    sendGet(http, baseUrl + "/api/v1/files/legacy-off/tables/Ledger/rows").body(),
+                    QueryResult.class);
+            assertEquals(List.of("acct", "balance"), ledgerRows.getColumns());
+            assertEquals("Cash", ledgerRows.getRows().getFirst().get("acct"));
+            assertEquals(420.5, ((Number) ledgerRows.getRows().getFirst().get("balance")).doubleValue(), 0.001);
+        }
+
+        // Verify sheetOffsets & startRow/startColumn persist across restart
+        try (CellEngineServer restarted = new CellEngineServer(
+                new CellConfig("excel-offset-cell", "127.0.0.1", 0, cellDir, false, null));
+             HttpClient http = HttpClient.newHttpClient()) {
+            restarted.start();
+            String baseUrl = "http://127.0.0.1:" + restarted.getActualPort();
+
+            QueryResult tRows = JsonSupport.MAPPER.readValue(
+                    sendGet(http, baseUrl + "/api/v1/files/report-wb/tables/Targets/rows").body(),
+                    QueryResult.class);
+            assertEquals(List.of("year", "goal"), tRows.getColumns());
+            assertEquals(5000L, ((Number) tRows.getRows().getFirst().get("goal")).longValue());
+
+            QueryResult ledgerRows = JsonSupport.MAPPER.readValue(
+                    sendGet(http, baseUrl + "/api/v1/files/legacy-off/tables/Ledger/rows").body(),
+                    QueryResult.class);
+            assertEquals(List.of("acct", "balance"), ledgerRows.getColumns());
+        }
+    }
+
+    @Test
+    void multiTabWorkbookHasHeaderAppliesAfterRowOffset(@TempDir Path tempDir) throws Exception {
+        Path cellDir = tempDir.resolve("cell-multi-hdr");
+        Path xlsxPath = tempDir.resolve("multi-hdr.xlsx");
+        try (Workbook wb = new XSSFWorkbook()) {
+            Sheet s1 = wb.createSheet("Alpha");
+            s1.createRow(0).createCell(0).setCellValue("Alpha Report Banner");
+            s1.createRow(1).createCell(0).setCellValue("Subtitle");
+            Row h1 = s1.createRow(2);
+            h1.createCell(0).setCellValue("sku");
+            h1.createCell(1).setCellValue("price");
+            Row d1 = s1.createRow(3);
+            d1.createCell(0).setCellValue("A-1");
+            d1.createCell(1).setCellValue(12.5);
+
+            Sheet s2 = wb.createSheet("Beta");
+            s2.createRow(0).createCell(0).setCellValue("Beta Banner 1");
+            s2.createRow(1).createCell(0).setCellValue("Beta Banner 2");
+            s2.createRow(2).createCell(0).setCellValue("Beta Banner 3");
+            Row h2 = s2.createRow(3);
+            h2.createCell(0).setCellValue("region");
+            h2.createCell(1).setCellValue("units");
+            Row d2 = s2.createRow(4);
+            d2.createCell(0).setCellValue("West");
+            d2.createCell(1).setCellValue(99);
+
+            try (OutputStream out = Files.newOutputStream(xlsxPath)) {
+                wb.write(out);
+            }
+        }
+
+        try (CellEngineServer server = new CellEngineServer(
+                new CellConfig("multi-hdr-cell", "127.0.0.1", 0, cellDir, false, null));
+             HttpClient http = HttpClient.newHttpClient()) {
+            server.start();
+            String baseUrl = "http://127.0.0.1:" + server.getActualPort();
+
+            // 1. hasHeader = true: headers come from startRow (row 3 on Alpha, row 4 on Beta), NOT row 1
+            HttpResponse<String> reg = sendJson(http, "POST", baseUrl + "/api/v1/files", Map.of(
+                    "id", "multi-hdr",
+                    "filePath", xlsxPath.toString(),
+                    "hasHeader", true,
+                    "sheetOffsets", Map.of(
+                            "Alpha", Map.of("startRow", 3),
+                            "Beta", Map.of("startRow", 4))));
+            assertEquals(201, reg.statusCode(), reg.body());
+
+            QueryResult alphaRows = JsonSupport.MAPPER.readValue(
+                    sendGet(http, baseUrl + "/api/v1/files/multi-hdr/tables/Alpha/rows").body(),
+                    QueryResult.class);
+            assertEquals(List.of("sku", "price"), alphaRows.getColumns());
+            assertEquals(1, alphaRows.rowCount());
+            assertEquals("A-1", alphaRows.getRows().getFirst().get("sku"));
+
+            QueryResult betaRows = JsonSupport.MAPPER.readValue(
+                    sendGet(http, baseUrl + "/api/v1/files/multi-hdr/tables/Beta/rows").body(),
+                    QueryResult.class);
+            assertEquals(List.of("region", "units"), betaRows.getColumns());
+            assertEquals(1, betaRows.rowCount());
+            assertEquals("West", betaRows.getRows().getFirst().get("region"));
+
+            // 2. hasHeader = false: synthetic col_1/col_2 headers, and data starts at startRow (NOT row 1)
+            HttpResponse<String> patchNoHdr = sendJson(http, "PATCH", baseUrl + "/api/v1/files/multi-hdr",
+                    Map.of("hasHeader", false));
+            assertEquals(200, patchNoHdr.statusCode(), patchNoHdr.body());
+
+            QueryResult alphaNoHdr = JsonSupport.MAPPER.readValue(
+                    sendGet(http, baseUrl + "/api/v1/files/multi-hdr/tables/Alpha/rows").body(),
+                    QueryResult.class);
+            assertEquals(List.of("col_1", "col_2"), alphaNoHdr.getColumns());
+            assertEquals(2, alphaNoHdr.rowCount());
+            assertEquals("sku", alphaNoHdr.getRows().get(0).get("col_1"));
+            assertEquals("A-1", alphaNoHdr.getRows().get(1).get("col_1"));
+
+            QueryResult betaNoHdr = JsonSupport.MAPPER.readValue(
+                    sendGet(http, baseUrl + "/api/v1/files/multi-hdr/tables/Beta/rows").body(),
+                    QueryResult.class);
+            assertEquals(List.of("col_1", "col_2"), betaNoHdr.getColumns());
+            assertEquals(2, betaNoHdr.rowCount());
+            assertEquals("region", betaNoHdr.getRows().get(0).get("col_1"));
+            assertEquals("West", betaNoHdr.getRows().get(1).get("col_1"));
+
+            // 3. Mixed per-tab hasHeader: Alpha has headers (true), Beta does NOT (false)
+            HttpResponse<String> patchMixed = sendJson(http, "PATCH", baseUrl + "/api/v1/files/multi-hdr", Map.of(
+                    "hasHeader", true,
+                    "sheetOffsets", Map.of(
+                            "Alpha", Map.of("startRow", 3, "hasHeader", true),
+                            "Beta", Map.of("startRow", 5, "hasHeader", false))));
+            assertEquals(200, patchMixed.statusCode(), patchMixed.body());
+
+            TableMetadata alphaMixedSchema = JsonSupport.MAPPER.readValue(
+                    sendGet(http, baseUrl + "/api/v1/files/multi-hdr/tables/Alpha/schema").body(),
+                    TableMetadata.class);
+            assertTrue(alphaMixedSchema.canAddColumns());
+            QueryResult alphaMixedRows = JsonSupport.MAPPER.readValue(
+                    sendGet(http, baseUrl + "/api/v1/files/multi-hdr/tables/Alpha/rows").body(),
+                    QueryResult.class);
+            assertEquals(List.of("sku", "price"), alphaMixedRows.getColumns());
+            assertEquals(1, alphaMixedRows.rowCount());
+            assertEquals("A-1", alphaMixedRows.getRows().getFirst().get("sku"));
+
+            TableMetadata betaMixedSchema = JsonSupport.MAPPER.readValue(
+                    sendGet(http, baseUrl + "/api/v1/files/multi-hdr/tables/Beta/schema").body(),
+                    TableMetadata.class);
+            assertFalse(betaMixedSchema.canAddColumns());
+            assertEquals(400, sendJson(http, "POST",
+                    baseUrl + "/api/v1/files/multi-hdr/tables/Beta/columns",
+                    Map.of("name", "blocked_col")).statusCode());
+            QueryResult betaMixedRows = JsonSupport.MAPPER.readValue(
+                    sendGet(http, baseUrl + "/api/v1/files/multi-hdr/tables/Beta/rows").body(),
+                    QueryResult.class);
+            assertEquals(List.of("col_1", "col_2"), betaMixedRows.getColumns());
+            assertEquals(1, betaMixedRows.rowCount());
+            assertEquals("West", betaMixedRows.getRows().getFirst().get("col_1"));
+
+            // 4. Split-sheets inherits per-tab hasHeader onto each split datasource
+            HttpResponse<String> regSplitMixed = sendJson(http, "POST", baseUrl + "/api/v1/files", Map.of(
+                    "id", "split-hdr",
+                    "filePath", xlsxPath.toString(),
+                    "splitSheets", true,
+                    "sheetOffsets", Map.of(
+                            "Alpha", Map.of("startRow", 3, "hasHeader", true),
+                            "Beta", Map.of("startRow", 5, "hasHeader", false))));
+            assertEquals(201, regSplitMixed.statusCode(), regSplitMixed.body());
+            QueryResult splitAlpha = JsonSupport.MAPPER.readValue(
+                    sendGet(http, baseUrl + "/api/v1/files/split-hdr-Alpha/tables/Alpha/rows").body(),
+                    QueryResult.class);
+            assertEquals(List.of("sku", "price"), splitAlpha.getColumns());
+            QueryResult splitBeta = JsonSupport.MAPPER.readValue(
+                    sendGet(http, baseUrl + "/api/v1/files/split-hdr-Beta/tables/Beta/rows").body(),
+                    QueryResult.class);
+            assertEquals(List.of("col_1", "col_2"), splitBeta.getColumns());
+            assertEquals("West", splitBeta.getRows().getFirst().get("col_1"));
+        }
+    }
+
     private static void createSampleWorkbook(Path target, boolean legacyXls) throws Exception {
         try (Workbook wb = legacyXls ? new HSSFWorkbook() : new XSSFWorkbook()) {
             Sheet items = wb.createSheet("Items");

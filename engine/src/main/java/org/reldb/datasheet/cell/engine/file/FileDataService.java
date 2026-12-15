@@ -76,7 +76,10 @@ public class FileDataService {
             List<Integer> physicalRowIndices,
             Map<String, DatasheetType> columnTypes,
             String primaryKeyColumn,
-            String physicalSheetName) {
+            String physicalSheetName,
+            int startRowIdx,
+            int startColIdx,
+            boolean hasHeader) {
     }
 
     public record FileRowPage(QueryResult result, List<String> rowKeys) {
@@ -235,7 +238,7 @@ public class FileDataService {
             case TXT -> "TXT_FILE";
             default -> "EXCEL_SHEET";
         };
-        boolean canAddColumns = !readOnly && cfg.effectiveHasHeader() && fmt != FileDatasourceFormat.TXT;
+        boolean canAddColumns = !readOnly && loaded.hasHeader() && fmt != FileDatasourceFormat.TXT;
         return new TableMetadata(
                 cfg.fullDatasourceId(),
                 loaded.tableName(),
@@ -449,7 +452,8 @@ public class FileDataService {
             } else if (fmt == FileDatasourceFormat.TXT) {
                 writeTxtAfterInsert(cfg, path, loaded.rows(), normalizedRow);
             } else {
-                writeExcelAfterInsert(path, loaded.physicalSheetName(), cfg.effectiveHasHeader(), targetColumns,
+                writeExcelAfterInsert(path, loaded.physicalSheetName(), loaded.hasHeader(),
+                        loaded.startRowIdx(), loaded.startColIdx(), targetColumns,
                         loaded.physicalRowIndices(), normalizedRow, initializeHeaders);
             }
 
@@ -521,8 +525,8 @@ public class FileDataService {
                 writeFlatAllRows(fmt, cfg, path, loaded.columns(), nextRows);
             } else {
                 int physicalRowIdx = loaded.physicalRowIndices().get(matchIdx);
-                writeExcelAfterUpdate(path, loaded.physicalSheetName(), loaded.columns(), physicalRowIdx,
-                        coercedUpdates);
+                writeExcelAfterUpdate(path, loaded.physicalSheetName(), loaded.columns(),
+                        loaded.startColIdx(), physicalRowIdx, coercedUpdates);
             }
             return 1;
         } finally {
@@ -554,8 +558,8 @@ public class FileDataService {
                 }
                 writeFlatAllRows(fmt, cfg, path, loaded.columns(), nextRows);
             } else {
-                int physicalRowIdx = loaded.physicalRowIndices().get(matchIdx);
-                writeExcelAfterDelete(path, loaded.physicalSheetName(), physicalRowIdx);
+                writeExcelAfterDelete(path, loaded.physicalSheetName(),
+                        loaded.startColIdx(), loaded.columns().size(), loaded.physicalRowIndices(), matchIdx);
             }
             return 1;
         } finally {
@@ -601,12 +605,16 @@ public class FileDataService {
                 String resolvedSheet = (sheetName == null || sheetName.isBlank())
                         ? (cfg.tableName() != null ? cfg.tableName() : "Sheet1")
                         : sheetName.trim();
+                FileDatasourceConfig.SheetOffset offset = cfg.effectiveOffsetForSheet(resolvedSheet);
+                int startRowIdx = offset.startRow() != null ? offset.startRow() - 1 : 0;
+                int startColIdx = offset.startColumn() != null ? offset.startColumn() - 1 : 0;
+                boolean resolvedHasHeader = offset.hasHeader() == null || offset.hasHeader();
                 try (Workbook wb = fmt == FileDatasourceFormat.XLS ? new HSSFWorkbook() : new XSSFWorkbook()) {
                     Sheet sheet = wb.createSheet(resolvedSheet);
-                    if (!cleanCols.isEmpty() && cfg.effectiveHasHeader()) {
-                        Row header = sheet.createRow(0);
+                    if (!cleanCols.isEmpty() && resolvedHasHeader) {
+                        Row header = sheet.createRow(startRowIdx);
                         for (int i = 0; i < cleanCols.size(); i++) {
-                            header.createCell(i).setCellValue(cleanCols.get(i));
+                            header.createCell(startColIdx + i).setCellValue(cleanCols.get(i));
                         }
                     }
                     writeWorkbookAtomically(path, wb, fmt);
@@ -629,7 +637,7 @@ public class FileDataService {
             throw new IllegalArgumentException(
                     "Cannot add columns to plain text (.txt) file datasource '" + cfg.fullDatasourceId() + "'");
         }
-        if (!cfg.effectiveHasHeader()) {
+        if (!fmt.isExcel() && !cfg.effectiveHasHeader()) {
             throw new IllegalArgumentException(
                     "Cannot add named columns to headerless file datasource '" + cfg.fullDatasourceId() + "'");
         }
@@ -644,6 +652,11 @@ public class FileDataService {
         lock.writeLock().lock();
         try {
             LoadedTable loaded = loadTableUnlocked(cfg, path, fmt, tableName);
+            if (!loaded.hasHeader()) {
+                throw new IllegalArgumentException(
+                        "Cannot add named columns to headerless sheet '" + loaded.tableName()
+                                + "' in '" + cfg.fullDatasourceId() + "'");
+            }
             if (findCaseInsensitive(loaded.columns(), cleanCol) != null) {
                 throw new IllegalArgumentException("Column already exists: " + cleanCol);
             }
@@ -668,6 +681,8 @@ public class FileDataService {
                 writeExcelAfterAddColumn(
                         path,
                         loaded.physicalSheetName(),
+                        loaded.startRowIdx(),
+                        loaded.startColIdx(),
                         loaded.columns().size(),
                         cleanCol,
                         loaded.physicalRowIndices(),
@@ -932,7 +947,7 @@ public class FileDataService {
 
         List<String> headers = List.of(TXT_COLUMN_NAME);
         Map<String, DatasheetType> types = Map.of(TXT_COLUMN_NAME, DatasheetType.STRING);
-        return finalizeLoadedTable(cfg, canonicalTable, canonicalTable, headers, rows, List.of(), types);
+        return finalizeLoadedTable(cfg, canonicalTable, canonicalTable, headers, rows, List.of(), types, 0, 0, false);
     }
 
     private LoadedTable loadCsv(FileDatasourceConfig cfg, Path path, String requestedTable) throws Exception {
@@ -957,7 +972,8 @@ public class FileDataService {
                 throw new IllegalArgumentException("Configured primaryKeyColumn '" + cfg.primaryKeyColumn()
                         + "' not found in empty CSV '" + canonicalTable + "'");
             }
-            return new LoadedTable(canonicalTable, List.of(), List.of(), List.of(), Map.of(), null, canonicalTable);
+            return new LoadedTable(canonicalTable, List.of(), List.of(), List.of(), Map.of(), null, canonicalTable, 0, 0,
+                    cfg.effectiveHasHeader());
         }
 
         if (rawRecords.getFirst().length > 0 && rawRecords.getFirst()[0] != null) {
@@ -972,7 +988,8 @@ public class FileDataService {
             maxCols = Math.max(maxCols, rec.length);
         }
         if (maxCols == 0) {
-            return new LoadedTable(canonicalTable, List.of(), List.of(), List.of(), Map.of(), null, canonicalTable);
+            return new LoadedTable(canonicalTable, List.of(), List.of(), List.of(), Map.of(), null, canonicalTable, 0, 0,
+                    hasHeader);
         }
 
         List<String> headers = hasHeader
@@ -1000,7 +1017,8 @@ public class FileDataService {
             rows.add(row);
         }
 
-        return finalizeLoadedTable(cfg, canonicalTable, canonicalTable, headers, rows, List.of(), inferredTypes);
+        return finalizeLoadedTable(cfg, canonicalTable, canonicalTable, headers, rows, List.of(), inferredTypes, 0, 0,
+                hasHeader);
     }
 
     private LoadedTable loadExcelSheet(FileDatasourceConfig cfg, Path path, String requestedTable) throws Exception {
@@ -1026,46 +1044,57 @@ public class FileDataService {
                 canonicalTable = physicalSheetName;
             }
 
-            if (sheet.getPhysicalNumberOfRows() == 0) {
+            FileDatasourceConfig.SheetOffset offset = cfg.effectiveOffsetForSheet(physicalSheetName);
+            int startRowIdx = offset.startRow() != null
+                    ? offset.startRow() - 1
+                    : Math.max(0, sheet.getFirstRowNum());
+            int startColIdx = offset.startColumn() != null ? offset.startColumn() - 1 : 0;
+            boolean hasHeader = offset.hasHeader() == null || offset.hasHeader();
+            int lastRowNum = sheet.getLastRowNum();
+
+            if (sheet.getPhysicalNumberOfRows() == 0 || startRowIdx > lastRowNum) {
                 if (cfg.primaryKeyColumn() != null) {
                     throw new IllegalArgumentException("Configured primaryKeyColumn '" + cfg.primaryKeyColumn()
                             + "' not found in empty sheet '" + canonicalTable + "'");
                 }
-                return new LoadedTable(canonicalTable, List.of(), List.of(), List.of(), Map.of(), null, physicalSheetName);
+                return new LoadedTable(canonicalTable, List.of(), List.of(), List.of(), Map.of(), null,
+                        physicalSheetName, startRowIdx, startColIdx, hasHeader);
             }
 
             FormulaEvaluator evaluator = wb.getCreationHelper().createFormulaEvaluator();
             DataFormatter formatter = new DataFormatter();
 
-            boolean hasHeader = cfg.effectiveHasHeader();
-            int firstRowNum = sheet.getFirstRowNum();
-            int lastRowNum = sheet.getLastRowNum();
-
-            int maxCols = 0;
-            for (int r = firstRowNum; r <= lastRowNum; r++) {
+            int maxLastCellNum = 0;
+            for (int r = startRowIdx; r <= lastRowNum; r++) {
                 Row row = sheet.getRow(r);
-                if (row != null && row.getLastCellNum() > maxCols) {
-                    maxCols = row.getLastCellNum();
+                if (row != null && row.getLastCellNum() > maxLastCellNum) {
+                    maxLastCellNum = row.getLastCellNum();
                 }
             }
-            if (maxCols <= 0) {
-                return new LoadedTable(canonicalTable, List.of(), List.of(), List.of(), Map.of(), null, physicalSheetName);
+            int colCount = maxLastCellNum - startColIdx;
+            if (colCount <= 0) {
+                if (cfg.primaryKeyColumn() != null) {
+                    throw new IllegalArgumentException("Configured primaryKeyColumn '" + cfg.primaryKeyColumn()
+                            + "' not found in empty sheet '" + canonicalTable + "'");
+                }
+                return new LoadedTable(canonicalTable, List.of(), List.of(), List.of(), Map.of(), null,
+                        physicalSheetName, startRowIdx, startColIdx, hasHeader);
             }
 
             List<String> headers;
             int dataStart;
             if (hasHeader) {
-                Row headerRow = sheet.getRow(firstRowNum);
-                String[] rawHeaders = new String[maxCols];
-                for (int c = 0; c < maxCols; c++) {
-                    Cell cell = headerRow == null ? null : headerRow.getCell(c);
+                Row headerRow = sheet.getRow(startRowIdx);
+                String[] rawHeaders = new String[colCount];
+                for (int c = 0; c < colCount; c++) {
+                    Cell cell = headerRow == null ? null : headerRow.getCell(startColIdx + c);
                     rawHeaders[c] = cell == null ? "" : readHeaderCellText(cell, evaluator, formatter);
                 }
-                headers = normalizeHeaders(rawHeaders, maxCols);
-                dataStart = firstRowNum + 1;
+                headers = normalizeHeaders(rawHeaders, colCount);
+                dataStart = startRowIdx + 1;
             } else {
-                headers = sequentialHeaders(maxCols);
-                dataStart = firstRowNum;
+                headers = sequentialHeaders(colCount);
+                dataStart = startRowIdx;
             }
 
             List<Map<String, Object>> rows = new ArrayList<>();
@@ -1078,7 +1107,7 @@ public class FileDataService {
                 Map<String, Object> rowMap = new LinkedHashMap<>(headers.size());
                 boolean anyNonEmpty = false;
                 for (int c = 0; c < headers.size(); c++) {
-                    Cell cell = row.getCell(c);
+                    Cell cell = row.getCell(startColIdx + c);
                     Object val = readExcelCellValue(cell, evaluator, formatter);
                     if (val != null && (!(val instanceof String s) || !s.isEmpty())) {
                         anyNonEmpty = true;
@@ -1095,7 +1124,9 @@ public class FileDataService {
             for (String col : headers) {
                 inferredTypes.put(col, inferColumnTypeFromValues(col, rows));
             }
-            return finalizeLoadedTable(cfg, canonicalTable, physicalSheetName, headers, rows, physicalRowIndices, inferredTypes);
+            return finalizeLoadedTable(
+                    cfg, canonicalTable, physicalSheetName, headers, rows, physicalRowIndices, inferredTypes,
+                    startRowIdx, startColIdx, hasHeader);
         }
     }
 
@@ -1106,7 +1137,10 @@ public class FileDataService {
             List<String> headers,
             List<Map<String, Object>> rows,
             List<Integer> physicalRowIndices,
-            Map<String, DatasheetType> inferredTypes) {
+            Map<String, DatasheetType> inferredTypes,
+            int startRowIdx,
+            int startColIdx,
+            boolean hasHeader) {
         String pkCol = null;
         if (cfg.primaryKeyColumn() != null) {
             pkCol = findCaseInsensitive(headers, cfg.primaryKeyColumn());
@@ -1115,7 +1149,9 @@ public class FileDataService {
                         "Configured primaryKeyColumn '" + cfg.primaryKeyColumn() + "' not found in '" + tableName + "'");
             }
         }
-        return new LoadedTable(tableName, headers, rows, physicalRowIndices, inferredTypes, pkCol, physicalSheetName);
+        return new LoadedTable(
+                tableName, headers, rows, physicalRowIndices, inferredTypes, pkCol, physicalSheetName,
+                startRowIdx, startColIdx, hasHeader);
     }
 
     // ==================== Write Operations ====================
@@ -1228,6 +1264,8 @@ public class FileDataService {
             Path path,
             String sheetName,
             boolean hasHeader,
+            int startRowIdx,
+            int startColIdx,
             List<String> columns,
             List<Integer> existingPhysicalIndices,
             Map<String, Object> newRow,
@@ -1237,18 +1275,26 @@ public class FileDataService {
              Workbook wb = WorkbookFactory.create(in)) {
             Sheet sheet = resolveSheet(wb, sheetName, path.getFileName().toString());
             if (initializeHeaders && hasHeader) {
-                Row headerRow = sheet.createRow(0);
+                Row headerRow = sheet.getRow(startRowIdx);
+                if (headerRow == null) {
+                    headerRow = sheet.createRow(startRowIdx);
+                }
                 for (int c = 0; c < columns.size(); c++) {
-                    headerRow.createCell(c).setCellValue(columns.get(c));
+                    int physColIdx = startColIdx + c;
+                    Cell cell = headerRow.getCell(physColIdx);
+                    if (cell == null) {
+                        cell = headerRow.createCell(physColIdx);
+                    }
+                    cell.setCellValue(columns.get(c));
                 }
             }
             int nextPhysIdx;
             if (!existingPhysicalIndices.isEmpty()) {
                 nextPhysIdx = existingPhysicalIndices.getLast() + 1;
             } else if (hasHeader) {
-                nextPhysIdx = Math.max(1, sheet.getFirstRowNum() + 1);
+                nextPhysIdx = startRowIdx + 1;
             } else {
-                nextPhysIdx = 0;
+                nextPhysIdx = startRowIdx;
             }
             Row row = sheet.getRow(nextPhysIdx);
             if (row == null) {
@@ -1257,9 +1303,10 @@ public class FileDataService {
             CellStyle[] dateStyles = new CellStyle[2];
             for (int c = 0; c < columns.size(); c++) {
                 String col = columns.get(c);
-                Cell cell = row.getCell(c);
+                int physColIdx = startColIdx + c;
+                Cell cell = row.getCell(physColIdx);
                 if (cell == null) {
-                    cell = row.createCell(c);
+                    cell = row.createCell(physColIdx);
                 }
                 writeExcelCellValue(wb, cell, newRow.get(col), dateStyles);
             }
@@ -1272,6 +1319,7 @@ public class FileDataService {
             Path path,
             String sheetName,
             List<String> columns,
+            int startColIdx,
             int physicalRowIdx,
             Map<String, Object> updates) throws IOException {
         FileDatasourceFormat fmt = FileDatasourceFormat.resolve(FileDatasourceFormat.AUTO, path);
@@ -1286,9 +1334,10 @@ public class FileDataService {
             for (Map.Entry<String, Object> entry : updates.entrySet()) {
                 int colIdx = columns.indexOf(entry.getKey());
                 if (colIdx < 0) continue;
-                Cell cell = row.getCell(colIdx);
+                int physColIdx = startColIdx + colIdx;
+                Cell cell = row.getCell(physColIdx);
                 if (cell == null) {
-                    cell = row.createCell(colIdx);
+                    cell = row.createCell(physColIdx);
                 }
                 writeExcelCellValue(wb, cell, entry.getValue(), dateStyles);
             }
@@ -1300,13 +1349,39 @@ public class FileDataService {
     private void writeExcelAfterDelete(
             Path path,
             String sheetName,
-            int physicalRowIdx) throws IOException {
+            int startColIdx,
+            int colCount,
+            List<Integer> physicalRowIndices,
+            int matchIdx) throws IOException {
+        int physicalRowIdx = physicalRowIndices.get(matchIdx);
         FileDatasourceFormat fmt = FileDatasourceFormat.resolve(FileDatasourceFormat.AUTO, path);
         try (InputStream in = Files.newInputStream(path);
              Workbook wb = WorkbookFactory.create(in)) {
             Sheet sheet = resolveSheet(wb, sheetName, path.getFileName().toString());
             int lastRowNum = sheet.getLastRowNum();
-            if (physicalRowIdx < lastRowNum) {
+            if (startColIdx > 0 && hasNonBlankCellsBeforeColumn(sheet, physicalRowIdx, lastRowNum, startColIdx)) {
+                for (int i = matchIdx; i < physicalRowIndices.size() - 1; i++) {
+                    Row dstRow = sheet.getRow(physicalRowIndices.get(i));
+                    if (dstRow == null) {
+                        dstRow = sheet.createRow(physicalRowIndices.get(i));
+                    }
+                    Row srcRow = sheet.getRow(physicalRowIndices.get(i + 1));
+                    for (int c = 0; c < colCount; c++) {
+                        int physColIdx = startColIdx + c;
+                        Cell srcCell = srcRow == null ? null : srcRow.getCell(physColIdx);
+                        copyExcelCell(srcCell, dstRow, physColIdx);
+                    }
+                }
+                Row tailRow = sheet.getRow(physicalRowIndices.getLast());
+                if (tailRow != null) {
+                    for (int c = 0; c < colCount; c++) {
+                        Cell cell = tailRow.getCell(startColIdx + c);
+                        if (cell != null) {
+                            tailRow.removeCell(cell);
+                        }
+                    }
+                }
+            } else if (physicalRowIdx < lastRowNum) {
                 sheet.shiftRows(physicalRowIdx + 1, lastRowNum, -1, true, false);
             } else {
                 Row r = sheet.getRow(physicalRowIdx);
@@ -1319,10 +1394,50 @@ public class FileDataService {
         }
     }
 
+    private static boolean hasNonBlankCellsBeforeColumn(Sheet sheet, int fromRow, int toRow, int startColIdx) {
+        for (int r = fromRow; r <= toRow; r++) {
+            Row row = sheet.getRow(r);
+            if (row == null) continue;
+            for (int c = 0; c < startColIdx; c++) {
+                Cell cell = row.getCell(c);
+                if (cell != null && cell.getCellType() != CellType.BLANK) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void copyExcelCell(Cell srcCell, Row dstRow, int physColIdx) {
+        Cell dstCell = dstRow.getCell(physColIdx);
+        if (srcCell == null || srcCell.getCellType() == CellType.BLANK) {
+            if (dstCell != null) {
+                dstRow.removeCell(dstCell);
+            }
+            return;
+        }
+        if (dstCell == null) {
+            dstCell = dstRow.createCell(physColIdx);
+        }
+        if (srcCell.getCellStyle() != null) {
+            dstCell.setCellStyle(srcCell.getCellStyle());
+        }
+        switch (srcCell.getCellType()) {
+            case BOOLEAN -> dstCell.setCellValue(srcCell.getBooleanCellValue());
+            case NUMERIC -> dstCell.setCellValue(srcCell.getNumericCellValue());
+            case STRING -> dstCell.setCellValue(srcCell.getStringCellValue());
+            case FORMULA -> dstCell.setCellFormula(srcCell.getCellFormula());
+            case ERROR -> dstCell.setCellErrorValue(srcCell.getErrorCellValue());
+            default -> dstCell.setBlank();
+        }
+    }
+
     private void writeExcelAfterAddColumn(
             Path path,
             String sheetName,
-            int newColIdx,
+            int startRowIdx,
+            int startColIdx,
+            int existingColCount,
             String columnName,
             List<Integer> existingPhysicalIndices,
             Object defaultValue) throws IOException {
@@ -1330,18 +1445,18 @@ public class FileDataService {
         try (InputStream in = Files.newInputStream(path);
              Workbook wb = WorkbookFactory.create(in)) {
             Sheet sheet = resolveSheet(wb, sheetName, path.getFileName().toString());
-            int headerRowIdx = sheet.getPhysicalNumberOfRows() == 0 ? 0 : sheet.getFirstRowNum();
-            Row headerRow = sheet.getRow(headerRowIdx);
+            int physNewColIdx = startColIdx + existingColCount;
+            Row headerRow = sheet.getRow(startRowIdx);
             if (headerRow == null) {
-                headerRow = sheet.createRow(headerRowIdx);
+                headerRow = sheet.createRow(startRowIdx);
             }
-            Cell headerCell = headerRow.getCell(newColIdx);
+            Cell headerCell = headerRow.getCell(physNewColIdx);
             if (headerCell == null) {
-                headerCell = headerRow.createCell(newColIdx);
+                headerCell = headerRow.createCell(physNewColIdx);
             }
             headerCell.setCellValue(columnName);
-            if (newColIdx > 0) {
-                Cell prevHeader = headerRow.getCell(newColIdx - 1);
+            if (existingColCount > 0) {
+                Cell prevHeader = headerRow.getCell(physNewColIdx - 1);
                 if (prevHeader != null && prevHeader.getCellStyle() != null) {
                     headerCell.setCellStyle(prevHeader.getCellStyle());
                 }
@@ -1354,9 +1469,9 @@ public class FileDataService {
                     if (row == null) {
                         row = sheet.createRow(physRowIdx);
                     }
-                    Cell cell = row.getCell(newColIdx);
+                    Cell cell = row.getCell(physNewColIdx);
                     if (cell == null) {
-                        cell = row.createCell(newColIdx);
+                        cell = row.createCell(physNewColIdx);
                     }
                     writeExcelCellValue(wb, cell, defaultValue, dateStyles);
                 }

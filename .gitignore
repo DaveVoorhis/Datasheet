@@ -8,11 +8,10 @@ release.properties
 dependency-reduced-pom.xml
 
 # IntelliJ IDEA
-.idea/workspace.xml
-.idea/usage.statistics.xml
-.idea/shelf/
 *.iws
 out/
+/.idea/
+/Datasheet.iml
 
 # OS
 .DS_Store

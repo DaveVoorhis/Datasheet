@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -22,7 +23,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 
 /**
  * Manages the Cell's registry of JDBC/ODBC-backed {@link HikariDataSource} connection pools
@@ -42,7 +46,24 @@ public class DatasourceCatalog implements AutoCloseable {
     }
 
     private final Map<String, Entry> entries = new ConcurrentHashMap<>();
+    private final List<Consumer<String>> invalidationListeners = new CopyOnWriteArrayList<>();
     private volatile Path sqliteBaseDir;
+
+    public void addInvalidationListener(Consumer<String> listener) {
+        if (listener != null) {
+            invalidationListeners.add(listener);
+        }
+    }
+
+    private void notifyInvalidated(String datasourceId) {
+        for (Consumer<String> listener : invalidationListeners) {
+            try {
+                listener.accept(datasourceId);
+            } catch (Exception e) {
+                log.debug("Invalidation listener error for '{}': {}", datasourceId, e.getMessage());
+            }
+        }
+    }
 
     public void setSqliteBaseDir(Path sqliteBaseDir) {
         this.sqliteBaseDir = sqliteBaseDir == null ? null : sqliteBaseDir.toAbsolutePath().normalize();
@@ -70,6 +91,7 @@ public class DatasourceCatalog implements AutoCloseable {
         Entry previous = entries.put(config.id(), new Entry(config, pool, product, xaDataSource));
         if (previous != null) {
             previous.pool().close();
+            notifyInvalidated(config.id());
         }
         log.info("Registered datasource '{}' ({}, xa={})", config.id(), product, xaDataSource != null);
     }
@@ -354,6 +376,7 @@ public class DatasourceCatalog implements AutoCloseable {
         Entry removed = entries.remove(datasourceId);
         if (removed != null) {
             removed.pool().close();
+            notifyInvalidated(datasourceId);
             log.info("Unregistered datasource '{}'", datasourceId);
             return true;
         }
@@ -362,6 +385,67 @@ public class DatasourceCatalog implements AutoCloseable {
 
     public Connection getConnection(String datasourceId) throws SQLException {
         return requireEntry(datasourceId).openConnection();
+    }
+
+    /**
+     * Opens a dedicated (non-pooled) JDBC connection for long-lived interactive SQL sessions
+     * so session transactions and open handles do not exhaust the query HikariCP pool.
+     * Falls back to the pooled connection for in-memory SQLite URLs.
+     */
+    public Connection openDirectConnection(String datasourceId) throws SQLException {
+        Entry entry = requireEntry(datasourceId);
+        DatasourceConfig config = entry.config();
+        String resolvedUrl = resolveSqliteJdbcUrl(
+                EnvPlaceholderResolver.resolveForDatasource(config.id(), config.jdbcUrl()));
+        boolean isSqlite = resolvedUrl.startsWith("jdbc:sqlite:");
+        if (isSqlite && isMemorySqliteUrl(resolvedUrl)) {
+            return entry.openConnection();
+        }
+        if (config.driverClassName() != null && !config.driverClassName().isBlank()) {
+            try {
+                Class.forName(config.driverClassName().trim());
+            } catch (ClassNotFoundException e) {
+                throw new SQLException("JDBC driver class not found: " + config.driverClassName(), e);
+            }
+        }
+        String resolvedUser = EnvPlaceholderResolver.resolveForDatasource(config.id(), config.username());
+        String resolvedPassword = EnvPlaceholderResolver.resolveForDatasource(config.id(), config.password());
+        Properties props = new Properties();
+        if (resolvedUser != null && !resolvedUser.isBlank()) {
+            props.setProperty("user", resolvedUser);
+        }
+        if (resolvedPassword != null) {
+            props.setProperty("password", resolvedPassword);
+        }
+        if (isSqlite) {
+            props.setProperty("foreign_keys", "true");
+            props.setProperty("busy_timeout", "5000");
+            if (!config.readOnly()) {
+                props.setProperty("journal_mode", "WAL");
+            }
+        }
+        Connection conn = DriverManager.getConnection(resolvedUrl, props);
+        try {
+            if (isSqlite) {
+                try (Statement st = conn.createStatement()) {
+                    st.execute(config.readOnly() ? "PRAGMA query_only = ON" : "PRAGMA foreign_keys = ON");
+                }
+            } else if (config.readOnly()) {
+                conn.setReadOnly(true);
+            }
+            return conn;
+        } catch (SQLException e) {
+            try {
+                conn.close();
+            } catch (SQLException suppressed) {
+                e.addSuppressed(suppressed);
+            }
+            throw e;
+        }
+    }
+
+    public String getDatabaseProduct(String datasourceId) {
+        return requireEntry(datasourceId).databaseProduct();
     }
 
     public Optional<XAConnection> openXAConnection(String datasourceId) throws SQLException {
@@ -464,6 +548,10 @@ public class DatasourceCatalog implements AutoCloseable {
 
     @Override
     public void close() {
+        List<String> keys = List.copyOf(entries.keySet());
+        for (String key : keys) {
+            notifyInvalidated(key);
+        }
         for (Entry entry : entries.values()) {
             try {
                 entry.pool().close();

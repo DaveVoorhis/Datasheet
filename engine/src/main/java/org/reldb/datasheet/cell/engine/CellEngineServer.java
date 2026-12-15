@@ -8,6 +8,7 @@ import org.reldb.datasheet.cell.engine.api.CellRouter;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
 import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
+import org.reldb.datasheet.cell.engine.catalog.SqlSessionManager;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
 import org.reldb.datasheet.cell.engine.datasheet.DatasheetManager;
 import org.reldb.datasheet.cell.engine.derived.DerivedDataService;
@@ -81,6 +82,8 @@ public class CellEngineServer implements AutoCloseable {
     @Getter
     private final JdbcDataService dataService;
     @Getter
+    private final SqlSessionManager sqlSessionManager;
+    @Getter
     private final LiquibaseMigrationService migrationService;
     @Getter
     private final RestDataService restDataService;
@@ -151,6 +154,9 @@ public class CellEngineServer implements AutoCloseable {
         this.lookupRegistry = new LookupRegistry();
         this.introspector = new SchemaIntrospector(catalog, hookRegistry);
         this.dataService = new JdbcDataService(catalog, introspector);
+        this.sqlSessionManager = new SqlSessionManager(catalog);
+        this.sqlSessionManager.setIamService(iamService);
+        this.sqlSessionManager.setEventBus(eventBus);
         this.migrationService = new LiquibaseMigrationService(
                 catalog,
                 introspector,
@@ -262,6 +268,7 @@ public class CellEngineServer implements AutoCloseable {
         cellRouter.setProgrammaticCatalog(programmaticCatalog);
         cellRouter.setProgrammaticDataService(programmaticDataService);
         cellRouter.setTypeService(typeService);
+        cellRouter.setSqlSessionManager(sqlSessionManager);
 
         CompletableFuture<HttpServer> started = new CompletableFuture<>();
         vertx.createHttpServer()
@@ -371,6 +378,11 @@ public class CellEngineServer implements AutoCloseable {
             gitManager.close();
         } catch (Throwable e) {
             log.warn("Error closing Git repositories on shutdown", e);
+        }
+        try {
+            sqlSessionManager.close();
+        } catch (Throwable e) {
+            log.warn("Error closing interactive SQL sessions on shutdown", e);
         }
         try {
             catalog.close();

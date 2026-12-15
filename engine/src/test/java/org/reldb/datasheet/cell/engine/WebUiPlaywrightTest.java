@@ -7,6 +7,7 @@ import com.microsoft.playwright.Dialog;
 import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
+import com.microsoft.playwright.assertions.LocatorAssertions;
 import com.microsoft.playwright.options.BoundingBox;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -2769,6 +2770,169 @@ class WebUiPlaywrightTest {
         assertEquals(List.of("TKT-901"), visibleCellValues("ticket_code"));
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void detectsBackendUnavailabilityViaHeartbeatWhileIdleAndRecoversAutomatically() throws Exception {
+        assertThat(page.locator("#cell-badge")).containsText("ui-test-cell");
+        assertThat(page.locator("#stream-status-pill")).containsText("Live: WS");
+
+        int port = server.getActualPort();
+        allowNetworkDisconnectErrors = true;
+        server.close();
+        server = null;
+
+        // Without any user interaction, heartbeat/WS close detection should identify the backend is offline
+        Locator connModal = page.locator("#connection-modal");
+        assertThat(connModal).isVisible(new LocatorAssertions.IsVisibleOptions().setTimeout(8000));
+        assertThat(page.locator("#cell-badge")).containsText("Offline");
+        assertThat(page.locator("#conn-detail-request")).containsText("/api/v1/heartbeat");
+
+        // Restart server -> background health check / heartbeat automatically restores UI and WebSocket stream
+        server = new CellEngineServer(new CellConfig("ui-test-cell", "127.0.0.1", port, tempDir, true, null));
+        server.start();
+        allowNetworkDisconnectErrors = false;
+
+        assertThat(connModal).not().isVisible(new LocatorAssertions.IsVisibleOptions().setTimeout(10000));
+        assertThat(page.locator("#cell-badge")).containsText("ui-test-cell");
+        assertThat(page.locator("#cell-badge")).not().hasClass(Pattern.compile(".*\\bbadge-error\\b.*"));
+        assertThat(page.locator("#stream-status-pill")).containsText("Live: WS");
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void supportsInteractiveSqlSessionsWithRowsetGridMultiStatementTabsAndTransactions() {
+        // 1. Open interactive SQL session for 'inventory' from sidebar SQL button
+        Locator sqlOpenBtn = page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] button.sql-session-open-btn");
+        assertThat(sqlOpenBtn).isVisible();
+        sqlOpenBtn.click();
+
+        Locator panel = page.locator("#sql-session-panel");
+        assertThat(panel).isVisible();
+        assertInlineWorkspacePanel("#sql-session-panel");
+        assertThat(page.locator("#sql-session-title")).hasText("SQL Session — inventory");
+        assertThat(page.locator("#ds-location-input")).hasValue("ds://ui-test-cell/inventory/sql");
+
+        // 2. Execute ad-hoc SELECT query -> renders output in grid
+        Locator editor = page.locator("#sql-session-editor");
+        editor.fill("SELECT sku, name, price FROM Inventory WHERE price >= 80 ORDER BY price DESC");
+        page.locator("#sql-session-run-btn").click();
+
+        assertThat(page.locator("#sql-session-status")).containsText("3 row(s)");
+        assertThat(page.locator("#sql-session-grid-container")).isVisible();
+        assertThat(page.locator("#sql-session-result-head th")).hasCount(4); // # + 3 columns
+        assertThat(page.locator("#sql-session-result-body tr")).hasCount(3);
+        assertThat(page.locator("#sql-session-result-body tr").nth(0).locator("td").nth(1)).hasText("SKU-1003");
+        assertThat(page.locator("#sql-session-result-body tr").nth(0).locator("td").nth(3)).hasText("250");
+
+        // 3. Filter and sort inside the SQL result grid
+        page.locator("#sql-session-result-filter").fill("SKU-1002");
+        assertThat(page.locator("#sql-session-result-body tr")).hasCount(1);
+        page.locator("#sql-session-result-filter").fill("");
+        assertThat(page.locator("#sql-session-result-body tr")).hasCount(3);
+
+        // 4. Execute multi-statement script (SELECT + PRAGMA) -> shows statement tabs & rowset grid
+        editor.fill("SELECT COUNT(*) AS total FROM Inventory; PRAGMA table_info(Inventory);");
+        page.locator("#sql-session-run-btn").click();
+
+        Locator tabs = page.locator("#sql-session-stmt-tabs button.sql-stmt-tab");
+        assertThat(tabs).hasCount(2);
+        // Second statement (PRAGMA table_info) returns column metadata rows in grid
+        assertThat(page.locator("#sql-session-result-head")).containsText("name");
+        assertThat(page.locator("#sql-session-result-body")).containsText("sku");
+
+        // Switch to first statement tab (COUNT(*))
+        tabs.nth(0).click();
+        assertThat(page.locator("#sql-session-result-body tr")).hasCount(1);
+        assertThat(page.locator("#sql-session-result-body tr").nth(0).locator("td").nth(1)).hasText("4");
+
+        // 5. Execute BEGIN + INSERT -> Commit button appears -> commit -> close refreshes active grid
+        editor.fill("BEGIN; INSERT INTO Inventory (sku, name, category, price, stock, status) VALUES ('SKU-SQL-9', 'SQL Session Part', 'Hardware', 35, 19, 'Active');");
+        page.locator("#sql-session-run-btn").click();
+
+        assertThat(page.locator("#sql-session-tx-badge")).isVisible();
+        assertThat(page.locator("#sql-session-commit-btn")).isVisible();
+        page.locator("#sql-session-commit-btn").click();
+        assertThat(page.locator("#sql-session-tx-badge")).not().isVisible();
+        assertThat(page.locator("#sql-session-status")).containsText("Transaction committed");
+
+        page.locator("#sql-session-close-btn").click();
+        assertThat(panel).not().isVisible();
+        assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(5);
+
+        // 6. Navigate directly via ds://<cellId>/finance/sql in location bar
+        page.locator("#ds-location-input").fill("ds://ui-test-cell/finance/sql");
+        page.locator("#ds-location-go-btn").click();
+        assertThat(panel).isVisible();
+        assertThat(page.locator("#sql-session-title")).hasText("SQL Session — finance");
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void resizesSidebarByDragAndKeyboardAndPersistsWidthAcrossReload() {
+        Locator sidebar = page.locator("#sidebar");
+        Locator workspace = page.locator(".workspace");
+        Locator resizer = page.locator("#sidebar-resizer");
+
+        assertThat(resizer).isVisible();
+        BoundingBox initialSidebar = sidebar.boundingBox();
+        BoundingBox initialWorkspace = workspace.boundingBox();
+        assertNotNull(initialSidebar);
+        assertNotNull(initialWorkspace);
+        assertEquals(290.0, initialSidebar.width, 1.5);
+        assertEquals(1150.0, initialWorkspace.width, 1.5);
+
+        // 1. Drag resizer right by +120px -> sidebar widens to ~410px, workspace narrows to ~1030px
+        BoundingBox rBox = resizer.boundingBox();
+        assertNotNull(rBox);
+        double startX = rBox.x + rBox.width / 2.0;
+        double startY = rBox.y + 100.0;
+        page.mouse().move(startX, startY);
+        page.mouse().down();
+        page.mouse().move(startX + 120.0, startY);
+        page.mouse().up();
+
+        BoundingBox draggedSidebar = sidebar.boundingBox();
+        BoundingBox draggedWorkspace = workspace.boundingBox();
+        assertNotNull(draggedSidebar);
+        assertNotNull(draggedWorkspace);
+        assertEquals(410.0, draggedSidebar.width, 4.0);
+        assertEquals(1030.0, draggedWorkspace.width, 4.0);
+        assertThat(resizer).hasAttribute("aria-valuenow", Pattern.compile("40[6-9]|41[0-4]"));
+
+        // 2. Reload preserves resized sidebar width
+        page.reload();
+        assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
+        BoundingBox reloadedSidebar = sidebar.boundingBox();
+        assertNotNull(reloadedSidebar);
+        assertEquals(410.0, reloadedSidebar.width, 4.0);
+
+        // 3. Collapse and restore preserves custom width
+        page.locator("#sidebar-toggle-btn").click();
+        assertThat(sidebar).not().isVisible();
+        assertThat(resizer).not().isVisible();
+        page.locator("#sidebar-toggle-btn").click();
+        assertThat(sidebar).isVisible();
+        assertEquals(410.0, requireBoundingBox(sidebar).width, 4.0);
+
+        // 4. Keyboard ArrowLeft / ArrowRight & double-click reset back to 290px
+        resizer.focus();
+        page.keyboard().press("ArrowLeft");
+        assertEquals(394.0, requireBoundingBox(sidebar).width, 4.0);
+        resizer.dblclick(new Locator.DblclickOptions().setPosition(4, 100));
+        assertEquals(290.0, requireBoundingBox(sidebar).width, 2.0);
+        assertEquals(1150.0, requireBoundingBox(workspace).width, 2.0);
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    private static BoundingBox requireBoundingBox(Locator locator) {
+        BoundingBox box = locator.boundingBox();
+        assertNotNull(box);
+        return box;
     }
 }
 

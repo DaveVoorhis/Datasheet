@@ -167,6 +167,18 @@
         </div>
     </aside>
 
+    <div id="sidebar-resizer"
+         class="sidebar-resizer"
+         role="separator"
+         aria-orientation="vertical"
+         aria-label="Resize sidebar"
+         aria-controls="sidebar"
+         aria-valuemin="200"
+         aria-valuemax="640"
+         aria-valuenow="290"
+         tabindex="0"
+         title="Drag to resize sidebar (double-click to reset)"></div>
+
     <button id="sidebar-toggle-btn" class="sidebar-toggle-btn" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Maximise grid area" title="Hide sidebar to maximise grid">
         <svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true">
             <path d="M10 3.5L5.5 8L10 12.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -220,6 +232,7 @@
                 <button id="toggle-exposed-btn" class="btn btn-secondary hidden" title="Enable or disable ds:// resource">Disable</button>
                 <button id="delete-exposed-btn" class="btn btn-danger hidden" title="Unshare / delete this ds:// resource">Unshare</button>
                 <button id="manage-schema-btn" class="btn btn-secondary hidden" title="Rename/drop table or rename/drop columns">Schema</button>
+                <button id="sql-session-btn" class="btn btn-secondary hidden" title="Open an interactive SQL session for ad-hoc queries">SQL Session</button>
                 <button id="add-column-btn" class="btn btn-secondary hidden" title="Add a new column via ALTER TABLE">+ Add Column</button>
                 <button id="add-row-btn" class="btn btn-secondary hidden" title="Insert a new row inline in the grid">+ Add Row</button>
                 <button id="openapi-btn" class="btn btn-secondary hidden">OpenAPI 3.1</button>
@@ -1535,6 +1548,73 @@
                 </div>
             </div>
             <div id="types-status" class="inline-status hidden"></div>
+        </div>
+    </div>
+</div>
+<!-- Interactive SQL Session Panel -->
+<div id="sql-session-panel" class="workspace-panel hidden">
+    <div class="modal-card sql-session-card">
+        <div class="modal-header sql-session-header">
+            <div class="sql-session-title-group">
+                <h3 id="sql-session-title">SQL Session</h3>
+                <span id="sql-session-meta" class="sql-session-meta"></span>
+                <span id="sql-session-tx-badge" class="ds-badge warn hidden">In Transaction</span>
+                <span id="sql-session-ro-badge" class="ds-badge ro hidden">Read-Only</span>
+            </div>
+            <div class="sql-session-header-actions">
+                <select id="sql-session-db-select" class="sql-session-db-select" aria-label="Target SQL database"></select>
+                <button id="sql-session-commit-btn" class="btn btn-secondary hidden" type="button" title="Commit active transaction">Commit</button>
+                <button id="sql-session-rollback-btn" class="btn btn-secondary hidden" type="button" title="Rollback active transaction">Rollback</button>
+                <button id="sql-session-reconnect-btn" class="btn btn-secondary" type="button" title="Start a fresh JDBC session connection">New Session</button>
+                <button id="sql-session-close-btn" class="btn btn-secondary" type="button">Close</button>
+            </div>
+        </div>
+        <div class="sql-session-body">
+            <div class="sql-session-editor-section">
+                <div id="sql-session-tables-strip" class="sql-session-tables-strip"></div>
+                <textarea id="sql-session-editor"
+                          class="sql-session-editor"
+                          aria-label="SQL query editor"
+                          spellcheck="false"
+                          placeholder="SELECT * FROM Inventory LIMIT 50;&#10;-- Supports SELECT, WITH, VALUES, EXPLAIN, PRAGMA, DML, DDL, and multi-statement scripts (Cmd/Ctrl+Enter to run)"></textarea>
+                <div class="sql-session-actions">
+                    <div class="sql-session-actions-left">
+                        <button id="sql-session-run-btn" class="btn btn-primary" type="button">Run Query</button>
+                        <button id="sql-session-run-sel-btn" class="btn btn-secondary" type="button" title="Run selected SQL text">Run Selection</button>
+                        <button id="sql-session-clear-btn" class="btn btn-secondary" type="button">Clear</button>
+                    </div>
+                    <div class="sql-session-actions-right">
+                        <label class="sql-session-limit-label">
+                            <span>Max rows</span>
+                            <select id="sql-session-max-rows" aria-label="Max result rows">
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000" selected>1000</option>
+                                <option value="5000">5000</option>
+                            </select>
+                        </label>
+                        <select id="sql-session-history-select" class="sql-session-history-select" aria-label="SQL query history">
+                            <option value="">History (0)</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+            <div id="sql-session-status" class="inline-status hidden"></div>
+            <div id="sql-session-stmt-tabs" class="sql-session-stmt-tabs hidden"></div>
+            <div id="sql-session-result-bar" class="sql-session-result-bar hidden">
+                <input id="sql-session-result-filter" class="sql-session-result-filter" type="text" aria-label="Filter result rows" placeholder="Filter result grid…">
+                <div class="sql-session-result-meta">
+                    <span id="sql-session-result-stats" class="grid-stats"></span>
+                    <button id="sql-session-copy-csv-btn" class="btn-mini" type="button" title="Copy current result grid as CSV">Copy CSV</button>
+                </div>
+            </div>
+            <div id="sql-session-grid-container" class="sql-session-grid-container hidden">
+                <table id="sql-session-result-grid" class="data-grid sql-result-grid">
+                    <thead id="sql-session-result-head"></thead>
+                    <tbody id="sql-session-result-body"></tbody>
+                </table>
+            </div>
+            <div id="sql-session-message-box" class="sql-session-message-box hidden"></div>
         </div>
     </div>
 </div>

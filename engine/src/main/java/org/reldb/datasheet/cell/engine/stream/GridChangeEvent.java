@@ -23,11 +23,11 @@ public record GridChangeEvent(
         Instant timestamp) {
 
     public boolean matchesFilter(String dsFilter, String tableFilter) {
-        if (dsFilter != null && !dsFilter.isBlank()
+        if (dsFilter != null && !dsFilter.isBlank() && !"*".equals(dsFilter.trim())
                 && (datasourceId == null || !datasourceId.equalsIgnoreCase(dsFilter.trim()))) {
             return false;
         }
-        return tableFilter == null || tableFilter.isBlank()
+        return tableFilter == null || tableFilter.isBlank() || "*".equals(tableFilter.trim())
                 || (tableName != null && tableName.equalsIgnoreCase(tableFilter.trim()));
     }
 }

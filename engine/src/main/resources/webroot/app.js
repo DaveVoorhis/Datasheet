@@ -163,6 +163,7 @@ const state = {
     collapsedTreeSections: readStorageSet("datasheet.collapsedTreeSections"),
     collapsedTreeGroups: readStorageSet("datasheet.collapsedTreeGroups"),
     sidebarCollapsed: readStorage("datasheet.sidebarCollapsed", "false") === "true",
+    sidebarWidth: parseInt(readStorage("datasheet.sidebarWidth", "290"), 10) || 290,
     /** @type {any} */
     schema: null,
     rows: [],
@@ -231,10 +232,12 @@ const state = {
     authToken: readStorage("datasheet.authToken", ""),
     iamStatus: null,
     liveStreamEnabled: readStorage("datasheet.liveStream", "true") !== "false",
+    /** @type {WebSocket|null} */
     wsConn: null,
+    /** @type {EventSource|null} */
     sseConn: null,
     streamTransport: "connecting",
-    streamReconnectTimer: null,
+    /** @type {number|null} */
     streamRefreshTimer: null,
     streamEventCount: 0,
     unloading: false,
@@ -246,6 +249,7 @@ const state = {
 const els = {
     appShell: document.getElementById("app-shell"),
     sidebar: document.getElementById("sidebar"),
+    sidebarResizer: document.getElementById("sidebar-resizer"),
     sidebarToggleBtn: document.getElementById("sidebar-toggle-btn"),
     locBackBtn: document.getElementById("loc-back-btn"),
     locForwardBtn: document.getElementById("loc-forward-btn"),
@@ -336,6 +340,7 @@ const els = {
     exposedDetailTablesLabel: document.getElementById("exposed-detail-tables-label"),
     exposedDetailTables: document.getElementById("exposed-detail-tables"),
     manageSchemaBtn: document.getElementById("manage-schema-btn"),
+    sqlSessionBtn: document.getElementById("sql-session-btn"),
     workspaceEl: document.querySelector(".workspace"),
     addColumnBtn: document.getElementById("add-column-btn"),
     addRowBtn: document.getElementById("add-row-btn"),
@@ -730,7 +735,35 @@ const els = {
     typeLinkUri: document.getElementById("type-link-uri"),
     typeLinkLocalName: document.getElementById("type-link-local-name"),
     typeLinkBtn: document.getElementById("type-link-btn"),
-    typesStatus: document.getElementById("types-status")
+    typesStatus: document.getElementById("types-status"),
+    // Interactive SQL Session Panel
+    sqlSessionPanel: document.getElementById("sql-session-panel"),
+    sqlSessionTitle: document.getElementById("sql-session-title"),
+    sqlSessionMeta: document.getElementById("sql-session-meta"),
+    sqlSessionTxBadge: document.getElementById("sql-session-tx-badge"),
+    sqlSessionRoBadge: document.getElementById("sql-session-ro-badge"),
+    sqlSessionDbSelect: document.getElementById("sql-session-db-select"),
+    sqlSessionCommitBtn: document.getElementById("sql-session-commit-btn"),
+    sqlSessionRollbackBtn: document.getElementById("sql-session-rollback-btn"),
+    sqlSessionReconnectBtn: document.getElementById("sql-session-reconnect-btn"),
+    sqlSessionCloseBtn: document.getElementById("sql-session-close-btn"),
+    sqlSessionTablesStrip: document.getElementById("sql-session-tables-strip"),
+    sqlSessionEditor: document.getElementById("sql-session-editor"),
+    sqlSessionRunBtn: document.getElementById("sql-session-run-btn"),
+    sqlSessionRunSelBtn: document.getElementById("sql-session-run-sel-btn"),
+    sqlSessionClearBtn: document.getElementById("sql-session-clear-btn"),
+    sqlSessionMaxRows: document.getElementById("sql-session-max-rows"),
+    sqlSessionHistorySelect: document.getElementById("sql-session-history-select"),
+    sqlSessionStatus: document.getElementById("sql-session-status"),
+    sqlSessionStmtTabs: document.getElementById("sql-session-stmt-tabs"),
+    sqlSessionResultBar: document.getElementById("sql-session-result-bar"),
+    sqlSessionResultFilter: document.getElementById("sql-session-result-filter"),
+    sqlSessionResultStats: document.getElementById("sql-session-result-stats"),
+    sqlSessionCopyCsvBtn: document.getElementById("sql-session-copy-csv-btn"),
+    sqlSessionGridContainer: document.getElementById("sql-session-grid-container"),
+    sqlSessionResultHead: document.getElementById("sql-session-result-head"),
+    sqlSessionResultBody: document.getElementById("sql-session-result-body"),
+    sqlSessionMessageBox: document.getElementById("sql-session-message-box")
 };
 
 const connectionState = {
@@ -796,6 +829,135 @@ function clearBanner() {
     els.banner.textContent = "";
 }
 
+const HEARTBEAT_INTERVAL_MS = 2500;
+const HEARTBEAT_TIMEOUT_MS = 2000;
+const WS_CLOSE_PROBE_DELAY_MS = 850;
+
+const heartbeatState = {
+    /** @type {number|null} */
+    timerId: null,
+    /** @type {number|null} */
+    wsCloseProbeTimerId: null,
+    /** @type {number|null} */
+    pendingWsPongTimerId: null,
+    inFlight: false,
+    lastOkAt: 0,
+    lastMode: "http"
+};
+
+function clearPendingWsPong() {
+    if (heartbeatState.pendingWsPongTimerId !== null) {
+        window.clearTimeout(heartbeatState.pendingWsPongTimerId);
+        heartbeatState.pendingWsPongTimerId = null;
+    }
+}
+
+function clearWsCloseProbeTimer() {
+    if (heartbeatState.wsCloseProbeTimerId !== null) {
+        window.clearTimeout(heartbeatState.wsCloseProbeTimerId);
+        heartbeatState.wsCloseProbeTimerId = null;
+    }
+}
+
+function onHeartbeatPong() {
+    clearPendingWsPong();
+    heartbeatState.lastOkAt = Date.now();
+    heartbeatState.lastMode = "ws";
+    updateCellBadgeConnectionState();
+}
+
+function stopHeartbeatLoop() {
+    if (heartbeatState.timerId !== null) {
+        window.clearInterval(heartbeatState.timerId);
+        heartbeatState.timerId = null;
+    }
+    clearPendingWsPong();
+    clearWsCloseProbeTimer();
+}
+
+async function probeHeartbeatHttp() {
+    let controller = null;
+    let timerId = null;
+    if (typeof AbortController !== "undefined") {
+        const ac = new AbortController();
+        controller = ac;
+        timerId = window.setTimeout(() => ac.abort(), HEARTBEAT_TIMEOUT_MS);
+    }
+    try {
+        const res = await fetch("/api/v1/heartbeat", {
+            method: "GET",
+            cache: "no-store",
+            ...(controller ? { signal: controller.signal } : {})
+        });
+        if (res.status === 502 || res.status === 503 || res.status === 504) {
+            return { reachable: false, reason: `HTTP ${res.status}` };
+        }
+        return { reachable: true, reason: null };
+    } catch (err) {
+        const reason = err?.name === "AbortError"
+            ? "Heartbeat request timed out"
+            : (err?.message || "Heartbeat connection failed");
+        return { reachable: false, reason };
+    } finally {
+        if (timerId !== null) window.clearTimeout(timerId);
+    }
+}
+
+async function verifyHttpHeartbeatAndReport(defaultReason = "Cell Engine heartbeat did not respond") {
+    if (state.unloading || connectionState.disconnected || heartbeatState.inFlight) {
+        return false;
+    }
+    heartbeatState.inFlight = true;
+    try {
+        const { reachable, reason } = await probeHeartbeatHttp();
+        if (reachable) {
+            heartbeatState.lastOkAt = Date.now();
+            heartbeatState.lastMode = state.wsConn?.readyState === WebSocket.OPEN ? "ws" : "http";
+            updateCellBadgeConnectionState();
+            return true;
+        }
+        if (!state.unloading && !connectionState.disconnected) {
+            reportConnectionFailure({
+                url: "/api/v1/heartbeat",
+                method: "GET",
+                actionLabel: "Backend heartbeat",
+                reason: reason || defaultReason,
+                retryFn: null,
+                isMutation: false
+            });
+        }
+        return false;
+    } finally {
+        heartbeatState.inFlight = false;
+    }
+}
+
+function runHeartbeatCheck() {
+    if (state.unloading || connectionState.disconnected || heartbeatState.inFlight) {
+        return;
+    }
+    if (state.wsConn && state.wsConn.readyState === WebSocket.OPEN) {
+        try {
+            state.wsConn.send(JSON.stringify({ type: "ping" }));
+            if (heartbeatState.pendingWsPongTimerId === null) {
+                heartbeatState.pendingWsPongTimerId = window.setTimeout(() => {
+                    heartbeatState.pendingWsPongTimerId = null;
+                    void verifyHttpHeartbeatAndReport("WebSocket heartbeat timed out");
+                }, HEARTBEAT_TIMEOUT_MS);
+            }
+            return;
+        } catch {
+            clearPendingWsPong();
+        }
+    }
+    void verifyHttpHeartbeatAndReport("Cell Engine heartbeat did not respond");
+}
+
+function startHeartbeatLoop() {
+    if (heartbeatState.timerId !== null) return;
+    heartbeatState.timerId = window.setInterval(runHeartbeatCheck, HEARTBEAT_INTERVAL_MS);
+}
+
 function updateCellBadgeConnectionState() {
     if (!els.cellBadge) return;
     if (connectionState.disconnected) {
@@ -807,11 +969,14 @@ function updateCellBadgeConnectionState() {
         return;
     }
     els.cellBadge.classList.remove("badge-error", "badge-clickable");
-    els.cellBadge.title = "";
     if (state.cellInfo) {
         els.cellBadge.textContent = `${state.cellInfo.cellId} · ${state.cellInfo.runtimeMode}`;
+        els.cellBadge.title = heartbeatState.lastOkAt > 0
+            ? `Connected (heartbeat active via ${heartbeatState.lastMode === "ws" ? "WebSocket" : "HTTP"})`
+            : "Connected to Cell Engine";
     } else {
         els.cellBadge.textContent = "Connecting…";
+        els.cellBadge.title = "";
     }
 }
 
@@ -919,6 +1084,9 @@ function dismissConnectionModal() {
 
 function markConnectionRestored({ showOkBanner = false } = {}) {
     stopAutoRetryTimer();
+    clearWsCloseProbeTimer();
+    clearPendingWsPong();
+    heartbeatState.lastOkAt = Date.now();
     connectionState.disconnected = false;
     connectionState.modalOpen = false;
     connectionState.dismissed = false;
@@ -934,6 +1102,9 @@ function markConnectionRestored({ showOkBanner = false } = {}) {
     clearBanner();
     if (showOkBanner) {
         showBanner("ok", "Reconnected to Cell Engine.");
+    }
+    if (state.liveStreamEnabled && !state.wsConn && !state.sseConn) {
+        connectLiveStream();
     }
 }
 
@@ -1209,7 +1380,7 @@ function getWorkspacePanels() {
         els.restModal, els.exposeModal, els.dsModal,
         els.datasheetModal, els.deriveModal, els.schemaModal,
         els.editRestModal, els.editDsModal, els.progModal, els.editGitModal,
-        els.logicModal, els.typesModal
+        els.logicModal, els.typesModal, els.sqlSessionPanel
     ].filter(Boolean);
 }
 
@@ -1368,6 +1539,9 @@ async function loadCellInfo(options = {}) {
     state.datasheetTypes = Array.isArray(data.datasheetTypes) ? data.datasheetTypes : [];
     updateCellBadgeConnectionState();
     await renderSidebar(data);
+    if (els.sqlSessionPanel && !els.sqlSessionPanel.classList.contains("hidden")) {
+        syncSqlSessionUiFromCellInfo();
+    }
 
     if (state.activeView && state.activeView.kind === "derived") {
         const updated = (data.derivedDatasources || []).find(d => d.id === state.activeView.id);
@@ -1569,6 +1743,12 @@ async function renderSidebar(info) {
     }
     for (const ds of sqlSources) {
         const actions = [];
+        const sqlBtn = document.createElement("button");
+        sqlBtn.className = "btn-mini sql-session-open-btn";
+        sqlBtn.textContent = "SQL";
+        sqlBtn.title = `Open interactive SQL session for ${ds.id}`;
+        sqlBtn.addEventListener("click", () => void openSqlSessionPanel(ds.id));
+        actions.push(sqlBtn);
         if (!ds.readOnly) {
             const addTableBtn = document.createElement("button");
             addTableBtn.className = "btn-mini";
@@ -2074,6 +2254,10 @@ function updateContextualControls() {
     }
     if (els.manageSchemaBtn) {
         els.manageSchemaBtn.classList.toggle("hidden", !canAddColumns());
+    }
+    if (els.sqlSessionBtn) {
+        const isSql = Boolean(state.activeView && state.activeView.kind === "sql");
+        els.sqlSessionBtn.classList.toggle("hidden", !isSql);
     }
     els.addColumnBtn.classList.toggle("hidden", !canAddColumns());
     els.addRowBtn.classList.toggle("hidden", !canInsertOrDeleteRows());
@@ -7428,6 +7612,7 @@ async function activateDatasheet(id, options = {}) {
     if (els.datasheetModal && !els.datasheetModal.classList.contains("hidden")) {
         closeWorkspacePanel(els.datasheetModal);
     }
+    resetSqlSessionCache();
     if (!preserveView) {
         saveCurrentViewState();
         clearWorkspaceGrid({ syncLocation: false });
@@ -10193,6 +10378,12 @@ if (els.exposedDetailCopyBtn) {
 if (els.manageSchemaBtn) {
     els.manageSchemaBtn.addEventListener("click", () => openSchemaModal("structure"));
 }
+if (els.sqlSessionBtn) {
+    els.sqlSessionBtn.addEventListener("click", () => {
+        const dbId = state.activeView?.kind === "sql" ? state.activeView.id : null;
+        void openSqlSessionPanel(dbId);
+    });
+}
 els.addColumnBtn.addEventListener("click", openAddColumnModal);
 els.addRowBtn.addEventListener("click", addPendingRow);
 els.discardBtn.addEventListener("click", discardAllPendingChanges);
@@ -10849,10 +11040,6 @@ function updateStreamPill() {
 }
 
 function closeLiveStream() {
-    if (state.streamReconnectTimer !== null) {
-        window.clearTimeout(state.streamReconnectTimer);
-        state.streamReconnectTimer = null;
-    }
     if (state.streamRefreshTimer !== null) {
         window.clearTimeout(state.streamRefreshTimer);
         state.streamRefreshTimer = null;
@@ -10898,7 +11085,13 @@ async function runWithRenameLiveGuard(task) {
 
 function handleIncomingStreamEvent(evt) {
     if (!evt || typeof evt !== "object") return;
-    if (evt.type === "subscribed" || evt.type === "pong") return;
+    if (evt.eventType === "PONG" || evt.type === "pong") {
+        onHeartbeatPong();
+        return;
+    }
+    if (evt.eventType === "CONNECTED" || evt.eventType === "SUBSCRIBED" || evt.type === "subscribed") {
+        return;
+    }
     state.streamEventCount += 1;
     updateStreamPill();
 
@@ -11013,10 +11206,15 @@ function connectLiveStream() {
         state.wsConn = ws;
         ws.onopen = () => {
             openedOnce = true;
+            clearWsCloseProbeTimer();
+            clearPendingWsPong();
+            heartbeatState.lastOkAt = Date.now();
+            heartbeatState.lastMode = "ws";
             state.streamTransport = "ws";
             updateStreamPill();
+            updateCellBadgeConnectionState();
             try {
-                ws.send(JSON.stringify({ action: "subscribe", datasourceId: "*" }));
+                ws.send(JSON.stringify({ type: "subscribe", datasourceId: "*" }));
             } catch {
                 // ignore
             }
@@ -11031,17 +11229,21 @@ function connectLiveStream() {
         };
         ws.onclose = () => {
             if (state.wsConn === ws) state.wsConn = null;
+            clearPendingWsPong();
             if (state.unloading || !state.liveStreamEnabled || connectionState.disconnected) return;
             if (!openedOnce) {
                 connectSseFallback();
-            } else if (state.streamReconnectTimer === null) {
-                state.streamReconnectTimer = window.setTimeout(() => {
-                    state.streamReconnectTimer = null;
+            } else {
+                clearWsCloseProbeTimer();
+                heartbeatState.wsCloseProbeTimerId = window.setTimeout(() => {
+                    heartbeatState.wsCloseProbeTimerId = null;
                     void (async () => {
-                        const { reachable } = await probeServerHealth();
-                        if (reachable) connectLiveStream();
+                        const ok = await verifyHttpHeartbeatAndReport("WebSocket connection closed and server did not respond");
+                        if (ok && state.liveStreamEnabled && !connectionState.disconnected && !state.wsConn) {
+                            connectLiveStream();
+                        }
                     })();
-                }, 3000);
+                }, WS_CLOSE_PROBE_DELAY_MS);
             }
         };
         ws.onerror = () => {
@@ -11214,6 +11416,7 @@ if (els.authSaveBtn) {
         els.authModal.classList.add("hidden");
         await loadCellInfo();
         connectLiveStream();
+        startHeartbeatLoop();
     });
 }
 if (els.authSignoutBtn) {
@@ -11524,6 +11727,38 @@ if (els.typeLinkBtn) {
     els.typeLinkBtn.addEventListener("click", () => void linkPeerTypeFromUi());
 }
 
+const SIDEBAR_DEFAULT_WIDTH = 290;
+const SIDEBAR_MIN_WIDTH = 200;
+const SIDEBAR_MIN_WORKSPACE_WIDTH = 360;
+
+function getSidebarMaxWidth() {
+    const viewportW = window.innerWidth || 1440;
+    return Math.max(SIDEBAR_MIN_WIDTH, Math.min(640, viewportW - SIDEBAR_MIN_WORKSPACE_WIDTH));
+}
+
+function clampSidebarWidth(width) {
+    const maxW = getSidebarMaxWidth();
+    const numeric = Number(width);
+    const base = Number.isFinite(numeric) && numeric > 0 ? numeric : SIDEBAR_DEFAULT_WIDTH;
+    return Math.round(Math.max(SIDEBAR_MIN_WIDTH, Math.min(maxW, base)));
+}
+
+function applySidebarWidth(width, { persist = false } = {}) {
+    const clamped = clampSidebarWidth(width);
+    state.sidebarWidth = clamped;
+    if (els.appShell) {
+        els.appShell.style.setProperty("--sidebar-width", `${clamped}px`);
+    }
+    if (els.sidebarResizer) {
+        els.sidebarResizer.setAttribute("aria-valuenow", String(clamped));
+        els.sidebarResizer.setAttribute("aria-valuemin", String(SIDEBAR_MIN_WIDTH));
+        els.sidebarResizer.setAttribute("aria-valuemax", String(getSidebarMaxWidth()));
+    }
+    if (persist) {
+        writeStorage("datasheet.sidebarWidth", String(clamped));
+    }
+}
+
 function applySidebarCollapsedState() {
     const collapsed = Boolean(state.sidebarCollapsed);
     if (els.appShell) {
@@ -11547,14 +11782,692 @@ if (els.sidebarToggleBtn) {
     });
 }
 
+if (els.sidebarResizer) {
+    els.sidebarResizer.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0 || state.sidebarCollapsed) return;
+        e.preventDefault();
+        const startX = e.clientX;
+        const measuredWidth = els.sidebar ? els.sidebar.getBoundingClientRect().width : 0;
+        const startWidth = measuredWidth > 0 ? measuredWidth : state.sidebarWidth;
+        if (els.appShell) {
+            els.appShell.classList.add("is-resizing-sidebar");
+        }
+        const onMove = (ev) => {
+            applySidebarWidth(startWidth + (ev.clientX - startX), { persist: false });
+        };
+        const onUp = () => {
+            window.removeEventListener("pointermove", onMove);
+            window.removeEventListener("pointerup", onUp);
+            window.removeEventListener("pointercancel", onUp);
+            if (els.appShell) {
+                els.appShell.classList.remove("is-resizing-sidebar");
+            }
+            applySidebarWidth(state.sidebarWidth, { persist: true });
+        };
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointercancel", onUp);
+    });
+
+    els.sidebarResizer.addEventListener("dblclick", () => {
+        if (state.sidebarCollapsed) return;
+        applySidebarWidth(SIDEBAR_DEFAULT_WIDTH, { persist: true });
+    });
+
+    els.sidebarResizer.addEventListener("keydown", (e) => {
+        if (state.sidebarCollapsed) return;
+        const step = e.shiftKey ? 48 : 16;
+        if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            applySidebarWidth(state.sidebarWidth - step, { persist: true });
+        } else if (e.key === "ArrowRight") {
+            e.preventDefault();
+            applySidebarWidth(state.sidebarWidth + step, { persist: true });
+        } else if (e.key === "Home") {
+            e.preventDefault();
+            applySidebarWidth(SIDEBAR_MIN_WIDTH, { persist: true });
+        } else if (e.key === "End") {
+            e.preventDefault();
+            applySidebarWidth(getSidebarMaxWidth(), { persist: true });
+        } else if (e.key === "Enter") {
+            e.preventDefault();
+            applySidebarWidth(SIDEBAR_DEFAULT_WIDTH, { persist: true });
+        }
+    });
+}
+
+window.addEventListener("resize", () => {
+    applySidebarWidth(state.sidebarWidth, { persist: false });
+});
+
+applySidebarWidth(state.sidebarWidth, { persist: false });
 applySidebarCollapsedState();
+
+// ==================== Interactive SQL Sessions ====================
+
+const sqlSessionState = {
+    /** @type {string|null} */
+    datasourceId: null,
+    /** @type {Record<string, any>} */
+    sessionsByDb: {}, // datasourceId -> SessionInfo
+    /** @type {Record<string, string[]>} */
+    historyByDb: {}, // datasourceId -> string[]
+    /** @type {any} */
+    lastResponse: null,
+    selectedStmtIdx: 0,
+    /** @type {string|null} */
+    sortCol: null,
+    /** @type {"asc"|"desc"|null} */
+    sortDir: null,
+    filterText: "",
+    executing: false,
+    dataChangedSinceOpen: false
+};
+
+function resetSqlSessionCache() {
+    sqlSessionState.sessionsByDb = {};
+    sqlSessionState.lastResponse = null;
+    sqlSessionState.selectedStmtIdx = 0;
+    sqlSessionState.sortCol = null;
+    sqlSessionState.sortDir = null;
+    sqlSessionState.filterText = "";
+    sqlSessionState.dataChangedSinceOpen = false;
+    if (els.sqlSessionPanel && !els.sqlSessionPanel.classList.contains("hidden")) {
+        closeWorkspacePanel(els.sqlSessionPanel);
+    }
+}
+
+function setSqlSessionStatus(type, text) {
+    if (!els.sqlSessionStatus) return;
+    if (!text) {
+        els.sqlSessionStatus.className = "inline-status hidden";
+        els.sqlSessionStatus.textContent = "";
+        return;
+    }
+    els.sqlSessionStatus.className = `inline-status ${type}`;
+    els.sqlSessionStatus.textContent = text;
+}
+
+function updateSqlSessionHeaderUi(sessionInfo = null) {
+    const dbId = sqlSessionState.datasourceId;
+    const dsSummary = (state.cellInfo?.datasources || []).find(d => d.id === dbId) || null;
+    const info = sessionInfo || (dbId ? sqlSessionState.sessionsByDb[dbId] : null);
+    if (els.sqlSessionTitle) {
+        els.sqlSessionTitle.textContent = dbId ? `SQL Session — ${dbId}` : "SQL Session";
+    }
+    if (els.sqlSessionMeta) {
+        const product = info?.databaseProduct || dsSummary?.databaseProduct || "JDBC";
+        const sid = info?.sessionId ? ` · ${info.sessionId}` : "";
+        els.sqlSessionMeta.textContent = `${product}${sid}`;
+    }
+    const readOnly = Boolean(info?.readOnly ?? dsSummary?.readOnly);
+    if (els.sqlSessionRoBadge) {
+        els.sqlSessionRoBadge.classList.toggle("hidden", !readOnly);
+    }
+    const inTx = Boolean(info?.inTransaction);
+    if (els.sqlSessionTxBadge) {
+        els.sqlSessionTxBadge.classList.toggle("hidden", !inTx);
+    }
+    if (els.sqlSessionCommitBtn) {
+        els.sqlSessionCommitBtn.classList.toggle("hidden", !inTx);
+    }
+    if (els.sqlSessionRollbackBtn) {
+        els.sqlSessionRollbackBtn.classList.toggle("hidden", !inTx);
+    }
+}
+
+function quoteSqlIdentifier(name) {
+    return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : `"${String(name).replace(/"/g, '""')}"`;
+}
+
+function renderSqlSessionTablesStrip(dbId) {
+    if (!els.sqlSessionTablesStrip) return;
+    els.sqlSessionTablesStrip.innerHTML = "";
+    const ds = (state.cellInfo?.datasources || []).find(d => d.id === dbId);
+    const tables = ds?.tables || [];
+    const label = document.createElement("span");
+    label.className = "sql-session-tables-label";
+    label.textContent = tables.length > 0 ? "Tables:" : "No tables";
+    els.sqlSessionTablesStrip.appendChild(label);
+
+    for (const tbl of tables) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "sql-session-table-chip";
+        chip.textContent = tbl;
+        chip.title = `Insert SELECT * FROM "${tbl}" LIMIT 50;`;
+        chip.addEventListener("click", () => {
+            if (!els.sqlSessionEditor) return;
+            const quoted = quoteSqlIdentifier(tbl);
+            const sample = `SELECT * FROM ${quoted} LIMIT 50;`;
+            const cur = els.sqlSessionEditor.value.trim();
+            if (!cur || /^SELECT \* FROM .+ LIMIT 50;$/i.test(cur)) {
+                els.sqlSessionEditor.value = sample;
+            } else {
+                const start = els.sqlSessionEditor.selectionStart;
+                const end = els.sqlSessionEditor.selectionEnd;
+                const val = els.sqlSessionEditor.value;
+                els.sqlSessionEditor.value = val.slice(0, start) + quoted + val.slice(end);
+            }
+            els.sqlSessionEditor.focus();
+        });
+        els.sqlSessionTablesStrip.appendChild(chip);
+    }
+}
+
+function renderSqlSessionHistorySelect(dbId) {
+    if (!els.sqlSessionHistorySelect) return;
+    const items = sqlSessionState.historyByDb[dbId] || [];
+    els.sqlSessionHistorySelect.innerHTML = "";
+    const first = document.createElement("option");
+    first.value = "";
+    first.textContent = `History (${items.length})`;
+    els.sqlSessionHistorySelect.appendChild(first);
+    items.forEach((sql, idx) => {
+        const opt = document.createElement("option");
+        opt.value = String(idx);
+        const flat = sql.replace(/\s+/g, " ").trim();
+        opt.textContent = flat.length > 56 ? `${flat.slice(0, 53)}…` : flat;
+        els.sqlSessionHistorySelect.appendChild(opt);
+    });
+}
+
+function syncSqlSessionUiFromCellInfo() {
+    const dbList = state.cellInfo?.datasources || [];
+    if (els.sqlSessionDbSelect) {
+        els.sqlSessionDbSelect.innerHTML = "";
+        for (const ds of dbList) {
+            const opt = document.createElement("option");
+            opt.value = ds.id;
+            opt.textContent = `${ds.id} (${ds.databaseProduct})${ds.readOnly ? " [RO]" : ""}`;
+            els.sqlSessionDbSelect.appendChild(opt);
+        }
+        if (sqlSessionState.datasourceId && dbList.some(d => d.id === sqlSessionState.datasourceId)) {
+            els.sqlSessionDbSelect.value = sqlSessionState.datasourceId;
+        }
+    }
+    if (sqlSessionState.datasourceId) {
+        renderSqlSessionTablesStrip(sqlSessionState.datasourceId);
+        updateSqlSessionHeaderUi();
+    }
+}
+
+async function ensureSqlSessionForDb(datasourceId, { forceNew = false } = {}) {
+    if (!datasourceId) return null;
+    const existing = sqlSessionState.sessionsByDb[datasourceId];
+    if (existing && !forceNew) {
+        updateSqlSessionHeaderUi(existing);
+        return existing;
+    }
+    if (existing) {
+        void apiJson(`/api/v1/datasources/${encodeURIComponent(datasourceId)}/sql-sessions/${encodeURIComponent(existing.sessionId)}`, {
+            method: "DELETE",
+            skipDisconnectModal: true
+        });
+        delete sqlSessionState.sessionsByDb[datasourceId];
+    }
+    const res = await apiJson(`/api/v1/datasources/${encodeURIComponent(datasourceId)}/sql-sessions`, {
+        method: "POST",
+        body: JSON.stringify({}),
+        actionLabel: `Open SQL session for ${datasourceId}`,
+        retryFn: () => ensureSqlSessionForDb(datasourceId, { forceNew }),
+        isMutation: true
+    });
+    if (!res.ok) {
+        setSqlSessionStatus("error", formatApiErrorMessage(res.data, res.status));
+        return null;
+    }
+    sqlSessionState.sessionsByDb[datasourceId] = res.data;
+    updateSqlSessionHeaderUi(res.data);
+    return res.data;
+}
+
+function formatSqlResultCellValue(val) {
+    if (val === null || val === undefined) return "";
+    if (typeof val === "object") return JSON.stringify(val);
+    return String(val);
+}
+
+function compareSqlResultValues(a, b, colType) {
+    const aNull = a === null || a === undefined;
+    const bNull = b === null || b === undefined;
+    if (aNull && bNull) return 0;
+    if (aNull) return 1;
+    if (bNull) return -1;
+    if (colType === "INTEGER" || colType === "DECIMAL" || (typeof a === "number" && typeof b === "number")) {
+        const na = Number(a);
+        const nb = Number(b);
+        if (!Number.isNaN(na) && !Number.isNaN(nb)) {
+            return na - nb;
+        }
+    }
+    return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
+}
+
+function getActiveSqlStatementResult() {
+    const resp = sqlSessionState.lastResponse;
+    if (!resp || !Array.isArray(resp.results) || resp.results.length === 0) return null;
+    const idx = Math.max(0, Math.min(sqlSessionState.selectedStmtIdx, resp.results.length - 1));
+    return resp.results[idx];
+}
+
+function renderActiveSqlStatementResult() {
+    const stmt = getActiveSqlStatementResult();
+    if (!stmt) {
+        if (els.sqlSessionStmtTabs) els.sqlSessionStmtTabs.classList.add("hidden");
+        if (els.sqlSessionResultBar) els.sqlSessionResultBar.classList.add("hidden");
+        if (els.sqlSessionGridContainer) els.sqlSessionGridContainer.classList.add("hidden");
+        if (els.sqlSessionMessageBox) els.sqlSessionMessageBox.classList.add("hidden");
+        return;
+    }
+
+    const allResults = sqlSessionState.lastResponse?.results || [];
+    if (els.sqlSessionStmtTabs) {
+        if (allResults.length > 1) {
+            els.sqlSessionStmtTabs.classList.remove("hidden");
+            els.sqlSessionStmtTabs.innerHTML = "";
+            allResults.forEach((r, idx) => {
+                const tab = document.createElement("button");
+                tab.type = "button";
+                tab.className = `sql-stmt-tab${idx === sqlSessionState.selectedStmtIdx ? " active" : ""}`;
+                const tag = r.kind === "RESULT_SET" ? `${r.rowCount ?? 0} rows` : `${r.updateCount ?? 0} affected`;
+                tab.textContent = `#${idx + 1} (${tag})`;
+                tab.title = r.sql || "";
+                tab.addEventListener("click", () => {
+                    sqlSessionState.selectedStmtIdx = idx;
+                    sqlSessionState.sortCol = null;
+                    sqlSessionState.sortDir = null;
+                    renderActiveSqlStatementResult();
+                });
+                els.sqlSessionStmtTabs.appendChild(tab);
+            });
+        } else {
+            els.sqlSessionStmtTabs.classList.add("hidden");
+            els.sqlSessionStmtTabs.innerHTML = "";
+        }
+    }
+
+    if (stmt.kind !== "RESULT_SET") {
+        if (els.sqlSessionResultBar) els.sqlSessionResultBar.classList.add("hidden");
+        if (els.sqlSessionGridContainer) els.sqlSessionGridContainer.classList.add("hidden");
+        if (els.sqlSessionMessageBox) {
+            els.sqlSessionMessageBox.classList.remove("hidden");
+            els.sqlSessionMessageBox.textContent = `${stmt.message || "Statement completed"} (${stmt.durationMs ?? 0} ms)`;
+        }
+        return;
+    }
+
+    if (els.sqlSessionMessageBox) els.sqlSessionMessageBox.classList.add("hidden");
+    if (els.sqlSessionResultBar) els.sqlSessionResultBar.classList.remove("hidden");
+    if (els.sqlSessionGridContainer) els.sqlSessionGridContainer.classList.remove("hidden");
+
+    const cols = stmt.columns || [];
+    const colTypes = stmt.columnTypes || [];
+    const rawRows = stmt.rows || [];
+    const needle = sqlSessionState.filterText.trim().toLowerCase();
+
+    const visibleRows = needle
+        ? rawRows.filter(r => cols.some(c => formatSqlResultCellValue(r[c]).toLowerCase().includes(needle)))
+        : [...rawRows];
+
+    if (sqlSessionState.sortCol && sqlSessionState.sortDir) {
+        const sortCol = sqlSessionState.sortCol;
+        const colIdx = cols.indexOf(sortCol);
+        const colType = colIdx >= 0 ? colTypes[colIdx] : "STRING";
+        const dirSign = sqlSessionState.sortDir === "desc" ? -1 : 1;
+        visibleRows.sort((a, b) => compareSqlResultValues(a[sortCol], b[sortCol], colType) * dirSign);
+    }
+
+    if (els.sqlSessionResultStats) {
+        const countLabel = needle
+            ? `${visibleRows.length} of ${rawRows.length} row(s)`
+            : `${rawRows.length} row(s)`;
+        const truncLabel = stmt.truncated ? " (truncated)" : "";
+        const sortLabel = sqlSessionState.sortCol
+            ? ` · Sort: ${sqlSessionState.sortCol} ${sqlSessionState.sortDir === "desc" ? "▼" : "▲"}`
+            : "";
+        els.sqlSessionResultStats.textContent = `${countLabel}${truncLabel} · ${stmt.durationMs ?? 0} ms${sortLabel}`;
+    }
+
+    if (els.sqlSessionResultHead) {
+        els.sqlSessionResultHead.innerHTML = "";
+        const tr = document.createElement("tr");
+        const numTh = document.createElement("th");
+        numTh.className = "row-num-col";
+        numTh.textContent = "#";
+        tr.appendChild(numTh);
+
+        cols.forEach((col, i) => {
+            const th = document.createElement("th");
+            th.className = "sql-res-sortable";
+            const sortGlyph = sqlSessionState.sortCol === col
+                ? (sqlSessionState.sortDir === "desc" ? " ▼" : " ▲")
+                : "";
+            const cType = colTypes[i] || "";
+            th.innerHTML = `<span>${escapeHtml(col)}${escapeHtml(sortGlyph)}</span>${cType ? ` <span class="col-type">${escapeHtml(cType)}</span>` : ""}`;
+            th.addEventListener("click", () => {
+                if (sqlSessionState.sortCol !== col) {
+                    sqlSessionState.sortCol = col;
+                    sqlSessionState.sortDir = "asc";
+                } else if (sqlSessionState.sortDir === "asc") {
+                    sqlSessionState.sortDir = "desc";
+                } else {
+                    sqlSessionState.sortCol = null;
+                    sqlSessionState.sortDir = null;
+                }
+                renderActiveSqlStatementResult();
+            });
+            tr.appendChild(th);
+        });
+        els.sqlSessionResultHead.appendChild(tr);
+    }
+
+    if (els.sqlSessionResultBody) {
+        els.sqlSessionResultBody.innerHTML = "";
+        if (visibleRows.length === 0) {
+            const emptyTr = document.createElement("tr");
+            const td = document.createElement("td");
+            td.colSpan = cols.length + 1;
+            td.className = "sql-cell-null";
+            td.textContent = rawRows.length === 0 ? "Query returned 0 rows." : "No rows match filter.";
+            emptyTr.appendChild(td);
+            els.sqlSessionResultBody.appendChild(emptyTr);
+            return;
+        }
+        visibleRows.forEach((row, rIdx) => {
+            const tr = document.createElement("tr");
+            const numTd = document.createElement("td");
+            numTd.className = "row-num-cell";
+            numTd.textContent = String(rIdx + 1);
+            tr.appendChild(numTd);
+            for (const col of cols) {
+                const td = document.createElement("td");
+                const val = row[col];
+                if (val === null || val === undefined) {
+                    td.className = "sql-cell-null";
+                    td.textContent = "NULL";
+                } else {
+                    td.textContent = formatSqlResultCellValue(val);
+                }
+                tr.appendChild(td);
+            }
+            els.sqlSessionResultBody.appendChild(tr);
+        });
+    }
+}
+
+async function openSqlSessionPanel(datasourceId = null) {
+    const dbList = state.cellInfo?.datasources || [];
+    if (dbList.length === 0) {
+        showBanner("error", "Connect a SQL database first before opening a SQL session.");
+        return false;
+    }
+    const preferred = datasourceId
+        || (state.activeView?.kind === "sql" ? state.activeView.id : null)
+        || sqlSessionState.datasourceId
+        || dbList[0].id;
+    const matched = dbList.find(d => d.id.toLowerCase() === String(preferred).toLowerCase()) || dbList[0];
+
+    sqlSessionState.datasourceId = matched.id;
+    sqlSessionState.dataChangedSinceOpen = false;
+    syncSqlSessionUiFromCellInfo();
+    renderSqlSessionHistorySelect(matched.id);
+
+    if (els.sqlSessionEditor && !els.sqlSessionEditor.value.trim()) {
+        const firstTable = (matched.tables || [])[0];
+        if (firstTable) {
+            els.sqlSessionEditor.value = `SELECT * FROM ${quoteSqlIdentifier(firstTable)} LIMIT 50;`;
+        }
+    }
+
+    setSqlSessionStatus("", "");
+    openWorkspacePanel(els.sqlSessionPanel);
+    const session = await ensureSqlSessionForDb(matched.id);
+    syncLocationBar({ force: true, recordHistory: false });
+    renderActiveSqlStatementResult();
+    if (els.sqlSessionEditor) {
+        els.sqlSessionEditor.focus();
+    }
+    return Boolean(session);
+}
+
+async function closeSqlSessionPanel() {
+    closeWorkspacePanel(els.sqlSessionPanel);
+    if (sqlSessionState.dataChangedSinceOpen && state.activeView) {
+        sqlSessionState.dataChangedSinceOpen = false;
+        await reloadActiveViewRows({ preserveSchema: false, preserveScroll: true });
+    } else {
+        syncLocationBar({ force: true, recordHistory: false });
+    }
+}
+
+async function executeSqlSessionQuery({ selectionOnly = false } = {}) {
+    if (sqlSessionState.executing) return;
+    const dbId = sqlSessionState.datasourceId;
+    if (!dbId) return;
+    let sql = els.sqlSessionEditor?.value || "";
+    if (selectionOnly && els.sqlSessionEditor) {
+        const s = els.sqlSessionEditor.selectionStart;
+        const e = els.sqlSessionEditor.selectionEnd;
+        if (e > s) {
+            sql = sql.slice(s, e);
+        }
+    }
+    sql = sql.trim();
+    if (!sql) {
+        setSqlSessionStatus("error", "Enter a SQL query or statement to execute.");
+        return;
+    }
+
+    sqlSessionState.executing = true;
+    if (els.sqlSessionRunBtn) els.sqlSessionRunBtn.disabled = true;
+    if (els.sqlSessionRunSelBtn) els.sqlSessionRunSelBtn.disabled = true;
+    setSqlSessionStatus("info", "Executing SQL…");
+
+    try {
+        let session = await ensureSqlSessionForDb(dbId);
+        if (!session) return;
+        const maxRows = parseInt(els.sqlSessionMaxRows?.value || "1000", 10) || 1000;
+
+        const runExec = (sessId) => apiJson(
+            `/api/v1/datasources/${encodeURIComponent(dbId)}/sql-sessions/${encodeURIComponent(sessId)}/execute`,
+            {
+                method: "POST",
+                body: JSON.stringify({ sql, maxRows }),
+                actionLabel: `Execute SQL on ${dbId}`,
+                retryFn: () => executeSqlSessionQuery({ selectionOnly }),
+                isMutation: false
+            }
+        );
+
+        let res = await runExec(session.sessionId);
+        if (!res.ok && res.status === 400 && String(res.data?.error || "").includes("SQL session")) {
+            session = await ensureSqlSessionForDb(dbId, { forceNew: true });
+            if (session) {
+                res = await runExec(session.sessionId);
+            }
+        }
+
+        if (!res.ok) {
+            setSqlSessionStatus("error", formatApiErrorMessage(res.data, res.status));
+            return;
+        }
+
+        const data = res.data;
+        if (sqlSessionState.sessionsByDb[dbId]) {
+            sqlSessionState.sessionsByDb[dbId] = {
+                ...sqlSessionState.sessionsByDb[dbId],
+                inTransaction: Boolean(data.inTransaction)
+            };
+        }
+        updateSqlSessionHeaderUi();
+
+        const history = sqlSessionState.historyByDb[dbId] || [];
+        sqlSessionState.historyByDb[dbId] = [sql, ...history.filter(h => h !== sql)].slice(0, 25);
+        renderSqlSessionHistorySelect(dbId);
+
+        sqlSessionState.lastResponse = data;
+        sqlSessionState.sortCol = null;
+        sqlSessionState.sortDir = null;
+        const results = data.results || [];
+        let defaultIdx = results.length - 1;
+        for (let i = results.length - 1; i >= 0; i--) {
+            if (results[i].kind === "RESULT_SET") {
+                defaultIdx = i;
+                break;
+            }
+        }
+        sqlSessionState.selectedStmtIdx = Math.max(0, defaultIdx);
+
+        if (data.dataChanged || data.schemaChanged) {
+            sqlSessionState.dataChangedSinceOpen = true;
+        }
+
+        const activeStmt = results[sqlSessionState.selectedStmtIdx];
+        const summary = results.length === 1 && activeStmt
+            ? `${activeStmt.message} (${data.totalDurationMs ?? 0} ms)`
+            : `Executed ${data.executedCount ?? results.length} statement(s) in ${data.totalDurationMs ?? 0} ms`;
+        setSqlSessionStatus("ok", summary);
+        renderActiveSqlStatementResult();
+
+        if (data.schemaChanged) {
+            await loadCellInfo({ autoOpenDefault: false });
+        }
+    } finally {
+        sqlSessionState.executing = false;
+        if (els.sqlSessionRunBtn) els.sqlSessionRunBtn.disabled = false;
+        if (els.sqlSessionRunSelBtn) els.sqlSessionRunSelBtn.disabled = false;
+    }
+}
+
+async function finishSqlSessionTx(action) {
+    const dbId = sqlSessionState.datasourceId;
+    if (!dbId) return;
+    const session = sqlSessionState.sessionsByDb[dbId];
+    if (!session) return;
+    const res = await apiJson(
+        `/api/v1/datasources/${encodeURIComponent(dbId)}/sql-sessions/${encodeURIComponent(session.sessionId)}/${action}`,
+        {
+            method: "POST",
+            body: JSON.stringify({}),
+            actionLabel: `${action} SQL transaction on ${dbId}`,
+            isMutation: true
+        }
+    );
+    if (!res.ok) {
+        setSqlSessionStatus("error", formatApiErrorMessage(res.data, res.status));
+        return;
+    }
+    sqlSessionState.sessionsByDb[dbId] = res.data;
+    updateSqlSessionHeaderUi(res.data);
+    if (action === "commit") {
+        sqlSessionState.dataChangedSinceOpen = true;
+    }
+    setSqlSessionStatus("ok", action === "commit" ? "Transaction committed." : "Transaction rolled back.");
+}
+
+if (els.sqlSessionCloseBtn) {
+    els.sqlSessionCloseBtn.addEventListener("click", () => void closeSqlSessionPanel());
+}
+if (els.sqlSessionRunBtn) {
+    els.sqlSessionRunBtn.addEventListener("click", () => void executeSqlSessionQuery({ selectionOnly: false }));
+}
+if (els.sqlSessionRunSelBtn) {
+    els.sqlSessionRunSelBtn.addEventListener("click", () => void executeSqlSessionQuery({ selectionOnly: true }));
+}
+if (els.sqlSessionClearBtn) {
+    els.sqlSessionClearBtn.addEventListener("click", () => {
+        if (els.sqlSessionEditor) {
+            els.sqlSessionEditor.value = "";
+            els.sqlSessionEditor.focus();
+        }
+    });
+}
+if (els.sqlSessionReconnectBtn) {
+    els.sqlSessionReconnectBtn.addEventListener("click", async () => {
+        if (!sqlSessionState.datasourceId) return;
+        const s = await ensureSqlSessionForDb(sqlSessionState.datasourceId, { forceNew: true });
+        if (s) {
+            setSqlSessionStatus("ok", `Started new SQL session ${s.sessionId}.`);
+        }
+    });
+}
+if (els.sqlSessionCommitBtn) {
+    els.sqlSessionCommitBtn.addEventListener("click", () => void finishSqlSessionTx("commit"));
+}
+if (els.sqlSessionRollbackBtn) {
+    els.sqlSessionRollbackBtn.addEventListener("click", () => void finishSqlSessionTx("rollback"));
+}
+if (els.sqlSessionDbSelect) {
+    els.sqlSessionDbSelect.addEventListener("change", async () => {
+        const nextDb = els.sqlSessionDbSelect.value;
+        if (!nextDb) return;
+        sqlSessionState.datasourceId = nextDb;
+        sqlSessionState.lastResponse = null;
+        sqlSessionState.sortCol = null;
+        sqlSessionState.sortDir = null;
+        renderSqlSessionTablesStrip(nextDb);
+        renderSqlSessionHistorySelect(nextDb);
+        setSqlSessionStatus("", "");
+        await ensureSqlSessionForDb(nextDb);
+        syncLocationBar({ force: true, recordHistory: false });
+        renderActiveSqlStatementResult();
+    });
+}
+if (els.sqlSessionHistorySelect) {
+    els.sqlSessionHistorySelect.addEventListener("change", () => {
+        const idx = parseInt(els.sqlSessionHistorySelect.value, 10);
+        const dbId = sqlSessionState.datasourceId;
+        const items = dbId ? (sqlSessionState.historyByDb[dbId] || []) : [];
+        if (!Number.isNaN(idx) && items[idx] && els.sqlSessionEditor) {
+            els.sqlSessionEditor.value = items[idx];
+            els.sqlSessionEditor.focus();
+        }
+        els.sqlSessionHistorySelect.value = "";
+    });
+}
+if (els.sqlSessionResultFilter) {
+    els.sqlSessionResultFilter.addEventListener("input", () => {
+        sqlSessionState.filterText = els.sqlSessionResultFilter.value || "";
+        renderActiveSqlStatementResult();
+    });
+}
+if (els.sqlSessionCopyCsvBtn) {
+    els.sqlSessionCopyCsvBtn.addEventListener("click", async () => {
+        const stmt = getActiveSqlStatementResult();
+        if (!stmt || stmt.kind !== "RESULT_SET") return;
+        const cols = stmt.columns || [];
+        const rows = stmt.rows || [];
+        const escCsv = (v) => {
+            const s = formatSqlResultCellValue(v);
+            return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+        };
+        const csvLines = [
+            cols.map(escCsv).join(","),
+            ...rows.map(r => cols.map(c => escCsv(r[c])).join(","))
+        ];
+        await copyText(csvLines.join("\n"));
+        setSqlSessionStatus("ok", `Copied ${rows.length} row(s) as CSV.`);
+    });
+}
+if (els.sqlSessionEditor) {
+    els.sqlSessionEditor.addEventListener("keydown", (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+            e.preventDefault();
+            const hasSelection = els.sqlSessionEditor.selectionEnd > els.sqlSessionEditor.selectionStart;
+            void executeSqlSessionQuery({ selectionOnly: hasSelection });
+        }
+    });
+}
 
 window.addEventListener("beforeunload", () => {
     state.unloading = true;
+    stopHeartbeatLoop();
     closeLiveStream();
 });
 window.addEventListener("pagehide", () => {
     state.unloading = true;
+    stopHeartbeatLoop();
     closeLiveStream();
 });
 
@@ -11610,6 +12523,9 @@ function parseDsUriString(raw) {
 function getCurrentResourceUri() {
     if (!state.cellInfo) return "";
     const cellId = state.cellInfo.cellId;
+    if (els.sqlSessionPanel && !els.sqlSessionPanel.classList.contains("hidden") && sqlSessionState.datasourceId) {
+        return `ds://${cellId}/${sqlSessionState.datasourceId}/sql`;
+    }
     if (!state.activeView) {
         const activeDsId = state.cellInfo.activeDatasheet?.id || "default";
         return state.cellInfo.activeDatasheet?.uri || `ds://${cellId}/datasheets/${activeDsId}`;
@@ -11735,6 +12651,7 @@ function renderLocationDatalist(info) {
         addOption(uri, `Datasheet: ${d.name || d.id}${d.active ? " (Active)" : ""}`);
     }
     for (const ds of info.datasources || []) {
+        addOption(`ds://${cellId}/${ds.id}/sql`, `SQL Session: ${ds.id}`);
         for (const table of ds.tables || []) {
             addOption(`ds://${cellId}/${ds.id}/${table}`, `SQL: ${ds.id} / ${table}`);
         }
@@ -11983,6 +12900,10 @@ async function openDatasourceTarget(dsIdArg, tableArg = null, options = {}) {
         const matched = table
             ? tables.find(t => String(t).toLowerCase() === table.toLowerCase())
             : tables[0];
+        if (!matched && table && table.toLowerCase() === "sql") {
+            const opened = await openSqlSessionPanel(sqlDs.id);
+            return { ok: Boolean(opened) };
+        }
         if (!matched) {
             return { ok: false, error: table ? `Table '${table}' was not found in SQL datasource '${sqlDs.id}'.` : `SQL datasource '${sqlDs.id}' has no tables.` };
         }
@@ -12417,6 +13338,7 @@ async function bootstrapApp() {
     const loaded = await loadCellInfo();
     if (loaded) {
         connectLiveStream();
+        startHeartbeatLoop();
     }
 }
 

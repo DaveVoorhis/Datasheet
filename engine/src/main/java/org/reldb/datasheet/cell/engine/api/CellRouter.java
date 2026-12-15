@@ -23,6 +23,7 @@ import org.reldb.datasheet.cell.engine.catalog.DatasourceConfig;
 import org.reldb.datasheet.cell.engine.catalog.ForeignKeySpec;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
 import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
+import org.reldb.datasheet.cell.engine.catalog.SqlSessionManager;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
 import org.reldb.datasheet.cell.engine.datasheet.DatasourceRenameRecord;
 import org.reldb.datasheet.cell.engine.datasheet.DatasourceRenamedException;
@@ -171,6 +172,8 @@ public class CellRouter {
     private volatile ProgrammaticDataService programmaticDataService;
     @Setter
     private volatile DatasheetTypeService typeService;
+    @Setter
+    private volatile SqlSessionManager sqlSessionManager;
 
     public Router build(Vertx vertx) {
         Router router = Router.router(vertx);
@@ -178,7 +181,7 @@ public class CellRouter {
         router.route().handler(CorsHandler.create()
                 .addOrigin("*")
                 .allowedMethods(Set.of(
-                        HttpMethod.GET, HttpMethod.POST, HttpMethod.PUT,
+                        HttpMethod.GET, HttpMethod.HEAD, HttpMethod.POST, HttpMethod.PUT,
                         HttpMethod.PATCH, HttpMethod.DELETE, HttpMethod.OPTIONS))
                 .allowedHeaders(Set.of(
                         "Content-Type", "Authorization", "X-Datasheet-Tx", "X-API-Key",
@@ -187,8 +190,11 @@ public class CellRouter {
                 .exposedHeader("Mcp-Session-Id"));
         router.route().handler(BodyHandler.create());
 
-        // --- Public Health & IAM Discovery (optional Bearer parsing on /iam/status) ---
+        // --- Public Health, Heartbeat & IAM Discovery (optional Bearer parsing on /iam/status) ---
         router.get("/api/v1/health").handler(this::handleHealth);
+        router.head("/api/v1/health").handler(this::handleHeartbeat);
+        router.get("/api/v1/heartbeat").handler(this::handleHeartbeat);
+        router.head("/api/v1/heartbeat").handler(this::handleHeartbeat);
         router.get("/api/v1/iam/status").handler(this::handleIamStatus);
 
         // --- Offline IAM Authentication Middleware for /api/* and /endpoints* ---
@@ -278,6 +284,12 @@ public class CellRouter {
         router.put("/api/v1/datasources/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdateRow), false);
         router.delete("/api/v1/datasources/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleDeleteRow), false);
         router.post("/api/v1/datasources/:id/query").blockingHandler(blocking(this::handleQuery), false);
+        router.get("/api/v1/datasources/:id/sql-sessions").blockingHandler(blocking(this::handleListSqlSessions), false);
+        router.post("/api/v1/datasources/:id/sql-sessions").blockingHandler(blocking(this::handleCreateSqlSession), false);
+        router.post("/api/v1/datasources/:id/sql-sessions/:sessionId/execute").blockingHandler(blocking(this::handleExecuteSqlSession), false);
+        router.post("/api/v1/datasources/:id/sql-sessions/:sessionId/commit").blockingHandler(blocking(this::handleCommitSqlSession), false);
+        router.post("/api/v1/datasources/:id/sql-sessions/:sessionId/rollback").blockingHandler(blocking(this::handleRollbackSqlSession), false);
+        router.delete("/api/v1/datasources/:id/sql-sessions/:sessionId").blockingHandler(blocking(this::handleCloseSqlSession), false);
 
         // --- External REST-as-a-Datasheet Surface ---
         router.get("/api/v1/rest").blockingHandler(blocking(this::handleListRestDatasources), false);
@@ -514,6 +526,13 @@ public class CellRouter {
 
     private void handleHealth(RoutingContext ctx) {
         JsonSupport.sendJson(ctx, 200, Map.of("status", "UP", "cellId", config.cellId()));
+    }
+
+    private void handleHeartbeat(RoutingContext ctx) {
+        ctx.response()
+                .setStatusCode(204)
+                .putHeader("Cache-Control", "no-store")
+                .end();
     }
 
     private void handleIamStatus(RoutingContext ctx) {
@@ -1870,6 +1889,131 @@ public class CellRouter {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
             sendMissingOrRenamedError(ctx, "SQL", id, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleListSqlSessions(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        try {
+            iamService.requireTablePermission(id, "*", "read");
+            if (!catalog.exists(id)) {
+                sendMissingOrRenamedError(ctx, "SQL", id, 404, "Unknown datasource: " + id);
+                return;
+            }
+            SqlSessionManager mgr = this.sqlSessionManager;
+            JsonSupport.sendJson(ctx, 200, Map.of(
+                    "datasourceId", id,
+                    "sessions", mgr == null ? List.of() : mgr.listSessions(id)));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleCreateSqlSession(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        if (sqlSessionManager == null) {
+            JsonSupport.sendError(ctx, 503, "Interactive SQL sessions are unavailable");
+            return;
+        }
+        try {
+            iamService.requireTablePermission(id, "*", "read");
+            SqlSessionManager.SessionInfo session = sqlSessionManager.createSession(id);
+            JsonSupport.sendJson(ctx, 201, session);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            sendMissingOrRenamedError(ctx, "SQL", id, 404, e.getMessage());
+        } catch (SQLException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleExecuteSqlSession(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String sessionId = ctx.pathParam("sessionId");
+        if (sqlSessionManager == null) {
+            JsonSupport.sendError(ctx, 503, "Interactive SQL sessions are unavailable");
+            return;
+        }
+        try {
+            iamService.requireTablePermission(id, "*", "read");
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String sql = textOrNull(body, "sql");
+            if (sql == null || sql.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Missing 'sql' field");
+                return;
+            }
+            Integer maxRows = body.has("maxRows") && body.get("maxRows").isNumber()
+                    ? body.get("maxRows").asInt()
+                    : null;
+            SqlSessionManager.ExecutionResponse result = sqlSessionManager.execute(id, sessionId, sql, maxRows);
+            JsonSupport.sendJson(ctx, 200, result);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            sendMissingOrRenamedError(ctx, "SQL", id, 400, e.getMessage());
+        } catch (SQLException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleCommitSqlSession(RoutingContext ctx) {
+        handleSqlSessionTransaction(ctx, true);
+    }
+
+    private void handleRollbackSqlSession(RoutingContext ctx) {
+        handleSqlSessionTransaction(ctx, false);
+    }
+
+    private void handleSqlSessionTransaction(RoutingContext ctx, boolean commit) {
+        String id = ctx.pathParam("id");
+        String sessionId = ctx.pathParam("sessionId");
+        if (sqlSessionManager == null) {
+            JsonSupport.sendError(ctx, 503, "Interactive SQL sessions are unavailable");
+            return;
+        }
+        try {
+            iamService.requireTablePermission(id, "*", "read");
+            SqlSessionManager.SessionInfo info = commit
+                    ? sqlSessionManager.commitSession(id, sessionId)
+                    : sqlSessionManager.rollbackSession(id, sessionId);
+            JsonSupport.sendJson(ctx, 200, info);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            sendMissingOrRenamedError(ctx, "SQL", id, 400, e.getMessage());
+        } catch (SQLException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleCloseSqlSession(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String sessionId = ctx.pathParam("sessionId");
+        if (sqlSessionManager == null) {
+            JsonSupport.sendError(ctx, 503, "Interactive SQL sessions are unavailable");
+            return;
+        }
+        try {
+            iamService.requireTablePermission(id, "*", "read");
+            boolean closed = sqlSessionManager.closeSession(id, sessionId);
+            if (!closed) {
+                JsonSupport.sendError(ctx, 404, "SQL session not found: " + sessionId);
+                return;
+            }
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "closed", "sessionId", sessionId));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }

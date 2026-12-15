@@ -1,3 +1,3 @@
 @echo off
 cd /d "%~dp0"
-"jre\bin\java.exe" -Dfile.encoding=UTF-8 -cp "lib\*" org.reldb.datasheet.cell.engine.CellEngineMain --mcp-stdio %*
+"jre\bin\java.exe" --enable-native-access=ALL-UNNAMED -Dfile.encoding=UTF-8 -cp "lib\*" org.reldb.datasheet.cell.engine.CellEngineMain --mcp-stdio %*

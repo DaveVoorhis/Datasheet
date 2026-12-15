@@ -61,6 +61,16 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Slf4j
 public class CellEngineServer implements AutoCloseable {
 
+    static {
+        // Avoid JDK 24+ sun.misc.Unsafe warnings from Netty and macOS native DNS resolver fallback warnings.
+        if (System.getProperty("io.netty.noUnsafe") == null) {
+            System.setProperty("io.netty.noUnsafe", "true");
+        }
+        if (System.getProperty("vertx.disableDnsResolver") == null) {
+            System.setProperty("vertx.disableDnsResolver", "true");
+        }
+    }
+
     @Getter
     private final CellConfig config;
     private final Vertx vertx;

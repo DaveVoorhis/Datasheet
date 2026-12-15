@@ -285,15 +285,15 @@ populate_lib_dir() {
 
     case "$platform" in
         linux)
-            printf 'jre/bin/java -Ddatasheet.packaged=true -Ddatasheet.app.name="%s"%s%s -cp "lib/*" org.reldb.datasheet.cell.engine.CellEngineMain%s\n' \
+            printf 'jre/bin/java --enable-native-access=ALL-UNNAMED -Ddatasheet.packaged=true -Ddatasheet.app.name="%s"%s%s -cp "lib/*" org.reldb.datasheet.cell.engine.CellEngineMain%s\n' \
                 "$APP_NAME" "$seed_props" "$extra_jvm" "$extra_args" > "$lib_dir/$ini_name"
             ;;
         macos)
-            printf 'jre/bin/java -Ddatasheet.packaged=true -Ddatasheet.app.name="%s" -Dapple.awt.UIElement=false -Xdock:name="%s" -Xdock:icon=../Resources/DatasheetAppIcon.icns%s%s -cp "lib/*" org.reldb.datasheet.cell.engine.CellEngineMain%s\n' \
+            printf 'jre/bin/java --enable-native-access=ALL-UNNAMED -Ddatasheet.packaged=true -Ddatasheet.app.name="%s" -Dapple.awt.UIElement=false -Xdock:name="%s" -Xdock:icon=../Resources/DatasheetAppIcon.icns%s%s -cp "lib/*" org.reldb.datasheet.cell.engine.CellEngineMain%s\n' \
                 "$APP_NAME" "$APP_NAME" "$seed_props" "$extra_jvm" "$extra_args" > "$lib_dir/$ini_name"
             ;;
         windows)
-            printf 'jre\\bin\\java -Ddatasheet.packaged=true -Ddatasheet.app.name="%s" -Dfile.encoding=UTF-8%s%s -cp "lib\\*" org.reldb.datasheet.cell.engine.CellEngineMain%s' \
+            printf 'jre\\bin\\java --enable-native-access=ALL-UNNAMED -Ddatasheet.packaged=true -Ddatasheet.app.name="%s" -Dfile.encoding=UTF-8%s%s -cp "lib\\*" org.reldb.datasheet.cell.engine.CellEngineMain%s' \
                 "$APP_NAME" "$seed_props" "$extra_jvm" "$extra_args" > "$lib_dir/$ini_name"
             ;;
     esac

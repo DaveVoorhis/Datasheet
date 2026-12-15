@@ -2577,6 +2577,66 @@ class WebUiPlaywrightTest {
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
     }
+
+    @Test
+    void sidebarHierarchyExpandsContractsAndPersistsAcrossReload() {
+        // 1. Active datasheet switcher remains single-datasheet with + New / Manage controls
+        assertThat(page.locator("#datasheet-select")).hasValue("default");
+        assertThat(page.locator("#new-datasheet-btn")).isVisible();
+        assertThat(page.locator("#manage-datasheet-btn")).isVisible();
+
+        // 2. Group-level collapse/expand (demo-sqlite inside #sql-nav)
+        Locator demoGroupToggle = page.locator("#sql-nav .tree-group[data-group-key=\"sql:demo-sqlite\"] .nav-group-toggle");
+        Locator demoInventoryItem = page.locator("#sql-nav .nav-item[data-nav-key=\"sql:demo-sqlite:Inventory\"]");
+        Locator financeBudgetsItem = page.locator("#sql-nav .nav-item[data-nav-key=\"sql:finance-sqlite:Budgets\"]");
+        assertThat(demoGroupToggle).hasAttribute("aria-expanded", "true");
+        assertThat(demoInventoryItem).isVisible();
+        assertThat(financeBudgetsItem).isVisible();
+
+        demoGroupToggle.click();
+        assertThat(demoGroupToggle).hasAttribute("aria-expanded", "false");
+        assertThat(demoInventoryItem).not().isVisible();
+        // Sibling SQL datasource remains expanded
+        assertThat(financeBudgetsItem).isVisible();
+
+        // 3. Section-level collapse/expand (Views)
+        Locator derivedToggle = page.locator(".nav-section-toggle[data-section-key=\"derived\"]");
+        Locator derivedItem = page.locator("#derived-nav .nav-item[data-nav-key=\"views:orders-pipeline\"]");
+        assertThat(derivedToggle).hasAttribute("aria-expanded", "true");
+        assertThat(derivedItem).isVisible();
+
+        derivedToggle.click();
+        assertThat(derivedToggle).hasAttribute("aria-expanded", "false");
+        assertThat(page.locator("#derived-nav")).not().isVisible();
+
+        // 4. Reload preserves both group and section collapsed states
+        page.reload();
+        assertThat(page.locator("#sql-nav .tree-group[data-group-key=\"sql:demo-sqlite\"] .nav-group-toggle"))
+                .hasAttribute("aria-expanded", "false");
+        assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:demo-sqlite:Inventory\"]")).not().isVisible();
+        assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:finance-sqlite:Budgets\"]")).isVisible();
+        assertThat(page.locator(".nav-section-toggle[data-section-key=\"derived\"]"))
+                .hasAttribute("aria-expanded", "false");
+        assertThat(page.locator("#derived-nav")).not().isVisible();
+
+        // 5. Navigating via location bar to an item inside a collapsed section expands and highlights it
+        page.locator("#ds-location-input").fill("ds://ui-test-cell/views/orders-pipeline");
+        page.locator("#ds-location-go-btn").click();
+        assertThat(page.locator("#grid-title")).hasText("View: orders-pipeline");
+        assertThat(page.locator("#edit-derived-btn")).isVisible();
+        assertThat(page.locator(".nav-section-toggle[data-section-key=\"derived\"]"))
+                .hasAttribute("aria-expanded", "true");
+        assertThat(page.locator("#derived-nav .nav-item[data-nav-key=\"views:orders-pipeline\"]")).isVisible();
+
+        // 6. Re-expanding demo-sqlite reveals its tables and clicking opens content with Edit Source
+        page.locator("#sql-nav .tree-group[data-group-key=\"sql:demo-sqlite\"] .nav-group-toggle").click();
+        assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:demo-sqlite:Inventory\"]")).isVisible();
+        page.locator("#sql-nav .nav-item[data-nav-key=\"sql:demo-sqlite:Inventory\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("demo-sqlite / Inventory");
+        assertThat(page.locator("#edit-sql-btn")).isVisible();
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
 }
 
 

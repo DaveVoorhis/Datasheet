@@ -135,12 +135,33 @@ function writeStorage(key, value) {
     }
 }
 
+function readStorageSet(key) {
+    try {
+        const raw = window.localStorage.getItem(key);
+        if (!raw) return new Set();
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+    } catch {
+        return new Set();
+    }
+}
+
+function writeStorageSet(key, setVal) {
+    try {
+        window.localStorage.setItem(key, JSON.stringify(Array.from(setVal)));
+    } catch {
+        // Ignore storage errors in restricted contexts
+    }
+}
+
 const state = {
     /** @type {any} */
     cellInfo: null,
     /** @type {any} */
     activeView: null, // { kind: 'sql'|'rest'|'rest-ops'|'endpoints'|'system'|'git'|'ds', id, table, meta }
     showSystemDatasources: readStorage("datasheet.showSystemDatasources", "false") === "true",
+    collapsedTreeSections: readStorageSet("datasheet.collapsedTreeSections"),
+    collapsedTreeGroups: readStorageSet("datasheet.collapsedTreeGroups"),
     sidebarCollapsed: readStorage("datasheet.sidebarCollapsed", "false") === "true",
     /** @type {any} */
     schema: null,
@@ -1364,18 +1385,18 @@ async function loadCellInfo(options = {}) {
                 isMutation: false
             });
             if (tRes.ok && tRes.data.tables.length > 0) {
-                await openSqlTable(firstDs, tRes.data.tables[0]);
+                await openSqlTable(firstDs, tRes.data.tables[0], { revealNav: false });
                 opened = true;
             }
         }
         if (!opened && data.derivedDatasources && data.derivedDatasources.length > 0) {
-            await openDerivedTable(data.derivedDatasources[0]);
+            await openDerivedTable(data.derivedDatasources[0], { revealNav: false });
             opened = true;
         }
         if (!opened && data.restDatasources && data.restDatasources.length > 0) {
             const firstRest = data.restDatasources[0];
             if (firstRest.resources && firstRest.resources.length > 0) {
-                await openRestResource(firstRest.id, firstRest.resources[0]);
+                await openRestResource(firstRest.id, firstRest.resources[0], { revealNav: false });
                 opened = true;
             }
         }
@@ -1386,6 +1407,128 @@ async function loadCellInfo(options = {}) {
         syncLocationBar({ force: false, recordHistory: false });
     }
     return true;
+}
+
+function getActiveDatasheetIdForTree() {
+    return state.cellInfo?.activeDatasheet?.id
+        || state.cellInfo?.datasheets?.find(d => d.active)?.id
+        || els.datasheetSelect?.value
+        || "default";
+}
+
+function treeGroupStorageKey(groupKey) {
+    return `${getActiveDatasheetIdForTree()}::${groupKey}`;
+}
+
+function isTreeGroupCollapsed(groupKey) {
+    return state.collapsedTreeGroups.has(treeGroupStorageKey(groupKey));
+}
+
+function setTreeGroupCollapsed(groupKey, collapsed) {
+    const fullKey = treeGroupStorageKey(groupKey);
+    if (collapsed) {
+        state.collapsedTreeGroups.add(fullKey);
+    } else {
+        state.collapsedTreeGroups.delete(fullKey);
+    }
+    writeStorageSet("datasheet.collapsedTreeGroups", state.collapsedTreeGroups);
+}
+
+function applyTreeGroupState(groupEl, toggleBtn, childrenEl, collapsed) {
+    groupEl.classList.toggle("is-collapsed", collapsed);
+    toggleBtn.setAttribute("aria-expanded", String(!collapsed));
+    childrenEl.classList.toggle("hidden", collapsed);
+}
+
+/**
+ * Renders a collapsible parent node in the sidebar tree for any multi-item source or repo.
+ */
+function buildCollapsibleNavGroup({ groupKey, titleText, titleAttr = null, badges = [], actions = [], children = [] }) {
+    const group = document.createElement("div");
+    group.className = "tree-group";
+    group.dataset.groupKey = groupKey;
+
+    const header = document.createElement("div");
+    header.className = "nav-group-header";
+
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "nav-group-toggle";
+
+    const caret = document.createElement("span");
+    caret.className = "tree-caret";
+    caret.setAttribute("aria-hidden", "true");
+    caret.textContent = "▾";
+    toggleBtn.appendChild(caret);
+
+    const title = document.createElement("span");
+    title.className = "nav-group-title";
+    title.textContent = titleText;
+    if (titleAttr) {
+        title.title = titleAttr;
+    }
+    toggleBtn.appendChild(title);
+    header.appendChild(toggleBtn);
+
+    if (badges.length > 0 || actions.length > 0) {
+        const actionsWrap = document.createElement("div");
+        actionsWrap.className = "nav-group-actions";
+        for (const el of badges) actionsWrap.appendChild(el);
+        for (const el of actions) actionsWrap.appendChild(el);
+        header.appendChild(actionsWrap);
+    }
+    group.appendChild(header);
+
+    const childrenEl = document.createElement("div");
+    childrenEl.className = "nav-group-children tree-children";
+    for (const child of children) {
+        childrenEl.appendChild(child);
+    }
+    group.appendChild(childrenEl);
+
+    const initialCollapsed = isTreeGroupCollapsed(groupKey);
+    applyTreeGroupState(group, toggleBtn, childrenEl, initialCollapsed);
+
+    toggleBtn.addEventListener("click", () => {
+        const nextCollapsed = !group.classList.contains("is-collapsed");
+        setTreeGroupCollapsed(groupKey, nextCollapsed);
+        applyTreeGroupState(group, toggleBtn, childrenEl, nextCollapsed);
+    });
+
+    return group;
+}
+
+function setTreeSectionCollapsed(sectionKey, collapsed) {
+    if (sectionKey === "system") {
+        state.showSystemDatasources = !collapsed;
+        writeStorage("datasheet.showSystemDatasources", String(state.showSystemDatasources));
+        syncSystemDatasourcesVisibility();
+        return;
+    }
+    if (collapsed) {
+        state.collapsedTreeSections.add(sectionKey);
+    } else {
+        state.collapsedTreeSections.delete(sectionKey);
+    }
+    writeStorageSet("datasheet.collapsedTreeSections", state.collapsedTreeSections);
+    syncTreeSectionsVisibility();
+}
+
+function syncTreeSectionsVisibility() {
+    document.querySelectorAll(".nav-section[data-section-key]").forEach(section => {
+        const key = section.dataset.sectionKey;
+        if (!key || key === "system") return;
+        const collapsed = state.collapsedTreeSections.has(key);
+        section.classList.toggle("is-collapsed", collapsed);
+        const toggleBtn = section.querySelector(".nav-section-toggle");
+        if (toggleBtn) {
+            toggleBtn.setAttribute("aria-expanded", String(!collapsed));
+        }
+        const body = section.querySelector(".nav-section-body");
+        if (body) {
+            body.classList.toggle("hidden", collapsed);
+        }
+    });
 }
 
 async function renderSidebar(info) {
@@ -1401,28 +1544,15 @@ async function renderSidebar(info) {
         els.sqlNav.appendChild(empty);
     }
     for (const ds of sqlSources) {
-        const group = document.createElement("div");
-        const header = document.createElement("div");
-        header.className = "nav-group-header";
-
-        const title = document.createElement("div");
-        title.className = "nav-group-title";
-        title.textContent = `${ds.id} (${ds.databaseProduct})`;
-        title.title = `${ds.id} (${ds.databaseProduct})`;
-        header.appendChild(title);
-
-        const actions = document.createElement("div");
-        actions.className = "nav-group-actions";
+        const actions = [];
         if (!ds.readOnly) {
             const addTableBtn = document.createElement("button");
             addTableBtn.className = "btn-mini";
             addTableBtn.textContent = "+ Table";
             addTableBtn.title = `Create a new table in ${ds.id}`;
             addTableBtn.addEventListener("click", () => openCreateTableModal(ds.id));
-            actions.appendChild(addTableBtn);
+            actions.push(addTableBtn);
         }
-        header.appendChild(actions);
-        group.appendChild(header);
 
         const tRes = await apiJson(`/api/v1/datasources/${encodeURIComponent(ds.id)}/tables`, {
             actionLabel: `List tables for ${ds.id}`,
@@ -1431,11 +1561,13 @@ async function renderSidebar(info) {
         });
         const tables = (tRes.ok && tRes.data.tables) ? tRes.data.tables : [];
         ds.tables = tables;
+
+        const children = [];
         if (tables.length === 0) {
             const empty = document.createElement("div");
             empty.className = "nav-empty";
             empty.textContent = tRes.networkError ? "Unavailable (offline)" : "No tables yet — click + Table";
-            group.appendChild(empty);
+            children.push(empty);
         }
         for (const table of tables) {
             const btn = document.createElement("button");
@@ -1443,9 +1575,15 @@ async function renderSidebar(info) {
             btn.dataset.navKey = `sql:${ds.id}:${table}`;
             btn.innerHTML = `<span>${escapeHtml(table)}</span><span class="col-type">SQL</span>`;
             btn.addEventListener("click", () => openSqlTable(ds.id, table));
-            group.appendChild(btn);
+            children.push(btn);
         }
-        els.sqlNav.appendChild(group);
+        els.sqlNav.appendChild(buildCollapsibleNavGroup({
+            groupKey: `sql:${ds.id}`,
+            titleText: `${ds.id} (${ds.databaseProduct})`,
+            titleAttr: `${ds.id} (${ds.databaseProduct})`,
+            actions,
+            children
+        }));
     }
 
     // 2. External REST Datasources
@@ -1458,23 +1596,14 @@ async function renderSidebar(info) {
         els.restNav.appendChild(empty);
     } else {
         for (const rs of restSources) {
-            const group = document.createElement("div");
-            const header = document.createElement("div");
-            header.className = "nav-group-header";
-
-            const title = document.createElement("div");
-            title.className = "nav-group-title";
-            title.textContent = `rest:${rs.id}`;
-            header.appendChild(title);
-            group.appendChild(header);
-
+            const children = [];
             for (const res of rs.resources || []) {
                 const btn = document.createElement("button");
                 btn.className = "nav-item";
                 btn.dataset.navKey = `rest:${rs.id}:${res.name}`;
                 btn.innerHTML = `<span>${escapeHtml(res.name)}</span><span class="col-type">REST</span>`;
                 btn.addEventListener("click", () => openRestResource(rs.id, res));
-                group.appendChild(btn);
+                children.push(btn);
             }
 
             if ((rs.operations || []).length > 0) {
@@ -1483,9 +1612,22 @@ async function renderSidebar(info) {
                 opsBtn.dataset.navKey = `rest-ops:${rs.id}:Operations`;
                 opsBtn.innerHTML = `<span>Operations</span><span class="col-type">${rs.operations.length} ops</span>`;
                 opsBtn.addEventListener("click", () => openRestOperationsGrid(rs));
-                group.appendChild(opsBtn);
+                children.push(opsBtn);
             }
-            els.restNav.appendChild(group);
+
+            if (children.length === 0) {
+                const empty = document.createElement("div");
+                empty.className = "nav-empty";
+                empty.textContent = "No resources defined";
+                children.push(empty);
+            }
+
+            els.restNav.appendChild(buildCollapsibleNavGroup({
+                groupKey: `rest:${rs.id}`,
+                titleText: `rest:${rs.id}`,
+                titleAttr: `rest:${rs.id}`,
+                children
+            }));
         }
     }
 
@@ -1500,28 +1642,15 @@ async function renderSidebar(info) {
             els.dsNav.appendChild(empty);
         } else {
             for (const ds of dsSources) {
-                const group = document.createElement("div");
-                const header = document.createElement("div");
-                header.className = "nav-group-header";
-
-                const title = document.createElement("div");
-                title.className = "nav-group-title";
-                title.textContent = ds.datasourceId || `ds:${ds.id}`;
-                title.title = `${ds.datasourceId || "ds:" + ds.id}${ds.resourceUri ? " · " + ds.resourceUri : ""}`;
-                header.appendChild(title);
-
-                const actions = document.createElement("div");
-                actions.className = "nav-group-actions";
+                const badges = [];
                 if (ds.readOnly) {
                     const roBadge = document.createElement("span");
                     roBadge.className = "ds-badge ro";
                     roBadge.textContent = "RO";
-                    actions.appendChild(roBadge);
+                    badges.push(roBadge);
                 }
 
-                header.appendChild(actions);
-                group.appendChild(header);
-
+                const children = [];
                 if (ds.resourceUri) {
                     const subUri = document.createElement("button");
                     subUri.type = "button";
@@ -1532,7 +1661,7 @@ async function renderSidebar(info) {
                         await copyText(ds.resourceUri);
                         showBanner("ok", `Copied ${ds.resourceUri}`);
                     });
-                    group.appendChild(subUri);
+                    children.push(subUri);
                 }
 
                 const tables = ds.tables || [];
@@ -1540,7 +1669,7 @@ async function renderSidebar(info) {
                     const empty = document.createElement("div");
                     empty.className = "nav-empty";
                     empty.textContent = "No tables available";
-                    group.appendChild(empty);
+                    children.push(empty);
                 }
                 for (const table of tables) {
                     const btn = document.createElement("button");
@@ -1548,9 +1677,15 @@ async function renderSidebar(info) {
                     btn.dataset.navKey = `ds:${ds.id}:${table}`;
                     btn.innerHTML = `<span>${escapeHtml(table)}</span><span class="col-type">DS</span>`;
                     btn.addEventListener("click", () => openDsTable(ds, table));
-                    group.appendChild(btn);
+                    children.push(btn);
                 }
-                els.dsNav.appendChild(group);
+                els.dsNav.appendChild(buildCollapsibleNavGroup({
+                    groupKey: `ds:${ds.id}`,
+                    titleText: ds.datasourceId || `ds:${ds.id}`,
+                    titleAttr: `${ds.datasourceId || "ds:" + ds.id}${ds.resourceUri ? " · " + ds.resourceUri : ""}`,
+                    badges,
+                    children
+                }));
             }
         }
     }
@@ -1566,24 +1701,9 @@ async function renderSidebar(info) {
             els.progNav.appendChild(empty);
         } else {
             for (const prog of progSources) {
-                const group = document.createElement("div");
-                const header = document.createElement("div");
-                header.className = "nav-group-header";
-
-                const title = document.createElement("div");
-                title.className = "nav-group-title";
-                title.textContent = `${prog.datasourceId || "prog:" + prog.id} (${prog.pluginName})`;
-                title.title = `${prog.datasourceId || "prog:" + prog.id} · ${prog.pluginName} (${prog.runtime || "jvm-inprocess"})`;
-                header.appendChild(title);
-
-                const actions = document.createElement("div");
-                actions.className = "nav-group-actions";
                 const rwBadge = document.createElement("span");
                 rwBadge.className = `ds-badge ${prog.readOnly ? "ro" : "ok"}`;
                 rwBadge.textContent = prog.readOnly ? "RO" : "RW";
-                actions.appendChild(rwBadge);
-                header.appendChild(actions);
-                group.appendChild(header);
 
                 const tRes = await apiJson(`/api/v1/programmatic/${encodeURIComponent(prog.id)}/tables`, {
                     actionLabel: `List tables for prog:${prog.id}`,
@@ -1597,11 +1717,13 @@ async function renderSidebar(info) {
                     rwBadge.className = `ds-badge ${prog.readOnly ? "ro" : "ok"}`;
                     rwBadge.textContent = prog.readOnly ? "RO" : "RW";
                 }
+
+                const children = [];
                 if (tables.length === 0) {
                     const empty = document.createElement("div");
                     empty.className = "nav-empty";
                     empty.textContent = tRes.ok ? "No tables exposed" : "Plugin unavailable";
-                    group.appendChild(empty);
+                    children.push(empty);
                 }
                 for (const table of tables) {
                     const btn = document.createElement("button");
@@ -1609,9 +1731,15 @@ async function renderSidebar(info) {
                     btn.dataset.navKey = `prog:${prog.id}:${table}`;
                     btn.innerHTML = `<span>${escapeHtml(table)}</span><span class="col-type">${prog.readOnly ? "RO" : "RW"}</span>`;
                     btn.addEventListener("click", () => openProgTable(prog, table));
-                    group.appendChild(btn);
+                    children.push(btn);
                 }
-                els.progNav.appendChild(group);
+                els.progNav.appendChild(buildCollapsibleNavGroup({
+                    groupKey: `prog:${prog.id}`,
+                    titleText: `${prog.datasourceId || "prog:" + prog.id} (${prog.pluginName})`,
+                    titleAttr: `${prog.datasourceId || "prog:" + prog.id} · ${prog.pluginName} (${prog.runtime || "jvm-inprocess"})`,
+                    badges: [rwBadge],
+                    children
+                }));
             }
         }
     }
@@ -1686,25 +1814,21 @@ async function renderSidebar(info) {
     // 6. Git-as-a-Database
     els.gitNav.innerHTML = "";
     for (const repo of info.gitRepos || []) {
-        const group = document.createElement("div");
-        const header = document.createElement("div");
-        header.className = "nav-group-header";
-
-        const title = document.createElement("div");
-        title.className = "nav-group-title";
-        title.textContent = `git:${repo}`;
-        header.appendChild(title);
-        group.appendChild(header);
-
+        const children = [];
         for (const vTable of ["Commits", "Branches", "Source_Files"]) {
             const btn = document.createElement("button");
             btn.className = "nav-item";
             btn.dataset.navKey = `git:${repo}:${vTable}`;
             btn.innerHTML = `<span>${vTable}</span><span class="col-type">GIT</span>`;
             btn.addEventListener("click", () => openGitTable(repo, vTable));
-            group.appendChild(btn);
+            children.push(btn);
         }
-        els.gitNav.appendChild(group);
+        els.gitNav.appendChild(buildCollapsibleNavGroup({
+            groupKey: `git:${repo}`,
+            titleText: `git:${repo}`,
+            titleAttr: `git:${repo}`,
+            children
+        }));
     }
 
     // 7. Active Cell Logic Hooks
@@ -1727,25 +1851,11 @@ async function renderSidebar(info) {
         els.systemNav.innerHTML = "";
         const sys = info.systemDatasource;
         if (sys) {
-            const group = document.createElement("div");
-            const header = document.createElement("div");
-            header.className = "nav-group-header";
-
-            const title = document.createElement("div");
-            title.className = "nav-group-title";
-            title.textContent = sys.id || "cell:system";
-            title.title = "Internal Cell system structures exposed as a datasource";
-            header.appendChild(title);
-
-            const actions = document.createElement("div");
-            actions.className = "nav-group-actions";
             const sysBadge = document.createElement("span");
             sysBadge.className = "ds-badge sys";
             sysBadge.textContent = "SYS";
-            actions.appendChild(sysBadge);
-            header.appendChild(actions);
-            group.appendChild(header);
 
+            const children = [];
             for (const tableMeta of sys.tables || []) {
                 const tableName = tableMeta.name;
                 const isEndpointsTable = tableName === "Endpoints";
@@ -1763,14 +1873,21 @@ async function renderSidebar(info) {
                         void openSystemTable(tableName, tableMeta);
                     }
                 });
-                group.appendChild(btn);
+                children.push(btn);
             }
-            els.systemNav.appendChild(group);
+            els.systemNav.appendChild(buildCollapsibleNavGroup({
+                groupKey: "system:cell:system",
+                titleText: sys.id || "cell:system",
+                titleAttr: "Internal Cell system structures exposed as a datasource",
+                badges: [sysBadge],
+                children
+            }));
         }
         syncSystemDatasourcesVisibility();
     }
 
-    highlightActiveNav();
+    syncTreeSectionsVisibility();
+    highlightActiveNav(false);
     if (typeof renderLocationDatalist === "function") {
         renderLocationDatalist(info);
     }
@@ -1783,15 +1900,49 @@ function syncSystemDatasourcesVisibility() {
     els.toggleSystemDsBtn.textContent = visible ? "Hide" : "Show";
     els.toggleSystemDsBtn.setAttribute("aria-expanded", String(visible));
     els.toggleSystemDsBtn.classList.toggle("active", visible);
+    const systemSection = document.getElementById("system-section");
+    if (systemSection) {
+        systemSection.classList.toggle("is-collapsed", !visible);
+        const sectionToggle = systemSection.querySelector(".nav-section-toggle");
+        if (sectionToggle) {
+            sectionToggle.setAttribute("aria-expanded", String(visible));
+        }
+    }
 }
 
-function highlightActiveNav() {
+function highlightActiveNav(reveal = false) {
+    const key = state.activeView
+        ? (state.activeView.kind === "derived"
+            ? `views:${state.activeView.id}`
+            : `${state.activeView.kind}:${state.activeView.id}:${state.activeView.table}`)
+        : "";
+    let matchedBtn = null;
     document.querySelectorAll(".nav-item").forEach(btn => {
-        const key = state.activeView
-            ? `${state.activeView.kind}:${state.activeView.id}:${state.activeView.table}`
-            : "";
-        btn.classList.toggle("active", btn.dataset.navKey === key);
+        const isActive = Boolean(key) && btn.dataset.navKey === key;
+        btn.classList.toggle("active", isActive);
+        if (isActive) {
+            matchedBtn = btn;
+        }
     });
+    if (reveal && matchedBtn) {
+        const groupEl = matchedBtn.closest(".tree-group[data-group-key]");
+        if (groupEl && groupEl.classList.contains("is-collapsed")) {
+            const gKey = groupEl.dataset.groupKey;
+            setTreeGroupCollapsed(gKey, false);
+            const gToggle = groupEl.querySelector(".nav-group-toggle");
+            const gChildren = groupEl.querySelector(".nav-group-children");
+            if (gToggle && gChildren) {
+                applyTreeGroupState(groupEl, gToggle, gChildren, false);
+            }
+        }
+        const sectionEl = matchedBtn.closest(".nav-section[data-section-key]");
+        if (sectionEl && sectionEl.classList.contains("is-collapsed")) {
+            const sKey = sectionEl.dataset.sectionKey;
+            if (sKey) {
+                setTreeSectionCollapsed(sKey, false);
+            }
+        }
+    }
 }
 
 function canInsertOrDeleteRows() {
@@ -2376,7 +2527,7 @@ async function openSqlTable(datasourceId, tableName, options = {}) {
     state.schema = null;
     resetPendingChanges();
     const restoreScroll = restoreViewStateOrDefault(state.activeView);
-    highlightActiveNav();
+    highlightActiveNav(options.revealNav !== false);
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
@@ -2398,7 +2549,7 @@ async function openDerivedTable(derivedSummary, options = {}) {
     state.schema = null;
     resetPendingChanges();
     const restoreScroll = restoreViewStateOrDefault(state.activeView);
-    highlightActiveNav();
+    highlightActiveNav(options.revealNav !== false);
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
@@ -2420,7 +2571,7 @@ async function openRestResource(restId, resourceMeta, options = {}) {
     state.schema = null;
     resetPendingChanges();
     const restoreScroll = restoreViewStateOrDefault(state.activeView);
-    highlightActiveNav();
+    highlightActiveNav(options.revealNav !== false);
     updateContextualControls();
 
     return await reloadActiveViewRows({ restoreScroll });
@@ -2441,7 +2592,7 @@ async function openDsTable(dsSummary, tableName, options = {}) {
     state.schema = null;
     resetPendingChanges();
     const restoreScroll = restoreViewStateOrDefault(state.activeView);
-    highlightActiveNav();
+    highlightActiveNav(options.revealNav !== false);
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
@@ -2463,7 +2614,7 @@ async function openProgTable(progSummary, tableName, options = {}) {
     state.schema = null;
     resetPendingChanges();
     const restoreScroll = restoreViewStateOrDefault(state.activeView);
-    highlightActiveNav();
+    highlightActiveNav(options.revealNav !== false);
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
@@ -2561,7 +2712,7 @@ async function openExposedResourceView(resourceSummary, options = {}) {
     state.pageInfo = null;
     resetPendingChanges();
     resetViewGridState();
-    highlightActiveNav();
+    highlightActiveNav(options.revealNav !== false);
     updateContextualControls();
     els.gridBar.classList.add("hidden");
     els.paginationBar.classList.add("hidden");
@@ -3055,7 +3206,7 @@ function openRestOperationsGrid(restSource, options = {}) {
     };
     resetPendingChanges();
     const restoreScroll = restoreViewStateOrDefault(state.activeView);
-    highlightActiveNav();
+    highlightActiveNav(options.revealNav !== false);
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
@@ -3150,7 +3301,7 @@ async function openEndpointsGrid(options = {}) {
     state.schema = null;
     resetPendingChanges();
     const restoreScroll = restoreViewStateOrDefault(state.activeView);
-    highlightActiveNav();
+    highlightActiveNav(options.revealNav !== false);
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
@@ -3178,7 +3329,7 @@ async function openSystemTable(tableName, tableMeta = null, options = {}) {
     state.schema = null;
     resetPendingChanges();
     const restoreScroll = restoreViewStateOrDefault(state.activeView);
-    highlightActiveNav();
+    highlightActiveNav(options.revealNav !== false);
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
@@ -3199,7 +3350,7 @@ async function openGitTable(repoName, virtualTable, options = {}) {
     state.schema = null;
     resetPendingChanges();
     const restoreScroll = restoreViewStateOrDefault(state.activeView);
-    highlightActiveNav();
+    highlightActiveNav(options.revealNav !== false);
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
@@ -10279,11 +10430,21 @@ els.trySendBtn.addEventListener("click", sendTryRequest);
 
 if (els.toggleSystemDsBtn) {
     els.toggleSystemDsBtn.addEventListener("click", () => {
-        state.showSystemDatasources = !state.showSystemDatasources;
-        writeStorage("datasheet.showSystemDatasources", String(state.showSystemDatasources));
-        syncSystemDatasourcesVisibility();
+        setTreeSectionCollapsed("system", Boolean(state.showSystemDatasources));
     });
 }
+document.querySelectorAll(".nav-section-toggle[data-section-key]").forEach(btn => {
+    btn.addEventListener("click", () => {
+        const key = btn.dataset.sectionKey;
+        if (!key) return;
+        if (key === "system") {
+            setTreeSectionCollapsed("system", Boolean(state.showSystemDatasources));
+        } else {
+            setTreeSectionCollapsed(key, !state.collapsedTreeSections.has(key));
+        }
+    });
+});
+syncTreeSectionsVisibility();
 syncSystemDatasourcesVisibility();
 
 // Connection Recovery Modal & Offline Indicators

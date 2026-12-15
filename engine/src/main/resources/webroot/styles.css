@@ -144,6 +144,12 @@ body {
     border: 1px solid rgba(56, 189, 248, 0.35);
 }
 
+.sidebar-tree {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
 .nav-section h2 {
     font-size: 11px;
     text-transform: uppercase;
@@ -156,11 +162,110 @@ body {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 6px;
     margin-bottom: 6px;
+}
+
+.nav-section.is-collapsed .nav-section-header {
+    margin-bottom: 0;
 }
 
 .nav-section-header h2 {
     margin: 0;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+}
+
+.nav-section-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    width: 100%;
+    min-width: 0;
+    background: transparent;
+    border: none;
+    padding: 2px 4px 2px 0;
+    border-radius: 4px;
+    font: inherit;
+    text-transform: inherit;
+    letter-spacing: inherit;
+    color: var(--muted);
+    cursor: pointer;
+    text-align: left;
+}
+
+.nav-section-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.nav-section-toggle:hover,
+.nav-section-toggle:focus-visible,
+.nav-section-toggle:hover .tree-caret,
+.nav-section-toggle:focus-visible .tree-caret {
+    color: var(--text);
+}
+
+.tree-caret {
+    display: inline-block;
+    width: 11px;
+    flex-shrink: 0;
+    text-align: center;
+    font-size: 11px;
+    line-height: 1;
+    color: var(--muted);
+    transition: transform 0.14s ease, color 0.14s ease;
+}
+
+[aria-expanded="false"] > .tree-caret {
+    transform: rotate(-90deg);
+}
+
+.tree-children {
+    margin-left: 5px;
+    padding-left: 9px;
+    border-left: 1px solid rgba(148, 163, 184, 0.16);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.hooks-list.tree-children {
+    gap: 8px;
+}
+
+.nav-group-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex: 1;
+    min-width: 0;
+    background: transparent;
+    border: none;
+    padding: 3px 4px 3px 0;
+    border-radius: 5px;
+    color: var(--muted);
+    cursor: pointer;
+    text-align: left;
+}
+
+.nav-group-toggle:hover,
+.nav-group-toggle:focus-visible {
+    background: rgba(148, 163, 184, 0.08);
+    color: var(--text);
+}
+
+.nav-group-toggle:hover .nav-group-title,
+.nav-group-toggle:focus-visible .nav-group-title,
+.nav-group-toggle:hover .tree-caret,
+.nav-group-toggle:focus-visible .tree-caret {
+    color: var(--text);
+}
+
+.tree-group.is-collapsed .nav-group-header {
+    margin-bottom: 2px;
 }
 
 .btn-mini {

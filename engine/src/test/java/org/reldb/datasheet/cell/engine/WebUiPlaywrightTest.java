@@ -563,18 +563,21 @@ class WebUiPlaywrightTest {
         page.locator("#expose-submit").click();
         assertThat(page.locator("#expose-resource-modal")).not().isVisible();
 
-        // Verify toolbar button and Shared via ds:// card reflect active sharing, without sidebar microbuttons
+        // Verify toolbar button and Shared via ds:// sidebar item reflect active sharing, without sidebar microbuttons
         assertThat(toolbarShareBtn).containsText("Shared ds://");
         assertThat(toolbarShareBtn).hasClass(Pattern.compile(".*\\bis-shared\\b.*"));
         assertThat(page.locator("#sql-nav .share-pill")).hasCount(0);
         assertThat(page.locator("#sql-nav .btn-icon")).hasCount(0);
         assertThat(page.locator("#edit-sql-btn")).isVisible();
 
-        Locator resourceCard = page.locator("#exposed-resources-nav .resource-card[data-resource-name=\"inv-shared\"]");
-        assertThat(resourceCard).isVisible();
-        assertThat(resourceCard).containsText("ds://ui-test-cell/resources/inv-shared");
-        assertThat(resourceCard).containsText("SQL · RW");
-        assertThat(resourceCard.locator("button[data-action=\"toggle\"]")).hasText("Disable");
+        Locator resourceNavItem = page.locator("#exposed-resources-nav .nav-item[data-resource-name=\"inv-shared\"]");
+        assertThat(resourceNavItem).isVisible();
+        assertThat(resourceNavItem).containsText("inv-shared");
+        assertThat(resourceNavItem).containsText("SQL · RW");
+        assertThat(page.locator("#exposed-resources-nav .resource-card")).hasCount(0);
+        assertThat(page.locator("#exposed-resources-nav .link-btn")).hasCount(0);
+        assertThat(page.locator("#exposed-resources-nav .btn-icon")).hasCount(0);
+        assertThat(page.locator("#exposed-resources-nav button[data-action]")).hasCount(0);
 
         // 2. Discover & link the shared ds:// resource via peer discovery in + Link modal
         page.locator("#link-ds-btn").click();
@@ -627,29 +630,48 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#banner")).containsText("Committed 1 row update(s)");
         assertEquals("99", page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"stock\"]").inputValue());
 
-        // 6. Edit exposed resource policy (RW -> RO -> RW) via the Edit modal
-        resourceCard.locator("button", new Locator.LocatorOptions().setHasText("Edit")).click();
+        // 6. Click Shared via ds:// sidebar item and manage via main content area buttons (Edit, Disable/Enable, Open, Unshare)
+        resourceNavItem.click();
+        assertThat(page.locator("#grid-title")).hasText("Shared ds:// · inv-shared");
+        assertThat(page.locator("#exposed-resource-view")).isVisible();
+        assertThat(page.locator("#exposed-detail-uri")).hasText("ds://ui-test-cell/resources/inv-shared");
+        assertThat(page.locator("#open-exposed-btn")).isVisible();
+        assertThat(page.locator("#edit-exposed-btn")).isVisible();
+        assertThat(page.locator("#toggle-exposed-btn")).isVisible();
+        assertThat(page.locator("#toggle-exposed-btn")).hasText("Disable");
+        assertThat(page.locator("#delete-exposed-btn")).isVisible();
+
+        // Edit exposed resource policy (RW -> RO -> RW) via main content area Edit button
+        page.locator("#edit-exposed-btn").click();
         assertThat(page.locator("#expose-resource-modal")).isVisible();
         assertThat(page.locator("#expose-modal-title")).containsText("Edit ds:// Resource");
         assertThat(page.locator("#expose-delete-btn")).isVisible();
         page.locator("#expose-mode-ro").click();
         page.locator("#expose-submit").click();
         assertThat(page.locator("#expose-resource-modal")).not().isVisible();
-        assertThat(resourceCard).containsText("SQL · RO");
+        assertThat(resourceNavItem).containsText("SQL · RO");
+        assertThat(page.locator("#exposed-detail-mode")).hasText("Read-Only");
 
-        resourceCard.locator("button", new Locator.LocatorOptions().setHasText("Edit")).click();
+        page.locator("#edit-exposed-btn").click();
         assertThat(page.locator("#expose-resource-modal")).isVisible();
         page.locator("#expose-mode-rw").click();
         page.locator("#expose-submit").click();
         assertThat(page.locator("#expose-resource-modal")).not().isVisible();
-        assertThat(resourceCard).containsText("SQL · RW");
+        assertThat(resourceNavItem).containsText("SQL · RW");
+        assertThat(page.locator("#exposed-detail-mode")).hasText("Read & Write");
 
-        // 7. Disable then re-enable exposed resource, and verify original SQL grid reflects persisted stock=99
-        Locator toggleBtn = resourceCard.locator("button[data-action=\"toggle\"]");
+        // 7. Disable then re-enable exposed resource via main content area button, open via SQL grid, and verify persisted stock=99
+        Locator toggleBtn = page.locator("#toggle-exposed-btn");
         toggleBtn.click();
         assertThat(toggleBtn).hasText("Enable");
+        assertThat(resourceNavItem).containsText("OFF");
         toggleBtn.click();
         assertThat(toggleBtn).hasText("Disable");
+
+        // 8. Delete/unshare via main content area Unshare button
+        page.locator("#delete-exposed-btn").click();
+        assertThat(page.locator("#banner")).containsText("Unshared ds:// resource 'inv-shared'");
+        assertThat(page.locator("#exposed-resources-nav .nav-item[data-resource-name=\"inv-shared\"]")).hasCount(0);
 
         page.locator("#sql-nav .nav-item[data-nav-key=\"sql:demo-sqlite:Inventory\"]").click();
         assertThat(page.locator("#grid-title")).hasText("demo-sqlite / Inventory");
@@ -2210,8 +2232,9 @@ class WebUiPlaywrightTest {
         page.locator("#git-nav .nav-item[data-nav-key=\"git:cell-logic:Branches\"]").click();
         assertThat(locationInput).hasValue("ds://ui-test-cell/git:cell-logic/Branches");
 
-        page.locator("#exposed-resources-nav .resource-card[data-resource-name=\"local-inv\"] button[data-action=\"open\"]")
-                .click();
+        page.locator("#exposed-resources-nav .nav-item[data-resource-name=\"local-inv\"]").click();
+        assertThat(page.locator("#exposed-resource-view")).isVisible();
+        page.locator("#open-exposed-btn").click();
         assertThat(page.locator("#grid-title")).hasText("demo-sqlite / Inventory");
         assertThat(locationInput).hasValue("ds://ui-test-cell/resources/local-inv/Inventory");
 

@@ -235,6 +235,23 @@ body {
     color: var(--accent);
 }
 
+.nav-item.is-disabled {
+    opacity: 0.65;
+}
+
+.nav-item-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+}
+
+.nav-item-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .hooks-list {
     display: flex;
     flex-direction: column;
@@ -266,6 +283,7 @@ body {
 .workspace.has-workspace-panel #params-bar,
 .workspace.has-workspace-panel #grid-bar,
 .workspace.has-workspace-panel #grid-container,
+.workspace.has-workspace-panel #exposed-resource-view,
 .workspace.has-workspace-panel #pagination-bar,
 .workspace.has-workspace-panel #try-drawer {
     display: none !important;
@@ -1603,142 +1621,84 @@ tr.virtual-spacer td {
     color: var(--accent);
 }
 
-.resource-card {
-    background: rgba(30, 41, 59, 0.72);
+.exposed-detail-view {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 20px;
+}
+
+.exposed-detail-card {
+    max-width: 760px;
+    background: var(--panel);
     border: 1px solid var(--border);
-    border-radius: 7px;
-    padding: 8px 10px;
-    margin-bottom: 8px;
+    border-radius: 10px;
+    padding: 20px;
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    font-size: 12px;
-    transition: border-color 0.14s ease;
+    gap: 16px;
 }
 
-.resource-card:hover {
-    border-color: rgba(56, 189, 248, 0.4);
-}
-
-.resource-card.is-disabled {
-    opacity: 0.62;
-}
-
-.resource-card-header {
+.exposed-detail-header {
     display: flex;
     justify-content: space-between;
-    align-items: center;
-    gap: 8px;
+    align-items: flex-start;
+    gap: 12px;
 }
 
-.resource-card-identity {
+.exposed-detail-identity {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 10px;
     min-width: 0;
 }
 
-.resource-card-title {
-    font-weight: 600;
+.exposed-detail-title {
+    margin: 0;
+    font-size: 16px;
     color: var(--text);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 
-.resource-kind-tag {
-    font-size: 10px;
+.exposed-detail-desc {
+    margin: 4px 0 0 0;
+    font-size: 12px;
     color: var(--muted);
-    letter-spacing: 0.03em;
-    flex-shrink: 0;
-    white-space: nowrap;
 }
 
-.resource-uri-chip {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    width: 100%;
-    background: var(--bg);
-    border: 1px solid rgba(51, 65, 85, 0.85);
-    border-radius: 5px;
-    padding: 4px 7px;
-    cursor: pointer;
-    text-align: left;
-    transition: border-color 0.14s ease, background 0.14s ease;
-}
-
-.resource-uri-chip:hover {
-    border-color: rgba(56, 189, 248, 0.5);
-    background: rgba(15, 23, 42, 0.95);
-}
-
-.resource-uri-chip.copied {
-    border-color: rgba(34, 197, 94, 0.55);
-}
-
-.resource-uri {
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 11px;
-    color: var(--accent);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    min-width: 0;
-}
-
-.resource-uri-copy-hint {
-    font-size: 10px;
-    color: var(--muted);
-    flex-shrink: 0;
-}
-
-.resource-uri-chip.copied .resource-uri-copy-hint {
-    color: #86efac;
-}
-
-.resource-card-footer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-}
-
-.resource-meta {
-    font-size: 11px;
-    color: var(--muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    min-width: 0;
-}
-
-.resource-card-links {
+.exposed-detail-badges {
     display: inline-flex;
     align-items: center;
-    gap: 2px;
+    gap: 6px;
     flex-shrink: 0;
 }
 
-.link-btn {
-    background: transparent;
-    border: none;
-    color: var(--muted);
+.exposed-meta-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 12px;
+}
+
+.exposed-meta-item {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.exposed-meta-label {
     font-size: 11px;
-    padding: 2px 5px;
-    border-radius: 4px;
-    cursor: pointer;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
 }
 
-.link-btn:hover {
-    color: var(--accent);
-    background: rgba(56, 189, 248, 0.1);
-}
-
-.link-btn.danger:hover {
-    color: #fca5a5;
-    background: rgba(239, 68, 68, 0.12);
+.exposed-meta-value {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text);
 }
 
 .ds-badge {

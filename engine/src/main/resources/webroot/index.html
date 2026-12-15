@@ -159,6 +159,10 @@
                 <button id="refresh-derived-btn" class="btn btn-secondary hidden" title="Recompute view from inputs">Recompute View</button>
                 <button id="edit-derived-btn" class="btn btn-secondary hidden" title="Edit view definition and materialization settings">Edit View</button>
                 <button id="edit-git-btn" class="btn btn-secondary hidden" title="Edit or rename Git repository">Edit Git</button>
+                <button id="open-exposed-btn" class="btn btn-primary hidden" title="Open this shared ds:// resource in the grid">Open</button>
+                <button id="edit-exposed-btn" class="btn btn-secondary hidden" title="Edit ds:// resource settings and included tables">Edit</button>
+                <button id="toggle-exposed-btn" class="btn btn-secondary hidden" title="Enable or disable ds:// resource">Disable</button>
+                <button id="delete-exposed-btn" class="btn btn-danger hidden" title="Unshare / delete this ds:// resource">Unshare</button>
                 <button id="manage-schema-btn" class="btn btn-secondary hidden" title="Rename/drop table or rename/drop columns">Schema</button>
                 <button id="add-column-btn" class="btn btn-secondary hidden" title="Add a new column via ALTER TABLE">+ Add Column</button>
                 <button id="add-row-btn" class="btn btn-secondary hidden" title="Insert a new row inline in the grid">+ Add Row</button>
@@ -207,6 +211,53 @@
                 <tbody id="grid-body"></tbody>
             </table>
         </div>
+
+        <section id="exposed-resource-view" class="exposed-detail-view hidden" aria-label="Shared ds:// Resource Details">
+            <div class="exposed-detail-card">
+                <div class="exposed-detail-header">
+                    <div class="exposed-detail-identity">
+                        <span id="exposed-detail-dot" class="status-dot on"></span>
+                        <div>
+                            <h3 id="exposed-detail-name" class="exposed-detail-title"></h3>
+                            <p id="exposed-detail-desc" class="exposed-detail-desc"></p>
+                        </div>
+                    </div>
+                    <div id="exposed-detail-badges" class="exposed-detail-badges"></div>
+                </div>
+
+                <div class="form-field">
+                    <span>Published ds:// URI</span>
+                    <div class="uri-preview-bar">
+                        <code id="exposed-detail-uri" class="uri-preview-code"></code>
+                        <button type="button" id="exposed-detail-copy-btn" class="btn-mini" title="Copy ds:// URI">Copy</button>
+                    </div>
+                </div>
+
+                <div class="exposed-meta-grid">
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Source Datasource</span>
+                        <span id="exposed-detail-source" class="exposed-meta-value"></span>
+                    </div>
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Access Mode</span>
+                        <span id="exposed-detail-mode" class="exposed-meta-value"></span>
+                    </div>
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">SQL Queries</span>
+                        <span id="exposed-detail-query" class="exposed-meta-value"></span>
+                    </div>
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Status</span>
+                        <span id="exposed-detail-status" class="exposed-meta-value"></span>
+                    </div>
+                </div>
+
+                <div class="form-field">
+                    <span id="exposed-detail-tables-label">Included Tables</span>
+                    <div id="exposed-detail-tables" class="table-chips"></div>
+                </div>
+            </div>
+        </section>
 
         <footer id="pagination-bar" class="pagination-bar hidden">
             <div class="pagination-left">

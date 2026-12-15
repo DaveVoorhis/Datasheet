@@ -295,6 +295,23 @@ const els = {
     refreshDerivedBtn: document.getElementById("refresh-derived-btn"),
     editDerivedBtn: document.getElementById("edit-derived-btn"),
     editGitBtn: document.getElementById("edit-git-btn"),
+    openExposedBtn: document.getElementById("open-exposed-btn"),
+    editExposedBtn: document.getElementById("edit-exposed-btn"),
+    toggleExposedBtn: document.getElementById("toggle-exposed-btn"),
+    deleteExposedBtn: document.getElementById("delete-exposed-btn"),
+    exposedResourceView: document.getElementById("exposed-resource-view"),
+    exposedDetailDot: document.getElementById("exposed-detail-dot"),
+    exposedDetailName: document.getElementById("exposed-detail-name"),
+    exposedDetailDesc: document.getElementById("exposed-detail-desc"),
+    exposedDetailBadges: document.getElementById("exposed-detail-badges"),
+    exposedDetailUri: document.getElementById("exposed-detail-uri"),
+    exposedDetailCopyBtn: document.getElementById("exposed-detail-copy-btn"),
+    exposedDetailSource: document.getElementById("exposed-detail-source"),
+    exposedDetailMode: document.getElementById("exposed-detail-mode"),
+    exposedDetailQuery: document.getElementById("exposed-detail-query"),
+    exposedDetailStatus: document.getElementById("exposed-detail-status"),
+    exposedDetailTablesLabel: document.getElementById("exposed-detail-tables-label"),
+    exposedDetailTables: document.getElementById("exposed-detail-tables"),
     manageSchemaBtn: document.getElementById("manage-schema-btn"),
     workspaceEl: document.querySelector(".workspace"),
     addColumnBtn: document.getElementById("add-column-btn"),
@@ -1316,6 +1333,18 @@ async function loadCellInfo(options = {}) {
             state.activeView.table = updated.id;
         }
     }
+    if (state.activeView && state.activeView.kind === "exposed") {
+        const updated = (data.exposedResources || []).find(
+            r => String(r.resourceName || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
+        );
+        if (updated) {
+            state.activeView.meta = updated;
+            state.activeView.table = updated.resourceName;
+            renderExposedResourceView(updated);
+        } else {
+            clearWorkspaceGrid();
+        }
+    }
 
     updateContextualControls();
     if (state.activeView) {
@@ -1627,111 +1656,20 @@ async function renderSidebar(info) {
             els.exposedResourcesNav.appendChild(empty);
         } else {
             for (const res of exposed) {
-                const card = document.createElement("div");
-                card.className = `resource-card${res.enabled ? "" : " is-disabled"}`;
-                card.dataset.resourceName = res.resourceName;
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = `nav-item${res.enabled ? "" : " is-disabled"}`;
+                btn.dataset.navKey = `exposed:${res.resourceName}:${res.resourceName}`;
+                btn.dataset.resourceName = res.resourceName;
+                btn.title = res.description
+                    ? `${res.resourceUri} — ${res.description}`
+                    : `${res.resourceUri} (${res.datasourceId})`;
 
-                const header = document.createElement("div");
-                header.className = "resource-card-header";
-
-                const identity = document.createElement("div");
-                identity.className = "resource-card-identity";
-                const dot = document.createElement("span");
-                dot.className = `status-dot ${res.enabled ? "on" : "off"}`;
-                dot.title = res.enabled ? "Active" : "Disabled";
-                identity.appendChild(dot);
-
-                const title = document.createElement("div");
-                title.className = "resource-card-title";
-                title.textContent = res.resourceName;
-                title.title = res.description || res.resourceName;
-                identity.appendChild(title);
-                header.appendChild(identity);
-
-                const tag = document.createElement("span");
-                tag.className = "resource-kind-tag";
-                tag.textContent = `${res.sourceKind || "SQL"} · ${res.readOnly ? "RO" : "RW"}`;
-                header.appendChild(tag);
-                card.appendChild(header);
-
-                const uriChip = document.createElement("button");
-                uriChip.type = "button";
-                uriChip.className = "resource-uri-chip";
-                uriChip.title = `Click to copy ${res.resourceUri}`;
-                uriChip.innerHTML = `
-                    <code class="resource-uri">${escapeHtml(res.resourceUri)}</code>
-                    <span class="resource-uri-copy-hint">Copy</span>
-                `;
-                uriChip.addEventListener("click", async () => {
-                    await copyText(res.resourceUri);
-                    uriChip.classList.add("copied");
-                    const hint = uriChip.querySelector(".resource-uri-copy-hint");
-                    if (hint) hint.textContent = "Copied";
-                    window.setTimeout(() => {
-                        uriChip.classList.remove("copied");
-                        if (hint) hint.textContent = "Copy";
-                    }, 1400);
-                    showBanner("ok", `Copied ${res.resourceUri}`);
-                });
-                card.appendChild(uriChip);
-
-                const footer = document.createElement("div");
-                footer.className = "resource-card-footer";
-
-                const meta = document.createElement("div");
-                meta.className = "resource-meta";
-                const tablesSummary = (res.includedTables && res.includedTables.length > 0)
-                    ? res.includedTables.join(", ")
-                    : `${(res.tables || []).length} table(s)`;
-                meta.textContent = `${res.datasourceId} · ${tablesSummary}`;
-                meta.title = `${res.datasourceId} · ${tablesSummary}`;
-                footer.appendChild(meta);
-
-                const links = document.createElement("div");
-                links.className = "resource-card-links";
-
-                const openBtn = document.createElement("button");
-                openBtn.type = "button";
-                openBtn.className = "link-btn";
-                openBtn.dataset.action = "open";
-                openBtn.textContent = "Open";
-                openBtn.title = `Open ${res.resourceUri}`;
-                openBtn.addEventListener("click", () => {
-                    if (typeof navigateToDsUri === "function") {
-                        void navigateToDsUri(res.resourceUri);
-                    }
-                });
-                links.appendChild(openBtn);
-
-                const editBtn = document.createElement("button");
-                editBtn.type = "button";
-                editBtn.className = "link-btn";
-                editBtn.textContent = "Edit";
-                editBtn.title = `Edit ${res.resourceName}`;
-                editBtn.addEventListener("click", () => void openEditExposedResourceModal(res));
-                links.appendChild(editBtn);
-
-                const toggleBtn = document.createElement("button");
-                toggleBtn.type = "button";
-                toggleBtn.className = "link-btn";
-                toggleBtn.dataset.action = "toggle";
-                toggleBtn.textContent = res.enabled ? "Disable" : "Enable";
-                toggleBtn.title = res.enabled ? "Disable ds:// resource" : "Enable ds:// resource";
-                toggleBtn.addEventListener("click", () => void toggleExposedResourceEnabled(res));
-                links.appendChild(toggleBtn);
-
-                const removeBtn = document.createElement("button");
-                removeBtn.type = "button";
-                removeBtn.className = "link-btn danger";
-                removeBtn.textContent = "×";
-                removeBtn.title = `Unshare ${res.resourceName}`;
-                removeBtn.addEventListener("click", () => void unexposeResource(res.resourceName));
-                links.appendChild(removeBtn);
-
-                footer.appendChild(links);
-                card.appendChild(footer);
-
-                els.exposedResourcesNav.appendChild(card);
+                const modeText = `${res.sourceKind || "SQL"} · ${res.readOnly ? "RO" : "RW"}`;
+                const statusBadge = res.enabled ? "" : `<span class="ds-badge ro">OFF</span>`;
+                btn.innerHTML = `<span class="nav-item-label"><span class="status-dot ${res.enabled ? "on" : "off"}"></span><span class="nav-item-text">${escapeHtml(res.resourceName)}</span></span><span class="nav-item-badges">${statusBadge}<span class="col-type">${escapeHtml(modeText)}</span></span>`;
+                btn.addEventListener("click", () => void openExposedResourceView(res));
+                els.exposedResourcesNav.appendChild(btn);
             }
         }
     }
@@ -1904,6 +1842,7 @@ function updateContextualControls() {
     const isProg = Boolean(state.activeView && state.activeView.kind === "prog");
     const isDerived = Boolean(state.activeView && state.activeView.kind === "derived");
     const isGit = Boolean(state.activeView && state.activeView.kind === "git");
+    const isExposed = Boolean(state.activeView && state.activeView.kind === "exposed");
     if (els.editSqlBtn) {
         els.editSqlBtn.classList.toggle("hidden", !isSql);
     }
@@ -1929,6 +1868,35 @@ function updateContextualControls() {
     }
     if (els.editGitBtn) {
         els.editGitBtn.classList.toggle("hidden", !isGit);
+    }
+    if (els.openExposedBtn) {
+        els.openExposedBtn.classList.toggle("hidden", !isExposed);
+    }
+    if (els.editExposedBtn) {
+        els.editExposedBtn.classList.toggle("hidden", !isExposed);
+    }
+    if (els.toggleExposedBtn) {
+        els.toggleExposedBtn.classList.toggle("hidden", !isExposed);
+        if (isExposed) {
+            const enabled = state.activeView?.meta?.enabled !== false;
+            els.toggleExposedBtn.textContent = enabled ? "Disable" : "Enable";
+            els.toggleExposedBtn.title = enabled ? "Disable ds:// resource" : "Enable ds:// resource";
+        }
+    }
+    if (els.deleteExposedBtn) {
+        els.deleteExposedBtn.classList.toggle("hidden", !isExposed);
+    }
+    if (els.exposedResourceView) {
+        els.exposedResourceView.classList.toggle("hidden", !isExposed);
+    }
+    if (els.gridContainer) {
+        els.gridContainer.classList.toggle("hidden", isExposed);
+    }
+    if (els.refreshBtn) {
+        els.refreshBtn.classList.toggle("hidden", isExposed);
+    }
+    if (els.commitBtn) {
+        els.commitBtn.classList.toggle("hidden", isExposed);
     }
     if (els.manageSchemaBtn) {
         els.manageSchemaBtn.classList.toggle("hidden", !canAddColumns());
@@ -2350,6 +2318,15 @@ function updateActiveSubtitle() {
         const directUri = `ds://${state.cellInfo.cellId}/git:${id}/${table}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${table}` : directUri));
         appendText(`· Git-as-a-Database · ${state.rows.length} rows`);
+    } else if (kind === "exposed") {
+        const res = meta || {};
+        const uri = res.resourceUri || `ds://${state.cellInfo.cellId}/resources/${id}`;
+        els.gridSubtitle.appendChild(createSubtitleUriChip(uri));
+        appendText(`· ${res.datasourceId || ""} · ${res.sourceKind || "SQL"} · ${res.readOnly ? "RO" : "RW"}`);
+        const statusBadge = document.createElement("span");
+        statusBadge.className = `ds-badge ${res.enabled ? "ok" : "ro"}`;
+        statusBadge.textContent = res.enabled ? "Active" : "Disabled";
+        els.gridSubtitle.appendChild(statusBadge);
     }
     if (typeof syncLocationBar === "function") {
         syncLocationBar({ force: false });
@@ -2491,6 +2468,108 @@ async function openProgTable(progSummary, tableName, options = {}) {
     els.paramsBar.classList.add("hidden");
 
     return await reloadActiveViewRows({ restoreScroll });
+}
+
+function renderExposedResourceView(res) {
+    if (!res) return;
+    els.gridTitle.textContent = `Shared ds:// · ${res.resourceName}`;
+    if (els.exposedDetailDot) {
+        els.exposedDetailDot.className = `status-dot ${res.enabled ? "on" : "off"}`;
+    }
+    if (els.exposedDetailName) {
+        els.exposedDetailName.textContent = res.resourceName;
+    }
+    if (els.exposedDetailDesc) {
+        els.exposedDetailDesc.textContent = res.description || "No description provided.";
+    }
+    if (els.exposedDetailBadges) {
+        els.exposedDetailBadges.innerHTML = "";
+        const kindBadge = document.createElement("span");
+        kindBadge.className = "ds-badge";
+        kindBadge.textContent = `${res.sourceKind || "SQL"} · ${res.readOnly ? "RO" : "RW"}`;
+        els.exposedDetailBadges.appendChild(kindBadge);
+
+        const statusBadge = document.createElement("span");
+        statusBadge.className = `ds-badge ${res.enabled ? "ok" : "ro"}`;
+        statusBadge.textContent = res.enabled ? "Active" : "Disabled";
+        els.exposedDetailBadges.appendChild(statusBadge);
+    }
+    if (els.exposedDetailUri) {
+        els.exposedDetailUri.textContent = res.resourceUri || "";
+    }
+    if (els.exposedDetailSource) {
+        els.exposedDetailSource.textContent = res.datasourceId || "-";
+    }
+    if (els.exposedDetailMode) {
+        els.exposedDetailMode.textContent = res.readOnly ? "Read-Only" : "Read & Write";
+    }
+    if (els.exposedDetailQuery) {
+        els.exposedDetailQuery.textContent = res.allowQuery ? "Allowed" : "Disabled";
+    }
+    if (els.exposedDetailStatus) {
+        els.exposedDetailStatus.textContent = res.enabled ? "Active (discoverable & addressable)" : "Disabled";
+    }
+    if (els.exposedDetailTablesLabel) {
+        const hasSubset = Array.isArray(res.includedTables) && res.includedTables.length > 0;
+        els.exposedDetailTablesLabel.textContent = hasSubset
+            ? "Included Tables"
+            : "Included Tables (All tables in datasource)";
+    }
+    if (els.exposedDetailTables) {
+        els.exposedDetailTables.innerHTML = "";
+        const tables = (Array.isArray(res.includedTables) && res.includedTables.length > 0)
+            ? res.includedTables
+            : (Array.isArray(res.tables) ? res.tables : []);
+        if (tables.length === 0) {
+            const hint = document.createElement("span");
+            hint.className = "form-hint";
+            hint.textContent = `No tables available in ${res.datasourceId || "datasource"}.`;
+            els.exposedDetailTables.appendChild(hint);
+        } else {
+            for (const table of tables) {
+                const chip = document.createElement("button");
+                chip.type = "button";
+                chip.className = "table-chip";
+                chip.textContent = table;
+                chip.title = `Open ${res.resourceUri}/${table}`;
+                chip.addEventListener("click", () => {
+                    if (typeof navigateToDsUri === "function") {
+                        void navigateToDsUri(`${res.resourceUri}/${table}`);
+                    }
+                });
+                els.exposedDetailTables.appendChild(chip);
+            }
+        }
+    }
+}
+
+async function openExposedResourceView(resourceSummary, options = {}) {
+    if (!resourceSummary) return false;
+    closeAllWorkspacePanels();
+    if (typeof closeLookupDropdown === "function") closeLookupDropdown();
+    saveCurrentViewState();
+    clearBanner();
+    state.activeView = {
+        kind: "exposed",
+        id: resourceSummary.resourceName,
+        table: resourceSummary.resourceName,
+        meta: resourceSummary,
+        displayUri: options.displayUri || null
+    };
+    state.schema = null;
+    state.rows = [];
+    state.pageInfo = null;
+    resetPendingChanges();
+    resetViewGridState();
+    highlightActiveNav();
+    updateContextualControls();
+    els.gridBar.classList.add("hidden");
+    els.paginationBar.classList.add("hidden");
+    els.pluginStrip.classList.add("hidden");
+    els.paramsBar.classList.add("hidden");
+    renderExposedResourceView(resourceSummary);
+    updateActiveSubtitle();
+    return true;
 }
 
 async function reloadActiveViewRows(options = {}) {
@@ -2791,6 +2870,16 @@ async function reloadActiveViewRows(options = {}) {
         updateActiveSubtitle();
         state.pageInfo = null;
         renderAndRestore(false);
+        return true;
+    } else if (kind === "exposed") {
+        const latest = (state.cellInfo?.exposedResources || []).find(
+            r => String(r.resourceName || "").toLowerCase() === String(id || "").toLowerCase()
+        ) || meta;
+        if (latest) {
+            state.activeView.meta = latest;
+            renderExposedResourceView(latest);
+        }
+        updateActiveSubtitle();
         return true;
     }
     return false;
@@ -6539,7 +6628,15 @@ async function unexposeResource(resourceName) {
     if (els.exposeModal && !els.exposeModal.classList.contains("hidden") && state.exposeEditingName === resourceName) {
         closeWorkspacePanel(els.exposeModal);
     }
-    await loadCellInfo();
+    const wasActiveExposed = Boolean(
+        state.activeView &&
+        state.activeView.kind === "exposed" &&
+        String(state.activeView.id || "").toLowerCase() === String(resourceName || "").toLowerCase()
+    );
+    if (wasActiveExposed) {
+        clearWorkspaceGrid({ syncLocation: false });
+    }
+    await loadCellInfo({ autoOpenDefault: wasActiveExposed });
     showBanner("ok", `Unshared ds:// resource '${resourceName}'.`);
 }
 
@@ -9654,6 +9751,59 @@ if (els.editGitBtn) {
         }
     });
 }
+if (els.openExposedBtn) {
+    els.openExposedBtn.addEventListener("click", () => {
+        if (state.activeView && state.activeView.kind === "exposed") {
+            const current = (state.cellInfo?.exposedResources || []).find(
+                r => String(r.resourceName || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
+            ) || state.activeView.meta;
+            if (current && typeof navigateToDsUri === "function") {
+                void navigateToDsUri(current.resourceUri);
+            }
+        }
+    });
+}
+if (els.editExposedBtn) {
+    els.editExposedBtn.addEventListener("click", () => {
+        if (state.activeView && state.activeView.kind === "exposed") {
+            const current = (state.cellInfo?.exposedResources || []).find(
+                r => String(r.resourceName || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
+            ) || state.activeView.meta;
+            if (current) void openEditExposedResourceModal(current);
+        }
+    });
+}
+if (els.toggleExposedBtn) {
+    els.toggleExposedBtn.addEventListener("click", () => {
+        if (state.activeView && state.activeView.kind === "exposed") {
+            const current = (state.cellInfo?.exposedResources || []).find(
+                r => String(r.resourceName || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
+            ) || state.activeView.meta;
+            if (current) void toggleExposedResourceEnabled(current);
+        }
+    });
+}
+if (els.deleteExposedBtn) {
+    els.deleteExposedBtn.addEventListener("click", () => {
+        if (state.activeView && state.activeView.kind === "exposed") {
+            void unexposeResource(state.activeView.id);
+        }
+    });
+}
+if (els.exposedDetailCopyBtn) {
+    els.exposedDetailCopyBtn.addEventListener("click", async () => {
+        const uri = els.exposedDetailUri?.textContent || "";
+        if (!uri) return;
+        await copyText(uri);
+        els.exposedDetailCopyBtn.textContent = "Copied";
+        window.setTimeout(() => {
+            if (els.exposedDetailCopyBtn) {
+                els.exposedDetailCopyBtn.textContent = "Copy";
+            }
+        }, 1200);
+        showBanner("ok", `Copied ${uri}`);
+    });
+}
 if (els.manageSchemaBtn) {
     els.manageSchemaBtn.addEventListener("click", () => openSchemaModal("structure"));
 }
@@ -10794,6 +10944,9 @@ function getCurrentResourceUri() {
     if (kind === "prog") {
         const exposed = findExposedForDatasource(`prog:${id}`, table).find(r => r.enabled);
         return exposed ? `${exposed.resourceUri}/${table}` : `ds://${cellId}/prog:${id}/${table}`;
+    }
+    if (kind === "exposed") {
+        return meta?.resourceUri || `ds://${cellId}/resources/${id}`;
     }
     return `ds://${cellId}/datasheets/${state.cellInfo.activeDatasheet?.id || "default"}`;
 }

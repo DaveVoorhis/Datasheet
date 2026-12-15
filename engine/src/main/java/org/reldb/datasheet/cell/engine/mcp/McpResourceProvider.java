@@ -15,6 +15,9 @@ import org.reldb.datasheet.cell.engine.endpoint.EndpointRegistry;
 import org.reldb.datasheet.cell.engine.endpoint.OpenApiGenerator;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
+import org.reldb.datasheet.cell.engine.file.FileDataService;
+import org.reldb.datasheet.cell.engine.file.FileDatasourceCatalog;
+import org.reldb.datasheet.cell.engine.file.FileDatasourceConfig;
 import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
@@ -69,6 +72,10 @@ public class McpResourceProvider {
     private volatile ProgrammaticDatasourceCatalog programmaticCatalog;
     @Setter
     private volatile ProgrammaticDataService programmaticDataService;
+    @Setter
+    private volatile FileDatasourceCatalog fileCatalog;
+    @Setter
+    private volatile FileDataService fileDataService;
 
     public List<Map<String, Object>> listResources() {
         String cellId = config.cellId();
@@ -127,6 +134,18 @@ public class McpResourceProvider {
                 try {
                     for (String table : programmaticDataService.listTables(prog.id())) {
                         addTableResources(resources, cellId, prog.fullDatasourceId(), table, "PROGRAMMATIC");
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        }
+
+        // CSV & Excel file datasources
+        if (fileCatalog != null && fileDataService != null) {
+            for (FileDatasourceConfig fileCfg : fileCatalog.listConfigs()) {
+                try {
+                    for (String table : fileDataService.listTables(fileCfg.id())) {
+                        addTableResources(resources, cellId, fileCfg.fullDatasourceId(), table, "FILE");
                     }
                 } catch (Exception ignored) {
                 }
@@ -229,6 +248,8 @@ public class McpResourceProvider {
             info.put("derivedDatasources", derivedCatalog.listSummaries());
             info.put("exposedResources", exposedResourceService.listSummaries(config.cellId()));
             info.put("dsDatasources", externalDsCatalog.listSummaries());
+            info.put("programmaticDatasources", programmaticCatalog != null ? programmaticCatalog.listSummaries() : List.of());
+            info.put("fileDatasources", fileCatalog != null ? fileCatalog.listSummaries() : List.of());
             info.put("datasourceRenames", datasheetManager.listDatasourceRenames());
             info.put("endpoints", endpointRegistry.listAll());
             info.put("gitRepos", gitManager.listRepositories());

@@ -145,6 +145,17 @@ class CellUriTest {
     }
 
     @Test
+    void parsesFileUri() {
+        CellUri uri = CellUri.parse("ds://local-cell/file:sales-csv/sales");
+        assertEquals("local-cell", uri.getCellId());
+        assertTrue(uri.isFileUri());
+        assertEquals("sales-csv", uri.getFileDatasourceId());
+        assertEquals("file:sales-csv", uri.getDatasourceId());
+        assertEquals("sales", uri.getTableName());
+        assertEquals(uri, CellUri.forFileTable("local-cell", "sales-csv", "sales"));
+    }
+
+    @Test
     void rejectsNonDatasheetScheme() {
         assertThrows(IllegalArgumentException.class, () -> CellUri.parse("http://localhost/table"));
     }

@@ -49,6 +49,10 @@ import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
 import org.reldb.datasheet.cell.engine.execution.PluginHook;
 import org.reldb.datasheet.cell.engine.execution.WorkerPoolRegistry;
+import org.reldb.datasheet.cell.engine.file.FileDataService;
+import org.reldb.datasheet.cell.engine.file.FileDatasourceCatalog;
+import org.reldb.datasheet.cell.engine.file.FileDatasourceConfig;
+import org.reldb.datasheet.cell.engine.file.FileDatasourceFormat;
 import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.iam.IamContext;
@@ -174,6 +178,10 @@ public class CellRouter {
     private volatile ProgrammaticDatasourceCatalog programmaticCatalog;
     @Setter
     private volatile ProgrammaticDataService programmaticDataService;
+    @Setter
+    private volatile FileDatasourceCatalog fileCatalog;
+    @Setter
+    private volatile FileDataService fileDataService;
     @Setter
     private volatile DatasheetTypeService typeService;
     @Setter
@@ -391,6 +399,26 @@ public class CellRouter {
         router.put("/api/v1/programmatic/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdateProgrammaticRow), false);
         router.delete("/api/v1/programmatic/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleDeleteProgrammaticRow), false);
         router.post("/api/v1/programmatic/:id/query").blockingHandler(blocking(this::handleQueryProgrammatic), false);
+
+        // --- CSV & Excel File Datasources (file:<id>) Surface ---
+        router.get("/api/v1/files").blockingHandler(blocking(this::handleListFileDatasources), false);
+        router.get("/api/v1/files/browse").blockingHandler(blocking(this::handleBrowseFiles), false);
+        router.get("/api/v1/files/probe").blockingHandler(blocking(this::handleProbeFile), false);
+        router.post("/api/v1/files/probe").blockingHandler(blocking(this::handleProbeFile), false);
+        router.post("/api/v1/files").blockingHandler(blocking(this::handleRegisterFileDatasource), false);
+        router.get("/api/v1/files/:id/config").blockingHandler(blocking(this::handleGetFileConfig), false);
+        router.post("/api/v1/files/:id/rename").blockingHandler(blocking(this::handleRenameFileDatasource), false);
+        router.patch("/api/v1/files/:id").blockingHandler(blocking(this::handleUpdateFileDatasource), false);
+        router.put("/api/v1/files/:id").blockingHandler(blocking(this::handleUpdateFileDatasource), false);
+        router.delete("/api/v1/files/:id").blockingHandler(blocking(this::handleUnregisterFileDatasource), false);
+        router.get("/api/v1/files/:id/tables").blockingHandler(blocking(this::handleListFileTables), false);
+        router.get("/api/v1/files/:id/tables/:table/schema").blockingHandler(blocking(this::handleFileSchema), false);
+        router.post("/api/v1/files/:id/tables/:table/columns").blockingHandler(blocking(this::handleAddFileColumn), false);
+        router.get("/api/v1/files/:id/tables/:table/rows").blockingHandler(blocking(this::handleListFileRows), false);
+        router.post("/api/v1/files/:id/tables/:table/rows").blockingHandler(blocking(this::handleInsertFileRow), false);
+        router.patch("/api/v1/files/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdateFileRow), false);
+        router.put("/api/v1/files/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdateFileRow), false);
+        router.delete("/api/v1/files/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleDeleteFileRow), false);
 
         // --- System Datasource (cell:system) Surface ---
         router.get("/api/v1/system/tables").blockingHandler(blocking(this::handleListSystemTables), false);
@@ -639,6 +667,7 @@ public class CellRouter {
         info.put("exposedResources", exposedResourceService.listSummaries(config.cellId()));
         info.put("dsDatasources", externalDsCatalog.listSummaries());
         info.put("programmaticDatasources", buildProgrammaticSummaries());
+        info.put("fileDatasources", buildFileSummaries());
         info.put("datasourceRenames", datasheetManager.listDatasourceRenames());
         info.put("endpoints", endpointRegistry.listAll());
         info.put("openapiUrl", "/api/v1/endpoints/openapi.json");
@@ -1153,6 +1182,10 @@ public class CellRouter {
         executeScopedRename(ctx, "PROGRAMMATIC", ctx.pathParam("id"));
     }
 
+    private void handleRenameFileDatasource(RoutingContext ctx) {
+        executeScopedRename(ctx, "FILE", ctx.pathParam("id"));
+    }
+
     private void handleRenameDerivedDatasource(RoutingContext ctx) {
         executeScopedRename(ctx, "VIEW", ctx.pathParam("id"));
     }
@@ -1243,6 +1276,9 @@ public class CellRouter {
         }
         if (lower.startsWith("prog:")) {
             return rejectIfDatasourceRenamed(ctx, "PROGRAMMATIC", fullDatasourceId);
+        }
+        if (lower.startsWith("file:")) {
+            return rejectIfDatasourceRenamed(ctx, "FILE", fullDatasourceId);
         }
         if (lower.startsWith("git:")) {
             return rejectIfDatasourceRenamed(ctx, "GIT", fullDatasourceId);
@@ -3526,6 +3562,428 @@ public class CellRouter {
         } catch (Exception e) {
             sendResourceException(ctx, e, 502);
         }
+    }
+
+    // ==================== CSV & Excel File Datasources (file:<id>) ====================
+
+    private List<Map<String, Object>> buildFileSummaries() {
+        if (fileCatalog == null) {
+            return List.of();
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (FileDatasourceConfig cfg : fileCatalog.listConfigs()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", cfg.id());
+            item.put("datasourceId", cfg.fullDatasourceId());
+            item.put("filePath", cfg.filePath());
+            item.put("resolvedPath", fileCatalog.resolveFilePath(cfg).toString());
+            String fmtName = cfg.effectiveFormat().name();
+            try {
+                fmtName = fileCatalog.resolveFormat(cfg).name();
+            } catch (Exception ignored) {
+            }
+            item.put("format", fmtName);
+            item.put("configuredFormat", cfg.effectiveFormat().name());
+            item.put("configuredReadOnly", cfg.readOnly());
+            item.put("hasHeader", cfg.effectiveHasHeader());
+            item.put("delimiter", cfg.delimiter() == null ? "," : cfg.delimiter());
+            item.put("charset", cfg.effectiveCharset().name());
+            item.put("primaryKeyColumn", cfg.primaryKeyColumn());
+            item.put("tableName", cfg.tableName());
+            item.put("sheetName", cfg.sheetName());
+            item.put("description", cfg.description());
+            boolean ro = cfg.readOnly();
+            if (fileDataService != null) {
+                try {
+                    ro = fileDataService.isReadOnly(cfg.id());
+                    item.put("tables", fileDataService.listTables(cfg.id()));
+                } catch (Exception e) {
+                    item.put("tables", List.of());
+                    item.put("probeError", e.getMessage());
+                }
+            }
+            item.put("readOnly", ro);
+            item.put("supportsQuery", false);
+            out.add(item);
+        }
+        return out;
+    }
+
+    private void handleListFileDatasources(RoutingContext ctx) {
+        JsonSupport.sendJson(ctx, 200, Map.of("fileDatasources", buildFileSummaries()));
+    }
+
+    private void handleBrowseFiles(RoutingContext ctx) {
+        try {
+            iamService.requireAdmin();
+            if (fileDataService == null) {
+                JsonSupport.sendError(ctx, 500, "File datasources are unavailable");
+                return;
+            }
+            String dir = ctx.request().getParam("dir");
+            JsonSupport.sendJson(ctx, 200, fileDataService.browseDirectory(dir));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 500);
+        }
+    }
+
+    private void handleProbeFile(RoutingContext ctx) {
+        try {
+            iamService.requireAdmin();
+            if (fileDataService == null) {
+                JsonSupport.sendError(ctx, 500, "File datasources are unavailable");
+                return;
+            }
+            String filePath;
+            String rawFormat;
+            String contentBase64 = null;
+            String uploadedName = null;
+            if (HttpMethod.POST.equals(ctx.request().method())) {
+                JsonNode body = JsonSupport.readBodyTree(ctx);
+                filePath = textOrNull(body, "filePath");
+                rawFormat = textOrNull(body, "format");
+                contentBase64 = textOrNull(body, "contentBase64");
+                uploadedName = textOrNull(body, "fileName");
+            } else {
+                filePath = ctx.request().getParam("filePath");
+                rawFormat = ctx.request().getParam("format");
+            }
+            FileDatasourceFormat format = rawFormat == null || rawFormat.isBlank()
+                    ? FileDatasourceFormat.AUTO
+                    : FileDatasourceFormat.valueOf(rawFormat.trim().toUpperCase());
+            JsonSupport.sendJson(ctx, 200, fileDataService.probeFile(filePath, format, contentBase64, uploadedName));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 500);
+        }
+    }
+
+    private void handleRegisterFileDatasource(RoutingContext ctx) {
+        try {
+            iamService.requireAdmin();
+            if (fileCatalog == null || fileDataService == null) {
+                JsonSupport.sendError(ctx, 500, "File datasources are unavailable");
+                return;
+            }
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String id = firstText(body, "id");
+            String filePath = textOrNull(body, "filePath");
+            String contentBase64 = textOrNull(body, "contentBase64");
+            String uploadedName = textOrNull(body, "fileName");
+            if (contentBase64 != null) {
+                String targetName = uploadedName != null ? uploadedName : (filePath != null ? filePath : (id + ".csv"));
+                filePath = fileDataService.saveUploadedFile(targetName, contentBase64);
+            }
+            String rawFormat = textOrNull(body, "format");
+            FileDatasourceFormat format = rawFormat == null
+                    ? FileDatasourceFormat.AUTO
+                    : FileDatasourceFormat.valueOf(rawFormat.trim().toUpperCase());
+            boolean readOnly = body.path("readOnly").asBoolean(false);
+            Boolean hasHeader = body.has("hasHeader") && !body.get("hasHeader").isNull()
+                    ? body.get("hasHeader").asBoolean()
+                    : Boolean.TRUE;
+            String delimiter = body.has("delimiter") && !body.get("delimiter").isNull()
+                    ? body.get("delimiter").asText()
+                    : null;
+            String charset = textOrNull(body, "charset");
+            String primaryKeyColumn = textOrNull(body, "primaryKeyColumn");
+            String tableName = textOrNull(body, "tableName");
+            String description = textOrNull(body, "description");
+            boolean createIfMissing = body.path("createIfMissing").asBoolean(false);
+            List<String> initialColumns = new ArrayList<>();
+            if (body.has("columns") && body.get("columns").isArray()) {
+                for (JsonNode colNode : body.get("columns")) {
+                    if (colNode != null && !colNode.isNull()) {
+                        String c = colNode.asText("").trim();
+                        if (!c.isEmpty()) initialColumns.add(c);
+                    }
+                }
+            }
+            String sheetName = textOrNull(body, "sheetName");
+            boolean splitSheets = body.path("splitSheets").asBoolean(false);
+
+            FileDatasourceConfig baseCfg = new FileDatasourceConfig(
+                    id, filePath, format, readOnly, hasHeader, delimiter, charset, primaryKeyColumn, tableName, sheetName, description);
+            if (createIfMissing) {
+                fileDataService.createFileIfMissing(baseCfg, initialColumns, sheetName);
+            }
+
+            FileDatasourceFormat resolvedFmt = fileCatalog.resolveFormat(baseCfg);
+            if (splitSheets && resolvedFmt != FileDatasourceFormat.CSV) {
+                List<String> sheets = fileDataService.listWorkbookSheets(fileCatalog.resolveFilePath(baseCfg));
+                if (sheets.size() > 1) {
+                    List<FileDatasourceConfig> toRegister = fileCatalog.buildSplitSheetConfigs(baseCfg, sheets);
+                    List<Map<String, Object>> registered = new ArrayList<>(toRegister.size());
+                    try {
+                        for (FileDatasourceConfig tabCfg : toRegister) {
+                            fileCatalog.register(tabCfg);
+                            List<String> tabTables = fileDataService.listTables(tabCfg.id());
+                            datasheetManager.clearRenameRecord("FILE", tabCfg.id());
+                            registered.add(buildRegisteredFileResponse(tabCfg, resolvedFmt, tabTables));
+                        }
+                    } catch (Exception e) {
+                        for (FileDatasourceConfig tabCfg : toRegister) {
+                            fileCatalog.unregister(tabCfg.id());
+                        }
+                        throw e;
+                    }
+                    datasheetManager.persistActive();
+                    Map<String, Object> splitOut = new LinkedHashMap<>(registered.getFirst());
+                    splitOut.put("splitSheets", true);
+                    splitOut.put("fileDatasources", registered);
+                    JsonSupport.sendJson(ctx, 201, splitOut);
+                    return;
+                }
+            }
+
+            fileCatalog.register(baseCfg);
+            List<String> tables;
+            try {
+                tables = fileDataService.listTables(baseCfg.id());
+            } catch (Exception e) {
+                fileCatalog.unregister(baseCfg.id());
+                throw e;
+            }
+            datasheetManager.clearRenameRecord("FILE", baseCfg.id());
+            datasheetManager.persistActive();
+
+            JsonSupport.sendJson(ctx, 201, buildRegisteredFileResponse(baseCfg, resolvedFmt, tables));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private Map<String, Object> buildRegisteredFileResponse(
+            FileDatasourceConfig cfg,
+            FileDatasourceFormat resolvedFmt,
+            List<String> tables) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("status", "registered");
+        out.put("id", cfg.id());
+        out.put("datasourceId", cfg.fullDatasourceId());
+        out.put("filePath", cfg.filePath());
+        out.put("resolvedPath", fileCatalog.resolveFilePath(cfg).toString());
+        out.put("format", resolvedFmt.name());
+        out.put("configuredReadOnly", cfg.readOnly());
+        out.put("readOnly", fileDataService.isReadOnly(cfg.id()));
+        out.put("supportsQuery", false);
+        out.put("hasHeader", cfg.effectiveHasHeader());
+        out.put("delimiter", cfg.delimiter() == null ? "," : cfg.delimiter());
+        out.put("charset", cfg.effectiveCharset().name());
+        out.put("primaryKeyColumn", cfg.primaryKeyColumn());
+        out.put("tableName", cfg.tableName());
+        out.put("sheetName", cfg.sheetName());
+        out.put("description", cfg.description());
+        out.put("tables", tables);
+        return out;
+    }
+
+    private void handleGetFileConfig(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        try {
+            iamService.requireAdmin();
+            FileDatasourceConfig cfg = fileCatalog.get(id);
+            JsonSupport.sendJson(ctx, 200, cfg);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            sendMissingOrRenamedError(ctx, "FILE", id, 404, e.getMessage());
+        }
+    }
+
+    private void handleUpdateFileDatasource(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        try {
+            iamService.requireAdmin();
+            FileDatasourceConfig existing = fileCatalog.get(id);
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+
+            String filePath = textOrNull(body, "filePath") != null ? textOrNull(body, "filePath") : existing.filePath();
+            String contentBase64 = textOrNull(body, "contentBase64");
+            String uploadedName = textOrNull(body, "fileName");
+            if (contentBase64 != null) {
+                String targetName = uploadedName != null ? uploadedName : filePath;
+                filePath = fileDataService.saveUploadedFile(targetName, contentBase64);
+            }
+            String rawFormat = textOrNull(body, "format");
+            FileDatasourceFormat format = rawFormat != null
+                    ? FileDatasourceFormat.valueOf(rawFormat.trim().toUpperCase())
+                    : existing.format();
+            boolean readOnly = body.has("readOnly") && !body.get("readOnly").isNull()
+                    ? body.get("readOnly").asBoolean()
+                    : existing.readOnly();
+            Boolean hasHeader = body.has("hasHeader") && !body.get("hasHeader").isNull()
+                    ? body.get("hasHeader").asBoolean()
+                    : existing.hasHeader();
+            String delimiter = body.has("delimiter")
+                    ? (body.get("delimiter").isNull() || body.get("delimiter").asText().isEmpty() ? null : body.get("delimiter").asText())
+                    : existing.delimiter();
+            String charset = body.has("charset") ? textOrNull(body, "charset") : existing.charset();
+            String primaryKeyColumn = body.has("primaryKeyColumn") ? textOrNull(body, "primaryKeyColumn") : existing.primaryKeyColumn();
+            String tableName = body.has("tableName") ? textOrNull(body, "tableName") : existing.tableName();
+            String sheetName = body.has("sheetName") ? textOrNull(body, "sheetName") : existing.sheetName();
+            String description = body.has("description") ? textOrNull(body, "description") : existing.description();
+
+            FileDatasourceConfig updated = new FileDatasourceConfig(
+                    existing.id(), filePath, format, readOnly, hasHeader, delimiter,
+                    charset, primaryKeyColumn, tableName, sheetName, description);
+            fileCatalog.register(updated);
+
+            String newId = firstText(body, "newId", "newName");
+            if (newId != null && !FileDatasourceCatalog.normalizeId(newId).equals(updated.id())) {
+                Map<String, Object> renameRes = datasheetManager.renameDatasource("FILE", updated.id(), newId);
+                publishDatasourceRenamedEvent(renameRes);
+                updated = fileCatalog.get(String.valueOf(renameRes.get("bareNewId")));
+            }
+            datasheetManager.persistActive();
+
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("status", "updated");
+            out.put("id", updated.id());
+            out.put("datasourceId", updated.fullDatasourceId());
+            out.put("filePath", updated.filePath());
+            out.put("resolvedPath", fileCatalog.resolveFilePath(updated).toString());
+            out.put("format", fileCatalog.resolveFormat(updated).name());
+            out.put("configuredReadOnly", updated.readOnly());
+            out.put("readOnly", fileDataService.isReadOnly(updated.id()));
+            out.put("supportsQuery", false);
+            out.put("hasHeader", updated.effectiveHasHeader());
+            out.put("delimiter", updated.delimiter() == null ? "," : updated.delimiter());
+            out.put("charset", updated.effectiveCharset().name());
+            out.put("primaryKeyColumn", updated.primaryKeyColumn());
+            out.put("tableName", updated.tableName());
+            out.put("sheetName", updated.sheetName());
+            out.put("description", updated.description());
+            out.put("tables", fileDataService.listTables(updated.id()));
+            JsonSupport.sendJson(ctx, 200, out);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            sendMissingOrRenamedError(ctx, "FILE", id, fileCatalog != null && fileCatalog.contains(id) ? 400 : 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleUnregisterFileDatasource(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        try {
+            iamService.requireAdmin();
+            if (fileCatalog == null || !fileCatalog.unregister(id)) {
+                sendMissingOrRenamedError(ctx, "FILE", id, 404, "File datasource not found: " + id);
+                return;
+            }
+            datasheetManager.persistActive();
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "unregistered", "id", FileDatasourceCatalog.normalizeId(id)));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        }
+    }
+
+    private void handleListFileTables(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String normDs = "file:" + FileDatasourceCatalog.normalizeId(id);
+        try {
+            FileDatasourceConfig cfg = fileCatalog.get(id);
+            List<String> tables = filterReadableTables(normDs, fileDataService.listTables(id));
+            JsonSupport.sendJson(ctx, 200, Map.of(
+                    "datasourceId", normDs,
+                    "format", fileCatalog.resolveFormat(cfg).name(),
+                    "tables", tables,
+                    "readOnly", fileDataService.isReadOnly(id),
+                    "supportsQuery", false));
+        } catch (IllegalArgumentException e) {
+            sendMissingOrRenamedError(ctx, "FILE", id, 404, e.getMessage());
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 500);
+        }
+    }
+
+    private void handleFileSchema(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String table = ctx.pathParam("table");
+        String normDs = "file:" + FileDatasourceCatalog.normalizeId(id);
+        try {
+            iamService.requireTablePermission(normDs, table, "read");
+            TableMetadata meta = enrichSchema(fileDataService.inspectTable(id, table));
+            JsonSupport.sendJson(ctx, 200, meta);
+        } catch (IllegalArgumentException e) {
+            sendMissingOrRenamedError(ctx, "FILE", id, 404, e.getMessage());
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 500);
+        }
+    }
+
+    private void handleAddFileColumn(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String table = ctx.pathParam("table");
+        String normDs = "file:" + FileDatasourceCatalog.normalizeId(id);
+        try {
+            iamService.requireAdmin();
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String name = firstText(body, "name", "columnName");
+            String defaultValue = body.has("defaultValue") && !body.get("defaultValue").isNull()
+                    ? body.get("defaultValue").asText()
+                    : null;
+            TableMetadata updated = enrichSchema(fileDataService.addColumn(id, table, name, defaultValue));
+            datasheetManager.persistActive();
+            eventBus.publish("SCHEMA_ALTERED", normDs, updated.tableName());
+            JsonSupport.sendJson(ctx, 201, updated);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            sendMissingOrRenamedError(ctx, "FILE", id, fileCatalog != null && fileCatalog.contains(id) ? 400 : 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleListFileRows(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String table = ctx.pathParam("table");
+        String normDs = "file:" + FileDatasourceCatalog.normalizeId(id);
+        RowPageQuery q = RowPageQuery.from(ctx);
+        try {
+            iamService.requireTablePermission(normDs, table, "read");
+            FileDataService.FileRowPage page = fileDataService.listRowsWithKeys(
+                    id, table, q.limit(), q.offset(), q.cursor(),
+                    q.sortBy(), q.sortDir(), q.filter(), q.filterColumn(), q.includeTotal());
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("columns", page.result().getColumns());
+            payload.put("rows", page.result().getRows());
+            if (page.result().getPageInfo() != null) {
+                payload.put("pageInfo", page.result().getPageInfo());
+            }
+            if (page.rowKeys() != null) {
+                payload.put("rowKeys", page.rowKeys());
+            }
+            JsonSupport.sendJson(ctx, 200, payload);
+        } catch (IllegalArgumentException e) {
+            sendMissingOrRenamedError(ctx, "FILE", id, 404, e.getMessage());
+        } catch (Exception e) {
+            sendResourceException(ctx, e, 500);
+        }
+    }
+
+    private void handleInsertFileRow(RoutingContext ctx) {
+        String dsId = "file:" + FileDatasourceCatalog.normalizeId(ctx.pathParam("id"));
+        executeGuardedInsert(ctx, dsId, ctx.pathParam("table"));
+    }
+
+    private void handleUpdateFileRow(RoutingContext ctx) {
+        String dsId = "file:" + FileDatasourceCatalog.normalizeId(ctx.pathParam("id"));
+        String override = HttpMethod.PUT.equals(ctx.request().method()) ? "PUT" : null;
+        executeGuardedUpdate(ctx, dsId, ctx.pathParam("table"), ctx.pathParam("pk"), override);
+    }
+
+    private void handleDeleteFileRow(RoutingContext ctx) {
+        String dsId = "file:" + FileDatasourceCatalog.normalizeId(ctx.pathParam("id"));
+        executeGuardedDelete(ctx, dsId, ctx.pathParam("table"), ctx.pathParam("pk"));
     }
 
     private static String firstText(JsonNode node, String... fields) {

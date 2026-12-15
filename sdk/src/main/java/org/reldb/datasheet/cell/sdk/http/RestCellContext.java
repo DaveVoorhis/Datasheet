@@ -125,6 +125,9 @@ public class RestCellContext implements CellContext {
             } else if (isProgrammaticDatasource(datasourceId)) {
                 uri = URI.create(cellApiBaseUrl + "/api/v1/programmatic/" + encode(stripProgPrefix(datasourceId))
                         + "/tables/" + encode(tableName) + "/schema");
+            } else if (isFileDatasource(datasourceId)) {
+                uri = URI.create(cellApiBaseUrl + "/api/v1/files/" + encode(stripFilePrefix(datasourceId))
+                        + "/tables/" + encode(tableName) + "/schema");
             } else {
                 uri = URI.create(cellApiBaseUrl + "/api/v1/datasources/" + encode(datasourceId)
                         + "/tables/" + encode(tableName) + "/schema");
@@ -310,6 +313,10 @@ public class RestCellContext implements CellContext {
             return cellApiBaseUrl + "/api/v1/programmatic/" + encode(stripProgPrefix(datasourceId))
                     + "/tables/" + encode(tableName) + "/rows";
         }
+        if (isFileDatasource(datasourceId)) {
+            return cellApiBaseUrl + "/api/v1/files/" + encode(stripFilePrefix(datasourceId))
+                    + "/tables/" + encode(tableName) + "/rows";
+        }
         return cellApiBaseUrl + "/api/v1/datasources/" + encode(datasourceId)
                 + "/tables/" + encode(tableName) + "/rows";
     }
@@ -356,6 +363,14 @@ public class RestCellContext implements CellContext {
 
     private static String stripProgPrefix(String datasourceId) {
         return datasourceId.substring("prog:".length());
+    }
+
+    private static boolean isFileDatasource(String datasourceId) {
+        return datasourceId != null && datasourceId.toLowerCase().startsWith("file:");
+    }
+
+    private static String stripFilePrefix(String datasourceId) {
+        return datasourceId.substring("file:".length());
     }
 
     private static String stripTrailingSlash(String url) {

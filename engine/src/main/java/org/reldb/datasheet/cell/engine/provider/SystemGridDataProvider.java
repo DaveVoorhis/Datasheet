@@ -17,6 +17,9 @@ import org.reldb.datasheet.cell.engine.endpoint.EndpointRegistry;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
 import org.reldb.datasheet.cell.engine.execution.PluginHook;
+import org.reldb.datasheet.cell.engine.file.FileDataService;
+import org.reldb.datasheet.cell.engine.file.FileDatasourceCatalog;
+import org.reldb.datasheet.cell.engine.file.FileDatasourceConfig;
 import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
@@ -75,6 +78,10 @@ public class SystemGridDataProvider implements GridDataProvider {
     private volatile ProgrammaticDataService programmaticDataService;
     @Setter
     private volatile DatasheetTypeService typeService;
+    @Setter
+    private volatile FileDatasourceCatalog fileCatalog;
+    @Setter
+    private volatile FileDataService fileDataService;
 
     @Override
     public boolean supportsDatasource(String datasourceId) {
@@ -532,6 +539,33 @@ public class SystemGridDataProvider implements GridDataProvider {
             }
         }
 
+        if (fileCatalog != null) {
+            for (FileDatasourceConfig cfg : fileCatalog.listConfigs()) {
+                List<String> tables = List.of();
+                boolean ro = cfg.readOnly();
+                String fmtLabel = cfg.effectiveFormat().name();
+                try {
+                    fmtLabel = fileCatalog.resolveFormat(cfg).name();
+                } catch (Exception ignored) {
+                }
+                if (fileDataService != null) {
+                    try {
+                        tables = fileDataService.listTables(cfg.id());
+                        ro = fileDataService.isReadOnly(cfg.id());
+                    } catch (Exception ignored) {
+                    }
+                }
+                rows.add(datasourceRow(
+                        cfg.fullDatasourceId(),
+                        "FILE",
+                        false,
+                        ro,
+                        false,
+                        fmtLabel + ": " + cfg.filePath(),
+                        tables));
+            }
+        }
+
         rows.add(datasourceRow(
                 SystemSchemas.SYSTEM_DATASOURCE_ID,
                 "SYSTEM",
@@ -577,6 +611,7 @@ public class SystemGridDataProvider implements GridDataProvider {
             row.put("dsCount", s.get("dsCount"));
             row.put("derivedCount", s.get("derivedCount"));
             row.put("programmaticCount", s.get("programmaticCount"));
+            row.put("fileCount", s.get("fileCount"));
             row.put("gitCount", s.get("gitCount"));
             row.put("hookCount", s.get("hookCount"));
             row.put("endpointCount", s.get("endpointCount"));

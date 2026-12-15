@@ -167,6 +167,7 @@ const state = {
     /** @type {any} */
     schema: null,
     rows: [],
+    fileRowKeyMap: new WeakMap(),
     dirtyEdits: new Map(), // key: `${pk}::${col}` -> { pk, col, value }
     pendingInserts: [], // Array of { tempId: number, values: Record<string, any>, touched: Set<string> }
     nextTempRowId: 1,
@@ -218,6 +219,8 @@ const state = {
     restEditingId: null,
     dsEditingId: null,
     progEditingId: null,
+    fileEditingId: null,
+    fileUploadPayload: null,
     deriveEditingId: null,
     deriveMode: "SQL",
     dsWsTab: "workspaces",
@@ -268,6 +271,7 @@ const els = {
     restNav: document.getElementById("rest-nav"),
     dsNav: document.getElementById("ds-nav"),
     progNav: document.getElementById("prog-nav"),
+    fileNav: document.getElementById("file-nav"),
     derivedNav: document.getElementById("derived-nav"),
     exposedResourcesNav: document.getElementById("exposed-resources-nav"),
     endpointsNav: document.getElementById("endpoints-nav"),
@@ -319,6 +323,7 @@ const els = {
     refreshDsBtn: document.getElementById("refresh-ds-btn"),
     editDsBtn: document.getElementById("edit-ds-btn"),
     editProgBtn: document.getElementById("edit-prog-btn"),
+    editFileBtn: document.getElementById("edit-file-btn"),
     refreshDerivedBtn: document.getElementById("refresh-derived-btn"),
     editDerivedBtn: document.getElementById("edit-derived-btn"),
     editGitBtn: document.getElementById("edit-git-btn"),
@@ -353,6 +358,7 @@ const els = {
     linkRestBtn: document.getElementById("link-rest-btn"),
     linkDsBtn: document.getElementById("link-ds-btn"),
     linkProgBtn: document.getElementById("link-prog-btn"),
+    linkFileBtn: document.getElementById("link-file-btn"),
     deriveDsBtn: document.getElementById("derive-ds-btn"),
     exposeResourceBtn: document.getElementById("expose-resource-btn"),
     codeModal: document.getElementById("code-modal"),
@@ -408,17 +414,23 @@ const els = {
     addColModalTitle: document.getElementById("add-col-modal-title"),
     addColModalClose: document.getElementById("add-col-modal-close"),
     addColName: document.getElementById("add-col-name"),
+    addColTypeWrap: document.getElementById("add-col-type-wrap"),
     addColType: document.getElementById("add-col-type"),
+    addColNullableWrap: document.getElementById("add-col-nullable-wrap"),
     addColNullable: document.getElementById("add-col-nullable"),
+    addColDefaultLabel: document.getElementById("add-col-default-label"),
     addColDefault: document.getElementById("add-col-default"),
+    addColFkWrap: document.getElementById("add-col-fk-wrap"),
     addColFkTable: document.getElementById("add-col-fk-table"),
     addColFkColumn: document.getElementById("add-col-fk-column"),
     addColFkColsList: document.getElementById("add-col-fk-cols-list"),
     addColFkOnDelete: document.getElementById("add-col-fk-on-delete"),
     addColFkName: document.getElementById("add-col-fk-name"),
     addColFkOnUpdate: document.getElementById("add-col-fk-on-update"),
+    addColDdlWrap: document.getElementById("add-col-ddl-wrap"),
     addColDdlPreview: document.getElementById("add-col-ddl-preview"),
     addColError: document.getElementById("add-col-error"),
+    addColFooterHint: document.getElementById("add-col-footer-hint"),
     addColSubmit: document.getElementById("add-col-submit"),
     // REST / OpenAPI Modal
     restModal: document.getElementById("rest-modal"),
@@ -649,6 +661,49 @@ const els = {
     progError: document.getElementById("prog-error"),
     progDeleteBtn: document.getElementById("prog-delete-btn"),
     progSubmit: document.getElementById("prog-submit"),
+    // Mount / Edit CSV & Excel File Datasource Panel
+    fileModal: document.getElementById("file-modal"),
+    fileModalTitle: document.getElementById("file-modal-title"),
+    fileModalClose: document.getElementById("file-modal-close"),
+    fileRenameWrap: document.getElementById("file-rename-wrap"),
+    fileRenameInput: document.getElementById("file-rename-input"),
+    fileRenameBtn: document.getElementById("file-rename-btn"),
+    fileId: document.getElementById("file-id"),
+    fileFormat: document.getElementById("file-format"),
+    filePath: document.getElementById("file-path"),
+    fileChoosePathBtn: document.getElementById("file-choose-path-btn"),
+    fileUploadInput: document.getElementById("file-upload-input"),
+    fileExcelSheetsWrap: document.getElementById("file-excel-sheets-wrap"),
+    fileSheetsDetectedHint: document.getElementById("file-sheets-detected-hint"),
+    fileSheetMode: document.getElementById("file-sheet-mode"),
+    fileSheetSingleWrap: document.getElementById("file-sheet-single-wrap"),
+    fileSheetSelect: document.getElementById("file-sheet-select"),
+    fileBrowserModal: document.getElementById("file-browser-modal"),
+    fileBrowserClose: document.getElementById("file-browser-close"),
+    fileBrowserDirInput: document.getElementById("file-browser-dir-input"),
+    fileBrowserGoBtn: document.getElementById("file-browser-go-btn"),
+    fileBrowserUpBtn: document.getElementById("file-browser-up-btn"),
+    fileBrowserBaseBtn: document.getElementById("file-browser-base-btn"),
+    fileBrowserHomeBtn: document.getElementById("file-browser-home-btn"),
+    fileBrowserList: document.getElementById("file-browser-list"),
+    fileBrowserError: document.getElementById("file-browser-error"),
+    fileBrowserSelectedHint: document.getElementById("file-browser-selected-hint"),
+    fileBrowserSelectBtn: document.getElementById("file-browser-select-btn"),
+    fileCreateWrap: document.getElementById("file-create-wrap"),
+    fileCreateMissing: document.getElementById("file-create-missing"),
+    fileCreateFields: document.getElementById("file-create-fields"),
+    fileInitColumns: document.getElementById("file-init-columns"),
+    fileInitSheet: document.getElementById("file-init-sheet"),
+    filePkCol: document.getElementById("file-pk-col"),
+    fileTableName: document.getElementById("file-table-name"),
+    fileDelimiter: document.getElementById("file-delimiter"),
+    fileCharset: document.getElementById("file-charset"),
+    fileDescription: document.getElementById("file-description"),
+    fileReadonly: document.getElementById("file-readonly"),
+    fileHasHeader: document.getElementById("file-has-header"),
+    fileError: document.getElementById("file-error"),
+    fileDeleteBtn: document.getElementById("file-delete-btn"),
+    fileSubmit: document.getElementById("file-submit"),
     // Edit Git Repo Panel
     editGitModal: document.getElementById("edit-git-modal"),
     editGitTitle: document.getElementById("edit-git-title"),
@@ -1454,7 +1509,7 @@ function getWorkspacePanels() {
         els.codeModal, els.sqlModal, els.tableModal,
         els.restModal, els.exposeModal, els.dsModal,
         els.datasheetModal, els.deriveModal, els.schemaModal,
-        els.editRestModal, els.editDsModal, els.progModal, els.editGitModal,
+        els.editRestModal, els.editDsModal, els.progModal, els.fileModal, els.editGitModal,
         els.logicModal, els.typesModal, els.sqlSessionPanel
     ].filter(Boolean);
 }
@@ -1534,6 +1589,7 @@ function getActiveDatasourceId() {
     if (kind === "rest" || kind === "rest-ops") return `rest:${id}`;
     if (kind === "ds") return `ds:${id}`;
     if (kind === "prog") return `prog:${id}`;
+    if (kind === "file") return `file:${id}`;
     if (kind === "derived") return "views";
     if (kind === "git") return `git:${id}`;
     if (kind === "endpoints" || kind === "system") return "cell:system";
@@ -2029,6 +2085,64 @@ async function renderSidebar(info) {
         }
     }
 
+    // 3b0. CSV & Excel File Datasources (file:<id>)
+    if (els.fileNav) {
+        els.fileNav.innerHTML = "";
+        const fileSources = info.fileDatasources || [];
+        if (fileSources.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "nav-empty";
+            empty.textContent = "No CSV/Excel files — click + File";
+            els.fileNav.appendChild(empty);
+        } else {
+            for (const f of fileSources) {
+                const rwBadge = document.createElement("span");
+                rwBadge.className = `ds-badge ${f.readOnly ? "ro" : "ok"}`;
+                rwBadge.textContent = f.readOnly ? "RO" : "RW";
+
+                let tables = Array.isArray(f.tables) ? f.tables : null;
+                if (!tables) {
+                    const tRes = await apiJson(`/api/v1/files/${encodeURIComponent(f.id)}/tables`, {
+                        actionLabel: `List tables for file:${f.id}`,
+                        retryFn: () => loadCellInfo(),
+                        isMutation: false
+                    });
+                    tables = (tRes.ok && Array.isArray(tRes.data?.tables)) ? tRes.data.tables : [];
+                    f.tables = tables;
+                    if (tRes.ok && typeof tRes.data?.readOnly === "boolean") {
+                        f.readOnly = tRes.data.readOnly;
+                        rwBadge.className = `ds-badge ${f.readOnly ? "ro" : "ok"}`;
+                        rwBadge.textContent = f.readOnly ? "RO" : "RW";
+                    }
+                }
+
+                const fmtLabel = f.format || f.configuredFormat || "FILE";
+                const children = [];
+                if (tables.length === 0) {
+                    const empty = document.createElement("div");
+                    empty.className = "nav-empty";
+                    empty.textContent = f.probeError ? "File unavailable" : "No sheets/tables";
+                    children.push(empty);
+                }
+                for (const table of tables) {
+                    const btn = document.createElement("button");
+                    btn.className = "nav-item";
+                    btn.dataset.navKey = `file:${f.id}:${table}`;
+                    btn.innerHTML = `<span>${escapeHtml(table)}</span><span class="col-type">${escapeHtml(fmtLabel)}</span>`;
+                    btn.addEventListener("click", () => openFileTable(f, table));
+                    children.push(btn);
+                }
+                els.fileNav.appendChild(buildCollapsibleNavGroup({
+                    groupKey: `file:${f.id}`,
+                    titleText: `${f.datasourceId || "file:" + f.id} (${fmtLabel})`,
+                    titleAttr: `${f.datasourceId || "file:" + f.id} · ${f.filePath}`,
+                    badges: [rwBadge],
+                    children
+                }));
+            }
+        }
+    }
+
     // 3b. Views (views/<id>)
     if (els.derivedNav) {
         els.derivedNav.innerHTML = "";
@@ -2249,6 +2363,9 @@ function canInsertOrDeleteRows() {
         }
         return true;
     }
+    if (state.activeView.kind === "file") {
+        return !state.activeView.meta?.readOnly;
+    }
     if (state.activeView.kind === "endpoints") {
         return true;
     }
@@ -2263,7 +2380,8 @@ function canInsertOrDeleteRows() {
 }
 
 function canAddColumns() {
-    return Boolean(state.activeView && state.activeView.kind === "sql" && state.schema && state.schema.canAddColumns);
+    const kind = state.activeView?.kind;
+    return Boolean((kind === "sql" || kind === "file") && state.schema && state.schema.canAddColumns);
 }
 
 function updateContextualControls() {
@@ -2272,6 +2390,7 @@ function updateContextualControls() {
     const isRest = state.activeView && state.activeView.kind === "rest";
     const isDs = Boolean(state.activeView && state.activeView.kind === "ds");
     const isProg = Boolean(state.activeView && state.activeView.kind === "prog");
+    const isFile = Boolean(state.activeView && state.activeView.kind === "file");
     const isDerived = Boolean(state.activeView && state.activeView.kind === "derived");
     const isGit = Boolean(state.activeView && state.activeView.kind === "git");
     const isExposed = Boolean(state.activeView && state.activeView.kind === "exposed");
@@ -2286,6 +2405,9 @@ function updateContextualControls() {
     }
     if (els.editProgBtn) {
         els.editProgBtn.classList.toggle("hidden", !isProg);
+    }
+    if (els.editFileBtn) {
+        els.editFileBtn.classList.toggle("hidden", !isFile);
     }
     els.openapiBtn.classList.toggle("hidden", !isEndpoints);
     els.newEndpointBtn.classList.toggle("hidden", !isEndpoints);
@@ -2327,11 +2449,11 @@ function updateContextualControls() {
     if (els.commitBtn) {
         els.commitBtn.classList.toggle("hidden", isExposed);
     }
+    const isSql = Boolean(state.activeView && state.activeView.kind === "sql");
     if (els.manageSchemaBtn) {
-        els.manageSchemaBtn.classList.toggle("hidden", !canAddColumns());
+        els.manageSchemaBtn.classList.toggle("hidden", !(isSql && canAddColumns()));
     }
     if (els.sqlSessionBtn) {
-        const isSql = Boolean(state.activeView && state.activeView.kind === "sql");
         els.sqlSessionBtn.classList.toggle("hidden", !isSql);
     }
     els.addColumnBtn.classList.toggle("hidden", !canAddColumns());
@@ -2426,6 +2548,7 @@ function isServerPaginatedView() {
         state.activeView.kind === "rest" ||
         state.activeView.kind === "ds" ||
         state.activeView.kind === "prog" ||
+        state.activeView.kind === "file" ||
         state.activeView.kind === "endpoints" ||
         state.activeView.kind === "system"
     ));
@@ -2725,6 +2848,15 @@ function updateActiveSubtitle() {
         rwBadge.className = `ds-badge ${meta?.readOnly ? "ro" : "ok"}`;
         rwBadge.textContent = meta?.readOnly ? "Read-Only" : "Update-able";
         els.gridSubtitle.appendChild(rwBadge);
+    } else if (kind === "file") {
+        const exposed = findExposedForDatasource(`file:${id}`, table).find(r => r.enabled);
+        const directUri = `ds://${state.cellInfo.cellId}/file:${id}/${table}`;
+        els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${table}` : directUri));
+        appendText(`· ${meta?.format || "FILE"} (${meta?.filePath || ""}) · ${countText}`);
+        const rwBadge = document.createElement("span");
+        rwBadge.className = `ds-badge ${meta?.readOnly ? "ro" : "ok"}`;
+        rwBadge.textContent = meta?.readOnly ? "Read-Only" : "Update-able";
+        els.gridSubtitle.appendChild(rwBadge);
     } else if (kind === "endpoints") {
         const exposed = findExposedForDatasource("cell:system", "Endpoints").find(r => r.enabled);
         const directUri = `ds://${state.cellInfo.cellId}/cell:system/Endpoints`;
@@ -2903,6 +3035,28 @@ async function openProgTable(progSummary, tableName, options = {}) {
     return await reloadActiveViewRows({ restoreScroll });
 }
 
+async function openFileTable(fileSummary, tableName, options = {}) {
+    closeAllWorkspacePanels();
+    if (typeof closeLookupDropdown === "function") closeLookupDropdown();
+    saveCurrentViewState();
+    clearBanner();
+    state.activeView = {
+        kind: "file",
+        id: fileSummary.id,
+        table: tableName,
+        meta: fileSummary,
+        displayUri: options.displayUri || null
+    };
+    state.schema = null;
+    resetPendingChanges();
+    const restoreScroll = restoreViewStateOrDefault(state.activeView);
+    highlightActiveNav(options.revealNav !== false);
+    updateContextualControls();
+    els.paramsBar.classList.add("hidden");
+
+    return await reloadActiveViewRows({ restoreScroll });
+}
+
 function renderExposedResourceView(res) {
     if (!res) return;
     els.gridTitle.textContent = `Shared ds:// · ${res.resourceName}`;
@@ -3051,6 +3205,7 @@ async function reloadActiveViewRows(options = {}) {
 
         state.schema = schemaRes.data;
         state.rows = rowsRes.data.rows || [];
+        registerFileRowKeys(state.rows, rowsRes.data.rowKeys, false);
         state.pageInfo = rowsRes.data.pageInfo || null;
         state.loadingMore = false;
         state.virtualStart = 0;
@@ -3085,6 +3240,7 @@ async function reloadActiveViewRows(options = {}) {
 
         state.schema = schemaRes.data;
         state.rows = rowsRes.data.rows || [];
+        registerFileRowKeys(state.rows, rowsRes.data.rowKeys, false);
         state.pageInfo = rowsRes.data.pageInfo || null;
         state.loadingMore = false;
         state.virtualStart = 0;
@@ -3119,6 +3275,7 @@ async function reloadActiveViewRows(options = {}) {
 
         state.schema = schemaRes.data;
         state.rows = rowsRes.data.rows || [];
+        registerFileRowKeys(state.rows, rowsRes.data.rowKeys, false);
         state.pageInfo = rowsRes.data.pageInfo || null;
         state.loadingMore = false;
         state.virtualStart = 0;
@@ -3153,12 +3310,48 @@ async function reloadActiveViewRows(options = {}) {
 
         state.schema = schemaRes.data;
         state.rows = rowsRes.data.rows || [];
+        registerFileRowKeys(state.rows, rowsRes.data.rowKeys, false);
         state.pageInfo = rowsRes.data.pageInfo || null;
         state.loadingMore = false;
         state.virtualStart = 0;
         state.virtualEnd = 0;
         updateContextualControls();
         els.gridTitle.textContent = `prog:${id} / ${table}`;
+        updateActiveSubtitle();
+        renderPluginStrip(state.schema.attachedPlugins || []);
+        renderAndRestore(preserveFilterFocus);
+        if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
+            window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
+        }
+        return true;
+    } else if (kind === "file") {
+        const qs = buildServerRowsQuery(cursor, true);
+        const rowsPromise = apiJson(`/api/v1/files/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${qs}`, reqMeta(`Load file:${id} / ${table}`));
+        const schemaPromise = (preserveSchema && state.schema)
+            ? Promise.resolve({ ok: true, data: state.schema })
+            : apiJson(`/api/v1/files/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/schema`, reqMeta(`Load schema for file:${id} / ${table}`));
+
+        const [schemaRes, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
+        if (reqSeq !== state.fetchSeq || isEditingBlocked()) return false;
+
+        if (!schemaRes.ok || !rowsRes.ok) {
+            if (!schemaRes.networkError && !rowsRes.networkError) {
+                const errPayload = rowsRes.ok ? schemaRes.data : rowsRes.data;
+                const errStatus = rowsRes.ok ? schemaRes.status : rowsRes.status;
+                showBanner("error", `Failed to load file datasource: ${formatApiErrorMessage(errPayload, errStatus)}`);
+            }
+            return false;
+        }
+
+        state.schema = schemaRes.data;
+        state.rows = rowsRes.data.rows || [];
+        registerFileRowKeys(state.rows, rowsRes.data.rowKeys, false);
+        state.pageInfo = rowsRes.data.pageInfo || null;
+        state.loadingMore = false;
+        state.virtualStart = 0;
+        state.virtualEnd = 0;
+        updateContextualControls();
+        els.gridTitle.textContent = `file:${id} / ${table}`;
         updateActiveSubtitle();
         renderPluginStrip(state.schema.attachedPlugins || []);
         renderAndRestore(preserveFilterFocus);
@@ -3187,6 +3380,7 @@ async function reloadActiveViewRows(options = {}) {
 
         state.schema = schemaRes.data;
         state.rows = rowsRes.data.rows || [];
+        registerFileRowKeys(state.rows, rowsRes.data.rowKeys, false);
         state.pageInfo = rowsRes.data.pageInfo || null;
         state.loadingMore = false;
         state.virtualStart = 0;
@@ -3225,6 +3419,7 @@ async function reloadActiveViewRows(options = {}) {
 
         state.schema = schemaRes.data;
         state.rows = rowsRes.data.rows || [];
+        registerFileRowKeys(state.rows, rowsRes.data.rowKeys, false);
         state.pageInfo = rowsRes.data.pageInfo || null;
         state.loadingMore = false;
         state.virtualStart = 0;
@@ -3257,6 +3452,7 @@ async function reloadActiveViewRows(options = {}) {
 
         state.schema = schemaRes.data;
         state.rows = rowsRes.data.rows || [];
+        registerFileRowKeys(state.rows, rowsRes.data.rowKeys, false);
         state.pageInfo = rowsRes.data.pageInfo || null;
         state.loadingMore = false;
         state.virtualStart = 0;
@@ -3380,6 +3576,8 @@ async function loadNextInfiniteChunk() {
             url = `/api/v1/ds/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${qs}`;
         } else if (kind === "prog") {
             url = `/api/v1/programmatic/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${qs}`;
+        } else if (kind === "file") {
+            url = `/api/v1/files/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${qs}`;
         } else if (kind === "endpoints" || kind === "system") {
             url = `/api/v1/system/tables/${encodeURIComponent(table)}/rows${qs}`;
         } else {
@@ -3401,6 +3599,9 @@ async function loadNextInfiniteChunk() {
         const nextRows = rowsRes.data.rows || [];
         if (nextRows.length > 0) {
             state.rows = state.rows.concat(nextRows);
+            if (kind === "file") {
+                registerFileRowKeys(nextRows, rowsRes.data.rowKeys, true);
+            }
         }
         const nextPi = rowsRes.data.pageInfo || null;
         if (nextPi) {
@@ -3665,6 +3866,7 @@ function isEditableView() {
         state.activeView.kind === "rest" ||
         (state.activeView.kind === "ds" && !state.activeView.meta?.readOnly) ||
         (state.activeView.kind === "prog" && !state.activeView.meta?.readOnly) ||
+        (state.activeView.kind === "file" && !state.activeView.meta?.readOnly) ||
         state.activeView.kind === "endpoints" ||
         (state.activeView.kind === "system" && !state.activeView.meta?.readOnly)
     );
@@ -3755,8 +3957,38 @@ function arrangeColumnsBySortPrecedence() {
     }
 }
 
-function getEffectiveCellValue(row, colName, pkCol) {
-    const pkVal = pkCol ? row[pkCol] : null;
+function registerFileRowKeys(rows, rowKeys, append = false) {
+    if (!append || !(state.fileRowKeyMap instanceof WeakMap)) {
+        state.fileRowKeyMap = new WeakMap();
+    }
+    if (!Array.isArray(rows) || !Array.isArray(rowKeys)) return;
+    for (let i = 0; i < rows.length; i++) {
+        if (rows[i] && rowKeys[i] != null) {
+            state.fileRowKeyMap.set(rows[i], String(rowKeys[i]));
+        }
+    }
+}
+
+function getRowKey(row, schema = state.schema) {
+    if (!row) return null;
+    const pkCol = (schema?.primaryKeyColumns && schema.primaryKeyColumns[0]) || null;
+    if (pkCol) {
+        return row[pkCol] ?? null;
+    }
+    if (state.activeView?.kind === "file" && state.fileRowKeyMap instanceof WeakMap) {
+        const mapped = state.fileRowKeyMap.get(row);
+        if (mapped != null) return mapped;
+    }
+    return null;
+}
+
+function hasRowIdentity(schema = state.schema) {
+    const pkCol = (schema?.primaryKeyColumns && schema.primaryKeyColumns[0]) || null;
+    return Boolean(pkCol || state.activeView?.kind === "file");
+}
+
+function getEffectiveCellValue(row, colName) {
+    const pkVal = getRowKey(row);
     if (pkVal !== null) {
         const edit = state.dirtyEdits.get(`${pkVal}::${colName}`);
         if (edit) return edit.value;
@@ -3971,8 +4203,7 @@ function updateFilterBarControls() {
 }
 
 function canMultiSelectRows() {
-    const pkCol = (state.schema?.primaryKeyColumns && state.schema.primaryKeyColumns[0]) || null;
-    return Boolean(state.activeView && state.schema && canInsertOrDeleteRows() && pkCol !== null);
+    return Boolean(state.activeView && state.schema && canInsertOrDeleteRows() && hasRowIdentity(state.schema));
 }
 
 function pruneSelectedRowPks(visibleRows) {
@@ -3980,10 +4211,9 @@ function pruneSelectedRowPks(visibleRows) {
         state.selectedRowPks.clear();
         return;
     }
-    const pkCol = state.schema.primaryKeyColumns[0];
     const visibleKeys = new Set();
     for (const row of visibleRows) {
-        const pkVal = row[pkCol];
+        const pkVal = getRowKey(row);
         if (pkVal != null) {
             visibleKeys.add(String(pkVal));
         }
@@ -4001,8 +4231,7 @@ function updateRowSelectionControls(visibleRows = getProcessedRows()) {
     els.rowSelectionControls.classList.toggle("hidden", !enabled);
     if (!enabled) return;
 
-    const pkCol = state.schema.primaryKeyColumns[0];
-    const selectableCount = visibleRows.reduce((acc, row) => acc + (row[pkCol] != null ? 1 : 0), 0);
+    const selectableCount = visibleRows.reduce((acc, row) => acc + (getRowKey(row) != null ? 1 : 0), 0);
     const selectedCount = state.selectedRowPks.size;
 
     if (els.selectAllRowsBtn) {
@@ -4021,10 +4250,9 @@ function updateRowSelectionControls(visibleRows = getProcessedRows()) {
 
 function selectAllVisibleRows() {
     if (!canMultiSelectRows()) return;
-    const pkCol = state.schema.primaryKeyColumns[0];
     const visibleRows = getProcessedRows();
     for (const row of visibleRows) {
-        const pkVal = row[pkCol];
+        const pkVal = getRowKey(row);
         if (pkVal != null) {
             state.selectedRowPks.set(String(pkVal), pkVal);
         }
@@ -4189,12 +4417,11 @@ function renderGrid() {
     ensureTrailingBlankRow();
     els.gridBar.classList.remove("hidden");
 
-    const pkCol = (schema.primaryKeyColumns && schema.primaryKeyColumns[0]) || null;
     const isEndpoints = state.activeView && state.activeView.kind === "endpoints";
     const isRestOps = state.activeView && state.activeView.kind === "rest-ops";
     const showTryCol = isEndpoints || isRestOps;
     const showAddCol = canAddColumns();
-    const showDeleteCol = canInsertOrDeleteRows() && pkCol !== null;
+    const showDeleteCol = canInsertOrDeleteRows() && hasRowIdentity(schema);
     const showRowActionCol = showDeleteCol || state.pendingInserts.length > 0;
     const gutterWidth = (showAddCol || showRowActionCol) ? 84 : 46;
 
@@ -4772,11 +4999,10 @@ function renderGridBody() {
     const restoreTempId = activeNewRow ? activeNewRow.dataset.tempId : null;
     const restoreColName = activeNewRow ? prevActiveEl.dataset.colName : null;
 
-    const pkCol = (schema.primaryKeyColumns && schema.primaryKeyColumns[0]) || null;
     const isEndpoints = state.activeView && state.activeView.kind === "endpoints";
     const isRestOps = state.activeView && state.activeView.kind === "rest-ops";
     const showTryCol = isEndpoints || isRestOps;
-    const showDeleteCol = canInsertOrDeleteRows() && pkCol !== null;
+    const showDeleteCol = canInsertOrDeleteRows() && hasRowIdentity(schema);
     const orderedColumns = getOrderedColumns(schema);
     const colSpan = 1 + (showTryCol ? 1 : 0) + orderedColumns.length;
 
@@ -4833,7 +5059,7 @@ function renderGridBody() {
         if (state.selectedRowIdx === rowIdx) {
             tr.classList.add("row-selected");
         }
-        const pkVal = pkCol ? row[pkCol] : null;
+        const pkVal = getRowKey(row, schema);
         const pkKey = pkVal != null ? String(pkVal) : null;
         if (showDeleteCol && pkKey !== null) {
             tr.dataset.pkKey = pkKey;
@@ -5471,6 +5697,9 @@ function buildMutationRowUrl(kind, id, table, pk = null) {
     if (kind === "prog") {
         return `/api/v1/programmatic/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${pkSuffix}`;
     }
+    if (kind === "file") {
+        return `/api/v1/files/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${pkSuffix}`;
+    }
     if (kind === "rest") {
         return `/api/v1/rest/${encodeURIComponent(id)}/resources/${encodeURIComponent(table)}/rows${pkSuffix}`;
     }
@@ -5559,8 +5788,12 @@ async function deleteRow(pkVal) {
 
 async function deleteSelectedRows() {
     if (!state.activeView || !canMultiSelectRows()) return;
+    const pkCol = (state.schema?.primaryKeyColumns && state.schema.primaryKeyColumns[0]) || null;
     const pks = Array.from(state.selectedRowPks.values());
     if (pks.length === 0) return;
+    if (!pkCol || pkCol === "_row" || pkCol === "_ds_row") {
+        pks.sort((a, b) => Number(b) - Number(a));
+    }
 
     const { kind, id, table } = state.activeView;
     if (!confirmDestructiveAction(`Delete ${pks.length} selected row${pks.length === 1 ? "" : "s"} from ${table}?`)) {
@@ -6932,31 +7165,50 @@ async function submitCreateTable() {
 
 function openAddColumnModal() {
     if (!canAddColumns()) return;
-    const { id, table } = state.activeView;
-    els.addColModalTitle.textContent = `Add Column to '${id} / ${table}'`;
+    const { kind, id, table } = state.activeView;
+    const isFile = kind === "file";
+    els.addColModalTitle.textContent = isFile
+        ? `Add Column to 'file:${id} / ${table}'`
+        : `Add Column to '${id} / ${table}'`;
     els.addColName.value = "";
-    populateDatasheetTypeSelect(els.addColType, "STRING");
-    els.addColNullable.checked = true;
     els.addColDefault.value = "";
-    if (els.addColFkTable) {
-        const tables = getSqlDatasourceTables(id);
-        els.addColFkTable.innerHTML = `<option value="">(None)</option>`;
-        for (const t of tables) {
-            const opt = document.createElement("option");
-            opt.value = t;
-            opt.textContent = t;
-            els.addColFkTable.appendChild(opt);
-        }
-        els.addColFkTable.value = "";
+    if (els.addColTypeWrap) els.addColTypeWrap.classList.toggle("hidden", isFile);
+    if (els.addColNullableWrap) els.addColNullableWrap.classList.toggle("hidden", isFile);
+    if (els.addColFkWrap) els.addColFkWrap.classList.toggle("hidden", isFile);
+    if (els.addColDdlWrap) els.addColDdlWrap.classList.toggle("hidden", isFile);
+    if (els.addColDefaultLabel) {
+        els.addColDefaultLabel.textContent = isFile
+            ? "Default Value (optional, applied to existing rows)"
+            : "Default Value (optional when nullable; required when NOT NULL)";
     }
-    if (els.addColFkColumn) els.addColFkColumn.value = "";
-    if (els.addColFkColsList) els.addColFkColsList.innerHTML = "";
-    if (els.addColFkOnDelete) els.addColFkOnDelete.value = "NO ACTION";
-    if (els.addColFkOnUpdate) els.addColFkOnUpdate.value = "NO ACTION";
-    if (els.addColFkName) els.addColFkName.value = "";
+    if (els.addColFooterHint) {
+        els.addColFooterHint.textContent = isFile
+            ? "Appends the column to the file and refreshes the grid."
+            : "Executes via Liquibase changelog and refreshes the grid.";
+    }
+    if (!isFile) {
+        populateDatasheetTypeSelect(els.addColType, "STRING");
+        els.addColNullable.checked = true;
+        if (els.addColFkTable) {
+            const tables = getSqlDatasourceTables(id);
+            els.addColFkTable.innerHTML = `<option value="">(None)</option>`;
+            for (const t of tables) {
+                const opt = document.createElement("option");
+                opt.value = t;
+                opt.textContent = t;
+                els.addColFkTable.appendChild(opt);
+            }
+            els.addColFkTable.value = "";
+        }
+        if (els.addColFkColumn) els.addColFkColumn.value = "";
+        if (els.addColFkColsList) els.addColFkColsList.innerHTML = "";
+        if (els.addColFkOnDelete) els.addColFkOnDelete.value = "NO ACTION";
+        if (els.addColFkOnUpdate) els.addColFkOnUpdate.value = "NO ACTION";
+        if (els.addColFkName) els.addColFkName.value = "";
+        updateAddColumnPreview();
+    }
     els.addColError.classList.add("hidden");
     els.addColError.textContent = "";
-    updateAddColumnPreview();
     els.addColModal.classList.remove("hidden");
     els.addColName.focus();
 }
@@ -7013,10 +7265,9 @@ function updateAddColumnPreview() {
 
 async function submitAddColumn() {
     if (!canAddColumns()) return;
-    const { id, table } = state.activeView;
+    const { kind, id, table } = state.activeView;
+    const isFile = kind === "file";
     const name = els.addColName.value.trim();
-    const datasheetType = els.addColType.value;
-    const nullable = els.addColNullable.checked;
     const defaultValue = els.addColDefault.value.trim();
 
     els.addColError.classList.add("hidden");
@@ -7027,6 +7278,35 @@ async function submitAddColumn() {
         els.addColError.classList.remove("hidden");
         return;
     }
+
+    if (isFile) {
+        const res = await apiJson(
+            `/api/v1/files/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/columns`,
+            {
+                method: "POST",
+                body: JSON.stringify({
+                    name,
+                    defaultValue: defaultValue || null
+                }),
+                actionLabel: `Add column '${name}' to file:${id} / ${table}`,
+                retryFn: () => submitAddColumn(),
+                isMutation: true
+            }
+        );
+        if (!res.ok) {
+            els.addColError.textContent = res.data.error || `Add column failed (${res.status})`;
+            els.addColError.classList.remove("hidden");
+            return;
+        }
+        els.addColModal.classList.add("hidden");
+        await reloadActiveViewRows();
+        showBanner("ok", `Added column '${name}' to file:${id} / ${table}.`);
+        return;
+    }
+
+    const datasheetType = els.addColType.value;
+    const nullable = els.addColNullable.checked;
+
     if (!nullable && !defaultValue) {
         els.addColError.textContent = "A default value is required when adding a NOT NULL column.";
         els.addColError.classList.remove("hidden");
@@ -7337,6 +7617,18 @@ async function fetchTablesForDatasource(datasourceId, preselectedTables = []) {
         });
         return (res.ok && Array.isArray(res.data?.tables)) ? res.data.tables : [];
     }
+    if (lower.startsWith("file:")) {
+        const bare = datasourceId.slice(5);
+        const f = (state.cellInfo?.fileDatasources || []).find(x => x.id.toLowerCase() === bare.toLowerCase());
+        if (f && Array.isArray(f.tables)) {
+            return f.tables;
+        }
+        const res = await apiJson(`/api/v1/files/${encodeURIComponent(bare)}/tables`, {
+            actionLabel: `Load tables for 'file:${bare}'`,
+            isMutation: false
+        });
+        return (res.ok && Array.isArray(res.data?.tables)) ? res.data.tables : [];
+    }
     if (lower.startsWith("git:")) {
         return ["Commits", "Branches", "Source_Files"];
     }
@@ -7422,6 +7714,13 @@ function populateExposeDatasourceSelect(defaultDatasourceId = null) {
             value: prog.datasourceId || `prog:${prog.id}`,
             label: `${prog.datasourceId || "prog:" + prog.id} (Programmatic · ${prog.pluginName})`,
             kind: "PROGRAMMATIC"
+        });
+    }
+    for (const f of info.fileDatasources || []) {
+        options.push({
+            value: f.datasourceId || `file:${f.id}`,
+            label: `${f.datasourceId || "file:" + f.id} (${f.format || "FILE"})`,
+            kind: "FILE"
         });
     }
     if ((info.derivedDatasources || []).length > 0) {
@@ -8257,6 +8556,13 @@ function listAllDatasourcesForDerivation(excludeDerivedId = null) {
             queryable: Boolean(prog.supportsQuery)
         });
     }
+    for (const f of info.fileDatasources || []) {
+        items.push({
+            id: f.datasourceId || `file:${f.id}`,
+            label: `${f.datasourceId || "file:" + f.id} (${f.format || "FILE"})`,
+            queryable: false
+        });
+    }
     const viewNames = (info.derivedDatasources || []).filter(
         d => !excludeDerivedId || d.id.toLowerCase() !== excludeDerivedId.toLowerCase()
     );
@@ -8414,6 +8720,8 @@ async function fetchColumnsForDatasourceTable(datasourceId, tableName) {
         url = `/api/v1/ds/${encodeURIComponent(datasourceId.slice(3))}/tables/${encodeURIComponent(tableName)}/schema`;
     } else if (lower.startsWith("prog:")) {
         url = `/api/v1/programmatic/${encodeURIComponent(datasourceId.slice(5))}/tables/${encodeURIComponent(tableName)}/schema`;
+    } else if (lower.startsWith("file:")) {
+        url = `/api/v1/files/${encodeURIComponent(datasourceId.slice(5))}/tables/${encodeURIComponent(tableName)}/schema`;
     } else if (lower.startsWith("git:")) {
         url = `/api/v1/logic/repos/${encodeURIComponent(datasourceId.slice(4))}/tables/${encodeURIComponent(tableName)}/schema`;
     } else {
@@ -9521,6 +9829,9 @@ function getAllDatasourcesForLookupConfig() {
     }
     for (const prog of (info.programmaticDatasources || [])) {
         out.push({ id: `prog:${prog.id}`, label: `Programmatic: prog:${prog.id}`, tables: prog.tables || [] });
+    }
+    for (const f of (info.fileDatasources || [])) {
+        out.push({ id: `file:${f.id}`, label: `${f.format || "File"}: file:${f.id}`, tables: f.tables || [] });
     }
     if (info.systemDatasource) {
         out.push({
@@ -10700,6 +11011,490 @@ async function deleteProgDatasource() {
     showBanner("ok", `Unmounted programmatic datasource prog:${id}.`);
 }
 
+const fileBrowserState = {
+    currentDir: null,
+    parentDir: null,
+    baseDir: null,
+    homeDir: null,
+    selectedEntry: null,
+    requestSeq: 0
+};
+
+const fileSheetProbeState = {
+    seq: 0,
+    sheets: [],
+    modeTouched: false,
+    debounceTimer: null
+};
+
+function syncFileExcelSheetModeUi() {
+    if (!els.fileSheetSingleWrap || !els.fileSheetMode) return;
+    const editing = Boolean(state.fileEditingId);
+    const showSingle = !editing && els.fileSheetMode.value === "SINGLE";
+    els.fileSheetSingleWrap.classList.toggle("hidden", !showSingle);
+}
+
+async function probeFileSheetsForModal() {
+    if (!els.fileExcelSheetsWrap || state.fileEditingId) {
+        if (els.fileExcelSheetsWrap) els.fileExcelSheetsWrap.classList.add("hidden");
+        return [];
+    }
+    if (els.fileCreateMissing?.checked) {
+        els.fileExcelSheetsWrap.classList.add("hidden");
+        fileSheetProbeState.sheets = [];
+        return [];
+    }
+    const filePath = (els.filePath?.value || "").trim();
+    const format = (els.fileFormat?.value || "AUTO").trim();
+    const upload = state.fileUploadPayload;
+    if (!filePath && !upload) {
+        els.fileExcelSheetsWrap.classList.add("hidden");
+        fileSheetProbeState.sheets = [];
+        return [];
+    }
+    const lowerTarget = (upload?.fileName || filePath).toLowerCase();
+    const looksLikeExcel = format === "XLS" || format === "XLSX"
+        || (format === "AUTO" && (lowerTarget.endsWith(".xls") || lowerTarget.endsWith(".xlsx")));
+    if (!looksLikeExcel) {
+        els.fileExcelSheetsWrap.classList.add("hidden");
+        fileSheetProbeState.sheets = [];
+        return [];
+    }
+    const seq = ++fileSheetProbeState.seq;
+    const res = await apiJson("/api/v1/files/probe", {
+        method: "POST",
+        body: JSON.stringify({
+            filePath: upload ? null : filePath,
+            format,
+            fileName: upload?.fileName || null,
+            contentBase64: upload?.contentBase64 || null
+        }),
+        actionLabel: "Inspect workbook tabs",
+        retryFn: () => probeFileSheetsForModal(),
+        isMutation: false
+    });
+    if (seq !== fileSheetProbeState.seq) return [];
+    const sheets = (res.ok && Array.isArray(res.data?.sheets)) ? res.data.sheets : [];
+    fileSheetProbeState.sheets = sheets;
+    if (sheets.length <= 1) {
+        els.fileExcelSheetsWrap.classList.add("hidden");
+        return sheets;
+    }
+    if (els.fileSheetsDetectedHint) {
+        els.fileSheetsDetectedHint.textContent = `Detected ${sheets.length} tabs: ${sheets.join(", ")}`;
+    }
+    if (els.fileSheetSelect) {
+        const prev = els.fileSheetSelect.value;
+        els.fileSheetSelect.innerHTML = "";
+        for (const tab of sheets) {
+            const opt = document.createElement("option");
+            opt.value = tab;
+            opt.textContent = tab;
+            els.fileSheetSelect.appendChild(opt);
+        }
+        els.fileSheetSelect.value = sheets.includes(prev) ? prev : sheets[0];
+    }
+    if (els.fileSheetMode && !fileSheetProbeState.modeTouched) {
+        els.fileSheetMode.value = "SPLIT";
+    }
+    els.fileExcelSheetsWrap.classList.remove("hidden");
+    syncFileExcelSheetModeUi();
+    return sheets;
+}
+
+function scheduleFileSheetProbe() {
+    if (fileSheetProbeState.debounceTimer) {
+        clearTimeout(fileSheetProbeState.debounceTimer);
+    }
+    fileSheetProbeState.debounceTimer = setTimeout(() => {
+        fileSheetProbeState.debounceTimer = null;
+        void probeFileSheetsForModal();
+    }, 150);
+}
+
+function suggestFileIdFromName(fileName) {
+    const stem = String(fileName || "")
+        .replace(/\.[^.]+$/, "")
+        .replace(/[^A-Za-z0-9._-]+/g, "-")
+        .replace(/^-+|-+$/g, "");
+    return stem || "file-ds";
+}
+
+function setFileBrowserError(msg = "") {
+    if (!els.fileBrowserError) return;
+    if (!msg) {
+        els.fileBrowserError.textContent = "";
+        els.fileBrowserError.classList.add("hidden");
+    } else {
+        els.fileBrowserError.textContent = msg;
+        els.fileBrowserError.classList.remove("hidden");
+    }
+}
+
+function applySelectedFileBrowserEntry(entry) {
+    if (!entry) return;
+    const chosenPath = entry.relativePath || entry.path || "";
+    if (els.filePath) {
+        els.filePath.value = chosenPath;
+    }
+    state.fileUploadPayload = null;
+    if (els.fileUploadInput) {
+        els.fileUploadInput.value = "";
+    }
+    if (els.fileId && !els.fileId.disabled && !els.fileId.value.trim()) {
+        els.fileId.value = suggestFileIdFromName(entry.name);
+    }
+    if (els.fileBrowserModal) {
+        els.fileBrowserModal.classList.add("hidden");
+    }
+    fileSheetProbeState.modeTouched = false;
+    void probeFileSheetsForModal();
+    if (els.filePath) {
+        els.filePath.focus();
+    }
+}
+
+function formatBrowserFileSize(bytes) {
+    if (typeof bytes !== "number" || Number.isNaN(bytes)) return "";
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function renderFileBrowserEntries(entries) {
+    if (!els.fileBrowserList) return;
+    els.fileBrowserList.innerHTML = "";
+    fileBrowserState.selectedEntry = null;
+    if (els.fileBrowserSelectBtn) els.fileBrowserSelectBtn.disabled = true;
+    if (els.fileBrowserSelectedHint) {
+        els.fileBrowserSelectedHint.textContent = "Select a .csv, .xls, or .xlsx file (double-click to choose immediately).";
+    }
+    if (!Array.isArray(entries) || entries.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "file-browser-empty";
+        empty.textContent = "No folders or .csv/.xls/.xlsx files in this directory.";
+        els.fileBrowserList.appendChild(empty);
+        return;
+    }
+    for (const entry of entries) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "file-browser-entry";
+        btn.setAttribute("role", "option");
+        btn.setAttribute("aria-selected", "false");
+        btn.dataset.entryType = entry.type;
+        btn.dataset.entryPath = entry.relativePath || entry.path;
+
+        const main = document.createElement("span");
+        main.className = "file-browser-entry-main";
+        const badge = document.createElement("span");
+        badge.className = "file-browser-badge";
+        const ext = String(entry.name || "").split(".").pop()?.toUpperCase() || "FILE";
+        badge.textContent = entry.type === "dir" ? "DIR" : ext;
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "file-browser-entry-name";
+        nameSpan.textContent = entry.type === "dir" ? `${entry.name}/` : entry.name;
+        main.append(badge, nameSpan);
+
+        const meta = document.createElement("span");
+        meta.className = "form-hint";
+        meta.textContent = entry.type === "file" ? formatBrowserFileSize(entry.size) : "";
+        btn.append(main, meta);
+
+        if (entry.type === "dir") {
+            btn.addEventListener("click", () => void loadFileBrowserDirectory(entry.path));
+        } else {
+            btn.addEventListener("click", () => {
+                els.fileBrowserList.querySelectorAll(".file-browser-entry.is-selected").forEach(el => {
+                    el.classList.remove("is-selected");
+                    el.setAttribute("aria-selected", "false");
+                });
+                btn.classList.add("is-selected");
+                btn.setAttribute("aria-selected", "true");
+                fileBrowserState.selectedEntry = entry;
+                if (els.fileBrowserSelectBtn) els.fileBrowserSelectBtn.disabled = false;
+                if (els.fileBrowserSelectedHint) {
+                    els.fileBrowserSelectedHint.textContent = entry.relativePath || entry.path;
+                }
+            });
+            btn.addEventListener("dblclick", () => applySelectedFileBrowserEntry(entry));
+        }
+        els.fileBrowserList.appendChild(btn);
+    }
+}
+
+async function loadFileBrowserDirectory(dirPath = "", fallbackToDefault = false) {
+    const seq = ++fileBrowserState.requestSeq;
+    setFileBrowserError("");
+    const qs = dirPath ? `?dir=${encodeURIComponent(dirPath)}` : "";
+    const res = await apiJson(`/api/v1/files/browse${qs}`, {
+        actionLabel: "Browse server files",
+        retryFn: () => loadFileBrowserDirectory(dirPath, fallbackToDefault),
+        isMutation: false
+    });
+    if (seq !== fileBrowserState.requestSeq) return false;
+    if (!res.ok) {
+        if (fallbackToDefault && dirPath) {
+            return loadFileBrowserDirectory("", false);
+        }
+        if (!res.networkError) {
+            setFileBrowserError(formatApiErrorMessage(res.data, res.status));
+        }
+        return false;
+    }
+    fileBrowserState.currentDir = res.data.currentDir || "";
+    fileBrowserState.parentDir = res.data.parentDir || null;
+    fileBrowserState.baseDir = res.data.baseDir || null;
+    fileBrowserState.homeDir = res.data.homeDir || null;
+    if (els.fileBrowserDirInput) els.fileBrowserDirInput.value = fileBrowserState.currentDir;
+    if (els.fileBrowserUpBtn) els.fileBrowserUpBtn.disabled = !fileBrowserState.parentDir;
+    renderFileBrowserEntries(res.data.entries || []);
+    return true;
+}
+
+async function openFilePathBrowser() {
+    if (!els.fileBrowserModal) return;
+    setFileBrowserError("");
+    els.fileBrowserModal.classList.remove("hidden");
+    const initial = (els.filePath?.value || "").trim();
+    await loadFileBrowserDirectory(initial, Boolean(initial));
+}
+
+function setFileError(msg = "") {
+    if (!els.fileError) return;
+    if (!msg) {
+        els.fileError.textContent = "";
+        els.fileError.classList.add("hidden");
+    } else {
+        els.fileError.textContent = msg;
+        els.fileError.classList.remove("hidden");
+    }
+}
+
+function openFileModal(fileSummary = null) {
+    if (!els.fileModal) return;
+    const editing = Boolean(fileSummary && fileSummary.id);
+    state.fileEditingId = editing ? fileSummary.id : null;
+    state.fileUploadPayload = null;
+
+    if (els.fileModalTitle) {
+        els.fileModalTitle.textContent = editing
+            ? `Edit File Datasource · file:${fileSummary.id}`
+            : "Add CSV / Excel File Datasource";
+    }
+    if (els.fileRenameWrap) els.fileRenameWrap.classList.toggle("hidden", !editing);
+    if (els.fileRenameInput) els.fileRenameInput.value = editing ? fileSummary.id : "";
+    if (els.fileId) {
+        els.fileId.value = editing ? fileSummary.id : "";
+        els.fileId.disabled = editing;
+    }
+    if (els.fileFormat) els.fileFormat.value = editing ? (fileSummary.configuredFormat || "AUTO") : "AUTO";
+    if (els.filePath) els.filePath.value = editing ? (fileSummary.filePath || "") : "";
+    if (els.fileUploadInput) els.fileUploadInput.value = "";
+    fileSheetProbeState.seq++;
+    fileSheetProbeState.sheets = [];
+    fileSheetProbeState.modeTouched = false;
+    if (els.fileSheetMode) els.fileSheetMode.value = "SPLIT";
+    if (els.fileExcelSheetsWrap) els.fileExcelSheetsWrap.classList.add("hidden");
+    syncFileExcelSheetModeUi();
+    if (els.fileCreateWrap) els.fileCreateWrap.classList.toggle("hidden", editing);
+    if (els.fileCreateMissing) els.fileCreateMissing.checked = false;
+    if (els.fileCreateFields) els.fileCreateFields.classList.add("hidden");
+    if (els.fileInitColumns) els.fileInitColumns.value = "";
+    if (els.fileInitSheet) els.fileInitSheet.value = "";
+    if (els.filePkCol) els.filePkCol.value = editing ? (fileSummary.primaryKeyColumn || "") : "";
+    if (els.fileTableName) els.fileTableName.value = editing ? (fileSummary.tableName || "") : "";
+    if (els.fileDelimiter) {
+        els.fileDelimiter.value = editing && fileSummary.delimiter ? (fileSummary.delimiter === "\t" ? "\\t" : fileSummary.delimiter) : ",";
+    }
+    if (els.fileCharset) els.fileCharset.value = editing ? (fileSummary.charset || "UTF-8") : "UTF-8";
+    if (els.fileDescription) els.fileDescription.value = editing ? (fileSummary.description || "") : "";
+    if (els.fileReadonly) {
+        els.fileReadonly.checked = editing ? Boolean(fileSummary.configuredReadOnly ?? fileSummary.readOnly) : false;
+    }
+    if (els.fileHasHeader) {
+        els.fileHasHeader.checked = editing ? (fileSummary.hasHeader !== false) : true;
+    }
+    if (els.fileDeleteBtn) els.fileDeleteBtn.classList.toggle("hidden", !editing);
+    if (els.fileSubmit) els.fileSubmit.textContent = editing ? "Save Changes" : "Add File Datasource";
+    setFileError("");
+    openWorkspacePanel(els.fileModal);
+}
+
+async function submitFileModal() {
+    setFileError("");
+    const id = (state.fileEditingId || els.fileId?.value || "").trim().replace(/^file:/i, "");
+    const filePath = (els.filePath?.value || "").trim();
+    const format = (els.fileFormat?.value || "AUTO").trim();
+    const readOnly = Boolean(els.fileReadonly?.checked);
+    const hasHeader = els.fileHasHeader ? Boolean(els.fileHasHeader.checked) : true;
+    const delimiter = els.fileDelimiter?.value || ",";
+    const charset = (els.fileCharset?.value || "UTF-8").trim();
+    const primaryKeyColumn = (els.filePkCol?.value || "").trim();
+    const tableName = (els.fileTableName?.value || "").trim();
+    const description = (els.fileDescription?.value || "").trim();
+    const editingId = state.fileEditingId;
+    const createIfMissing = !editingId && Boolean(els.fileCreateMissing?.checked);
+
+    if (!id) {
+        setFileError("Datasource ID is required.");
+        return;
+    }
+    if (!filePath && !state.fileUploadPayload) {
+        setFileError("Provide a file path or choose a local .csv/.xls/.xlsx file to upload.");
+        return;
+    }
+
+    const body = {
+        id,
+        filePath: filePath || null,
+        format,
+        readOnly,
+        hasHeader,
+        delimiter,
+        charset: charset || "UTF-8",
+        primaryKeyColumn: primaryKeyColumn || null,
+        tableName: tableName || null,
+        description: description || null
+    };
+    if (state.fileUploadPayload) {
+        body.fileName = state.fileUploadPayload.fileName;
+        body.contentBase64 = state.fileUploadPayload.contentBase64;
+    }
+    if (createIfMissing) {
+        body.createIfMissing = true;
+        const rawCols = (els.fileInitColumns?.value || "").trim();
+        if (rawCols) {
+            body.columns = rawCols.split(",").map(c => c.trim()).filter(Boolean);
+        }
+        const sheetName = (els.fileInitSheet?.value || "").trim();
+        if (sheetName) {
+            body.sheetName = sheetName;
+        }
+    } else if (!editingId) {
+        let sheets = fileSheetProbeState.sheets;
+        if (sheets.length === 0 && els.fileExcelSheetsWrap?.classList.contains("hidden")) {
+            sheets = await probeFileSheetsForModal();
+        }
+        if (sheets.length > 1) {
+            const mode = els.fileSheetMode?.value || "SPLIT";
+            if (mode === "SPLIT") {
+                body.splitSheets = true;
+            } else if (mode === "SINGLE") {
+                const chosenSheet = els.fileSheetSelect?.value || sheets[0];
+                if (chosenSheet) {
+                    body.sheetName = chosenSheet;
+                }
+            }
+        }
+    }
+
+    const res = editingId
+        ? await apiJson(`/api/v1/files/${encodeURIComponent(editingId)}`, {
+            method: "PATCH",
+            body: JSON.stringify(body),
+            actionLabel: `Update file:${editingId}`,
+            retryFn: () => submitFileModal(),
+            isMutation: true
+        })
+        : await apiJson("/api/v1/files", {
+            method: "POST",
+            body: JSON.stringify(body),
+            actionLabel: `Add file:${id}`,
+            retryFn: () => submitFileModal(),
+            isMutation: true
+        });
+
+    if (!res.ok) {
+        setFileError(formatApiErrorMessage(res.data, res.status));
+        return;
+    }
+
+    state.fileUploadPayload = null;
+    closeWorkspacePanel(els.fileModal);
+    await loadCellInfo({ autoOpenDefault: false });
+    const createdList = (res.data?.splitSheets && Array.isArray(res.data?.fileDatasources))
+        ? res.data.fileDatasources
+        : null;
+    const targetId = createdList && createdList.length > 0 ? createdList[0].id : (res.data?.id || id);
+    const saved = (state.cellInfo?.fileDatasources || []).find(f => f.id === targetId);
+    if (saved && Array.isArray(saved.tables) && saved.tables.length > 0) {
+        const targetTable = (editingId && state.activeView?.kind === "file" && state.activeView.id === editingId)
+            ? (state.activeView.table || saved.tables[0])
+            : saved.tables[0];
+        await openFileTable(saved, targetTable);
+    }
+    if (createdList && createdList.length > 1) {
+        const names = createdList.map(d => d.datasourceId || `file:${d.id}`).join(", ");
+        showBanner("ok", `Added ${createdList.length} file datasources: ${names}.`);
+    } else {
+        showBanner("ok", `${editingId ? "Updated" : "Added"} file datasource file:${targetId}.`);
+    }
+}
+
+async function renameFileDatasource() {
+    const id = state.fileEditingId;
+    if (!id) return;
+    const newId = (els.fileRenameInput?.value || "").trim().replace(/^file:/i, "");
+    setFileError("");
+    if (!newId) {
+        setFileError("Enter a new file datasource ID before renaming.");
+        return;
+    }
+    const wasActive = state.activeView && state.activeView.kind === "file" && state.activeView.id === id;
+    const prevTable = state.activeView?.table || null;
+    const res = await runWithRenameLiveGuard(() => apiJson(`/api/v1/files/${encodeURIComponent(id)}/rename`, {
+        method: "POST",
+        body: JSON.stringify({ newId }),
+        actionLabel: `Rename file:${id} to file:${newId}`,
+        retryFn: () => renameFileDatasource(),
+        isMutation: true
+    }));
+    if (!res.ok) {
+        setFileError(formatApiErrorMessage(res.data, res.status));
+        return;
+    }
+    const finalId = res.data.bareNewId || newId;
+    migrateDatasourceViewStateKeys(["file"], id, finalId);
+    closeWorkspacePanel(els.fileModal);
+    await loadCellInfo({ autoOpenDefault: !wasActive });
+    if (wasActive) {
+        const updated = (state.cellInfo?.fileDatasources || []).find(f => f.id === finalId);
+        if (updated) {
+            const targetTable = prevTable || (updated.tables || [])[0];
+            if (targetTable) await openFileTable(updated, targetTable);
+        }
+    }
+    const refsTotal = res.data.updatedReferences?.total || 0;
+    showBanner("ok", `Renamed file datasource 'file:${id}' to 'file:${finalId}' (${refsTotal} internal reference(s) updated).`);
+}
+
+async function deleteFileDatasource() {
+    const id = state.fileEditingId;
+    if (!id) return;
+    if (!confirmDestructiveAction(`Unmount file datasource 'file:${id}' from this Datasheet?`)) {
+        return;
+    }
+    setFileError("");
+    const res = await apiJson(`/api/v1/files/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        actionLabel: `Unmount file:${id}`,
+        retryFn: () => deleteFileDatasource(),
+        isMutation: true
+    });
+    if (!res.ok) {
+        setFileError(formatApiErrorMessage(res.data, res.status));
+        return;
+    }
+    closeWorkspacePanel(els.fileModal);
+    const wasActive = state.activeView && state.activeView.kind === "file" && state.activeView.id === id;
+    await loadCellInfo({ autoOpenDefault: wasActive });
+    if (wasActive && !state.activeView) {
+        clearWorkspaceGrid();
+    }
+    showBanner("ok", `Unmounted file datasource file:${id}.`);
+}
+
 function setEditGitError(msg = "") {
     if (!els.editGitError) return;
     if (!msg) {
@@ -10844,6 +11639,14 @@ if (els.editProgBtn) {
         }
     });
 }
+if (els.editFileBtn) {
+    els.editFileBtn.addEventListener("click", () => {
+        if (state.activeView && state.activeView.kind === "file") {
+            const current = (state.cellInfo?.fileDatasources || []).find(f => f.id === state.activeView.id) || state.activeView.meta;
+            if (current) openFileModal(current);
+        }
+    });
+}
 if (els.refreshDerivedBtn) {
     els.refreshDerivedBtn.addEventListener("click", () => {
         if (state.activeView && state.activeView.kind === "derived") {
@@ -10941,6 +11744,9 @@ if (els.linkDsBtn) {
 }
 if (els.linkProgBtn) {
     els.linkProgBtn.addEventListener("click", () => openProgModal(null));
+}
+if (els.linkFileBtn) {
+    els.linkFileBtn.addEventListener("click", () => openFileModal(null));
 }
 if (els.deriveDsBtn) {
     els.deriveDsBtn.addEventListener("click", () => void openCreateDerivedModal());
@@ -11311,6 +12117,97 @@ if (els.progModalClose) els.progModalClose.addEventListener("click", () => close
 if (els.progSubmit) els.progSubmit.addEventListener("click", () => void submitProgModal());
 if (els.progRenameBtn) els.progRenameBtn.addEventListener("click", () => void renameProgDatasource());
 if (els.progDeleteBtn) els.progDeleteBtn.addEventListener("click", () => void deleteProgDatasource());
+
+// CSV & Excel File Datasource panel events
+if (els.fileModalClose) els.fileModalClose.addEventListener("click", () => closeWorkspacePanel(els.fileModal));
+if (els.fileSubmit) els.fileSubmit.addEventListener("click", () => void submitFileModal());
+if (els.fileRenameBtn) els.fileRenameBtn.addEventListener("click", () => void renameFileDatasource());
+if (els.fileDeleteBtn) els.fileDeleteBtn.addEventListener("click", () => void deleteFileDatasource());
+if (els.fileChoosePathBtn) els.fileChoosePathBtn.addEventListener("click", () => void openFilePathBrowser());
+if (els.filePath) {
+    els.filePath.addEventListener("input", () => {
+        fileSheetProbeState.modeTouched = false;
+        scheduleFileSheetProbe();
+    });
+    els.filePath.addEventListener("change", () => void probeFileSheetsForModal());
+}
+if (els.fileFormat) {
+    els.fileFormat.addEventListener("change", () => void probeFileSheetsForModal());
+}
+if (els.fileSheetMode) {
+    els.fileSheetMode.addEventListener("change", () => {
+        fileSheetProbeState.modeTouched = true;
+        syncFileExcelSheetModeUi();
+    });
+}
+if (els.fileBrowserClose) els.fileBrowserClose.addEventListener("click", () => els.fileBrowserModal?.classList.add("hidden"));
+if (els.fileBrowserGoBtn) {
+    els.fileBrowserGoBtn.addEventListener("click", () => void loadFileBrowserDirectory((els.fileBrowserDirInput?.value || "").trim()));
+}
+if (els.fileBrowserDirInput) {
+    els.fileBrowserDirInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            void loadFileBrowserDirectory((els.fileBrowserDirInput?.value || "").trim());
+        }
+    });
+}
+if (els.fileBrowserUpBtn) {
+    els.fileBrowserUpBtn.addEventListener("click", () => {
+        if (fileBrowserState.parentDir) void loadFileBrowserDirectory(fileBrowserState.parentDir);
+    });
+}
+if (els.fileBrowserBaseBtn) {
+    els.fileBrowserBaseBtn.addEventListener("click", () => {
+        void loadFileBrowserDirectory(fileBrowserState.baseDir || "");
+    });
+}
+if (els.fileBrowserHomeBtn) {
+    els.fileBrowserHomeBtn.addEventListener("click", () => {
+        void loadFileBrowserDirectory(fileBrowserState.homeDir || "~");
+    });
+}
+if (els.fileBrowserSelectBtn) {
+    els.fileBrowserSelectBtn.addEventListener("click", () => {
+        if (fileBrowserState.selectedEntry) {
+            applySelectedFileBrowserEntry(fileBrowserState.selectedEntry);
+        }
+    });
+}
+if (els.fileCreateMissing) {
+    els.fileCreateMissing.addEventListener("change", () => {
+        if (els.fileCreateFields) {
+            els.fileCreateFields.classList.toggle("hidden", !els.fileCreateMissing.checked);
+        }
+        void probeFileSheetsForModal();
+    });
+}
+if (els.fileUploadInput) {
+    els.fileUploadInput.addEventListener("change", () => {
+        const file = els.fileUploadInput.files && els.fileUploadInput.files[0];
+        if (!file) {
+            state.fileUploadPayload = null;
+            void probeFileSheetsForModal();
+            return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+            const result = typeof reader.result === "string" ? reader.result : "";
+            const commaIdx = result.indexOf(",");
+            const base64 = commaIdx >= 0 ? result.slice(commaIdx + 1) : result;
+            state.fileUploadPayload = { fileName: file.name, contentBase64: base64 };
+            if (els.filePath && !els.filePath.value.trim()) {
+                els.filePath.value = `files/${file.name}`;
+            }
+            if (els.fileId && !els.fileId.disabled && !els.fileId.value.trim()) {
+                els.fileId.value = suggestFileIdFromName(file.name);
+            }
+            fileSheetProbeState.modeTouched = false;
+            void probeFileSheetsForModal();
+        };
+        reader.readAsDataURL(file);
+    });
+}
 
 // Edit Git Repo panel events
 if (els.editGitClose) els.editGitClose.addEventListener("click", () => closeWorkspacePanel(els.editGitModal));
@@ -13152,6 +14049,10 @@ function getCurrentResourceUri() {
         const exposed = findExposedForDatasource(`prog:${id}`, table).find(r => r.enabled);
         return exposed ? `${exposed.resourceUri}/${table}` : `ds://${cellId}/prog:${id}/${table}`;
     }
+    if (kind === "file") {
+        const exposed = findExposedForDatasource(`file:${id}`, table).find(r => r.enabled);
+        return exposed ? `${exposed.resourceUri}/${table}` : `ds://${cellId}/file:${id}/${table}`;
+    }
     if (kind === "exposed") {
         return meta?.resourceUri || `ds://${cellId}/resources/${id}`;
     }
@@ -13258,6 +14159,11 @@ function renderLocationDatalist(info) {
     for (const prog of info.programmaticDatasources || []) {
         for (const table of prog.tables || []) {
             addOption(`ds://${cellId}/prog:${prog.id}/${table}`, `Programmatic: prog:${prog.id} / ${table}`);
+        }
+    }
+    for (const f of info.fileDatasources || []) {
+        for (const table of f.tables || []) {
+            addOption(`ds://${cellId}/file:${f.id}/${table}`, `${f.format || "File"}: file:${f.id} / ${table}`);
         }
     }
     for (const res of info.exposedResources || []) {
@@ -13451,6 +14357,38 @@ async function openDatasourceTarget(dsIdArg, tableArg = null, options = {}) {
             return { ok: false, error: table ? `Table '${table}' was not found in prog:${prog.id}.` : `Programmatic datasource prog:${prog.id} has no tables.` };
         }
         const loaded = await openProgTable(prog, matched, { displayUri });
+        return { ok: Boolean(loaded) };
+    }
+
+    if (dsLower.startsWith("file:")) {
+        const fileArg = dsId.slice("file:".length);
+        const f = (info.fileDatasources || []).find(x => String(x.id).toLowerCase() === fileArg.toLowerCase());
+        if (!f) {
+            const ren = findRecordedRenameAdvisory(dsId);
+            if (ren) {
+                return { ok: false, error: ren.advice || `File datasource '${dsId}' was renamed to '${ren.newId}'.` };
+            }
+            return { ok: false, error: `File datasource 'file:${fileArg}' was not found in this Datasheet.` };
+        }
+        let tables = Array.isArray(f.tables) ? f.tables : null;
+        if (!tables || (table && !tables.some(t => String(t).toLowerCase() === table.toLowerCase()))) {
+            const tRes = await apiJson(`/api/v1/files/${encodeURIComponent(f.id)}/tables`, {
+                actionLabel: `List tables for file:${f.id}`,
+                isMutation: false
+            });
+            if (tRes.ok && Array.isArray(tRes.data?.tables)) {
+                tables = tRes.data.tables;
+                f.tables = tables;
+            }
+        }
+        tables = tables || [];
+        const matched = table
+            ? tables.find(t => String(t).toLowerCase() === table.toLowerCase())
+            : tables[0];
+        if (!matched) {
+            return { ok: false, error: table ? `Table '${table}' was not found in file:${f.id}.` : `File datasource file:${f.id} has no tables.` };
+        }
+        const loaded = await openFileTable(f, matched, { displayUri });
         return { ok: Boolean(loaded) };
     }
 

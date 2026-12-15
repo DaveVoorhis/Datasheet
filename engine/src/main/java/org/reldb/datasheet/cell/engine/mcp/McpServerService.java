@@ -20,6 +20,8 @@ import org.reldb.datasheet.cell.engine.execution.GuardedMutationService;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
 import org.reldb.datasheet.cell.engine.execution.WorkerPoolRegistry;
+import org.reldb.datasheet.cell.engine.file.FileDataService;
+import org.reldb.datasheet.cell.engine.file.FileDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.iam.IamService;
 import org.reldb.datasheet.cell.engine.lookup.LookupRegistry;
@@ -150,6 +152,15 @@ public class McpServerService {
         this.toolRegistry.setProgrammaticDataService(programmaticDataService);
         this.resourceProvider.setProgrammaticCatalog(programmaticCatalog);
         this.resourceProvider.setProgrammaticDataService(programmaticDataService);
+    }
+
+    public void setFileServices(
+            FileDatasourceCatalog fileCatalog,
+            FileDataService fileDataService) {
+        this.toolRegistry.setFileCatalog(fileCatalog);
+        this.toolRegistry.setFileDataService(fileDataService);
+        this.resourceProvider.setFileCatalog(fileCatalog);
+        this.resourceProvider.setFileDataService(fileDataService);
     }
 
     public void setTypeService(DatasheetTypeService typeService) {

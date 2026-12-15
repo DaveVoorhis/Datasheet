@@ -1,0 +1,1720 @@
+package org.reldb.datasheet.cell.engine.file;
+
+import com.opencsv.CSVParser;
+import com.opencsv.CSVParserBuilder;
+import com.opencsv.CSVReader;
+import com.opencsv.CSVReaderBuilder;
+import com.opencsv.CSVWriterBuilder;
+import com.opencsv.ICSVWriter;
+import lombok.RequiredArgsConstructor;
+import org.apache.poi.hssf.usermodel.HSSFWorkbook;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.CellValue;
+import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.ss.usermodel.DateUtil;
+import org.apache.poi.ss.usermodel.FormulaEvaluator;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
+import org.apache.poi.ss.util.NumberToTextConverter;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.reldb.datasheet.cell.engine.catalog.PageCursor;
+import org.reldb.datasheet.cell.engine.execution.HookRegistry;
+import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
+import org.reldb.datasheet.cell.sdk.ColumnMetadata;
+import org.reldb.datasheet.cell.sdk.DatasheetType;
+import org.reldb.datasheet.cell.sdk.PluginMetadata;
+import org.reldb.datasheet.cell.sdk.QueryResult;
+import org.reldb.datasheet.cell.sdk.TableMetadata;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.Reader;
+import java.io.Writer;
+import java.math.BigDecimal;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.regex.Pattern;
+
+/**
+ * Reads and updates {@code .csv}, {@code .xls}, and {@code .xlsx} file datasources
+ * in both read-only and update-able modes with per-file locking and atomic writes.
+ */
+@RequiredArgsConstructor
+public class FileDataService {
+
+    private static final Pattern INTEGER_LITERAL = Pattern.compile("-?(0|[1-9][0-9]*)");
+    private static final Pattern DECIMAL_LITERAL = Pattern.compile("-?(0|[1-9][0-9]*)\\.[0-9]+");
+    private record LoadedTable(
+            String tableName,
+            List<String> columns,
+            List<Map<String, Object>> rows,
+            List<Integer> physicalRowIndices,
+            Map<String, DatasheetType> columnTypes,
+            String primaryKeyColumn,
+            String physicalSheetName) {
+    }
+
+    public record FileRowPage(QueryResult result, List<String> rowKeys) {
+    }
+
+    private final FileDatasourceCatalog catalog;
+    private final HookRegistry hookRegistry;
+    private final Map<Path, ReentrantReadWriteLock> fileLocks = new ConcurrentHashMap<>();
+
+    public void clearLocks() {
+        fileLocks.clear();
+    }
+
+    public List<String> listTables(String dsId) throws Exception {
+        FileDatasourceConfig cfg = catalog.get(dsId);
+        Path path = requireExistingFile(cfg);
+        FileDatasourceFormat fmt = catalog.resolveFormat(cfg);
+        if (fmt == FileDatasourceFormat.CSV) {
+            return List.of(resolveCsvTableName(cfg, path));
+        }
+        ReentrantReadWriteLock lock = lockFor(path);
+        lock.readLock().lock();
+        try (InputStream in = Files.newInputStream(path);
+             Workbook wb = WorkbookFactory.create(in)) {
+            if (cfg.sheetName() != null) {
+                Sheet sheet = resolveSheet(wb, cfg.sheetName(), cfg.fullDatasourceId());
+                String table = cfg.tableName() != null ? cfg.tableName() : sheet.getSheetName();
+                return List.of(table);
+            }
+            int count = wb.getNumberOfSheets();
+            List<String> names = new ArrayList<>(count);
+            for (int i = 0; i < count; i++) {
+                names.add(wb.getSheetName(i));
+            }
+            return names;
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
+    public List<String> listWorkbookSheets(Path path) throws IOException {
+        if (path == null || !Files.isRegularFile(path)) {
+            throw new IllegalArgumentException("Spreadsheet file not found: " + path);
+        }
+        ReentrantReadWriteLock lock = lockFor(path);
+        lock.readLock().lock();
+        try (InputStream in = Files.newInputStream(path);
+             Workbook wb = WorkbookFactory.create(in)) {
+            int count = wb.getNumberOfSheets();
+            List<String> names = new ArrayList<>(count);
+            for (int i = 0; i < count; i++) {
+                names.add(wb.getSheetName(i));
+            }
+            return names;
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
+    public Map<String, Object> probeFile(
+            String rawFilePath,
+            FileDatasourceFormat configuredFormat,
+            String contentBase64,
+            String uploadedName) throws IOException {
+        Map<String, Object> out = new LinkedHashMap<>();
+        FileDatasourceFormat effFmt = configuredFormat == null ? FileDatasourceFormat.AUTO : configuredFormat;
+        if (contentBase64 != null && !contentBase64.isBlank()) {
+            String stripped = contentBase64.trim();
+            int commaIdx = stripped.indexOf(',');
+            if (stripped.startsWith("data:") && commaIdx >= 0) {
+                stripped = stripped.substring(commaIdx + 1);
+            }
+            byte[] bytes = Base64.getDecoder().decode(stripped);
+            Path fakeName = Path.of(uploadedName != null && !uploadedName.isBlank() ? uploadedName : "upload.csv");
+            FileDatasourceFormat fmt = FileDatasourceFormat.resolve(effFmt, fakeName);
+            out.put("format", fmt.name());
+            if (fmt == FileDatasourceFormat.CSV) {
+                out.put("sheets", List.of());
+            } else {
+                try (InputStream in = new java.io.ByteArrayInputStream(bytes);
+                     Workbook wb = WorkbookFactory.create(in)) {
+                    List<String> sheets = new ArrayList<>(wb.getNumberOfSheets());
+                    for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+                        sheets.add(wb.getSheetName(i));
+                    }
+                    out.put("sheets", sheets);
+                }
+            }
+            return out;
+        }
+        if (rawFilePath == null || rawFilePath.isBlank()) {
+            throw new IllegalArgumentException("filePath is required");
+        }
+        String resolvedRaw = org.reldb.datasheet.cell.engine.config.EnvPlaceholderResolver.resolve(rawFilePath.trim());
+        Path p = Path.of(resolvedRaw);
+        Path base = catalog.getBaseDir().toAbsolutePath().normalize();
+        Path abs = (p.isAbsolute() ? p : base.resolve(p)).normalize();
+        if (!Files.isRegularFile(abs)) {
+            out.put("exists", false);
+            out.put("format", FileDatasourceFormat.resolve(effFmt, abs).name());
+            out.put("sheets", List.of());
+            return out;
+        }
+        FileDatasourceFormat fmt = FileDatasourceFormat.resolve(effFmt, abs);
+        out.put("exists", true);
+        out.put("format", fmt.name());
+        out.put("sheets", fmt == FileDatasourceFormat.CSV ? List.of() : listWorkbookSheets(abs));
+        return out;
+    }
+
+    public boolean isReadOnly(String dsId) {
+        FileDatasourceConfig cfg = catalog.get(dsId);
+        if (cfg.readOnly()) {
+            return true;
+        }
+        Path path = catalog.resolveFilePath(cfg);
+        return Files.exists(path) && !Files.isWritable(path);
+    }
+
+    public TableMetadata inspectTable(String dsId, String tableName) throws Exception {
+        FileDatasourceConfig cfg = catalog.get(dsId);
+        LoadedTable loaded = loadTable(cfg, tableName);
+        boolean readOnly = isReadOnly(dsId);
+
+        List<ColumnMetadata> colMeta = new ArrayList<>();
+        for (String col : loaded.columns()) {
+            boolean isPk = loaded.primaryKeyColumn() != null
+                    && col.equalsIgnoreCase(loaded.primaryKeyColumn());
+            DatasheetType dsType = loaded.columnTypes().getOrDefault(col, DatasheetType.STRING);
+            boolean editable = !readOnly && !isPk;
+            colMeta.add(new ColumnMetadata(
+                    col,
+                    dsType.name(),
+                    dsType,
+                    !isPk,
+                    isPk,
+                    editable,
+                    null,
+                    null,
+                    null,
+                    false));
+        }
+
+        List<PluginMetadata> plugins = hookRegistry.findForTable(cfg.fullDatasourceId(), loaded.tableName()).stream()
+                .map(h -> new PluginMetadata(
+                        h.pluginName(), h.className(), h.gitRepo(), h.gitCommitHash(), h.runtime(), h.columnName()))
+                .toList();
+
+        List<String> pks = loaded.primaryKeyColumn() == null ? List.of() : List.of(loaded.primaryKeyColumn());
+        String tableType = catalog.resolveFormat(cfg) == FileDatasourceFormat.CSV ? "CSV_FILE" : "EXCEL_SHEET";
+        boolean canAddColumns = !readOnly && cfg.effectiveHasHeader();
+        return new TableMetadata(
+                cfg.fullDatasourceId(),
+                loaded.tableName(),
+                tableType,
+                pks,
+                colMeta,
+                plugins,
+                canAddColumns);
+    }
+
+    public QueryResult listRows(
+            String dsId,
+            String tableName,
+            int limit,
+            int offset,
+            String rawCursor,
+            String sortBy,
+            String sortDir,
+            String filter,
+            String filterColumn,
+            boolean includeTotal) throws Exception {
+        return listRowsWithKeys(
+                dsId, tableName, limit, offset, rawCursor, sortBy, sortDir, filter, filterColumn, includeTotal).result();
+    }
+
+    public FileRowPage listRowsWithKeys(
+            String dsId,
+            String tableName,
+            int limit,
+            int offset,
+            String rawCursor,
+            String sortBy,
+            String sortDir,
+            String filter,
+            String filterColumn,
+            boolean includeTotal) throws Exception {
+        FileDatasourceConfig cfg = catalog.get(dsId);
+        LoadedTable loaded = loadTable(cfg, tableName);
+        List<String> columns = loaded.columns();
+
+        record IndexedRow(Map<String, Object> row, String key) {}
+        List<IndexedRow> indexed = new ArrayList<>(loaded.rows().size());
+        for (int i = 0; i < loaded.rows().size(); i++) {
+            Map<String, Object> row = loaded.rows().get(i);
+            String key;
+            if (loaded.primaryKeyColumn() != null) {
+                Object pkVal = row.get(loaded.primaryKeyColumn());
+                key = pkVal == null ? String.valueOf(i + 1) : String.valueOf(pkVal);
+            } else {
+                key = String.valueOf(i + 1);
+            }
+            indexed.add(new IndexedRow(row, key));
+        }
+
+        String trimmedFilter = (filter == null || filter.isBlank()) ? null : filter.trim();
+        if (trimmedFilter != null) {
+            String needle = trimmedFilter.toLowerCase(Locale.ROOT);
+            String colFilter = (filterColumn == null || filterColumn.isBlank()) ? null : filterColumn.trim();
+            indexed = indexed.stream()
+                    .filter(item -> matchesFilter(item.row(), needle, colFilter))
+                    .toList();
+        }
+
+        String effectiveSortBy = (sortBy == null || sortBy.isBlank()) ? null : sortBy.trim();
+        String effectiveSortDir = (sortDir == null || sortDir.isBlank()) ? "ASC" : sortDir.trim();
+        if (effectiveSortBy != null) {
+            String[] colTokens = effectiveSortBy.split(",");
+            String[] dirTokens = effectiveSortDir.split(",");
+            List<String> sortCols = new ArrayList<>();
+            List<Boolean> sortDescs = new ArrayList<>();
+            for (int i = 0; i < colTokens.length; i++) {
+                String token = colTokens[i].trim();
+                if (token.isEmpty()) continue;
+                String matchedCol = findCaseInsensitive(columns, token);
+                if (matchedCol != null) {
+                    String rawDir = i < dirTokens.length
+                            ? dirTokens[i].trim()
+                            : (dirTokens.length == 1 ? dirTokens[0].trim() : "ASC");
+                    sortCols.add(matchedCol);
+                    sortDescs.add("DESC".equalsIgnoreCase(rawDir));
+                }
+            }
+            if (!sortCols.isEmpty()) {
+                indexed = new ArrayList<>(indexed);
+                indexed.sort((a, b) -> {
+                    for (int i = 0; i < sortCols.size(); i++) {
+                        String col = sortCols.get(i);
+                        int cmp = compareCellValues(a.row().get(col), b.row().get(col), sortDescs.get(i));
+                        if (cmp != 0) return cmp;
+                    }
+                    return 0;
+                });
+            }
+        }
+
+        int boundedLimit = Math.clamp(limit <= 0 ? 100 : limit, 1, 1000);
+        PageCursor cursor = PageCursor.decode(rawCursor);
+        int effectiveOffset = (cursor != null && PageCursor.MODE_OFFSET.equals(cursor.mode()) && cursor.offset() != null)
+                ? cursor.offset()
+                : Math.max(0, offset);
+
+        long totalCount = indexed.size();
+        List<Map<String, Object>> pageRows;
+        List<String> rowKeys;
+        boolean hasMore;
+        if (effectiveOffset < indexed.size()) {
+            int end = Math.min(indexed.size(), effectiveOffset + boundedLimit);
+            List<IndexedRow> slice = indexed.subList(effectiveOffset, end);
+            pageRows = slice.stream().map(IndexedRow::row).toList();
+            rowKeys = slice.stream().map(IndexedRow::key).toList();
+            hasMore = end < indexed.size();
+        } else {
+            pageRows = List.of();
+            rowKeys = List.of();
+            hasMore = false;
+        }
+        boolean hasPrev = effectiveOffset > 0;
+        String nextCursor = hasMore ? PageCursor.offset(effectiveOffset + boundedLimit).encode() : null;
+        String prevCursor = hasPrev ? PageCursor.offset(Math.max(0, effectiveOffset - boundedLimit)).encode() : null;
+
+        QueryResult.PageInfo pageInfo = new QueryResult.PageInfo(
+                boundedLimit,
+                hasMore,
+                hasPrev,
+                nextCursor,
+                prevCursor,
+                includeTotal ? totalCount : null,
+                false,
+                effectiveSortBy,
+                effectiveSortDir,
+                trimmedFilter);
+        return new FileRowPage(new QueryResult(columns, pageRows, pageInfo), rowKeys);
+    }
+
+    public Optional<Map<String, Object>> findByPrimaryKey(String dsId, String tableName, String primaryKey) throws Exception {
+        if (primaryKey == null) {
+            return Optional.empty();
+        }
+        FileDatasourceConfig cfg = catalog.get(dsId);
+        LoadedTable loaded = loadTable(cfg, tableName);
+        int idx = findRowIndex(loaded, primaryKey);
+        return idx < 0 ? Optional.empty() : Optional.of(loaded.rows().get(idx));
+    }
+
+    public Map<String, Object> insertRow(String dsId, String tableName, Map<String, Object> values) throws Exception {
+        FileDatasourceConfig cfg = catalog.get(dsId);
+        assertWritable(cfg);
+        Path path = requireExistingFile(cfg);
+        FileDatasourceFormat fmt = catalog.resolveFormat(cfg);
+
+        ReentrantReadWriteLock lock = lockFor(path);
+        lock.writeLock().lock();
+        try {
+            LoadedTable loaded = loadTableUnlocked(cfg, path, fmt, tableName);
+            Map<String, Object> rawValues = values == null ? Map.of() : values;
+
+            List<String> targetColumns = new ArrayList<>(loaded.columns());
+            boolean initializeHeaders = targetColumns.isEmpty();
+            if (initializeHeaders) {
+                for (String key : rawValues.keySet()) {
+                    if (key != null && !key.isBlank()) {
+                        targetColumns.add(key.trim());
+                    }
+                }
+                if (targetColumns.isEmpty()) {
+                    throw new IllegalArgumentException("Insert payload must contain at least one column");
+                }
+            }
+
+            Map<String, Object> normalizedRow = new LinkedHashMap<>();
+            for (String col : targetColumns) {
+                normalizedRow.put(col, null);
+            }
+            for (Map.Entry<String, Object> entry : rawValues.entrySet()) {
+                String key = entry.getKey();
+                if (key == null || key.isBlank()) {
+                    continue;
+                }
+                String matchedCol = findCaseInsensitive(targetColumns, key);
+                if (matchedCol == null) {
+                    throw new IllegalArgumentException("Unknown column: " + key);
+                }
+                DatasheetType colType = loaded.columnTypes().getOrDefault(matchedCol, DatasheetType.STRING);
+                normalizedRow.put(matchedCol, coerceValue(colType, entry.getValue()));
+            }
+
+            if (loaded.primaryKeyColumn() != null) {
+                Object pkVal = normalizedRow.get(loaded.primaryKeyColumn());
+                if (pkVal == null || String.valueOf(pkVal).isBlank()) {
+                    throw new IllegalArgumentException("Missing primary key column '" + loaded.primaryKeyColumn() + "'");
+                }
+                String pkStr = String.valueOf(pkVal);
+                for (Map<String, Object> existing : loaded.rows()) {
+                    Object existingPk = existing.get(loaded.primaryKeyColumn());
+                    if (existingPk != null && pkStr.equals(String.valueOf(existingPk))) {
+                        throw new IllegalArgumentException(
+                                "Duplicate primary key value '" + pkStr + "' for column '" + loaded.primaryKeyColumn() + "'");
+                    }
+                }
+            }
+
+            if (fmt == FileDatasourceFormat.CSV) {
+                writeCsvAfterInsert(cfg, path, targetColumns, loaded.rows(), normalizedRow);
+            } else {
+                writeExcelAfterInsert(path, loaded.physicalSheetName(), cfg.effectiveHasHeader(), targetColumns,
+                        loaded.physicalRowIndices(), normalizedRow, initializeHeaders);
+            }
+
+            return new LinkedHashMap<>(normalizedRow);
+        } finally {
+            lock.writeLock().unlock();
+        }
+    }
+
+    public int updateRow(String dsId, String tableName, String primaryKey, Map<String, Object> updates) throws Exception {
+        FileDatasourceConfig cfg = catalog.get(dsId);
+        assertWritable(cfg);
+        if (updates == null || updates.isEmpty()) {
+            return 0;
+        }
+        Path path = requireExistingFile(cfg);
+        FileDatasourceFormat fmt = catalog.resolveFormat(cfg);
+
+        ReentrantReadWriteLock lock = lockFor(path);
+        lock.writeLock().lock();
+        try {
+            LoadedTable loaded = loadTableUnlocked(cfg, path, fmt, tableName);
+            int matchIdx = findRowIndex(loaded, primaryKey);
+            if (matchIdx < 0) {
+                return 0;
+            }
+
+            Map<String, Object> coercedUpdates = new LinkedHashMap<>();
+            for (Map.Entry<String, Object> entry : updates.entrySet()) {
+                String key = entry.getKey();
+                String matchedCol = findCaseInsensitive(loaded.columns(), key);
+                if (matchedCol == null) {
+                    throw new IllegalArgumentException("Unknown column: " + key);
+                }
+                DatasheetType colType = loaded.columnTypes().getOrDefault(matchedCol, DatasheetType.STRING);
+                coercedUpdates.put(matchedCol, coerceValue(colType, entry.getValue()));
+            }
+
+            if (loaded.primaryKeyColumn() != null
+                    && coercedUpdates.containsKey(loaded.primaryKeyColumn())) {
+                Object newPk = coercedUpdates.get(loaded.primaryKeyColumn());
+                if (newPk == null || String.valueOf(newPk).isBlank()) {
+                    throw new IllegalArgumentException("Primary key column '" + loaded.primaryKeyColumn() + "' cannot be blank");
+                }
+                String newPkStr = String.valueOf(newPk);
+                for (int i = 0; i < loaded.rows().size(); i++) {
+                    if (i == matchIdx) continue;
+                    Object otherPk = loaded.rows().get(i).get(loaded.primaryKeyColumn());
+                    if (otherPk != null && newPkStr.equals(String.valueOf(otherPk))) {
+                        throw new IllegalArgumentException(
+                                "Duplicate primary key value '" + newPkStr + "' for column '" + loaded.primaryKeyColumn() + "'");
+                    }
+                }
+            }
+
+            if (fmt == FileDatasourceFormat.CSV) {
+                List<Map<String, Object>> nextRows = new ArrayList<>(loaded.rows().size());
+                for (int i = 0; i < loaded.rows().size(); i++) {
+                    Map<String, Object> rowCopy = new LinkedHashMap<>(loaded.rows().get(i));
+                    if (i == matchIdx) {
+                        rowCopy.putAll(coercedUpdates);
+                    }
+                    nextRows.add(rowCopy);
+                }
+                writeCsvAllRows(cfg, path, loaded.columns(), nextRows);
+            } else {
+                int physicalRowIdx = loaded.physicalRowIndices().get(matchIdx);
+                writeExcelAfterUpdate(path, loaded.physicalSheetName(), loaded.columns(), physicalRowIdx,
+                        coercedUpdates);
+            }
+            return 1;
+        } finally {
+            lock.writeLock().unlock();
+        }
+    }
+
+    public int deleteRow(String dsId, String tableName, String primaryKey) throws Exception {
+        FileDatasourceConfig cfg = catalog.get(dsId);
+        assertWritable(cfg);
+        Path path = requireExistingFile(cfg);
+        FileDatasourceFormat fmt = catalog.resolveFormat(cfg);
+
+        ReentrantReadWriteLock lock = lockFor(path);
+        lock.writeLock().lock();
+        try {
+            LoadedTable loaded = loadTableUnlocked(cfg, path, fmt, tableName);
+            int matchIdx = findRowIndex(loaded, primaryKey);
+            if (matchIdx < 0) {
+                return 0;
+            }
+
+            if (fmt == FileDatasourceFormat.CSV) {
+                List<Map<String, Object>> nextRows = new ArrayList<>(loaded.rows().size() - 1);
+                for (int i = 0; i < loaded.rows().size(); i++) {
+                    if (i != matchIdx) {
+                        nextRows.add(loaded.rows().get(i));
+                    }
+                }
+                writeCsvAllRows(cfg, path, loaded.columns(), nextRows);
+            } else {
+                int physicalRowIdx = loaded.physicalRowIndices().get(matchIdx);
+                writeExcelAfterDelete(path, loaded.physicalSheetName(), physicalRowIdx);
+            }
+            return 1;
+        } finally {
+            lock.writeLock().unlock();
+        }
+    }
+
+    /**
+     * Creates a blank CSV, XLS, or XLSX file at {@code targetPath} if it does not already exist.
+     */
+    public void createFileIfMissing(
+            FileDatasourceConfig cfg,
+            List<String> columns,
+            String sheetName) throws Exception {
+        Path path = catalog.resolveFilePath(cfg);
+        if (Files.exists(path)) {
+            return;
+        }
+        if (path.getParent() != null) {
+            Files.createDirectories(path.getParent());
+        }
+        FileDatasourceFormat fmt = catalog.resolveFormat(cfg);
+        List<String> cleanCols = columns == null ? List.of() : columns.stream()
+                .filter(c -> c != null && !c.isBlank())
+                .map(String::trim)
+                .toList();
+
+        ReentrantReadWriteLock lock = lockFor(path);
+        lock.writeLock().lock();
+        try {
+            if (Files.exists(path)) {
+                return;
+            }
+            if (fmt == FileDatasourceFormat.CSV) {
+                if (cleanCols.isEmpty()) {
+                    Files.writeString(path, "", cfg.effectiveCharset());
+                } else {
+                    writeCsvAllRows(cfg, path, cleanCols, List.of());
+                }
+            } else {
+                String resolvedSheet = (sheetName == null || sheetName.isBlank())
+                        ? (cfg.tableName() != null ? cfg.tableName() : "Sheet1")
+                        : sheetName.trim();
+                try (Workbook wb = fmt == FileDatasourceFormat.XLS ? new HSSFWorkbook() : new XSSFWorkbook()) {
+                    Sheet sheet = wb.createSheet(resolvedSheet);
+                    if (!cleanCols.isEmpty() && cfg.effectiveHasHeader()) {
+                        Row header = sheet.createRow(0);
+                        for (int i = 0; i < cleanCols.size(); i++) {
+                            header.createCell(i).setCellValue(cleanCols.get(i));
+                        }
+                    }
+                    writeWorkbookAtomically(path, wb, fmt);
+                }
+            }
+        } finally {
+            lock.writeLock().unlock();
+        }
+    }
+
+    public TableMetadata addColumn(
+            String dsId,
+            String tableName,
+            String columnName,
+            String defaultValue) throws Exception {
+        FileDatasourceConfig cfg = catalog.get(dsId);
+        assertWritable(cfg);
+        if (!cfg.effectiveHasHeader()) {
+            throw new IllegalArgumentException(
+                    "Cannot add named columns to headerless file datasource '" + cfg.fullDatasourceId() + "'");
+        }
+        if (columnName == null || columnName.isBlank()) {
+            throw new IllegalArgumentException("Column name must not be blank");
+        }
+        String cleanCol = columnName.trim();
+
+        Path path = requireExistingFile(cfg);
+        FileDatasourceFormat fmt = catalog.resolveFormat(cfg);
+
+        ReentrantReadWriteLock lock = lockFor(path);
+        lock.writeLock().lock();
+        try {
+            LoadedTable loaded = loadTableUnlocked(cfg, path, fmt, tableName);
+            if (findCaseInsensitive(loaded.columns(), cleanCol) != null) {
+                throw new IllegalArgumentException("Column already exists: " + cleanCol);
+            }
+
+            List<String> nextColumns = new ArrayList<>(loaded.columns().size() + 1);
+            nextColumns.addAll(loaded.columns());
+            nextColumns.add(cleanCol);
+
+            Object parsedDefault = (defaultValue == null || defaultValue.isBlank())
+                    ? null
+                    : parseCsvCell(defaultValue.trim(), classifyCsvLiteral(defaultValue.trim()));
+
+            if (fmt == FileDatasourceFormat.CSV) {
+                List<Map<String, Object>> nextRows = new ArrayList<>(loaded.rows().size());
+                for (Map<String, Object> row : loaded.rows()) {
+                    Map<String, Object> copy = new LinkedHashMap<>(row);
+                    copy.put(cleanCol, parsedDefault);
+                    nextRows.add(copy);
+                }
+                writeCsvAllRows(cfg, path, nextColumns, nextRows);
+            } else {
+                writeExcelAfterAddColumn(
+                        path,
+                        loaded.physicalSheetName(),
+                        loaded.columns().size(),
+                        cleanCol,
+                        loaded.physicalRowIndices(),
+                        parsedDefault);
+            }
+            return inspectTable(dsId, loaded.tableName());
+        } finally {
+            lock.writeLock().unlock();
+        }
+    }
+
+    /**
+     * Saves Base64-encoded uploaded file content under {@code <baseDir>/files/<sanitizedName>}
+     * and returns its portable relative path {@code files/<sanitizedName>}.
+     */
+    public String saveUploadedFile(String fileName, String contentBase64) throws IOException {
+        if (fileName == null || fileName.isBlank()) {
+            throw new IllegalArgumentException("Uploaded fileName must not be blank");
+        }
+        if (contentBase64 == null || contentBase64.isBlank()) {
+            throw new IllegalArgumentException("Uploaded contentBase64 must not be blank");
+        }
+        String cleanName = Path.of(fileName.trim()).getFileName().toString().replaceAll("[^A-Za-z0-9._-]", "_");
+        if (cleanName.isBlank()) {
+            throw new IllegalArgumentException("Invalid fileName: " + fileName);
+        }
+        String lower = cleanName.toLowerCase(Locale.ROOT);
+        if (!lower.endsWith(".csv") && !lower.endsWith(".xls") && !lower.endsWith(".xlsx")) {
+            throw new IllegalArgumentException("Uploaded file must end with .csv, .xls, or .xlsx");
+        }
+        String stripped = contentBase64.trim();
+        int commaIdx = stripped.indexOf(',');
+        if (stripped.startsWith("data:") && commaIdx >= 0) {
+            stripped = stripped.substring(commaIdx + 1);
+        }
+        byte[] bytes = Base64.getDecoder().decode(stripped);
+        Path base = catalog.getBaseDir().toAbsolutePath().normalize();
+        Path filesDir = base.resolve("files");
+        Files.createDirectories(filesDir);
+        Path dest = filesDir.resolve(cleanName).normalize();
+        if (!dest.startsWith(filesDir)) {
+            throw new IllegalArgumentException("Invalid upload path");
+        }
+        Files.write(dest, bytes);
+        return "files/" + cleanName;
+    }
+
+    /**
+     * Lists subdirectories and {@code .csv}/{@code .xls}/{@code .xlsx} files under the requested directory
+     * so UI callers can browse and select an existing file path.
+     */
+    public Map<String, Object> browseDirectory(String rawDir) throws IOException {
+        Path baseDir = catalog.getBaseDir().toAbsolutePath().normalize();
+        Path homeDir = Path.of(System.getProperty("user.home", baseDir.toString())).toAbsolutePath().normalize();
+        Path resolved;
+        if (rawDir == null || rawDir.isBlank()) {
+            resolved = baseDir;
+        } else {
+            String trimmed = rawDir.trim();
+            if ("~".equals(trimmed)) {
+                resolved = homeDir;
+            } else if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
+                resolved = homeDir.resolve(trimmed.substring(2)).normalize();
+            } else {
+                Path p = Path.of(trimmed);
+                resolved = (p.isAbsolute() ? p : baseDir.resolve(p)).normalize();
+            }
+            if (Files.isRegularFile(resolved) && resolved.getParent() != null) {
+                resolved = resolved.getParent();
+            }
+        }
+        if (!Files.exists(resolved) || !Files.isDirectory(resolved)) {
+            throw new IllegalArgumentException("Directory does not exist: " + resolved);
+        }
+
+        List<Map<String, Object>> dirs = new ArrayList<>();
+        List<Map<String, Object>> files = new ArrayList<>();
+        try (var stream = Files.list(resolved)) {
+            for (Path entry : stream.toList()) {
+                String name = entry.getFileName() == null ? "" : entry.getFileName().toString();
+                if (name.isEmpty() || name.startsWith(".")) {
+                    continue;
+                }
+                Path abs = entry.toAbsolutePath().normalize();
+                if (Files.isDirectory(abs)) {
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("name", name);
+                    item.put("type", "dir");
+                    item.put("path", abs.toString());
+                    if (abs.startsWith(baseDir)) {
+                        item.put("relativePath", baseDir.relativize(abs).toString().replace('\\', '/'));
+                    }
+                    dirs.add(item);
+                } else if (Files.isRegularFile(abs)) {
+                    String lower = name.toLowerCase(Locale.ROOT);
+                    if (!lower.endsWith(".csv") && !lower.endsWith(".xls") && !lower.endsWith(".xlsx")) {
+                        continue;
+                    }
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("name", name);
+                    item.put("type", "file");
+                    item.put("path", abs.toString());
+                    if (abs.startsWith(baseDir)) {
+                        item.put("relativePath", baseDir.relativize(abs).toString().replace('\\', '/'));
+                    }
+                    try {
+                        item.put("size", Files.size(abs));
+                    } catch (IOException ignored) {
+                    }
+                    files.add(item);
+                }
+            }
+        }
+        dirs.sort((a, b) -> String.valueOf(a.get("name")).compareToIgnoreCase(String.valueOf(b.get("name"))));
+        files.sort((a, b) -> String.valueOf(a.get("name")).compareToIgnoreCase(String.valueOf(b.get("name"))));
+        List<Map<String, Object>> entries = new ArrayList<>(dirs.size() + files.size());
+        entries.addAll(dirs);
+        entries.addAll(files);
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("currentDir", resolved.toString());
+        out.put("parentDir", resolved.getParent() != null ? resolved.getParent().toString() : null);
+        out.put("baseDir", baseDir.toString());
+        out.put("homeDir", homeDir.toString());
+        out.put("entries", entries);
+        return out;
+    }
+
+    // ==================== Internal Loading & Resolution ====================
+
+    private LoadedTable loadTable(FileDatasourceConfig cfg, String tableName) throws Exception {
+        Path path = requireExistingFile(cfg);
+        FileDatasourceFormat fmt = catalog.resolveFormat(cfg);
+        ReentrantReadWriteLock lock = lockFor(path);
+        lock.readLock().lock();
+        try {
+            return loadTableUnlocked(cfg, path, fmt, tableName);
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
+    private LoadedTable loadTableUnlocked(
+            FileDatasourceConfig cfg,
+            Path path,
+            FileDatasourceFormat fmt,
+            String tableName) throws Exception {
+        if (fmt == FileDatasourceFormat.CSV) {
+            return loadCsv(cfg, path, tableName);
+        }
+        return loadExcelSheet(cfg, path, tableName);
+    }
+
+    private LoadedTable loadCsv(FileDatasourceConfig cfg, Path path, String requestedTable) throws Exception {
+        String canonicalTable = resolveCsvTableName(cfg, path);
+        if (requestedTable != null && !requestedTable.isBlank() && !canonicalTable.equalsIgnoreCase(requestedTable.trim())) {
+            throw new IllegalArgumentException(
+                    "Unknown table '" + requestedTable + "' in CSV datasource '" + cfg.fullDatasourceId()
+                            + "' (expected '" + canonicalTable + "')");
+        }
+
+        List<String[]> rawRecords;
+        CSVParser parser = new CSVParserBuilder()
+                .withSeparator(cfg.effectiveDelimiter())
+                .build();
+        try (Reader reader = Files.newBufferedReader(path, cfg.effectiveCharset());
+             CSVReader csvReader = new CSVReaderBuilder(reader).withCSVParser(parser).build()) {
+            rawRecords = csvReader.readAll();
+        }
+
+        if (rawRecords.isEmpty()) {
+            if (cfg.primaryKeyColumn() != null) {
+                throw new IllegalArgumentException("Configured primaryKeyColumn '" + cfg.primaryKeyColumn()
+                        + "' not found in empty CSV '" + canonicalTable + "'");
+            }
+            return new LoadedTable(canonicalTable, List.of(), List.of(), List.of(), Map.of(), null, canonicalTable);
+        }
+
+        if (rawRecords.getFirst().length > 0 && rawRecords.getFirst()[0] != null) {
+            rawRecords.getFirst()[0] = stripBom(rawRecords.getFirst()[0]);
+        }
+
+        boolean hasHeader = cfg.effectiveHasHeader();
+        int dataStart = hasHeader ? 1 : 0;
+
+        int maxCols = 0;
+        for (String[] rec : rawRecords) {
+            maxCols = Math.max(maxCols, rec.length);
+        }
+        if (maxCols == 0) {
+            return new LoadedTable(canonicalTable, List.of(), List.of(), List.of(), Map.of(), null, canonicalTable);
+        }
+
+        List<String> headers = hasHeader
+                ? normalizeHeaders(rawRecords.getFirst(), maxCols)
+                : sequentialHeaders(maxCols);
+
+        List<String[]> dataRecords = new ArrayList<>();
+        for (int i = dataStart; i < rawRecords.size(); i++) {
+            String[] rec = rawRecords.get(i);
+            if (isBlankCsvRecord(rec)) {
+                continue;
+            }
+            dataRecords.add(rec);
+        }
+
+        Map<String, DatasheetType> inferredTypes = inferCsvColumnTypes(headers, dataRecords);
+        List<Map<String, Object>> rows = new ArrayList<>(dataRecords.size());
+        for (String[] rec : dataRecords) {
+            Map<String, Object> row = new LinkedHashMap<>(headers.size());
+            for (int c = 0; c < headers.size(); c++) {
+                String col = headers.get(c);
+                String rawVal = c < rec.length ? rec[c] : null;
+                row.put(col, parseCsvCell(rawVal, inferredTypes.getOrDefault(col, DatasheetType.STRING)));
+            }
+            rows.add(row);
+        }
+
+        return finalizeLoadedTable(cfg, canonicalTable, canonicalTable, headers, rows, List.of(), inferredTypes);
+    }
+
+    private LoadedTable loadExcelSheet(FileDatasourceConfig cfg, Path path, String requestedTable) throws Exception {
+        try (InputStream in = Files.newInputStream(path);
+             Workbook wb = WorkbookFactory.create(in)) {
+            Sheet sheet;
+            String canonicalTable;
+            String physicalSheetName;
+            if (cfg.sheetName() != null) {
+                sheet = resolveSheet(wb, cfg.sheetName(), cfg.fullDatasourceId());
+                physicalSheetName = sheet.getSheetName();
+                canonicalTable = cfg.tableName() != null ? cfg.tableName() : physicalSheetName;
+                if (requestedTable != null && !requestedTable.isBlank()
+                        && !canonicalTable.equalsIgnoreCase(requestedTable.trim())
+                        && !physicalSheetName.equalsIgnoreCase(requestedTable.trim())) {
+                    throw new IllegalArgumentException(
+                            "Unknown table '" + requestedTable + "' in Excel datasource '" + cfg.fullDatasourceId()
+                                    + "' (expected '" + canonicalTable + "')");
+                }
+            } else {
+                sheet = resolveSheet(wb, requestedTable, cfg.fullDatasourceId());
+                physicalSheetName = sheet.getSheetName();
+                canonicalTable = physicalSheetName;
+            }
+
+            if (sheet.getPhysicalNumberOfRows() == 0) {
+                if (cfg.primaryKeyColumn() != null) {
+                    throw new IllegalArgumentException("Configured primaryKeyColumn '" + cfg.primaryKeyColumn()
+                            + "' not found in empty sheet '" + canonicalTable + "'");
+                }
+                return new LoadedTable(canonicalTable, List.of(), List.of(), List.of(), Map.of(), null, physicalSheetName);
+            }
+
+            FormulaEvaluator evaluator = wb.getCreationHelper().createFormulaEvaluator();
+            DataFormatter formatter = new DataFormatter();
+
+            boolean hasHeader = cfg.effectiveHasHeader();
+            int firstRowNum = sheet.getFirstRowNum();
+            int lastRowNum = sheet.getLastRowNum();
+
+            int maxCols = 0;
+            for (int r = firstRowNum; r <= lastRowNum; r++) {
+                Row row = sheet.getRow(r);
+                if (row != null && row.getLastCellNum() > maxCols) {
+                    maxCols = row.getLastCellNum();
+                }
+            }
+            if (maxCols <= 0) {
+                return new LoadedTable(canonicalTable, List.of(), List.of(), List.of(), Map.of(), null, physicalSheetName);
+            }
+
+            List<String> headers;
+            int dataStart;
+            if (hasHeader) {
+                Row headerRow = sheet.getRow(firstRowNum);
+                String[] rawHeaders = new String[maxCols];
+                for (int c = 0; c < maxCols; c++) {
+                    Cell cell = headerRow == null ? null : headerRow.getCell(c);
+                    rawHeaders[c] = cell == null ? "" : readHeaderCellText(cell, evaluator, formatter);
+                }
+                headers = normalizeHeaders(rawHeaders, maxCols);
+                dataStart = firstRowNum + 1;
+            } else {
+                headers = sequentialHeaders(maxCols);
+                dataStart = firstRowNum;
+            }
+
+            List<Map<String, Object>> rows = new ArrayList<>();
+            List<Integer> physicalRowIndices = new ArrayList<>();
+            for (int r = dataStart; r <= lastRowNum; r++) {
+                Row row = sheet.getRow(r);
+                if (row == null) {
+                    continue;
+                }
+                Map<String, Object> rowMap = new LinkedHashMap<>(headers.size());
+                boolean anyNonEmpty = false;
+                for (int c = 0; c < headers.size(); c++) {
+                    Cell cell = row.getCell(c);
+                    Object val = readExcelCellValue(cell, evaluator, formatter);
+                    if (val != null && (!(val instanceof String s) || !s.isEmpty())) {
+                        anyNonEmpty = true;
+                    }
+                    rowMap.put(headers.get(c), val);
+                }
+                if (anyNonEmpty) {
+                    rows.add(rowMap);
+                    physicalRowIndices.add(r);
+                }
+            }
+
+            Map<String, DatasheetType> inferredTypes = new LinkedHashMap<>();
+            for (String col : headers) {
+                inferredTypes.put(col, inferColumnTypeFromValues(col, rows));
+            }
+            return finalizeLoadedTable(cfg, canonicalTable, physicalSheetName, headers, rows, physicalRowIndices, inferredTypes);
+        }
+    }
+
+    private LoadedTable finalizeLoadedTable(
+            FileDatasourceConfig cfg,
+            String tableName,
+            String physicalSheetName,
+            List<String> headers,
+            List<Map<String, Object>> rows,
+            List<Integer> physicalRowIndices,
+            Map<String, DatasheetType> inferredTypes) {
+        String pkCol = null;
+        if (cfg.primaryKeyColumn() != null) {
+            pkCol = findCaseInsensitive(headers, cfg.primaryKeyColumn());
+            if (pkCol == null) {
+                throw new IllegalArgumentException(
+                        "Configured primaryKeyColumn '" + cfg.primaryKeyColumn() + "' not found in '" + tableName + "'");
+            }
+        }
+        return new LoadedTable(tableName, headers, rows, physicalRowIndices, inferredTypes, pkCol, physicalSheetName);
+    }
+
+    // ==================== Write Operations ====================
+
+    private void writeCsvAfterInsert(
+            FileDatasourceConfig cfg,
+            Path path,
+            List<String> columns,
+            List<Map<String, Object>> existingRows,
+            Map<String, Object> newRow) throws IOException {
+        List<Map<String, Object>> allRows = new ArrayList<>(existingRows.size() + 1);
+        allRows.addAll(existingRows);
+        allRows.add(newRow);
+        writeCsvAllRows(cfg, path, columns, allRows);
+    }
+
+    private void writeCsvAllRows(
+            FileDatasourceConfig cfg,
+            Path path,
+            List<String> columns,
+            List<Map<String, Object>> rows) throws IOException {
+        Path parent = path.toAbsolutePath().normalize().getParent();
+        Path tmp;
+        if (parent != null) {
+            Files.createDirectories(parent);
+            tmp = Files.createTempFile(parent, ".ds-csv-", ".tmp");
+        } else {
+            tmp = Files.createTempFile(".ds-csv-", ".tmp");
+        }
+        boolean moved = false;
+        try {
+            try (Writer writer = Files.newBufferedWriter(tmp, cfg.effectiveCharset());
+                 ICSVWriter csvWriter = new CSVWriterBuilder(writer)
+                         .withSeparator(cfg.effectiveDelimiter())
+                         .build()) {
+                if (cfg.effectiveHasHeader() && !columns.isEmpty()) {
+                    csvWriter.writeNext(columns.toArray(String[]::new), false);
+                }
+                for (Map<String, Object> row : rows) {
+                    String[] line = new String[columns.size()];
+                    for (int i = 0; i < columns.size(); i++) {
+                        line[i] = formatValueForCsv(row.get(columns.get(i)));
+                    }
+                    csvWriter.writeNext(line, false);
+                }
+                csvWriter.flush();
+            }
+            moveAtomically(tmp, path);
+            moved = true;
+        } finally {
+            if (!moved) {
+                Files.deleteIfExists(tmp);
+            }
+        }
+    }
+
+    private void writeExcelAfterInsert(
+            Path path,
+            String sheetName,
+            boolean hasHeader,
+            List<String> columns,
+            List<Integer> existingPhysicalIndices,
+            Map<String, Object> newRow,
+            boolean initializeHeaders) throws IOException {
+        FileDatasourceFormat fmt = FileDatasourceFormat.resolve(FileDatasourceFormat.AUTO, path);
+        try (InputStream in = Files.newInputStream(path);
+             Workbook wb = WorkbookFactory.create(in)) {
+            Sheet sheet = resolveSheet(wb, sheetName, path.getFileName().toString());
+            if (initializeHeaders && hasHeader) {
+                Row headerRow = sheet.createRow(0);
+                for (int c = 0; c < columns.size(); c++) {
+                    headerRow.createCell(c).setCellValue(columns.get(c));
+                }
+            }
+            int nextPhysIdx;
+            if (!existingPhysicalIndices.isEmpty()) {
+                nextPhysIdx = existingPhysicalIndices.getLast() + 1;
+            } else if (hasHeader) {
+                nextPhysIdx = Math.max(1, sheet.getFirstRowNum() + 1);
+            } else {
+                nextPhysIdx = 0;
+            }
+            Row row = sheet.getRow(nextPhysIdx);
+            if (row == null) {
+                row = sheet.createRow(nextPhysIdx);
+            }
+            CellStyle[] dateStyles = new CellStyle[2];
+            for (int c = 0; c < columns.size(); c++) {
+                String col = columns.get(c);
+                Cell cell = row.getCell(c);
+                if (cell == null) {
+                    cell = row.createCell(c);
+                }
+                writeExcelCellValue(wb, cell, newRow.get(col), dateStyles);
+            }
+            wb.setForceFormulaRecalculation(true);
+            writeWorkbookAtomically(path, wb, fmt);
+        }
+    }
+
+    private void writeExcelAfterUpdate(
+            Path path,
+            String sheetName,
+            List<String> columns,
+            int physicalRowIdx,
+            Map<String, Object> updates) throws IOException {
+        FileDatasourceFormat fmt = FileDatasourceFormat.resolve(FileDatasourceFormat.AUTO, path);
+        try (InputStream in = Files.newInputStream(path);
+             Workbook wb = WorkbookFactory.create(in)) {
+            Sheet sheet = resolveSheet(wb, sheetName, path.getFileName().toString());
+            Row row = sheet.getRow(physicalRowIdx);
+            if (row == null) {
+                row = sheet.createRow(physicalRowIdx);
+            }
+            CellStyle[] dateStyles = new CellStyle[2];
+            for (Map.Entry<String, Object> entry : updates.entrySet()) {
+                int colIdx = columns.indexOf(entry.getKey());
+                if (colIdx < 0) continue;
+                Cell cell = row.getCell(colIdx);
+                if (cell == null) {
+                    cell = row.createCell(colIdx);
+                }
+                writeExcelCellValue(wb, cell, entry.getValue(), dateStyles);
+            }
+            wb.setForceFormulaRecalculation(true);
+            writeWorkbookAtomically(path, wb, fmt);
+        }
+    }
+
+    private void writeExcelAfterDelete(
+            Path path,
+            String sheetName,
+            int physicalRowIdx) throws IOException {
+        FileDatasourceFormat fmt = FileDatasourceFormat.resolve(FileDatasourceFormat.AUTO, path);
+        try (InputStream in = Files.newInputStream(path);
+             Workbook wb = WorkbookFactory.create(in)) {
+            Sheet sheet = resolveSheet(wb, sheetName, path.getFileName().toString());
+            int lastRowNum = sheet.getLastRowNum();
+            if (physicalRowIdx < lastRowNum) {
+                sheet.shiftRows(physicalRowIdx + 1, lastRowNum, -1, true, false);
+            } else {
+                Row r = sheet.getRow(physicalRowIdx);
+                if (r != null) {
+                    sheet.removeRow(r);
+                }
+            }
+            wb.setForceFormulaRecalculation(true);
+            writeWorkbookAtomically(path, wb, fmt);
+        }
+    }
+
+    private void writeExcelAfterAddColumn(
+            Path path,
+            String sheetName,
+            int newColIdx,
+            String columnName,
+            List<Integer> existingPhysicalIndices,
+            Object defaultValue) throws IOException {
+        FileDatasourceFormat fmt = FileDatasourceFormat.resolve(FileDatasourceFormat.AUTO, path);
+        try (InputStream in = Files.newInputStream(path);
+             Workbook wb = WorkbookFactory.create(in)) {
+            Sheet sheet = resolveSheet(wb, sheetName, path.getFileName().toString());
+            int headerRowIdx = sheet.getPhysicalNumberOfRows() == 0 ? 0 : sheet.getFirstRowNum();
+            Row headerRow = sheet.getRow(headerRowIdx);
+            if (headerRow == null) {
+                headerRow = sheet.createRow(headerRowIdx);
+            }
+            Cell headerCell = headerRow.getCell(newColIdx);
+            if (headerCell == null) {
+                headerCell = headerRow.createCell(newColIdx);
+            }
+            headerCell.setCellValue(columnName);
+            if (newColIdx > 0) {
+                Cell prevHeader = headerRow.getCell(newColIdx - 1);
+                if (prevHeader != null && prevHeader.getCellStyle() != null) {
+                    headerCell.setCellStyle(prevHeader.getCellStyle());
+                }
+            }
+
+            if (defaultValue != null && !existingPhysicalIndices.isEmpty()) {
+                CellStyle[] dateStyles = new CellStyle[2];
+                for (int physRowIdx : existingPhysicalIndices) {
+                    Row row = sheet.getRow(physRowIdx);
+                    if (row == null) {
+                        row = sheet.createRow(physRowIdx);
+                    }
+                    Cell cell = row.getCell(newColIdx);
+                    if (cell == null) {
+                        cell = row.createCell(newColIdx);
+                    }
+                    writeExcelCellValue(wb, cell, defaultValue, dateStyles);
+                }
+            }
+            wb.setForceFormulaRecalculation(true);
+            writeWorkbookAtomically(path, wb, fmt);
+        }
+    }
+
+    private static void writeWorkbookAtomically(Path path, Workbook wb, FileDatasourceFormat fmt) throws IOException {
+        Path parent = path.toAbsolutePath().normalize().getParent();
+        String suffix = fmt == FileDatasourceFormat.XLS ? ".xls.tmp" : ".xlsx.tmp";
+        Path tmp;
+        if (parent != null) {
+            Files.createDirectories(parent);
+            tmp = Files.createTempFile(parent, ".ds-excel-", suffix);
+        } else {
+            tmp = Files.createTempFile(".ds-excel-", suffix);
+        }
+        boolean moved = false;
+        try {
+            try (OutputStream out = Files.newOutputStream(tmp)) {
+                wb.write(out);
+                out.flush();
+            }
+            moveAtomically(tmp, path);
+            moved = true;
+        } finally {
+            if (!moved) {
+                Files.deleteIfExists(tmp);
+            }
+        }
+    }
+
+    private static void moveAtomically(Path source, Path target) throws IOException {
+        try {
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    // ==================== Cell Parsing & Type Inference ====================
+
+    private static Object readExcelCellValue(Cell cell, FormulaEvaluator evaluator, DataFormatter formatter) {
+        if (cell == null) {
+            return null;
+        }
+        CellType type = cell.getCellType();
+        if (type == CellType.FORMULA) {
+            try {
+                CellValue evaluated = evaluator.evaluate(cell);
+                if (evaluated == null) {
+                    return null;
+                }
+                return switch (evaluated.getCellType()) {
+                    case BOOLEAN -> evaluated.getBooleanValue();
+                    case NUMERIC -> DateUtil.isCellDateFormatted(cell)
+                            ? formatExcelDate(cell.getLocalDateTimeCellValue())
+                            : normalizeExcelNumber(evaluated.getNumberValue());
+                    case STRING -> emptyToNull(evaluated.getStringValue());
+                    case BLANK -> null;
+                    case ERROR -> "#ERR";
+                    default -> formatter.formatCellValue(cell, evaluator);
+                };
+            } catch (Exception e) {
+                CellType cached = cell.getCachedFormulaResultType();
+                return switch (cached) {
+                    case BOOLEAN -> cell.getBooleanCellValue();
+                    case NUMERIC -> DateUtil.isCellDateFormatted(cell)
+                            ? formatExcelDate(cell.getLocalDateTimeCellValue())
+                            : normalizeExcelNumber(cell.getNumericCellValue());
+                    case STRING -> emptyToNull(cell.getStringCellValue());
+                    default -> null;
+                };
+            }
+        }
+        return switch (type) {
+            case BLANK -> null;
+            case BOOLEAN -> cell.getBooleanCellValue();
+            case NUMERIC -> DateUtil.isCellDateFormatted(cell)
+                    ? formatExcelDate(cell.getLocalDateTimeCellValue())
+                    : normalizeExcelNumber(cell.getNumericCellValue());
+            case STRING -> emptyToNull(cell.getStringCellValue());
+            case ERROR -> "#ERR";
+            default -> emptyToNull(formatter.formatCellValue(cell));
+        };
+    }
+
+    private static String readHeaderCellText(Cell cell, FormulaEvaluator evaluator, DataFormatter formatter) {
+        Object val = readExcelCellValue(cell, evaluator, formatter);
+        return val == null ? "" : String.valueOf(val).trim();
+    }
+
+    private static void writeExcelCellValue(Workbook wb, Cell cell, Object value, CellStyle[] dateStyles) {
+        switch (value) {
+            case null -> cell.setBlank();
+            case Boolean b -> cell.setCellValue(b);
+            case Number n -> cell.setCellValue(n.doubleValue());
+            case LocalDate ld -> {
+                cell.setCellValue(ld);
+                if (!DateUtil.isCellDateFormatted(cell)) {
+                    cell.setCellStyle(getOrCreateDateStyle(wb, dateStyles, 0, "yyyy-mm-dd"));
+                }
+            }
+            case LocalDateTime ldt -> {
+                cell.setCellValue(ldt);
+                if (!DateUtil.isCellDateFormatted(cell)) {
+                    cell.setCellStyle(getOrCreateDateStyle(wb, dateStyles, 1, "yyyy-mm-dd hh:mm:ss"));
+                }
+            }
+            default -> cell.setCellValue(String.valueOf(value));
+        }
+    }
+
+    private static CellStyle getOrCreateDateStyle(Workbook wb, CellStyle[] cache, int slot, String format) {
+        if (cache[slot] == null) {
+            CellStyle style = wb.createCellStyle();
+            style.setDataFormat(wb.getCreationHelper().createDataFormat().getFormat(format));
+            cache[slot] = style;
+        }
+        return cache[slot];
+    }
+
+    private static Number normalizeExcelNumber(double raw) {
+        if (Double.isNaN(raw) || Double.isInfinite(raw)) {
+            return raw;
+        }
+        String text = NumberToTextConverter.toText(raw);
+        BigDecimal bd = new BigDecimal(text);
+        try {
+            if (bd.stripTrailingZeros().scale() <= 0) {
+                return bd.longValueExact();
+            }
+        } catch (ArithmeticException ignored) {
+        }
+        return bd;
+    }
+
+    private static String formatExcelDate(LocalDateTime ldt) {
+        if (ldt == null) {
+            return null;
+        }
+        if (ldt.toLocalTime().equals(java.time.LocalTime.MIDNIGHT)) {
+            return ldt.toLocalDate().toString();
+        }
+        return ldt.toString();
+    }
+
+    private static Map<String, DatasheetType> inferCsvColumnTypes(List<String> headers, List<String[]> rows) {
+        Map<String, DatasheetType> types = new LinkedHashMap<>();
+        for (int c = 0; c < headers.size(); c++) {
+            DatasheetType inferred = null;
+            for (String[] rec : rows) {
+                String raw = c < rec.length ? rec[c] : null;
+                if (raw == null || raw.isBlank()) {
+                    continue;
+                }
+                String trimmed = raw.trim();
+                DatasheetType sample = classifyCsvLiteral(trimmed);
+                inferred = mergeTypes(inferred, sample);
+                if (inferred == DatasheetType.TEXT) {
+                    break;
+                }
+            }
+            types.put(headers.get(c), inferred == null ? DatasheetType.STRING : inferred);
+        }
+        return types;
+    }
+
+    private static DatasheetType classifyCsvLiteral(String trimmed) {
+        if ("true".equalsIgnoreCase(trimmed) || "false".equalsIgnoreCase(trimmed)) {
+            return DatasheetType.BOOLEAN;
+        }
+        if (INTEGER_LITERAL.matcher(trimmed).matches()) {
+            try {
+                Long.parseLong(trimmed);
+                return DatasheetType.INTEGER;
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        if (DECIMAL_LITERAL.matcher(trimmed).matches()) {
+            return DatasheetType.DECIMAL;
+        }
+        if (DatasheetTypeService.parseUuidOrNull(trimmed) != null) {
+            return DatasheetType.UUID;
+        }
+        if (trimmed.length() == 10 && trimmed.charAt(4) == '-' && trimmed.charAt(7) == '-') {
+            try {
+                LocalDate.parse(trimmed);
+                return DatasheetType.DATE;
+            } catch (Exception ignored) {
+            }
+        }
+        if (trimmed.contains("T") && trimmed.length() >= 19) {
+            try {
+                Instant.parse(trimmed);
+                return DatasheetType.TIMESTAMP;
+            } catch (Exception ignored) {
+                try {
+                    LocalDateTime.parse(trimmed);
+                    return DatasheetType.TIMESTAMP;
+                } catch (Exception ignored2) {
+                }
+            }
+        }
+        if (trimmed.contains("\n") || trimmed.length() > 255) {
+            return DatasheetType.TEXT;
+        }
+        return DatasheetType.STRING;
+    }
+
+    private static DatasheetType inferColumnTypeFromValues(String colName, List<Map<String, Object>> rows) {
+        DatasheetType detected = null;
+        for (Map<String, Object> row : rows) {
+            Object val = row.get(colName);
+            if (val == null) {
+                continue;
+            }
+            DatasheetType sample;
+            if (val instanceof Boolean) {
+                sample = DatasheetType.BOOLEAN;
+            } else if (val instanceof Integer || val instanceof Long) {
+                sample = DatasheetType.INTEGER;
+            } else if (val instanceof Number) {
+                sample = DatasheetType.DECIMAL;
+            } else if (val instanceof UUID || (val instanceof String s && DatasheetTypeService.parseUuidOrNull(s) != null)) {
+                sample = DatasheetType.UUID;
+            } else if (val instanceof String s) {
+                String trimmed = s.trim();
+                if (trimmed.length() == 10 && trimmed.charAt(4) == '-' && trimmed.charAt(7) == '-') {
+                    sample = isValidLocalDate(trimmed) ? DatasheetType.DATE : DatasheetType.STRING;
+                } else if (trimmed.contains("T") && trimmed.length() >= 19 && isValidTimestamp(trimmed)) {
+                    sample = DatasheetType.TIMESTAMP;
+                } else if (s.contains("\n") || s.length() > 255) {
+                    sample = DatasheetType.TEXT;
+                } else {
+                    sample = DatasheetType.STRING;
+                }
+            } else {
+                sample = DatasheetType.STRING;
+            }
+            detected = mergeTypes(detected, sample);
+            if (detected == DatasheetType.TEXT) {
+                break;
+            }
+        }
+        return detected == null ? DatasheetType.STRING : detected;
+    }
+
+    private static DatasheetType mergeTypes(DatasheetType current, DatasheetType sample) {
+        if (current == null) {
+            return sample;
+        }
+        if (current == sample) {
+            return current;
+        }
+        if ((current == DatasheetType.INTEGER && sample == DatasheetType.DECIMAL)
+                || (current == DatasheetType.DECIMAL && sample == DatasheetType.INTEGER)) {
+            return DatasheetType.DECIMAL;
+        }
+        if ((current == DatasheetType.STRING && sample == DatasheetType.TEXT)
+                || (current == DatasheetType.TEXT && sample == DatasheetType.STRING)) {
+            return DatasheetType.TEXT;
+        }
+        if (current == DatasheetType.TEXT || sample == DatasheetType.TEXT) {
+            return DatasheetType.TEXT;
+        }
+        return DatasheetType.STRING;
+    }
+
+    private static Object parseCsvCell(String raw, DatasheetType targetType) {
+        if (raw == null || raw.isEmpty()) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        return switch (targetType) {
+            case INTEGER -> Long.parseLong(trimmed);
+            case DECIMAL -> new BigDecimal(trimmed);
+            case BOOLEAN -> Boolean.parseBoolean(trimmed);
+            case UUID -> {
+                UUID u = DatasheetTypeService.parseUuidOrNull(trimmed);
+                yield u == null ? raw : u.toString();
+            }
+            default -> raw;
+        };
+    }
+
+    private static Object coerceValue(DatasheetType type, Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof String s && s.isBlank()) {
+            return null;
+        }
+        if (type == null) {
+            return value;
+        }
+        String s = String.valueOf(value).trim();
+        return switch (type) {
+            case INTEGER -> switch (value) {
+                case Long l -> l;
+                case Integer i -> i.longValue();
+                case BigDecimal bd -> bd.stripTrailingZeros().scale() <= 0 ? bd.longValueExact() : bd;
+                case Number n -> {
+                    BigDecimal bd = BigDecimal.valueOf(n.doubleValue());
+                    yield bd.stripTrailingZeros().scale() <= 0 ? bd.longValueExact() : bd;
+                }
+                default -> {
+                    try {
+                        yield Long.parseLong(s);
+                    } catch (NumberFormatException e) {
+                        yield new BigDecimal(s);
+                    }
+                }
+            };
+            case DECIMAL -> (value instanceof BigDecimal bd) ? bd : new BigDecimal(s);
+            case BOOLEAN -> (value instanceof Boolean b) ? b : parseStrictBoolean(s);
+            case UUID -> {
+                UUID norm = DatasheetTypeService.parseUuidOrNull(s);
+                if (norm == null) {
+                    throw new IllegalArgumentException("Invalid UUID value: " + s);
+                }
+                yield norm.toString();
+            }
+            case DATE -> {
+                if (value instanceof LocalDate ld) {
+                    yield ld;
+                }
+                yield LocalDate.parse(s);
+            }
+            case TIMESTAMP -> {
+                if (value instanceof LocalDateTime ldt) {
+                    yield ldt;
+                }
+                if (value instanceof Instant inst) {
+                    yield LocalDateTime.ofInstant(inst, ZoneId.systemDefault());
+                }
+                try {
+                    yield LocalDateTime.parse(s);
+                } catch (Exception e) {
+                    Instant inst = Instant.parse(s);
+                    yield LocalDateTime.ofInstant(inst, ZoneId.systemDefault());
+                }
+            }
+            default -> value;
+        };
+    }
+
+    private static boolean parseStrictBoolean(String s) {
+        if ("true".equalsIgnoreCase(s)) return true;
+        if ("false".equalsIgnoreCase(s)) return false;
+        throw new IllegalArgumentException("Invalid boolean value: " + s);
+    }
+
+    private static String formatValueForCsv(Object val) {
+        if (val == null) {
+            return "";
+        }
+        if (val instanceof BigDecimal bd) {
+            return bd.toPlainString();
+        }
+        return String.valueOf(val);
+    }
+
+    // ==================== Utility Helpers ====================
+
+    private ReentrantReadWriteLock lockFor(Path path) {
+        return fileLocks.computeIfAbsent(path.toAbsolutePath().normalize(), ignored -> new ReentrantReadWriteLock());
+    }
+
+    private Path requireExistingFile(FileDatasourceConfig cfg) {
+        Path path = catalog.resolveFilePath(cfg);
+        if (!Files.exists(path) || !Files.isRegularFile(path)) {
+            throw new IllegalArgumentException(
+                    "File not found for datasource '" + cfg.fullDatasourceId() + "': " + path);
+        }
+        return path;
+    }
+
+    private void assertWritable(FileDatasourceConfig cfg) {
+        if (cfg.readOnly()) {
+            throw new SecurityException("File datasource '" + cfg.fullDatasourceId() + "' is read-only");
+        }
+        Path path = catalog.resolveFilePath(cfg);
+        if (Files.exists(path) && !Files.isWritable(path)) {
+            throw new SecurityException("Underlying file for '" + cfg.fullDatasourceId() + "' is not writable: " + path);
+        }
+    }
+
+    private static Sheet resolveSheet(Workbook wb, String requestedTable, String dsLabel) {
+        if (requestedTable == null || requestedTable.isBlank()) {
+            if (wb.getNumberOfSheets() == 0) {
+                throw new IllegalArgumentException("Workbook has no sheets: " + dsLabel);
+            }
+            return wb.getSheetAt(0);
+        }
+        String trimmed = requestedTable.trim();
+        Sheet exact = wb.getSheet(trimmed);
+        if (exact != null) {
+            return exact;
+        }
+        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+            String name = wb.getSheetName(i);
+            if (name.equalsIgnoreCase(trimmed)) {
+                return wb.getSheetAt(i);
+            }
+        }
+        throw new IllegalArgumentException("Unknown sheet '" + requestedTable + "' in Excel datasource '" + dsLabel + "'");
+    }
+
+    private static String resolveCsvTableName(FileDatasourceConfig cfg, Path path) {
+        if (cfg.tableName() != null && !cfg.tableName().isBlank()) {
+            return cfg.tableName();
+        }
+        String fileName = path.getFileName() == null ? "data.csv" : path.getFileName().toString();
+        int dot = fileName.lastIndexOf('.');
+        String stem = dot > 0 ? fileName.substring(0, dot) : fileName;
+        return stem.isBlank() ? "data" : stem;
+    }
+
+    private static int findRowIndex(LoadedTable loaded, String primaryKey) {
+        if (primaryKey == null) {
+            return -1;
+        }
+        if (loaded.primaryKeyColumn() == null) {
+            try {
+                int oneBased = Integer.parseInt(primaryKey.trim());
+                int zeroBased = oneBased - 1;
+                return (zeroBased >= 0 && zeroBased < loaded.rows().size()) ? zeroBased : -1;
+            } catch (NumberFormatException e) {
+                return -1;
+            }
+        }
+        for (int i = 0; i < loaded.rows().size(); i++) {
+            Object val = loaded.rows().get(i).get(loaded.primaryKeyColumn());
+            if (val != null && primaryKey.equals(String.valueOf(val))) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static List<String> normalizeHeaders(String[] rawHeaders, int width) {
+        List<String> out = new ArrayList<>(width);
+        Set<String> usedLower = new HashSet<>();
+        for (int i = 0; i < width; i++) {
+            String raw = i < rawHeaders.length && rawHeaders[i] != null ? rawHeaders[i].trim() : "";
+            String base = raw.isEmpty() ? ("column_" + (i + 1)) : raw;
+            String candidate = base;
+            int suffix = 2;
+            while (!usedLower.add(candidate.toLowerCase(Locale.ROOT))) {
+                candidate = base + "_" + suffix++;
+            }
+            out.add(candidate);
+        }
+        return out;
+    }
+
+    private static List<String> sequentialHeaders(int width) {
+        List<String> out = new ArrayList<>(width);
+        for (int i = 0; i < width; i++) {
+            out.add("col_" + (i + 1));
+        }
+        return out;
+    }
+
+    private static boolean isBlankCsvRecord(String[] rec) {
+        for (String cell : rec) {
+            if (cell != null && !cell.isBlank()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String stripBom(String s) {
+        return (!s.isEmpty() && s.charAt(0) == '\uFEFF') ? s.substring(1) : s;
+    }
+
+    private static String emptyToNull(String s) {
+        return (s == null || s.isEmpty()) ? null : s;
+    }
+
+    private static boolean isValidLocalDate(String s) {
+        try {
+            LocalDate.parse(s);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static boolean isValidTimestamp(String s) {
+        try {
+            Instant.parse(s);
+            return true;
+        } catch (Exception e) {
+            try {
+                LocalDateTime.parse(s);
+                return true;
+            } catch (Exception e2) {
+                return false;
+            }
+        }
+    }
+
+    private static String findCaseInsensitive(List<String> cols, String target) {
+        if (target == null) {
+            return null;
+        }
+        for (String col : cols) {
+            if (col.equalsIgnoreCase(target.trim())) {
+                return col;
+            }
+        }
+        return null;
+    }
+
+    private static boolean matchesFilter(Map<String, Object> row, String needle, String filterColumn) {
+        if (filterColumn != null) {
+            Object val = null;
+            for (Map.Entry<String, Object> entry : row.entrySet()) {
+                if (entry.getKey().equalsIgnoreCase(filterColumn)) {
+                    val = entry.getValue();
+                    break;
+                }
+            }
+            return val != null && String.valueOf(val).toLowerCase(Locale.ROOT).contains(needle);
+        }
+        for (Object val : row.values()) {
+            if (val != null && String.valueOf(val).toLowerCase(Locale.ROOT).contains(needle)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int compareCellValues(Object a, Object b, boolean desc) {
+        if (a == null && b == null) return 0;
+        if (a == null) return 1;
+        if (b == null) return -1;
+        int cmp;
+        if (a instanceof Number && b instanceof Number) {
+            cmp = new BigDecimal(a.toString()).compareTo(new BigDecimal(b.toString()));
+        } else if (a instanceof Boolean ab && b instanceof Boolean bb) {
+            cmp = Boolean.compare(ab, bb);
+        } else {
+            cmp = String.valueOf(a).compareToIgnoreCase(String.valueOf(b));
+        }
+        return desc ? -cmp : cmp;
+    }
+}

@@ -39,6 +39,7 @@ public final class CellUri {
     public static final String TYPES_SEGMENT = "types";
     public static final String REST_PREFIX = "rest:";
     public static final String PROG_PREFIX = "prog:";
+    public static final String FILE_PREFIX = "file:";
 
     private final String cellId;
     private final List<String> segments;
@@ -197,6 +198,19 @@ public final class CellUri {
         return new CellUri(cellId, List.of(normalizedId, tableName.trim()), Collections.emptyMap());
     }
 
+    public static CellUri forFileTable(String cellId, String fileDatasourceId, String tableName) {
+        if (fileDatasourceId == null || fileDatasourceId.isBlank()) {
+            throw new IllegalArgumentException("File datasource ID must not be blank");
+        }
+        if (tableName == null || tableName.isBlank()) {
+            throw new IllegalArgumentException("Table name must not be blank");
+        }
+        String normalizedId = fileDatasourceId.toLowerCase().startsWith(FILE_PREFIX)
+                ? fileDatasourceId
+                : FILE_PREFIX + fileDatasourceId;
+        return new CellUri(cellId, List.of(normalizedId, tableName.trim()), Collections.emptyMap());
+    }
+
     public static CellUri forType(String cellId, String typeName) {
         if (typeName == null || typeName.isBlank()) {
             throw new IllegalArgumentException("Type name must not be blank");
@@ -267,6 +281,17 @@ public final class CellUri {
             return null;
         }
         return segments.getFirst().substring(PROG_PREFIX.length());
+    }
+
+    public boolean isFileUri() {
+        return !segments.isEmpty() && segments.getFirst().toLowerCase().startsWith(FILE_PREFIX);
+    }
+
+    public String getFileDatasourceId() {
+        if (!isFileUri()) {
+            return null;
+        }
+        return segments.getFirst().substring(FILE_PREFIX.length());
     }
 
     public String getRestDatasourceId() {

@@ -1,0 +1,295 @@
+package org.reldb.datasheet.cell.engine;
+
+import com.microsoft.playwright.Browser;
+import com.microsoft.playwright.BrowserContext;
+import com.microsoft.playwright.BrowserType;
+import com.microsoft.playwright.Dialog;
+import com.microsoft.playwright.Page;
+import com.microsoft.playwright.Playwright;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.reldb.datasheet.cell.engine.config.CellConfig;
+
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Headless Chromium Playwright tests verifying the CSV &amp; Excel UI workflows
+ * (add/upload, read-only vs update-able grids, inline edits/inserts/deletes,
+ * Edit File, rename, ds:// navigation, and unmount).
+ */
+class FileDatasourcePlaywrightTest {
+
+    private static Playwright playwright;
+    private static Browser browser;
+
+    @TempDir
+    Path tempDir;
+
+    private CellEngineServer server;
+    private BrowserContext context;
+    private Page page;
+    private List<String> pageErrors;
+
+    @BeforeAll
+    static void launchBrowser() {
+        playwright = Playwright.create();
+        browser = playwright.chromium().launch(new BrowserType.LaunchOptions().setHeadless(true));
+    }
+
+    @AfterAll
+    static void closeBrowser() {
+        if (browser != null) {
+            browser.close();
+        }
+        if (playwright != null) {
+            playwright.close();
+        }
+    }
+
+    @BeforeEach
+    void setUp() throws Exception {
+        CellConfig config = new CellConfig("file-ui-cell", "127.0.0.1", 0, tempDir.resolve("cell"), true, null);
+        server = new CellEngineServer(config);
+        server.start();
+        String baseUrl = "http://127.0.0.1:" + server.getActualPort();
+
+        context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 900));
+        page = context.newPage();
+        pageErrors = new ArrayList<>();
+        page.onPageError(err -> pageErrors.add("pageerror: " + err));
+        page.onConsoleMessage(msg -> {
+            if ("error".equals(msg.type())) {
+                pageErrors.add("console.error: " + msg.text());
+            }
+        });
+
+        page.navigate(baseUrl + "/");
+        assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
+    }
+
+    @AfterEach
+    void tearDown() {
+        if (context != null) {
+            context.close();
+        }
+        if (server != null) {
+            server.close();
+        }
+    }
+
+    @Test
+    void mountEditRenameAndMutateCsvAndExcelViaWebUi() throws Exception {
+        Path externalDir = tempDir.resolve("external");
+        Files.createDirectories(externalDir);
+
+        // Prepare a read-only CSV file
+        Path csvPath = externalDir.resolve("regions.csv");
+        Files.writeString(csvPath, "code,region\nUS,North America\nEU,Europe\n", StandardCharsets.UTF_8);
+
+        // Prepare an update-able .xlsx workbook with 2 sheets
+        Path xlsxPath = externalDir.resolve("budgets.xlsx");
+        try (Workbook wb = new XSSFWorkbook()) {
+            Sheet q1 = wb.createSheet("Q1");
+            Row h1 = q1.createRow(0);
+            h1.createCell(0).setCellValue("dept");
+            h1.createCell(1).setCellValue("amount");
+            Row r1 = q1.createRow(1);
+            r1.createCell(0).setCellValue("Engineering");
+            r1.createCell(1).setCellValue(50000);
+            Row r2 = q1.createRow(2);
+            r2.createCell(0).setCellValue("Sales");
+            r2.createCell(1).setCellValue(30000);
+
+            Sheet summary = wb.createSheet("Summary");
+            Row sh = summary.createRow(0);
+            sh.createCell(0).setCellValue("note");
+            Row sr = summary.createRow(1);
+            sr.createCell(0).setCellValue("FY26 Q1");
+
+            try (OutputStream out = Files.newOutputStream(xlsxPath)) {
+                wb.write(out);
+            }
+        }
+
+        // 1. Add read-only CSV via UI (+ File) using the "Choose file" path picker
+        assertThat(page.locator("#link-file-btn")).hasText("+ File");
+        page.locator("#link-file-btn").click();
+        assertThat(page.locator("#file-modal")).isVisible();
+        assertThat(page.locator("#grid-container")).isHidden();
+        assertThat(page.locator(".toolbar")).isHidden();
+        assertThat(page.locator("#file-choose-path-btn")).hasText("Choose file");
+        page.locator("#file-choose-path-btn").click();
+        assertThat(page.locator("#file-browser-modal")).isVisible();
+        assertThat(page.locator("#file-browser-dir-input")).not().hasValue("");
+        page.locator("#file-browser-dir-input").fill(externalDir.toString());
+        page.locator("#file-browser-go-btn").click();
+        assertThat(page.locator("#file-browser-dir-input")).hasValue(externalDir.toString());
+        page.locator("#file-browser-list button.file-browser-entry[data-entry-type='file']")
+                .filter(new com.microsoft.playwright.Locator.FilterOptions().setHasText("regions.csv"))
+                .first()
+                .click();
+        page.locator("#file-browser-select-btn").click();
+        assertThat(page.locator("#file-browser-modal")).isHidden();
+        assertThat(page.locator("#file-path")).hasValue(csvPath.toString());
+        page.locator("#file-id").fill("regions-ro");
+        page.locator("#file-readonly").check();
+        page.locator("#file-submit").click();
+
+        assertThat(page.locator("#grid-title")).hasText("file:regions-ro / regions");
+        assertThat(page.locator("#grid-subtitle")).containsText("Read-Only");
+        assertThat(page.locator("#add-row-btn")).isHidden();
+        assertThat(page.locator("#add-column-btn")).isHidden();
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(2);
+        // No editable cell inputs in read-only mode
+        assertThat(page.locator("#grid-body input.cell-input")).hasCount(0);
+
+        // 2. Add multi-tab Excel workbook via UI: default mode mounts distinct datasources per tab (<id>-<tab>)
+        page.locator("#link-file-btn").click();
+        assertThat(page.locator("#file-modal")).isVisible();
+        page.locator("#file-id").fill("split-budgets");
+        page.locator("#file-path").fill(xlsxPath.toString());
+        assertThat(page.locator("#file-excel-sheets-wrap")).isVisible();
+        assertThat(page.locator("#file-sheets-detected-hint")).containsText("Q1, Summary");
+        assertThat(page.locator("#file-sheet-mode")).hasValue("SPLIT");
+        page.locator("#file-submit").click();
+
+        assertThat(page.locator("#file-nav")).containsText("file:split-budgets-Q1");
+        assertThat(page.locator("#file-nav")).containsText("file:split-budgets-Summary");
+        assertThat(page.locator("#grid-title")).hasText("file:split-budgets-Q1 / Q1");
+        page.locator("#file-nav button.nav-item[data-nav-key='file:split-budgets-Summary:Summary']").click();
+        assertThat(page.locator("#grid-title")).hasText("file:split-budgets-Summary / Summary");
+        assertThat(page.locator("#grid-body input.cell-input[data-col-name='note']").first()).hasValue("FY26 Q1");
+
+        // 2b. Mount the workbook as a single datasource (WORKBOOK mode) and test inline edit, add column, rename & toggle read-only
+        page.locator("#link-file-btn").click();
+        assertThat(page.locator("#file-modal")).isVisible();
+        page.locator("#file-id").fill("budgets-xlsx");
+        page.locator("#file-path").fill(xlsxPath.toString());
+        assertThat(page.locator("#file-excel-sheets-wrap")).isVisible();
+        page.locator("#file-sheet-mode").selectOption("WORKBOOK");
+        page.locator("#file-readonly").uncheck();
+        page.locator("#file-submit").click();
+
+        assertThat(page.locator("#grid-title")).hasText("file:budgets-xlsx / Q1");
+        assertThat(page.locator("#grid-subtitle")).containsText("Update-able");
+        assertThat(page.locator("#add-row-btn")).isVisible();
+        assertThat(page.locator("#add-column-btn")).isVisible();
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(2);
+
+        // Add a new column via + Add Column modal (no type selector shown for files)
+        page.locator("#add-column-btn").click();
+        assertThat(page.locator("#add-column-modal")).isVisible();
+        assertThat(page.locator("#add-col-type-wrap")).isHidden();
+        assertThat(page.locator("#add-col-nullable-wrap")).isHidden();
+        assertThat(page.locator("#add-col-fk-wrap")).isHidden();
+        assertThat(page.locator("#add-col-ddl-wrap")).isHidden();
+        page.locator("#add-col-name").fill("owner");
+        page.locator("#add-col-default").fill("alice");
+        page.locator("#add-col-submit").click();
+        assertThat(page.locator("#add-column-modal")).isHidden();
+        assertThat(page.locator("#banner")).containsText("Added column 'owner'");
+        assertThat(page.locator("#grid-head")).not().containsText("(PK)");
+        assertThat(page.locator("#grid-body input.cell-input[data-col-name='owner']").first()).hasValue("alice");
+
+        // Edit a cell inline and commit
+        var firstAmountInput = page.locator("#grid-body tr:not(.new-row)").first()
+                .locator("input.cell-input[data-col-name='amount']");
+        firstAmountInput.fill("55000");
+        assertThat(page.locator("#commit-btn")).isEnabled();
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("Committed");
+
+        // Add a new row inline and commit
+        page.locator("#add-row-btn").click();
+        var newRow = page.locator("#grid-body tr.new-row").first();
+        newRow.locator("input[data-col-name='dept']").fill("Marketing");
+        newRow.locator("input[data-col-name='amount']").fill("22000");
+        newRow.locator("button.btn-ok-mini").click();
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(3);
+
+        // Navigate to second sheet via ds:// location bar
+        page.locator("#ds-location-input").fill("ds://file-ui-cell/file:budgets-xlsx/Summary");
+        page.locator("#ds-location-go-btn").click();
+        assertThat(page.locator("#grid-title")).hasText("file:budgets-xlsx / Summary");
+        assertThat(page.locator("#grid-body input.cell-input[data-col-name='note']").first()).hasValue("FY26 Q1");
+
+        // Open Edit File, rename file:budgets-xlsx -> file:annual-budgets
+        page.locator("#edit-file-btn").click();
+        assertThat(page.locator("#file-modal")).isVisible();
+        page.locator("#file-rename-input").fill("annual-budgets");
+        page.locator("#file-rename-btn").click();
+        assertThat(page.locator("#grid-title")).hasText("file:annual-budgets / Summary");
+        assertThat(page.locator("#file-nav")).containsText("file:annual-budgets");
+
+        // Switch back to Q1 via sidebar and verify persisted Excel edits
+        page.locator("#file-nav button.nav-item[data-nav-key='file:annual-budgets:Q1']").click();
+        assertThat(page.locator("#grid-title")).hasText("file:annual-budgets / Q1");
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(3);
+        assertThat(page.locator("#grid-body input.cell-input[data-col-name='dept']").nth(2)).hasValue("Marketing");
+
+        // Toggle read-only on file:annual-budgets via Edit File
+        page.locator("#edit-file-btn").click();
+        page.locator("#file-readonly").check();
+        page.locator("#file-submit").click();
+        assertThat(page.locator("#grid-subtitle")).containsText("Read-Only");
+        assertThat(page.locator("#add-row-btn")).isHidden();
+        assertThat(page.locator("#add-column-btn")).isHidden();
+
+        // Unmount file:annual-budgets (accepting confirmation dialog)
+        page.onceDialog(Dialog::accept);
+        page.locator("#edit-file-btn").click();
+        page.locator("#file-delete-btn").click();
+        assertThat(page.locator("#file-nav")).not().containsText("file:annual-budgets");
+
+        // 3. Create brand-new empty CSV via UI, add a column, verify NO primary key is added, and insert a row
+        page.locator("#link-file-btn").click();
+        assertThat(page.locator("#file-modal")).isVisible();
+        page.locator("#file-id").fill("scratch-csv");
+        page.locator("#file-path").fill("files/scratch.csv");
+        page.locator("#file-create-missing").check();
+        page.locator("#file-readonly").uncheck();
+        page.locator("#file-submit").click();
+
+        assertThat(page.locator("#grid-title")).hasText("file:scratch-csv / scratch");
+        assertThat(page.locator("#add-column-btn")).isVisible();
+        page.locator("#add-column-btn").click();
+        assertThat(page.locator("#add-col-type-wrap")).isHidden();
+        page.locator("#add-col-name").fill("item");
+        page.locator("#add-col-submit").click();
+        assertThat(page.locator("#banner")).containsText("Added column 'item'");
+        assertThat(page.locator("#grid-head")).containsText("item");
+        assertThat(page.locator("#grid-head")).not().containsText("(PK)");
+        assertThat(page.locator("#grid-head")).not().containsText("_row");
+
+        page.locator("#add-row-btn").click();
+        var scratchNewRow = page.locator("#grid-body tr.new-row").first();
+        scratchNewRow.locator("input[data-col-name='item']").fill("Widget");
+        scratchNewRow.locator("button.btn-ok-mini").click();
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(1);
+        assertThat(page.locator("#grid-body input.cell-input[data-col-name='item']").first()).hasValue("Widget");
+
+        // Edit the row without a PK and commit
+        page.locator("#grid-body input.cell-input[data-col-name='item']").first().fill("Widget Updated");
+        assertThat(page.locator("#commit-btn")).isEnabled();
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("Committed");
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+}

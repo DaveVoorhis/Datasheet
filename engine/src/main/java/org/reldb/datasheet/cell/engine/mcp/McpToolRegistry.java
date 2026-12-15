@@ -35,6 +35,10 @@ import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
 import org.reldb.datasheet.cell.engine.execution.PluginHook;
 import org.reldb.datasheet.cell.engine.execution.WorkerPoolRegistry;
+import org.reldb.datasheet.cell.engine.file.FileDataService;
+import org.reldb.datasheet.cell.engine.file.FileDatasourceCatalog;
+import org.reldb.datasheet.cell.engine.file.FileDatasourceConfig;
+import org.reldb.datasheet.cell.engine.file.FileDatasourceFormat;
 import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.iam.IamService;
@@ -65,6 +69,7 @@ import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 import org.reldb.datasheet.cell.engine.type.CustomDatasheetTypeConfig;
 import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
 import org.reldb.datasheet.cell.sdk.CellResponse;
+import org.reldb.datasheet.cell.sdk.CellUri;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
 import org.reldb.datasheet.cell.sdk.DatasheetTypeResponse;
@@ -154,6 +159,10 @@ public class McpToolRegistry {
     private volatile ProgrammaticDatasourceCatalog programmaticCatalog;
     @Setter
     private volatile ProgrammaticDataService programmaticDataService;
+    @Setter
+    private volatile FileDatasourceCatalog fileCatalog;
+    @Setter
+    private volatile FileDataService fileDataService;
     @Setter
     private volatile DatasheetTypeService typeService;
 
@@ -430,6 +439,29 @@ public class McpToolRegistry {
                 this::handleRegisterProgrammaticDatasource));
 
         register(new ToolSpec(
+                "register_file_datasource",
+                "Register CSV/Excel File Datasource",
+                "Mount a .csv, .xls, or .xlsx Excel spreadsheet file as a virtual Datasheet ('file:<id>') in either read-only or update-able mode.",
+                schema(Map.ofEntries(
+                        Map.entry("id", prop("string", "Short ID (mounted as 'file:<id>')")),
+                        Map.entry("filePath", prop("string", "Path to .csv, .xls, or .xlsx file (absolute or relative to Datasheet directory)")),
+                        Map.entry("format", Map.of("type", "string", "enum", List.of("AUTO", "CSV", "XLS", "XLSX"), "description", "File format (default: AUTO from extension)")),
+                        Map.entry("readOnly", prop("boolean", "Mount as read-only (default: false)")),
+                        Map.entry("hasHeader", prop("boolean", "Whether row 1 is a header row (default: true)")),
+                        Map.entry("delimiter", prop("string", "CSV delimiter character (default: ',')")),
+                        Map.entry("charset", prop("string", "CSV charset (default: 'UTF-8')")),
+                        Map.entry("primaryKeyColumn", prop("string", "Optional primary key column name (auto-detects unique 'id' or uses virtual '_row')")),
+                        Map.entry("tableName", prop("string", "Optional table name override (defaults to filename stem for CSV or sheet name)")),
+                        Map.entry("description", prop("string", "Optional description")),
+                        Map.entry("createIfMissing", prop("boolean", "Create a new empty file if it does not exist yet (default: false)")),
+                        Map.entry("columns", prop("array", "Optional column headers when createIfMissing=true")),
+                        Map.entry("sheetName", prop("string", "Optional single Excel tab/sheet name to mount (or initial sheet name when createIfMissing=true)")),
+                        Map.entry("splitSheets", prop("boolean", "When true on an Excel workbook with multiple tabs, mount each tab as a distinct file:<id>-<sheet> datasource"))
+                ), List.of("id", "filePath")),
+                writeHints(false),
+                this::handleRegisterFileDatasource));
+
+        register(new ToolSpec(
                 "import_openapi_datasource",
                 "Import OpenAPI as REST Datasource",
                 "Import an OpenAPI 3.0/3.1 JSON or YAML specification (inline object, text, or URL) to preview or mount an external REST API as a 'rest:<id>' virtual Datasheet.",
@@ -536,9 +568,9 @@ public class McpToolRegistry {
         register(new ToolSpec(
                 "edit_datasource",
                 "Edit Datasource Definition",
-                "Edit connection/configuration properties of an existing SQL datasource, external REST datasource ('rest:<id>'), linked ds:// datasource ('ds:<id>'), or programmatic datasource ('prog:<id>').",
+                "Edit connection/configuration properties of an existing SQL datasource, external REST datasource ('rest:<id>'), linked ds:// datasource ('ds:<id>'), programmatic datasource ('prog:<id>'), or file datasource ('file:<id>').",
                 schema(Map.ofEntries(
-                        Map.entry("datasourceId", prop("string", "Target datasource ID (e.g. 'inventory', 'rest:partner', 'ds:feed', 'prog:fx-rates')")),
+                        Map.entry("datasourceId", prop("string", "Target datasource ID (e.g. 'inventory', 'rest:partner', 'ds:feed', 'prog:fx-rates', 'file:sales')")),
                         Map.entry("readOnly", prop("boolean", "Toggle read-only mode")),
                         Map.entry("jdbcUrl", prop("string", "SQL: updated JDBC URL")),
                         Map.entry("username", prop("string", "SQL: updated username")),
@@ -560,7 +592,14 @@ public class McpToolRegistry {
                         Map.entry("gitCommitHash", prop("string", "Programmatic: updated gitCommitHash")),
                         Map.entry("supportsQuery", prop("boolean", "Programmatic: updated supportsQuery override")),
                         Map.entry("config", prop("object", "Programmatic: updated plugin config map")),
-                        Map.entry("description", prop("string", "ds:// or Programmatic: updated description")),
+                        Map.entry("filePath", prop("string", "File: updated CSV/Excel file path")),
+                        Map.entry("format", prop("string", "File: updated format (AUTO, CSV, XLS, XLSX)")),
+                        Map.entry("hasHeader", prop("boolean", "File: whether row 1 is a header row")),
+                        Map.entry("delimiter", prop("string", "File: CSV delimiter character")),
+                        Map.entry("charset", prop("string", "File: CSV charset")),
+                        Map.entry("primaryKeyColumn", prop("string", "File: optional primary key column")),
+                        Map.entry("tableName", prop("string", "File: optional CSV table name")),
+                        Map.entry("description", prop("string", "ds://, Programmatic, or File: updated description")),
                         Map.entry("refresh", prop("boolean", "ds://: refresh remote schema after updating (default: false)")),
                         Map.entry("newId", prop("string", "Optional new datasource ID to rename this datasource and update references"))
                 ), List.of("datasourceId")),
@@ -570,11 +609,11 @@ public class McpToolRegistry {
         register(new ToolSpec(
                 "rename_datasource",
                 "Rename Datasource",
-                "Rename any datasource (SQL, REST 'rest:<id>', linked 'ds:<id>', Programmatic 'prog:<id>', View 'views/<name>', or Git 'git:<repo>'), update internal references, and record the rename in the Datasheet so external references to the old name can be advised.",
+                "Rename any datasource (SQL, REST 'rest:<id>', linked 'ds:<id>', Programmatic 'prog:<id>', File 'file:<id>', View 'views/<name>', or Git 'git:<repo>'), update internal references, and record the rename in the Datasheet so external references to the old name can be advised.",
                 schema(Map.of(
-                        "oldId", prop("string", "Current datasource or View ID (e.g. 'inventory', 'rest:partner', 'ds:feed', 'prog:rates', 'views/low-stock', 'git:cell-logic')"),
+                        "oldId", prop("string", "Current datasource or View ID (e.g. 'inventory', 'rest:partner', 'ds:feed', 'prog:rates', 'file:sales', 'views/low-stock', 'git:cell-logic')"),
                         "newId", prop("string", "New datasource or View ID"),
-                        "kind", Map.of("type", "string", "enum", List.of("SQL", "REST", "DS", "PROGRAMMATIC", "VIEW", "GIT"), "description", "Optional datasource kind (auto-detected if omitted)")
+                        "kind", Map.of("type", "string", "enum", List.of("SQL", "REST", "DS", "PROGRAMMATIC", "FILE", "VIEW", "GIT"), "description", "Optional datasource kind (auto-detected if omitted)")
                 ), List.of("oldId", "newId")),
                 writeHints(false),
                 this::handleRenameDatasource));
@@ -582,9 +621,9 @@ public class McpToolRegistry {
         register(new ToolSpec(
                 "unregister_datasource",
                 "Unregister Datasource",
-                "Detach/unregister a SQL datasource, external REST datasource ('rest:<id>'), linked ds:// datasource ('ds:<id>'), or programmatic datasource ('prog:<id>') from the active Datasheet. (Use delete_derived_datasource to remove individual Views.)",
+                "Detach/unregister a SQL datasource, external REST datasource ('rest:<id>'), linked ds:// datasource ('ds:<id>'), programmatic datasource ('prog:<id>'), or file datasource ('file:<id>') from the active Datasheet. (Use delete_derived_datasource to remove individual Views.)",
                 schema(Map.of(
-                        "datasourceId", prop("string", "Datasource ID to unregister (e.g. 'crm', 'rest:partner', 'ds:remote-inv', 'prog:fx-rates')")
+                        "datasourceId", prop("string", "Datasource ID to unregister (e.g. 'crm', 'rest:partner', 'ds:remote-inv', 'prog:fx-rates', 'file:sales')")
                 ), List.of("datasourceId")),
                 writeHints(true),
                 this::handleUnregisterDatasource));
@@ -644,16 +683,16 @@ public class McpToolRegistry {
         register(new ToolSpec(
                 "add_column",
                 "Add Column to Datasheet",
-                "Add a new column (with optional foreign key reference) to an existing modifiable SQL table via implicit Liquibase migration.",
+                "Add a new column to an existing modifiable SQL table (with optional type/foreign key reference via Liquibase) or update-able file datasource (file:<id>, no type required).",
                 schema(Map.of(
-                        "datasourceId", prop("string", "SQL datasource ID"),
-                        "tableName", prop("string", "Existing table name"),
+                        "datasourceId", prop("string", "SQL or update-able file datasource ID (e.g. sql:sales or file:notes)"),
+                        "tableName", prop("string", "Existing table or sheet name"),
                         "name", prop("string", "New column name"),
-                        "datasheetType", prop("string", "Datasheet column type (built-in like STRING/INTEGER/DECIMAL/UUID/JSON or custom/programmatic type name like EMAIL/CURRENCY)"),
-                        "customType", prop("string", "Optional custom/extensible Datasheet type name (e.g. EMAIL, CURRENCY)"),
-                        "nullable", prop("boolean", "Whether NULL is allowed (default: true). If false, defaultValue is required."),
-                        "defaultValue", prop("string", "Optional SQL default value literal"),
-                        "foreignKey", prop("object", "Optional FK constraint spec: { name, referencedTable, referencedColumns, onDelete, onUpdate }")
+                        "datasheetType", prop("string", "Datasheet column type for SQL datasources (built-in like STRING/INTEGER/DECIMAL/UUID/JSON or custom/programmatic type name like EMAIL/CURRENCY). Ignored for file: datasources."),
+                        "customType", prop("string", "Optional custom/extensible Datasheet type name for SQL datasources (e.g. EMAIL, CURRENCY)"),
+                        "nullable", prop("boolean", "For SQL datasources: whether NULL is allowed (default: true). If false, defaultValue is required."),
+                        "defaultValue", prop("string", "Optional default value literal"),
+                        "foreignKey", prop("object", "For SQL datasources: optional FK constraint spec: { name, referencedTable, referencedColumns, onDelete, onUpdate }")
                 ), List.of("datasourceId", "tableName", "name")),
                 writeHints(false),
                 this::handleAddColumn));
@@ -1101,6 +1140,7 @@ public class McpToolRegistry {
         info.put("exposedResources", exposedResourceService.listSummaries(config.cellId()));
         info.put("dsDatasources", externalDsCatalog.listSummaries());
         info.put("programmaticDatasources", programmaticCatalog != null ? programmaticCatalog.listSummaries() : List.of());
+        info.put("fileDatasources", fileCatalog != null ? fileCatalog.listSummaries() : List.of());
         info.put("endpoints", endpointRegistry.listAll());
         info.put("gitRepos", gitManager.listRepositories());
         info.put("plugins", logicExecutor.listAvailablePlugins());
@@ -1224,6 +1264,36 @@ public class McpToolRegistry {
                 if (includeTables && programmaticDataService != null) {
                     try {
                         item.put("tables", filterReadableTables(fullId, programmaticDataService.listTables(cfg.id())));
+                    } catch (Exception e) {
+                        item.put("tablesError", e.getMessage());
+                    }
+                }
+                items.add(item);
+            }
+        }
+
+        if (fileCatalog != null) {
+            for (FileDatasourceConfig cfg : fileCatalog.listConfigs()) {
+                String fullId = cfg.fullDatasourceId();
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("id", fullId);
+                item.put("shortId", cfg.id());
+                item.put("kind", "FILE");
+                item.put("filePath", cfg.filePath());
+                try {
+                    item.put("format", fileCatalog.resolveFormat(cfg).name());
+                } catch (Exception e) {
+                    item.put("format", cfg.effectiveFormat().name());
+                }
+                boolean ro = cfg.readOnly();
+                if (fileDataService != null) {
+                    ro = fileDataService.isReadOnly(cfg.id());
+                }
+                item.put("readOnly", ro);
+                item.put("supportsQuery", false);
+                if (includeTables && fileDataService != null) {
+                    try {
+                        item.put("tables", filterReadableTables(fullId, fileDataService.listTables(cfg.id())));
                     } catch (Exception e) {
                         item.put("tablesError", e.getMessage());
                     }
@@ -1367,6 +1437,87 @@ public class McpToolRegistry {
             out.put("probeError", e.getMessage());
             out.put("readOnly", cfg.readOnly());
         }
+        return out;
+    }
+
+    private Map<String, Object> handleRegisterFileDatasource(JsonNode args) throws Exception {
+        requireAdmin();
+        if (fileCatalog == null || fileDataService == null) {
+            throw new IllegalStateException("File datasources are unavailable");
+        }
+        String id = requireText(args, "id");
+        String filePath = requireText(args, "filePath");
+        String rawFmt = optText(args, "format");
+        FileDatasourceFormat format = rawFmt == null
+                ? FileDatasourceFormat.AUTO
+                : FileDatasourceFormat.valueOf(rawFmt.trim().toUpperCase());
+        boolean readOnly = args.path("readOnly").asBoolean(false);
+        Boolean hasHeader = args.has("hasHeader") && !args.get("hasHeader").isNull()
+                ? args.get("hasHeader").asBoolean()
+                : Boolean.TRUE;
+        String delimiter = args.has("delimiter") && !args.get("delimiter").isNull()
+                ? args.get("delimiter").asText()
+                : null;
+        String charset = optText(args, "charset");
+        String primaryKeyColumn = optText(args, "primaryKeyColumn");
+        String tableName = optText(args, "tableName");
+        String description = optText(args, "description");
+        boolean createIfMissing = args.path("createIfMissing").asBoolean(false);
+        List<String> columns = readStringList(args, "columns");
+        String sheetName = optText(args, "sheetName");
+        boolean splitSheets = args.path("splitSheets").asBoolean(false);
+
+        FileDatasourceConfig cfg = new FileDatasourceConfig(
+                id, filePath, format, readOnly, hasHeader, delimiter, charset, primaryKeyColumn, tableName, sheetName, description);
+        if (createIfMissing) {
+            fileDataService.createFileIfMissing(cfg, columns, sheetName);
+        }
+
+        FileDatasourceFormat resolvedFmt = fileCatalog.resolveFormat(cfg);
+        if (splitSheets && resolvedFmt != FileDatasourceFormat.CSV) {
+            List<String> sheets = fileDataService.listWorkbookSheets(fileCatalog.resolveFilePath(cfg));
+            if (sheets.size() > 1) {
+                List<Map<String, Object>> created = new ArrayList<>(sheets.size());
+                List<FileDatasourceConfig> configsToRegister = fileCatalog.buildSplitSheetConfigs(cfg, sheets);
+                for (FileDatasourceConfig tabCfg : configsToRegister) {
+                    fileCatalog.register(tabCfg);
+                    datasheetManager.clearRenameRecord("FILE", tabCfg.id());
+                    List<String> tabTables = fileDataService.listTables(tabCfg.id());
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("id", tabCfg.id());
+                    item.put("datasourceId", tabCfg.fullDatasourceId());
+                    item.put("filePath", tabCfg.filePath());
+                    item.put("sheetName", tabCfg.sheetName());
+                    item.put("format", resolvedFmt.name());
+                    item.put("readOnly", fileDataService.isReadOnly(tabCfg.id()));
+                    item.put("tables", tabTables);
+                    created.add(item);
+                }
+                datasheetManager.persistActive();
+                return Map.of("status", "registered", "splitSheets", true, "fileDatasources", created);
+            }
+        }
+
+        fileCatalog.register(cfg);
+        List<String> tables;
+        try {
+            tables = fileDataService.listTables(cfg.id());
+        } catch (Exception e) {
+            fileCatalog.unregister(cfg.id());
+            throw e;
+        }
+        datasheetManager.clearRenameRecord("FILE", cfg.id());
+        datasheetManager.persistActive();
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("status", "registered");
+        out.put("id", cfg.id());
+        out.put("datasourceId", cfg.fullDatasourceId());
+        out.put("filePath", cfg.filePath());
+        out.put("sheetName", cfg.sheetName());
+        out.put("format", resolvedFmt.name());
+        out.put("readOnly", fileDataService.isReadOnly(cfg.id()));
+        out.put("tables", tables);
         return out;
     }
 
@@ -1620,6 +1771,38 @@ public class McpToolRegistry {
             return Map.of("status", "updated", "datasourceId", updated.fullDatasourceId(), "readOnly", effectiveRo);
         }
 
+        if (lower.startsWith("file:") && fileCatalog != null) {
+            FileDatasourceConfig existing = fileCatalog.get(dsId);
+            String filePath = optText(args, "filePath") != null ? optText(args, "filePath") : existing.filePath();
+            FileDatasourceFormat format = optText(args, "format") != null
+                    ? FileDatasourceFormat.valueOf(optText(args, "format").trim().toUpperCase())
+                    : existing.format();
+            boolean readOnly = args.has("readOnly") ? args.get("readOnly").asBoolean() : existing.readOnly();
+            Boolean hasHeader = args.has("hasHeader") && !args.get("hasHeader").isNull()
+                    ? args.get("hasHeader").asBoolean()
+                    : existing.hasHeader();
+            String delimiter = args.has("delimiter")
+                    ? (args.get("delimiter").isNull() || args.get("delimiter").asText().isEmpty() ? null : args.get("delimiter").asText())
+                    : existing.delimiter();
+            String charset = args.has("charset") ? optText(args, "charset") : existing.charset();
+            String primaryKeyColumn = args.has("primaryKeyColumn") ? optText(args, "primaryKeyColumn") : existing.primaryKeyColumn();
+            String tableName = args.has("tableName") ? optText(args, "tableName") : existing.tableName();
+            String sheetName = args.has("sheetName") ? optText(args, "sheetName") : existing.sheetName();
+            String description = args.has("description") ? optText(args, "description") : existing.description();
+
+            FileDatasourceConfig updated = new FileDatasourceConfig(
+                    existing.id(), filePath, format, readOnly, hasHeader, delimiter,
+                    charset, primaryKeyColumn, tableName, sheetName, description);
+            fileCatalog.register(updated);
+            String newId = optText(args, "newId");
+            if (newId != null && !FileDatasourceCatalog.normalizeId(newId).equals(updated.id())) {
+                return datasheetManager.renameDatasource("FILE", updated.id(), newId);
+            }
+            datasheetManager.persistActive();
+            boolean effectiveRo = fileDataService != null ? fileDataService.isReadOnly(updated.id()) : updated.readOnly();
+            return Map.of("status", "updated", "datasourceId", updated.fullDatasourceId(), "readOnly", effectiveRo);
+        }
+
         DatasourceConfig existing = catalog.getConfig(dsId);
         String jdbcUrl = optText(args, "jdbcUrl") != null ? optText(args, "jdbcUrl") : existing.jdbcUrl();
         String username = args.has("username") ? optText(args, "username") : existing.username();
@@ -1663,6 +1846,8 @@ public class McpToolRegistry {
             if (removed && programmaticDataService != null) {
                 programmaticDataService.invalidateCache(dsId);
             }
+        } else if (dsId.toLowerCase().startsWith("file:") && fileCatalog != null) {
+            removed = fileCatalog.unregister(dsId);
         } else {
             removed = catalog.unregister(dsId);
         }
@@ -1741,6 +1926,15 @@ public class McpToolRegistry {
         String dsId = requireText(args, "datasourceId");
         String tableName = requireText(args, "tableName");
         String name = requireText(args, "name");
+        String defaultValue = optText(args, "defaultValue");
+        if (dsId.regionMatches(true, 0, CellUri.FILE_PREFIX, 0, CellUri.FILE_PREFIX.length())) {
+            if (fileDataService == null) {
+                throw new IllegalStateException("File datasource support is not available");
+            }
+            TableMetadata updated = enrichSchema(fileDataService.addColumn(dsId, tableName, name, defaultValue));
+            datasheetManager.persistActive();
+            return JsonSupport.MAPPER.convertValue(updated, new TypeReference<>() {});
+        }
         String rawType = optText(args, "datasheetType");
         String customType = optText(args, "customType");
         DatasheetType type = parseDatasheetType(rawType, customType);
@@ -1750,7 +1944,6 @@ public class McpToolRegistry {
         Boolean nullable = args.has("nullable") && !args.get("nullable").isNull()
                 ? args.get("nullable").asBoolean()
                 : Boolean.TRUE;
-        String defaultValue = optText(args, "defaultValue");
         ForeignKeySpec fkSpec = null;
         if (args.has("foreignKey") && args.get("foreignKey").isObject()) {
             fkSpec = JsonSupport.MAPPER.treeToValue(args.get("foreignKey"), ForeignKeySpec.class);

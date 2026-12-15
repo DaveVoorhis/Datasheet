@@ -577,11 +577,19 @@ public class ExternalDsDataService {
         String dsId = Objects.requireNonNull(uri.getDatasourceId(), "ds:// URI missing datasourceId");
         String table = Objects.requireNonNull(uri.getTableName(), "ds:// URI missing tableName");
         boolean isGit = dsId.toLowerCase().startsWith("git:");
-        RemoteTargetKind target = isGit ? RemoteTargetKind.GIT_TABLE : RemoteTargetKind.SQL_TABLE;
+        boolean isFile = dsId.toLowerCase().startsWith("file:");
+        RemoteTargetKind target = isGit
+                ? RemoteTargetKind.GIT_TABLE
+                : (isFile ? RemoteTargetKind.FILE : RemoteTargetKind.SQL_TABLE);
         TableMetadata schema = getSchema(target.schemaUrl(resolvedBaseUrl, dsId, table));
-        boolean remoteReadOnly = isGit
-                ? !GitGridSchemas.TABLE_SOURCE_FILES.equalsIgnoreCase(schema.tableName())
-                : fetchFlagFromList(resolvedBaseUrl + "/api/v1/datasources", "datasources", dsId);
+        boolean remoteReadOnly;
+        if (isGit) {
+            remoteReadOnly = !GitGridSchemas.TABLE_SOURCE_FILES.equalsIgnoreCase(schema.tableName());
+        } else if (isFile) {
+            remoteReadOnly = schema.columns().stream().noneMatch(ColumnMetadata::editable);
+        } else {
+            remoteReadOnly = fetchFlagFromList(resolvedBaseUrl + "/api/v1/datasources", "datasources", dsId);
+        }
 
         String suggested = sanitizeId(dsId.replace(':', '-') + "-" + schema.tableName());
         return new PreviewResult(

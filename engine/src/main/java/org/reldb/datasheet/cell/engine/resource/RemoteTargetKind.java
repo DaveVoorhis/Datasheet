@@ -108,6 +108,25 @@ enum RemoteTargetKind {
             return baseUrl + "/api/v1/logic/repos/" + encode(repoName(remoteName))
                     + "/files/" + encodePathSegments(filePath);
         }
+    },
+
+    FILE("FILE") {
+        @Override
+        String schemaUrl(String baseUrl, String remoteName, String tableName) {
+            return baseUrl + "/api/v1/files/" + encode(fileId(remoteName))
+                    + "/tables/" + encode(tableName) + "/schema";
+        }
+
+        @Override
+        String rowsUrl(String baseUrl, String remoteName, String tableName) {
+            return baseUrl + "/api/v1/files/" + encode(fileId(remoteName))
+                    + "/tables/" + encode(tableName) + "/rows";
+        }
+
+        @Override
+        String tablesUrl(String baseUrl, String remoteName) {
+            return baseUrl + "/api/v1/files/" + encode(fileId(remoteName)) + "/tables";
+        }
     };
 
     private final String wireName;
@@ -146,10 +165,20 @@ enum RemoteTargetKind {
         if ("VIEW".equalsIgnoreCase(cfg.targetKind())) {
             return VIEW;
         }
+        if ("FILE".equalsIgnoreCase(cfg.targetKind())
+                || (cfg.remoteResourceName() != null && cfg.remoteResourceName().toLowerCase().startsWith("file:"))) {
+            return FILE;
+        }
         if (cfg.remoteResourceName() != null && cfg.remoteResourceName().toLowerCase().startsWith("git:")) {
             return GIT_TABLE;
         }
         return SQL_TABLE;
+    }
+
+    static String fileId(String remoteName) {
+        return remoteName != null && remoteName.toLowerCase().startsWith("file:")
+                ? remoteName.substring("file:".length())
+                : remoteName;
     }
 
     static String repoName(String remoteName) {

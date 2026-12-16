@@ -351,7 +351,7 @@ public class FormService {
         List<FormCell> keptCells = form.populatedCells();
         FormDefinition updated = new FormDefinition(
                 form.id(), form.title(), form.description(), form.datasourceId(), form.tableName(),
-                form.readOnly(), updatedCols, updatedRows, keptCells, form.properties());
+                form.readOnly(), form.allowFilter(), form.allowSort(), updatedCols, updatedRows, keptCells, form.properties());
         return catalog.register(updated);
     }
 
@@ -655,6 +655,8 @@ public class FormService {
         String datasourceId = updates.containsKey("datasourceId") ? optString(updates, "datasourceId") : existing.datasourceId();
         String tableName = updates.containsKey("tableName") ? optString(updates, "tableName") : existing.tableName();
         Boolean readOnly = updates.containsKey("readOnly") ? optBoolean(updates, "readOnly") : existing.readOnly();
+        Boolean allowFilter = updates.containsKey("allowFilter") ? optBoolean(updates, "allowFilter") : existing.allowFilter();
+        Boolean allowSort = updates.containsKey("allowSort") ? optBoolean(updates, "allowSort") : existing.allowSort();
         Map<String, Object> properties = updates.containsKey("properties")
                 ? parseJsonMap(updates.get("properties"))
                 : existing.properties();
@@ -672,7 +674,7 @@ public class FormService {
 
         FormDefinition updated = new FormDefinition(
                 existing.id(), title, description, datasourceId, tableName,
-                readOnly, existing.columns(), existing.rows(), existing.cells(), properties);
+                readOnly, allowFilter, allowSort, existing.columns(), existing.rows(), existing.cells(), properties);
         saveForm(updated);
     }
 
@@ -792,6 +794,8 @@ public class FormService {
         row.put("datasourceId", form.datasourceId());
         row.put("tableName", form.tableName());
         row.put("readOnly", form.isReadOnly());
+        row.put("allowFilter", form.isFilterAllowed());
+        row.put("allowSort", form.isSortAllowed());
         row.put("rowCount", form.rowCount());
         row.put("columnCount", form.columnCount());
         row.put("properties", form.properties().isEmpty() ? null : form.properties());
@@ -907,6 +911,8 @@ public class FormService {
                     values.containsKey("datasourceId") ? optString(values, "datasourceId") : parsed.datasourceId(),
                     values.containsKey("tableName") ? optString(values, "tableName") : parsed.tableName(),
                     values.containsKey("readOnly") ? optBoolean(values, "readOnly") : parsed.readOnly(),
+                    values.containsKey("allowFilter") ? optBoolean(values, "allowFilter") : parsed.allowFilter(),
+                    values.containsKey("allowSort") ? optBoolean(values, "allowSort") : parsed.allowSort(),
                     parsed.columns(),
                     parsed.rows(),
                     parsed.cells(),
@@ -950,6 +956,8 @@ public class FormService {
                 optString(values, "datasourceId"),
                 optString(values, "tableName"),
                 optBoolean(values, "readOnly"),
+                optBoolean(values, "allowFilter"),
+                optBoolean(values, "allowSort"),
                 columns,
                 rows,
                 cells,

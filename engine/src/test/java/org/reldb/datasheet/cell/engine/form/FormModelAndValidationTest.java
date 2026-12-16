@@ -74,6 +74,13 @@ class FormModelAndValidationTest {
 
         assertEquals(4, saved.rowCount());
         assertEquals(3, saved.columnCount());
+        assertTrue(saved.isFilterAllowed());
+        assertTrue(saved.isSortAllowed());
+        FormDefinition noFilterSort = new FormDefinition(
+                "locked-ops", "Locked", null, "inventory", "Orders", false, false, false,
+                saved.columns(), saved.rows(), List.of(), Map.of());
+        assertFalse(noFilterSort.isFilterAllowed());
+        assertFalse(noFilterSort.isSortAllowed());
         assertEquals(FormCellContentKind.EMPTY, saved.getCell(1, 2).contentKind());
         assertEquals(FormCellContentKind.EMPTY, saved.getCell(3, 0).contentKind());
         assertEquals(FormCellContentKind.WIDGET, saved.getCell(0, 0).contentKind());

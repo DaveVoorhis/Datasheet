@@ -7,6 +7,8 @@ import com.microsoft.playwright.BrowserType;
 import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
+import com.microsoft.playwright.options.BoundingBox;
+import com.microsoft.playwright.options.KeyboardModifier;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -26,6 +28,7 @@ import java.util.Map;
 
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FormsIntegrationAndPlaywrightTest {
@@ -184,13 +187,52 @@ class FormsIntegrationAndPlaywrightTest {
             page.locator("#form-editor-table").selectOption("Inventory");
             page.locator("#form-editor-populate-btn").click();
 
-            // Add an extra row and place the predefined contact-card subform in cell (last, 0)
+            // Test spreadsheet-like column and row resizing by dragging borders
+            Locator colResizer0 = page.locator("#form-editor-grid-canvas .form-sheet-col-resizer[data-col-resizer=\"0\"]");
+            BoundingBox colBox = colResizer0.boundingBox();
+            assertNotNull(colBox);
+            double colStartX = colBox.x + colBox.width / 2.0;
+            double colStartY = colBox.y + colBox.height / 2.0;
+            page.mouse().move(colStartX, colStartY);
+            page.mouse().down();
+            page.mouse().move(colStartX + 40, colStartY);
+            page.mouse().up();
+            assertThat(page.locator("#form-editor-grid-canvas .form-sheet-col-header[data-col-header=\"0\"] .form-sheet-track-size"))
+                    .containsText("200px");
+
+            Locator rowResizer0 = page.locator("#form-editor-grid-canvas .form-sheet-row-resizer[data-row-resizer=\"0\"]");
+            BoundingBox rowBox = rowResizer0.boundingBox();
+            assertNotNull(rowBox);
+            double rowStartX = rowBox.x + rowBox.width / 2.0;
+            double rowStartY = rowBox.y + rowBox.height / 2.0;
+            page.mouse().move(rowStartX, rowStartY);
+            page.mouse().down();
+            page.mouse().move(rowStartX, rowStartY + 24);
+            page.mouse().up();
+            assertThat(page.locator("#form-editor-grid-canvas .form-sheet-row-header[data-row-header=\"0\"] .form-sheet-track-size"))
+                    .containsText("px");
+
+            // Add an extra row and use spreadsheet-like range selection + Merge / Unmerge
             page.locator("#form-editor-add-row-btn").click();
-            // Select the cell in the newly added row at col 0
-            int rowCount = page.locator("#form-editor-tracks-rows .form-track-chip").count();
-            page.locator("#form-editor-grid-canvas .form-design-cell[data-row=\"" + (rowCount - 1) + "\"][data-col=\"0\"]").click();
+            int rowCount = page.locator("#form-editor-grid-canvas .form-sheet-row-header").count();
+            int lastRow = rowCount - 1;
+            Locator cellLast0 = page.locator("#form-editor-grid-canvas .form-design-cell[data-row=\"" + lastRow + "\"][data-col=\"0\"]");
+            Locator cellLast1 = page.locator("#form-editor-grid-canvas .form-design-cell[data-row=\"" + lastRow + "\"][data-col=\"1\"]");
+            cellLast0.click();
+            cellLast1.click(new Locator.ClickOptions().setModifiers(List.of(KeyboardModifier.SHIFT)));
+            assertThat(page.locator("#form-editor-sel-badge")).containsText("A" + rowCount + ":B" + rowCount);
+            page.locator("#form-editor-merge-btn").click();
+            assertThat(cellLast0).hasAttribute("data-col-span", "2");
+
+            // Unmerge restores both cells, then re-merge via Merge and configure subform
+            page.locator("#form-editor-unmerge-btn").click();
+            assertThat(cellLast0).hasAttribute("data-col-span", "1");
+            assertThat(cellLast1).isVisible();
+
+            cellLast0.click();
+            cellLast1.click(new Locator.ClickOptions().setModifiers(List.of(KeyboardModifier.SHIFT)));
+            page.locator("#form-editor-merge-btn").click();
             page.locator("#cell-insp-kind").selectOption("SUBFORM");
-            page.locator("#cell-insp-colspan").fill("2");
             page.locator("#cell-insp-subform-id").selectOption("contact-card");
             page.locator("#cell-insp-apply-btn").click();
             page.locator("#form-editor-submit-btn").click();
@@ -216,7 +258,35 @@ class FormsIntegrationAndPlaywrightTest {
             page.locator("#form-runtime-view button:has-text(\"Save Record\")").click();
             assertThat(page.locator("#form-runtime-status")).containsText("Record saved.");
 
-            // 6. Top bar Edit button edits the active form
+            // 6. Bound form supports global filter, per-column expression filter, and sorting
+            assertThat(page.locator("#form-filter-global")).isVisible();
+            assertThat(page.locator("#form-sort-select")).isVisible();
+
+            // Global filter narrows to matching record, then clear restores all
+            page.locator("#form-filter-global").fill("Form Updated Item");
+            assertThat(page.locator("#form-runtime-view")).containsText("Record 1 of 1");
+            page.locator("#form-filter-global-clear").click();
+            assertThat(page.locator("#form-query-stats")).containsText("records");
+
+            // Per-column expression filter (>1 on id)
+            page.locator("#form-toggle-filters-btn").click();
+            Locator idFilter = page.locator("#form-col-filters-panel input[data-form-col-filter=\"id\"]");
+            assertThat(idFilter).isVisible();
+            idFilter.fill(">1");
+            assertThat(page.locator("#form-runtime-view .form-grid-cell[data-row=\"2\"][data-col=\"1\"] textarea"))
+                    .hasValue("Form Updated Item");
+            page.locator("#form-clear-filters-btn").click();
+
+            // Sort by name asc -> desc -> clear
+            page.locator("#form-sort-select").selectOption("name");
+            Locator sortChip = page.locator("#form-sort-chips .form-sort-chip[data-sort-col=\"name\"]");
+            assertThat(sortChip).hasText("name ▲");
+            sortChip.click();
+            assertThat(sortChip).hasText("name ▼");
+            sortChip.click();
+            assertThat(sortChip).not().isVisible();
+
+            // 7. Top bar Edit button edits the active form and toggles filtering / sorting options
             Locator editBtn = page.locator("header.toolbar #edit-form-btn");
             assertThat(editBtn).isVisible();
             assertThat(editBtn).hasText("Edit");
@@ -224,14 +294,32 @@ class FormsIntegrationAndPlaywrightTest {
 
             assertThat(page.locator("#form-editor-panel")).isVisible();
             assertThat(page.locator("#form-editor-id")).hasValue("inventory-card");
+            assertThat(page.locator("#form-editor-allow-filter")).isChecked();
+            assertThat(page.locator("#form-editor-allow-sort")).isChecked();
             page.locator("#form-editor-title-input").fill("Inventory Card V2");
+            page.locator("#form-editor-allow-filter").uncheck();
             page.locator("#form-editor-submit-btn").click();
 
             assertThat(page.locator("#form-editor-panel")).not().isVisible();
             assertThat(page.locator("#grid-title")).hasText("Form: Inventory Card V2 (inventory-card)");
             assertThat(page.locator("#forms-nav .nav-item[data-nav-key=\"forms:inventory-card\"]")).containsText("Inventory Card V2");
+            assertThat(page.locator("#form-filter-global")).not().isVisible();
+            assertThat(page.locator("#form-sort-select")).isVisible();
 
-            // 7. Verify form edit persisted to inventory / Inventory table
+            // Turning sorting off too hides the query bar completely; turning both back on restores it
+            editBtn.click();
+            page.locator("#form-editor-allow-sort").uncheck();
+            page.locator("#form-editor-submit-btn").click();
+            assertThat(page.locator("#form-runtime-query-bar")).not().isVisible();
+
+            editBtn.click();
+            page.locator("#form-editor-allow-filter").check();
+            page.locator("#form-editor-allow-sort").check();
+            page.locator("#form-editor-submit-btn").click();
+            assertThat(page.locator("#form-filter-global")).isVisible();
+            assertThat(page.locator("#form-sort-select")).isVisible();
+
+            // 8. Verify form edit persisted to inventory / Inventory table
             page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Inventory\"]").click();
             assertThat(page.locator("#grid-body input.cell-input[data-col-name=\"name\"]").nth(1))
                     .hasValue("Form Updated Item");

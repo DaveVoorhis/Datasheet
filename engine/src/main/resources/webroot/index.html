@@ -1677,7 +1677,7 @@
                         <span class="ds-section-label">Data Binding (Optional)</span>
                         <button id="form-editor-populate-btn" class="btn-mini" type="button" title="Generate grid rows and widgets from bound table columns">Populate from Table</button>
                     </div>
-                    <div class="form-grid-3">
+                    <div class="form-grid">
                         <label class="form-field">
                             <span>Datasource</span>
                             <select id="form-editor-ds"></select>
@@ -1686,30 +1686,41 @@
                             <span>Table</span>
                             <select id="form-editor-table"></select>
                         </label>
-                        <label class="form-check" style="align-self:end; padding-bottom:6px;">
+                    </div>
+                    <div class="form-grid-3" style="margin-top:8px;">
+                        <label class="form-check">
                             <input id="form-editor-readonly" type="checkbox">
                             <span>Read-only form</span>
+                        </label>
+                        <label class="form-check">
+                            <input id="form-editor-allow-filter" type="checkbox" checked>
+                            <span>Enable filtering</span>
+                        </label>
+                        <label class="form-check">
+                            <input id="form-editor-allow-sort" type="checkbox" checked>
+                            <span>Enable sorting</span>
                         </label>
                     </div>
                 </div>
 
                 <div class="subpanel">
                     <div class="subpanel-header-row">
-                        <span class="ds-section-label">Grid Layout &amp; Resizeable Tracks</span>
+                        <span class="ds-section-label">Grid Layout</span>
                         <div class="form-grid-toolbar">
-                            <button id="form-editor-add-row-btn" class="btn-mini" type="button">+ Row</button>
-                            <button id="form-editor-rem-row-btn" class="btn-mini" type="button">- Row</button>
-                            <button id="form-editor-add-col-btn" class="btn-mini" type="button">+ Column</button>
-                            <button id="form-editor-rem-col-btn" class="btn-mini" type="button">- Column</button>
+                            <span id="form-editor-sel-badge" class="form-sheet-sel-badge" title="Active spreadsheet cell or range">A1</span>
+                            <button id="form-editor-merge-btn" class="btn-mini" type="button" disabled title="Merge selected cells (drag across cells or Shift+Click a range)">Merge</button>
+                            <button id="form-editor-unmerge-btn" class="btn-mini" type="button" disabled title="Unmerge selected merged cell">Unmerge</button>
+                            <span class="form-toolbar-sep" aria-hidden="true"></span>
+                            <button id="form-editor-add-row-btn" class="btn-mini" type="button" title="Append row">+ Row</button>
+                            <button id="form-editor-rem-row-btn" class="btn-mini" type="button" title="Remove last row">- Row</button>
+                            <button id="form-editor-add-col-btn" class="btn-mini" type="button" title="Append column">+ Column</button>
+                            <button id="form-editor-rem-col-btn" class="btn-mini" type="button" title="Remove last column">- Column</button>
                         </div>
                     </div>
+                    <div id="form-editor-track-bar" class="form-sheet-track-bar"></div>
                     <div id="form-editor-designer-split" class="form-editor-designer-split">
                         <div class="form-editor-canvas-pane">
-                            <div id="form-editor-tracks-cols" class="form-editor-tracks"></div>
-                            <div class="form-editor-grid-body-wrap">
-                                <div id="form-editor-tracks-rows" class="form-editor-row-tracks"></div>
-                                <div id="form-editor-grid-canvas" class="form-editor-grid-canvas"></div>
-                            </div>
+                            <div id="form-editor-grid-canvas" class="form-editor-grid-canvas form-sheet-grid"></div>
                         </div>
                         <div id="form-editor-cell-inspector" class="form-editor-cell-inspector"></div>
                     </div>

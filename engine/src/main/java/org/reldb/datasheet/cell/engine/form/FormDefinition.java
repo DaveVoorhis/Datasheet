@@ -31,6 +31,8 @@ public record FormDefinition(
         @JsonProperty("datasourceId") String datasourceId,
         @JsonProperty("tableName") String tableName,
         @JsonProperty("readOnly") Boolean readOnly,
+        @JsonProperty("allowFilter") Boolean allowFilter,
+        @JsonProperty("allowSort") Boolean allowSort,
         @JsonProperty("columns") List<FormColumn> columns,
         @JsonProperty("rows") List<FormRow> rows,
         @JsonProperty("cells") List<FormCell> cells,
@@ -53,6 +55,8 @@ public record FormDefinition(
         datasourceId = (datasourceId == null || datasourceId.isBlank()) ? null : datasourceId.trim();
         tableName = (tableName == null || tableName.isBlank()) ? null : tableName.trim();
         readOnly = readOnly == null ? Boolean.FALSE : readOnly;
+        allowFilter = allowFilter == null ? Boolean.TRUE : allowFilter;
+        allowSort = allowSort == null ? Boolean.TRUE : allowSort;
         columns = columns == null ? List.of() : List.copyOf(columns);
         rows = rows == null ? List.of() : List.copyOf(rows);
         properties = (properties == null || properties.isEmpty())
@@ -102,6 +106,21 @@ public record FormDefinition(
         cells = List.copyOf(sortedCells);
     }
 
+    public FormDefinition(
+            String id,
+            String title,
+            String description,
+            String datasourceId,
+            String tableName,
+            Boolean readOnly,
+            List<FormColumn> columns,
+            List<FormRow> rows,
+            List<FormCell> cells,
+            Map<String, Object> properties) {
+        this(id, title, description, datasourceId, tableName, readOnly, Boolean.TRUE, Boolean.TRUE,
+                columns, rows, cells, properties);
+    }
+
     public static FormDefinition grid(String id, int rowCount, int columnCount) {
         return grid(id, id, rowCount, columnCount);
     }
@@ -142,6 +161,16 @@ public record FormDefinition(
     @JsonIgnore
     public boolean isReadOnly() {
         return Boolean.TRUE.equals(readOnly);
+    }
+
+    @JsonIgnore
+    public boolean isFilterAllowed() {
+        return Boolean.TRUE.equals(allowFilter);
+    }
+
+    @JsonIgnore
+    public boolean isSortAllowed() {
+        return Boolean.TRUE.equals(allowSort);
     }
 
     @JsonIgnore
@@ -227,22 +256,22 @@ public record FormDefinition(
 
     public FormDefinition withId(String updatedId) {
         return new FormDefinition(updatedId, title, description, datasourceId, tableName,
-                readOnly, columns, rows, cells, properties);
+                readOnly, allowFilter, allowSort, columns, rows, cells, properties);
     }
 
     public FormDefinition withCells(List<FormCell> updatedCells) {
         return new FormDefinition(id, title, description, datasourceId, tableName,
-                readOnly, columns, rows, updatedCells, properties);
+                readOnly, allowFilter, allowSort, columns, rows, updatedCells, properties);
     }
 
     public FormDefinition withColumnsAndCells(List<FormColumn> updatedColumns, List<FormCell> updatedCells) {
         return new FormDefinition(id, title, description, datasourceId, tableName,
-                readOnly, updatedColumns, rows, updatedCells, properties);
+                readOnly, allowFilter, allowSort, updatedColumns, rows, updatedCells, properties);
     }
 
     public FormDefinition withRowsAndCells(List<FormRow> updatedRows, List<FormCell> updatedCells) {
         return new FormDefinition(id, title, description, datasourceId, tableName,
-                readOnly, columns, updatedRows, updatedCells, properties);
+                readOnly, allowFilter, allowSort, columns, updatedRows, updatedCells, properties);
     }
 
     private void validateCoord(int row, int column) {

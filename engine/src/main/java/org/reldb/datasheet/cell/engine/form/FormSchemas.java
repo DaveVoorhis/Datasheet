@@ -85,6 +85,8 @@ public final class FormSchemas {
                         new ColumnMetadata("datasourceId", "STRING", DatasheetType.STRING, true, false, true, 128, null),
                         new ColumnMetadata("tableName", "STRING", DatasheetType.STRING, true, false, true, 128, null),
                         new ColumnMetadata("readOnly", "BOOLEAN", DatasheetType.BOOLEAN, false, false, true, null, "false"),
+                        new ColumnMetadata("allowFilter", "BOOLEAN", DatasheetType.BOOLEAN, false, false, true, null, "true"),
+                        new ColumnMetadata("allowSort", "BOOLEAN", DatasheetType.BOOLEAN, false, false, true, null, "true"),
                         new ColumnMetadata("rowCount", "INTEGER", DatasheetType.INTEGER, false, false, true, null, "1"),
                         new ColumnMetadata("columnCount", "INTEGER", DatasheetType.INTEGER, false, false, true, null, "1"),
                         new ColumnMetadata("properties", "JSON", DatasheetType.JSON, true, false, true, null, null),

@@ -26,6 +26,43 @@ function setElementClass(el, className, active) {
     }
 }
 
+function columnLetters(index) {
+    let n = index;
+    let out = "";
+    while (n >= 0) {
+        out = String.fromCharCode(65 + (n % 26)) + out;
+        n = Math.floor(n / 26) - 1;
+    }
+    return out;
+}
+
+function formatCellRef(row, col) {
+    return `${columnLetters(col)}${row + 1}`;
+}
+
+function formatTrackSize(track, isColumn) {
+    if (!track) return isColumn ? "1fr" : "auto";
+    const unit = String(track.unit || (isColumn ? "FR" : "AUTO")).toUpperCase();
+    const val = isColumn ? track.width : track.height;
+    if (unit === "PX" && val != null) return `${Math.round(Number(val))}px`;
+    if (unit === "PERCENT" && val != null) return `${Number(val)}%`;
+    if (unit === "FR" && val != null) return `${Number(val)}fr`;
+    return "auto";
+}
+
+function designerTrackCssSize(track, isColumn) {
+    if (!track) return isColumn ? "minmax(96px, 1fr)" : "minmax(40px, auto)";
+    const unit = String(track.unit || (isColumn ? "FR" : "AUTO")).toUpperCase();
+    const val = isColumn ? track.width : track.height;
+    if (unit === "PX" && val != null) {
+        const px = Math.max(isColumn ? 48 : 32, Number(val));
+        return `${px}px`;
+    }
+    if (unit === "PERCENT" && val != null) return `minmax(72px, ${Number(val)}%)`;
+    if (unit === "FR" && val != null) return `minmax(84px, ${Number(val)}fr)`;
+    return isColumn ? "minmax(96px, auto)" : "minmax(40px, auto)";
+}
+
 function escapeHtmlLocal(str) {
     return String(str ?? "")
         .replace(/&/g, "&amp;")
@@ -65,6 +102,8 @@ function createBlankFormDraft() {
         datasourceId: null,
         tableName: null,
         readOnly: false,
+        allowFilter: true,
+        allowSort: true,
         columns: [defaultColumnTrack(), defaultColumnTrack()],
         rows: [defaultRowTrack(), defaultRowTrack()],
         cells: [],
@@ -220,10 +259,16 @@ export class FormsController {
         this.runtimeState = {
             form: null,
             schema: null,
+            allRows: [],
             rows: [],
+            pageInfo: null,
             recordIndex: 0,
             isNewRecord: false,
-            values: {}
+            values: {},
+            globalFilter: "",
+            colFilters: {},
+            showColFilters: false,
+            sortSpecs: []
         };
         this.editorState = {
             editingId: null,
@@ -231,6 +276,8 @@ export class FormsController {
             draft: createBlankFormDraft(),
             selectedRow: 0,
             selectedCol: 0,
+            selection: { anchorRow: 0, anchorCol: 0, focusRow: 0, focusCol: 0 },
+            activeTrack: null,
             boundColumns: []
         };
         this.wireEditorEvents();
@@ -248,10 +295,16 @@ export class FormsController {
 
         this.runtimeState.form = cloneFormDef(form);
         this.runtimeState.schema = null;
+        this.runtimeState.allRows = [];
         this.runtimeState.rows = [];
+        this.runtimeState.pageInfo = null;
         this.runtimeState.recordIndex = 0;
         this.runtimeState.isNewRecord = false;
         this.runtimeState.values = this.collectDefaultValues(form);
+        this.runtimeState.globalFilter = "";
+        this.runtimeState.colFilters = {};
+        this.runtimeState.showColFilters = false;
+        this.runtimeState.sortSpecs = [];
 
         if (form.datasourceId && form.tableName) {
             await this.loadBoundDatasourceRecords(form);
@@ -260,26 +313,130 @@ export class FormsController {
         this.drawRuntimeDom();
     }
 
+    getRuntimeColumns(form = this.runtimeState.form) {
+        if (Array.isArray(this.runtimeState.schema?.columns) && this.runtimeState.schema.columns.length > 0) {
+            return this.runtimeState.schema.columns;
+        }
+        const names = new Set();
+        for (const cell of form?.cells || []) {
+            if (cell.contentKind === "WIDGET" && cell.widget?.fieldName) {
+                names.add(cell.widget.fieldName);
+            }
+        }
+        if (this.runtimeState.allRows.length > 0) {
+            for (const k of Object.keys(this.runtimeState.allRows[0])) {
+                names.add(k);
+            }
+        }
+        return Array.from(names).map(name => ({ name, datasheetType: "STRING" }));
+    }
+
+    hasActiveRuntimeQuery() {
+        const rs = this.runtimeState;
+        if (rs.globalFilter.trim() !== "") return true;
+        if (rs.sortSpecs.length > 0) return true;
+        return Object.values(rs.colFilters).some(v => String(v ?? "").trim() !== "");
+    }
+
+    hasActiveRuntimeFilters() {
+        const rs = this.runtimeState;
+        if (rs.globalFilter.trim() !== "") return true;
+        return Object.values(rs.colFilters).some(v => String(v ?? "").trim() !== "");
+    }
+
+    buildBoundRowsQueryParams(form) {
+        const params = new URLSearchParams();
+        params.set("limit", "200");
+        const allowFilter = form.allowFilter !== false;
+        const allowSort = form.allowSort !== false;
+        if (allowSort && this.runtimeState.sortSpecs.length > 0) {
+            params.set("sortBy", this.runtimeState.sortSpecs.map(s => s.col).join(","));
+            params.set("sortDir", this.runtimeState.sortSpecs.map(s => s.dir.toUpperCase()).join(","));
+        }
+        if (allowFilter) {
+            const g = this.runtimeState.globalFilter.trim();
+            if (g) {
+                params.set("filter", g);
+            } else {
+                const activeCols = Object.entries(this.runtimeState.colFilters)
+                    .filter(([, v]) => String(v ?? "").trim() !== "");
+                if (activeCols.length === 1 && this.deps.isSimpleServerFilterExpr(activeCols[0][1])) {
+                    params.set("filterColumn", activeCols[0][0]);
+                    params.set("filter", String(activeCols[0][1]).trim());
+                }
+            }
+        }
+        return `?${params.toString()}`;
+    }
+
     async loadBoundDatasourceRecords(form) {
         const paths = resolveDatasourceApiPaths(form.datasourceId, form.tableName);
         if (!paths) return;
+        const qs = this.buildBoundRowsQueryParams(form);
         const [schemaRes, rowsRes] = await Promise.all([
             this.deps.apiJson(paths.schemaUrl, { actionLabel: `Load schema ${form.datasourceId}/${form.tableName}`, isMutation: false }),
-            this.deps.apiJson(`${paths.rowsUrl}?limit=200`, { actionLabel: `Load rows ${form.datasourceId}/${form.tableName}`, isMutation: false })
+            this.deps.apiJson(`${paths.rowsUrl}${qs}`, { actionLabel: `Load rows ${form.datasourceId}/${form.tableName}`, isMutation: false })
         ]);
         if (schemaRes.ok) {
             this.runtimeState.schema = schemaRes.data;
         }
         if (rowsRes.ok && Array.isArray(rowsRes.data?.rows)) {
-            this.runtimeState.rows = rowsRes.data.rows;
-            if (this.runtimeState.rows.length > 0) {
+            this.runtimeState.allRows = rowsRes.data.rows;
+            this.runtimeState.pageInfo = rowsRes.data.pageInfo || null;
+            this.applyRuntimeFiltersAndSort();
+        }
+    }
+
+    applyRuntimeFiltersAndSort() {
+        const form = this.runtimeState.form;
+        if (!form) return;
+        const columns = this.getRuntimeColumns(form);
+        const colByName = new Map(columns.map(c => [c.name, c]));
+        const allowFilter = form.allowFilter !== false;
+        const allowSort = form.allowSort !== false;
+
+        let list = [...this.runtimeState.allRows];
+        if (allowFilter) {
+            const gQuery = this.runtimeState.globalFilter.trim().toLowerCase();
+            list = list.filter(row => {
+                if (gQuery) {
+                    const anyMatch = columns.some(col =>
+                        this.deps.valueToFilterString(row[col.name]).toLowerCase().includes(gQuery)
+                    );
+                    if (!anyMatch) return false;
+                }
+                for (const col of columns) {
+                    const expr = this.runtimeState.colFilters[col.name];
+                    if (expr && !this.deps.matchesColumnFilter(row[col.name], expr, col)) {
+                        return false;
+                    }
+                }
+                return true;
+            });
+        }
+
+        if (allowSort && this.runtimeState.sortSpecs.length > 0) {
+            list.sort((rowA, rowB) => {
+                for (const spec of this.runtimeState.sortSpecs) {
+                    const col = colByName.get(spec.col) || { name: spec.col, datasheetType: "STRING" };
+                    const cmp = this.deps.compareGridValues(rowA[col.name], rowB[col.name], col, spec.dir);
+                    if (cmp !== 0) return cmp;
+                }
+                return 0;
+            });
+        }
+
+        this.runtimeState.rows = list;
+        if (list.length > 0) {
+            if (this.runtimeState.recordIndex >= list.length || this.runtimeState.recordIndex < 0) {
                 this.runtimeState.recordIndex = 0;
-                this.runtimeState.isNewRecord = false;
-                this.runtimeState.values = { ...this.collectDefaultValues(form), ...this.runtimeState.rows[0] };
-            } else {
-                this.runtimeState.isNewRecord = true;
-                this.runtimeState.values = this.collectDefaultValues(form);
             }
+            this.runtimeState.isNewRecord = false;
+            this.runtimeState.values = { ...this.collectDefaultValues(form), ...list[this.runtimeState.recordIndex] };
+        } else {
+            this.runtimeState.recordIndex = 0;
+            this.runtimeState.isNewRecord = !this.hasActiveRuntimeFilters();
+            this.runtimeState.values = this.collectDefaultValues(form);
         }
     }
 
@@ -303,9 +460,44 @@ export class FormsController {
         container.innerHTML = "";
 
         if (form.datasourceId && form.tableName) {
-            container.appendChild(this.buildBoundRecordToolbar(form));
+            const toolbarWrap = document.createElement("div");
+            toolbarWrap.id = "form-runtime-toolbar-wrap";
+            toolbarWrap.appendChild(this.buildBoundRecordToolbar(form));
+            container.appendChild(toolbarWrap);
+
+            if (form.allowFilter !== false || form.allowSort !== false) {
+                container.appendChild(this.buildRuntimeQueryBar(form));
+            }
         }
 
+        const cardWrap = document.createElement("div");
+        cardWrap.id = "form-runtime-card-wrap";
+        cardWrap.appendChild(this.buildRuntimeCard(form));
+        container.appendChild(cardWrap);
+
+        const statusEl = document.createElement("div");
+        statusEl.id = "form-runtime-status";
+        statusEl.className = "inline-status hidden";
+        container.appendChild(statusEl);
+    }
+
+    refreshRuntimeRecordsAndCard() {
+        const form = this.runtimeState.form;
+        if (!form) return;
+        const toolbarWrap = document.getElementById("form-runtime-toolbar-wrap");
+        if (toolbarWrap && form.datasourceId && form.tableName) {
+            toolbarWrap.innerHTML = "";
+            toolbarWrap.appendChild(this.buildBoundRecordToolbar(form));
+        }
+        const cardWrap = document.getElementById("form-runtime-card-wrap");
+        if (cardWrap) {
+            cardWrap.innerHTML = "";
+            cardWrap.appendChild(this.buildRuntimeCard(form));
+        }
+        this.updateRuntimeQueryBarState();
+    }
+
+    buildRuntimeCard(form) {
         const card = document.createElement("div");
         card.className = "form-runtime-card";
         const grid = this.buildFormGridElement(form, {
@@ -319,12 +511,232 @@ export class FormsController {
             onAction: (action) => void this.handleFormAction(action)
         });
         card.appendChild(grid);
-        container.appendChild(card);
+        return card;
+    }
 
-        const statusEl = document.createElement("div");
-        statusEl.id = "form-runtime-status";
-        statusEl.className = "inline-status hidden";
-        container.appendChild(statusEl);
+    buildRuntimeQueryBar(form) {
+        const allowFilter = form.allowFilter !== false;
+        const allowSort = form.allowSort !== false;
+        const columns = this.getRuntimeColumns(form);
+
+        const bar = document.createElement("div");
+        bar.id = "form-runtime-query-bar";
+        bar.className = "form-runtime-query-bar";
+
+        const topRow = document.createElement("div");
+        topRow.className = "form-runtime-query-row";
+
+        const left = document.createElement("div");
+        left.className = "form-runtime-query-left";
+
+        if (allowFilter) {
+            const searchWrap = document.createElement("div");
+            searchWrap.className = "grid-search-wrap";
+
+            const globalInput = document.createElement("input");
+            globalInput.id = "form-filter-global";
+            globalInput.type = "text";
+            globalInput.className = "grid-search-input";
+            globalInput.setAttribute("aria-label", "Filter all columns");
+            globalInput.placeholder = "Filter all columns…";
+            globalInput.value = this.runtimeState.globalFilter;
+            globalInput.addEventListener("input", () => {
+                this.runtimeState.globalFilter = globalInput.value;
+                this.runtimeState.recordIndex = 0;
+                void this.applyQueryChange();
+            });
+
+            const globalClear = document.createElement("button");
+            globalClear.id = "form-filter-global-clear";
+            globalClear.type = "button";
+            globalClear.className = "grid-search-clear";
+            globalClear.title = "Clear global filter";
+            globalClear.textContent = "×";
+            setElementClass(globalClear, "hidden", this.runtimeState.globalFilter === "");
+            globalClear.addEventListener("click", () => {
+                this.runtimeState.globalFilter = "";
+                globalInput.value = "";
+                this.runtimeState.recordIndex = 0;
+                void this.applyQueryChange();
+            });
+
+            searchWrap.appendChild(globalInput);
+            searchWrap.appendChild(globalClear);
+            left.appendChild(searchWrap);
+
+            const colToggleBtn = document.createElement("button");
+            colToggleBtn.id = "form-toggle-filters-btn";
+            colToggleBtn.type = "button";
+            colToggleBtn.className = "btn-mini";
+            colToggleBtn.title = "Toggle per-column filter expressions";
+            colToggleBtn.textContent = "Filters";
+            setElementClass(colToggleBtn, "active", this.runtimeState.showColFilters);
+            colToggleBtn.addEventListener("click", () => {
+                this.runtimeState.showColFilters = !this.runtimeState.showColFilters;
+                this.updateRuntimeQueryBarState();
+            });
+            left.appendChild(colToggleBtn);
+        }
+
+        if (allowSort) {
+            const sortSelect = document.createElement("select");
+            sortSelect.id = "form-sort-select";
+            sortSelect.className = "form-sort-select";
+            sortSelect.setAttribute("aria-label", "Sort by column");
+            const placeholderOpt = document.createElement("option");
+            placeholderOpt.value = "";
+            placeholderOpt.textContent = "Sort by column…";
+            sortSelect.appendChild(placeholderOpt);
+            for (const col of columns) {
+                const opt = document.createElement("option");
+                opt.value = col.name;
+                opt.textContent = col.name;
+                sortSelect.appendChild(opt);
+            }
+            sortSelect.addEventListener("change", () => {
+                const chosen = sortSelect.value;
+                sortSelect.value = "";
+                if (!chosen) return;
+                this.toggleRuntimeSortColumn(chosen);
+            });
+            left.appendChild(sortSelect);
+
+            const chipsWrap = document.createElement("div");
+            chipsWrap.id = "form-sort-chips";
+            chipsWrap.className = "form-sort-chips";
+            left.appendChild(chipsWrap);
+        }
+
+        const clearBtn = document.createElement("button");
+        clearBtn.id = "form-clear-filters-btn";
+        clearBtn.type = "button";
+        clearBtn.className = "btn-mini";
+        clearBtn.title = "Clear active filters and sorting";
+        clearBtn.textContent = "Clear";
+        clearBtn.addEventListener("click", () => void this.clearRuntimeQuery());
+        left.appendChild(clearBtn);
+
+        const right = document.createElement("div");
+        right.className = "form-runtime-query-right";
+        const stats = document.createElement("span");
+        stats.id = "form-query-stats";
+        stats.className = "grid-stats";
+        right.appendChild(stats);
+
+        topRow.appendChild(left);
+        topRow.appendChild(right);
+        bar.appendChild(topRow);
+
+        if (allowFilter) {
+            const colPanel = document.createElement("div");
+            colPanel.id = "form-col-filters-panel";
+            colPanel.className = "form-col-filters-panel";
+            setElementClass(colPanel, "hidden", !this.runtimeState.showColFilters);
+
+            for (const col of columns) {
+                const item = document.createElement("label");
+                item.className = "form-col-filter-item";
+                const lbl = document.createElement("span");
+                lbl.textContent = col.name;
+                const input = document.createElement("input");
+                input.type = "text";
+                input.dataset.formColFilter = col.name;
+                input.placeholder = "Filter… (= != < > .. !term)";
+                input.value = this.runtimeState.colFilters[col.name] || "";
+                input.addEventListener("input", () => {
+                    if (input.value.trim() === "") {
+                        delete this.runtimeState.colFilters[col.name];
+                    } else {
+                        this.runtimeState.colFilters[col.name] = input.value;
+                    }
+                    this.runtimeState.recordIndex = 0;
+                    void this.applyQueryChange();
+                });
+                item.appendChild(lbl);
+                item.appendChild(input);
+                colPanel.appendChild(item);
+            }
+            bar.appendChild(colPanel);
+        }
+
+        setTimeout(() => this.updateRuntimeQueryBarState(), 0);
+        return bar;
+    }
+
+    toggleRuntimeSortColumn(colName) {
+        const specs = this.runtimeState.sortSpecs;
+        const idx = specs.findIndex(s => s.col === colName);
+        if (idx === -1) {
+            specs.push({ col: colName, dir: "asc" });
+        } else if (specs[idx].dir === "asc") {
+            specs[idx].dir = "desc";
+        } else {
+            specs.splice(idx, 1);
+        }
+        this.runtimeState.recordIndex = 0;
+        void this.applyQueryChange();
+    }
+
+    async clearRuntimeQuery() {
+        this.runtimeState.globalFilter = "";
+        this.runtimeState.colFilters = {};
+        this.runtimeState.sortSpecs = [];
+        this.runtimeState.recordIndex = 0;
+        const globalInput = /** @type {HTMLInputElement | null} */ (document.getElementById("form-filter-global"));
+        if (globalInput) globalInput.value = "";
+        document.querySelectorAll("#form-col-filters-panel input").forEach(inp => {
+            if ("value" in inp) inp.value = "";
+        });
+        await this.applyQueryChange();
+    }
+
+    async applyQueryChange() {
+        const form = this.runtimeState.form;
+        if (!form) return;
+        if (this.runtimeState.pageInfo?.hasMore) {
+            await this.loadBoundDatasourceRecords(form);
+        } else {
+            this.applyRuntimeFiltersAndSort();
+        }
+        this.refreshRuntimeRecordsAndCard();
+    }
+
+    updateRuntimeQueryBarState() {
+        const rs = this.runtimeState;
+        setElementClass(document.getElementById("form-filter-global-clear"), "hidden", rs.globalFilter === "");
+        setElementClass(document.getElementById("form-clear-filters-btn"), "hidden", !this.hasActiveRuntimeQuery());
+        setElementClass(document.getElementById("form-toggle-filters-btn"), "active", rs.showColFilters);
+        setElementClass(document.getElementById("form-col-filters-panel"), "hidden", !rs.showColFilters);
+
+        const chipsWrap = document.getElementById("form-sort-chips");
+        if (chipsWrap) {
+            chipsWrap.innerHTML = "";
+            rs.sortSpecs.forEach((spec, idx) => {
+                const chip = document.createElement("button");
+                chip.type = "button";
+                chip.className = "form-sort-chip";
+                chip.dataset.sortCol = spec.col;
+                chip.title = "Click to toggle ascending / descending / clear";
+                const prefix = rs.sortSpecs.length > 1 ? `${idx + 1}. ` : "";
+                chip.textContent = `${prefix}${spec.col} ${spec.dir === "asc" ? "▲" : "▼"}`;
+                chip.addEventListener("click", () => this.toggleRuntimeSortColumn(spec.col));
+                chipsWrap.appendChild(chip);
+            });
+        }
+
+        const statsEl = document.getElementById("form-query-stats");
+        if (statsEl) {
+            const shown = rs.rows.length;
+            const totalLoaded = rs.allRows.length;
+            const totalServer = rs.pageInfo?.totalCount;
+            if (totalServer != null && totalServer > totalLoaded) {
+                statsEl.textContent = `${shown} matching (${totalLoaded} of ${totalServer} loaded)`;
+            } else if (shown !== totalLoaded) {
+                statsEl.textContent = `${shown} of ${totalLoaded} matching`;
+            } else {
+                statsEl.textContent = `${totalLoaded} record${totalLoaded === 1 ? "" : "s"}`;
+            }
+        }
     }
 
     buildBoundRecordToolbar(form) {
@@ -348,7 +760,7 @@ export class FormsController {
                 this.runtimeState.recordIndex -= 1;
                 this.runtimeState.isNewRecord = false;
                 this.runtimeState.values = { ...this.collectDefaultValues(form), ...rows[this.runtimeState.recordIndex] };
-                this.drawRuntimeDom();
+                this.refreshRuntimeRecordsAndCard();
             }
         });
 
@@ -356,7 +768,7 @@ export class FormsController {
         indicator.className = "form-hint";
         indicator.textContent = isNew
             ? `New Record (${rows.length} existing)`
-            : `Record ${idx + 1} of ${rows.length}`;
+            : (rows.length === 0 ? "0 matching records" : `Record ${idx + 1} of ${rows.length}`);
 
         const nextBtn = document.createElement("button");
         nextBtn.type = "button";
@@ -368,7 +780,7 @@ export class FormsController {
                 this.runtimeState.recordIndex += 1;
                 this.runtimeState.isNewRecord = false;
                 this.runtimeState.values = { ...this.collectDefaultValues(form), ...rows[this.runtimeState.recordIndex] };
-                this.drawRuntimeDom();
+                this.refreshRuntimeRecordsAndCard();
             }
         });
 
@@ -394,7 +806,7 @@ export class FormsController {
                     this.runtimeState.recordIndex = nextIdx;
                     this.runtimeState.isNewRecord = false;
                     this.runtimeState.values = { ...this.collectDefaultValues(form), ...rows[nextIdx] };
-                    this.drawRuntimeDom();
+                    this.refreshRuntimeRecordsAndCard();
                 }
             });
             navGroup.appendChild(select);
@@ -995,7 +1407,7 @@ export class FormsController {
         if (action === "NEW") {
             this.runtimeState.isNewRecord = true;
             this.runtimeState.values = this.collectDefaultValues(form);
-            this.drawRuntimeDom();
+            this.refreshRuntimeRecordsAndCard();
             return;
         }
         if (action === "RESET") {
@@ -1007,7 +1419,7 @@ export class FormsController {
             } else {
                 this.runtimeState.values = this.collectDefaultValues(form);
             }
-            this.drawRuntimeDom();
+            this.refreshRuntimeRecordsAndCard();
             this.setRuntimeStatus("ok", "Form values reset.");
             return;
         }
@@ -1050,7 +1462,7 @@ export class FormsController {
                 return;
             }
             await this.loadBoundDatasourceRecords(form);
-            this.drawRuntimeDom();
+            this.refreshRuntimeRecordsAndCard();
             this.setRuntimeStatus("ok", "Record deleted.");
             return;
         }
@@ -1093,7 +1505,7 @@ export class FormsController {
                     ...this.runtimeState.rows[this.runtimeState.recordIndex]
                 };
             }
-            this.drawRuntimeDom();
+            this.refreshRuntimeRecordsAndCard();
             this.setRuntimeStatus("ok", "Record saved.");
         }
     }
@@ -1158,6 +1570,9 @@ export class FormsController {
         });
         e.formEditorPopulateBtn?.addEventListener("click", () => void this.populateGridFromBoundTable());
 
+        e.formEditorMergeBtn?.addEventListener("click", () => this.mergeSelectedCells());
+        e.formEditorUnmergeBtn?.addEventListener("click", () => this.unmergeSelectedCell());
+
         e.formEditorAddRowBtn?.addEventListener("click", () => {
             this.syncDraftMetadataFromInputs();
             this.editorState.draft.rows.push(defaultRowTrack());
@@ -1172,15 +1587,11 @@ export class FormsController {
                 c.contentKind !== "EMPTY" && (c.row + (c.rowSpan || 1) > lastIdx)
             );
             if (hasContent) {
-                this.setEditorError(`Clear cells in row ${lastIdx} before removing it.`);
+                this.setEditorError(`Clear cells in row ${lastIdx + 1} before removing it.`);
                 return;
             }
             this.setEditorError(null);
-            rows.pop();
-            if (this.editorState.selectedRow >= rows.length) {
-                this.editorState.selectedRow = rows.length - 1;
-            }
-            this.renderDesigner();
+            this.removeTrackAt("ROW", lastIdx);
         });
         e.formEditorAddColBtn?.addEventListener("click", () => {
             this.syncDraftMetadataFromInputs();
@@ -1196,15 +1607,11 @@ export class FormsController {
                 c.contentKind !== "EMPTY" && (c.column + (c.colSpan || 1) > lastIdx)
             );
             if (hasContent) {
-                this.setEditorError(`Clear cells in column ${lastIdx} before removing it.`);
+                this.setEditorError(`Clear cells in column ${columnLetters(lastIdx)} before removing it.`);
                 return;
             }
             this.setEditorError(null);
-            cols.pop();
-            if (this.editorState.selectedCol >= cols.length) {
-                this.editorState.selectedCol = cols.length - 1;
-            }
-            this.renderDesigner();
+            this.removeTrackAt("COL", lastIdx);
         });
     }
 
@@ -1244,10 +1651,12 @@ export class FormsController {
         e.formEditorTitleInput.value = d.title || "";
         e.formEditorDesc.value = d.description || "";
         e.formEditorReadonly.checked = Boolean(d.readOnly);
+        if (e.formEditorAllowFilter) e.formEditorAllowFilter.checked = d.allowFilter !== false;
+        if (e.formEditorAllowSort) e.formEditorAllowSort.checked = d.allowSort !== false;
 
         this.populateDatasourceSelect(d.datasourceId, d.tableName);
-        this.editorState.selectedRow = 0;
-        this.editorState.selectedCol = 0;
+        this.editorState.activeTrack = null;
+        this.setSingleSelection(0, 0);
         void this.refreshBoundColumns();
         this.renderDesigner();
         this.deps.openWorkspacePanel(e.formEditorPanel);
@@ -1288,9 +1697,11 @@ export class FormsController {
                 e.formEditorTitleInput.value = parsed.title || "";
                 e.formEditorDesc.value = parsed.description || "";
                 e.formEditorReadonly.checked = Boolean(parsed.readOnly);
+                if (e.formEditorAllowFilter) e.formEditorAllowFilter.checked = parsed.allowFilter !== false;
+                if (e.formEditorAllowSort) e.formEditorAllowSort.checked = parsed.allowSort !== false;
                 this.populateDatasourceSelect(parsed.datasourceId, parsed.tableName);
-                this.editorState.selectedRow = 0;
-                this.editorState.selectedCol = 0;
+                this.editorState.activeTrack = null;
+                this.setSingleSelection(0, 0);
                 this.renderDesigner();
             } catch (err) {
                 this.setEditorError(`Invalid JSON: ${err.message}`);
@@ -1412,8 +1823,8 @@ export class FormsController {
             row: cols.length, column: 1, rowSpan: 1, colSpan: 1, contentKind: "WIDGET",
             widget: { type: "BUTTON", label: "Save", properties: { action: "SUBMIT" } }
         });
-        this.editorState.selectedRow = 0;
-        this.editorState.selectedCol = 0;
+        this.setSingleSelection(0, 0);
+        this.editorState.activeTrack = null;
         this.renderDesigner();
     }
 
@@ -1426,38 +1837,296 @@ export class FormsController {
         d.datasourceId = (e.formEditorDs.value || "").trim() || null;
         d.tableName = (e.formEditorTable.value || "").trim() || null;
         d.readOnly = Boolean(e.formEditorReadonly.checked);
+        d.allowFilter = e.formEditorAllowFilter ? Boolean(e.formEditorAllowFilter.checked) : true;
+        d.allowSort = e.formEditorAllowSort ? Boolean(e.formEditorAllowSort.checked) : true;
+    }
+
+    setSingleSelection(row, col) {
+        const d = this.editorState.draft;
+        const maxR = Math.max(0, (d.rows?.length || 1) - 1);
+        const maxC = Math.max(0, (d.columns?.length || 1) - 1);
+        const r = Math.min(Math.max(0, row), maxR);
+        const c = Math.min(Math.max(0, col), maxC);
+        this.editorState.selectedRow = r;
+        this.editorState.selectedCol = c;
+        this.editorState.selection = { anchorRow: r, anchorCol: c, focusRow: r, focusCol: c };
+    }
+
+    getNormalizedSelection() {
+        const d = this.editorState.draft;
+        const maxR = Math.max(0, (d.rows?.length || 1) - 1);
+        const maxC = Math.max(0, (d.columns?.length || 1) - 1);
+        const sel = this.editorState.selection || {
+            anchorRow: this.editorState.selectedRow,
+            anchorCol: this.editorState.selectedCol,
+            focusRow: this.editorState.selectedRow,
+            focusCol: this.editorState.selectedCol
+        };
+        let minRow = Math.max(0, Math.min(maxR, Math.min(sel.anchorRow, sel.focusRow)));
+        let maxRow = Math.max(0, Math.min(maxR, Math.max(sel.anchorRow, sel.focusRow)));
+        let minCol = Math.max(0, Math.min(maxC, Math.min(sel.anchorCol, sel.focusCol)));
+        let maxCol = Math.max(0, Math.min(maxC, Math.max(sel.anchorCol, sel.focusCol)));
+
+        // Expand selection to include full footprints of any overlapping merged cells
+        let expanded = true;
+        while (expanded) {
+            expanded = false;
+            for (const cell of d.cells || []) {
+                const rs = Math.max(1, Number(cell.rowSpan || 1));
+                const cs = Math.max(1, Number(cell.colSpan || 1));
+                const cEndR = cell.row + rs - 1;
+                const cEndC = cell.column + cs - 1;
+                const overlaps = cell.row <= maxRow && cEndR >= minRow && cell.column <= maxCol && cEndC >= minCol;
+                if (overlaps) {
+                    if (cell.row < minRow) { minRow = cell.row; expanded = true; }
+                    if (cEndR > maxRow) { maxRow = cEndR; expanded = true; }
+                    if (cell.column < minCol) { minCol = cell.column; expanded = true; }
+                    if (cEndC > maxCol) { maxCol = cEndC; expanded = true; }
+                }
+            }
+        }
+        return { minRow, maxRow, minCol, maxCol };
     }
 
     renderDesigner() {
-        this.renderTrackControls();
+        this.clampSelectionToBounds();
+        this.renderTrackBar();
         this.renderGridCanvas();
+        this.updateSelectionToolbar();
         this.renderCellInspector();
     }
 
-    renderTrackControls() {
-        const e = this.getEls();
+    clampSelectionToBounds() {
         const d = this.editorState.draft;
-        if (e.formEditorTracksCols) {
-            e.formEditorTracksCols.innerHTML = "";
-            d.columns.forEach((col, idx) => {
-                e.formEditorTracksCols.appendChild(this.makeTrackChip("Col", idx, col, true));
-            });
+        const maxR = Math.max(0, (d.rows?.length || 1) - 1);
+        const maxC = Math.max(0, (d.columns?.length || 1) - 1);
+        const sel = this.editorState.selection;
+        if (sel) {
+            sel.anchorRow = Math.min(maxR, Math.max(0, sel.anchorRow));
+            sel.anchorCol = Math.min(maxC, Math.max(0, sel.anchorCol));
+            sel.focusRow = Math.min(maxR, Math.max(0, sel.focusRow));
+            sel.focusCol = Math.min(maxC, Math.max(0, sel.focusCol));
         }
-        if (e.formEditorTracksRows) {
-            e.formEditorTracksRows.innerHTML = "";
-            d.rows.forEach((row, idx) => {
-                e.formEditorTracksRows.appendChild(this.makeTrackChip("Row", idx, row, false));
-            });
+        const norm = this.getNormalizedSelection();
+        this.editorState.selectedRow = norm.minRow;
+        this.editorState.selectedCol = norm.minCol;
+        const at = this.editorState.activeTrack;
+        if (at) {
+            const limit = at.kind === "COL" ? d.columns.length : d.rows.length;
+            if (at.index < 0 || at.index >= limit) {
+                this.editorState.activeTrack = null;
+            }
         }
     }
 
-    makeTrackChip(prefix, idx, track, isCol) {
-        const chip = document.createElement("div");
-        chip.className = "form-track-chip";
+    updateSelectionToolbar() {
+        const e = this.getEls();
+        const d = this.editorState.draft;
+        const norm = this.getNormalizedSelection();
+        const startRef = formatCellRef(norm.minRow, norm.minCol);
+        const endRef = formatCellRef(norm.maxRow, norm.maxCol);
+        const rSpan = norm.maxRow - norm.minRow + 1;
+        const cSpan = norm.maxCol - norm.minCol + 1;
+        const isMulti = rSpan > 1 || cSpan > 1;
 
-        const lbl = document.createElement("span");
-        lbl.textContent = `${prefix} ${idx}`;
-        chip.appendChild(lbl);
+        if (e.formEditorSelBadge) {
+            e.formEditorSelBadge.textContent = isMulti
+                ? `${startRef}:${endRef} (${rSpan}×${cSpan})`
+                : startRef;
+        }
+        if (e.formEditorMergeBtn) {
+            e.formEditorMergeBtn.disabled = !isMulti;
+        }
+        if (e.formEditorUnmergeBtn) {
+            const hasMergedCell = (d.cells || []).some(cell => {
+                const rs = Math.max(1, Number(cell.rowSpan || 1));
+                const cs = Math.max(1, Number(cell.colSpan || 1));
+                if (rs <= 1 && cs <= 1) return false;
+                return cell.row <= norm.maxRow && (cell.row + rs - 1) >= norm.minRow
+                    && cell.column <= norm.maxCol && (cell.column + cs - 1) >= norm.minCol;
+            });
+            e.formEditorUnmergeBtn.disabled = !hasMergedCell;
+        }
+    }
+
+    mergeSelectedCells() {
+        this.setEditorError(null);
+        const d = this.editorState.draft;
+        const norm = this.getNormalizedSelection();
+        const rowSpan = norm.maxRow - norm.minRow + 1;
+        const colSpan = norm.maxCol - norm.minCol + 1;
+        if (rowSpan <= 1 && colSpan <= 1) return;
+
+        const overlapping = (d.cells || []).filter(cell => {
+            const rs = Math.max(1, Number(cell.rowSpan || 1));
+            const cs = Math.max(1, Number(cell.colSpan || 1));
+            return cell.row <= norm.maxRow && (cell.row + rs - 1) >= norm.minRow
+                && cell.column <= norm.maxCol && (cell.column + cs - 1) >= norm.minCol;
+        });
+        const nonEmpty = overlapping.filter(c => c.contentKind !== "EMPTY");
+        if (nonEmpty.length > 1) {
+            this.setEditorError("Clear extra populated cells in the selection before merging.");
+            return;
+        }
+
+        const overlapSet = new Set(overlapping);
+        d.cells = (d.cells || []).filter(cell => !overlapSet.has(cell));
+
+        if (nonEmpty.length === 1) {
+            const kept = nonEmpty[0];
+            d.cells.push({
+                ...kept,
+                row: norm.minRow,
+                column: norm.minCol,
+                rowSpan,
+                colSpan
+            });
+        } else {
+            d.cells.push({
+                row: norm.minRow,
+                column: norm.minCol,
+                rowSpan,
+                colSpan,
+                contentKind: "EMPTY"
+            });
+        }
+        this.setSingleSelection(norm.minRow, norm.minCol);
+        this.renderDesigner();
+    }
+
+    unmergeSelectedCell() {
+        this.setEditorError(null);
+        const d = this.editorState.draft;
+        const norm = this.getNormalizedSelection();
+        const merged = (d.cells || []).find(cell => {
+            const rs = Math.max(1, Number(cell.rowSpan || 1));
+            const cs = Math.max(1, Number(cell.colSpan || 1));
+            if (rs <= 1 && cs <= 1) return false;
+            return cell.row <= norm.maxRow && (cell.row + rs - 1) >= norm.minRow
+                && cell.column <= norm.maxCol && (cell.column + cs - 1) >= norm.minCol;
+        });
+        if (!merged) return;
+
+        if (merged.contentKind === "EMPTY") {
+            d.cells = (d.cells || []).filter(c => c !== merged);
+        } else {
+            merged.rowSpan = 1;
+            merged.colSpan = 1;
+        }
+        this.setSingleSelection(merged.row, merged.column);
+        this.renderDesigner();
+    }
+
+    insertTrackBefore(kind, idx) {
+        this.setEditorError(null);
+        const d = this.editorState.draft;
+        if (kind === "COL") {
+            d.columns.splice(idx, 0, defaultColumnTrack());
+            for (const cell of d.cells || []) {
+                const cs = Math.max(1, Number(cell.colSpan || 1));
+                if (cell.column >= idx) {
+                    cell.column += 1;
+                } else if (cell.column + cs > idx) {
+                    cell.colSpan = cs + 1;
+                }
+            }
+            this.editorState.activeTrack = { kind: "COL", index: idx };
+        } else {
+            d.rows.splice(idx, 0, defaultRowTrack());
+            for (const cell of d.cells || []) {
+                const rs = Math.max(1, Number(cell.rowSpan || 1));
+                if (cell.row >= idx) {
+                    cell.row += 1;
+                } else if (cell.row + rs > idx) {
+                    cell.rowSpan = rs + 1;
+                }
+            }
+            this.editorState.activeTrack = { kind: "ROW", index: idx };
+        }
+        this.renderDesigner();
+    }
+
+    removeTrackAt(kind, idx) {
+        const d = this.editorState.draft;
+        if (kind === "COL") {
+            if (d.columns.length <= 1) return;
+            const blocking = (d.cells || []).some(c => c.contentKind !== "EMPTY" && c.column === idx);
+            if (blocking) {
+                this.setEditorError(`Clear cells anchored in column ${columnLetters(idx)} before deleting it.`);
+                return;
+            }
+            this.setEditorError(null);
+            d.columns.splice(idx, 1);
+            d.cells = (d.cells || []).filter(c => !(c.column === idx && c.contentKind === "EMPTY"));
+            for (const cell of d.cells) {
+                const cs = Math.max(1, Number(cell.colSpan || 1));
+                if (cell.column > idx) {
+                    cell.column -= 1;
+                } else if (cell.column < idx && cell.column + cs > idx) {
+                    cell.colSpan = Math.max(1, cs - 1);
+                }
+            }
+            this.editorState.activeTrack = { kind: "COL", index: Math.min(idx, d.columns.length - 1) };
+        } else {
+            if (d.rows.length <= 1) return;
+            const blocking = (d.cells || []).some(c => c.contentKind !== "EMPTY" && c.row === idx);
+            if (blocking) {
+                this.setEditorError(`Clear cells anchored in row ${idx + 1} before deleting it.`);
+                return;
+            }
+            this.setEditorError(null);
+            d.rows.splice(idx, 1);
+            d.cells = (d.cells || []).filter(c => !(c.row === idx && c.contentKind === "EMPTY"));
+            for (const cell of d.cells) {
+                const rs = Math.max(1, Number(cell.rowSpan || 1));
+                if (cell.row > idx) {
+                    cell.row -= 1;
+                } else if (cell.row < idx && cell.row + rs > idx) {
+                    cell.rowSpan = Math.max(1, rs - 1);
+                }
+            }
+            this.editorState.activeTrack = { kind: "ROW", index: Math.min(idx, d.rows.length - 1) };
+        }
+        this.renderDesigner();
+    }
+
+    renderTrackBar() {
+        const bar = this.getEls().formEditorTrackBar;
+        const d = this.editorState.draft;
+        if (!bar) return;
+        bar.innerHTML = "";
+
+        const active = this.editorState.activeTrack;
+        if (!active) {
+            const hint = document.createElement("span");
+            hint.className = "form-hint";
+            hint.textContent = "Click a column/row header to configure units or insert/delete · Drag header borders to resize · Drag across cells (or Shift+Click) to select a range and Merge / Unmerge.";
+            bar.appendChild(hint);
+            return;
+        }
+
+        const isCol = active.kind === "COL";
+        const tracks = isCol ? d.columns : d.rows;
+        const track = tracks[active.index];
+        if (!track) return;
+
+        const controls = document.createElement("div");
+        controls.className = "form-sheet-track-controls";
+
+        const badge = document.createElement("strong");
+        badge.textContent = isCol ? `Column ${columnLetters(active.index)}` : `Row ${active.index + 1}`;
+        controls.appendChild(badge);
+
+        const labelInput = document.createElement("input");
+        labelInput.type = "text";
+        labelInput.placeholder = "Track label";
+        labelInput.value = track.label || "";
+        labelInput.title = "Optional track label";
+        labelInput.addEventListener("change", () => {
+            track.label = labelInput.value.trim() || null;
+            this.renderGridCanvas();
+        });
+        controls.appendChild(labelInput);
 
         const sizeInput = document.createElement("input");
         sizeInput.type = "number";
@@ -1473,10 +2142,10 @@ export class FormsController {
             else track.height = num;
             this.renderGridCanvas();
         });
-        chip.appendChild(sizeInput);
+        controls.appendChild(sizeInput);
 
         const unitSel = document.createElement("select");
-        unitSel.setAttribute("aria-label", `${prefix} ${idx} unit`);
+        unitSel.setAttribute("aria-label", `${isCol ? "Column" : "Row"} unit`);
         for (const u of SIZE_UNITS) {
             const opt = document.createElement("option");
             opt.value = u;
@@ -1496,7 +2165,7 @@ export class FormsController {
             } else {
                 const cur = isCol ? track.width : track.height;
                 if (cur == null) {
-                    const def = track.unit === "FR" ? 1 : 40;
+                    const def = track.unit === "FR" ? 1 : (isCol ? 140 : 40);
                     if (isCol) track.width = def;
                     else track.height = def;
                     sizeInput.value = String(def);
@@ -1505,25 +2174,43 @@ export class FormsController {
             }
             this.renderGridCanvas();
         });
-        chip.appendChild(unitSel);
+        controls.appendChild(unitSel);
 
         const resLbl = document.createElement("label");
-        resLbl.title = "Resizable";
-        resLbl.style.display = "inline-flex";
-        resLbl.style.alignItems = "center";
-        resLbl.style.gap = "2px";
+        resLbl.className = "form-check";
         const resChk = document.createElement("input");
         resChk.type = "checkbox";
         resChk.checked = track.resizable !== false;
         resChk.addEventListener("change", () => {
             track.resizable = resChk.checked;
+            this.renderGridCanvas();
         });
         const resTxt = document.createElement("span");
-        resTxt.textContent = "↔";
+        resTxt.textContent = "Resizable";
         resLbl.appendChild(resChk);
         resLbl.appendChild(resTxt);
-        chip.appendChild(resLbl);
-        return chip;
+        controls.appendChild(resLbl);
+
+        const actions = document.createElement("div");
+        actions.className = "form-grid-toolbar";
+
+        const insBtn = document.createElement("button");
+        insBtn.type = "button";
+        insBtn.className = "btn-mini";
+        insBtn.textContent = isCol ? "+ Insert Col" : "+ Insert Row";
+        insBtn.addEventListener("click", () => this.insertTrackBefore(active.kind, active.index));
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn-danger-mini";
+        delBtn.textContent = isCol ? "Delete Col" : "Delete Row";
+        delBtn.disabled = tracks.length <= 1;
+        delBtn.addEventListener("click", () => this.removeTrackAt(active.kind, active.index));
+
+        actions.appendChild(insBtn);
+        actions.appendChild(delBtn);
+        bar.appendChild(controls);
+        bar.appendChild(actions);
     }
 
     renderGridCanvas() {
@@ -1532,8 +2219,104 @@ export class FormsController {
         if (!canvas) return;
         canvas.innerHTML = "";
 
-        canvas.style.gridTemplateColumns = d.columns.map(c => trackCssSize(c, true)).join(" ");
-        canvas.style.gridTemplateRows = d.rows.map(r => trackCssSize(r, false)).join(" ");
+        canvas.style.gridTemplateColumns = `64px ${d.columns.map(c => designerTrackCssSize(c, true)).join(" ")}`;
+        canvas.style.gridTemplateRows = `30px ${d.rows.map(r => designerTrackCssSize(r, false)).join(" ")}`;
+
+        // Top-left spreadsheet corner
+        const corner = document.createElement("div");
+        corner.className = "form-sheet-corner";
+        corner.textContent = `${d.rows.length}×${d.columns.length}`;
+        corner.title = "Clear selected track";
+        corner.addEventListener("click", () => {
+            this.editorState.activeTrack = null;
+            this.renderTrackBar();
+            this.renderGridCanvas();
+        });
+        canvas.appendChild(corner);
+
+        // Spreadsheet Column Headers (A, B, C...) with drag-resize borders
+        d.columns.forEach((col, cIdx) => {
+            const hdr = document.createElement("div");
+            hdr.className = "form-sheet-col-header";
+            if (this.editorState.activeTrack?.kind === "COL" && this.editorState.activeTrack.index === cIdx) {
+                hdr.classList.add("is-active-track");
+            }
+            hdr.style.gridRow = "1";
+            hdr.style.gridColumn = String(cIdx + 2);
+            hdr.dataset.colHeader = String(cIdx);
+            hdr.title = `Column ${columnLetters(cIdx)} (${formatTrackSize(col, true)}) — click to configure, drag right edge to resize`;
+
+            const titleSpan = document.createElement("span");
+            titleSpan.className = "form-sheet-track-title";
+            titleSpan.textContent = col.label ? `${columnLetters(cIdx)} · ${col.label}` : columnLetters(cIdx);
+
+            const sizeSpan = document.createElement("span");
+            sizeSpan.className = "form-sheet-track-size";
+            sizeSpan.textContent = formatTrackSize(col, true);
+
+            hdr.appendChild(titleSpan);
+            hdr.appendChild(sizeSpan);
+            hdr.addEventListener("click", () => {
+                this.editorState.activeTrack = { kind: "COL", index: cIdx };
+                this.renderTrackBar();
+                this.renderGridCanvas();
+            });
+
+            const resizer = document.createElement("div");
+            resizer.className = "form-sheet-col-resizer";
+            resizer.dataset.colResizer = String(cIdx);
+            if (col.resizable === false) {
+                resizer.classList.add("is-locked");
+                resizer.title = "Column resize locked";
+            } else {
+                resizer.title = "Drag to resize column width (double-click to reset to 1fr)";
+                this.attachDesignerColumnResizer(resizer, hdr, sizeSpan, canvas, d, cIdx);
+            }
+            hdr.appendChild(resizer);
+            canvas.appendChild(hdr);
+        });
+
+        // Spreadsheet Row Headers (1, 2, 3...) with drag-resize borders
+        d.rows.forEach((row, rIdx) => {
+            const hdr = document.createElement("div");
+            hdr.className = "form-sheet-row-header";
+            if (this.editorState.activeTrack?.kind === "ROW" && this.editorState.activeTrack.index === rIdx) {
+                hdr.classList.add("is-active-track");
+            }
+            hdr.style.gridRow = String(rIdx + 2);
+            hdr.style.gridColumn = "1";
+            hdr.dataset.rowHeader = String(rIdx);
+            hdr.title = `Row ${rIdx + 1} (${formatTrackSize(row, false)}) — click to configure, drag bottom edge to resize`;
+
+            const titleSpan = document.createElement("span");
+            titleSpan.className = "form-sheet-track-title";
+            titleSpan.textContent = String(rIdx + 1);
+
+            const sizeSpan = document.createElement("span");
+            sizeSpan.className = "form-sheet-track-size";
+            sizeSpan.textContent = formatTrackSize(row, false);
+
+            hdr.appendChild(titleSpan);
+            hdr.appendChild(sizeSpan);
+            hdr.addEventListener("click", () => {
+                this.editorState.activeTrack = { kind: "ROW", index: rIdx };
+                this.renderTrackBar();
+                this.renderGridCanvas();
+            });
+
+            const resizer = document.createElement("div");
+            resizer.className = "form-sheet-row-resizer";
+            resizer.dataset.rowResizer = String(rIdx);
+            if (row.resizable === false) {
+                resizer.classList.add("is-locked");
+                resizer.title = "Row resize locked";
+            } else {
+                resizer.title = "Drag to resize row height (double-click to reset to auto)";
+                this.attachDesignerRowResizer(resizer, hdr, sizeSpan, canvas, d, rIdx);
+            }
+            hdr.appendChild(resizer);
+            canvas.appendChild(hdr);
+        });
 
         const occupied = new Map();
         for (const cell of d.cells || []) {
@@ -1546,6 +2329,8 @@ export class FormsController {
             }
         }
 
+        const norm = this.getNormalizedSelection();
+
         for (let r = 0; r < d.rows.length; r++) {
             for (let c = 0; c < d.columns.length; c++) {
                 const occ = occupied.get(`${r}:${c}`);
@@ -1555,40 +2340,181 @@ export class FormsController {
                 const cell = occ || { row: r, column: c, rowSpan: 1, colSpan: 1, contentKind: "EMPTY" };
                 const rs = Math.max(1, Number(cell.rowSpan || 1));
                 const cs = Math.max(1, Number(cell.colSpan || 1));
+                const isMerged = rs > 1 || cs > 1;
+                const inSelection = cell.row <= norm.maxRow && (cell.row + rs - 1) >= norm.minRow
+                    && cell.column <= norm.maxCol && (cell.column + cs - 1) >= norm.minCol;
+                const isAnchor = this.editorState.selectedRow === r && this.editorState.selectedCol === c;
 
                 const btn = document.createElement("button");
                 btn.type = "button";
                 btn.className = "form-design-cell";
                 if (cell.contentKind === "WIDGET") btn.classList.add("is-widget");
                 if (cell.contentKind === "SUBFORM") btn.classList.add("is-subform");
-                if (this.editorState.selectedRow === r && this.editorState.selectedCol === c) {
-                    btn.classList.add("is-selected");
-                }
-                btn.style.gridRow = `${r + 1} / span ${rs}`;
-                btn.style.gridColumn = `${c + 1} / span ${cs}`;
+                if (isMerged) btn.classList.add("is-merged");
+                if (inSelection) btn.classList.add("is-in-selection");
+                if (isAnchor) btn.classList.add("is-selected");
+
+                btn.style.gridRow = `${r + 2} / span ${rs}`;
+                btn.style.gridColumn = `${c + 2} / span ${cs}`;
                 btn.dataset.row = String(r);
                 btn.dataset.col = String(c);
+                btn.dataset.rowSpan = String(rs);
+                btn.dataset.colSpan = String(cs);
 
-                const spanNote = (rs > 1 || cs > 1) ? ` (${rs}×${cs})` : "";
-                let kindLabel = `(${r},${c})${spanNote} · EMPTY`;
+                const refStart = formatCellRef(r, c);
+                const refLabel = isMerged
+                    ? `${refStart}:${formatCellRef(r + rs - 1, c + cs - 1)} (${rs}×${cs})`
+                    : refStart;
+                let kindLabel = `${refLabel} · EMPTY`;
                 let summary = "Empty cell";
                 if (cell.contentKind === "WIDGET" && cell.widget) {
-                    kindLabel = `(${r},${c})${spanNote} · ${cell.widget.type}`;
+                    kindLabel = `${refLabel} · ${cell.widget.type}`;
                     summary = cell.widget.label || cell.widget.fieldName || cell.widget.properties?.text || cell.widget.type;
                 } else if (cell.contentKind === "SUBFORM" && cell.subform) {
-                    kindLabel = `(${r},${c})${spanNote} · SUBFORM`;
+                    kindLabel = `${refLabel} · SUBFORM`;
                     summary = cell.subform.title || cell.subform.formId;
                 }
                 btn.innerHTML = `<span class="form-design-cell-kind">${escapeHtmlLocal(kindLabel)}</span><span class="form-design-cell-summary">${escapeHtmlLocal(summary)}</span>`;
-                btn.addEventListener("click", () => {
+
+                btn.addEventListener("mousedown", (e) => {
+                    if (e.button !== 0) return;
+                    if (e.shiftKey && this.editorState.selection) {
+                        this.editorState.selection.focusRow = r;
+                        this.editorState.selection.focusCol = c;
+                        const nextNorm = this.getNormalizedSelection();
+                        this.editorState.selectedRow = nextNorm.minRow;
+                        this.editorState.selectedCol = nextNorm.minCol;
+                        this.renderDesigner();
+                        return;
+                    }
+                    this.editorState.selection = { anchorRow: r, anchorCol: c, focusRow: r, focusCol: c };
                     this.editorState.selectedRow = r;
                     this.editorState.selectedCol = c;
-                    this.renderGridCanvas();
-                    this.renderCellInspector();
+                    this.updateSelectionHighlightsInPlace(canvas);
+                    this.updateSelectionToolbar();
+
+                    const onMove = (moveEvt) => {
+                        const target = document.elementFromPoint(moveEvt.clientX, moveEvt.clientY)?.closest(".form-design-cell");
+                        if (!target || !canvas.contains(target)) return;
+                        const tr = Number(target.getAttribute("data-row"));
+                        const tc = Number(target.getAttribute("data-col"));
+                        if (!Number.isNaN(tr) && !Number.isNaN(tc)) {
+                            this.editorState.selection.focusRow = tr;
+                            this.editorState.selection.focusCol = tc;
+                            this.updateSelectionHighlightsInPlace(canvas);
+                            this.updateSelectionToolbar();
+                        }
+                    };
+                    const onUp = () => {
+                        document.removeEventListener("mousemove", onMove);
+                        document.removeEventListener("mouseup", onUp);
+                        const finalNorm = this.getNormalizedSelection();
+                        this.editorState.selectedRow = finalNorm.minRow;
+                        this.editorState.selectedCol = finalNorm.minCol;
+                        this.renderDesigner();
+                    };
+                    document.addEventListener("mousemove", onMove);
+                    document.addEventListener("mouseup", onUp);
                 });
+
                 canvas.appendChild(btn);
             }
         }
+    }
+
+    updateSelectionHighlightsInPlace(canvas) {
+        const norm = this.getNormalizedSelection();
+        canvas.querySelectorAll(".form-design-cell").forEach((el) => {
+            const r = Number(el.getAttribute("data-row"));
+            const c = Number(el.getAttribute("data-col"));
+            const rs = Math.max(1, Number(el.getAttribute("data-row-span") || 1));
+            const cs = Math.max(1, Number(el.getAttribute("data-col-span") || 1));
+            const inSel = r <= norm.maxRow && (r + rs - 1) >= norm.minRow
+                && c <= norm.maxCol && (c + cs - 1) >= norm.minCol;
+            const isAnchor = r === norm.minRow && c === norm.minCol;
+            el.classList.toggle("is-in-selection", inSel);
+            el.classList.toggle("is-selected", isAnchor);
+        });
+    }
+
+    attachDesignerColumnResizer(handleEl, headerEl, sizeSpan, canvas, draft, colIdx) {
+        handleEl.addEventListener("dblclick", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const track = draft.columns[colIdx];
+            if (!track || track.resizable === false) return;
+            track.width = 1;
+            track.unit = "FR";
+            this.renderDesigner();
+        });
+        handleEl.addEventListener("mousedown", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const track = draft.columns[colIdx];
+            if (!track || track.resizable === false) return;
+            const startX = e.clientX;
+            const startWidth = Math.max(48, Math.round(headerEl.getBoundingClientRect().width));
+            handleEl.classList.add("is-resizing");
+
+            const onMove = (moveEvt) => {
+                const delta = moveEvt.clientX - startX;
+                let nextW = Math.max(48, Math.round(startWidth + delta));
+                if (track.minWidth != null) nextW = Math.max(track.minWidth, nextW);
+                if (track.maxWidth != null) nextW = Math.min(track.maxWidth, nextW);
+                track.width = nextW;
+                track.unit = "PX";
+                canvas.style.gridTemplateColumns = `64px ${draft.columns.map(c => designerTrackCssSize(c, true)).join(" ")}`;
+                sizeSpan.textContent = `${nextW}px`;
+            };
+            const onUp = () => {
+                document.removeEventListener("mousemove", onMove);
+                document.removeEventListener("mouseup", onUp);
+                handleEl.classList.remove("is-resizing");
+                this.renderTrackBar();
+            };
+            document.addEventListener("mousemove", onMove);
+            document.addEventListener("mouseup", onUp);
+        });
+    }
+
+    attachDesignerRowResizer(handleEl, headerEl, sizeSpan, canvas, draft, rowIdx) {
+        handleEl.addEventListener("dblclick", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const track = draft.rows[rowIdx];
+            if (!track || track.resizable === false) return;
+            track.height = null;
+            track.unit = "AUTO";
+            this.renderDesigner();
+        });
+        handleEl.addEventListener("mousedown", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const track = draft.rows[rowIdx];
+            if (!track || track.resizable === false) return;
+            const startY = e.clientY;
+            const startHeight = Math.max(32, Math.round(headerEl.getBoundingClientRect().height));
+            handleEl.classList.add("is-resizing");
+
+            const onMove = (moveEvt) => {
+                const delta = moveEvt.clientY - startY;
+                let nextH = Math.max(32, Math.round(startHeight + delta));
+                if (track.minHeight != null) nextH = Math.max(track.minHeight, nextH);
+                if (track.maxHeight != null) nextH = Math.min(track.maxHeight, nextH);
+                track.height = nextH;
+                track.unit = "PX";
+                canvas.style.gridTemplateRows = `30px ${draft.rows.map(r => designerTrackCssSize(r, false)).join(" ")}`;
+                sizeSpan.textContent = `${nextH}px`;
+            };
+            const onUp = () => {
+                document.removeEventListener("mousemove", onMove);
+                document.removeEventListener("mouseup", onUp);
+                handleEl.classList.remove("is-resizing");
+                this.renderTrackBar();
+            };
+            document.addEventListener("mousemove", onMove);
+            document.addEventListener("mouseup", onUp);
+        });
     }
 
     renderCellInspector() {
@@ -1596,10 +2522,13 @@ export class FormsController {
         const d = this.editorState.draft;
         if (!inspector) return;
 
+        const norm = this.getNormalizedSelection();
         const r = this.editorState.selectedRow;
         const c = this.editorState.selectedCol;
         const existing = (d.cells || []).find(cell => cell.row === r && cell.column === c)
             || { row: r, column: c, rowSpan: 1, colSpan: 1, contentKind: "EMPTY" };
+        const defaultRowSpan = existing.rowSpan || (norm.maxRow - norm.minRow + 1) || 1;
+        const defaultColSpan = existing.colSpan || (norm.maxCol - norm.minCol + 1) || 1;
 
         const kind = existing.contentKind || "EMPTY";
         const w = existing.widget || { type: "TEXT_INPUT", properties: {}, options: [] };
@@ -1615,7 +2544,7 @@ export class FormsController {
 
         inspector.innerHTML = `
             <div class="subpanel-header-row" style="margin-bottom:0;">
-                <span class="ds-section-label">Cell (${r}, ${c})</span>
+                <span class="ds-section-label">Cell ${formatCellRef(r, c)} (${r}, ${c})</span>
                 <button id="cell-insp-clear-btn" type="button" class="btn-mini">Clear Cell</button>
             </div>
             <div class="form-grid-3">
@@ -1629,11 +2558,11 @@ export class FormsController {
                 </label>
                 <label class="form-field">
                     <span>Row Span</span>
-                    <input id="cell-insp-rowspan" type="number" min="1" max="${Math.max(1, d.rows.length - r)}" value="${existing.rowSpan || 1}">
+                    <input id="cell-insp-rowspan" type="number" min="1" max="${Math.max(1, d.rows.length - r)}" value="${defaultRowSpan}">
                 </label>
                 <label class="form-field">
                     <span>Col Span</span>
-                    <input id="cell-insp-colspan" type="number" min="1" max="${Math.max(1, d.columns.length - c)}" value="${existing.colSpan || 1}">
+                    <input id="cell-insp-colspan" type="number" min="1" max="${Math.max(1, d.columns.length - c)}" value="${defaultColSpan}">
                 </label>
             </div>
             <div id="cell-insp-widget-fields" class="${kind === "WIDGET" ? "" : "hidden"}">
@@ -1751,6 +2680,9 @@ export class FormsController {
 
         if (kind === "EMPTY") {
             this.removeCellFromDraft(r, c);
+            if (rowSpan > 1 || colSpan > 1) {
+                d.cells.push({ row: r, column: c, rowSpan, colSpan, contentKind: "EMPTY" });
+            }
             this.renderDesigner();
             return;
         }

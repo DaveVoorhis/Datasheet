@@ -33,6 +33,9 @@ class FormDatasourceTest {
         assertEquals(List.of("Forms", "Form_Columns", "Form_Rows", "Form_Cells"), resolvedCatalog.listTables("forms"));
 
         // Inspect schemas including FK relationships
+        TableMetadata formsMeta = resolvedCatalog.inspectTable("forms", "Forms");
+        assertTrue(formsMeta.findColumn("allowFilter").isPresent());
+        assertTrue(formsMeta.findColumn("allowSort").isPresent());
         TableMetadata cellsMeta = resolvedCatalog.inspectTable("forms", "Form_Cells");
         assertTrue(cellsMeta.findColumn("widgetType").isPresent());
         assertTrue(cellsMeta.findColumn("subformId").isPresent());

@@ -132,7 +132,13 @@ class FormDatasourceTest {
                 "colSpan", 2,
                 "contentKind", "SUBFORM",
                 "subformId", "contact-panel",
+                "subformDisplayMode", "TABULAR",
                 "subformFieldMappings", Map.of("id", "customer_id")), null);
+
+        var sfCellOpt = resolvedCatalog.findByPrimaryKey("forms", "Form_Cells", "customer-profile:2:0");
+        assertTrue(sfCellOpt.isPresent());
+        assertEquals("TABULAR", sfCellOpt.get().get("subformDisplayMode"));
+        assertTrue(service.getForm("customer-profile").getCell(2, 0).subform().isTabular());
 
         // Verify full grid including empty cell (1,1) when includeEmpty=true
         QueryResult fullGrid = contactProvider.listRows(

@@ -981,12 +981,17 @@ public class DatasheetManager {
                 : (isGit
                         ? typeService.renameGitRepoReferences(oldRepoName, newRepoName)
                         : typeService.renameDatasourceReferences(oldCanonicalDs, newCanonicalDs)));
+        int updatedForms = formService == null ? 0 : (isView
+                ? formService.renameViewReferences(oldViewName, newViewName)
+                : (isGit
+                        ? 0
+                        : formService.renameDatasourceReferences(oldCanonicalDs, newCanonicalDs)));
 
         DatasourceRenameRecord record = recordDatasourceRename(kind, oldRecordId, newRecordId);
         persistActive();
 
         int totalUpdated = updatedViews + updatedResources + updatedHooks + updatedLookups
-                + updatedEndpoints + updatedGitManifests + updatedTypeBindings;
+                + updatedEndpoints + updatedGitManifests + updatedTypeBindings + updatedForms;
         Map<String, Object> refBreakdown = new LinkedHashMap<>();
         refBreakdown.put("views", updatedViews);
         refBreakdown.put("exposedResources", updatedResources);
@@ -995,6 +1000,7 @@ public class DatasheetManager {
         refBreakdown.put("endpoints", updatedEndpoints);
         refBreakdown.put("gitEndpointManifests", updatedGitManifests);
         refBreakdown.put("typeBindings", updatedTypeBindings);
+        refBreakdown.put("forms", updatedForms);
         refBreakdown.put("total", totalUpdated);
 
         Map<String, Object> out = new LinkedHashMap<>();

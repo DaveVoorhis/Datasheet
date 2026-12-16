@@ -39,6 +39,8 @@ import org.reldb.datasheet.cell.engine.file.FileDataService;
 import org.reldb.datasheet.cell.engine.file.FileDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.file.FileDatasourceConfig;
 import org.reldb.datasheet.cell.engine.file.FileDatasourceFormat;
+import org.reldb.datasheet.cell.engine.form.FormDefinition;
+import org.reldb.datasheet.cell.engine.form.FormService;
 import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.iam.IamService;
@@ -165,6 +167,8 @@ public class McpToolRegistry {
     private volatile FileDataService fileDataService;
     @Setter
     private volatile DatasheetTypeService typeService;
+    @Setter
+    private volatile FormService formService;
 
     private final Map<String, ToolSpec> tools = new LinkedHashMap<>();
 
@@ -1084,6 +1088,26 @@ public class McpToolRegistry {
                 ), List.of("action")),
                 writeHints(false),
                 this::handleManageTransactions));
+
+        register(new ToolSpec(
+                "manage_form",
+                "Manage Forms",
+                "List, get, create, update, duplicate, rename, delete, or generate grid-based forms from table schemas.",
+                schema(Map.ofEntries(
+                        Map.entry("action", Map.of("type", "string", "enum", List.of("list", "get", "create", "update", "duplicate", "rename", "delete", "generate_from_table"), "description", "Form operation to perform")),
+                        Map.entry("id", prop("string", "Form ID (required for get/update/duplicate/rename/delete; optional for generate_from_table)")),
+                        Map.entry("newId", prop("string", "Target form ID for duplicate or rename")),
+                        Map.entry("title", prop("string", "Form title (optional for create/duplicate/generate_from_table)")),
+                        Map.entry("definition", Map.of("type", "object", "description", "Full FormDefinition JSON object (for create/update)")),
+                        Map.entry("datasourceId", prop("string", "Source datasource ID for generate_from_table")),
+                        Map.entry("tableName", prop("string", "Source table name for generate_from_table")),
+                        Map.entry("layout", Map.of("type", "string", "enum", List.of("TABLE_2COL", "COMPACT_2COL", "STACKED_1COL"), "description", "Generated form layout (default: TABLE_2COL)")),
+                        Map.entry("save", Map.of("type", "boolean", "description", "Whether generate_from_table saves the generated form (default: true)")),
+                        Map.entry("overwrite", Map.of("type", "boolean", "description", "Overwrite existing form on create or generate_from_table")),
+                        Map.entry("force", Map.of("type", "boolean", "description", "Force delete even if referenced as a subform"))
+                ), List.of("action")),
+                writeHints(false),
+                this::handleManageForm));
     }
 
     // ==================== Handlers ====================
@@ -1335,10 +1359,24 @@ public class McpToolRegistry {
         }
         items.add(sys);
 
-        return Map.of(
-                "cellId", config.cellId(),
-                "activeDatasheetId", datasheetManager.getActiveId(),
-                "datasources", items);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("cellId", config.cellId());
+        out.put("activeDatasheetId", datasheetManager.getActiveId());
+        out.put("datasources", items);
+        if (formService != null) {
+            List<Map<String, Object>> formSummaries = formService.listForms().stream().map(f -> {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("id", f.id());
+                m.put("title", f.title());
+                if (f.datasourceId() != null) m.put("datasourceId", f.datasourceId());
+                if (f.tableName() != null) m.put("tableName", f.tableName());
+                m.put("rowCount", f.rowCount());
+                m.put("columnCount", f.columnCount());
+                return m;
+            }).toList();
+            out.put("forms", formSummaries);
+        }
+        return out;
     }
 
     private Map<String, Object> handleCreateSqliteDatasource(JsonNode args) throws Exception {
@@ -2915,6 +2953,104 @@ public class McpToolRegistry {
                 yield JsonSupport.MAPPER.convertValue(resp, new TypeReference<>() {});
             }
             default -> throw new IllegalArgumentException("Unknown manage_datasheet_types action: " + action);
+        };
+    }
+
+    private Map<String, Object> handleManageForm(JsonNode args) throws Exception {
+        if (formService == null) {
+            throw new IllegalStateException("FormService is not initialized");
+        }
+        String action = requireText(args, "action").trim().toLowerCase();
+        return switch (action) {
+            case "list" -> Map.of("forms", formService.listForms());
+            case "get" -> {
+                String id = requireText(args, "id");
+                yield Map.of("form", formService.getForm(id));
+            }
+            case "create" -> {
+                requireAdmin();
+                JsonNode defNode = args.has("definition") && args.get("definition").isObject()
+                        ? args.get("definition")
+                        : args;
+                FormDefinition incoming = JsonSupport.MAPPER.treeToValue(defNode, FormDefinition.class);
+                boolean overwrite = args.path("overwrite").asBoolean(false);
+                if (formService.findForm(incoming.id()).isPresent() && !overwrite) {
+                    throw new IllegalArgumentException("Form already exists: " + incoming.id());
+                }
+                FormDefinition saved = formService.saveForm(incoming);
+                datasheetManager.persistActive();
+                yield Map.of("status", "created", "form", saved);
+            }
+            case "update" -> {
+                requireAdmin();
+                String id = requireText(args, "id");
+                FormDefinition existing = formService.getForm(id);
+                JsonNode defNode = args.has("definition") && args.get("definition").isObject()
+                        ? args.get("definition")
+                        : args;
+                var obj = defNode.isObject()
+                        ? ((com.fasterxml.jackson.databind.node.ObjectNode) defNode.deepCopy())
+                        : JsonSupport.MAPPER.createObjectNode();
+                obj.put("id", existing.id());
+                FormDefinition incoming = JsonSupport.MAPPER.treeToValue(obj, FormDefinition.class);
+                FormDefinition saved = formService.saveForm(incoming);
+                datasheetManager.persistActive();
+                yield Map.of("status", "updated", "form", saved);
+            }
+            case "duplicate" -> {
+                requireAdmin();
+                String id = requireText(args, "id");
+                String newId = requireText(args, "newId");
+                String title = optText(args, "title");
+                FormDefinition duplicated = formService.duplicateForm(id, newId, title);
+                datasheetManager.persistActive();
+                yield Map.of("status", "created", "form", duplicated);
+            }
+            case "rename" -> {
+                requireAdmin();
+                String id = requireText(args, "id");
+                String newId = requireText(args, "newId");
+                FormDefinition renamed = formService.renameForm(id, newId);
+                datasheetManager.persistActive();
+                yield Map.of("status", "renamed", "form", renamed);
+            }
+            case "delete" -> {
+                requireAdmin();
+                String id = requireText(args, "id");
+                boolean force = args.path("force").asBoolean(false);
+                boolean deleted = formService.deleteForm(id, force);
+                if (!deleted) {
+                    throw new IllegalArgumentException("Unknown form: " + id);
+                }
+                datasheetManager.persistActive();
+                yield Map.of("status", "deleted", "id", FormDefinition.normalizeId(id));
+            }
+            case "generate_from_table" -> {
+                String dsId = requireText(args, "datasourceId");
+                String tableName = requireText(args, "tableName");
+                iamService.requireTablePermission(dsId, tableName, "read");
+                GridDataProvider provider = providerRegistry.resolve(dsId);
+                String canonicalDs = provider.canonicalizeDatasourceId(dsId);
+                TableMetadata schema = enrichSchema(provider.inspectTable(canonicalDs, tableName));
+                String id = optText(args, "id");
+                String title = optText(args, "title");
+                String layout = optText(args, "layout");
+                boolean save = !args.has("save") || args.get("save").asBoolean(true);
+                boolean overwrite = args.path("overwrite").asBoolean(false);
+                FormDefinition generated = formService.generateFromTable(
+                        id, title, canonicalDs, schema.tableName(), schema, layout);
+                if (!save) {
+                    yield Map.of("status", "generated", "form", generated);
+                }
+                requireAdmin();
+                if (formService.findForm(generated.id()).isPresent() && !overwrite) {
+                    throw new IllegalArgumentException("Form already exists: " + generated.id());
+                }
+                FormDefinition saved = formService.saveForm(generated);
+                datasheetManager.persistActive();
+                yield Map.of("status", "created", "form", saved);
+            }
+            default -> throw new IllegalArgumentException("Unknown manage_form action: " + action);
         };
     }
 

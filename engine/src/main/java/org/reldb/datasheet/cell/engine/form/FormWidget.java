@@ -172,6 +172,64 @@ public record FormWidget(
                 false, false, false, true, null, List.of(), null, null, merged);
     }
 
+    public static FormWidget computed(String label, String formula) {
+        Map<String, Object> props = (formula == null || formula.isBlank())
+                ? Map.of()
+                : Map.of("formula", formula.trim());
+        return new FormWidget(FormWidgetType.COMPUTED, null, label, null, null, null,
+                false, true, false, true, null, List.of(), null, null, props);
+    }
+
+    public static FormWidget lookup(
+            String fieldName,
+            String label,
+            String lookupDatasourceId,
+            String lookupTableName,
+            String valueColumn,
+            String labelColumn) {
+        Map<String, Object> props = new LinkedHashMap<>();
+        if (lookupDatasourceId != null && !lookupDatasourceId.isBlank()) {
+            props.put("lookupDatasourceId", lookupDatasourceId.trim());
+        }
+        if (lookupTableName != null && !lookupTableName.isBlank()) {
+            props.put("lookupTableName", lookupTableName.trim());
+        }
+        if (valueColumn != null && !valueColumn.isBlank()) {
+            props.put("lookupValueColumn", valueColumn.trim());
+        }
+        if (labelColumn != null && !labelColumn.isBlank()) {
+            props.put("lookupLabelColumn", labelColumn.trim());
+        }
+        return new FormWidget(FormWidgetType.LOOKUP, null, label, fieldName, null, null,
+                false, false, false, true, null, List.of(), null, null, props);
+    }
+
+    public static FormWidget slider(String fieldName, String label, double min, double max, double step) {
+        FormWidgetValidation validation = new FormWidgetValidation(
+                null, null, min, max, step > 0 ? step : null, null, null, null);
+        return new FormWidget(FormWidgetType.SLIDER, null, label, fieldName, null, null,
+                false, false, false, true, null, List.of(), validation, null, Map.of());
+    }
+
+    public static FormWidget rating(String fieldName, String label, int maxStars) {
+        int stars = maxStars > 0 ? maxStars : 5;
+        return input(FormWidgetType.RATING, fieldName, label, Map.of("maxStars", stars));
+    }
+
+    public static FormWidget badge(String fieldName, String label) {
+        return new FormWidget(FormWidgetType.BADGE, null, label, fieldName, null, null,
+                false, true, false, true, null, List.of(), null, null, Map.of());
+    }
+
+    public static FormWidget progress(String fieldName, String label, double max) {
+        double effectiveMax = max > 0 ? max : 100.0;
+        Map<String, Object> props = new LinkedHashMap<>();
+        props.put("min", 0.0);
+        props.put("max", effectiveMax);
+        return new FormWidget(FormWidgetType.PROGRESS, null, label, fieldName, null, null,
+                false, true, false, true, null, List.of(), null, null, props);
+    }
+
     private static FormWidget input(
             FormWidgetType type,
             String fieldName,

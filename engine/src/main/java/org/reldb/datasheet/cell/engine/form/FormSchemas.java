@@ -179,6 +179,7 @@ public final class FormSchemas {
         cols.add(new ColumnMetadata("subformFieldMappings", "JSON", DatasheetType.JSON, true, false, true, null, null));
         cols.add(new ColumnMetadata("subformReadOnly", "BOOLEAN", DatasheetType.BOOLEAN, true, false, true, null, null));
         cols.add(new ColumnMetadata("subformScrollable", "BOOLEAN", DatasheetType.BOOLEAN, true, false, true, null, "true"));
+        cols.add(new ColumnMetadata("subformDisplayMode", "ENUM", DatasheetType.STRING, true, false, true, 16, "SINGLE"));
         return new TableMetadata(datasourceId, tableName, "FORM_VIRTUAL", List.of("cellKey"), cols, List.of(), false, fks, List.of());
     }
 

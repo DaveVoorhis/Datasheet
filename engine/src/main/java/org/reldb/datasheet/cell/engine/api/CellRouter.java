@@ -109,6 +109,7 @@ import org.reldb.datasheet.cell.sdk.DatasheetType;
 import org.reldb.datasheet.cell.sdk.DatasheetTypeDefinition;
 import org.reldb.datasheet.cell.sdk.DatasheetTypeResponse;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
+import org.reldb.datasheet.cell.sdk.ForeignKeyMetadata;
 import org.reldb.datasheet.cell.sdk.LookupOption;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
@@ -435,6 +436,8 @@ public class CellRouter {
         // --- Forms & Form Datasource Surface ---
         router.get("/api/v1/forms").blockingHandler(blocking(this::handleListForms), false);
         router.post("/api/v1/forms").blockingHandler(blocking(this::handleCreateForm), false);
+        router.post("/api/v1/forms/generate").blockingHandler(blocking(this::handleGenerateForm), false);
+        router.get("/api/v1/forms/related-tables").blockingHandler(blocking(this::handleFormRelatedTables), false);
         router.get("/api/v1/forms/tables").blockingHandler(blocking(this::handleListFormCatalogTables), false);
         router.get("/api/v1/forms/tables/:table/schema").blockingHandler(blocking(this::handleFormCatalogSchema), false);
         router.get("/api/v1/forms/tables/:table/rows").blockingHandler(blocking(this::handleListFormCatalogRows), false);
@@ -446,6 +449,7 @@ public class CellRouter {
         router.put("/api/v1/forms/:id").blockingHandler(blocking(this::handleUpdateForm), false);
         router.patch("/api/v1/forms/:id").blockingHandler(blocking(this::handleUpdateForm), false);
         router.post("/api/v1/forms/:id/rename").blockingHandler(blocking(this::handleRenameForm), false);
+        router.post("/api/v1/forms/:id/duplicate").blockingHandler(blocking(this::handleDuplicateForm), false);
         router.delete("/api/v1/forms/:id").blockingHandler(blocking(this::handleDeleteForm), false);
         router.get("/api/v1/forms/:id/tables").blockingHandler(blocking(this::handleListPerFormTables), false);
         router.get("/api/v1/forms/:id/tables/:table/schema").blockingHandler(blocking(this::handlePerFormSchema), false);
@@ -5389,6 +5393,146 @@ public class CellRouter {
             JsonSupport.sendError(ctx, code, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleDuplicateForm(RoutingContext ctx) {
+        if (formService == null) {
+            JsonSupport.sendError(ctx, 503, "FormService unavailable");
+            return;
+        }
+        String sourceId = ctx.pathParam("id");
+        try {
+            iamService.requireAdmin();
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String newId = firstText(body, "newId", "newName", "id");
+            if (newId == null || newId.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Missing required 'newId'");
+                return;
+            }
+            String title = textOrNull(body, "title");
+            FormDefinition duplicated = formService.duplicateForm(sourceId, newId, title);
+            datasheetManager.persistActive();
+            if (eventBus != null) {
+                eventBus.publish("FORM_SAVED", FormSchemas.FORMS_DATASOURCE_ID, duplicated.id());
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("status", "created");
+            out.put("form", duplicated);
+            JsonSupport.sendJson(ctx, 201, out);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown form") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleGenerateForm(RoutingContext ctx) {
+        if (formService == null) {
+            JsonSupport.sendError(ctx, 503, "FormService unavailable");
+            return;
+        }
+        try {
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String dsId = textOrNull(body, "datasourceId");
+            String tableName = textOrNull(body, "tableName");
+            if (dsId == null || dsId.isBlank() || tableName == null || tableName.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Both 'datasourceId' and 'tableName' are required");
+                return;
+            }
+            iamService.requireTablePermission(dsId, tableName, "read");
+            GridDataProvider provider = providerRegistry.resolve(dsId);
+            String canonicalDs = provider.canonicalizeDatasourceId(dsId);
+            TableMetadata schema = enrichSchema(provider.inspectTable(canonicalDs, tableName));
+            String formId = textOrNull(body, "id");
+            String title = textOrNull(body, "title");
+            String layout = textOrNull(body, "layout");
+            boolean save = body.path("save").asBoolean(false);
+            boolean overwrite = body.path("overwrite").asBoolean(false);
+
+            FormDefinition generated = formService.generateFromTable(
+                    formId, title, canonicalDs, schema.tableName(), schema, layout);
+            if (!save) {
+                Map<String, Object> out = new LinkedHashMap<>();
+                out.put("status", "generated");
+                out.put("form", generated);
+                JsonSupport.sendJson(ctx, 200, out);
+                return;
+            }
+
+            iamService.requireAdmin();
+            if (formService.findForm(generated.id()).isPresent() && !overwrite) {
+                JsonSupport.sendError(ctx, 400, "Form already exists: " + generated.id());
+                return;
+            }
+            FormDefinition saved = formService.saveForm(generated);
+            datasheetManager.persistActive();
+            if (eventBus != null) {
+                eventBus.publish("FORM_SAVED", FormSchemas.FORMS_DATASOURCE_ID, saved.id());
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("status", "created");
+            out.put("form", saved);
+            JsonSupport.sendJson(ctx, 201, out);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleFormRelatedTables(RoutingContext ctx) {
+        String dsId = ctx.queryParams().get("datasourceId");
+        String tableName = ctx.queryParams().get("tableName");
+        if (dsId == null || dsId.isBlank() || tableName == null || tableName.isBlank()) {
+            JsonSupport.sendError(ctx, 400, "Query parameters 'datasourceId' and 'tableName' are required");
+            return;
+        }
+        try {
+            iamService.requireTablePermission(dsId, tableName, "read");
+            GridDataProvider provider = providerRegistry.resolve(dsId);
+            String canonicalDs = provider.canonicalizeDatasourceId(dsId);
+            List<Map<String, Object>> related = new ArrayList<>();
+            for (String candidate : provider.listTables(canonicalDs)) {
+                if (candidate.equalsIgnoreCase(tableName)) {
+                    continue;
+                }
+                try {
+                    TableMetadata childSchema = enrichSchema(provider.inspectTable(canonicalDs, candidate));
+                    for (ForeignKeyMetadata fk : childSchema.foreignKeys()) {
+                        if (fk.referencedTable() != null
+                                && fk.referencedTable().equalsIgnoreCase(tableName)
+                                && !fk.columns().isEmpty()
+                                && !fk.referencedColumns().isEmpty()) {
+                            Map<String, String> fieldMappings = new LinkedHashMap<>();
+                            int pairCount = Math.min(fk.columns().size(), fk.referencedColumns().size());
+                            for (int i = 0; i < pairCount; i++) {
+                                fieldMappings.put(fk.referencedColumns().get(i), fk.columns().get(i));
+                            }
+                            Map<String, Object> item = new LinkedHashMap<>();
+                            item.put("datasourceId", canonicalDs);
+                            item.put("tableName", childSchema.tableName());
+                            item.put("foreignKeyName", fk.name());
+                            item.put("parentColumn", fk.referencedColumns().getFirst());
+                            item.put("childColumn", fk.columns().getFirst());
+                            item.put("fieldMappings", fieldMappings);
+                            related.add(item);
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // Skip tables that cannot be inspected (e.g., restricted or parameterized)
+                }
+            }
+            JsonSupport.sendJson(ctx, 200, Map.of("relatedTables", related));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
         }
     }
 

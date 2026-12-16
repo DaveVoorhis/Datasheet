@@ -2,6 +2,11 @@ package org.reldb.datasheet.cell.engine.form;
 
 import org.junit.jupiter.api.Test;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
+import org.reldb.datasheet.cell.sdk.ColumnLookupMetadata;
+import org.reldb.datasheet.cell.sdk.ColumnMetadata;
+import org.reldb.datasheet.cell.sdk.DatasheetType;
+import org.reldb.datasheet.cell.sdk.ForeignKeyMetadata;
+import org.reldb.datasheet.cell.sdk.TableMetadata;
 
 import java.util.Collections;
 import java.util.List;
@@ -120,7 +125,13 @@ class FormModelAndValidationTest {
                 FormWidget.button("Submit", "SUBMIT"),
                 FormWidget.image("https://example.com/logo.png", "Logo"),
                 FormWidget.divider(),
-                FormWidget.custom("barcode-scanner", Map.of("symbology", "EAN13"))
+                FormWidget.custom("barcode-scanner", Map.of("symbology", "EAN13")),
+                FormWidget.computed("Line Total", "qty * price"),
+                FormWidget.lookup("location_id", "Location", "inventory", "Locations", "id", "name"),
+                FormWidget.slider("discount", "Discount %", 0.0, 50.0, 5.0),
+                FormWidget.rating("score", "Quality", 5),
+                FormWidget.badge("status", "Status"),
+                FormWidget.progress("completion", "Progress", 100.0)
         );
 
         assertEquals(FormWidgetType.values().length, widgets.size());
@@ -139,11 +150,107 @@ class FormModelAndValidationTest {
                 Map.of());
         assertFalse(widgets.get(6).options().getFirst().isDisabled());
         assertEquals(widgets.size(), form.populatedCells().size());
-        assertEquals("barcode-scanner", form.getCell(widgets.size() - 1, 0).widget().properties().get("customWidgetType"));
+        assertEquals("barcode-scanner", form.getCell(16, 0).widget().properties().get("customWidgetType"));
+        assertEquals("qty * price", form.getCell(17, 0).widget().properties().get("formula"));
+        assertEquals("Locations", form.getCell(18, 0).widget().properties().get("lookupTableName"));
+        assertEquals(50.0, form.getCell(19, 0).widget().validation().max());
+        assertEquals(5, form.getCell(20, 0).widget().properties().get("maxStars"));
+        assertTrue(form.getCell(21, 0).widget().isReadOnly());
+        assertEquals(100.0, form.getCell(22, 0).widget().properties().get("max"));
 
         assertThrows(IllegalArgumentException.class, () ->
                 new FormWidget(FormWidgetType.CUSTOM, null, null, null, null, null,
                         false, false, false, true, null, List.of(), null, null, Map.of()));
+    }
+
+    @Test
+    void supportsSubformDisplayModesDuplicateRenameSyncAndGenerateFromTable() {
+        FormCatalog catalog = new FormCatalog();
+        FormService service = new FormService(catalog);
+
+        SubformRef single = SubformRef.of("child");
+        assertEquals("SINGLE", single.displayMode());
+        assertFalse(single.isTabular());
+        SubformRef tabular = SubformRef.tabular("child", Map.of("id", "order_id"));
+        assertEquals("TABULAR", tabular.displayMode());
+        assertTrue(tabular.isTabular());
+        assertThrows(IllegalArgumentException.class, () ->
+                new SubformRef("child", null, null, null, Map.of(), null, true, "INVALID"));
+
+        // Generate from table schema across all layouts
+        TableMetadata schema = new TableMetadata(
+                "inventory",
+                "Orders",
+                "TABLE",
+                List.of("id"),
+                List.of(
+                        new ColumnMetadata("id", "INTEGER", DatasheetType.INTEGER, false, true, false, null, null, null, true),
+                        new ColumnMetadata("order_number", "TEXT", DatasheetType.STRING, false, false, true, 32, null),
+                        new ColumnMetadata("location_id", "INTEGER", DatasheetType.INTEGER, false, false, true, null, null),
+                        new ColumnMetadata("notes", "TEXT", DatasheetType.TEXT, true, false, true, null, null)
+                ),
+                List.of(),
+                true,
+                List.of(new ForeignKeyMetadata("fk_orders_loc", List.of("location_id"), "Locations", List.of("id"), "RESTRICT", "CASCADE")),
+                List.of(new ColumnLookupMetadata("lkp-loc", "location_id", "FOREIGN_KEY", true, false,
+                        "fk_orders_loc", "inventory", "Locations", "id", List.of("name"), Map.of(),
+                        null, null, null, null, List.of())));
+
+        FormDefinition table2Col = service.generateFromTable(null, null, "inventory", "Orders", schema, "TABLE_2COL");
+        assertEquals("orders-form", table2Col.id());
+        assertEquals(2, table2Col.columnCount());
+        assertEquals(FormWidgetType.LOOKUP, table2Col.getCell(2, 1).widget().type());
+        assertEquals(true, table2Col.getCell(2, 1).widget().properties().get("autoLookup"));
+        assertEquals(32, table2Col.getCell(1, 1).widget().validation().maxLength());
+        assertEquals(FormWidgetType.TEXT_AREA, table2Col.getCell(3, 1).widget().type());
+
+        FormDefinition compact2Col = service.generateFromTable("orders-compact", "Orders Compact", "inventory", "Orders", schema, "COMPACT_2COL");
+        assertEquals(2, compact2Col.columnCount());
+        assertEquals(2, compact2Col.getCell(0, 0).effectiveColSpan());
+        assertEquals("h2", compact2Col.getCell(0, 0).widget().properties().get("style"));
+
+        FormDefinition stacked1Col = service.generateFromTable("orders-stacked", null, "inventory", "Orders", schema, "STACKED_1COL");
+        assertEquals(1, stacked1Col.columnCount());
+        assertEquals(6, stacked1Col.rowCount());
+
+        // Save, duplicate, and rename datasource/view references
+        FormDefinition child = service.saveForm(FormDefinition.grid("child-items", 1, 1));
+        FormDefinition parent = service.saveForm(new FormDefinition(
+                "parent-orders",
+                "Parent Orders",
+                null,
+                "inventory",
+                "Orders",
+                false,
+                List.of(FormColumn.fr(1)),
+                List.of(FormRow.auto(), FormRow.auto()),
+                List.of(
+                        FormCell.widget(0, 0, FormWidget.lookup("location_id", "Location", "inventory", "Locations", "id", "name")),
+                        FormCell.subform(1, 0, new SubformRef("child-items", null, "inventory", "OrderItems", Map.of("id", "order_id"), false, true, "TABULAR"))
+                ),
+                Map.of()));
+        FormDefinition dup = service.duplicateForm(parent.id(), "parent-orders-copy", null);
+        assertEquals("parent-orders-copy", dup.id());
+        assertEquals("Parent Orders (Copy)", dup.title());
+        assertTrue(dup.getCell(1, 0).subform().isTabular());
+
+        int updated = service.renameDatasourceReferences("inventory", "warehouse");
+        assertEquals(2, updated);
+        FormDefinition reloaded = service.getForm("parent-orders");
+        assertEquals("warehouse", reloaded.datasourceId());
+        assertEquals("warehouse", reloaded.getCell(0, 0).widget().properties().get("lookupDatasourceId"));
+        assertEquals("warehouse", reloaded.getCell(1, 0).subform().datasourceId());
+
+        // View reference rename
+        service.saveForm(new FormDefinition(
+                "view-form", "View Form", null, "views", "low-stock-alerts", false,
+                List.of(FormColumn.fr(1)), List.of(FormRow.auto()),
+                List.of(FormCell.widget(0, 0, FormWidget.lookup("sku", "SKU", "views", "low-stock-alerts", "sku", "name"))),
+                Map.of()));
+        assertEquals(1, service.renameViewReferences("low-stock-alerts", "critical-stock"));
+        assertEquals("critical-stock", service.getForm("view-form").tableName());
+        assertEquals("critical-stock", service.getForm("view-form").getCell(0, 0).widget().properties().get("lookupTableName"));
+        assertNotNull(child);
     }
 
     @Test

@@ -328,6 +328,225 @@ class FormsIntegrationAndPlaywrightTest {
         }
     }
 
+    @Test
+    void generateRelatedTablesDuplicateAndDatasourceRenameSync(@TempDir Path tempDir) throws Exception {
+        try (CellEngineServer server = new CellEngineServer(new CellConfig("form-api-cell", "127.0.0.1", 0, tempDir, true, null));
+             HttpClient http = HttpClient.newHttpClient()) {
+            server.start();
+            String baseUrl = "http://127.0.0.1:" + server.getActualPort();
+
+            // 1. Discover related child tables for inventory / Orders -> finds OrderItems
+            JsonNode rel = getJson(http, baseUrl + "/api/v1/forms/related-tables?datasourceId=inventory&tableName=Orders");
+            assertEquals(1, rel.path("relatedTables").size());
+            assertEquals("OrderItems", rel.path("relatedTables").get(0).path("tableName").asText());
+            assertEquals("order_id", rel.path("relatedTables").get(0).path("fieldMappings").path("id").asText());
+
+            // 2. Generate form preview (save=false) then save=true
+            HttpResponse<String> genPreview = postJson(http, baseUrl + "/api/v1/forms/generate", Map.of(
+                    "datasourceId", "inventory",
+                    "tableName", "Orders",
+                    "layout", "COMPACT_2COL",
+                    "save", false));
+            assertEquals(200, genPreview.statusCode(), genPreview.body());
+            JsonNode previewJson = JsonSupport.MAPPER.readTree(genPreview.body());
+            assertEquals("orders-form", previewJson.path("form").path("id").asText());
+
+            HttpResponse<String> genSaved = postJson(http, baseUrl + "/api/v1/forms/generate", Map.of(
+                    "id", "orders-entry",
+                    "title", "Orders Entry",
+                    "datasourceId", "inventory",
+                    "tableName", "Orders",
+                    "layout", "COMPACT_2COL",
+                    "save", true));
+            assertEquals(201, genSaved.statusCode(), genSaved.body());
+
+            // 3. Duplicate form
+            HttpResponse<String> dupResp = postJson(http, baseUrl + "/api/v1/forms/orders-entry/duplicate", Map.of(
+                    "newId", "orders-entry-v2",
+                    "title", "Orders Entry V2"));
+            assertEquals(201, dupResp.statusCode(), dupResp.body());
+            JsonNode dupJson = JsonSupport.MAPPER.readTree(dupResp.body());
+            assertEquals("orders-entry-v2", dupJson.path("form").path("id").asText());
+            assertEquals("Orders Entry V2", dupJson.path("form").path("title").asText());
+
+            // 4. Rename SQL datasource inventory -> warehouse updates form bindings
+            HttpResponse<String> renameResp = postJson(http, baseUrl + "/api/v1/datasources/rename", Map.of(
+                    "kind", "SQL",
+                    "oldId", "inventory",
+                    "newId", "warehouse"));
+            assertEquals(200, renameResp.statusCode(), renameResp.body());
+            JsonNode renameJson = JsonSupport.MAPPER.readTree(renameResp.body());
+            assertTrue(renameJson.path("updatedReferences").path("forms").asInt() >= 2);
+
+            JsonNode updatedForm = getJson(http, baseUrl + "/api/v1/forms/orders-entry");
+            assertEquals("warehouse", updatedForm.path("datasourceId").asText());
+        }
+    }
+
+    @Test
+    void powerDesignerMasterDetailFormulasLookupsValidationAndActions(@TempDir Path tempDir) throws Exception {
+        CellConfig config = new CellConfig("power-forms-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (CellEngineServer server = new CellEngineServer(config);
+             BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 900));
+             HttpClient http = HttpClient.newHttpClient()) {
+            server.start();
+            String baseUrl = "http://127.0.0.1:" + server.getActualPort();
+
+            Page page = context.newPage();
+            List<String> pageErrors = new ArrayList<>();
+            page.onPageError(err -> {
+                System.err.println("[PLAYWRIGHT PAGE ERROR] " + err);
+                pageErrors.add("pageerror: " + err);
+            });
+            page.onConsoleMessage(msg -> {
+                if ("error".equals(msg.type()) && !msg.text().contains("422")) {
+                    System.err.println("[PLAYWRIGHT CONSOLE ERROR] " + msg.text());
+                    pageErrors.add("console.error: " + msg.text());
+                }
+            });
+
+            page.navigate(baseUrl + "/");
+
+            // 1. Open inventory / Orders in grid -> click one-click "Create Form" in grid bar
+            page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Orders\"]").click();
+            Locator createFormBtn = page.locator("#create-form-from-grid-btn");
+            assertThat(createFormBtn).isVisible();
+            createFormBtn.click();
+
+            assertThat(page.locator("#form-editor-panel")).isVisible();
+            assertThat(page.locator("#form-editor-id")).hasValue("orders-form");
+
+            // 2. Embed related child OrderItems via Related Tables quick chip
+            Locator embedChildBtn = page.locator("#form-editor-palette button[data-related-table=\"OrderItems\"]");
+            assertThat(embedChildBtn).isVisible();
+            embedChildBtn.click();
+            assertThat(page.locator("#form-editor-grid-canvas .form-design-cell.is-subform")).isVisible();
+
+            // 3. Add a row for a COMPUTED total-qty formula and test Undo / Redo + Live Preview
+            page.locator("#form-editor-add-row-btn").click();
+            int rowCountBefore = page.locator("#form-editor-grid-canvas .form-sheet-row-header").count();
+            int formulaRow = rowCountBefore - 1;
+            page.locator("#form-editor-grid-canvas .form-design-cell[data-row=\"" + formulaRow + "\"][data-col=\"0\"]").click();
+            page.locator("#form-editor-palette button[data-palette-widget=\"COMPUTED\"]").click();
+            page.locator("#cell-insp-widget-label").fill("Total Line Qty");
+            page.locator("#cell-insp-formula").fill("SUBFORM_SUM('orderitems-subform', 'quantity')");
+            page.locator("#cell-insp-fmt").selectOption("number");
+            page.locator("#cell-insp-apply-btn").click();
+
+            // Place a BADGE in adjacent cell, then verify Undo removes it and Redo restores it
+            page.locator("#form-editor-grid-canvas .form-design-cell[data-row=\"" + formulaRow + "\"][data-col=\"1\"]").click();
+            page.locator("#form-editor-palette button[data-palette-widget=\"BADGE\"]").click();
+            assertThat(page.locator("#form-editor-grid-canvas .form-design-cell[data-row=\"" + formulaRow + "\"][data-col=\"1\"]"))
+                    .containsText("BADGE");
+            page.locator("#form-editor-undo-btn").click();
+            assertThat(page.locator("#form-editor-grid-canvas .form-design-cell[data-row=\"" + formulaRow + "\"][data-col=\"1\"]"))
+                    .containsText("EMPTY");
+            page.locator("#form-editor-redo-btn").click();
+            assertThat(page.locator("#form-editor-grid-canvas .form-design-cell[data-row=\"" + formulaRow + "\"][data-col=\"1\"]"))
+                    .containsText("BADGE");
+
+            // Check Live Preview tab renders computed formula & subform before saving
+            page.locator("#form-editor-mode-preview-btn").click();
+            assertThat(page.locator("#form-editor-preview-host .form-runtime-card")).isVisible();
+            assertThat(page.locator("#form-editor-preview-host .form-widget-computed")).hasText("70");
+            page.locator("#form-editor-mode-visual-btn").click();
+
+            page.locator("#form-editor-submit-btn").click();
+            assertThat(page.locator("#form-editor-panel")).not().isVisible();
+
+            // 4. Runtime verification: LOOKUP label resolution, Master-Detail OrderItems, live SUBFORM_SUM
+            assertThat(page.locator("#form-runtime-view")).isVisible();
+            Locator locationSelect = page.locator("#form-runtime-view select[data-lookup-field=\"location_id\"]");
+            assertThat(locationSelect).containsText("London Hub");
+            assertThat(page.locator("#form-runtime-view .form-widget-computed")).hasText("70");
+            assertThat(page.locator("#form-runtime-view .form-subform-table tbody tr")).hasCount(2);
+
+            // Navigate Next to Order 2 -> child OrderItems updates (qty 12) and parent COMPUTED updates to 12
+            page.locator("#form-runtime-view button:has-text(\"Next ▶\")").click();
+            assertThat(page.locator("#form-runtime-view .form-subform-table tbody tr")).hasCount(1);
+            assertThat(page.locator("#form-runtime-view .form-widget-computed")).hasText("12");
+
+            // Add a child OrderItem row inline in the tabular subform -> saves to SQLite and updates parent COMPUTED to 20
+            page.locator("#form-runtime-view .form-subform-add-btn").click();
+            Locator newChildRow = page.locator("#form-runtime-view .form-subform-table tbody tr").nth(1);
+            newChildRow.locator("select[data-subform-field=\"inventory_id\"]").selectOption("1");
+            newChildRow.locator("input[data-subform-field=\"quantity\"]").fill("8");
+            newChildRow.locator("input[data-subform-field=\"unit_price\"]").fill("50");
+            newChildRow.locator("button.form-subform-save-row").click();
+            assertThat(page.locator("#form-runtime-status")).containsText("OrderItems row saved.");
+            assertThat(page.locator("#form-runtime-view .form-widget-computed")).hasText("20");
+            assertThat(page.locator("#form-runtime-view .form-subform-table tbody tr")).hasCount(2);
+
+            // 5. Record List split view + Duplicate Record + Dirty indicator
+            page.locator("#form-toggle-list-btn").click();
+            assertThat(page.locator("#form-record-list-pane")).isVisible();
+            page.locator("#form-record-list-pane tbody tr").first().click();
+            assertThat(page.locator("#form-runtime-view .form-widget-computed")).hasText("70");
+
+            page.locator("#form-duplicate-record-btn").click();
+            assertThat(page.locator("#form-dirty-pill")).isVisible();
+            page.locator("#form-runtime-view button:has-text(\"Reset\")").click();
+
+            // 6. Create an Inventory form testing inline validation, visibleWhen, SET_FIELDS, and CALL_ENDPOINT
+            HttpResponse<String> createInv = postJson(http, baseUrl + "/api/v1/forms", Map.of(
+                    "id", "inv-actions",
+                    "title", "Inventory Actions",
+                    "datasourceId", "inventory",
+                    "tableName", "Inventory",
+                    "columns", List.of(Map.of("unit", "FR", "width", 1), Map.of("unit", "FR", "width", 1)),
+                    "rows", List.of(Map.of("unit", "AUTO"), Map.of("unit", "AUTO"), Map.of("unit", "AUTO")),
+                    "cells", List.of(
+                            Map.of("row", 0, "column", 0, "contentKind", "WIDGET",
+                                    "widget", Map.of("type", "TEXT_INPUT", "fieldName", "sku", "label", "SKU", "readOnly", true)),
+                            Map.of("row", 0, "column", 1, "contentKind", "WIDGET",
+                                    "widget", Map.of("type", "NUMBER_INPUT", "fieldName", "stock", "label", "Stock",
+                                            "required", true,
+                                            "validation", Map.of("min", 0, "max", 500, "message", "Stock must be 0..500"))),
+                            Map.of("row", 1, "column", 0, "contentKind", "WIDGET",
+                                    "widget", Map.of("type", "TEXT_INPUT", "fieldName", "status", "label", "Status")),
+                            Map.of("row", 1, "column", 1, "contentKind", "WIDGET",
+                                    "widget", Map.of("type", "LABEL", "label", "LOW STOCK ALERT",
+                                            "properties", Map.of("text", "LOW STOCK ALERT", "visibleWhen", "stock < 50"))),
+                            Map.of("row", 2, "column", 0, "contentKind", "WIDGET",
+                                    "widget", Map.of("type", "BUTTON", "label", "Mark Review",
+                                            "properties", Map.of("action", "SET_FIELDS", "setFields", Map.of("status", "Review")))),
+                            Map.of("row", 2, "column", 1, "contentKind", "WIDGET",
+                                    "widget", Map.of("type", "BUTTON", "label", "Fetch Quote",
+                                            "properties", Map.of("action", "CALL_ENDPOINT", "endpointPath", "/endpoints/quotes/{{sku}}")))
+                    )));
+            assertEquals(201, createInv.statusCode(), createInv.body());
+
+            page.reload();
+            page.locator("#forms-nav .nav-item[data-nav-key=\"forms:inv-actions\"]").click();
+            assertThat(page.locator("#form-runtime-view")).isVisible();
+
+            // Stock=120 initially -> LOW STOCK ALERT is hidden; setting stock=999 triggers inline validation error
+            Locator lowStockLabel = page.locator("#form-runtime-view .form-grid-cell[data-row=\"1\"][data-col=\"1\"]");
+            assertThat(lowStockLabel).not().isVisible();
+
+            Locator stockInput = page.locator("#form-runtime-view .form-grid-cell[data-row=\"0\"][data-col=\"1\"] input");
+            stockInput.fill("999");
+            page.locator("#form-runtime-view button:has-text(\"Save Record\")").click();
+            assertThat(page.locator("#form-runtime-view .form-field-error[data-error-field=\"stock\"]"))
+                    .containsText("Stock must be 0..500");
+
+            // Setting stock=25 reveals conditional LOW STOCK ALERT and clears error on edit
+            stockInput.fill("25");
+            assertThat(lowStockLabel).isVisible();
+
+            // SET_FIELDS updates status field and CALL_ENDPOINT invokes hosted endpoint and renders result drawer
+            page.locator("#form-runtime-view button:has-text(\"Mark Review\")").click();
+            assertThat(page.locator("#form-runtime-view .form-grid-cell[data-row=\"1\"][data-col=\"0\"] input"))
+                    .hasValue("Review");
+
+            page.locator("#form-runtime-view button:has-text(\"Fetch Quote\")").click();
+            assertThat(page.locator("#form-action-result")).isVisible();
+            assertThat(page.locator("#form-action-result")).containsText("SKU-1001");
+
+            assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+        }
+    }
+
     private static HttpResponse<String> postJson(HttpClient http, String url, Map<String, Object> body) throws Exception {
         String json = JsonSupport.MAPPER.writeValueAsString(body);
         HttpRequest req = HttpRequest.newBuilder(URI.create(url))

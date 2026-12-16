@@ -22,7 +22,8 @@ public record SubformRef(
         @JsonProperty("tableName") String tableName,
         @JsonProperty("fieldMappings") Map<String, String> fieldMappings,
         @JsonProperty("readOnly") Boolean readOnly,
-        @JsonProperty("scrollable") Boolean scrollable) {
+        @JsonProperty("scrollable") Boolean scrollable,
+        @JsonProperty("displayMode") String displayMode) {
 
     @JsonCreator
     public SubformRef {
@@ -37,18 +38,34 @@ public record SubformRef(
                 ? Collections.emptyMap()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(fieldMappings));
         scrollable = scrollable == null ? Boolean.TRUE : scrollable;
+        displayMode = (displayMode == null || displayMode.isBlank())
+                ? "SINGLE"
+                : displayMode.trim().toUpperCase();
+        if (!"SINGLE".equals(displayMode) && !"TABULAR".equals(displayMode)) {
+            throw new IllegalArgumentException(
+                    "Invalid subform displayMode '" + displayMode + "' (expected SINGLE or TABULAR)");
+        }
     }
 
     public static SubformRef of(String formId) {
-        return new SubformRef(formId, null, null, null, Map.of(), null, Boolean.TRUE);
+        return new SubformRef(formId, null, null, null, Map.of(), null, Boolean.TRUE, "SINGLE");
     }
 
     public static SubformRef of(String formId, Map<String, String> fieldMappings) {
-        return new SubformRef(formId, null, null, null, fieldMappings, null, Boolean.TRUE);
+        return new SubformRef(formId, null, null, null, fieldMappings, null, Boolean.TRUE, "SINGLE");
+    }
+
+    public static SubformRef tabular(String formId, Map<String, String> fieldMappings) {
+        return new SubformRef(formId, null, null, null, fieldMappings, null, Boolean.TRUE, "TABULAR");
     }
 
     @JsonIgnore
     public boolean isScrollable() {
         return !Boolean.FALSE.equals(scrollable);
+    }
+
+    @JsonIgnore
+    public boolean isTabular() {
+        return "TABULAR".equalsIgnoreCase(displayMode);
     }
 }

@@ -22,6 +22,7 @@ import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
 import org.reldb.datasheet.cell.engine.execution.WorkerPoolRegistry;
 import org.reldb.datasheet.cell.engine.file.FileDataService;
 import org.reldb.datasheet.cell.engine.file.FileDatasourceCatalog;
+import org.reldb.datasheet.cell.engine.form.FormService;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.iam.IamService;
 import org.reldb.datasheet.cell.engine.lookup.LookupRegistry;
@@ -165,6 +166,10 @@ public class McpServerService {
 
     public void setTypeService(DatasheetTypeService typeService) {
         this.toolRegistry.setTypeService(typeService);
+    }
+
+    public void setFormService(FormService formService) {
+        this.toolRegistry.setFormService(formService);
     }
 
     public DispatchResult handleJsonRpc(String rawBody) {

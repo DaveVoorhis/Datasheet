@@ -313,6 +313,34 @@ class McpServerIntegrationTest {
             assertFalse(gitCommit.path("isError").asBoolean());
             assertEquals("COMMITTED", gitCommit.path("structuredContent").path("status").asText());
 
+            // 3b. Manage Forms via MCP (generate_from_table, list, get, duplicate, delete)
+            JsonNode genForm = callTool(http, mcpA, null, 701, "manage_form", Map.of(
+                    "action", "generate_from_table",
+                    "datasourceId", "inventory",
+                    "tableName", "Orders",
+                    "id", "mcp-orders-form",
+                    "layout", "COMPACT_2COL",
+                    "save", true));
+            assertFalse(genForm.path("isError").asBoolean(), genForm.toPrettyString());
+            assertEquals("created", genForm.path("structuredContent").path("status").asText());
+            assertEquals("mcp-orders-form", genForm.path("structuredContent").path("form").path("id").asText());
+
+            JsonNode dupForm = callTool(http, mcpA, null, 702, "manage_form", Map.of(
+                    "action", "duplicate",
+                    "id", "mcp-orders-form",
+                    "newId", "mcp-orders-copy",
+                    "title", "Copied Orders Form"));
+            assertFalse(dupForm.path("isError").asBoolean());
+            assertEquals("mcp-orders-copy", dupForm.path("structuredContent").path("form").path("id").asText());
+
+            JsonNode dsWithForms = callTool(http, mcpA, null, 703, "list_datasources", Map.of());
+            assertTrue(dsWithForms.path("structuredContent").path("forms").size() >= 2);
+
+            JsonNode delForm = callTool(http, mcpA, null, 704, "manage_form", Map.of(
+                    "action", "delete",
+                    "id", "mcp-orders-copy"));
+            assertFalse(delForm.path("isError").asBoolean());
+
             // 4. Legacy HTTP+SSE transport (/mcp/sse + /mcp/messages)
             CompletableFuture<String> endpointFuture = new CompletableFuture<>();
             CompletableFuture<String> messageFuture = new CompletableFuture<>();

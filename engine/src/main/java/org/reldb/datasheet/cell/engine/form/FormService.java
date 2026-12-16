@@ -4,7 +4,10 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.RequiredArgsConstructor;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.catalog.PageCursor;
+import org.reldb.datasheet.cell.sdk.ColumnLookupMetadata;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
+import org.reldb.datasheet.cell.sdk.DatasheetType;
+import org.reldb.datasheet.cell.sdk.ForeignKeyMetadata;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 
@@ -132,7 +135,7 @@ public class FormService {
                     SubformRef oldRef = cell.subform();
                     SubformRef newRef = new SubformRef(
                             renamed.id(), oldRef.title(), oldRef.datasourceId(), oldRef.tableName(),
-                            oldRef.fieldMappings(), oldRef.readOnly(), oldRef.scrollable());
+                            oldRef.fieldMappings(), oldRef.readOnly(), oldRef.scrollable(), oldRef.displayMode());
                     updatedCells.add(FormCell.subform(
                             cell.row(), cell.column(), cell.effectiveRowSpan(), cell.effectiveColSpan(), newRef));
                     changed = true;
@@ -145,6 +148,356 @@ public class FormService {
             }
         }
         return renamed;
+    }
+
+    public synchronized FormDefinition duplicateForm(String sourceId, String newId, String newTitle) {
+        FormDefinition existing = catalog.get(sourceId);
+        String normalizedNewId = FormDefinition.normalizeId(newId);
+        if (normalizedNewId.isBlank()) {
+            throw new IllegalArgumentException("New form id must not be blank");
+        }
+        if (catalog.contains(normalizedNewId)) {
+            throw new IllegalArgumentException("Form already exists: " + normalizedNewId);
+        }
+        String effectiveTitle = (newTitle == null || newTitle.isBlank())
+                ? existing.title() + " (Copy)"
+                : newTitle.trim();
+        FormDefinition copy = new FormDefinition(
+                normalizedNewId,
+                effectiveTitle,
+                existing.description(),
+                existing.datasourceId(),
+                existing.tableName(),
+                existing.readOnly(),
+                existing.allowFilter(),
+                existing.allowSort(),
+                existing.columns(),
+                existing.rows(),
+                existing.cells(),
+                existing.properties());
+        return saveForm(copy);
+    }
+
+    public synchronized int renameDatasourceReferences(String oldDsId, String newDsId) {
+        if (oldDsId == null || oldDsId.isBlank() || newDsId == null || newDsId.isBlank()) {
+            return 0;
+        }
+        return renameReferences(false, oldDsId.trim(), newDsId.trim());
+    }
+
+    public synchronized int renameViewReferences(String oldViewName, String newViewName) {
+        if (oldViewName == null || oldViewName.isBlank() || newViewName == null || newViewName.isBlank()) {
+            return 0;
+        }
+        return renameReferences(true, oldViewName.trim(), newViewName.trim());
+    }
+
+    private int renameReferences(boolean isView, String oldTarget, String newTarget) {
+        int updatedCount = 0;
+        for (FormDefinition form : catalog.listForms()) {
+            boolean formChanged = false;
+            String nextDsId = form.datasourceId();
+            String nextTable = form.tableName();
+
+            if (isView) {
+                if ("views".equalsIgnoreCase(nextDsId) && oldTarget.equalsIgnoreCase(nextTable)) {
+                    nextTable = newTarget;
+                    formChanged = true;
+                }
+            } else if (oldTarget.equalsIgnoreCase(nextDsId)) {
+                nextDsId = newTarget;
+                formChanged = true;
+            }
+
+            List<FormCell> nextCells = new ArrayList<>(form.cells().size());
+            for (FormCell cell : form.cells()) {
+                if (cell.contentKind() == FormCellContentKind.SUBFORM && cell.subform() != null) {
+                    SubformRef sf = cell.subform();
+                    String sfDs = sf.datasourceId();
+                    String sfTbl = sf.tableName();
+                    boolean sfChanged = false;
+                    if (isView) {
+                        if ("views".equalsIgnoreCase(sfDs) && oldTarget.equalsIgnoreCase(sfTbl)) {
+                            sfTbl = newTarget;
+                            sfChanged = true;
+                        }
+                    } else if (oldTarget.equalsIgnoreCase(sfDs)) {
+                        sfDs = newTarget;
+                        sfChanged = true;
+                    }
+                    if (sfChanged) {
+                        formChanged = true;
+                        SubformRef updatedSf = new SubformRef(
+                                sf.formId(), sf.title(), sfDs, sfTbl,
+                                sf.fieldMappings(), sf.readOnly(), sf.scrollable(), sf.displayMode());
+                        nextCells.add(FormCell.subform(
+                                cell.row(), cell.column(), cell.effectiveRowSpan(), cell.effectiveColSpan(), updatedSf));
+                        continue;
+                    }
+                } else if (cell.contentKind() == FormCellContentKind.WIDGET && cell.widget() != null) {
+                    FormWidget w = cell.widget();
+                    Map<String, Object> props = w.properties();
+                    if (!props.isEmpty() && props.containsKey("lookupDatasourceId")) {
+                        Object rawLkpDs = props.get("lookupDatasourceId");
+                        String lkpDs = rawLkpDs == null ? null : String.valueOf(rawLkpDs);
+                        Object rawLkpTbl = props.get("lookupTableName");
+                        String lkpTbl = rawLkpTbl == null ? null : String.valueOf(rawLkpTbl);
+                        boolean wChanged = false;
+                        Map<String, Object> nextProps = new LinkedHashMap<>(props);
+                        if (isView) {
+                            if ("views".equalsIgnoreCase(lkpDs) && oldTarget.equalsIgnoreCase(lkpTbl)) {
+                                nextProps.put("lookupTableName", newTarget);
+                                wChanged = true;
+                            }
+                        } else if (oldTarget.equalsIgnoreCase(lkpDs)) {
+                            nextProps.put("lookupDatasourceId", newTarget);
+                            wChanged = true;
+                        }
+                        if (wChanged) {
+                            formChanged = true;
+                            FormWidget updatedW = new FormWidget(
+                                    w.type(), w.widgetId(), w.label(), w.fieldName(), w.placeholder(),
+                                    w.defaultValue(), w.required(), w.readOnly(), w.disabled(), w.visible(),
+                                    w.tooltip(), w.options(), w.validation(), w.alignment(), nextProps);
+                            nextCells.add(FormCell.widget(
+                                    cell.row(), cell.column(), cell.effectiveRowSpan(), cell.effectiveColSpan(), updatedW));
+                            continue;
+                        }
+                    }
+                }
+                nextCells.add(cell);
+            }
+
+            if (formChanged) {
+                FormDefinition updated = new FormDefinition(
+                        form.id(), form.title(), form.description(), nextDsId, nextTable,
+                        form.readOnly(), form.allowFilter(), form.allowSort(),
+                        form.columns(), form.rows(), nextCells, form.properties());
+                catalog.register(updated);
+                updatedCount++;
+            }
+        }
+        return updatedCount;
+    }
+
+    public FormDefinition generateFromTable(
+            String formId,
+            String title,
+            String datasourceId,
+            String tableName,
+            TableMetadata schema,
+            String layout) {
+        if (schema == null) {
+            throw new IllegalArgumentException("Table metadata must not be null");
+        }
+        String effectiveDs = (datasourceId == null || datasourceId.isBlank()) ? schema.datasourceId() : datasourceId.trim();
+        String effectiveTable = (tableName == null || tableName.isBlank()) ? schema.tableName() : tableName.trim();
+        if (effectiveTable == null || effectiveTable.isBlank()) {
+            throw new IllegalArgumentException("Table name must not be blank");
+        }
+        String effectiveId = (formId == null || formId.isBlank())
+                ? sanitizeFormId(effectiveTable) + "-form"
+                : FormDefinition.normalizeId(formId);
+        String effectiveTitle = (title == null || title.isBlank())
+                ? humanizeName(effectiveTable) + " Form"
+                : title.trim();
+        String layoutMode = (layout == null || layout.isBlank()) ? "TABLE_2COL" : layout.trim().toUpperCase();
+        if (!"TABLE_2COL".equals(layoutMode) && !"COMPACT_2COL".equals(layoutMode) && !"STACKED_1COL".equals(layoutMode)) {
+            throw new IllegalArgumentException(
+                    "Invalid form generation layout '" + layout + "' (expected TABLE_2COL, COMPACT_2COL, or STACKED_1COL)");
+        }
+
+        Set<String> lookupColumns = new HashSet<>();
+        for (ColumnLookupMetadata lkp : schema.lookups()) {
+            if (lkp.columnName() != null && !lkp.columnName().isBlank()) {
+                lookupColumns.add(lkp.columnName().toLowerCase());
+            }
+        }
+        for (ForeignKeyMetadata fk : schema.foreignKeys()) {
+            if (fk.columns().size() == 1) {
+                lookupColumns.add(fk.columns().getFirst().toLowerCase());
+            }
+        }
+
+        List<ColumnMetadata> cols = schema.columns();
+        List<FormColumn> gridCols;
+        List<FormRow> gridRows = new ArrayList<>();
+        List<FormCell> gridCells = new ArrayList<>();
+
+        if ("TABLE_2COL".equals(layoutMode)) {
+            gridCols = List.of(
+                    new FormColumn("Field", 160.0, FormSizeUnit.PX, 100.0, 320.0, Boolean.TRUE),
+                    new FormColumn("Value", 1.0, FormSizeUnit.FR, 160.0, null, Boolean.TRUE));
+            for (int i = 0; i < cols.size(); i++) {
+                ColumnMetadata col = cols.get(i);
+                gridRows.add(FormRow.defaultRow());
+                gridCells.add(FormCell.widget(i, 0, FormWidget.label(col.name())));
+                gridCells.add(FormCell.widget(i, 1, buildGeneratedWidget(col, lookupColumns, true, false)));
+            }
+            gridRows.add(FormRow.defaultRow());
+            gridCells.add(FormCell.widget(cols.size(), 1, FormWidget.button("Save", "SUBMIT")));
+        } else if ("COMPACT_2COL".equals(layoutMode)) {
+            gridCols = List.of(FormColumn.fr(1), FormColumn.fr(1));
+            gridRows.add(FormRow.defaultRow());
+            gridCells.add(FormCell.widget(0, 0, 1, 2, new FormWidget(
+                    FormWidgetType.LABEL, null, effectiveTitle, null, null, null,
+                    false, false, false, true, null, List.of(), null, null,
+                    Map.of("text", effectiveTitle, "style", "h2"))));
+            int r = 1;
+            int c = 0;
+            for (ColumnMetadata col : cols) {
+                FormWidget widget = buildGeneratedWidget(col, lookupColumns, false, true);
+                boolean wide = widget.type() == FormWidgetType.TEXT_AREA || widget.type() == FormWidgetType.JSON_EDITOR;
+                if (wide) {
+                    if (c != 0) {
+                        r++;
+                        c = 0;
+                    }
+                    gridRows.add(FormRow.defaultRow());
+                    gridCells.add(FormCell.widget(r, 0, 1, 2, widget));
+                    r++;
+                } else {
+                    if (c == 0) {
+                        gridRows.add(FormRow.defaultRow());
+                    }
+                    gridCells.add(FormCell.widget(r, c, widget));
+                    if (c == 0) {
+                        c = 1;
+                    } else {
+                        c = 0;
+                        r++;
+                    }
+                }
+            }
+            if (c != 0) {
+                r++;
+            }
+            gridRows.add(FormRow.defaultRow());
+            FormWidget saveBtn = new FormWidget(
+                    FormWidgetType.BUTTON, null, "Save", null, null, null,
+                    false, false, false, true, null, List.of(), null,
+                    FormAlignment.of(FormAlignment.Horizontal.RIGHT, FormAlignment.Vertical.MIDDLE),
+                    Map.of("action", "SUBMIT"));
+            gridCells.add(FormCell.widget(r, 1, saveBtn));
+        } else {
+            gridCols = List.of(FormColumn.fr(1));
+            gridRows.add(FormRow.defaultRow());
+            gridCells.add(FormCell.widget(0, 0, new FormWidget(
+                    FormWidgetType.LABEL, null, effectiveTitle, null, null, null,
+                    false, false, false, true, null, List.of(), null, null,
+                    Map.of("text", effectiveTitle, "style", "h2"))));
+            for (int i = 0; i < cols.size(); i++) {
+                gridRows.add(FormRow.defaultRow());
+                gridCells.add(FormCell.widget(i + 1, 0, buildGeneratedWidget(cols.get(i), lookupColumns, false, true)));
+            }
+            gridRows.add(FormRow.defaultRow());
+            gridCells.add(FormCell.widget(cols.size() + 1, 0, FormWidget.button("Save", "SUBMIT")));
+        }
+
+        return new FormDefinition(
+                effectiveId,
+                effectiveTitle,
+                "Generated from " + (effectiveDs == null ? effectiveTable : effectiveDs + " / " + effectiveTable),
+                effectiveDs,
+                effectiveTable,
+                Boolean.FALSE,
+                Boolean.TRUE,
+                Boolean.TRUE,
+                gridCols,
+                gridRows,
+                gridCells,
+                Map.of("gapPx", 10));
+    }
+
+    private static FormWidget buildGeneratedWidget(
+            ColumnMetadata col,
+            Set<String> lookupColumns,
+            boolean hideLabel,
+            boolean humanizeLabel) {
+        boolean isLookup = col.name() != null && lookupColumns.contains(col.name().toLowerCase());
+        DatasheetType dt = col.datasheetType() == null ? DatasheetType.STRING : col.datasheetType();
+        FormWidgetType widgetType = isLookup ? FormWidgetType.LOOKUP : switch (dt) {
+            case TEXT -> FormWidgetType.TEXT_AREA;
+            case INTEGER, DECIMAL -> FormWidgetType.NUMBER_INPUT;
+            case BOOLEAN -> FormWidgetType.CHECKBOX;
+            case DATE -> FormWidgetType.DATE_PICKER;
+            case TIMESTAMP -> FormWidgetType.DATETIME_PICKER;
+            case UUID -> FormWidgetType.UUID_INPUT;
+            case JSON -> FormWidgetType.JSON_EDITOR;
+            case BINARY -> FormWidgetType.FILE_INPUT;
+            default -> FormWidgetType.TEXT_INPUT;
+        };
+
+        Map<String, Object> props = new LinkedHashMap<>();
+        if (hideLabel) {
+            props.put("hideLabel", true);
+        }
+        if (widgetType == FormWidgetType.LOOKUP) {
+            props.put("autoLookup", true);
+        }
+        if (widgetType == FormWidgetType.UUID_INPUT && col.autoGenerated()) {
+            props.put("autoGenerate", true);
+        }
+
+        Integer maxLen = (col.maxLength() != null && col.maxLength() > 0) ? col.maxLength() : null;
+        String customType = (col.customType() != null && !col.customType().isBlank()) ? col.customType() : null;
+        FormWidgetValidation validation = (maxLen != null || customType != null)
+                ? new FormWidgetValidation(null, maxLen, null, null, null, null, customType, null)
+                : null;
+
+        String label = humanizeLabel ? humanizeName(col.name()) : col.name();
+        boolean required = !col.nullable() && !col.primaryKey();
+        boolean readOnly = !col.editable();
+        return new FormWidget(
+                widgetType,
+                null,
+                label,
+                col.name(),
+                null,
+                col.defaultValue(),
+                required,
+                readOnly,
+                false,
+                true,
+                null,
+                List.of(),
+                validation,
+                null,
+                props);
+    }
+
+    private static String sanitizeFormId(String raw) {
+        String cleaned = raw == null ? "" : raw.trim().toLowerCase()
+                .replaceAll("[^a-z0-9._-]+", "-")
+                .replaceAll("^-+|-+$", "");
+        if (cleaned.isEmpty() || !Character.isLetterOrDigit(cleaned.charAt(0))) {
+            return "generated";
+        }
+        return cleaned;
+    }
+
+    private static String humanizeName(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        String spaced = raw.trim()
+                .replaceAll("([a-z0-9])([A-Z])", "$1 $2")
+                .replace('_', ' ')
+                .replace('-', ' ')
+                .replaceAll("\\s+", " ");
+        String[] parts = spaced.split(" ");
+        StringBuilder sb = new StringBuilder();
+        for (String part : parts) {
+            if (part.isEmpty()) continue;
+            if (!sb.isEmpty()) sb.append(' ');
+            String lower = part.toLowerCase();
+            if ("id".equals(lower) || "sku".equals(lower) || "uuid".equals(lower) || "url".equals(lower) || "api".equals(lower)) {
+                sb.append(lower.toUpperCase());
+            } else {
+                sb.append(Character.toUpperCase(lower.charAt(0))).append(lower.substring(1));
+            }
+        }
+        return sb.toString();
     }
 
     // ==================== Programmatic Grid Operations ====================
@@ -898,6 +1251,7 @@ public class FormService {
         row.put("subformFieldMappings", (sf != null && !sf.fieldMappings().isEmpty()) ? sf.fieldMappings() : null);
         row.put("subformReadOnly", sf != null ? sf.readOnly() : null);
         row.put("subformScrollable", sf != null ? sf.isScrollable() : null);
+        row.put("subformDisplayMode", sf != null ? sf.displayMode() : null);
         return row;
     }
 
@@ -1104,9 +1458,13 @@ public class FormService {
                 : (prev != null ? prev.fieldMappings() : Map.of());
         Boolean subformReadOnly = values.containsKey("subformReadOnly") ? optBoolean(values, "subformReadOnly") : (prev != null ? prev.readOnly() : null);
         Boolean subformScrollable = values.containsKey("subformScrollable") ? optBoolean(values, "subformScrollable") : (prev != null ? prev.scrollable() : Boolean.TRUE);
+        String subformDisplayMode = values.containsKey("subformDisplayMode")
+                ? optString(values, "subformDisplayMode")
+                : (prev != null ? prev.displayMode() : "SINGLE");
 
         SubformRef subform = new SubformRef(
-                subformId, subformTitle, subformDsId, subformTable, fieldMappings, subformReadOnly, subformScrollable);
+                subformId, subformTitle, subformDsId, subformTable, fieldMappings,
+                subformReadOnly, subformScrollable, subformDisplayMode);
         return FormCell.subform(rowIndex, colIndex, rowSpan, colSpan, subform);
     }
 
@@ -1146,7 +1504,7 @@ public class FormService {
             if (!target.id().equals(ref.formId())) {
                 SubformRef canonicalRef = new SubformRef(
                         target.id(), ref.title(), ref.datasourceId(), ref.tableName(),
-                        ref.fieldMappings(), ref.readOnly(), ref.scrollable());
+                        ref.fieldMappings(), ref.readOnly(), ref.scrollable(), ref.displayMode());
                 updatedCells.add(FormCell.subform(
                         cell.row(), cell.column(), cell.effectiveRowSpan(), cell.effectiveColSpan(), canonicalRef));
                 modified = true;

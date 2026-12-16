@@ -37,5 +37,17 @@ public enum FormWidgetType {
     /** Visual divider / separator. */
     DIVIDER,
     /** Extensible custom widget defined via {@code properties.customWidgetType}. */
-    CUSTOM
+    CUSTOM,
+    /** Calculated/formula read-only display widget. */
+    COMPUTED,
+    /** Searchable foreign-key / datasource lookup selector. */
+    LOOKUP,
+    /** Numeric range slider with live value readout. */
+    SLIDER,
+    /** Interactive star rating widget. */
+    RATING,
+    /** Styled status pill / KPI badge with template and color rules. */
+    BADGE,
+    /** Visual progress bar bound to a field or formula. */
+    PROGRESS
 }

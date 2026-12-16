@@ -290,6 +290,7 @@ public class CellEngineServer implements AutoCloseable {
         this.mcpService.setProgrammaticServices(programmaticCatalog, programmaticDataService);
         this.mcpService.setFileServices(fileCatalog, fileDataService);
         this.mcpService.setTypeService(typeService);
+        this.mcpService.setFormService(formService);
     }
 
     public void setOnAllFrontendsClosed(Runnable onAllFrontendsClosed) {

@@ -288,6 +288,7 @@
                 <button id="toggle-filters-btn" class="btn-mini active" type="button" title="Toggle per-column filter row">Filters</button>
                 <button id="clear-filters-btn" class="btn-mini hidden" type="button" title="Clear active filters and sorting">Clear</button>
                 <button id="arrange-sort-cols-btn" class="btn-mini" type="button" disabled title="Arrange sorted columns side-by-side on the left in sort precedence order">Arrange sorted</button>
+                <button id="create-form-from-grid-btn" class="btn-mini hidden" type="button" title="Create a new form bound to this table">Create Form</button>
                 <div id="row-selection-controls" class="row-selection-controls hidden">
                     <button id="select-all-rows-btn" class="btn-mini" type="button" title="Select all visible rows">Select all</button>
                     <button id="clear-selected-rows-btn" class="btn-mini" type="button" disabled title="Clear selected rows">Clear selected</button>
@@ -1641,6 +1642,7 @@
             <div class="modal-header-actions">
                 <div class="mode-toggle" role="group" aria-label="Form editor mode">
                     <button id="form-editor-mode-visual-btn" class="mode-btn active" type="button">Visual Designer</button>
+                    <button id="form-editor-mode-preview-btn" class="mode-btn" type="button">Live Preview</button>
                     <button id="form-editor-mode-json-btn" class="mode-btn" type="button">JSON Definition</button>
                 </div>
                 <button id="form-editor-close" class="btn btn-secondary" type="button">Close</button>
@@ -1674,8 +1676,17 @@
 
                 <div class="subpanel">
                     <div class="subpanel-header-row">
-                        <span class="ds-section-label">Data Binding (Optional)</span>
-                        <button id="form-editor-populate-btn" class="btn-mini" type="button" title="Generate grid rows and widgets from bound table columns">Populate from Table</button>
+                        <span class="ds-section-label">Data Binding &amp; Form Options</span>
+                        <div class="form-grid-toolbar">
+                            <button id="form-editor-use-active-btn" class="btn-mini hidden" type="button" title="Bind to the currently open table">Use Open Table</button>
+                            <select id="form-editor-populate-layout" class="form-compact-select" aria-label="Populate layout">
+                                <option value="TABLE_2COL" selected>Label + Field (2-col)</option>
+                                <option value="COMPACT_2COL">2-Column Compact</option>
+                                <option value="STACKED_1COL">1-Column Stacked</option>
+                                <option value="MASTER_DETAIL">Master-Detail (+ Subforms)</option>
+                            </select>
+                            <button id="form-editor-populate-btn" class="btn-mini" type="button" title="Generate grid rows and widgets from bound table columns">Populate from Table</button>
+                        </div>
                     </div>
                     <div class="form-grid">
                         <label class="form-field">
@@ -1701,12 +1712,36 @@
                             <span>Enable sorting</span>
                         </label>
                     </div>
+                    <details id="form-editor-style-details" class="form-inspector-details" style="margin-top:8px;">
+                        <summary>Appearance &amp; Record Display</summary>
+                        <div class="form-grid-4" style="margin-top:6px;">
+                            <label class="form-field">
+                                <span>Grid Gap (px)</span>
+                                <input id="form-editor-gap-px" type="number" min="0" max="48" placeholder="10">
+                            </label>
+                            <label class="form-field">
+                                <span>Card Padding (px)</span>
+                                <input id="form-editor-padding-px" type="number" min="0" max="64" placeholder="16">
+                            </label>
+                            <label class="form-field">
+                                <span>Max Width (px)</span>
+                                <input id="form-editor-max-width-px" type="number" min="240" max="2400" placeholder="Auto">
+                            </label>
+                            <label class="form-field">
+                                <span>Record Label Template</span>
+                                <input id="form-editor-record-label" type="text" placeholder="{{sku}} — {{name}}">
+                            </label>
+                        </div>
+                    </details>
                 </div>
 
                 <div class="subpanel">
                     <div class="subpanel-header-row">
                         <span class="ds-section-label">Grid Layout</span>
                         <div class="form-grid-toolbar">
+                            <button id="form-editor-undo-btn" class="btn-mini" type="button" disabled title="Undo (Ctrl/Cmd+Z)">↶ Undo</button>
+                            <button id="form-editor-redo-btn" class="btn-mini" type="button" disabled title="Redo (Ctrl/Cmd+Shift+Z)">↷ Redo</button>
+                            <span class="form-toolbar-sep" aria-hidden="true"></span>
                             <span id="form-editor-sel-badge" class="form-sheet-sel-badge" title="Active spreadsheet cell or range">A1</span>
                             <button id="form-editor-merge-btn" class="btn-mini" type="button" disabled title="Merge selected cells (drag across cells or Shift+Click a range)">Merge</button>
                             <button id="form-editor-unmerge-btn" class="btn-mini" type="button" disabled title="Unmerge selected merged cell">Unmerge</button>
@@ -1717,6 +1752,7 @@
                             <button id="form-editor-rem-col-btn" class="btn-mini" type="button" title="Remove last column">- Column</button>
                         </div>
                     </div>
+                    <div id="form-editor-palette" class="form-editor-palette"></div>
                     <div id="form-editor-track-bar" class="form-sheet-track-bar"></div>
                     <div id="form-editor-designer-split" class="form-editor-designer-split">
                         <div class="form-editor-canvas-pane">
@@ -1725,6 +1761,14 @@
                         <div id="form-editor-cell-inspector" class="form-editor-cell-inspector"></div>
                     </div>
                 </div>
+            </div>
+
+            <div id="form-editor-preview-pane" class="hidden">
+                <div class="form-preview-banner">
+                    <span class="form-hint">Interactive preview — test layout, formulas, conditional rules, lookups, and validation before saving.</span>
+                    <button id="form-editor-preview-refresh-btn" type="button" class="btn-mini">Reset Preview Data</button>
+                </div>
+                <div id="form-editor-preview-host" class="form-editor-preview-host"></div>
             </div>
 
             <div id="form-editor-json-pane" class="hidden">
@@ -1739,6 +1783,7 @@
         <div class="modal-footer">
             <div class="modal-footer-actions">
                 <button type="button" id="form-editor-delete-btn" class="btn btn-danger hidden">Delete Form</button>
+                <button type="button" id="form-editor-duplicate-btn" class="btn btn-secondary hidden" title="Clone this form under a new ID">Duplicate</button>
                 <button type="button" id="form-editor-open-ds-btn" class="btn btn-secondary hidden" title="Inspect this form as a datasource (form:<id> / Cells)">View Datasource</button>
             </div>
             <div class="modal-footer-actions">

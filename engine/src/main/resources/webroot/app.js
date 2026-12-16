@@ -304,6 +304,7 @@ const els = {
     toggleFiltersBtn: document.getElementById("toggle-filters-btn"),
     clearFiltersBtn: document.getElementById("clear-filters-btn"),
     arrangeSortColsBtn: document.getElementById("arrange-sort-cols-btn"),
+    createFormFromGridBtn: document.getElementById("create-form-from-grid-btn"),
     rowSelectionControls: document.getElementById("row-selection-controls"),
     selectAllRowsBtn: document.getElementById("select-all-rows-btn"),
     clearSelectedRowsBtn: document.getElementById("clear-selected-rows-btn"),
@@ -936,21 +937,33 @@ const els = {
     formEditorTitle: document.getElementById("form-editor-title"),
     formEditorClose: document.getElementById("form-editor-close"),
     formEditorModeVisualBtn: document.getElementById("form-editor-mode-visual-btn"),
+    formEditorModePreviewBtn: document.getElementById("form-editor-mode-preview-btn"),
     formEditorModeJsonBtn: document.getElementById("form-editor-mode-json-btn"),
     formEditorRenameWrap: document.getElementById("form-editor-rename-wrap"),
     formEditorRenameInput: document.getElementById("form-editor-rename-input"),
     formEditorRenameBtn: document.getElementById("form-editor-rename-btn"),
     formEditorVisualPane: document.getElementById("form-editor-visual-pane"),
+    formEditorPreviewPane: document.getElementById("form-editor-preview-pane"),
+    formEditorPreviewHost: document.getElementById("form-editor-preview-host"),
+    formEditorPreviewRefreshBtn: document.getElementById("form-editor-preview-refresh-btn"),
     formEditorJsonPane: document.getElementById("form-editor-json-pane"),
     formEditorId: document.getElementById("form-editor-id"),
     formEditorTitleInput: document.getElementById("form-editor-title-input"),
     formEditorDesc: document.getElementById("form-editor-desc"),
+    formEditorPopulateLayout: document.getElementById("form-editor-populate-layout"),
+    formEditorUseActiveBtn: document.getElementById("form-editor-use-active-btn"),
     formEditorPopulateBtn: document.getElementById("form-editor-populate-btn"),
     formEditorDs: document.getElementById("form-editor-ds"),
     formEditorTable: document.getElementById("form-editor-table"),
     formEditorReadonly: document.getElementById("form-editor-readonly"),
     formEditorAllowFilter: document.getElementById("form-editor-allow-filter"),
     formEditorAllowSort: document.getElementById("form-editor-allow-sort"),
+    formEditorGapPx: document.getElementById("form-editor-gap-px"),
+    formEditorPaddingPx: document.getElementById("form-editor-padding-px"),
+    formEditorMaxWidthPx: document.getElementById("form-editor-max-width-px"),
+    formEditorRecordLabel: document.getElementById("form-editor-record-label"),
+    formEditorUndoBtn: document.getElementById("form-editor-undo-btn"),
+    formEditorRedoBtn: document.getElementById("form-editor-redo-btn"),
     formEditorSelBadge: document.getElementById("form-editor-sel-badge"),
     formEditorMergeBtn: document.getElementById("form-editor-merge-btn"),
     formEditorUnmergeBtn: document.getElementById("form-editor-unmerge-btn"),
@@ -958,27 +971,50 @@ const els = {
     formEditorRemRowBtn: document.getElementById("form-editor-rem-row-btn"),
     formEditorAddColBtn: document.getElementById("form-editor-add-col-btn"),
     formEditorRemColBtn: document.getElementById("form-editor-rem-col-btn"),
+    formEditorPalette: document.getElementById("form-editor-palette"),
     formEditorTrackBar: document.getElementById("form-editor-track-bar"),
     formEditorGridCanvas: document.getElementById("form-editor-grid-canvas"),
     formEditorCellInspector: document.getElementById("form-editor-cell-inspector"),
     formEditorJsonTextarea: document.getElementById("form-editor-json-textarea"),
     formEditorError: document.getElementById("form-editor-error"),
     formEditorDeleteBtn: document.getElementById("form-editor-delete-btn"),
+    formEditorDuplicateBtn: document.getElementById("form-editor-duplicate-btn"),
     formEditorOpenDsBtn: document.getElementById("form-editor-open-ds-btn"),
     formEditorCancelBtn: document.getElementById("form-editor-cancel-btn"),
     formEditorSubmitBtn: document.getElementById("form-editor-submit-btn")
 };
+
+function getActiveBindableTarget() {
+    if (!state.activeView) return null;
+    const { kind, id, table } = state.activeView;
+    if (kind === "sql" && id && table) return { datasourceId: id, tableName: table };
+    if (kind === "rest" && id && table) return { datasourceId: `rest:${id}`, tableName: table };
+    if (kind === "ds" && id && table) return { datasourceId: `ds:${id}`, tableName: table };
+    if (kind === "prog" && id && table) return { datasourceId: `prog:${id}`, tableName: table };
+    if (kind === "file" && id && table) return { datasourceId: `file:${id}`, tableName: table };
+    if (kind === "derived" && (table || id)) return { datasourceId: "views", tableName: table || id };
+    return null;
+}
 
 const formsController = new FormsController({
     els,
     apiJson,
     formatApiErrorMessage,
     getCellInfo: () => state.cellInfo,
+    getActiveBindableTarget,
     openWorkspacePanel,
     closeWorkspacePanel,
     loadCellInfo,
     openFormView: (form, opts) => openFormView(form, opts),
+    openFormWithFilter: async (form, filterText) => {
+        await openFormView(form);
+        if (filterText) {
+            await formsController.applyExternalGlobalFilter(filterText);
+        }
+    },
     openFormDatasource: (formId) => openFormDatasourceTable(`form:${formId}`, "Cells"),
+    navigateToUri: (uri) => navigateToDsUri(uri),
+    showBanner: (type, msg) => showBanner(type, msg),
     matchesColumnFilter,
     compareGridValues,
     valueToFilterString,
@@ -2841,6 +2877,10 @@ function updateContextualControls() {
     if (els.gridBar && (isExposed || isTxtEditor || isForm)) {
         els.gridBar.classList.add("hidden");
     }
+    if (els.createFormFromGridBtn) {
+        const bindable = getActiveBindableTarget();
+        els.createFormFromGridBtn.classList.toggle("hidden", !bindable || isTxtEditor);
+    }
     if (els.paginationBar && (isExposed || isTxtEditor || isForm)) {
         els.paginationBar.classList.add("hidden");
     }
@@ -4067,7 +4107,7 @@ async function reloadActiveViewRows(options = {}) {
     if (!state.activeView) return false;
     const { kind, id, table, meta } = state.activeView;
     const { cursor = state.currentCursor, preserveSchema = false, preserveFilterFocus = false, restoreScroll = null, preserveScroll = false, skipIfEditing = false } = options;
-    const isEditingBlocked = () => skipIfEditing && (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || Boolean(state.activeLookupDropdown) || isTxtEditorDirty());
+    const isEditingBlocked = () => skipIfEditing && (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || Boolean(state.activeLookupDropdown) || isTxtEditorDirty() || formsController.isRuntimeDirty());
     if (isEditingBlocked()) return false;
     const renderAndRestore = (useFilterBody = false) => {
         const scrollTarget = restoreScroll || (preserveScroll && els.gridContainer
@@ -6754,13 +6794,15 @@ function addPendingRow() {
         tr = els.gridBody.querySelector(`tr.new-row[data-temp-id="${pending.tempId}"]`);
     }
     if (tr) {
-        tr.scrollIntoView({ block: "nearest", inline: "nearest" });
         const focusTarget =
             tr.querySelector('input.cell-input[data-auto-pk="false"], input[type="checkbox"]') ||
             tr.querySelector("input.cell-input");
         if (focusTarget) {
+            focusTarget.focus({ preventScroll: true });
+        }
+        tr.scrollIntoView({ block: "nearest", inline: "nearest" });
+        if (focusTarget) {
             focusTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
-            focusTarget.focus();
         }
     }
 }
@@ -14342,6 +14384,14 @@ if (els.dsLinkSubmit) {
 if (els.addFormBtn) {
     els.addFormBtn.addEventListener("click", () => formsController.openEditor(null));
 }
+if (els.createFormFromGridBtn) {
+    els.createFormFromGridBtn.addEventListener("click", () => {
+        const target = getActiveBindableTarget();
+        if (target) {
+            void formsController.openEditorForTable(target.datasourceId, target.tableName);
+        }
+    });
+}
 if (els.editFormBtn) {
     els.editFormBtn.addEventListener("click", () => {
         if (state.activeView?.kind !== "form") return;
@@ -14579,7 +14629,7 @@ function handleIncomingStreamEvent(evt) {
         eventType === "GIT_COMMIT";
 
     if (!shouldRefreshGrid && !shouldRefreshMeta) return;
-    if (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || state.activeLookupDropdown || isTxtEditorDirty()) return;
+    if (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || state.activeLookupDropdown || isTxtEditorDirty() || formsController.isRuntimeDirty()) return;
 
     if (state.streamRefreshTimer !== null) {
         window.clearTimeout(state.streamRefreshTimer);
@@ -14589,7 +14639,7 @@ function handleIncomingStreamEvent(evt) {
         if (shouldRefreshMeta) {
             void loadCellInfo();
         }
-        if (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || state.activeLookupDropdown || isTxtEditorDirty()) {
+        if (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || state.activeLookupDropdown || isTxtEditorDirty() || formsController.isRuntimeDirty()) {
             return;
         }
         if (shouldRefreshGrid && state.activeView) {

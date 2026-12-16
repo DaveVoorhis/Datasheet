@@ -224,8 +224,11 @@ const state = {
     fileUploadPayload: null,
     txtEditorOriginal: "",
     txtEditorMeta: null,
+    textCellContext: null,
     deriveEditingId: null,
     deriveMode: "SQL",
+    viewParamValues: {},
+    viewParamsPromptContext: null,
     dsWsTab: "workspaces",
     datasheetTypes: [],
     typesEditingName: null,
@@ -594,6 +597,10 @@ const els = {
     deriveAddInputBtn: document.getElementById("derive-add-input-btn"),
     deriveInputsList: document.getElementById("derive-inputs-list"),
     deriveSql: document.getElementById("derive-sql"),
+    deriveParamsWrap: document.getElementById("derive-params-wrap"),
+    deriveParamsList: document.getElementById("derive-params-list"),
+    deriveAddParamBtn: document.getElementById("derive-add-param-btn"),
+    deriveDetectParamsBtn: document.getElementById("derive-detect-params-btn"),
     derivePk: document.getElementById("derive-pk"),
     deriveDescription: document.getElementById("derive-description"),
     deriveMaterialized: document.getElementById("derive-materialized"),
@@ -864,7 +871,61 @@ const els = {
     sqlSessionGridContainer: document.getElementById("sql-session-grid-container"),
     sqlSessionResultHead: document.getElementById("sql-session-result-head"),
     sqlSessionResultBody: document.getElementById("sql-session-result-body"),
-    sqlSessionMessageBox: document.getElementById("sql-session-message-box")
+    sqlSessionMessageBox: document.getElementById("sql-session-message-box"),
+    // String cell popup text editor modal
+    textCellModal: document.getElementById("text-cell-modal"),
+    textCellModalCard: document.getElementById("text-cell-modal-card"),
+    textCellResizeHandle: document.getElementById("text-cell-resize-handle"),
+    textCellModalTitle: document.getElementById("text-cell-modal-title"),
+    textCellStats: document.getElementById("text-cell-stats"),
+    textCellCursor: document.getElementById("text-cell-cursor"),
+    textCellClose: document.getElementById("text-cell-close"),
+    textCellCancelBtn: document.getElementById("text-cell-cancel-btn"),
+    textCellApplyBtn: document.getElementById("text-cell-apply-btn"),
+    textCellFooterHint: document.getElementById("text-cell-footer-hint"),
+    textCellUndoBtn: document.getElementById("text-cell-undo-btn"),
+    textCellRedoBtn: document.getElementById("text-cell-redo-btn"),
+    textCellFindBtn: document.getElementById("text-cell-find-btn"),
+    textCellReplaceBtn: document.getElementById("text-cell-replace-btn"),
+    textCellGotoBtn: document.getElementById("text-cell-goto-btn"),
+    textCellWrapBtn: document.getElementById("text-cell-wrap-btn"),
+    textCellLinenumsBtn: document.getElementById("text-cell-linenums-btn"),
+    textCellToolsBtn: document.getElementById("text-cell-tools-btn"),
+    textCellToolsMenu: document.getElementById("text-cell-tools-menu"),
+    textCellFindBar: document.getElementById("text-cell-find-bar"),
+    textCellFindInput: document.getElementById("text-cell-find-input"),
+    textCellFindCase: document.getElementById("text-cell-find-case"),
+    textCellFindWord: document.getElementById("text-cell-find-word"),
+    textCellFindRegex: document.getElementById("text-cell-find-regex"),
+    textCellFindCount: document.getElementById("text-cell-find-count"),
+    textCellFindPrevBtn: document.getElementById("text-cell-find-prev-btn"),
+    textCellFindNextBtn: document.getElementById("text-cell-find-next-btn"),
+    textCellFindToggleReplaceBtn: document.getElementById("text-cell-find-toggle-replace-btn"),
+    textCellFindCloseBtn: document.getElementById("text-cell-find-close-btn"),
+    textCellReplaceRow: document.getElementById("text-cell-replace-row"),
+    textCellReplaceInput: document.getElementById("text-cell-replace-input"),
+    textCellReplaceInSel: document.getElementById("text-cell-replace-in-sel"),
+    textCellReplaceOneBtn: document.getElementById("text-cell-replace-one-btn"),
+    textCellReplaceAllBtn: document.getElementById("text-cell-replace-all-btn"),
+    textCellReplaceStatus: document.getElementById("text-cell-replace-status"),
+    textCellGotoBar: document.getElementById("text-cell-goto-bar"),
+    textCellGotoInput: document.getElementById("text-cell-goto-input"),
+    textCellGotoSubmitBtn: document.getElementById("text-cell-goto-submit-btn"),
+    textCellGotoCloseBtn: document.getElementById("text-cell-goto-close-btn"),
+    textCellGotoHint: document.getElementById("text-cell-goto-hint"),
+    textCellGutter: document.getElementById("text-cell-gutter"),
+    textCellStage: document.getElementById("text-cell-stage"),
+    textCellHighlights: document.getElementById("text-cell-highlights"),
+    textCellTextarea: document.getElementById("text-cell-textarea"),
+    // Parameterized view prompt modal
+    viewParamsModal: document.getElementById("view-params-modal"),
+    viewParamsTitle: document.getElementById("view-params-title"),
+    viewParamsDesc: document.getElementById("view-params-desc"),
+    viewParamsFields: document.getElementById("view-params-fields"),
+    viewParamsError: document.getElementById("view-params-error"),
+    viewParamsClose: document.getElementById("view-params-close"),
+    viewParamsCancel: document.getElementById("view-params-cancel"),
+    viewParamsSubmit: document.getElementById("view-params-submit")
 };
 
 const txtEditor = new TxtEditorController({
@@ -885,6 +946,64 @@ const txtEditor = new TxtEditorController({
     onShowBanner: (type, msg) => showBanner(type, msg),
     readStorage,
     writeStorage
+});
+
+function isTextCellModalOpen() {
+    return Boolean(els.textCellModal && !els.textCellModal.classList.contains("hidden"));
+}
+
+const textCellEditor = new TxtEditorController({
+    els: {
+        txtEditorCursor: els.textCellCursor,
+        txtUndoBtn: els.textCellUndoBtn,
+        txtRedoBtn: els.textCellRedoBtn,
+        txtFindBtn: els.textCellFindBtn,
+        txtReplaceBtn: els.textCellReplaceBtn,
+        txtGotoBtn: els.textCellGotoBtn,
+        txtWrapBtn: els.textCellWrapBtn,
+        txtLinenumsBtn: els.textCellLinenumsBtn,
+        txtToolsBtn: els.textCellToolsBtn,
+        txtToolsMenu: els.textCellToolsMenu,
+        txtFindBar: els.textCellFindBar,
+        txtFindInput: els.textCellFindInput,
+        txtFindCase: els.textCellFindCase,
+        txtFindWord: els.textCellFindWord,
+        txtFindRegex: els.textCellFindRegex,
+        txtFindCount: els.textCellFindCount,
+        txtFindPrevBtn: els.textCellFindPrevBtn,
+        txtFindNextBtn: els.textCellFindNextBtn,
+        txtFindToggleReplaceBtn: els.textCellFindToggleReplaceBtn,
+        txtFindCloseBtn: els.textCellFindCloseBtn,
+        txtReplaceRow: els.textCellReplaceRow,
+        txtReplaceInput: els.textCellReplaceInput,
+        txtReplaceInSel: els.textCellReplaceInSel,
+        txtReplaceOneBtn: els.textCellReplaceOneBtn,
+        txtReplaceAllBtn: els.textCellReplaceAllBtn,
+        txtReplaceStatus: els.textCellReplaceStatus,
+        txtGotoBar: els.textCellGotoBar,
+        txtGotoInput: els.textCellGotoInput,
+        txtGotoSubmitBtn: els.textCellGotoSubmitBtn,
+        txtGotoCloseBtn: els.textCellGotoCloseBtn,
+        txtGotoHint: els.textCellGotoHint,
+        txtEditorGutter: els.textCellGutter,
+        txtEditorStage: els.textCellStage,
+        txtEditorHighlights: els.textCellHighlights,
+        txtEditorTextarea: els.textCellTextarea
+    },
+    isActive: () => isTextCellModalOpen(),
+    isReadOnly: () => Boolean(state.textCellContext?.readOnly),
+    getFilename: () => `${state.textCellContext?.col?.name || "cell"}.txt`,
+    onChanged: () => updateTextCellModalStats(),
+    onSave: () => {
+        if (!state.textCellContext?.readOnly) {
+            applyTextCellModalEdit();
+        }
+    },
+    onShowBanner: (type, msg) => showBanner(type, msg),
+    readStorage,
+    writeStorage,
+    wrapStorageKey: "datasheet.textCellEditor.wordWrap",
+    lineNumsStorageKey: "datasheet.textCellEditor.showLineNumbers"
 });
 
 const connectionState = {
@@ -2259,7 +2378,8 @@ async function renderSidebar(info) {
                 const btn = document.createElement("button");
                 btn.className = "nav-item";
                 btn.dataset.navKey = `views:${d.id}`;
-                btn.title = d.description || d.sql || d.id;
+                const paramNames = (d.parameters || []).map(p => `:${p.name}`).join(", ");
+                btn.title = [d.description || d.sql || d.id, paramNames ? `Parameters: ${paramNames}` : ""].filter(Boolean).join(" · ");
                 const matBadgeText = d.materialized
                     ? (d.editable && !d.readOnly ? "MAT·RW" : "MAT")
                     : "LIVE";
@@ -2267,7 +2387,8 @@ async function renderSidebar(info) {
                 const modeLabel = (d.definitionMode && d.definitionMode !== "SQL")
                     ? d.definitionMode
                     : (d.kind === "CROSS_SOURCE_SQL" ? "X-SQL" : "VIEW");
-                btn.innerHTML = `<span>${escapeHtml(d.id)}</span><span class="nav-item-badges"><span class="${matBadgeCls}">${matBadgeText}</span><span class="col-type">${escapeHtml(modeLabel)}</span></span>`;
+                const paramBadge = (d.parameters || []).length > 0 ? `<span class="ds-badge">PARAM</span>` : "";
+                btn.innerHTML = `<span>${escapeHtml(d.id)}</span><span class="nav-item-badges">${paramBadge}<span class="${matBadgeCls}">${matBadgeText}</span><span class="col-type">${escapeHtml(modeLabel)}</span></span>`;
                 btn.addEventListener("click", () => void openDerivedTable(d));
                 els.derivedNav.appendChild(btn);
             }
@@ -3132,6 +3253,394 @@ async function openSqlTable(datasourceId, tableName, options = {}) {
     return await reloadActiveViewRows({ restoreScroll });
 }
 
+function extractSqlParamNamesClient(sql) {
+    if (!sql || typeof sql !== "string") return [];
+    const names = [];
+    const seen = new Set();
+    const n = sql.length;
+    let i = 0;
+    while (i < n) {
+        const ch = sql[i];
+        if (ch === "-" && i + 1 < n && sql[i + 1] === "-") {
+            const nl = sql.indexOf("\n", i + 2);
+            i = nl < 0 ? n : nl + 1;
+            continue;
+        }
+        if (ch === "/" && i + 1 < n && sql[i + 1] === "*") {
+            const end = sql.indexOf("*/", i + 2);
+            i = end < 0 ? n : end + 2;
+            continue;
+        }
+        if (ch === "'") {
+            i++;
+            while (i < n) {
+                if (sql[i] === "'") {
+                    if (i + 1 < n && sql[i + 1] === "'") { i += 2; }
+                    else { i++; break; }
+                } else { i++; }
+            }
+            continue;
+        }
+        if (ch === '"' || ch === "`" || ch === "[") {
+            const close = ch === "[" ? "]" : ch;
+            i++;
+            while (i < n) {
+                if (sql[i] === close) {
+                    if (close === '"' && i + 1 < n && sql[i + 1] === '"') { i += 2; }
+                    else { i++; break; }
+                } else { i++; }
+            }
+            continue;
+        }
+        if (ch === ":" && i + 1 < n && sql[i + 1] === ":") {
+            i += 2;
+            continue;
+        }
+        if (ch === ":" && i + 1 < n && /[A-Za-z_]/.test(sql[i + 1])) {
+            let j = i + 2;
+            while (j < n && /[A-Za-z0-9_]/.test(sql[j])) j++;
+            const name = sql.slice(i + 1, j);
+            const lower = name.toLowerCase();
+            if (!seen.has(lower)) {
+                seen.add(lower);
+                names.push(name);
+            }
+            i = j;
+            continue;
+        }
+        i++;
+    }
+    return names;
+}
+
+function getEffectiveViewParameters(derivedSummary) {
+    if (!derivedSummary) return [];
+    const declared = Array.isArray(derivedSummary.parameters) ? derivedSummary.parameters : [];
+    const seen = new Set(declared.map(p => String(p.name || "").toLowerCase()));
+    const merged = [...declared];
+    for (const name of extractSqlParamNamesClient(derivedSummary.sql || "")) {
+        if (!seen.has(name.toLowerCase())) {
+            seen.add(name.toLowerCase());
+            merged.push({ name, type: "STRING", required: true });
+        }
+    }
+    return merged;
+}
+
+function getEffectiveViewParamValues(viewId, params) {
+    const stored = (viewId && state.viewParamValues[viewId]) ? state.viewParamValues[viewId] : {};
+    const out = {};
+    for (const p of params) {
+        const key = p.name;
+        if (stored[key] !== undefined && stored[key] !== null && String(stored[key]) !== "") {
+            out[key] = String(stored[key]);
+        } else if (p.defaultValue !== undefined && p.defaultValue !== null && String(p.defaultValue) !== "") {
+            out[key] = String(p.defaultValue);
+        } else {
+            out[key] = "";
+        }
+    }
+    return out;
+}
+
+function hasAllRequiredViewParams(params, values) {
+    for (const p of params) {
+        if (p.required === false) continue;
+        const val = values ? values[p.name] : null;
+        if (val == null || String(val).trim() === "") {
+            return false;
+        }
+    }
+    return true;
+}
+
+function buildViewParamQuerySuffix(viewId, params, hasExistingQuery = true) {
+    if (!params || params.length === 0) return "";
+    const vals = getEffectiveViewParamValues(viewId, params);
+    const parts = [];
+    for (const p of params) {
+        const v = vals[p.name];
+        if (v != null && String(v) !== "") {
+            parts.push(`${encodeURIComponent(`param.${p.name}`)}=${encodeURIComponent(String(v))}`);
+        }
+    }
+    if (parts.length === 0) return "";
+    return (hasExistingQuery ? "&" : "?") + parts.join("&");
+}
+
+function renderViewParamsBar(derivedSummary) {
+    const params = getEffectiveViewParameters(derivedSummary);
+    if (params.length === 0) {
+        els.paramsBar.classList.add("hidden");
+        return;
+    }
+    const viewId = derivedSummary.id;
+    const vals = getEffectiveViewParamValues(viewId, params);
+    if (!state.viewParamValues[viewId]) {
+        state.viewParamValues[viewId] = { ...vals };
+    }
+    els.paramsBar.classList.remove("hidden");
+    els.paramsBar.innerHTML = "";
+
+    const barLabel = document.createElement("span");
+    barLabel.className = "params-bar-label";
+    barLabel.textContent = "View Params:";
+    els.paramsBar.appendChild(barLabel);
+
+    for (const p of params) {
+        const wrap = document.createElement("div");
+        wrap.className = "param-field";
+        const label = document.createElement("label");
+        label.textContent = `${p.label || p.name}:`;
+        const input = document.createElement("input");
+        input.dataset.viewParam = p.name;
+        input.value = vals[p.name] ?? "";
+        input.placeholder = p.description || p.type || p.name;
+        input.addEventListener("input", () => {
+            if (!state.viewParamValues[viewId]) state.viewParamValues[viewId] = {};
+            state.viewParamValues[viewId][p.name] = input.value;
+        });
+        input.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") {
+                void runActiveParameterizedView(derivedSummary);
+            }
+        });
+        wrap.append(label, input);
+        els.paramsBar.appendChild(wrap);
+    }
+
+    const runBtn = document.createElement("button");
+    runBtn.type = "button";
+    runBtn.id = "view-params-bar-run-btn";
+    runBtn.className = "btn btn-primary";
+    runBtn.textContent = "Run View";
+    runBtn.addEventListener("click", () => void runActiveParameterizedView(derivedSummary));
+    els.paramsBar.appendChild(runBtn);
+
+    const promptBtn = document.createElement("button");
+    promptBtn.type = "button";
+    promptBtn.id = "view-params-bar-prompt-btn";
+    promptBtn.className = "btn btn-secondary";
+    promptBtn.textContent = "Parameters…";
+    promptBtn.addEventListener("click", () => {
+        openViewParamsModal(derivedSummary, { mode: "open" });
+    });
+    els.paramsBar.appendChild(promptBtn);
+}
+
+async function runActiveParameterizedView(derivedSummary, options = {}) {
+    const params = getEffectiveViewParameters(derivedSummary);
+    const vals = getEffectiveViewParamValues(derivedSummary.id, params);
+    if (!hasAllRequiredViewParams(params, vals)) {
+        openViewParamsModal(derivedSummary, { mode: "open", restoreScroll: options.restoreScroll || null });
+        return false;
+    }
+    resetPaginationState();
+    if (derivedSummary.materialized) {
+        const ok = await refreshDerivedDatasource(derivedSummary.id, { paramValues: vals, quiet: true });
+        if (!ok) return false;
+    }
+    return await reloadActiveViewRows({ restoreScroll: options.restoreScroll || null });
+}
+
+function setViewParamsError(msg = "") {
+    if (!els.viewParamsError) return;
+    if (!msg) {
+        els.viewParamsError.textContent = "";
+        els.viewParamsError.classList.add("hidden");
+    } else {
+        els.viewParamsError.textContent = msg;
+        els.viewParamsError.classList.remove("hidden");
+    }
+}
+
+function validateViewParamInput(param, rawStr) {
+    const trimmed = rawStr == null ? "" : String(rawStr).trim();
+    if (trimmed === "") {
+        if (param.required !== false) {
+            return `Parameter '${param.label || param.name}' is required.`;
+        }
+        return null;
+    }
+    const t = String(param.type || "STRING").toUpperCase();
+    if (t === "INTEGER" && !/^-?\d+$/.test(trimmed)) {
+        return `Parameter '${param.label || param.name}' must be an integer.`;
+    }
+    if (t === "DECIMAL" && !Number.isFinite(Number(trimmed))) {
+        return `Parameter '${param.label || param.name}' must be a decimal number.`;
+    }
+    if (t === "BOOLEAN" && !["true", "false", "1", "0", "yes", "no"].includes(trimmed.toLowerCase())) {
+        return `Parameter '${param.label || param.name}' must be true or false.`;
+    }
+    if (t === "UUID" && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmed)) {
+        return `Parameter '${param.label || param.name}' must be a valid UUID.`;
+    }
+    return null;
+}
+
+function openViewParamsModal(derivedSummary, options = {}) {
+    if (!els.viewParamsModal || !derivedSummary) return;
+    const params = getEffectiveViewParameters(derivedSummary);
+    const mode = options.mode || "open";
+    const viewId = derivedSummary.id;
+    const initialVals = getEffectiveViewParamValues(viewId, params);
+
+    state.viewParamsPromptContext = {
+        derivedSummary,
+        params,
+        mode,
+        restoreScroll: options.restoreScroll || null,
+        onConfirm: options.onConfirm || null
+    };
+
+    if (els.viewParamsTitle) {
+        els.viewParamsTitle.textContent = mode === "preview"
+            ? `Preview Parameters · ${viewId}`
+            : `Parameters · View ${viewId}`;
+    }
+    if (els.viewParamsDesc) {
+        els.viewParamsDesc.textContent = derivedSummary.description || "";
+        els.viewParamsDesc.classList.toggle("hidden", !derivedSummary.description);
+    }
+    if (els.viewParamsSubmit) {
+        els.viewParamsSubmit.textContent = mode === "preview" ? "Preview with Parameters" : "Run View";
+    }
+    setViewParamsError("");
+
+    els.viewParamsFields.innerHTML = "";
+    let firstInput = null;
+    for (const p of params) {
+        const field = document.createElement("div");
+        field.className = "view-param-prompt-field";
+
+        const header = document.createElement("div");
+        header.className = "view-param-header";
+
+        const labelEl = document.createElement("label");
+        labelEl.className = "view-param-label-text";
+        labelEl.htmlFor = `vp-input-${p.name}`;
+        labelEl.textContent = p.label || p.name;
+        header.appendChild(labelEl);
+
+        const typeBadge = document.createElement("span");
+        typeBadge.className = "ds-badge";
+        typeBadge.textContent = p.type || "STRING";
+        header.appendChild(typeBadge);
+
+        field.appendChild(header);
+
+        if (p.description) {
+            const hint = document.createElement("div");
+            hint.className = "form-hint";
+            hint.textContent = p.description;
+            field.appendChild(hint);
+        }
+
+        const t = String(p.type || "STRING").toUpperCase();
+        let control;
+        if (t === "BOOLEAN") {
+            control = document.createElement("select");
+            control.id = `vp-input-${p.name}`;
+            for (const [val, text] of [["", "-- Select --"], ["true", "true"], ["false", "false"]]) {
+                const opt = document.createElement("option");
+                opt.value = val;
+                opt.textContent = text;
+                control.appendChild(opt);
+            }
+            control.value = initialVals[p.name] || "";
+        } else if (t === "TEXT") {
+            control = document.createElement("textarea");
+            control.id = `vp-input-${p.name}`;
+            control.rows = 3;
+            control.value = initialVals[p.name] || "";
+            control.placeholder = p.defaultValue ? `Default: ${p.defaultValue}` : `Enter ${p.label || p.name}`;
+        } else {
+            control = document.createElement("input");
+            control.type = "text";
+            control.id = `vp-input-${p.name}`;
+            if (t === "INTEGER") control.inputMode = "numeric";
+            else if (t === "DECIMAL") control.inputMode = "decimal";
+            else if (t === "UUID") control.spellcheck = false;
+            control.value = initialVals[p.name] || "";
+            control.placeholder = p.defaultValue ? `Default: ${p.defaultValue}` : `Enter ${p.label || p.name}`;
+            control.addEventListener("keydown", (e) => {
+                if (e.key === "Enter") {
+                    e.preventDefault();
+                    void submitViewParamsModal();
+                }
+            });
+        }
+        control.dataset.paramName = p.name;
+        if (!firstInput) firstInput = control;
+        field.appendChild(control);
+        els.viewParamsFields.appendChild(field);
+    }
+
+    els.viewParamsModal.classList.remove("hidden");
+    if (firstInput) {
+        firstInput.focus();
+        if (typeof firstInput.select === "function") {
+            firstInput.select();
+        }
+    }
+}
+
+function closeViewParamsModal(submitted = false) {
+    if (!els.viewParamsModal) return;
+    const ctx = state.viewParamsPromptContext;
+    els.viewParamsModal.classList.add("hidden");
+    state.viewParamsPromptContext = null;
+    if (!submitted && ctx && ctx.mode === "open" && state.activeView?.kind === "derived" && state.activeView.id === ctx.derivedSummary.id && !state.schema) {
+        els.gridTitle.textContent = `View: ${ctx.derivedSummary.id}`;
+        updateActiveSubtitle();
+        renderPluginStrip([]);
+        state.rows = [];
+        state.pageInfo = null;
+        els.gridBar.classList.remove("hidden");
+        els.gridHead.innerHTML = "";
+        els.gridBody.innerHTML = `<tr class="grid-empty-row"><td>Enter parameter values above and click Run View.</td></tr>`;
+        els.paginationBar.classList.add("hidden");
+    }
+}
+
+async function submitViewParamsModal() {
+    const ctx = state.viewParamsPromptContext;
+    if (!ctx) return;
+    const { derivedSummary, params, mode, restoreScroll, onConfirm } = ctx;
+    const values = {};
+    for (const p of params) {
+        const el = els.viewParamsFields.querySelector(`[data-param-name="${CSS.escape(p.name)}"]`);
+        const raw = el ? el.value : "";
+        const err = validateViewParamInput(p, raw);
+        if (err) {
+            setViewParamsError(err);
+            el?.focus();
+            return;
+        }
+        values[p.name] = raw;
+    }
+
+    state.viewParamValues[derivedSummary.id] = { ...values };
+    closeViewParamsModal(true);
+
+    if (typeof onConfirm === "function") {
+        await onConfirm(values);
+        return;
+    }
+
+    if (mode === "refresh") {
+        await refreshDerivedDatasource(derivedSummary.id, { paramValues: values });
+        return;
+    }
+
+    renderViewParamsBar(derivedSummary);
+    if (derivedSummary.materialized) {
+        const ok = await refreshDerivedDatasource(derivedSummary.id, { paramValues: values, quiet: true });
+        if (!ok) return;
+    }
+    await reloadActiveViewRows({ restoreScroll });
+}
+
 async function openDerivedTable(derivedSummary, options = {}) {
     closeAllWorkspacePanels();
     if (typeof closeLookupDropdown === "function") closeLookupDropdown();
@@ -3149,8 +3658,31 @@ async function openDerivedTable(derivedSummary, options = {}) {
     const restoreScroll = restoreViewStateOrDefault(state.activeView);
     highlightActiveNav(options.revealNav !== false);
     updateContextualControls();
-    els.paramsBar.classList.add("hidden");
 
+    const params = getEffectiveViewParameters(derivedSummary);
+    if (params.length > 0) {
+        if (options.queryParams && typeof options.queryParams === "object") {
+            const existing = state.viewParamValues[derivedSummary.id] || {};
+            state.viewParamValues[derivedSummary.id] = { ...existing, ...options.queryParams };
+        }
+        renderViewParamsBar(derivedSummary);
+        const vals = getEffectiveViewParamValues(derivedSummary.id, params);
+        const suppliedAllRequiredViaUri = Boolean(
+            options.queryParams
+            && Object.keys(options.queryParams).length > 0
+            && hasAllRequiredViewParams(params, vals)
+        );
+        if (suppliedAllRequiredViaUri) {
+            if (derivedSummary.materialized) {
+                await refreshDerivedDatasource(derivedSummary.id, { paramValues: vals, quiet: true });
+            }
+            return await reloadActiveViewRows({ restoreScroll });
+        }
+        openViewParamsModal(derivedSummary, { mode: "open", restoreScroll });
+        return true;
+    }
+
+    els.paramsBar.classList.add("hidden");
     return await reloadActiveViewRows({ restoreScroll });
 }
 
@@ -3407,16 +3939,31 @@ async function reloadActiveViewRows(options = {}) {
         }
         return true;
     } else if (kind === "derived") {
+        const viewParams = getEffectiveViewParameters(meta);
+        if (viewParams.length > 0) {
+            renderViewParamsBar(meta);
+            const vals = getEffectiveViewParamValues(id, viewParams);
+            if (!hasAllRequiredViewParams(viewParams, vals)) {
+                openViewParamsModal(meta, { mode: "open", restoreScroll });
+                return false;
+            }
+        }
         const qs = buildServerRowsQuery(cursor, true);
-        const rowsPromise = apiJson(`/api/v1/views/${encodeURIComponent(id)}/rows${qs}`, reqMeta(`Load view ${id}`));
+        const paramRowsSuffix = buildViewParamQuerySuffix(id, viewParams, Boolean(qs));
+        const paramSchemaSuffix = buildViewParamQuerySuffix(id, viewParams, false);
+        const rowsPromise = apiJson(`/api/v1/views/${encodeURIComponent(id)}/rows${qs}${paramRowsSuffix}`, reqMeta(`Load view ${id}`));
         const schemaPromise = (preserveSchema && state.schema)
             ? Promise.resolve({ ok: true, data: state.schema })
-            : apiJson(`/api/v1/views/${encodeURIComponent(id)}/schema`, reqMeta(`Load schema for view ${id}`));
+            : apiJson(`/api/v1/views/${encodeURIComponent(id)}/schema${paramSchemaSuffix}`, reqMeta(`Load schema for view ${id}`));
 
         const [schemaRes, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
         if (reqSeq !== state.fetchSeq || isEditingBlocked()) return false;
 
         if (!schemaRes.ok || !rowsRes.ok) {
+            if (rowsRes.status === 400 && rowsRes.data?.code === "MISSING_VIEW_PARAMETERS") {
+                openViewParamsModal(meta, { mode: "open", restoreScroll });
+                return false;
+            }
             if (!schemaRes.networkError && !rowsRes.networkError) {
                 const errPayload = rowsRes.ok ? schemaRes.data : rowsRes.data;
                 const errStatus = rowsRes.ok ? schemaRes.status : rowsRes.status;
@@ -5202,6 +5749,73 @@ function appendCellInputWithOptionalLookup(td, tr, col, inputEl) {
     td.appendChild(wrap);
 }
 
+const TEXT_POPUP_ICON_SVG = `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 3.5H12.5V6.5"/><path d="M6.5 12.5H3.5V9.5"/><path d="M12.5 3.5L8.75 7.25"/><path d="M3.5 12.5L7.25 8.75"/></svg>`;
+
+function isStringAttributeColumn(col) {
+    const t = String(col?.datasheetType || "").toUpperCase();
+    return t === "STRING" || t === "TEXT" || t === "UNKNOWN";
+}
+
+function defaultTooltipForCellInput(col) {
+    const customDef = getCustomTypeDef(col?.customType);
+    return customDef?.inputHint || customDef?.description || "";
+}
+
+function applyStringValueToCellInput(input, rawVal, col = null) {
+    if (!input) return;
+    const str = rawVal == null ? "" : String(rawVal);
+    input.dataset.rawValue = str;
+    if (/[\r\n]/.test(str)) {
+        input.value = str.replace(/\r?\n/g, " ⏎ ");
+        input.readOnly = true;
+        input.classList.add("is-multiline");
+        input.title = "Multi-line text — click the popup text editor button (or press F2) to edit";
+    } else {
+        input.value = str;
+        input.readOnly = false;
+        input.classList.remove("is-multiline");
+        input.title = defaultTooltipForCellInput(col);
+    }
+}
+
+function attachCellTextPopupButton(td, col, input, openFn) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "cell-text-edit-btn";
+    btn.tabIndex = -1;
+    btn.innerHTML = TEXT_POPUP_ICON_SVG;
+    btn.title = `Edit ${col.name} in text editor popup (F2)`;
+    btn.setAttribute("aria-label", `Edit ${col.name} in text editor popup`);
+    btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openFn();
+    });
+    input.addEventListener("keydown", (e) => {
+        if (e.key === "F2" || (e.altKey && e.key === "Enter")) {
+            e.preventDefault();
+            e.stopPropagation();
+            openFn();
+        }
+    });
+    input.addEventListener("dblclick", (e) => {
+        if (input.classList.contains("is-multiline")) {
+            e.preventDefault();
+            openFn();
+        }
+    });
+
+    const existingWrap = td.querySelector(".cell-lookup-wrap, .cell-uuid-wrap");
+    if (existingWrap) {
+        existingWrap.appendChild(btn);
+    } else {
+        const wrap = document.createElement("div");
+        wrap.className = "cell-text-wrap";
+        input.replaceWith(wrap);
+        wrap.append(input, btn);
+    }
+}
+
 function renderGridBody() {
     const schema = state.schema;
     if (!schema) return;
@@ -5445,10 +6059,19 @@ function renderGridBody() {
                 if (customDef?.inputHint || customDef?.description) {
                     input.title = customDef.inputHint || customDef.description;
                 }
-                input.value = displayVal ?? "";
-                input.dataset.original = val ?? "";
+                const isStrCol = isStringAttributeColumn(col);
+                const rawOriginal = val == null ? "" : String(val);
+                const rawDisplay = displayVal == null ? "" : String(displayVal);
+                input.dataset.original = rawOriginal;
+                if (isStrCol) {
+                    applyStringValueToCellInput(input, rawDisplay, col);
+                } else {
+                    input.value = rawDisplay;
+                }
                 input.addEventListener("focus", () => setActiveCell(tr, td, rowIdx, col.name, false));
                 input.addEventListener("input", () => {
+                    if (isStrCol && input.readOnly) return;
+                    if (isStrCol) input.dataset.rawValue = input.value;
                     const key = `${pkVal}::${col.name}`;
                     if (input.value === input.dataset.original) {
                         state.dirtyEdits.delete(key);
@@ -5473,15 +6096,42 @@ function renderGridBody() {
                         e.preventDefault();
                         focusGridCell(rowIdx + 1, col.name);
                     } else if (e.key === "Escape") {
-                        if (input.value !== input.dataset.original) {
-                            input.value = input.dataset.original;
-                            input.dispatchEvent(new Event("input"));
+                        const curRaw = isStrCol ? (input.dataset.rawValue ?? input.value) : input.value;
+                        if (curRaw !== input.dataset.original) {
+                            if (isStrCol) {
+                                const key = `${pkVal}::${col.name}`;
+                                state.dirtyEdits.delete(key);
+                                td.classList.remove("dirty");
+                                applyStringValueToCellInput(input, input.dataset.original, col);
+                                updateCommitButton();
+                                updateGridStats(visibleRows);
+                            } else {
+                                input.value = input.dataset.original;
+                                input.dispatchEvent(new Event("input"));
+                            }
                         } else {
                             input.blur();
                         }
                     }
                 });
                 appendCellInputWithOptionalLookup(td, tr, col, input);
+                if (isStrCol) {
+                    attachCellTextPopupButton(td, col, input, () => {
+                        setActiveCell(tr, td, rowIdx, col.name, false);
+                        const latest = editKey && state.dirtyEdits.has(editKey)
+                            ? state.dirtyEdits.get(editKey).value
+                            : val;
+                        openTextCellModal({
+                            pkVal,
+                            col,
+                            value: latest == null ? "" : String(latest),
+                            originalValue: rawOriginal,
+                            readOnly: false,
+                            td,
+                            input
+                        });
+                    });
+                }
             } else if ((isEndpoints || isRestOps) && col.name === "method") {
                 const badge = document.createElement("span");
                 badge.className = `method-badge ${val || "GET"}`;
@@ -5491,8 +6141,25 @@ function renderGridBody() {
                 td.classList.add("cell-readonly");
                 const text = val == null ? "" : (typeof val === "object" ? JSON.stringify(val) : String(val));
                 td.textContent = text;
-                td.title = text;
+                td.title = isStringAttributeColumn(col)
+                    ? (text ? `${text}\n(Double-click to view in text editor)` : "Double-click to view in text editor")
+                    : text;
                 td.addEventListener("click", () => setActiveCell(tr, td, rowIdx, col.name, false));
+                if (isStringAttributeColumn(col)) {
+                    td.classList.add("cell-readonly-string");
+                    td.addEventListener("dblclick", () => {
+                        setActiveCell(tr, td, rowIdx, col.name, false);
+                        openTextCellModal({
+                            pkVal,
+                            col,
+                            value: text,
+                            originalValue: text,
+                            readOnly: true,
+                            td,
+                            input: null
+                        });
+                    });
+                }
             }
             tr.appendChild(td);
         }
@@ -5725,10 +6392,17 @@ function renderPendingInsertRow(pending, schema, showTryCol, navRowIdx, visibleR
             } else if (col.datasheetType === "UUID") {
                 input.spellcheck = false;
             }
+            const isStrCol = isStringAttributeColumn(col);
             input.placeholder = placeholderForNewCell(col);
-            input.value = val ?? "";
+            if (isStrCol) {
+                applyStringValueToCellInput(input, val == null ? "" : String(val), col);
+            } else {
+                input.value = val ?? "";
+            }
             input.addEventListener("focus", () => setActiveCell(tr, td, navRowIdx, col.name, true));
             input.addEventListener("input", () => {
+                if (isStrCol && input.readOnly) return;
+                if (isStrCol) input.dataset.rawValue = input.value;
                 pending.values[col.name] = input.value;
                 if (input.value !== "") {
                     pending.touched.add(col.name);
@@ -5754,15 +6428,42 @@ function renderPendingInsertRow(pending, schema, showTryCol, navRowIdx, visibleR
                     e.preventDefault();
                     focusGridCell(navRowIdx + 1, col.name);
                 } else if (e.key === "Escape") {
-                    if (input.value !== "") {
-                        input.value = "";
-                        input.dispatchEvent(new Event("input"));
+                    const curRaw = isStrCol ? (input.dataset.rawValue ?? input.value) : input.value;
+                    if (curRaw !== "") {
+                        if (isStrCol) {
+                            pending.values[col.name] = "";
+                            pending.touched.delete(col.name);
+                            td.classList.remove("dirty");
+                            applyStringValueToCellInput(input, "", col);
+                            updateCommitButton();
+                            updateGridStats(visibleRows);
+                            syncTrailingBlankRowDom(pending, visibleRows);
+                        } else {
+                            input.value = "";
+                            input.dispatchEvent(new Event("input"));
+                        }
                     } else {
                         input.blur();
                     }
                 }
             });
             appendCellInputWithOptionalLookup(td, tr, col, input);
+            if (isStrCol) {
+                attachCellTextPopupButton(td, col, input, () => {
+                    setActiveCell(tr, td, navRowIdx, col.name, true);
+                    const latest = pending.values[col.name];
+                    openTextCellModal({
+                        pkVal: null,
+                        col,
+                        pendingInsert: pending,
+                        value: latest == null ? "" : String(latest),
+                        originalValue: "",
+                        readOnly: false,
+                        td,
+                        input
+                    });
+                });
+            }
             if (col.primaryKey && col.datasheetType === "UUID") {
                 const genBtn = document.createElement("button");
                 genBtn.type = "button";
@@ -6356,6 +7057,172 @@ function openJsonCellModal(pkVal, col, val, td, chip, pendingInsert = null) {
     els.modalCommitBtn.textContent = "Stage JSON Edit";
     els.modalCommitBtn.classList.toggle("hidden", !editable);
     openWorkspacePanel(els.codeModal);
+}
+
+function updateTextCellModalStats() {
+    if (!els.textCellStats || !els.textCellTextarea) return;
+    const current = els.textCellTextarea.value || "";
+    const lineCount = current.length === 0 ? 0 : current.split(/\r?\n/).length;
+    const chars = current.length;
+    const ctx = state.textCellContext;
+    const dirty = Boolean(ctx && !ctx.readOnly && current !== (ctx.initialValue ?? ""));
+    els.textCellStats.textContent = `${lineCount} line${lineCount === 1 ? "" : "s"} · ${chars} chars${dirty ? " · Modified" : ""}`;
+}
+
+const TEXT_CELL_MODAL_MIN_W = 480;
+const TEXT_CELL_MODAL_MIN_H = 360;
+const TEXT_CELL_WIDTH_STORAGE_KEY = "datasheet.textCellModal.width";
+const TEXT_CELL_HEIGHT_STORAGE_KEY = "datasheet.textCellModal.height";
+let suppressTextCellBackdropClose = false;
+
+function clampTextCellModalWidth(w) {
+    const maxW = Math.max(TEXT_CELL_MODAL_MIN_W, Math.floor(window.innerWidth * 0.96));
+    return Math.round(Math.max(TEXT_CELL_MODAL_MIN_W, Math.min(maxW, Number(w) || 0)));
+}
+
+function clampTextCellModalHeight(h) {
+    const maxH = Math.max(TEXT_CELL_MODAL_MIN_H, Math.floor(window.innerHeight * 0.94));
+    return Math.round(Math.max(TEXT_CELL_MODAL_MIN_H, Math.min(maxH, Number(h) || 0)));
+}
+
+function applyTextCellModalSize(widthPx, heightPx, { persist = false } = {}) {
+    const card = els.textCellModalCard;
+    if (!card) return;
+    if (widthPx != null) {
+        const w = clampTextCellModalWidth(widthPx);
+        card.style.width = `${w}px`;
+        if (persist) writeStorage(TEXT_CELL_WIDTH_STORAGE_KEY, String(w));
+    }
+    if (heightPx != null) {
+        const h = clampTextCellModalHeight(heightPx);
+        card.style.height = `${h}px`;
+        if (persist) writeStorage(TEXT_CELL_HEIGHT_STORAGE_KEY, String(h));
+    }
+    if (isTextCellModalOpen()) {
+        textCellEditor.syncHighlightBoxSize();
+        textCellEditor.renderGutter();
+    }
+}
+
+function restoreTextCellModalSize() {
+    const card = els.textCellModalCard;
+    if (!card) return;
+    const savedW = Number(readStorage(TEXT_CELL_WIDTH_STORAGE_KEY, ""));
+    const savedH = Number(readStorage(TEXT_CELL_HEIGHT_STORAGE_KEY, ""));
+    card.style.width = Number.isFinite(savedW) && savedW > 0 ? `${clampTextCellModalWidth(savedW)}px` : "";
+    card.style.height = Number.isFinite(savedH) && savedH > 0 ? `${clampTextCellModalHeight(savedH)}px` : "";
+}
+
+function resetTextCellModalSize() {
+    const card = els.textCellModalCard;
+    if (!card) return;
+    card.style.width = "";
+    card.style.height = "";
+    writeStorage(TEXT_CELL_WIDTH_STORAGE_KEY, "");
+    writeStorage(TEXT_CELL_HEIGHT_STORAGE_KEY, "");
+    if (isTextCellModalOpen()) {
+        textCellEditor.syncHighlightBoxSize();
+        textCellEditor.renderGutter();
+    }
+}
+
+function openTextCellModal({ pkVal = null, col, pendingInsert = null, value = "", originalValue = "", readOnly = false, td = null, input = null }) {
+    if (!els.textCellModal || !els.textCellTextarea) return;
+    if (typeof closeLookupDropdown === "function") closeLookupDropdown();
+    restoreTextCellModalSize();
+    const initialValue = value == null ? "" : String(value);
+    const effectiveRo = Boolean(readOnly);
+    state.textCellContext = {
+        pkVal,
+        col,
+        pendingInsert,
+        initialValue,
+        originalValue: originalValue == null ? "" : String(originalValue),
+        readOnly: effectiveRo,
+        td,
+        input
+    };
+    const typeLabel = col?.customType ? `${col.customType} (${col.datasheetType})` : (col?.datasheetType || "STRING");
+    const rowLabel = pendingInsert ? "New Row" : `Row ${pkVal ?? "-"}`;
+    if (els.textCellModalTitle) {
+        els.textCellModalTitle.textContent = effectiveRo
+            ? `${col?.name || "String"} (${typeLabel} · ${rowLabel} · Read-Only)`
+            : `${col?.name || "String"} (${typeLabel} · ${rowLabel})`;
+    }
+    if (els.textCellApplyBtn) {
+        els.textCellApplyBtn.classList.toggle("hidden", effectiveRo);
+    }
+    if (els.textCellCancelBtn) {
+        els.textCellCancelBtn.textContent = effectiveRo ? "Close" : "Cancel";
+    }
+    if (els.textCellFooterHint) {
+        els.textCellFooterHint.textContent = effectiveRo
+            ? "Read-only string inspection (Find, Go to Line, Copy & Download available)."
+            : "Stages edit into the grid cell (Cmd/Ctrl+S to apply).";
+    }
+    els.textCellModal.classList.remove("hidden");
+    textCellEditor.load(initialValue);
+    updateTextCellModalStats();
+    window.requestAnimationFrame(() => {
+        if (isTextCellModalOpen()) {
+            textCellEditor.syncControls();
+            els.textCellTextarea.focus();
+        }
+    });
+}
+
+function closeTextCellModal({ restoreFocus = true } = {}) {
+    if (!els.textCellModal) return;
+    const prevInput = state.textCellContext?.input;
+    els.textCellModal.classList.add("hidden");
+    textCellEditor.clear();
+    state.textCellContext = null;
+    if (restoreFocus && prevInput && prevInput.isConnected) {
+        prevInput.focus();
+    }
+}
+
+function applyTextCellModalEdit() {
+    const ctx = state.textCellContext;
+    if (!ctx || ctx.readOnly || !els.textCellTextarea) return;
+    const nextVal = els.textCellTextarea.value;
+    const { pkVal, col, pendingInsert, originalValue, td, input } = ctx;
+    if (pendingInsert) {
+        pendingInsert.values[col.name] = nextVal;
+        if (nextVal !== "") {
+            pendingInsert.touched.add(col.name);
+        } else {
+            pendingInsert.touched.delete(col.name);
+        }
+        if (td && td.isConnected) {
+            td.classList.toggle("dirty", nextVal !== "");
+        }
+        if (input && input.isConnected) {
+            applyStringValueToCellInput(input, nextVal, col);
+        }
+        updateCommitButton();
+        updateGridStats(getProcessedRows());
+        syncTrailingBlankRowDom(pendingInsert);
+    } else {
+        const key = `${pkVal}::${col.name}`;
+        if (nextVal === originalValue) {
+            state.dirtyEdits.delete(key);
+            if (td && td.isConnected) {
+                td.classList.remove("dirty");
+            }
+        } else {
+            state.dirtyEdits.set(key, { pk: pkVal, col: col.name, value: nextVal });
+            if (td && td.isConnected) {
+                td.classList.add("dirty");
+            }
+        }
+        if (input && input.isConnected) {
+            applyStringValueToCellInput(input, nextVal, col);
+        }
+        updateCommitButton();
+        updateGridStats(getProcessedRows());
+    }
+    closeTextCellModal({ restoreFocus: true });
 }
 
 async function openOpenApiModal() {
@@ -9418,6 +10285,7 @@ async function openCreateDerivedModal() {
     }
     const firstAlias = els.deriveInputsList.querySelector(".derive-in-alias")?.value || "src";
     els.deriveSql.value = `SELECT * FROM ${firstAlias}`;
+    if (els.deriveParamsList) els.deriveParamsList.innerHTML = "";
     els.derivePk.value = "";
     els.deriveDescription.value = "";
     els.deriveMaterialized.checked = false;
@@ -9458,6 +10326,12 @@ async function openEditDerivedModal(derivedSummary) {
         await addDeriveInputRow({});
     }
     els.deriveSql.value = derivedSummary.sql || "";
+    if (els.deriveParamsList) {
+        els.deriveParamsList.innerHTML = "";
+        for (const p of derivedSummary.parameters || []) {
+            addDeriveParamRow(p);
+        }
+    }
     els.derivePk.value = derivedSummary.primaryKeyColumn || "";
     els.deriveDescription.value = derivedSummary.description || "";
     els.deriveMaterialized.checked = Boolean(derivedSummary.materialized);
@@ -9519,6 +10393,111 @@ async function renameDerivedView() {
     showBanner("ok", `Renamed View '${editingId}' to '${finalId}' (${refsTotal} internal reference(s) updated).`);
 }
 
+function addDeriveParamRow(param = {}) {
+    if (!els.deriveParamsList) return;
+    const row = document.createElement("div");
+    row.className = "derive-param-row";
+
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.className = "derive-param-name";
+    nameInput.placeholder = "param_name";
+    nameInput.value = param.name || "";
+    nameInput.setAttribute("aria-label", "Parameter name");
+
+    const typeSelect = document.createElement("select");
+    typeSelect.className = "derive-param-type";
+    typeSelect.setAttribute("aria-label", "Parameter type");
+    for (const t of ["STRING", "TEXT", "INTEGER", "DECIMAL", "BOOLEAN", "DATE", "TIMESTAMP", "UUID"]) {
+        const opt = document.createElement("option");
+        opt.value = t;
+        opt.textContent = t;
+        typeSelect.appendChild(opt);
+    }
+    typeSelect.value = (param.type || "STRING").toUpperCase();
+
+    const labelInput = document.createElement("input");
+    labelInput.type = "text";
+    labelInput.className = "derive-param-label";
+    labelInput.placeholder = "Prompt label (opt)";
+    labelInput.value = param.label || "";
+    labelInput.setAttribute("aria-label", "Parameter label");
+
+    const defaultInput = document.createElement("input");
+    defaultInput.type = "text";
+    defaultInput.className = "derive-param-default";
+    defaultInput.placeholder = "Default (opt)";
+    defaultInput.value = param.defaultValue ?? "";
+    defaultInput.setAttribute("aria-label", "Parameter default value");
+
+    const reqLabel = document.createElement("label");
+    reqLabel.className = "derive-param-req-label";
+    reqLabel.title = "Require a value when opening or invoking this View";
+    const reqCb = document.createElement("input");
+    reqCb.type = "checkbox";
+    reqCb.className = "derive-param-required";
+    reqCb.checked = param.required !== false;
+    reqLabel.append(reqCb, "Req");
+
+    const rmBtn = document.createElement("button");
+    rmBtn.type = "button";
+    rmBtn.className = "btn-danger-mini";
+    rmBtn.textContent = "×";
+    rmBtn.title = "Remove parameter";
+    rmBtn.addEventListener("click", () => row.remove());
+
+    row.append(nameInput, typeSelect, labelInput, defaultInput, reqLabel, rmBtn);
+    els.deriveParamsList.appendChild(row);
+}
+
+function readDeriveParameters() {
+    if (!els.deriveParamsList) return [];
+    const params = [];
+    const seen = new Set();
+    for (const row of els.deriveParamsList.querySelectorAll(".derive-param-row")) {
+        let name = (row.querySelector(".derive-param-name")?.value || "").trim();
+        if (name.startsWith(":")) name = name.slice(1).trim();
+        if (!name || seen.has(name.toLowerCase())) continue;
+        seen.add(name.toLowerCase());
+        const type = row.querySelector(".derive-param-type")?.value || "STRING";
+        const label = (row.querySelector(".derive-param-label")?.value || "").trim() || null;
+        const defaultRaw = row.querySelector(".derive-param-default")?.value ?? "";
+        const defaultValue = defaultRaw === "" ? null : defaultRaw;
+        const required = Boolean(row.querySelector(".derive-param-required")?.checked);
+        params.push({ name, type, label, defaultValue, required });
+    }
+    return params;
+}
+
+async function detectDeriveParametersFromQuery() {
+    setDeriveError("");
+    const payload = readDerivedPayload();
+    let sql = payload.sql;
+    if (payload.definitionMode !== "SQL") {
+        const compiled = await compileActiveModeIntoPayload(payload);
+        if (!compiled.ok) {
+            setDeriveError(compiled.error);
+            return;
+        }
+        sql = compiled.payload.sql;
+    }
+    const found = extractSqlParamNamesClient(sql);
+    const existing = new Set(readDeriveParameters().map(p => p.name.toLowerCase()));
+    let added = 0;
+    for (const name of found) {
+        if (!existing.has(name.toLowerCase())) {
+            addDeriveParamRow({ name, type: "STRING", required: true });
+            existing.add(name.toLowerCase());
+            added++;
+        }
+    }
+    if (found.length === 0) {
+        showBanner("ok", "No :parameter placeholders found in query.");
+    } else if (added > 0) {
+        showBanner("ok", `Added ${added} parameter(s) detected from query.`);
+    }
+}
+
 function readDerivedPayload() {
     const id = els.deriveId.value.trim();
     const kind = els.deriveKind.value;
@@ -9544,6 +10523,7 @@ function readDerivedPayload() {
         definitionMode: mode,
         graph: mode === "GRAPH" ? deriveGraphEditor.getSpec() : null,
         qbe: mode === "QBE" ? deriveQbeEditor.getSpec() : null,
+        parameters: readDeriveParameters(),
         primaryKeyColumn: els.derivePk.value.trim() || null,
         materialized: Boolean(els.deriveMaterialized.checked),
         editable: Boolean(els.deriveMaterialized.checked && els.deriveEditable.checked && !els.deriveReadonly.checked),
@@ -9595,23 +10575,14 @@ async function compileActiveModeIntoPayload(payload) {
     };
 }
 
-async function previewDerivedDatasource() {
-    setDeriveError("");
-    const rawPayload = readDerivedPayload();
-    if (!rawPayload.id) rawPayload.id = "preview-temp";
-    const compiled = await compileActiveModeIntoPayload(rawPayload);
-    if (!compiled.ok) {
-        setDeriveError(compiled.error);
-        return;
-    }
-    const payload = compiled.payload;
+async function runPreviewDerivedWithParams(payload, paramValues = {}) {
     els.derivePreviewBox.classList.remove("hidden");
     els.derivePreviewBox.innerHTML = `<span class="form-hint">Running derivation preview…</span>`;
     const res = await apiJson("/api/v1/views/preview", {
         method: "POST",
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, paramValues }),
         actionLabel: "Preview view",
-        retryFn: () => previewDerivedDatasource(),
+        retryFn: () => runPreviewDerivedWithParams(payload, paramValues),
         isMutation: false
     });
     if (!res.ok) {
@@ -9624,6 +10595,34 @@ async function previewDerivedDatasource() {
         <div><strong>Preview:</strong> ${total} row(s), ${cols.length} column(s)${rows.length > 5 ? " (showing first 5)" : ""}</div>
         <div style="overflow-x:auto">${renderPreviewTableHtml(cols, rows, 5)}</div>
     `;
+}
+
+async function previewDerivedDatasource() {
+    setDeriveError("");
+    const rawPayload = readDerivedPayload();
+    if (!rawPayload.id) rawPayload.id = "preview-temp";
+    const compiled = await compileActiveModeIntoPayload(rawPayload);
+    if (!compiled.ok) {
+        setDeriveError(compiled.error);
+        return;
+    }
+    const payload = compiled.payload;
+    const params = getEffectiveViewParameters(payload);
+    if (params.length > 0) {
+        const vals = getEffectiveViewParamValues(payload.id, params);
+        if (!hasAllRequiredViewParams(params, vals)) {
+            openViewParamsModal(payload, {
+                mode: "preview",
+                onConfirm: async (entered) => {
+                    await runPreviewDerivedWithParams(payload, entered);
+                }
+            });
+            return;
+        }
+        await runPreviewDerivedWithParams(payload, vals);
+        return;
+    }
+    await runPreviewDerivedWithParams(payload, {});
 }
 
 async function submitDerivedDatasource() {
@@ -9640,17 +10639,19 @@ async function submitDerivedDatasource() {
         return;
     }
     const payload = compiled.payload;
+    const params = getEffectiveViewParameters(payload);
+    const paramValues = params.length > 0 ? getEffectiveViewParamValues(payload.id, params) : {};
     const res = editingId
         ? await apiJson(`/api/v1/views/${encodeURIComponent(editingId)}`, {
             method: "PATCH",
-            body: JSON.stringify({ ...payload, refresh: true }),
+            body: JSON.stringify({ ...payload, refresh: true, paramValues }),
             actionLabel: `Update view ${editingId}`,
             retryFn: () => submitDerivedDatasource(),
             isMutation: true
         })
         : await apiJson("/api/v1/views", {
             method: "POST",
-            body: JSON.stringify({ ...payload, refresh: true }),
+            body: JSON.stringify({ ...payload, refresh: true, paramValues }),
             actionLabel: `Create view ${payload.id}`,
             retryFn: () => submitDerivedDatasource(),
             isMutation: true
@@ -9671,18 +10672,34 @@ async function submitDerivedDatasource() {
         : `Created view '${res.data.id}'.`);
 }
 
-async function refreshDerivedDatasource(id) {
+async function refreshDerivedDatasource(id, options = {}) {
+    const derivedSummary = (state.cellInfo?.derivedDatasources || []).find(d => d.id === id)
+        || (state.activeView?.kind === "derived" && state.activeView.id === id ? state.activeView.meta : null);
+    const viewParams = getEffectiveViewParameters(derivedSummary);
+    let paramValues = options.paramValues || null;
+    if (!paramValues && viewParams.length > 0) {
+        paramValues = getEffectiveViewParamValues(id, viewParams);
+        if (!hasAllRequiredViewParams(viewParams, paramValues)) {
+            openViewParamsModal(derivedSummary, { mode: "refresh" });
+            return false;
+        }
+    }
     const res = await apiJson(`/api/v1/views/${encodeURIComponent(id)}/refresh`, {
         method: "POST",
+        body: paramValues ? JSON.stringify({ paramValues }) : undefined,
         actionLabel: `Recompute view ${id}`,
-        retryFn: () => refreshDerivedDatasource(id),
+        retryFn: () => refreshDerivedDatasource(id, options),
         isMutation: true
     });
     if (!res.ok) {
+        if (res.status === 400 && res.data?.code === "MISSING_VIEW_PARAMETERS" && derivedSummary) {
+            openViewParamsModal(derivedSummary, { mode: "refresh" });
+            return false;
+        }
         if (!res.networkError) {
             showBanner("error", `Failed to recompute view '${id}': ${res.data?.error || res.status}`);
         }
-        return;
+        return false;
     }
     await loadCellInfo();
     if (state.activeView && state.activeView.kind === "derived" && state.activeView.id === id) {
@@ -9691,9 +10708,14 @@ async function refreshDerivedDatasource(id) {
             state.activeView.meta = updated;
             state.activeView.table = updated.id;
         }
-        await reloadActiveViewRows();
+        if (!options.quiet) {
+            await reloadActiveViewRows();
+        }
     }
-    showBanner("ok", `Recomputed view '${id}' (${res.data.lastRowCount ?? 0} row(s)).`);
+    if (!options.quiet) {
+        showBanner("ok", `Recomputed view '${id}' (${res.data.lastRowCount ?? 0} row(s)).`);
+    }
+    return true;
 }
 
 async function deleteDerivedDatasource(id) {
@@ -12503,6 +13525,23 @@ document.addEventListener("keydown", (e) => {
         }
         return;
     }
+    if (isTextCellModalOpen()) {
+        if (textCellEditor.handleGlobalKeyDown(e)) {
+            return;
+        }
+        if (e.key === "Escape") {
+            e.preventDefault();
+            closeTextCellModal();
+        }
+        return;
+    }
+    if (els.viewParamsModal && !els.viewParamsModal.classList.contains("hidden")) {
+        if (e.key === "Escape") {
+            e.preventDefault();
+            closeViewParamsModal(false);
+        }
+        return;
+    }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
         if (isTxtEditorActive()) {
@@ -12515,7 +13554,7 @@ document.addEventListener("keydown", (e) => {
         return;
     }
     const anyOverlayModalOpen = [
-        els.addColModal, els.connectionModal, els.authModal
+        els.addColModal, els.connectionModal, els.authModal, els.textCellModal, els.viewParamsModal
     ].some(m => m && !m.classList.contains("hidden"));
     const anyModalOpen = anyOverlayModalOpen || isWorkspacePanelOpen();
     if (!anyModalOpen && isTxtEditorActive() && txtEditor.handleGlobalKeyDown(e)) {
@@ -12687,11 +13726,109 @@ if (els.deriveSql) {
 if (els.deriveMaterialized) els.deriveMaterialized.addEventListener("change", syncDeriveKindAndEditableUi);
 if (els.deriveReadonly) els.deriveReadonly.addEventListener("change", syncDeriveKindAndEditableUi);
 if (els.deriveAddInputBtn) els.deriveAddInputBtn.addEventListener("click", () => void addDeriveInputRow({}));
+if (els.deriveAddParamBtn) els.deriveAddParamBtn.addEventListener("click", () => addDeriveParamRow({}));
+if (els.deriveDetectParamsBtn) els.deriveDetectParamsBtn.addEventListener("click", () => void detectDeriveParametersFromQuery());
 if (els.derivePreviewBtn) els.derivePreviewBtn.addEventListener("click", () => void previewDerivedDatasource());
 if (els.deriveSubmit) els.deriveSubmit.addEventListener("click", () => void submitDerivedDatasource());
 if (els.deriveDeleteBtn) {
     els.deriveDeleteBtn.addEventListener("click", () => {
         if (state.deriveEditingId) void deleteDerivedDatasource(state.deriveEditingId);
+    });
+}
+
+// String cell popup text editor modal events
+if (els.textCellClose) els.textCellClose.addEventListener("click", () => closeTextCellModal());
+if (els.textCellCancelBtn) els.textCellCancelBtn.addEventListener("click", () => closeTextCellModal());
+if (els.textCellApplyBtn) els.textCellApplyBtn.addEventListener("click", () => applyTextCellModalEdit());
+if (els.textCellModal) {
+    els.textCellModal.addEventListener("click", (e) => {
+        if (suppressTextCellBackdropClose) return;
+        if (e.target === els.textCellModal) closeTextCellModal();
+    });
+}
+if (els.textCellModalCard) {
+    els.textCellModalCard.querySelectorAll("[data-resize-dir]").forEach((handleEl) => {
+        handleEl.addEventListener("pointerdown", (e) => {
+            if (e.button !== 0 || !els.textCellModalCard) return;
+            const dir = handleEl.dataset.resizeDir || "";
+            if (!dir) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const startX = e.clientX;
+            const startY = e.clientY;
+            const rect = els.textCellModalCard.getBoundingClientRect();
+            const startW = rect.width;
+            const startH = rect.height;
+            const hasE = dir.includes("e");
+            const hasW = dir.includes("w");
+            const hasS = dir.includes("s");
+            const hasN = dir.includes("n");
+            let latestW = hasE || hasW ? startW : null;
+            let latestH = hasS || hasN ? startH : null;
+
+            suppressTextCellBackdropClose = true;
+            els.textCellModal?.classList.add("is-resizing");
+
+            const onMove = (ev) => {
+                const dx = ev.clientX - startX;
+                const dy = ev.clientY - startY;
+                if (hasE) latestW = startW + dx * 2;
+                else if (hasW) latestW = startW - dx * 2;
+                if (hasS) latestH = startH + dy * 2;
+                else if (hasN) latestH = startH - dy * 2;
+                applyTextCellModalSize(latestW, latestH, { persist: false });
+            };
+            const onUp = () => {
+                window.removeEventListener("pointermove", onMove);
+                window.removeEventListener("pointerup", onUp);
+                window.removeEventListener("pointercancel", onUp);
+                els.textCellModal?.classList.remove("is-resizing");
+                applyTextCellModalSize(latestW, latestH, { persist: true });
+                window.setTimeout(() => {
+                    suppressTextCellBackdropClose = false;
+                }, 0);
+            };
+            window.addEventListener("pointermove", onMove);
+            window.addEventListener("pointerup", onUp);
+            window.addEventListener("pointercancel", onUp);
+        });
+    });
+}
+if (els.textCellResizeHandle) {
+    els.textCellResizeHandle.addEventListener("dblclick", (e) => {
+        e.preventDefault();
+        resetTextCellModalSize();
+    });
+    els.textCellResizeHandle.addEventListener("keydown", (e) => {
+        if (!els.textCellModalCard) return;
+        const rect = els.textCellModalCard.getBoundingClientRect();
+        const step = e.shiftKey ? 48 : 20;
+        if (e.key === "ArrowRight") {
+            e.preventDefault();
+            applyTextCellModalSize(rect.width + step, null, { persist: true });
+        } else if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            applyTextCellModalSize(rect.width - step, null, { persist: true });
+        } else if (e.key === "ArrowDown") {
+            e.preventDefault();
+            applyTextCellModalSize(null, rect.height + step, { persist: true });
+        } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            applyTextCellModalSize(null, rect.height - step, { persist: true });
+        } else if (e.key === "Enter") {
+            e.preventDefault();
+            resetTextCellModalSize();
+        }
+    });
+}
+
+// Parameterized view prompt modal events
+if (els.viewParamsClose) els.viewParamsClose.addEventListener("click", () => closeViewParamsModal(false));
+if (els.viewParamsCancel) els.viewParamsCancel.addEventListener("click", () => closeViewParamsModal(false));
+if (els.viewParamsSubmit) els.viewParamsSubmit.addEventListener("click", () => void submitViewParamsModal());
+if (els.viewParamsModal) {
+    els.viewParamsModal.addEventListener("click", (e) => {
+        if (e.target === els.viewParamsModal) closeViewParamsModal(false);
     });
 }
 
@@ -13911,6 +15048,13 @@ if (els.sidebarResizer) {
 
 window.addEventListener("resize", () => {
     applySidebarWidth(state.sidebarWidth, { persist: false });
+    if (isTextCellModalOpen() && els.textCellModalCard) {
+        const w = els.textCellModalCard.style.width ? parseFloat(els.textCellModalCard.style.width) : null;
+        const h = els.textCellModalCard.style.height ? parseFloat(els.textCellModalCard.style.height) : null;
+        if (w != null || h != null) {
+            applyTextCellModalSize(w, h, { persist: false });
+        }
+    }
 });
 
 applySidebarWidth(state.sidebarWidth, { persist: false });
@@ -14863,7 +16007,7 @@ async function openDatasourceTarget(dsIdArg, tableArg = null, options = {}) {
             if (viewsList.length === 0) {
                 return { ok: false, error: "No views are defined in this Datasheet yet." };
             }
-            const loaded = await openDerivedTable(viewsList[0], { displayUri });
+            const loaded = await openDerivedTable(viewsList[0], { displayUri, queryParams });
             return { ok: Boolean(loaded) };
         }
         const derived = viewsList.find(d => String(d.id).toLowerCase() === table.toLowerCase());
@@ -14874,7 +16018,7 @@ async function openDatasourceTarget(dsIdArg, tableArg = null, options = {}) {
             }
             return { ok: false, error: `View '${table}' was not found in this Datasheet.` };
         }
-        const loaded = await openDerivedTable(derived, { displayUri });
+        const loaded = await openDerivedTable(derived, { displayUri, queryParams });
         return { ok: Boolean(loaded) };
     }
 

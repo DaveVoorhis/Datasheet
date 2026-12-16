@@ -295,4 +295,29 @@ class DerivedDefinitionTranslatorTest {
         assertTrue(aliasedBack.sql().contains("\"Order Count\" AS \"Total Orders\""), aliasedBack.sql());
         assertTrue(aliasedBack.sql().contains("ORDER BY \"Total Orders\" DESC"), aliasedBack.sql());
     }
+
+    @Test
+    void translatesParameterizedSqlBetweenSqlGraphAndQbe() {
+        String sql = "SELECT sku, name, stock FROM Inventory WHERE category = :category AND stock <= :max_stock ORDER BY stock ASC";
+        DerivedDefinitionTranslator.TranslationResult toGraph = DerivedDefinitionTranslator.translate(
+                DerivedDefinitionMode.SQL, DerivedDefinitionMode.GRAPH,
+                DerivedDatasourceConfig.DerivationKind.SQL_QUERY, "inventory", List.of(), sql, null, null, TEST_SCHEMAS);
+        assertTrue(toGraph.lossless(), () -> String.valueOf(toGraph.warnings()));
+        assertTrue(toGraph.sql().contains(":category"), toGraph.sql());
+        assertTrue(toGraph.sql().contains(":max_stock"), toGraph.sql());
+
+        DerivedDefinitionTranslator.TranslationResult toQbe = DerivedDefinitionTranslator.translate(
+                DerivedDefinitionMode.GRAPH, DerivedDefinitionMode.QBE,
+                toGraph.kind(), toGraph.sourceDatasourceId(), toGraph.inputs(), null, toGraph.graph(), null, TEST_SCHEMAS);
+        assertTrue(toQbe.lossless(), () -> String.valueOf(toQbe.warnings()));
+        Map<String, String> cells = toQbe.qbe().tables().getFirst().rows().getFirst().cells();
+        assertEquals("= :category", cells.get("category"));
+        assertTrue(cells.get("stock").contains("<= :max_stock"), cells.get("stock"));
+
+        DerivedDefinitionTranslator.TranslationResult backToSql = DerivedDefinitionTranslator.translate(
+                DerivedDefinitionMode.QBE, DerivedDefinitionMode.SQL,
+                toQbe.kind(), toQbe.sourceDatasourceId(), toQbe.inputs(), null, null, toQbe.qbe(), TEST_SCHEMAS);
+        assertTrue(backToSql.sql().contains(":category"), backToSql.sql());
+        assertTrue(backToSql.sql().contains(":max_stock"), backToSql.sql());
+    }
 }

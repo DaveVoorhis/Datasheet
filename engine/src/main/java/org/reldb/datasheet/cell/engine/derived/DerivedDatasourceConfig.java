@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.reldb.datasheet.cell.sdk.DatasheetType;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -32,9 +33,46 @@ public record DerivedDatasourceConfig(
         @JsonProperty("description") String description,
         @JsonProperty("definitionMode") DerivedDefinitionMode definitionMode,
         @JsonProperty("graph") DerivedGraphSpec graph,
-        @JsonProperty("qbe") DerivedQbeSpec qbe) {
+        @JsonProperty("qbe") DerivedQbeSpec qbe,
+        @JsonProperty("parameters") List<ViewParameter> parameters) {
 
     public static final String DATASOURCE_ID = "views";
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record ViewParameter(
+            @JsonProperty("name") String name,
+            @JsonProperty("type") DatasheetType type,
+            @JsonProperty("label") String label,
+            @JsonProperty("description") String description,
+            @JsonProperty("required") Boolean required,
+            @JsonProperty("defaultValue") String defaultValue) {
+
+        @JsonCreator
+        public ViewParameter {
+            if (name == null || name.isBlank()) {
+                throw new IllegalArgumentException("View parameter name must not be blank");
+            }
+            String clean = name.trim();
+            if (clean.startsWith(":")) {
+                clean = clean.substring(1).trim();
+            }
+            if (!clean.matches("[A-Za-z_][A-Za-z0-9_]*")) {
+                throw new IllegalArgumentException(
+                        "Invalid view parameter name '" + name + "' (expected SQL identifier like min_stock)");
+            }
+            name = clean;
+            type = type == null ? DatasheetType.STRING : type;
+            label = (label == null || label.isBlank()) ? null : label.trim();
+            description = (description == null || description.isBlank()) ? null : description.trim();
+            required = required == null ? Boolean.TRUE : required;
+            defaultValue = (defaultValue == null || defaultValue.isEmpty()) ? null : defaultValue;
+        }
+
+        public boolean isRequired() {
+            return Boolean.TRUE.equals(required);
+        }
+    }
 
     public enum DerivationKind {
         /** Runs {@code sql} directly against a single queryable {@code sourceDatasourceId}. */
@@ -83,7 +121,25 @@ public record DerivedDatasourceConfig(
             boolean readOnly,
             String description) {
         this(id, kind, sourceDatasourceId, inputs, sql, primaryKeyColumn,
-                materialized, editable, readOnly, description, DerivedDefinitionMode.SQL, null, null);
+                materialized, editable, readOnly, description, DerivedDefinitionMode.SQL, null, null, List.of());
+    }
+
+    public DerivedDatasourceConfig(
+            String id,
+            DerivationKind kind,
+            String sourceDatasourceId,
+            List<DerivedInput> inputs,
+            String sql,
+            String primaryKeyColumn,
+            boolean materialized,
+            boolean editable,
+            boolean readOnly,
+            String description,
+            DerivedDefinitionMode definitionMode,
+            DerivedGraphSpec graph,
+            DerivedQbeSpec qbe) {
+        this(id, kind, sourceDatasourceId, inputs, sql, primaryKeyColumn,
+                materialized, editable, readOnly, description, definitionMode, graph, qbe, List.of());
     }
 
     @JsonCreator
@@ -111,6 +167,7 @@ public record DerivedDatasourceConfig(
                 ? null
                 : primaryKeyColumn.trim();
         description = (description == null || description.isBlank()) ? null : description.trim();
+        parameters = parameters == null ? List.of() : List.copyOf(parameters);
     }
 
     public DerivedDatasourceConfig withCompiledSql(
@@ -121,7 +178,15 @@ public record DerivedDatasourceConfig(
         return new DerivedDatasourceConfig(
                 id, compiledKind, compiledSourceDsId, compiledInputs, compiledSql,
                 primaryKeyColumn, materialized, editable, readOnly, description,
-                definitionMode, graph, qbe);
+                definitionMode, graph, qbe, parameters);
+    }
+
+    public List<ViewParameter> effectiveParameters() {
+        return ViewParameterSupport.mergeDeclaredAndSqlParameters(parameters, sql);
+    }
+
+    public boolean isParameterized() {
+        return !effectiveParameters().isEmpty();
     }
 
     public boolean effectiveReadOnly() {

@@ -1009,6 +1009,18 @@
                 <div id="derive-qbe-root" class="qbe-shell"></div>
             </div>
 
+            <div id="derive-params-wrap" class="subpanel">
+                <div class="nav-section-header">
+                    <span class="ds-section-label">Parameters (Optional — referenced as <code>:name</code> in SQL, Graph, or QBE)</span>
+                    <div class="derive-params-header-actions">
+                        <button type="button" id="derive-detect-params-btn" class="btn-mini" title="Scan SQL / Graph / QBE for :parameter references">Detect from Query</button>
+                        <button type="button" id="derive-add-param-btn" class="btn-mini">+ Add Parameter</button>
+                    </div>
+                </div>
+                <div id="derive-params-list" class="columns-editor"></div>
+                <div class="form-hint">Users are prompted to fill in these parameters when opening or invoking this View.</div>
+            </div>
+
             <div class="form-grid">
                 <label class="form-field">
                     <span>Primary Key Column (optional)</span>
@@ -2037,6 +2049,136 @@
         <div class="modal-footer">
             <button id="auth-signout-btn" class="btn btn-danger" type="button">Clear Token</button>
             <button id="auth-save-btn" class="btn btn-primary" type="button">Apply JWT Token</button>
+        </div>
+    </div>
+</div>
+
+<!-- String Cell Popup Text Editor Modal -->
+<div id="text-cell-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="text-cell-modal-title">
+    <div id="text-cell-modal-card" class="modal-card modal-card-lg">
+        <div class="modal-resize-edge modal-resize-n" data-resize-dir="n" aria-hidden="true"></div>
+        <div class="modal-resize-edge modal-resize-s" data-resize-dir="s" aria-hidden="true"></div>
+        <div class="modal-resize-edge modal-resize-e" data-resize-dir="e" aria-hidden="true"></div>
+        <div class="modal-resize-edge modal-resize-w" data-resize-dir="w" aria-hidden="true"></div>
+        <div class="modal-header">
+            <div class="text-cell-modal-heading">
+                <h3 id="text-cell-modal-title">Edit Text</h3>
+                <span id="text-cell-stats" class="form-hint"></span>
+                <span id="text-cell-cursor" class="txt-editor-cursor">Ln 1, Col 1</span>
+            </div>
+            <button id="text-cell-close" class="btn btn-secondary" type="button">Close</button>
+        </div>
+        <div class="text-cell-modal-body">
+            <div class="txt-editor-toolbar">
+                <div class="txt-editor-actions">
+                    <button id="text-cell-undo-btn" class="btn-mini" type="button" disabled title="Undo (Cmd/Ctrl+Z)">Undo</button>
+                    <button id="text-cell-redo-btn" class="btn-mini" type="button" disabled title="Redo (Cmd/Ctrl+Shift+Z / Ctrl+Y)">Redo</button>
+                    <span class="txt-toolbar-sep" aria-hidden="true"></span>
+                    <button id="text-cell-find-btn" class="btn-mini" type="button" title="Find (Cmd/Ctrl+F)">Find</button>
+                    <button id="text-cell-replace-btn" class="btn-mini" type="button" title="Find and Replace (Ctrl+H / Cmd+Option+F)">Replace</button>
+                    <button id="text-cell-goto-btn" class="btn-mini" type="button" title="Go to Line (Ctrl+G / Alt+G)">Go to Line</button>
+                    <span class="txt-toolbar-sep" aria-hidden="true"></span>
+                    <button id="text-cell-wrap-btn" class="btn-mini active" type="button" aria-pressed="true" title="Toggle word wrap">Wrap</button>
+                    <button id="text-cell-linenums-btn" class="btn-mini active" type="button" aria-pressed="true" title="Toggle line numbers">Line #</button>
+                    <div class="txt-tools-dropdown">
+                        <button id="text-cell-tools-btn" class="btn-mini" type="button" aria-haspopup="true" aria-expanded="false" title="Text transformations and utilities">Tools ▾</button>
+                        <div id="text-cell-tools-menu" class="txt-tools-menu hidden" role="menu">
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="upper">UPPERCASE <span class="txt-menu-hint">sel / line</span></button>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="lower">lowercase <span class="txt-menu-hint">sel / line</span></button>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="title">Title Case <span class="txt-menu-hint">sel / line</span></button>
+                            <div class="txt-menu-sep" role="separator"></div>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="sort-asc">Sort Lines (A → Z)</button>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="sort-desc">Sort Lines (Z → A)</button>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="dedupe-lines">Remove Duplicate Lines</button>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="remove-blank-lines">Remove Blank Lines</button>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="trim-trailing">Trim Trailing Whitespace</button>
+                            <div class="txt-menu-sep" role="separator"></div>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="duplicate-line">Duplicate Line / Selection</button>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="indent">Indent Lines <span class="txt-menu-hint">Tab</span></button>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="outdent">Outdent Lines <span class="txt-menu-hint">Shift+Tab</span></button>
+                            <div class="txt-menu-sep" role="separator"></div>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="copy-all" data-readonly-ok="true">Copy All Text</button>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="download" data-readonly-ok="true">Download .txt</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div id="text-cell-find-bar" class="txt-find-bar hidden" role="region" aria-label="Find and Replace">
+                <div class="txt-find-row">
+                    <div class="txt-find-input-wrap">
+                        <input id="text-cell-find-input" class="txt-find-input" type="text" aria-label="Find text" placeholder="Find…">
+                        <div class="txt-find-flags">
+                            <button id="text-cell-find-case" class="txt-flag-btn" type="button" aria-pressed="false" title="Match Case (Aa)">Aa</button>
+                            <button id="text-cell-find-word" class="txt-flag-btn" type="button" aria-pressed="false" title="Whole Word (W)">W</button>
+                            <button id="text-cell-find-regex" class="txt-flag-btn" type="button" aria-pressed="false" title="Regular Expression (.*)">.*</button>
+                        </div>
+                    </div>
+                    <span id="text-cell-find-count" class="txt-find-count">No matches</span>
+                    <button id="text-cell-find-prev-btn" class="btn-mini" type="button" title="Previous match (Shift+Enter / Shift+F3)">▲ Prev</button>
+                    <button id="text-cell-find-next-btn" class="btn-mini" type="button" title="Next match (Enter / F3)">▼ Next</button>
+                    <button id="text-cell-find-toggle-replace-btn" class="btn-mini" type="button" aria-expanded="false" title="Toggle Replace fields">Replace…</button>
+                    <button id="text-cell-find-close-btn" class="btn-mini" type="button" title="Close Find (Escape)">✕</button>
+                </div>
+                <div id="text-cell-replace-row" class="txt-find-row hidden">
+                    <div class="txt-find-input-wrap">
+                        <input id="text-cell-replace-input" class="txt-find-input" type="text" aria-label="Replace text" placeholder="Replace with…">
+                    </div>
+                    <label class="txt-find-scope-label" title="Only replace inside the current text selection">
+                        <input id="text-cell-replace-in-sel" type="checkbox">
+                        <span>In selection</span>
+                    </label>
+                    <button id="text-cell-replace-one-btn" class="btn-mini" type="button" title="Replace current match">Replace</button>
+                    <button id="text-cell-replace-all-btn" class="btn-mini" type="button" title="Replace all matches">Replace All</button>
+                    <span id="text-cell-replace-status" class="form-hint"></span>
+                </div>
+            </div>
+
+            <div id="text-cell-goto-bar" class="txt-goto-bar hidden" role="region" aria-label="Go to Line">
+                <label class="txt-goto-label" for="text-cell-goto-input">Go to line[:column]</label>
+                <input id="text-cell-goto-input" class="txt-goto-input" type="text" placeholder="e.g. 25 or 25:8" aria-label="Line number">
+                <button id="text-cell-goto-submit-btn" class="btn-mini" type="button">Go</button>
+                <button id="text-cell-goto-close-btn" class="btn-mini" type="button" title="Close Go to Line (Escape)">✕</button>
+                <span id="text-cell-goto-hint" class="form-hint"></span>
+            </div>
+
+            <div id="text-cell-surface" class="txt-editor-surface">
+                <div id="text-cell-gutter" class="txt-editor-gutter" aria-hidden="true"></div>
+                <div id="text-cell-stage" class="txt-editor-stage">
+                    <div id="text-cell-highlights" class="txt-editor-highlights" aria-hidden="true"></div>
+                    <textarea id="text-cell-textarea" class="txt-editor-textarea" aria-label="Cell text editor" spellcheck="false"></textarea>
+                </div>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <span id="text-cell-footer-hint" class="form-hint">Stages edit into the grid cell (Cmd/Ctrl+S to apply).</span>
+            <div class="modal-footer-actions">
+                <button id="text-cell-cancel-btn" class="btn btn-secondary" type="button">Cancel</button>
+                <button id="text-cell-apply-btn" class="btn btn-primary" type="button">Apply Edit</button>
+            </div>
+        </div>
+        <div id="text-cell-resize-handle" class="modal-resize-handle" data-resize-dir="se" role="separator" tabindex="0" aria-label="Resize text editor dialog" title="Drag to resize dialog (double-click to reset)"></div>
+    </div>
+</div>
+
+<!-- Parameterized View Prompt Modal -->
+<div id="view-params-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="view-params-title">
+    <div class="modal-card modal-card-md">
+        <div class="modal-header">
+            <h3 id="view-params-title">View Parameters</h3>
+            <button id="view-params-close" class="btn btn-secondary" type="button">Cancel</button>
+        </div>
+        <div class="modal-form modal-scroll">
+            <p id="view-params-desc" class="form-hint"></p>
+            <div id="view-params-fields" class="view-params-fields"></div>
+            <div id="view-params-error" class="inline-status error hidden"></div>
+        </div>
+        <div class="modal-footer">
+            <span class="form-hint">Fill in the specified parameter values to run this View.</span>
+            <div class="modal-footer-actions">
+                <button id="view-params-cancel" class="btn btn-secondary" type="button">Cancel</button>
+                <button id="view-params-submit" class="btn btn-primary" type="button">Run View</button>
+            </div>
         </div>
     </div>
 </div>

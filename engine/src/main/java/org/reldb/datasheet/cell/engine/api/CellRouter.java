@@ -37,6 +37,7 @@ import org.reldb.datasheet.cell.engine.derived.DerivedDefinitionMode;
 import org.reldb.datasheet.cell.engine.derived.DerivedDefinitionTranslator;
 import org.reldb.datasheet.cell.engine.derived.DerivedGraphSpec;
 import org.reldb.datasheet.cell.engine.derived.DerivedQbeSpec;
+import org.reldb.datasheet.cell.engine.derived.MissingViewParametersException;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDispatcher;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointRegistry;
@@ -341,6 +342,7 @@ public class CellRouter {
         router.put("/api/v1/views/:id").blockingHandler(blocking(this::handleUpdateDerivedDatasource), false);
         router.delete("/api/v1/views/:id").blockingHandler(blocking(this::handleDeleteDerivedDatasource), false);
         router.post("/api/v1/views/:id/refresh").blockingHandler(blocking(this::handleRefreshDerivedDatasource), false);
+        router.post("/api/v1/views/:id/invoke").blockingHandler(blocking(this::handleInvokeDerivedDatasource), false);
         router.get("/api/v1/views/:id/schema").blockingHandler(blocking(this::handleDerivedTableSchema), false);
         router.get("/api/v1/views/:id/rows").blockingHandler(blocking(this::handleListDerivedRows), false);
         router.post("/api/v1/views/:id/rows").blockingHandler(blocking(this::handleInsertDerivedRow), false);
@@ -2627,11 +2629,15 @@ public class CellRouter {
     private void handlePreviewDerivedDatasource(RoutingContext ctx) {
         try {
             iamService.requireAdmin();
-            DerivedDatasourceConfig cfg = JsonSupport.readBody(ctx, DerivedDatasourceConfig.class);
-            Map<String, Object> result = derivedDataService.preview(cfg);
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            DerivedDatasourceConfig cfg = JsonSupport.MAPPER.treeToValue(body, DerivedDatasourceConfig.class);
+            Map<String, Object> paramValues = extractParamValuesFromJson(body);
+            Map<String, Object> result = derivedDataService.preview(cfg, paramValues);
             JsonSupport.sendJson(ctx, 200, result);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (MissingViewParametersException e) {
+            sendMissingViewParametersError(ctx, e);
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         }
@@ -2647,7 +2653,8 @@ public class CellRouter {
                 JsonSupport.sendError(ctx, 400, "View already exists: " + cfg.id());
                 return;
             }
-            DerivedDatasourceConfig saved = derivedDataService.createOrUpdate(cfg, refresh);
+            Map<String, Object> paramValues = extractParamValuesFromJson(body);
+            DerivedDatasourceConfig saved = derivedDataService.createOrUpdate(cfg, refresh, paramValues);
             datasheetManager.clearRenameRecord("VIEW", saved.id());
             datasheetManager.persistActive();
             Map<String, Object> out = new LinkedHashMap<>(
@@ -2656,6 +2663,8 @@ public class CellRouter {
             JsonSupport.sendJson(ctx, 201, out);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (MissingViewParametersException e) {
+            sendMissingViewParametersError(ctx, e);
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         }
@@ -2713,13 +2722,19 @@ public class CellRouter {
             DerivedQbeSpec qbe = body.has("qbe")
                     ? (body.get("qbe").isNull() ? null : JsonSupport.MAPPER.treeToValue(body.get("qbe"), DerivedQbeSpec.class))
                     : (defMode == DerivedDefinitionMode.QBE ? existing.qbe() : null);
+            List<DerivedDatasourceConfig.ViewParameter> parameters = body.has("parameters")
+                    ? (body.get("parameters").isNull()
+                            ? List.of()
+                            : JsonSupport.MAPPER.convertValue(body.get("parameters"), new TypeReference<>() {}))
+                    : existing.parameters();
             boolean refresh = !body.has("refresh") || body.path("refresh").asBoolean(true);
+            Map<String, Object> paramValues = extractParamValuesFromJson(body);
 
             DerivedDatasourceConfig updated = new DerivedDatasourceConfig(
                     existing.id(), kind, sourceDatasourceId, inputs,
                     sql, primaryKeyColumn, materialized, editable, readOnly, description,
-                    defMode, graph, qbe);
-            derivedDataService.createOrUpdate(updated, refresh);
+                    defMode, graph, qbe, parameters);
+            derivedDataService.createOrUpdate(updated, refresh, paramValues);
             String newId = firstText(body, "newId", "newName");
             if (newId != null && !DerivedDatasourceConfig.normalizeId(newId).equals(updated.id())) {
                 Map<String, Object> renameRes = datasheetManager.renameDatasource("VIEW", updated.id(), newId);
@@ -2769,7 +2784,12 @@ public class CellRouter {
         String id = ctx.pathParam("id");
         try {
             iamService.requireAdmin();
-            DerivedDatasourceCatalog.Entry entry = derivedDataService.refresh(id);
+            Map<String, Object> paramValues = new LinkedHashMap<>(extractViewParamValues(ctx));
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            if (body != null && body.isObject()) {
+                paramValues.putAll(extractParamValuesFromJson(body));
+            }
+            DerivedDatasourceCatalog.Entry entry = derivedDataService.refresh(id, paramValues);
             datasheetManager.persistActive();
             if (eventBus != null) {
                 eventBus.publish(
@@ -2782,6 +2802,55 @@ public class CellRouter {
             JsonSupport.sendJson(ctx, 200, out);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (MissingViewParametersException e) {
+            sendMissingViewParametersError(ctx, e);
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown view") ? 404 : 400;
+            sendMissingOrRenamedError(ctx, "VIEW", id, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleInvokeDerivedDatasource(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        RowPageQuery q = RowPageQuery.from(ctx);
+        try {
+            iamService.requireTablePermission(DerivedDatasourceConfig.DATASOURCE_ID, id, "read");
+            Map<String, Object> paramValues = new LinkedHashMap<>(extractViewParamValues(ctx));
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            int limit = q.limit();
+            int offset = q.offset();
+            String cursor = q.cursor();
+            String sortBy = q.sortBy();
+            String sortDir = q.sortDir();
+            String filter = q.filter();
+            String filterColumn = q.filterColumn();
+            boolean includeTotal = q.includeTotal();
+            if (body != null && body.isObject()) {
+                paramValues.putAll(extractParamValuesFromJson(body));
+                if (body.has("limit") && body.get("limit").isNumber()) limit = body.get("limit").asInt(limit);
+                if (body.has("offset") && body.get("offset").isNumber()) offset = body.get("offset").asInt(offset);
+                if (body.has("cursor") && !body.get("cursor").isNull()) cursor = body.get("cursor").asText();
+                if (body.has("sortBy") && !body.get("sortBy").isNull()) sortBy = body.get("sortBy").asText();
+                if (body.has("sortDir") && !body.get("sortDir").isNull()) sortDir = body.get("sortDir").asText();
+                if (body.has("filter") && !body.get("filter").isNull()) filter = body.get("filter").asText();
+                if (body.has("filterColumn") && !body.get("filterColumn").isNull()) filterColumn = body.get("filterColumn").asText();
+                if (body.has("includeTotal") && body.get("includeTotal").isBoolean()) includeTotal = body.get("includeTotal").asBoolean();
+            }
+            Map<String, Object> result = derivedDataService.invoke(
+                    id, paramValues, limit, offset, cursor, sortBy, sortDir, filter, filterColumn, includeTotal);
+            if (result.get("schema") instanceof org.reldb.datasheet.cell.sdk.TableMetadata tm) {
+                result.put("schema", enrichSchema(tm));
+            }
+            if (derivedCatalog.findEntry(id).map(e -> e.config().materialized()).orElse(false)) {
+                datasheetManager.persistActive();
+            }
+            JsonSupport.sendJson(ctx, 200, result);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (MissingViewParametersException e) {
+            sendMissingViewParametersError(ctx, e);
         } catch (IllegalArgumentException e) {
             int code = e.getMessage() != null && e.getMessage().startsWith("Unknown view") ? 404 : 400;
             sendMissingOrRenamedError(ctx, "VIEW", id, code, e.getMessage());
@@ -2794,7 +2863,7 @@ public class CellRouter {
         String id = ctx.pathParam("id");
         try {
             iamService.requireTablePermission(DerivedDatasourceConfig.DATASOURCE_ID, id, "read");
-            TableMetadata meta = enrichSchema(derivedDataService.inspectTable(id));
+            TableMetadata meta = enrichSchema(derivedDataService.inspectTable(id, extractViewParamValues(ctx)));
             JsonSupport.sendJson(ctx, 200, meta);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
@@ -2811,16 +2880,67 @@ public class CellRouter {
         try {
             iamService.requireTablePermission(DerivedDatasourceConfig.DATASOURCE_ID, id, "read");
             QueryResult result = derivedDataService.listRows(
-                    id, q.limit(), q.offset(), q.cursor(),
+                    id, extractViewParamValues(ctx), q.limit(), q.offset(), q.cursor(),
                     q.sortBy(), q.sortDir(), q.filter(), q.filterColumn(), q.includeTotal());
             JsonSupport.sendJson(ctx, 200, result);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (MissingViewParametersException e) {
+            sendMissingViewParametersError(ctx, e);
         } catch (IllegalArgumentException e) {
             sendMissingOrRenamedError(ctx, "VIEW", id, 400, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
+    }
+
+    private static Map<String, Object> extractParamValuesFromJson(JsonNode body) {
+        if (body == null || !body.isObject()) {
+            return Map.of();
+        }
+        JsonNode node = null;
+        if (body.has("paramValues") && body.get("paramValues").isObject()) {
+            node = body.get("paramValues");
+        } else if (body.has("params") && body.get("params").isObject()) {
+            node = body.get("params");
+        } else if (body.has("parameters") && body.get("parameters").isObject()) {
+            node = body.get("parameters");
+        }
+        if (node == null) {
+            return Map.of();
+        }
+        return JsonSupport.MAPPER.convertValue(node, new TypeReference<>() {});
+    }
+
+    private static Map<String, String> extractViewParamValues(RoutingContext ctx) {
+        Map<String, String> out = new LinkedHashMap<>();
+        ctx.queryParams().forEach(entry -> {
+            String k = entry.getKey();
+            if (k == null || k.isBlank()) {
+                return;
+            }
+            if (k.startsWith("param.") && k.length() > "param.".length()) {
+                out.put(k.substring("param.".length()), entry.getValue());
+                return;
+            }
+            if (!RESERVED_VIEW_QUERY_PARAMS.contains(k)) {
+                out.put(k, entry.getValue());
+            }
+        });
+        return out;
+    }
+
+    private static final java.util.Set<String> RESERVED_VIEW_QUERY_PARAMS = java.util.Set.of(
+            "limit", "offset", "cursor", "sortBy", "sortDir", "filter", "filterColumn", "includeTotal", "format", "token");
+
+    private static void sendMissingViewParametersError(RoutingContext ctx, MissingViewParametersException e) {
+        Map<String, Object> err = new LinkedHashMap<>();
+        err.put("error", e.getMessage());
+        err.put("code", "MISSING_VIEW_PARAMETERS");
+        err.put("viewId", e.getViewId());
+        err.put("missingParameters", e.getMissingParameters());
+        err.put("parameters", e.getParameters());
+        JsonSupport.sendJson(ctx, 400, err);
     }
 
     private void handleInsertDerivedRow(RoutingContext ctx) {

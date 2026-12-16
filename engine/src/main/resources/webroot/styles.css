@@ -4669,3 +4669,268 @@ tr.virtual-spacer td {
     margin: 0;
     cursor: pointer;
 }
+
+/* ==================== Grid Cell Popup Text Editor ==================== */
+
+.cell-text-wrap {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    width: 100%;
+    min-width: 0;
+}
+
+.cell-text-wrap .cell-input {
+    flex: 1;
+    min-width: 0;
+}
+
+.cell-input.is-multiline {
+    color: #bae6fd;
+    font-style: italic;
+    cursor: pointer;
+}
+
+.cell-text-edit-btn {
+    flex-shrink: 0;
+    width: 20px;
+    height: 22px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    color: var(--accent);
+    border-radius: 4px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0.72;
+    transition: opacity 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+}
+
+td:hover .cell-text-edit-btn,
+td:focus-within .cell-text-edit-btn,
+.cell-text-edit-btn:hover {
+    opacity: 1;
+    background: rgba(56, 189, 248, 0.28);
+    border-color: var(--accent);
+    color: #e0f2fe;
+}
+
+td.cell-readonly-string {
+    cursor: zoom-in;
+}
+
+#text-cell-modal .modal-card {
+    position: relative;
+    width: min(940px, 94vw);
+    height: min(680px, 88vh);
+    min-width: 480px;
+    min-height: 360px;
+    max-width: 96vw;
+    max-height: 94vh;
+}
+
+#text-cell-modal.is-resizing {
+    user-select: none;
+}
+
+#text-cell-modal .modal-footer {
+    padding-right: 24px;
+}
+
+.modal-resize-edge {
+    position: absolute;
+    z-index: 12;
+    touch-action: none;
+}
+
+.modal-resize-n {
+    top: -3px;
+    left: 12px;
+    right: 12px;
+    height: 7px;
+    cursor: ns-resize;
+}
+
+.modal-resize-s {
+    bottom: -3px;
+    left: 12px;
+    right: 18px;
+    height: 7px;
+    cursor: ns-resize;
+}
+
+.modal-resize-e {
+    top: 12px;
+    right: -3px;
+    bottom: 18px;
+    width: 7px;
+    cursor: ew-resize;
+}
+
+.modal-resize-w {
+    top: 12px;
+    left: -3px;
+    bottom: 12px;
+    width: 7px;
+    cursor: ew-resize;
+}
+
+.modal-resize-handle {
+    position: absolute;
+    right: 2px;
+    bottom: 2px;
+    width: 16px;
+    height: 16px;
+    z-index: 14;
+    cursor: nwse-resize;
+    touch-action: none;
+    border-radius: 3px;
+    background:
+        linear-gradient(135deg, transparent 45%, var(--muted) 45%, var(--muted) 53%, transparent 53%),
+        linear-gradient(135deg, transparent 67%, var(--muted) 67%, var(--muted) 75%, transparent 75%);
+    opacity: 0.65;
+    transition: opacity 0.12s ease;
+}
+
+.modal-resize-handle:hover,
+.modal-resize-handle:focus-visible,
+#text-cell-modal.is-resizing .modal-resize-handle {
+    opacity: 1;
+    outline: none;
+    background:
+        linear-gradient(135deg, transparent 45%, var(--accent) 45%, var(--accent) 53%, transparent 53%),
+        linear-gradient(135deg, transparent 67%, var(--accent) 67%, var(--accent) 75%, transparent 75%);
+}
+
+.text-cell-modal-heading {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.text-cell-modal-heading h3 {
+    margin: 0;
+}
+
+.text-cell-modal-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 12px 16px;
+    gap: 8px;
+}
+
+.modal-footer-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+/* ==================== Parameterized Views UI ==================== */
+
+.derive-params-header-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.derive-param-row {
+    display: grid;
+    grid-template-columns: minmax(110px, 1.1fr) 115px minmax(110px, 1fr) minmax(100px, 1fr) auto auto;
+    gap: 6px;
+    align-items: center;
+}
+
+.derive-param-row input[type="text"],
+.derive-param-row select {
+    min-width: 0;
+    width: 100%;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 5px 8px;
+    border-radius: 5px;
+    font-size: 12px;
+}
+
+.derive-param-req-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.view-params-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.view-param-prompt-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.view-param-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.view-param-label-text {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+}
+
+.view-param-req-star {
+    color: var(--warn);
+    font-weight: 700;
+}
+
+.view-param-code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    color: var(--accent);
+    background: rgba(56, 189, 248, 0.12);
+    padding: 1px 5px;
+    border-radius: 4px;
+}
+
+.view-param-prompt-field input,
+.view-param-prompt-field select,
+.view-param-prompt-field textarea {
+    width: 100%;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 8px 10px;
+    border-radius: 6px;
+    font-size: 13px;
+}
+
+.view-param-prompt-field input:focus,
+.view-param-prompt-field select:focus,
+.view-param-prompt-field textarea:focus {
+    outline: none;
+    border-color: var(--accent);
+}
+
+.params-bar-label {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+}

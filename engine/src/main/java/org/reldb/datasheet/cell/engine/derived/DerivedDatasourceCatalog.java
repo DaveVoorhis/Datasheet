@@ -123,6 +123,9 @@ public class DerivedDatasourceCatalog {
         m.put("definitionMode", cfg.definitionMode().name());
         m.put("graph", cfg.graph());
         m.put("qbe", cfg.qbe());
+        List<DerivedDatasourceConfig.ViewParameter> effectiveParams = cfg.effectiveParameters();
+        m.put("parameters", effectiveParams);
+        m.put("parameterized", !effectiveParams.isEmpty());
         m.put("lastRefreshedAt", e.lastRefreshedAt());
         m.put("lastRowCount", e.lastRowCount());
         m.put("lastError", e.lastError());

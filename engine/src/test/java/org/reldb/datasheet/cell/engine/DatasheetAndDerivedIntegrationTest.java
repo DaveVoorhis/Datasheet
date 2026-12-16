@@ -757,6 +757,95 @@ class DatasheetAndDerivedIntegrationTest {
         }
     }
 
+    @Test
+    void parameterizedViewsSupportSqlCrossSourceMaterializedInvokeAndMcp(@TempDir Path tempDir) throws Exception {
+        // 1. Verify ViewParameterSupport skips quoted literals, comments, and :: casts
+        List<String> extracted = org.reldb.datasheet.cell.engine.derived.ViewParameterSupport.extractParameterNames(
+                "SELECT sku, '12:30:00' AS ts, price::numeric FROM Inventory -- :ignored_comment\n"
+                        + "WHERE category = :category AND stock <= :max_stock /* :also_ignored */");
+        assertEquals(List.of("category", "max_stock"), extracted);
+
+        try (CellEngineServer server = new CellEngineServer(new CellConfig("param-cell", "127.0.0.1", 0, tempDir, true, null));
+             HttpClient http = HttpClient.newHttpClient()) {
+            server.start();
+            String baseUrl = "http://127.0.0.1:" + server.getActualPort();
+            String mcpUrl = baseUrl + "/mcp";
+
+            // 2. Create live parameterized SQL_QUERY view
+            JsonNode created = postJson(http, baseUrl + "/api/v1/views", 201, Map.of(
+                    "id", "items-by-cat",
+                    "kind", "SQL_QUERY",
+                    "sourceDatasourceId", "inventory",
+                    "sql", "SELECT id, sku, name, category, price, stock FROM Inventory WHERE category = :category AND stock <= :max_stock ORDER BY id ASC",
+                    "parameters", List.of(
+                            Map.of("name", "category", "type", "STRING", "label", "Category", "required", true),
+                            Map.of("name", "max_stock", "type", "INTEGER", "label", "Max Stock", "required", true, "defaultValue", "200")),
+                    "materialized", false));
+            assertTrue(created.path("parameterized").asBoolean());
+            assertEquals(2, created.path("parameters").size());
+
+            // Schema inspection succeeds even without required params
+            JsonNode schema = getJson(http, baseUrl + "/api/v1/views/items-by-cat/schema");
+            assertTrue(schema.path("columns").size() >= 6);
+
+            // Missing required parameter returns 400 with MISSING_VIEW_PARAMETERS
+            HttpResponse<String> missingRes = http.send(
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/views/items-by-cat/rows")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(400, missingRes.statusCode());
+            JsonNode missingJson = JsonSupport.MAPPER.readTree(missingRes.body());
+            assertEquals("MISSING_VIEW_PARAMETERS", missingJson.path("code").asText());
+            assertEquals("category", missingJson.path("missingParameters").get(0).asText());
+
+            // Passing ?param.category=Hardware uses max_stock defaultValue=200
+            JsonNode hwRows = getJson(http, baseUrl + "/api/v1/views/items-by-cat/rows?param.category=Hardware");
+            assertFalse(hwRows.path("rows").isEmpty());
+            for (JsonNode row : hwRows.path("rows")) {
+                assertEquals("Hardware", row.path("category").asText());
+                assertTrue(row.path("stock").asInt() <= 200);
+            }
+
+            // 3. Create live CROSS_SOURCE_SQL parameterized view & invoke via POST /invoke and MCP list_rows
+            postJson(http, baseUrl + "/api/v1/views", 201, Map.of(
+                    "id", "xsrc-by-price",
+                    "kind", "CROSS_SOURCE_SQL",
+                    "inputs", List.of(Map.of("alias", "inv", "datasourceId", "inventory", "tableName", "Inventory")),
+                    "sql", "SELECT sku, name, price FROM inv WHERE price >= :min_price ORDER BY price DESC",
+                    "parameters", List.of(Map.of("name", "min_price", "type", "DECIMAL", "required", true)),
+                    "materialized", false));
+
+            JsonNode invoked = postJson(http, baseUrl + "/api/v1/views/xsrc-by-price/invoke", 200, Map.of(
+                    "paramValues", Map.of("min_price", "20")));
+            assertFalse(invoked.path("rows").isEmpty());
+            for (JsonNode row : invoked.path("rows")) {
+                assertTrue(row.path("price").asDouble() >= 20.0);
+            }
+
+            JsonNode mcpRows = callMcpTool(http, mcpUrl, 100, "list_rows", Map.of(
+                    "datasourceId", "views",
+                    "tableName", "xsrc-by-price",
+                    "queryParams", Map.of("min_price", "20")));
+            assertEquals(invoked.path("rowCount").asInt(), mcpRows.path("structuredContent").path("rowCount").asInt());
+
+            // 4. Materialized parameterized view without defaults saves cleanly and materializes on invoke/refresh
+            JsonNode matCreated = postJson(http, baseUrl + "/api/v1/views", 201, Map.of(
+                    "id", "mat-by-cat",
+                    "kind", "SQL_QUERY",
+                    "sourceDatasourceId", "inventory",
+                    "sql", "SELECT id, sku, name, category FROM Inventory WHERE category = :category",
+                    "parameters", List.of(Map.of("name", "category", "type", "STRING", "required", true)),
+                    "materialized", true));
+            assertTrue(matCreated.path("materialized").asBoolean());
+            assertTrue(matCreated.path("parameterized").asBoolean());
+
+            JsonNode matInvoked = postJson(http, baseUrl + "/api/v1/views/mat-by-cat/invoke", 200, Map.of(
+                    "paramValues", Map.of("category", "Software")));
+            for (JsonNode row : matInvoked.path("rows")) {
+                assertEquals("Software", row.path("category").asText());
+            }
+        }
+    }
+
     // ==================== HTTP & MCP Helpers ====================
 
     private static JsonNode getJson(HttpClient http, String url) throws Exception {

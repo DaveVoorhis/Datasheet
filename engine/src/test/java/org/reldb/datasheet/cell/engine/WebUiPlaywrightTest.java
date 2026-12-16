@@ -3185,6 +3185,178 @@ class WebUiPlaywrightTest {
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
     }
 
+    @Test
+    void editsStringAttributesInPopupTextEditorIncludingMultilineAndReadOnly() {
+        // 1. Existing row: click popup text editor button on a string cell ('name' in inventory/Inventory)
+        Locator firstRow = page.locator("#grid-body tr:not(.new-row)").first();
+        Locator nameCell = firstRow.locator("td").filter(new Locator.FilterOptions().setHas(
+                page.locator("input.cell-input[data-col-name=\"name\"]"))).first();
+        Locator editBtn = nameCell.locator("button.cell-text-edit-btn");
+        assertThat(editBtn).isVisible();
+        editBtn.click();
+
+        assertThat(page.locator("#text-cell-modal")).isVisible();
+        assertThat(page.locator("#text-cell-apply-btn")).isVisible();
+        assertThat(page.locator("#text-cell-gutter")).isVisible();
+
+        // Resize the popup dialog via its bottom-right handle and verify it updates and resets on double-click
+        BoundingBox initialBox = requireBoundingBox(page.locator("#text-cell-modal-card"));
+        BoundingBox gripBox = requireBoundingBox(page.locator("#text-cell-resize-handle"));
+        double gripCx = gripBox.x + gripBox.width / 2.0;
+        double gripCy = gripBox.y + gripBox.height / 2.0;
+        page.mouse().move(gripCx, gripCy);
+        page.mouse().down();
+        page.mouse().move(gripCx + 60, gripCy + 40);
+        page.mouse().up();
+        assertThat(page.locator("#text-cell-modal")).isVisible();
+        BoundingBox resizedBox = requireBoundingBox(page.locator("#text-cell-modal-card"));
+        assertTrue(resizedBox.width > initialBox.width + 80,
+                "Expected wider dialog after resize drag: initial=" + initialBox.width + ", resized=" + resizedBox.width);
+        assertTrue(resizedBox.height > initialBox.height + 50,
+                "Expected taller dialog after resize drag: initial=" + initialBox.height + ", resized=" + resizedBox.height);
+
+        page.locator("#text-cell-resize-handle").dblclick();
+        BoundingBox resetBox = requireBoundingBox(page.locator("#text-cell-modal-card"));
+        assertEquals(initialBox.width, resetBox.width, 2.0);
+        assertEquals(initialBox.height, resetBox.height, 2.0);
+
+        // Drag resize again so persistence across reopen is also verified
+        gripBox = requireBoundingBox(page.locator("#text-cell-resize-handle"));
+        gripCx = gripBox.x + gripBox.width / 2.0;
+        gripCy = gripBox.y + gripBox.height / 2.0;
+        page.mouse().move(gripCx, gripCy);
+        page.mouse().down();
+        page.mouse().move(gripCx + 50, gripCy + 30);
+        page.mouse().up();
+        BoundingBox persistedTarget = requireBoundingBox(page.locator("#text-cell-modal-card"));
+
+        // Use Find & Replace and write multi-line text inside the popup text editor
+        page.locator("#text-cell-textarea").fill("alpha line\nbeta line");
+        page.locator("#text-cell-find-btn").click();
+        assertThat(page.locator("#text-cell-find-bar")).isVisible();
+        page.locator("#text-cell-find-input").fill("line");
+        assertThat(page.locator("#text-cell-find-count")).hasText("1 of 2");
+        page.locator("#text-cell-find-close-btn").click();
+
+        page.locator("#text-cell-tools-btn").click();
+        page.locator("#text-cell-tools-menu button[data-txt-action='upper']").click();
+        assertThat(page.locator("#text-cell-textarea")).hasValue("alpha line\nBETA LINE");
+
+        page.locator("#text-cell-apply-btn").click();
+        assertThat(page.locator("#text-cell-modal")).isHidden();
+        assertThat(nameCell).hasClass(Pattern.compile(".*dirty.*"));
+        Locator nameInput = nameCell.locator("input.cell-input[data-col-name=\"name\"]");
+        assertThat(nameInput).hasClass(Pattern.compile(".*is-multiline.*"));
+        assertThat(nameInput).hasValue("alpha line ⏎ BETA LINE");
+
+        // Commit staged multi-line string edit and reload grid to verify SQLite persistence
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("Committed 1 row update(s)");
+        page.locator("#refresh-btn").click();
+
+        Locator reloadedFirstNameCell = page.locator("#grid-body tr:not(.new-row)").first()
+                .locator("td").filter(new Locator.FilterOptions().setHas(
+                        page.locator("input.cell-input[data-col-name=\"name\"]"))).first();
+        reloadedFirstNameCell.locator("button.cell-text-edit-btn").click();
+        assertThat(page.locator("#text-cell-modal")).isVisible();
+        BoundingBox reopenedBox = requireBoundingBox(page.locator("#text-cell-modal-card"));
+        assertEquals(persistedTarget.width, reopenedBox.width, 2.0);
+        assertEquals(persistedTarget.height, reopenedBox.height, 2.0);
+        assertThat(page.locator("#text-cell-textarea")).hasValue("alpha line\nBETA LINE");
+        page.locator("#text-cell-cancel-btn").click();
+        assertThat(page.locator("#text-cell-modal")).isHidden();
+
+        // 2. New row: edit string cell via popup text editor and commit new row
+        Locator newRow = page.locator("#grid-body tr.new-row").first();
+        newRow.locator("input.cell-input[data-col-name=\"sku\"]").fill("SKU-POPUP-1");
+        Locator newNameCell = newRow.locator("td").filter(new Locator.FilterOptions().setHas(
+                page.locator("input.cell-input[data-col-name=\"name\"]"))).first();
+        newNameCell.locator("button.cell-text-edit-btn").click();
+        assertThat(page.locator("#text-cell-modal")).isVisible();
+        page.locator("#text-cell-textarea").fill("Popup Created\nSecond Line");
+        page.locator("#text-cell-apply-btn").click();
+        newRow.locator("input.cell-input[data-col-name=\"category\"]").fill("Hardware");
+        newRow.locator("input.cell-input[data-col-name=\"price\"]").fill("15.50");
+        newRow.locator("input.cell-input[data-col-name=\"stock\"]").fill("12");
+        newRow.locator("input.cell-input[data-col-name=\"status\"]").fill("Active");
+        page.locator("#commit-btn").click();
+        assertThat(page.locator("#banner")).containsText("Inserted 1 row(s)");
+
+        // 3. Read-only string cell: double-click opens popup text editor in read-only mode
+        page.locator(".nav-section-toggle[data-section-key=\"system\"]").click();
+        page.locator("#system-nav .nav-item[data-nav-key=\"system:cell:system:Datasources\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("cell:system / Datasources");
+        Locator roCell = page.locator("#grid-body tr:not(.new-row) td.cell-readonly-string").first();
+        roCell.dblclick();
+        assertThat(page.locator("#text-cell-modal")).isVisible();
+        assertThat(page.locator("#text-cell-apply-btn")).isHidden();
+        assertThat(page.locator("#text-cell-textarea")).not().isEditable();
+        page.locator("#text-cell-close").click();
+        assertThat(page.locator("#text-cell-modal")).isHidden();
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void createsAndPromptsForParameterizedViewViaUiAndDsUri() {
+        // 1. Create a parameterized View via + View
+        page.locator("#derive-ds-btn").click();
+        assertThat(page.locator("#derive-modal")).isVisible();
+        page.locator("#derive-id").fill("param-stock");
+        page.locator("#derive-kind").selectOption("SQL_QUERY");
+        page.locator("#derive-source-ds").selectOption("inventory");
+        page.locator("#derive-sql").fill("SELECT id, sku, name, category, stock FROM Inventory WHERE category = :category AND stock <= :max_stock ORDER BY id ASC");
+
+        // Detect parameters automatically from SQL and configure :max_stock as INTEGER
+        page.locator("#derive-detect-params-btn").click();
+        assertThat(page.locator("#derive-params-list .derive-param-row")).hasCount(2);
+        Locator maxStockRow = page.locator("#derive-params-list .derive-param-row").nth(1);
+        assertThat(maxStockRow.locator("input.derive-param-name")).hasValue("max_stock");
+        maxStockRow.locator("select.derive-param-type").selectOption("INTEGER");
+        maxStockRow.locator("input.derive-param-label").fill("Max Stock");
+
+        page.locator("#derive-submit").click();
+        assertThat(page.locator("#derive-modal")).isHidden();
+
+        // 2. Opening the newly created parameterized View prompts the user via #view-params-modal
+        assertThat(page.locator("#view-params-modal")).isVisible();
+        assertThat(page.locator("#view-params-title")).containsText("param-stock");
+        assertThat(page.locator("#derived-nav .nav-item[data-nav-key=\"views:param-stock\"]")).containsText("PARAM");
+        assertThat(page.locator("#view-params-fields .view-param-header").nth(0)).hasText("categorySTRING");
+        assertThat(page.locator("#view-params-fields .view-param-header").nth(1)).hasText("Max StockINTEGER");
+
+        // Submitting empty required parameter shows validation error
+        page.locator("#view-params-submit").click();
+        assertThat(page.locator("#view-params-error")).isVisible();
+        assertThat(page.locator("#view-params-error")).containsText("required");
+
+        // Fill parameter values and run View
+        page.locator("#view-params-fields [data-param-name=\"category\"]").fill("Hardware");
+        page.locator("#view-params-fields [data-param-name=\"max_stock\"]").fill("200");
+        page.locator("#view-params-submit").click();
+        assertThat(page.locator("#view-params-modal")).isHidden();
+
+        assertThat(page.locator("#grid-title")).hasText("View: param-stock");
+        assertThat(page.locator("#params-bar")).isVisible();
+        assertThat(page.locator("#params-bar input[data-view-param=\"category\"]")).hasValue("Hardware");
+        assertThat(page.locator("#params-bar input[data-view-param=\"max_stock\"]")).hasValue("200");
+        int hwCount = page.locator("#grid-body tr:not(.new-row)").count();
+        assertTrue(hwCount >= 1, "Expected at least 1 Hardware row with stock <= 200");
+
+        // 3. Re-run with tighter max_stock directly from #params-bar
+        page.locator("#params-bar input[data-view-param=\"max_stock\"]").fill("10");
+        page.locator("#view-params-bar-run-btn").click();
+        assertThat(page.locator("#grid-body tr.grid-empty-row")).isVisible();
+
+        // 4. Invoke directly via ds:// URI with query params without prompting
+        page.locator("#ds-location-input").fill("ds://ui-test-cell/views/param-stock?category=Hardware&max_stock=200");
+        page.locator("#ds-location-go-btn").click();
+        assertThat(page.locator("#view-params-modal")).isHidden();
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(hwCount);
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
     private static BoundingBox requireBoundingBox(Locator locator) {
         BoundingBox box = locator.boundingBox();
         assertNotNull(box);

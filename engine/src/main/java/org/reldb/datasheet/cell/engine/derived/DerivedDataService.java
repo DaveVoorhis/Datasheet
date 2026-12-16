@@ -83,14 +83,29 @@ public class DerivedDataService implements AutoCloseable {
     }
 
     public DerivedDatasourceConfig createOrUpdate(DerivedDatasourceConfig config, boolean refreshIfMaterialized) throws Exception {
+        return createOrUpdate(config, refreshIfMaterialized, Map.of());
+    }
+
+    public DerivedDatasourceConfig createOrUpdate(
+            DerivedDatasourceConfig config,
+            boolean refreshIfMaterialized,
+            Map<String, ?> paramValues) throws Exception {
         config = DerivedDefinitionTranslator.synchronizeConfig(config, this::resolveColumns);
         validateConfig(config);
         checkForCycles(config);
 
         catalog.register(config);
         if (config.materialized()) {
+            boolean hasParams = ViewParameterSupport.hasAllRequiredValues(config, paramValues);
             if (refreshIfMaterialized || !isMaterializedPresent(config)) {
-                materialize(config);
+                if (hasParams) {
+                    materialize(config, paramValues);
+                } else if (!isMaterializedPresent(config)) {
+                    materializedCatalog.unregister(config.id());
+                    catalog.updateRefreshStatus(config.id(), 0L, null);
+                } else {
+                    ensureMaterializedRegistered(config);
+                }
             } else {
                 ensureMaterializedRegistered(config);
             }
@@ -101,9 +116,13 @@ public class DerivedDataService implements AutoCloseable {
     }
 
     public Map<String, Object> preview(DerivedDatasourceConfig config) throws Exception {
+        return preview(config, Map.of());
+    }
+
+    public Map<String, Object> preview(DerivedDatasourceConfig config, Map<String, ?> paramValues) throws Exception {
         config = DerivedDefinitionTranslator.synchronizeConfig(config, this::resolveColumns);
         validateConfig(config);
-        QueryResult raw = evaluateRaw(config);
+        QueryResult raw = evaluateRaw(config, paramValues, false);
         TableMetadata schema = buildVirtualSchema(config, raw);
         List<Map<String, Object>> sampleRows = raw.getRows().size() > 100
                 ? raw.getRows().subList(0, 100)
@@ -117,6 +136,7 @@ public class DerivedDataService implements AutoCloseable {
         out.put("compiledSql", config.sql());
         out.put("compiledKind", config.kind().name());
         out.put("compiledInputs", config.inputs());
+        out.put("parameters", config.effectiveParameters());
         return out;
     }
 
@@ -149,13 +169,17 @@ public class DerivedDataService implements AutoCloseable {
     }
 
     public DerivedDatasourceCatalog.Entry refresh(String id) throws Exception {
+        return refresh(id, Map.of());
+    }
+
+    public DerivedDatasourceCatalog.Entry refresh(String id, Map<String, ?> paramValues) throws Exception {
         String key = DerivedDatasourceConfig.normalizeId(id);
         DerivedDatasourceConfig config = catalog.get(key);
         checkForCycles(config);
         if (config.materialized()) {
-            materialize(config);
+            materialize(config, paramValues);
         } else {
-            QueryResult raw = evaluateRaw(config);
+            QueryResult raw = evaluateRaw(config, paramValues, false);
             catalog.updateRefreshStatus(key, raw.rowCount(), null);
         }
         return catalog.findEntry(key).orElseThrow();
@@ -189,7 +213,8 @@ public class DerivedDataService implements AutoCloseable {
                 existing.description(),
                 existing.definitionMode(),
                 existing.graph(),
-                existing.qbe());
+                existing.qbe(),
+                existing.parameters());
 
         if (existing.materialized()) {
             materializedCatalog.checkpointSqliteIfOpen(actualOld);
@@ -218,8 +243,8 @@ public class DerivedDataService implements AutoCloseable {
             catalog.renameEntry(actualOld, renamed);
             if (Files.exists(newDb)) {
                 ensureMaterializedRegistered(renamed);
-            } else {
-                materialize(renamed);
+            } else if (ViewParameterSupport.hasAllRequiredValues(renamed, Map.of())) {
+                materialize(renamed, Map.of());
             }
         } else {
             catalog.renameEntry(actualOld, renamed);
@@ -246,8 +271,12 @@ public class DerivedDataService implements AutoCloseable {
     }
 
     public TableMetadata inspectTable(String tableName) throws Exception {
+        return inspectTable(tableName, Map.of());
+    }
+
+    public TableMetadata inspectTable(String tableName, Map<String, ?> paramValues) throws Exception {
         DerivedDatasourceConfig cfg = catalog.get(tableName);
-        if (cfg.materialized()) {
+        if (cfg.materialized() && isMaterializedPresent(cfg)) {
             ensureMaterializedRegistered(cfg);
             TableMetadata rawMeta = materializedIntrospector.inspectTable(cfg.id(), cfg.id());
             List<PluginMetadata> plugins = hookRegistry.findForTable(DerivedDatasourceConfig.DATASOURCE_ID, cfg.id()).stream()
@@ -263,7 +292,7 @@ public class DerivedDataService implements AutoCloseable {
                     plugins,
                     !cfg.effectiveReadOnly());
         }
-        QueryResult raw = evaluateRaw(cfg);
+        QueryResult raw = evaluateRaw(cfg, paramValues, true);
         return buildVirtualSchema(cfg, raw);
     }
 
@@ -277,17 +306,82 @@ public class DerivedDataService implements AutoCloseable {
             String filter,
             String filterColumn,
             boolean includeTotal) throws Exception {
+        return listRows(tableName, Map.of(), limit, offset, rawCursor, sortBy, sortDir, filter, filterColumn, includeTotal);
+    }
+
+    public QueryResult listRows(
+            String tableName,
+            Map<String, ?> paramValues,
+            int limit,
+            int offset,
+            String rawCursor,
+            String sortBy,
+            String sortDir,
+            String filter,
+            String filterColumn,
+            boolean includeTotal) throws Exception {
         DerivedDatasourceConfig cfg = catalog.get(tableName);
 
         if (cfg.materialized()) {
-            ensureMaterializedRegistered(cfg);
+            if (!isMaterializedPresent(cfg)) {
+                materialize(cfg, paramValues);
+            } else {
+                ensureMaterializedRegistered(cfg);
+            }
             return materializedJdbc.listRows(
                     cfg.id(), cfg.id(), limit, offset, rawCursor, sortBy, sortDir, filter, filterColumn, includeTotal);
         }
 
-        QueryResult raw = evaluateRaw(cfg);
+        QueryResult raw = evaluateRaw(cfg, paramValues, false);
         catalog.updateRefreshStatus(cfg.id(), raw.rowCount(), null);
         return filterSortAndPaginate(raw, limit, offset, rawCursor, sortBy, sortDir, filter, filterColumn, includeTotal);
+    }
+
+    public Map<String, Object> invoke(
+            String tableName,
+            Map<String, ?> paramValues,
+            int limit,
+            int offset,
+            String rawCursor,
+            String sortBy,
+            String sortDir,
+            String filter,
+            String filterColumn,
+            boolean includeTotal) throws Exception {
+        DerivedDatasourceConfig cfg = catalog.get(tableName);
+        ViewParameterSupport.CompiledSql compiled = ViewParameterSupport.compileSql(
+                cfg.id(), cfg.sql(), cfg.parameters(), paramValues, false);
+
+        QueryResult rowsResult;
+        TableMetadata schema;
+        if (cfg.materialized()) {
+            if ((paramValues != null && !paramValues.isEmpty()) || !isMaterializedPresent(cfg)) {
+                materialize(cfg, paramValues);
+            } else {
+                ensureMaterializedRegistered(cfg);
+            }
+            schema = inspectTable(cfg.id(), paramValues);
+            rowsResult = materializedJdbc.listRows(
+                    cfg.id(), cfg.id(), limit, offset, rawCursor, sortBy, sortDir, filter, filterColumn, includeTotal);
+        } else {
+            QueryResult raw = evaluateRaw(cfg, paramValues, false);
+            catalog.updateRefreshStatus(cfg.id(), raw.rowCount(), null);
+            schema = buildVirtualSchema(cfg, raw);
+            rowsResult = filterSortAndPaginate(raw, limit, offset, rawCursor, sortBy, sortDir, filter, filterColumn, includeTotal);
+        }
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("view", DerivedDatasourceCatalog.summaryMap(catalog.findEntry(cfg.id()).orElseThrow()));
+        out.put("schema", schema);
+        out.put("columns", rowsResult.getColumns());
+        out.put("rows", rowsResult.getRows());
+        out.put("rowCount", rowsResult.rowCount());
+        if (rowsResult.getPageInfo() != null) {
+            out.put("pageInfo", rowsResult.getPageInfo());
+        }
+        out.put("parameters", cfg.effectiveParameters());
+        out.put("resolvedParameters", compiled.resolvedValues());
+        return out;
     }
 
     public QueryResult executeQuery(String sql, Object... params) throws Exception {
@@ -372,7 +466,16 @@ public class DerivedDataService implements AutoCloseable {
     }
 
     public QueryResult evaluateRaw(DerivedDatasourceConfig cfg) throws Exception {
+        return evaluateRaw(cfg, Map.of(), false);
+    }
+
+    public QueryResult evaluateRaw(
+            DerivedDatasourceConfig cfg,
+            Map<String, ?> paramValues,
+            boolean allowNullForMissing) throws Exception {
         assertReadOnlySql(cfg.sql());
+        ViewParameterSupport.CompiledSql compiled = ViewParameterSupport.compileSql(
+                cfg.id(), cfg.sql(), cfg.parameters(), paramValues, allowNullForMissing);
         if (cfg.kind() == DerivedDatasourceConfig.DerivationKind.SQL_QUERY) {
             GridDataProvider provider = providerRegistry.resolve(cfg.sourceDatasourceId());
             if (!provider.supportsQuery(cfg.sourceDatasourceId())) {
@@ -380,7 +483,7 @@ public class DerivedDataService implements AutoCloseable {
                         "Source datasource '" + cfg.sourceDatasourceId() + "' does not support direct SQL queries; "
                                 + "use CROSS_SOURCE_SQL with explicit inputs instead.");
             }
-            return provider.executeQuery(cfg.sourceDatasourceId(), cfg.sql());
+            return provider.executeQuery(cfg.sourceDatasourceId(), compiled.sql(), compiled.positionalParams());
         }
 
         // CROSS_SOURCE_SQL: load each input table from any GridDataProvider into in-memory SQLite
@@ -389,18 +492,23 @@ public class DerivedDataService implements AutoCloseable {
                 GridDataProvider provider = providerRegistry.resolve(input.datasourceId());
                 String canonicalDs = provider.canonicalizeDatasourceId(input.datasourceId());
                 TableMetadata meta = provider.inspectTable(canonicalDs, input.tableName());
-                List<Map<String, Object>> allRows = fetchAllRows(provider, canonicalDs, input);
+                List<Map<String, Object>> allRows = fetchAllRows(provider, canonicalDs, input, paramValues);
                 loadTableIntoSqlite(mem, input.alias(), meta, allRows);
             }
-            try (Statement st = mem.createStatement();
-                 ResultSet rs = st.executeQuery(cfg.sql())) {
-                return toQueryResult(rs);
+            try (PreparedStatement ps = mem.prepareStatement(compiled.sql())) {
+                Object[] bound = compiled.positionalParams();
+                for (int i = 0; i < bound.length; i++) {
+                    ps.setObject(i + 1, toSqliteParam(bound[i]));
+                }
+                try (ResultSet rs = ps.executeQuery()) {
+                    return toQueryResult(rs);
+                }
             }
         }
     }
 
-    private void materialize(DerivedDatasourceConfig cfg) throws Exception {
-        QueryResult raw = evaluateRaw(cfg);
+    private void materialize(DerivedDatasourceConfig cfg, Map<String, ?> paramValues) throws Exception {
+        QueryResult raw = evaluateRaw(cfg, paramValues, false);
         Path dbFile = materializedDbPath(cfg.id());
         if (dbFile.getParent() != null) {
             Files.createDirectories(dbFile.getParent());
@@ -525,6 +633,7 @@ public class DerivedDataService implements AutoCloseable {
             throw new IllegalArgumentException("Invalid view name: " + cfg.id());
         }
         assertReadOnlySql(cfg.sql());
+        ViewParameterSupport.validateParameterDefinitions(cfg.parameters());
         if (cfg.kind() == DerivedDatasourceConfig.DerivationKind.SQL_QUERY) {
             if (cfg.sourceDatasourceId() == null || cfg.sourceDatasourceId().isBlank()) {
                 throw new IllegalArgumentException("SQL_QUERY view requires sourceDatasourceId");
@@ -630,13 +739,15 @@ public class DerivedDataService implements AutoCloseable {
     private List<Map<String, Object>> fetchAllRows(
             GridDataProvider provider,
             String canonicalDs,
-            DerivedDatasourceConfig.DerivedInput input) throws Exception {
+            DerivedDatasourceConfig.DerivedInput input,
+            Map<String, ?> parentParamValues) throws Exception {
+        Map<String, String> effectiveInputParams = mergeInputQueryParams(input, parentParamValues);
         List<Map<String, Object>> collected = new ArrayList<>();
         String cursor = null;
         int offset = 0;
         while (collected.size() < MAX_INPUT_ROWS) {
             QueryResult page = provider.listRows(
-                    canonicalDs, input.tableName(), input.queryParams(),
+                    canonicalDs, input.tableName(), effectiveInputParams,
                     INPUT_PAGE_SIZE, offset, cursor, null, null, null, null, false);
             List<Map<String, Object>> rows = page.getRows();
             if (rows.isEmpty()) {
@@ -657,6 +768,28 @@ public class DerivedDataService implements AutoCloseable {
             }
         }
         return collected;
+    }
+
+    private static Map<String, String> mergeInputQueryParams(
+            DerivedDatasourceConfig.DerivedInput input,
+            Map<String, ?> parentParamValues) {
+        if ((parentParamValues == null || parentParamValues.isEmpty())
+                && (input.queryParams() == null || input.queryParams().isEmpty())) {
+            return Map.of();
+        }
+        Map<String, String> merged = new LinkedHashMap<>();
+        if (DerivedDatasourceConfig.DATASOURCE_ID.equalsIgnoreCase(input.datasourceId())
+                && parentParamValues != null) {
+            parentParamValues.forEach((k, v) -> {
+                if (k != null && v != null) {
+                    merged.put(k, String.valueOf(v));
+                }
+            });
+        }
+        if (input.queryParams() != null) {
+            merged.putAll(input.queryParams());
+        }
+        return merged;
     }
 
     private static void loadTableIntoSqlite(

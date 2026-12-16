@@ -499,10 +499,12 @@ export class TxtEditorController {
         this.onShowBanner = deps.onShowBanner || (() => {});
         this.readStorage = deps.readStorage || ((_k, fb) => fb);
         this.writeStorage = deps.writeStorage || (() => {});
+        this.wrapStorageKey = deps.wrapStorageKey || WRAP_STORAGE_KEY;
+        this.lineNumsStorageKey = deps.lineNumsStorageKey || LINE_NUMS_STORAGE_KEY;
 
         this.history = new TextEditorHistory("");
-        this.wordWrap = this.readStorage(WRAP_STORAGE_KEY, "true") !== "false";
-        this.showLineNumbers = this.readStorage(LINE_NUMS_STORAGE_KEY, "true") !== "false";
+        this.wordWrap = this.readStorage(this.wrapStorageKey, "true") !== "false";
+        this.showLineNumbers = this.readStorage(this.lineNumsStorageKey, "true") !== "false";
 
         this.findOpen = false;
         this.replaceOpen = false;
@@ -596,7 +598,7 @@ export class TxtEditorController {
 
         els.txtWrapBtn?.addEventListener("click", () => {
             this.wordWrap = !this.wordWrap;
-            this.writeStorage(WRAP_STORAGE_KEY, String(this.wordWrap));
+            this.writeStorage(this.wrapStorageKey, String(this.wordWrap));
             this.applyViewPreferences();
             this.renderGutter();
             this.renderHighlights();
@@ -604,7 +606,7 @@ export class TxtEditorController {
 
         els.txtLinenumsBtn?.addEventListener("click", () => {
             this.showLineNumbers = !this.showLineNumbers;
-            this.writeStorage(LINE_NUMS_STORAGE_KEY, String(this.showLineNumbers));
+            this.writeStorage(this.lineNumsStorageKey, String(this.showLineNumbers));
             this.applyViewPreferences();
             this.renderGutter();
         });
@@ -624,7 +626,8 @@ export class TxtEditorController {
 
         document.addEventListener("click", (e) => {
             if (els.txtToolsMenu && !els.txtToolsMenu.classList.contains("hidden")) {
-                if (!e.target.closest(".txt-tools-dropdown")) {
+                const dropdown = els.txtToolsBtn?.closest(".txt-tools-dropdown");
+                if (!dropdown || !dropdown.contains(e.target)) {
                     this.closeToolsMenu();
                 }
             }

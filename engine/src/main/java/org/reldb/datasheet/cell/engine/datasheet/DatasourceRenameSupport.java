@@ -117,7 +117,8 @@ public final class DatasourceRenameSupport {
                         cfg.description(),
                         cfg.definitionMode(),
                         nextGraph,
-                        nextQbe);
+                        nextQbe,
+                        cfg.parameters());
                 derivedCatalog.register(updatedCfg);
                 updatedCount++;
             }

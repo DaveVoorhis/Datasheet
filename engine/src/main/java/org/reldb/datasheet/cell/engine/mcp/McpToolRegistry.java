@@ -503,6 +503,8 @@ public class McpToolRegistry {
                         Map.entry("editable", prop("boolean", "Allow hook-guarded row edits when materialized (default: false)")),
                         Map.entry("readOnly", prop("boolean", "Force read-only (default: false)")),
                         Map.entry("description", prop("string", "Optional description")),
+                        Map.entry("parameters", prop("array", "Optional array of view parameters { name, type, label, description, required, defaultValue } referenced as :name in SQL/Graph/QBE")),
+                        Map.entry("paramValues", prop("object", "Optional map of parameter values when previewing or materializing a parameterized view")),
                         Map.entry("previewOnly", prop("boolean", "If true, evaluate and return schema/sample rows without saving (default: false)"))
                 ), List.of("id")),
                 writeHints(false),
@@ -526,6 +528,8 @@ public class McpToolRegistry {
                         Map.entry("editable", prop("boolean", "Toggle row editing when materialized")),
                         Map.entry("readOnly", prop("boolean", "Toggle readOnly")),
                         Map.entry("description", prop("string", "Updated description")),
+                        Map.entry("parameters", prop("array", "Updated array of view parameters { name, type, label, description, required, defaultValue }")),
+                        Map.entry("paramValues", prop("object", "Optional map of parameter values for materialized refresh")),
                         Map.entry("newId", prop("string", "Optional new View name to rename this View and update references")),
                         Map.entry("refresh", prop("boolean", "Re-materialize immediately if materialized (default: true)"))
                 ), List.of("id")),
@@ -554,7 +558,8 @@ public class McpToolRegistry {
                 "Refresh Derived Datasource",
                 "Re-evaluate a derived datasource against its upstream sources and refresh its materialized SQLite table.",
                 schema(Map.of(
-                        "id", prop("string", "Derived datasource ID")
+                        "id", prop("string", "Derived datasource ID"),
+                        "paramValues", prop("object", "Optional map of parameter values when refreshing a parameterized view")
                 ), List.of("id")),
                 writeHints(false),
                 this::handleRefreshDerivedDatasource));
@@ -564,7 +569,8 @@ public class McpToolRegistry {
                 "Delete Derived Datasource",
                 "Delete a derived datasource definition and any materialized storage.",
                 schema(Map.of(
-                        "id", prop("string", "Derived datasource ID")
+                        "id", prop("string", "Derived datasource ID"),
+                        "paramValues", prop("object", "Optional map of parameter values when refreshing a parameterized view")
                 ), List.of("id")),
                 writeHints(true),
                 this::handleDeleteDerivedDatasource));
@@ -1595,10 +1601,11 @@ public class McpToolRegistry {
             requireAdmin();
         }
         DerivedDatasourceConfig cfg = JsonSupport.MAPPER.convertValue(args, DerivedDatasourceConfig.class);
+        Map<String, Object> paramValues = readObjectMap(args, "paramValues");
         if (previewOnly) {
-            return derivedDataService.preview(cfg);
+            return derivedDataService.preview(cfg, paramValues);
         }
-        derivedDataService.createOrUpdate(cfg, true);
+        derivedDataService.createOrUpdate(cfg, true, paramValues);
         datasheetManager.persistActive();
         Map<String, Object> out = new LinkedHashMap<>(
                 DerivedDatasourceCatalog.summaryMap(derivedCatalog.findEntry(cfg.id()).orElseThrow()));
@@ -1641,13 +1648,19 @@ public class McpToolRegistry {
         DerivedQbeSpec qbe = args.has("qbe")
                 ? (args.get("qbe").isNull() ? null : JsonSupport.MAPPER.convertValue(args.get("qbe"), DerivedQbeSpec.class))
                 : (defMode == DerivedDefinitionMode.QBE ? existing.qbe() : null);
+        List<DerivedDatasourceConfig.ViewParameter> parameters = args.has("parameters")
+                ? (args.get("parameters").isNull()
+                        ? List.of()
+                        : JsonSupport.MAPPER.convertValue(args.get("parameters"), new TypeReference<>() {}))
+                : existing.parameters();
         boolean refresh = !args.has("refresh") || args.path("refresh").asBoolean(true);
+        Map<String, Object> paramValues = readObjectMap(args, "paramValues");
 
         DerivedDatasourceConfig updated = new DerivedDatasourceConfig(
                 existing.id(), kind, sourceDatasourceId, inputs,
                 sql, primaryKeyColumn, materialized, editable, readOnly, description,
-                defMode, graph, qbe);
-        derivedDataService.createOrUpdate(updated, refresh);
+                defMode, graph, qbe, parameters);
+        derivedDataService.createOrUpdate(updated, refresh, paramValues);
         String newId = optText(args, "newId");
         if (newId != null && !DerivedDatasourceConfig.normalizeId(newId).equals(updated.id())) {
             Map<String, Object> renameRes = datasheetManager.renameDatasource("VIEW", updated.id(), newId);
@@ -1698,7 +1711,8 @@ public class McpToolRegistry {
     private Map<String, Object> handleRefreshDerivedDatasource(JsonNode args) throws Exception {
         requireAdmin();
         String id = requireText(args, "id");
-        DerivedDatasourceCatalog.Entry entry = derivedDataService.refresh(id);
+        Map<String, Object> paramValues = readObjectMap(args, "paramValues");
+        DerivedDatasourceCatalog.Entry entry = derivedDataService.refresh(id, paramValues);
         datasheetManager.persistActive();
         Map<String, Object> out = new LinkedHashMap<>(DerivedDatasourceCatalog.summaryMap(entry));
         out.put("status", "refreshed");

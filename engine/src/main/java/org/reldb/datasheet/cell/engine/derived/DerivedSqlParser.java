@@ -161,7 +161,7 @@ public final class DerivedSqlParser {
     // ==================== Tokenizer ====================
 
     enum TokenType {
-        IDENT, QUOTED_IDENT, STRING, NUMBER, SYMBOL, LPAREN, RPAREN, COMMA, DOT, STAR, SEMICOLON, EOF
+        IDENT, QUOTED_IDENT, STRING, NUMBER, PARAM, SYMBOL, LPAREN, RPAREN, COMMA, DOT, STAR, SEMICOLON, EOF
     }
 
     record Token(TokenType type, String text, String upper, int start, int end) {}
@@ -256,10 +256,22 @@ public final class DerivedSqlParser {
                 out.add(new Token(TokenType.IDENT, txt, txt.toUpperCase(Locale.ROOT), start, i));
                 continue;
             }
+            // Named parameter :paramName
+            if (c == ':' && i + 1 < n && (Character.isLetter(sql.charAt(i + 1)) || sql.charAt(i + 1) == '_')) {
+                int start = i;
+                int j = i + 2;
+                while (j < n && (Character.isLetterOrDigit(sql.charAt(j)) || sql.charAt(j) == '_')) {
+                    j++;
+                }
+                String txt = sql.substring(start, j);
+                out.add(new Token(TokenType.PARAM, txt, txt, start, j));
+                i = j;
+                continue;
+            }
             // Multi-char operators
             if (i + 1 < n) {
                 String two = sql.substring(i, i + 2);
-                if (two.equals("<=") || two.equals(">=") || two.equals("<>") || two.equals("!=") || two.equals("||")) {
+                if (two.equals("<=") || two.equals(">=") || two.equals("<>") || two.equals("!=") || two.equals("||") || two.equals("::")) {
                     out.add(new Token(TokenType.SYMBOL, two, two, i, i + 2));
                     i += 2;
                     continue;

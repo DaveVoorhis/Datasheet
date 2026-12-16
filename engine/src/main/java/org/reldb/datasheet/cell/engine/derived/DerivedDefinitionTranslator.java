@@ -1454,6 +1454,9 @@ public final class DerivedDefinitionTranslator {
         if (s.startsWith("_") && SAFE_ID.matcher(s).matches()) {
             return s; // Example variable reference!
         }
+        if (s.startsWith(":") && s.length() > 1 && SAFE_ID.matcher(s.substring(1)).matches()) {
+            return s; // Named View parameter reference!
+        }
         return "'" + s.replace("'", "''") + "'";
     }
 

@@ -88,7 +88,7 @@ public class DerivedGridDataProvider implements GridDataProvider {
             String filterColumn,
             boolean includeTotal) throws Exception {
         return service.listRows(
-                tableName, limit, offset, rawCursor, sortBy, sortDir, filter, filterColumn, includeTotal);
+                tableName, queryParams, limit, offset, rawCursor, sortBy, sortDir, filter, filterColumn, includeTotal);
     }
 
     @Override

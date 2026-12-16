@@ -79,8 +79,8 @@ public final class FormEventRequest {
             @JsonProperty("originalValues") Map<String, Object> originalValues,
             @JsonProperty("viewParams") Map<String, Object> viewParams,
             @JsonProperty("subforms") Map<String, List<Map<String, Object>>> subforms,
-            @JsonProperty("isNewRecord") Boolean isNewRecord,
-            @JsonProperty("isDirty") Boolean isDirty,
+            @JsonProperty("isNewRecord") Boolean newRecord,
+            @JsonProperty("isDirty") Boolean dirty,
             @JsonProperty("recordIndex") Integer recordIndex,
             @JsonProperty("recordCount") Integer recordCount,
             @JsonProperty("primaryKey") String primaryKey,
@@ -100,8 +100,8 @@ public final class FormEventRequest {
         this.originalValues = unmodifiableCopy(originalValues);
         this.viewParams = unmodifiableCopy(viewParams);
         this.subforms = copySubforms(subforms);
-        this.newRecord = Boolean.TRUE.equals(isNewRecord);
-        this.dirty = Boolean.TRUE.equals(isDirty);
+        this.newRecord = Boolean.TRUE.equals(newRecord);
+        this.dirty = Boolean.TRUE.equals(dirty);
         this.recordIndex = recordIndex == null ? 0 : recordIndex;
         this.recordCount = recordCount == null ? 0 : recordCount;
         this.primaryKey = primaryKey;

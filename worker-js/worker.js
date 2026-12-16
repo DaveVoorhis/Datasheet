@@ -10,6 +10,7 @@
  *   - POST /endpoint/{plugin}
  *   - POST /datasource/{plugin}
  *   - POST /type/{plugin}
+ *   - POST /form/{plugin}
  */
 
 const fs = require("node:fs");
@@ -31,6 +32,7 @@ function registerExportedPlugin(targetMap, fallbackName, candidate) {
             || candidate.prototype.handle_datasource
             || candidate.prototype.handleType
             || candidate.prototype.handle_type
+            || FORM_LIFECYCLE.some((n) => typeof candidate.prototype[n] === "function")
         )) {
             inst = new candidate();
         } else {
@@ -44,7 +46,8 @@ function registerExportedPlugin(targetMap, fallbackName, candidate) {
     const hasRequest = typeof inst.handleRequest === "function" || typeof inst.handle_request === "function";
     const hasDatasource = typeof inst.handleDatasource === "function" || typeof inst.handle_datasource === "function";
     const hasType = typeof inst.handleType === "function" || typeof inst.handle_type === "function";
-    if (!hasTrigger && !hasRequest && !hasDatasource && !hasType) {
+    const hasForm = isFormPlugin(inst);
+    if (!hasTrigger && !hasRequest && !hasDatasource && !hasType && !hasForm) {
         return;
     }
     const name = typeof inst.getName === "function"
@@ -55,7 +58,8 @@ function registerExportedPlugin(targetMap, fallbackName, candidate) {
         target: inst,
         isEndpoint: hasRequest,
         isDatasource: hasDatasource,
-        isType: hasType
+        isType: hasType,
+        isForm: hasForm
     });
 }
 
@@ -217,6 +221,118 @@ function normalizeTypeResponse(result) {
     return out;
 }
 
+const FORM_LIFECYCLE = [
+    "handleFormEvent", "handle_form_event", "onOpen", "onLoad", "onCurrent", "onNewRecord", "onFieldChange",
+    "onFieldBlur", "onWidgetClick", "onBeforeSave", "onAfterSave", "onBeforeDelete", "onAfterDelete",
+    "onParamsChanged", "onCustomAction", "form_Open", "form_Load", "form_Current", "form_NewRecord",
+    "form_BeforeUpdate", "form_AfterUpdate", "form_BeforeInsert", "form_AfterInsert", "form_BeforeDelete",
+    "form_AfterDelete", "form_ParamsChanged"
+];
+
+function isFormPlugin(inst) {
+    if (!inst) return false;
+    if (inst.FORM_PLUGIN === true) return true;
+    return FORM_LIFECYCLE.some((n) => typeof inst[n] === "function");
+}
+
+function normName(n) {
+    return String(n).toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function findFormHandler(target, ...candidates) {
+    const wanted = candidates.filter(Boolean).map(normName);
+    if (wanted.length === 0) return null;
+    const names = new Set();
+    let o = target;
+    while (o && o !== Object.prototype) {
+        Object.getOwnPropertyNames(o).forEach((n) => {
+            if (n !== "constructor" && typeof target[n] === "function") names.add(n);
+        });
+        o = Object.getPrototypeOf(o);
+    }
+    for (const w of wanted) {
+        for (const n of names) {
+            if (normName(n) === w) return target[n].bind(target);
+        }
+    }
+    return null;
+}
+
+async function dispatchFormEvent(target, request, ctx) {
+    const ev = String(request.eventType || "CUSTOM").toUpperCase();
+    const widget = request.widgetId;
+    const field = request.fieldName;
+    const handler = request.handlerName;
+    const isNew = Boolean(request.isNewRecord);
+    if (ev === "DESCRIBE") {
+        const typed = {
+            onOpen: "FORM_OPEN", onLoad: "FORM_LOAD", onCurrent: "RECORD_CURRENT", onNewRecord: "RECORD_NEW",
+            onFieldChange: "FIELD_CHANGE", onFieldBlur: "FIELD_BLUR", onWidgetClick: "WIDGET_CLICK",
+            onBeforeSave: "BEFORE_SAVE", onAfterSave: "AFTER_SAVE", onBeforeDelete: "BEFORE_DELETE",
+            onAfterDelete: "AFTER_DELETE", onParamsChanged: "PARAMS_CHANGED", onCustomAction: "CUSTOM",
+            form_Open: "FORM_OPEN", form_Load: "FORM_LOAD", form_Current: "RECORD_CURRENT",
+            form_NewRecord: "RECORD_NEW", form_BeforeUpdate: "BEFORE_SAVE", form_BeforeInsert: "BEFORE_SAVE",
+            form_AfterUpdate: "AFTER_SAVE", form_AfterInsert: "AFTER_SAVE", form_BeforeDelete: "BEFORE_DELETE",
+            form_AfterDelete: "AFTER_DELETE", form_ParamsChanged: "PARAMS_CHANGED"
+        };
+        const events = [];
+        const handlers = [];
+        let o = target;
+        const seen = new Set();
+        while (o && o !== Object.prototype) {
+            for (const n of Object.getOwnPropertyNames(o)) {
+                if (n === "constructor" || seen.has(n) || typeof target[n] !== "function") continue;
+                seen.add(n);
+                if (typed[n]) {
+                    if (!events.includes(typed[n])) events.push(typed[n]);
+                } else if (/_(click|change|afterupdate|exit|blur)$/i.test(n)) {
+                    handlers.push(n);
+                }
+            }
+            o = Object.getPrototypeOf(o);
+        }
+        const desc = typeof target.getDescription === "function" ? target.getDescription() : (target.description || "");
+        return { description: desc, supportedEvents: events, handlers: handlers.sort() };
+    }
+    if (handler) {
+        const fn = findFormHandler(target, handler, ev === "WIDGET_CLICK" ? `${handler}_click` : null);
+        if (fn) return fn(request, ctx);
+    }
+    const table = {
+        WIDGET_CLICK: [widget && `${widget}_click`, field && `${field}_click`, "onWidgetClick"],
+        FIELD_CHANGE: [widget && `${widget}_change`, widget && `${widget}_afterupdate`, field && `${field}_change`,
+            field && `${field}_afterupdate`, "onFieldChange"],
+        FIELD_BLUR: [widget && `${widget}_exit`, widget && `${widget}_blur`, field && `${field}_exit`,
+            field && `${field}_blur`, "onFieldBlur"],
+        FORM_OPEN: ["form_Open", "onOpen"],
+        FORM_LOAD: ["form_Load", "onLoad"],
+        RECORD_CURRENT: ["form_Current", "onCurrent"],
+        RECORD_NEW: ["form_NewRecord", "onNewRecord"],
+        BEFORE_SAVE: [isNew && "form_BeforeInsert", "form_BeforeUpdate", "onBeforeSave"],
+        AFTER_SAVE: [isNew && "form_AfterInsert", "form_AfterUpdate", "onAfterSave"],
+        BEFORE_DELETE: ["form_BeforeDelete", "onBeforeDelete"],
+        AFTER_DELETE: ["form_AfterDelete", "onAfterDelete"],
+        PARAMS_CHANGED: ["form_ParamsChanged", "onParamsChanged"],
+        CUSTOM: ["onCustomAction"]
+    };
+    const fn = findFormHandler(target, ...(table[ev] || []));
+    return fn ? fn(request, ctx) : {};
+}
+
+function normalizeFormEventResponse(result) {
+    if (result === undefined || result === null) return { statusCode: 200 };
+    if (typeof result !== "object") return { statusCode: 200, output: result };
+    const keymap = {
+        status_code: "statusCode", set_values: "setValues", set_view_params: "setViewParams",
+        field_errors: "fieldErrors", clear_field_errors: "clearFieldErrors", widget_states: "widgetStates",
+        message_level: "messageLevel", focus_target: "focusTarget", supported_events: "supportedEvents"
+    };
+    const out = {};
+    for (const [k, v] of Object.entries(result)) out[keymap[k] || k] = v;
+    if (out.statusCode === undefined) out.statusCode = 200;
+    return out;
+}
+
 function readJsonBody(req) {
     return new Promise((resolve, reject) => {
         const chunks = [];
@@ -296,10 +412,12 @@ function startWorker() {
             const restEndpoints = new Set();
             const datasources = new Set();
             const typePlugins = new Set();
+            const formPlugins = new Set();
             for (const [k, v] of defaultPlugins) {
                 if (v.isEndpoint) restEndpoints.add(k);
                 if (v.isDatasource) datasources.add(k);
                 if (v.isType) typePlugins.add(k);
+                if (v.isForm) formPlugins.add(k);
             }
             for (const scoped of artifactPlugins.values()) {
                 for (const [k, v] of scoped) {
@@ -307,6 +425,7 @@ function startWorker() {
                     if (v.isEndpoint) restEndpoints.add(k);
                     if (v.isDatasource) datasources.add(k);
                     if (v.isType) typePlugins.add(k);
+                    if (v.isForm) formPlugins.add(k);
                 }
             }
             sendJson(res, 200, {
@@ -317,6 +436,7 @@ function startWorker() {
                 restEndpoints: [...restEndpoints].sort(),
                 datasources: [...datasources].sort(),
                 typePlugins: [...typePlugins].sort(),
+                formPlugins: [...formPlugins].sort(),
                 loadedArtifacts: [...artifactPlugins.keys()].sort()
             });
             return;
@@ -540,6 +660,36 @@ function startWorker() {
                     valid: false,
                     error: `JS type error: ${err.message}`
                 });
+            }
+            return;
+        }
+
+        if (pathname.startsWith("/form/")) {
+            const pluginName = decodeURIComponent(pathname.slice("/form/".length));
+            const entry = resolvePlugin(pluginName, artifactKey);
+            if (!entry) {
+                sendJson(res, 404, { statusCode: 404, cancel: true, error: `Plugin not loaded in JS worker: ${pluginName}` });
+                return;
+            }
+            if (!entry.isForm) {
+                sendJson(res, 400, { statusCode: 400, cancel: true, error: `Plugin is not a form code-behind plugin: ${pluginName}` });
+                return;
+            }
+            try {
+                const ctx = buildContext(req, body.datasourceId || null, body.transactionId || null);
+                const target = entry.target;
+                if (typeof target.onAttach === "function") await target.onAttach(ctx);
+                else if (typeof target.on_attach === "function") await target.on_attach(ctx);
+                const explicit = target.handleFormEvent || target.handle_form_event;
+                let raw;
+                if (typeof explicit === "function" && String(body.eventType || "").toUpperCase() !== "DESCRIBE") {
+                    raw = await explicit.call(target, body, ctx);
+                } else {
+                    raw = await dispatchFormEvent(target, body, ctx);
+                }
+                sendJson(res, 200, normalizeFormEventResponse(raw));
+            } catch (err) {
+                sendJson(res, 500, { statusCode: 500, cancel: true, error: `JS form error: ${err.message}` });
             }
             return;
         }

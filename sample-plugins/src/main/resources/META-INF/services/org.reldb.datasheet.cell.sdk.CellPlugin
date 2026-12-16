@@ -4,3 +4,4 @@ org.reldb.datasheet.plugins.FxRatesDatasourcePlugin
 org.reldb.datasheet.plugins.WorkNotesDatasourcePlugin
 org.reldb.datasheet.plugins.EmailTypePlugin
 org.reldb.datasheet.plugins.CurrencyTypePlugin
+org.reldb.datasheet.plugins.InventoryFormCodeBehindPlugin

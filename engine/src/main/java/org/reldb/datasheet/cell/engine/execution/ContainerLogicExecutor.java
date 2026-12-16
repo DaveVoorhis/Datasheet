@@ -16,6 +16,8 @@ import org.reldb.datasheet.cell.sdk.DatasourceRequest;
 import org.reldb.datasheet.cell.sdk.DatasourceResponse;
 import org.reldb.datasheet.cell.sdk.EndpointRequest;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
+import org.reldb.datasheet.cell.sdk.FormEventRequest;
+import org.reldb.datasheet.cell.sdk.FormEventResponse;
 import org.reldb.datasheet.cell.sdk.LookupOption;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
 
@@ -294,6 +296,89 @@ public class ContainerLogicExecutor implements LogicExecutor {
             }
         }
         return List.copyOf(out);
+    }
+
+    @Override
+    public FormEventResponse executeFormEvent(
+            String pluginName,
+            String runtime,
+            String gitRepo,
+            String gitCommitHash,
+            FormEventRequest request,
+            CellContext context) {
+        String effectiveRuntime = resolveEffectiveRuntime(runtime);
+        Optional<WorkerPoolRegistry.WorkerNode> nodeOpt = workerPool.nextWorker(effectiveRuntime);
+        if (nodeOpt.isEmpty()) {
+            return FormEventResponse.error(503, "No worker available for runtime '" + effectiveRuntime + "'");
+        }
+        String workerBaseUrl = nodeOpt.get().baseUrl();
+        try {
+            String artifactKey = ensureArtifactPrepared(workerBaseUrl, effectiveRuntime, gitRepo, gitCommitHash);
+            String payload = mapper.writeValueAsString(request);
+            URI uri = URI.create(workerBaseUrl + "/form/" + URLEncoder.encode(pluginName, StandardCharsets.UTF_8));
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(uri)
+                    .header("Content-Type", "application/json")
+                    .timeout(Duration.ofSeconds(20))
+                    .POST(HttpRequest.BodyPublishers.ofString(payload));
+            applyHeaders(reqBuilder, artifactKey);
+            HttpResponse<String> response = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
+            if (response.body() != null && !response.body().isBlank()) {
+                try {
+                    return mapper.readValue(response.body(), FormEventResponse.class);
+                } catch (Exception ignored) {
+                    // fall through
+                }
+            }
+            return FormEventResponse.error(response.statusCode(), "Worker error: " + response.body());
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            log.error("Failed communicating with {} worker at {}", effectiveRuntime, workerBaseUrl, e);
+            return FormEventResponse.error(502, "Cell Worker unreachable (" + effectiveRuntime + "): " + e.getMessage());
+        }
+    }
+
+    @Override
+    public List<Map<String, Object>> listDiscoveredFormPlugins() {
+        List<Map<String, Object>> out = new java.util.ArrayList<>();
+        for (String rt : List.of("jvm-container", "python", "js")) {
+            for (WorkerPoolRegistry.WorkerNode node : workerPool.listWorkers(rt)) {
+                for (String pluginName : fetchWorkerNames(node.baseUrl(), "formPlugins")) {
+                    FormEventResponse d = executeFormEvent(pluginName, rt, null, null,
+                            FormEventRequest.builder().eventType(FormEventRequest.EventType.DESCRIBE).build(), null);
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("pluginName", pluginName);
+                    m.put("runtime", rt);
+                    m.put("description", d.getDescription() == null ? "" : d.getDescription());
+                    m.put("supportedEvents", d.getSupportedEvents() == null ? List.of() : d.getSupportedEvents());
+                    m.put("handlers", d.getHandlers() == null ? List.of() : d.getHandlers());
+                    out.add(m);
+                }
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    private List<String> fetchWorkerNames(String workerBaseUrl, String healthField) {
+        try {
+            HttpRequest request = HttpRequest.newBuilder(URI.create(workerBaseUrl + "/health"))
+                    .timeout(Duration.ofSeconds(5))
+                    .GET()
+                    .build();
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() == 200) {
+                JsonNode root = mapper.readTree(response.body());
+                Set<String> names = new LinkedHashSet<>();
+                if (root.has(healthField) && root.get(healthField).isArray()) {
+                    root.get(healthField).forEach(n -> names.add(n.asText()));
+                }
+                return List.copyOf(names);
+            }
+        } catch (Exception e) {
+            log.debug("Unable to query worker {} at {}: {}", healthField, workerBaseUrl, e.getMessage());
+        }
+        return List.of();
     }
 
     private List<String> fetchWorkerTypePlugins(String workerBaseUrl) {

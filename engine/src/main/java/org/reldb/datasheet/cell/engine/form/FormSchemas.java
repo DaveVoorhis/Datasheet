@@ -90,6 +90,9 @@ public final class FormSchemas {
                         new ColumnMetadata("rowCount", "INTEGER", DatasheetType.INTEGER, false, false, true, null, "1"),
                         new ColumnMetadata("columnCount", "INTEGER", DatasheetType.INTEGER, false, false, true, null, "1"),
                         new ColumnMetadata("properties", "JSON", DatasheetType.JSON, true, false, true, null, null),
+                        new ColumnMetadata("viewParameters", "JSON", DatasheetType.JSON, true, false, true, null, null),
+                        new ColumnMetadata("writeTargets", "JSON", DatasheetType.JSON, true, false, true, null, null),
+                        new ColumnMetadata("codeBehind", "JSON", DatasheetType.JSON, true, false, true, null, null),
                         new ColumnMetadata("definition", "JSON", DatasheetType.JSON, true, false, true, null, null)),
                 List.of(),
                 false);

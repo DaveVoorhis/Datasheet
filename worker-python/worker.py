@@ -8,6 +8,7 @@ Implements the Uniform Cell Worker HTTP contract:
   - POST /endpoint/{plugin}
   - POST /datasource/{plugin}
   - POST /type/{plugin}
+  - POST /form/{plugin}
 """
 
 import base64
@@ -26,12 +27,128 @@ from cell_context import RestCellContext
 
 
 class PluginEntry:
-    def __init__(self, name: str, instance_or_module: Any, is_endpoint: bool, is_datasource: bool = False, is_type: bool = False):
+    def __init__(self, name: str, instance_or_module: Any, is_endpoint: bool, is_datasource: bool = False, is_type: bool = False, is_form: bool = False):
         self.name = name
         self.target = instance_or_module
         self.is_endpoint = is_endpoint
         self.is_datasource = is_datasource
         self.is_type = is_type
+        self.is_form = is_form
+
+
+FORM_LIFECYCLE_NAMES = (
+    "handle_form_event", "handleFormEvent", "on_open", "on_load", "on_current", "on_new_record",
+    "on_field_change", "on_field_blur", "on_widget_click", "on_before_save", "on_after_save",
+    "on_before_delete", "on_after_delete", "on_params_changed", "on_custom_action",
+    "form_open", "form_load", "form_current", "form_new_record", "form_before_update",
+    "form_after_update", "form_before_insert", "form_after_insert", "form_before_delete",
+    "form_after_delete", "form_params_changed",
+)
+
+
+def _is_form_plugin(obj: Any) -> bool:
+    if getattr(obj, "FORM_PLUGIN", False):
+        return True
+    return any(callable(getattr(obj, n, None)) for n in FORM_LIFECYCLE_NAMES)
+
+
+def _norm(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def _find_handler(target: Any, *candidates: Optional[str]):
+    wanted = [_norm(c) for c in candidates if c]
+    if not wanted:
+        return None
+    names = [n for n in dir(target) if not n.startswith("__") and callable(getattr(target, n, None))]
+    for w in wanted:
+        for n in names:
+            if _norm(n) == w:
+                return getattr(target, n)
+    return None
+
+
+def _call_handler(fn: Any, request: Dict[str, Any], ctx: Any) -> Any:
+    try:
+        nparams = len(inspect.signature(fn).parameters)
+    except (TypeError, ValueError):
+        nparams = 1
+    return fn(request, ctx) if nparams >= 2 else fn(request)
+
+
+def _dispatch_python_form_event(target: Any, request: Dict[str, Any], ctx: Any) -> Any:
+    ev = str(request.get("eventType") or "CUSTOM").upper()
+    widget = request.get("widgetId")
+    field = request.get("fieldName")
+    handler = request.get("handlerName")
+    is_new = bool(request.get("isNewRecord"))
+    if ev == "DESCRIBE":
+        events, handlers = [], []
+        typed = {"on_open": "FORM_OPEN", "on_load": "FORM_LOAD", "on_current": "RECORD_CURRENT",
+                 "on_new_record": "RECORD_NEW", "on_field_change": "FIELD_CHANGE",
+                 "on_field_blur": "FIELD_BLUR", "on_widget_click": "WIDGET_CLICK",
+                 "on_before_save": "BEFORE_SAVE", "on_after_save": "AFTER_SAVE",
+                 "on_before_delete": "BEFORE_DELETE", "on_after_delete": "AFTER_DELETE",
+                 "on_params_changed": "PARAMS_CHANGED", "on_custom_action": "CUSTOM",
+                 "form_open": "FORM_OPEN", "form_load": "FORM_LOAD", "form_current": "RECORD_CURRENT",
+                 "form_new_record": "RECORD_NEW", "form_before_update": "BEFORE_SAVE",
+                 "form_before_insert": "BEFORE_SAVE", "form_after_update": "AFTER_SAVE",
+                 "form_after_insert": "AFTER_SAVE", "form_before_delete": "BEFORE_DELETE",
+                 "form_after_delete": "AFTER_DELETE", "form_params_changed": "PARAMS_CHANGED"}
+        for n in dir(target):
+            if n.startswith("_") or not callable(getattr(target, n, None)):
+                continue
+            if n in typed:
+                if typed[n] not in events:
+                    events.append(typed[n])
+            elif n.lower().endswith(("_click", "_change", "_afterupdate", "_after_update", "_exit", "_blur")):
+                handlers.append(n)
+        desc = getattr(target, "DESCRIPTION", None)
+        if callable(getattr(target, "get_description", None)):
+            desc = target.get_description()
+        return {"description": desc or "", "supportedEvents": events, "handlers": sorted(handlers)}
+    if handler:
+        fn = _find_handler(target, handler, f"{handler}_click" if ev == "WIDGET_CLICK" else None)
+        if fn:
+            return _call_handler(fn, request, ctx)
+    table = {
+        "WIDGET_CLICK": [f"{widget}_click" if widget else None, f"{field}_click" if field else None, "on_widget_click"],
+        "FIELD_CHANGE": [f"{widget}_change" if widget else None, f"{widget}_after_update" if widget else None,
+                         f"{field}_change" if field else None, f"{field}_after_update" if field else None,
+                         "on_field_change"],
+        "FIELD_BLUR": [f"{widget}_exit" if widget else None, f"{widget}_blur" if widget else None,
+                       f"{field}_exit" if field else None, f"{field}_blur" if field else None, "on_field_blur"],
+        "FORM_OPEN": ["form_open", "on_open"],
+        "FORM_LOAD": ["form_load", "on_load"],
+        "RECORD_CURRENT": ["form_current", "on_current"],
+        "RECORD_NEW": ["form_new_record", "on_new_record"],
+        "BEFORE_SAVE": ["form_before_insert" if is_new else None, "form_before_update", "on_before_save"],
+        "AFTER_SAVE": ["form_after_insert" if is_new else None, "form_after_update", "on_after_save"],
+        "BEFORE_DELETE": ["form_before_delete", "on_before_delete"],
+        "AFTER_DELETE": ["form_after_delete", "on_after_delete"],
+        "PARAMS_CHANGED": ["form_params_changed", "on_params_changed"],
+        "CUSTOM": ["on_custom_action"],
+    }
+    fn = _find_handler(target, *table.get(ev, []))
+    if fn is None:
+        return {}
+    return _call_handler(fn, request, ctx)
+
+
+def _normalize_form_event_response(result: Any) -> Dict[str, Any]:
+    if result is None:
+        return {"statusCode": 200}
+    if not isinstance(result, dict):
+        return {"statusCode": 200, "output": result}
+    keymap = {"status_code": "statusCode", "set_values": "setValues", "set_view_params": "setViewParams",
+              "field_errors": "fieldErrors", "clear_field_errors": "clearFieldErrors",
+              "widget_states": "widgetStates", "message_level": "messageLevel",
+              "focus_target": "focusTarget", "supported_events": "supportedEvents"}
+    out: Dict[str, Any] = {}
+    for k, v in result.items():
+        out[keymap.get(k, k)] = v
+    out.setdefault("statusCode", 200)
+    return out
 
 
 def _discover_plugins_from_file(py_file: Path, namespace_prefix: str) -> Dict[str, PluginEntry]:
@@ -52,7 +169,7 @@ def _discover_plugins_from_file(py_file: Path, namespace_prefix: str) -> Dict[st
             is_ep = hasattr(inst, "handle_request") or hasattr(inst, "handleRequest")
             is_ds = hasattr(inst, "handle_datasource") or hasattr(inst, "handleDatasource")
             is_tp = hasattr(inst, "handle_type") or hasattr(inst, "handleType")
-            discovered[str(name)] = PluginEntry(str(name), inst, is_ep, is_ds, is_tp)
+            discovered[str(name)] = PluginEntry(str(name), inst, is_ep, is_ds, is_tp, _is_form_plugin(inst))
 
     # 2. Discover classes with handle_trigger / handle_request / handle_datasource / handle_type
     for _, cls in inspect.getmembers(module, inspect.isclass):
@@ -62,10 +179,11 @@ def _discover_plugins_from_file(py_file: Path, namespace_prefix: str) -> Dict[st
         has_request = hasattr(cls, "handle_request") or hasattr(cls, "handleRequest")
         has_datasource = hasattr(cls, "handle_datasource") or hasattr(cls, "handleDatasource")
         has_type = hasattr(cls, "handle_type") or hasattr(cls, "handleType")
-        if has_trigger or has_request or has_datasource or has_type:
+        has_form = _is_form_plugin(cls)
+        if has_trigger or has_request or has_datasource or has_type or has_form:
             inst = cls()
             name = inst.get_name() if hasattr(inst, "get_name") else getattr(inst, "NAME", cls.__name__)
-            discovered[str(name)] = PluginEntry(str(name), inst, has_request, has_datasource, has_type)
+            discovered[str(name)] = PluginEntry(str(name), inst, has_request, has_datasource, has_type, has_form)
 
     # 3. Module-level functions handle_trigger / handle_request / handle_datasource / handle_type
     if not discovered and (
@@ -73,12 +191,13 @@ def _discover_plugins_from_file(py_file: Path, namespace_prefix: str) -> Dict[st
         or hasattr(module, "handle_request")
         or hasattr(module, "handle_datasource")
         or hasattr(module, "handle_type")
+        or _is_form_plugin(module)
     ):
         name = getattr(module, "PLUGIN_NAME", py_file.stem)
         is_ep = hasattr(module, "handle_request")
         is_ds = hasattr(module, "handle_datasource")
         is_tp = hasattr(module, "handle_type")
-        discovered[str(name)] = PluginEntry(str(name), module, is_ep, is_ds, is_tp)
+        discovered[str(name)] = PluginEntry(str(name), module, is_ep, is_ds, is_tp, _is_form_plugin(module))
 
     return discovered
 
@@ -229,6 +348,7 @@ def make_handler(state: WorkerState):
                 rest_names = {k for k, v in state.default_plugins.items() if v.is_endpoint}
                 ds_names = {k for k, v in state.default_plugins.items() if v.is_datasource}
                 type_names = {k for k, v in state.default_plugins.items() if v.is_type}
+                form_names = {k for k, v in state.default_plugins.items() if v.is_form}
                 for scope in state.artifact_plugins.values():
                     for k, v in scope.items():
                         all_names.add(k)
@@ -238,6 +358,8 @@ def make_handler(state: WorkerState):
                             ds_names.add(k)
                         if v.is_type:
                             type_names.add(k)
+                        if v.is_form:
+                            form_names.add(k)
                 self._send_json(
                     200,
                     {
@@ -248,6 +370,7 @@ def make_handler(state: WorkerState):
                         "restEndpoints": sorted(rest_names),
                         "datasources": sorted(ds_names),
                         "typePlugins": sorted(type_names),
+                        "formPlugins": sorted(form_names),
                         "loadedArtifacts": sorted(state.artifact_plugins.keys()),
                     },
                 )
@@ -286,6 +409,11 @@ def make_handler(state: WorkerState):
             if path.startswith("/type/"):
                 plugin_name = urllib.parse.unquote(path[len("/type/") :])
                 self._handle_type(plugin_name, artifact_key, body)
+                return
+
+            if path.startswith("/form/"):
+                plugin_name = urllib.parse.unquote(path[len("/form/") :])
+                self._handle_form_event(plugin_name, artifact_key, body)
                 return
 
             self._send_json(404, {"error": f"Not found: {path}"})
@@ -464,6 +592,30 @@ def make_handler(state: WorkerState):
                     500,
                     {"statusCode": 500, "valid": False, "error": f"Python type error: {exc}"},
                 )
+
+        def _handle_form_event(self, plugin_name: str, artifact_key: Optional[str], request: Dict[str, Any]) -> None:
+            entry = state.resolve(plugin_name, artifact_key)
+            if entry is None:
+                self._send_json(404, {"statusCode": 404, "cancel": True, "error": f"Plugin not loaded in Python worker: {plugin_name}"})
+                return
+            if not entry.is_form:
+                self._send_json(400, {"statusCode": 400, "cancel": True, "error": f"Plugin is not a form code-behind plugin: {plugin_name}"})
+                return
+            try:
+                ctx = self._build_context(request.get("datasourceId"), request.get("transactionId"))
+                target = entry.target
+                if hasattr(target, "on_attach"):
+                    target.on_attach(ctx)
+                elif hasattr(target, "onAttach"):
+                    target.onAttach(ctx)
+                fn = getattr(target, "handle_form_event", None) or getattr(target, "handleFormEvent", None)
+                if callable(fn) and str(request.get("eventType") or "").upper() != "DESCRIBE":
+                    raw_res = _call_handler(fn, request, ctx)
+                else:
+                    raw_res = _dispatch_python_form_event(target, request, ctx)
+                self._send_json(200, _normalize_form_event_response(raw_res))
+            except Exception as exc:
+                self._send_json(500, {"statusCode": 500, "cancel": True, "error": f"Python form error: {exc}"})
 
         def _build_context(self, datasource_id: Optional[str], tx_id: Optional[str]) -> RestCellContext:
             auth = self.headers.get("X-Cell-Auth") or self.headers.get("Authorization")

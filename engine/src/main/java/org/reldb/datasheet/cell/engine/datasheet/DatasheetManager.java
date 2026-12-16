@@ -984,7 +984,7 @@ public class DatasheetManager {
         int updatedForms = formService == null ? 0 : (isView
                 ? formService.renameViewReferences(oldViewName, newViewName)
                 : (isGit
-                        ? 0
+                        ? formService.renameGitRepoReferences(oldRepoName, newRepoName)
                         : formService.renameDatasourceReferences(oldCanonicalDs, newCanonicalDs)));
 
         DatasourceRenameRecord record = recordDatasourceRename(kind, oldRecordId, newRecordId);

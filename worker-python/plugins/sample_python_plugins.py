@@ -222,3 +222,67 @@ class PythonSemverTypePlugin:
         if op == "FORMAT":
             return {"valid": True, "formattedValue": "" if val is None else f"v{str(val).strip().lstrip('v')}"}
         return {"statusCode": 400, "valid": False, "error": f"Unsupported operation: {op}"}
+
+
+class PythonInventoryFormCodeBehindPlugin:
+    """Sample Python form code-behind (VBA-style naming by convention)."""
+
+    DESCRIPTION = "Python inventory form logic: price validation, restock button, save-time checks."
+
+    def __init__(self):
+        self.ctx = None
+
+    def get_name(self) -> str:
+        return "PythonInventoryFormCodeBehindPlugin"
+
+    def on_attach(self, context: Any) -> None:
+        self.ctx = context
+
+    def on_current(self, request: Dict[str, Any]) -> Dict[str, Any]:
+        stock = (request.get("values") or {}).get("stock")
+        low = stock is not None and float(stock) < 50
+        return {
+            "widgetStates": {"btnRestock": {"label": "Restock Now!" if low else "Restock +10"}},
+        }
+
+    def price_change(self, request: Dict[str, Any]) -> Dict[str, Any]:
+        new_val = request.get("newValue")
+        if new_val is not None and str(new_val) != "" and float(new_val) < 0:
+            return {
+                "cancel": True,
+                "error": "Price cannot be negative.",
+                "fieldErrors": {"price": "Price must be >= 0"},
+            }
+        return {"clearFieldErrors": ["price"]}
+
+    def btn_restock_click(self, request: Dict[str, Any]) -> Dict[str, Any]:
+        values = request.get("values") or {}
+        pk = request.get("primaryKey") or values.get("id")
+        if request.get("isNewRecord") or pk is None:
+            return {"message": "Save the record before restocking", "messageLevel": "warn"}
+        delta = int((request.get("config") or {}).get("restockDelta", 10))
+        next_stock = int(values.get("stock") or 0) + delta
+        res = self.ctx.update_row(
+            request.get("tableName"), str(pk), {"stock": next_stock}, request.get("datasourceId"))
+        if str(res.get("status", "")).upper() == "REJECTED":
+            return {"message": f"Restock rejected: {res.get('reason')}", "messageLevel": "error"}
+        return {
+            "setValues": {"stock": next_stock},
+            "commands": [{"type": "REFRESH"}],
+            "message": f"Restocked to {next_stock}",
+            "messageLevel": "ok",
+        }
+
+    def on_before_save(self, request: Dict[str, Any]) -> Dict[str, Any]:
+        values = request.get("values") or {}
+        errors = {}
+        if values.get("price") is not None and float(values["price"]) < 0:
+            errors["price"] = "Price must be >= 0"
+        if values.get("stock") is not None and float(values["stock"]) < 0:
+            errors["stock"] = "Stock must be >= 0"
+        if errors:
+            return {"cancel": True, "error": "Invalid inventory values.", "fieldErrors": errors}
+        name = values.get("name")
+        if isinstance(name, str) and name != name.strip():
+            return {"setValues": {"name": name.strip()}}
+        return {}

@@ -11,6 +11,8 @@ import org.reldb.datasheet.cell.sdk.DatasourceRequest;
 import org.reldb.datasheet.cell.sdk.DatasourceResponse;
 import org.reldb.datasheet.cell.sdk.EndpointRequest;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
+import org.reldb.datasheet.cell.sdk.FormEventRequest;
+import org.reldb.datasheet.cell.sdk.FormEventResponse;
 import org.reldb.datasheet.cell.sdk.LookupOption;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
 
@@ -84,6 +86,21 @@ public interface LogicExecutor {
     }
 
     default List<DatasheetTypeDefinition> listDiscoveredTypeDefinitions() {
+        return List.of();
+    }
+
+    default FormEventResponse executeFormEvent(
+            String pluginName,
+            String runtime,
+            String gitRepo,
+            String gitCommitHash,
+            FormEventRequest request,
+            CellContext context) {
+        return FormEventResponse.error(501, "Form code-behind not supported by this LogicExecutor");
+    }
+
+    /** Lists discovered form code-behind plugins as maps with {@code pluginName}, {@code runtime}, {@code description}, etc. */
+    default List<Map<String, Object>> listDiscoveredFormPlugins() {
         return List.of();
     }
 }

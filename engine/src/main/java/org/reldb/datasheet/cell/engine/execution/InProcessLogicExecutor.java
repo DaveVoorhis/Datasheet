@@ -15,6 +15,9 @@ import org.reldb.datasheet.cell.sdk.DatasourceRequest;
 import org.reldb.datasheet.cell.sdk.DatasourceResponse;
 import org.reldb.datasheet.cell.sdk.EndpointRequest;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
+import org.reldb.datasheet.cell.sdk.FormCodeBehindPlugin;
+import org.reldb.datasheet.cell.sdk.FormEventRequest;
+import org.reldb.datasheet.cell.sdk.FormEventResponse;
 import org.reldb.datasheet.cell.sdk.LookupOption;
 import org.reldb.datasheet.cell.sdk.RestEndpointPlugin;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
@@ -149,6 +152,45 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
         typePlugin.onAttach(context);
         DatasheetTypeResponse response = typePlugin.handleType(request);
         return response == null ? DatasheetTypeResponse.error(500, "DatasheetTypePlugin returned null response") : response;
+    }
+
+    @Override
+    public FormEventResponse executeFormEvent(
+            String pluginName,
+            String runtime,
+            String gitRepo,
+            String gitCommitHash,
+            FormEventRequest request,
+            CellContext context) {
+        CellPlugin plugin = resolvePlugin(pluginName, null, gitRepo, gitCommitHash, runtime);
+        if (plugin == null) {
+            return FormEventResponse.error(404, "CellPlugin not found: " + pluginName);
+        }
+        if (!(plugin instanceof FormCodeBehindPlugin formPlugin)) {
+            return FormEventResponse.error(400, "Plugin does not implement FormCodeBehindPlugin: " + pluginName);
+        }
+        formPlugin.onAttach(context);
+        FormEventResponse response = formPlugin.handleFormEvent(request);
+        return response == null ? FormEventResponse.ok() : response;
+    }
+
+    @Override
+    public List<Map<String, Object>> listDiscoveredFormPlugins() {
+        java.util.ArrayList<Map<String, Object>> out = new java.util.ArrayList<>();
+        for (CellPlugin plugin : plugins.values()) {
+            if (plugin instanceof FormCodeBehindPlugin fp) {
+                FormEventResponse d = fp.handleFormEvent(
+                        FormEventRequest.builder().eventType(FormEventRequest.EventType.DESCRIBE).build());
+                Map<String, Object> m = new java.util.LinkedHashMap<>();
+                m.put("pluginName", fp.getName());
+                m.put("runtime", "jvm-inprocess");
+                m.put("description", d.getDescription() == null ? "" : d.getDescription());
+                m.put("supportedEvents", d.getSupportedEvents() == null ? List.of() : d.getSupportedEvents());
+                m.put("handlers", d.getHandlers() == null ? List.of() : d.getHandlers());
+                out.add(m);
+            }
+        }
+        return List.copyOf(out);
     }
 
     @Override

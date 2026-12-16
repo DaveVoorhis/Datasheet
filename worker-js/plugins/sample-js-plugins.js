@@ -243,10 +243,75 @@ class JsHexColorTypePlugin {
     }
 }
 
+class JsInventoryFormCodeBehindPlugin {
+    getName() {
+        return "JsInventoryFormCodeBehindPlugin";
+    }
+
+    getDescription() {
+        return "JS inventory form logic: discount and restock buttons, price validation.";
+    }
+
+    onAttach(context) {
+        this.ctx = context;
+    }
+
+    form_Current(request) {
+        const stock = request.values && request.values.stock;
+        const low = stock !== null && stock !== undefined && Number(stock) < 50;
+        return { widgetStates: { btnRestock: { label: low ? "Restock Now!" : "Restock +10" } } };
+    }
+
+    price_Change(request) {
+        const v = request.newValue;
+        if (v !== null && v !== undefined && v !== "" && Number(v) < 0) {
+            return { cancel: true, error: "Price cannot be negative.", fieldErrors: { price: "Price must be >= 0" } };
+        }
+        return { clearFieldErrors: ["price"] };
+    }
+
+    btnDiscount_Click(request) {
+        const price = Number((request.values || {}).price);
+        if (!Number.isFinite(price)) {
+            return { message: "No price to discount", messageLevel: "warn" };
+        }
+        const pct = Number((request.config || {}).discountPct ?? 10);
+        const discounted = Math.round(price * (1 - pct / 100) * 100) / 100;
+        return { setValues: { price: discounted }, message: `Applied ${pct}% discount`, messageLevel: "ok" };
+    }
+
+    async btnRestock_Click(request) {
+        const values = request.values || {};
+        const pk = request.primaryKey || values.id;
+        if (request.isNewRecord || pk === undefined || pk === null) {
+            return { message: "Save the record before restocking", messageLevel: "warn" };
+        }
+        const delta = Number((request.config || {}).restockDelta ?? 10);
+        const next = Number(values.stock || 0) + delta;
+        const res = await this.ctx.updateRow(request.tableName, pk, { stock: next }, request.datasourceId);
+        if (String(res.status).toUpperCase() === "REJECTED") {
+            return { message: `Restock rejected: ${res.reason}`, messageLevel: "error" };
+        }
+        return { setValues: { stock: next }, commands: [{ type: "REFRESH" }], message: `Restocked to ${next}`, messageLevel: "ok" };
+    }
+
+    form_BeforeUpdate(request) {
+        const v = request.values || {};
+        const errors = {};
+        if (v.price !== undefined && v.price !== null && Number(v.price) < 0) errors.price = "Price must be >= 0";
+        if (v.stock !== undefined && v.stock !== null && Number(v.stock) < 0) errors.stock = "Stock must be >= 0";
+        if (Object.keys(errors).length > 0) {
+            return { cancel: true, error: "Invalid inventory values.", fieldErrors: errors };
+        }
+        return {};
+    }
+}
+
 module.exports = {
     JsSkuGuardPlugin,
     JsCatalogStatsPlugin,
     JsBuildInfoDatasourcePlugin,
     JsTodoDatasourcePlugin,
-    JsHexColorTypePlugin
+    JsHexColorTypePlugin,
+    JsInventoryFormCodeBehindPlugin
 };

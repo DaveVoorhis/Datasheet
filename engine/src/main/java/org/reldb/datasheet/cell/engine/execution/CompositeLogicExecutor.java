@@ -11,6 +11,8 @@ import org.reldb.datasheet.cell.sdk.DatasourceRequest;
 import org.reldb.datasheet.cell.sdk.DatasourceResponse;
 import org.reldb.datasheet.cell.sdk.EndpointRequest;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
+import org.reldb.datasheet.cell.sdk.FormEventRequest;
+import org.reldb.datasheet.cell.sdk.FormEventResponse;
 import org.reldb.datasheet.cell.sdk.LookupOption;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
 
@@ -313,6 +315,45 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
             }
         }
         return inProc;
+    }
+
+    @Override
+    public FormEventResponse executeFormEvent(
+            String pluginName,
+            String runtime,
+            String gitRepo,
+            String gitCommitHash,
+            FormEventRequest request,
+            CellContext context) {
+        String norm = normalizeTargetRuntime(runtime);
+        if ("python".equals(norm) || "js".equals(norm) || "jvm-container".equals(norm)) {
+            return containerExecutor.executeFormEvent(pluginName, norm, gitRepo, gitCommitHash, request, context);
+        }
+        if (gitRepo != null && !gitRepo.isBlank()) {
+            return inProcessExecutor.executeFormEvent(pluginName, norm, gitRepo, gitCommitHash, request, context);
+        }
+        FormEventResponse inProc = inProcessExecutor.executeFormEvent(pluginName, norm, null, null, request, context);
+        if (inProc.getStatusCode() != 404) {
+            return inProc;
+        }
+        for (String rt : List.of("python", "js", "jvm-container")) {
+            if (workerPool.hasWorkers(rt) && containerExecutor.listPluginsForRuntime(rt).contains(pluginName)) {
+                return containerExecutor.executeFormEvent(pluginName, rt, null, null, request, context);
+            }
+        }
+        return inProc;
+    }
+
+    @Override
+    public List<Map<String, Object>> listDiscoveredFormPlugins() {
+        Map<String, Map<String, Object>> byName = new LinkedHashMap<>();
+        for (Map<String, Object> m : inProcessExecutor.listDiscoveredFormPlugins()) {
+            byName.put(String.valueOf(m.get("pluginName")), m);
+        }
+        for (Map<String, Object> m : containerExecutor.listDiscoveredFormPlugins()) {
+            byName.putIfAbsent(String.valueOf(m.get("pluginName")), m);
+        }
+        return List.copyOf(byName.values());
     }
 
     @Override

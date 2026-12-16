@@ -492,7 +492,15 @@ public class DerivedDataService implements AutoCloseable {
                 GridDataProvider provider = providerRegistry.resolve(input.datasourceId());
                 String canonicalDs = provider.canonicalizeDatasourceId(input.datasourceId());
                 TableMetadata meta = provider.inspectTable(canonicalDs, input.tableName());
-                List<Map<String, Object>> allRows = fetchAllRows(provider, canonicalDs, input, paramValues);
+                List<Map<String, Object>> allRows;
+                try {
+                    allRows = fetchAllRows(provider, canonicalDs, input, paramValues);
+                } catch (MissingViewParametersException e) {
+                    if (!allowNullForMissing) {
+                        throw e;
+                    }
+                    allRows = List.of();
+                }
                 loadTableIntoSqlite(mem, input.alias(), meta, allRows);
             }
             try (PreparedStatement ps = mem.prepareStatement(compiled.sql())) {

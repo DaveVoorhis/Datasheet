@@ -36,7 +36,10 @@ public record FormDefinition(
         @JsonProperty("columns") List<FormColumn> columns,
         @JsonProperty("rows") List<FormRow> rows,
         @JsonProperty("cells") List<FormCell> cells,
-        @JsonProperty("properties") Map<String, Object> properties) {
+        @JsonProperty("properties") Map<String, Object> properties,
+        @JsonProperty("viewParameters") Map<String, String> viewParameters,
+        @JsonProperty("writeTargets") List<FormWriteTarget> writeTargets,
+        @JsonProperty("codeBehind") FormCodeBehindConfig codeBehind) {
 
     private static final Pattern SAFE_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
 
@@ -62,6 +65,10 @@ public record FormDefinition(
         properties = (properties == null || properties.isEmpty())
                 ? Collections.emptyMap()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(properties));
+        viewParameters = (viewParameters == null || viewParameters.isEmpty())
+                ? Collections.emptyMap()
+                : Collections.unmodifiableMap(new LinkedHashMap<>(viewParameters));
+        writeTargets = writeTargets == null ? List.of() : List.copyOf(writeTargets);
 
         List<FormCell> sortedCells = new ArrayList<>();
         if (cells != null) {
@@ -113,12 +120,29 @@ public record FormDefinition(
             String datasourceId,
             String tableName,
             Boolean readOnly,
+            Boolean allowFilter,
+            Boolean allowSort,
+            List<FormColumn> columns,
+            List<FormRow> rows,
+            List<FormCell> cells,
+            Map<String, Object> properties) {
+        this(id, title, description, datasourceId, tableName, readOnly, allowFilter, allowSort,
+                columns, rows, cells, properties, null, null, null);
+    }
+
+    public FormDefinition(
+            String id,
+            String title,
+            String description,
+            String datasourceId,
+            String tableName,
+            Boolean readOnly,
             List<FormColumn> columns,
             List<FormRow> rows,
             List<FormCell> cells,
             Map<String, Object> properties) {
         this(id, title, description, datasourceId, tableName, readOnly, Boolean.TRUE, Boolean.TRUE,
-                columns, rows, cells, properties);
+                columns, rows, cells, properties, null, null, null);
     }
 
     public static FormDefinition grid(String id, int rowCount, int columnCount) {
@@ -256,22 +280,46 @@ public record FormDefinition(
 
     public FormDefinition withId(String updatedId) {
         return new FormDefinition(updatedId, title, description, datasourceId, tableName,
-                readOnly, allowFilter, allowSort, columns, rows, cells, properties);
+                readOnly, allowFilter, allowSort, columns, rows, cells, properties, viewParameters, writeTargets, codeBehind);
     }
 
     public FormDefinition withCells(List<FormCell> updatedCells) {
         return new FormDefinition(id, title, description, datasourceId, tableName,
-                readOnly, allowFilter, allowSort, columns, rows, updatedCells, properties);
+                readOnly, allowFilter, allowSort, columns, rows, updatedCells, properties, viewParameters, writeTargets, codeBehind);
     }
 
     public FormDefinition withColumnsAndCells(List<FormColumn> updatedColumns, List<FormCell> updatedCells) {
         return new FormDefinition(id, title, description, datasourceId, tableName,
-                readOnly, allowFilter, allowSort, updatedColumns, rows, updatedCells, properties);
+                readOnly, allowFilter, allowSort, updatedColumns, rows, updatedCells, properties, viewParameters, writeTargets, codeBehind);
     }
 
     public FormDefinition withRowsAndCells(List<FormRow> updatedRows, List<FormCell> updatedCells) {
         return new FormDefinition(id, title, description, datasourceId, tableName,
-                readOnly, allowFilter, allowSort, columns, updatedRows, updatedCells, properties);
+                readOnly, allowFilter, allowSort, columns, updatedRows, updatedCells, properties, viewParameters, writeTargets, codeBehind);
+    }
+
+    public FormDefinition withViewParameters(Map<String, String> updated) {
+        return new FormDefinition(id, title, description, datasourceId, tableName,
+                readOnly, allowFilter, allowSort, columns, rows, cells, properties,
+                updated, writeTargets, codeBehind);
+    }
+
+    public FormDefinition withWriteTargets(List<FormWriteTarget> updated) {
+        return new FormDefinition(id, title, description, datasourceId, tableName,
+                readOnly, allowFilter, allowSort, columns, rows, cells, properties,
+                viewParameters, updated, codeBehind);
+    }
+
+    public FormDefinition withCodeBehind(FormCodeBehindConfig updated) {
+        return new FormDefinition(id, title, description, datasourceId, tableName,
+                readOnly, allowFilter, allowSort, columns, rows, cells, properties,
+                viewParameters, writeTargets, updated);
+    }
+
+    public FormDefinition withBinding(String updatedDs, String updatedTable, List<FormWriteTarget> updatedTargets) {
+        return new FormDefinition(id, title, description, updatedDs, updatedTable,
+                readOnly, allowFilter, allowSort, columns, rows, cells, properties,
+                viewParameters, updatedTargets, codeBehind);
     }
 
     private void validateCoord(int row, int column) {

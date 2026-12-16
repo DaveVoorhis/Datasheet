@@ -174,7 +174,10 @@ public class FormService {
                 existing.columns(),
                 existing.rows(),
                 existing.cells(),
-                existing.properties());
+                existing.properties(),
+                existing.viewParameters(),
+                existing.writeTargets(),
+                existing.codeBehind());
         return saveForm(copy);
     }
 
@@ -183,6 +186,21 @@ public class FormService {
             return 0;
         }
         return renameReferences(false, oldDsId.trim(), newDsId.trim());
+    }
+
+    public synchronized int renameGitRepoReferences(String oldRepo, String newRepo) {
+        if (oldRepo == null || oldRepo.isBlank() || newRepo == null || newRepo.isBlank()) {
+            return 0;
+        }
+        int updated = 0;
+        for (FormDefinition form : catalog.listForms()) {
+            FormCodeBehindConfig cb = form.codeBehind();
+            if (cb != null && cb.gitRepo() != null && cb.gitRepo().equalsIgnoreCase(oldRepo.trim())) {
+                catalog.register(form.withCodeBehind(cb.withGitRepo(newRepo.trim())));
+                updated++;
+            }
+        }
+        return updated;
     }
 
     public synchronized int renameViewReferences(String oldViewName, String newViewName) {
@@ -268,11 +286,28 @@ public class FormService {
                 nextCells.add(cell);
             }
 
+            List<FormWriteTarget> nextTargets = new ArrayList<>(form.writeTargets().size());
+            for (FormWriteTarget wt : form.writeTargets()) {
+                if (isView) {
+                    if ("views".equalsIgnoreCase(wt.datasourceId()) && oldTarget.equalsIgnoreCase(wt.tableName())) {
+                        nextTargets.add(wt.withTarget(wt.datasourceId(), newTarget));
+                        formChanged = true;
+                        continue;
+                    }
+                } else if (oldTarget.equalsIgnoreCase(wt.datasourceId())) {
+                    nextTargets.add(wt.withTarget(newTarget, wt.tableName()));
+                    formChanged = true;
+                    continue;
+                }
+                nextTargets.add(wt);
+            }
+
             if (formChanged) {
                 FormDefinition updated = new FormDefinition(
                         form.id(), form.title(), form.description(), nextDsId, nextTable,
                         form.readOnly(), form.allowFilter(), form.allowSort(),
-                        form.columns(), form.rows(), nextCells, form.properties());
+                        form.columns(), form.rows(), nextCells, form.properties(),
+                        form.viewParameters(), nextTargets, form.codeBehind());
                 catalog.register(updated);
                 updatedCount++;
             }
@@ -287,6 +322,17 @@ public class FormService {
             String tableName,
             TableMetadata schema,
             String layout) {
+        return generateFromTable(formId, title, datasourceId, tableName, schema, layout, List.of());
+    }
+
+    public FormDefinition generateFromTable(
+            String formId,
+            String title,
+            String datasourceId,
+            String tableName,
+            TableMetadata schema,
+            String layout,
+            List<FormWriteTarget> writeTargets) {
         if (schema == null) {
             throw new IllegalArgumentException("Table metadata must not be null");
         }
@@ -319,6 +365,16 @@ public class FormService {
             }
         }
 
+        Set<String> writable = new HashSet<>();
+        for (FormWriteTarget wt : writeTargets == null ? List.<FormWriteTarget>of() : writeTargets) {
+            if (wt.isEnabled()) {
+                wt.fieldMappings().keySet().forEach(k -> writable.add(k.toLowerCase()));
+                if (wt.primaryKeyField() != null) {
+                    writable.add(wt.primaryKeyField().toLowerCase());
+                }
+            }
+        }
+
         List<ColumnMetadata> cols = schema.columns();
         List<FormColumn> gridCols;
         List<FormRow> gridRows = new ArrayList<>();
@@ -332,7 +388,7 @@ public class FormService {
                 ColumnMetadata col = cols.get(i);
                 gridRows.add(FormRow.defaultRow());
                 gridCells.add(FormCell.widget(i, 0, FormWidget.label(col.name())));
-                gridCells.add(FormCell.widget(i, 1, buildGeneratedWidget(col, lookupColumns, true, false)));
+                gridCells.add(FormCell.widget(i, 1, buildGeneratedWidget(col, lookupColumns, true, false, writable)));
             }
             gridRows.add(FormRow.defaultRow());
             gridCells.add(FormCell.widget(cols.size(), 1, FormWidget.button("Save", "SUBMIT")));
@@ -346,7 +402,7 @@ public class FormService {
             int r = 1;
             int c = 0;
             for (ColumnMetadata col : cols) {
-                FormWidget widget = buildGeneratedWidget(col, lookupColumns, false, true);
+                FormWidget widget = buildGeneratedWidget(col, lookupColumns, false, true, writable);
                 boolean wide = widget.type() == FormWidgetType.TEXT_AREA || widget.type() == FormWidgetType.JSON_EDITOR;
                 if (wide) {
                     if (c != 0) {
@@ -388,7 +444,7 @@ public class FormService {
                     Map.of("text", effectiveTitle, "style", "h2"))));
             for (int i = 0; i < cols.size(); i++) {
                 gridRows.add(FormRow.defaultRow());
-                gridCells.add(FormCell.widget(i + 1, 0, buildGeneratedWidget(cols.get(i), lookupColumns, false, true)));
+                gridCells.add(FormCell.widget(i + 1, 0, buildGeneratedWidget(cols.get(i), lookupColumns, false, true, writable)));
             }
             gridRows.add(FormRow.defaultRow());
             gridCells.add(FormCell.widget(cols.size() + 1, 0, FormWidget.button("Save", "SUBMIT")));
@@ -406,14 +462,18 @@ public class FormService {
                 gridCols,
                 gridRows,
                 gridCells,
-                Map.of("gapPx", 10));
+                Map.of("gapPx", 10),
+                null,
+                writeTargets,
+                null);
     }
 
     private static FormWidget buildGeneratedWidget(
             ColumnMetadata col,
             Set<String> lookupColumns,
             boolean hideLabel,
-            boolean humanizeLabel) {
+            boolean humanizeLabel,
+            Set<String> writableFields) {
         boolean isLookup = col.name() != null && lookupColumns.contains(col.name().toLowerCase());
         DatasheetType dt = col.datasheetType() == null ? DatasheetType.STRING : col.datasheetType();
         FormWidgetType widgetType = isLookup ? FormWidgetType.LOOKUP : switch (dt) {
@@ -447,7 +507,8 @@ public class FormService {
 
         String label = humanizeLabel ? humanizeName(col.name()) : col.name();
         boolean required = !col.nullable() && !col.primaryKey();
-        boolean readOnly = !col.editable();
+        boolean readOnly = !col.editable()
+                && !(col.name() != null && writableFields.contains(col.name().toLowerCase()));
         return new FormWidget(
                 widgetType,
                 null,
@@ -704,7 +765,8 @@ public class FormService {
         List<FormCell> keptCells = form.populatedCells();
         FormDefinition updated = new FormDefinition(
                 form.id(), form.title(), form.description(), form.datasourceId(), form.tableName(),
-                form.readOnly(), form.allowFilter(), form.allowSort(), updatedCols, updatedRows, keptCells, form.properties());
+                form.readOnly(), form.allowFilter(), form.allowSort(), updatedCols, updatedRows, keptCells, form.properties(),
+                form.viewParameters(), form.writeTargets(), form.codeBehind());
         return catalog.register(updated);
     }
 
@@ -1025,9 +1087,18 @@ public class FormService {
             existing = resizeGrid(existing.id(), targetRows, targetCols);
         }
 
+        Map<String, String> viewParameters = updates.containsKey("viewParameters")
+                ? parseStringMap(updates.get("viewParameters")) : existing.viewParameters();
+        List<FormWriteTarget> writeTargets = updates.containsKey("writeTargets")
+                ? parseTypedList(updates.get("writeTargets"), new TypeReference<List<FormWriteTarget>>() {})
+                : existing.writeTargets();
+        FormCodeBehindConfig codeBehind = updates.containsKey("codeBehind")
+                ? parseTypedObject(parseJsonAny(updates.get("codeBehind")), FormCodeBehindConfig.class)
+                : existing.codeBehind();
         FormDefinition updated = new FormDefinition(
                 existing.id(), title, description, datasourceId, tableName,
-                readOnly, allowFilter, allowSort, existing.columns(), existing.rows(), existing.cells(), properties);
+                readOnly, allowFilter, allowSort, existing.columns(), existing.rows(), existing.cells(), properties,
+                viewParameters, writeTargets, codeBehind);
         saveForm(updated);
     }
 
@@ -1152,6 +1223,9 @@ public class FormService {
         row.put("rowCount", form.rowCount());
         row.put("columnCount", form.columnCount());
         row.put("properties", form.properties().isEmpty() ? null : form.properties());
+        row.put("viewParameters", form.viewParameters().isEmpty() ? null : form.viewParameters());
+        row.put("writeTargets", form.writeTargets().isEmpty() ? null : form.writeTargets());
+        row.put("codeBehind", form.codeBehind());
         Map<String, Object> definitionMap = JsonSupport.MAPPER.convertValue(form, new TypeReference<>() {});
         row.put("definition", definitionMap);
         return row;
@@ -1270,7 +1344,14 @@ public class FormService {
                     parsed.columns(),
                     parsed.rows(),
                     parsed.cells(),
-                    values.containsKey("properties") ? parseJsonMap(values.get("properties")) : parsed.properties());
+                    values.containsKey("properties") ? parseJsonMap(values.get("properties")) : parsed.properties(),
+                    values.containsKey("viewParameters") ? parseStringMap(values.get("viewParameters")) : parsed.viewParameters(),
+                    values.containsKey("writeTargets")
+                            ? parseTypedList(values.get("writeTargets"), new TypeReference<List<FormWriteTarget>>() {})
+                            : parsed.writeTargets(),
+                    values.containsKey("codeBehind")
+                            ? parseTypedObject(parseJsonAny(values.get("codeBehind")), FormCodeBehindConfig.class)
+                            : parsed.codeBehind());
         }
 
         List<FormColumn> columns = values.containsKey("columns") && values.get("columns") != null
@@ -1315,7 +1396,10 @@ public class FormService {
                 columns,
                 rows,
                 cells,
-                parseJsonMap(values.get("properties")));
+                parseJsonMap(values.get("properties")),
+                parseStringMap(values.get("viewParameters")),
+                parseTypedList(values.get("writeTargets"), new TypeReference<List<FormWriteTarget>>() {}),
+                parseTypedObject(parseJsonAny(values.get("codeBehind")), FormCodeBehindConfig.class));
     }
 
     private static FormColumn buildColumnFromValues(Map<String, Object> values, FormColumn existing) {

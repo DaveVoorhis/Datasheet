@@ -1,0 +1,299 @@
+package org.reldb.datasheet.cell.engine.form;
+
+import org.junit.jupiter.api.Test;
+import org.reldb.datasheet.cell.engine.api.JsonSupport;
+
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class FormModelAndValidationTest {
+
+    @Test
+    void buildsGridFormWithResizeableTracksWidgetsSubformAndEmptyCells() throws Exception {
+        FormCatalog catalog = new FormCatalog();
+        FormService service = new FormService(catalog);
+
+        // Predefine an address subform
+        FormDefinition addressForm = new FormDefinition(
+                "address-subform",
+                "Shipping Address",
+                "Reusable address block",
+                "inventory",
+                "Addresses",
+                false,
+                List.of(FormColumn.fr(1), FormColumn.fr(1)),
+                List.of(FormRow.auto(), FormRow.auto()),
+                List.of(
+                        FormCell.widget(0, 0, 1, 2, FormWidget.textInput("street", "Street")),
+                        FormCell.widget(1, 0, FormWidget.textInput("city", "City")),
+                        FormCell.widget(1, 1, FormWidget.textInput("postalCode", "Postal Code"))
+                ),
+                Map.of("gapPx", 8));
+        service.saveForm(addressForm);
+
+        // Build main form referencing the predefined subform, multiple widgets, and leaving empty cells
+        FormDefinition orderForm = new FormDefinition(
+                "order-entry",
+                "Order Entry",
+                "Create or edit customer orders",
+                "inventory",
+                "Orders",
+                false,
+                List.of(
+                        FormColumn.px(180).withBounds(120.0, 320.0).withLabel("Left"),
+                        FormColumn.fr(2).withLabel("Main"),
+                        FormColumn.percent(25).withResizable(false).withLabel("Sidebar")
+                ),
+                List.of(
+                        FormRow.px(44).withBounds(32.0, 96.0).withLabel("Header"),
+                        FormRow.fr(1),
+                        FormRow.percent(40),
+                        FormRow.px(48).withResizable(false)
+                ),
+                List.of(
+                        FormCell.widget(0, 0, 1, 3, FormWidget.label("Order Details")),
+                        FormCell.widget(1, 0, FormWidget.uuidInput("id", "Order ID", true)),
+                        FormCell.widget(1, 1, FormWidget.select("status", "Status", List.of(
+                                FormWidgetOption.of("DRAFT", "Draft"),
+                                FormWidgetOption.of("CONFIRMED", "Confirmed")))),
+                        // (1, 2) intentionally left empty
+                        FormCell.subform(2, 0, 1, 2, SubformRef.of("address-subform", Map.of("id", "order_id"))),
+                        FormCell.widget(2, 2, FormWidget.checkbox("expedited", "Expedited")),
+                        FormCell.widget(3, 2, FormWidget.button("Save Order", "SUBMIT"))
+                ),
+                Map.of("paddingPx", 12));
+        FormDefinition saved = service.saveForm(orderForm);
+
+        assertEquals(4, saved.rowCount());
+        assertEquals(3, saved.columnCount());
+        assertEquals(FormCellContentKind.EMPTY, saved.getCell(1, 2).contentKind());
+        assertEquals(FormCellContentKind.EMPTY, saved.getCell(3, 0).contentKind());
+        assertEquals(FormCellContentKind.WIDGET, saved.getCell(0, 0).contentKind());
+        assertEquals(FormCellContentKind.SUBFORM, saved.getCell(2, 0).contentKind());
+        FormAlignment align = FormAlignment.of(FormAlignment.Horizontal.CENTER, FormAlignment.Vertical.MIDDLE);
+        assertEquals(FormAlignment.Horizontal.CENTER, align.horizontal());
+        assertEquals("address-subform", saved.getCell(2, 0).subform().formId());
+        Optional<FormCell> occupyingOpt = saved.findOccupyingCell(2, 1);
+        assertTrue(occupyingOpt.isPresent());
+        FormCell occupying = occupyingOpt.get();
+        assertEquals(2, occupying.row());
+        assertEquals(0, occupying.column());
+        assertEquals(2, occupying.effectiveColSpan());
+
+        // JSON round-trip preserves structure
+        String json = JsonSupport.MAPPER.writeValueAsString(saved);
+        FormDefinition roundTripped = JsonSupport.MAPPER.readValue(json, FormDefinition.class);
+        assertEquals(saved, roundTripped);
+    }
+
+    @Test
+    void supportsAllFormWidgetTypes() {
+        List<FormWidget> widgets = List.of(
+                FormWidget.label("Header"),
+                FormWidget.textInput("name", "Name"),
+                FormWidget.textArea("notes", "Notes", 4),
+                FormWidget.numberInput("qty", "Quantity"),
+                FormWidget.checkbox("active", "Active"),
+                FormWidget.toggle("notifications", "Notifications"),
+                FormWidget.select("category", "Category", List.of(FormWidgetOption.of("HW", "Hardware"))),
+                FormWidget.radioGroup("tier", "Tier", List.of(FormWidgetOption.of("STD"))),
+                FormWidget.datePicker("orderDate", "Order Date"),
+                FormWidget.dateTimePicker("createdAt", "Created At"),
+                FormWidget.uuidInput("uuid", "UUID", true),
+                FormWidget.jsonEditor("metadata", "Metadata"),
+                FormWidget.fileInput("attachment", "Attachment", ".pdf,.png"),
+                FormWidget.button("Submit", "SUBMIT"),
+                FormWidget.image("https://example.com/logo.png", "Logo"),
+                FormWidget.divider(),
+                FormWidget.custom("barcode-scanner", Map.of("symbology", "EAN13"))
+        );
+
+        assertEquals(FormWidgetType.values().length, widgets.size());
+        FormDefinition form = new FormDefinition(
+                "all-widgets",
+                "All Widgets",
+                null,
+                null,
+                null,
+                false,
+                Collections.singletonList(FormColumn.auto()),
+                Collections.nCopies(widgets.size(), FormRow.auto()),
+                java.util.stream.IntStream.range(0, widgets.size())
+                        .mapToObj(i -> FormCell.widget(i, 0, widgets.get(i)))
+                        .toList(),
+                Map.of());
+        assertFalse(widgets.get(6).options().getFirst().isDisabled());
+        assertEquals(widgets.size(), form.populatedCells().size());
+        assertEquals("barcode-scanner", form.getCell(widgets.size() - 1, 0).widget().properties().get("customWidgetType"));
+
+        assertThrows(IllegalArgumentException.class, () ->
+                new FormWidget(FormWidgetType.CUSTOM, null, null, null, null, null,
+                        false, false, false, true, null, List.of(), null, null, Map.of()));
+    }
+
+    @Test
+    void enforcesResizeableAndBoundsOnRowsAndColumnsAndShiftsOnInsertRemove() {
+        FormCatalog catalog = new FormCatalog();
+        FormService service = new FormService(catalog);
+
+        FormDefinition base = new FormDefinition(
+                "grid-ops",
+                "Grid Ops",
+                null,
+                null,
+                null,
+                false,
+                List.of(
+                        FormColumn.px(150).withBounds(100.0, 300.0),
+                        FormColumn.fr(1).withResizable(false)
+                ),
+                List.of(
+                        FormRow.px(40).withBounds(24.0, 120.0),
+                        FormRow.auto().withResizable(false)
+                ),
+                List.of(
+                        FormCell.widget(0, 0, 1, 2, FormWidget.label("Banner")),
+                        FormCell.widget(1, 1, FormWidget.textInput("code", "Code"))
+                ),
+                Map.of());
+        service.saveForm(base);
+
+        // Resizable within bounds succeeds
+        FormDefinition resized = service.resizeColumn("grid-ops", 0, 220.0, FormSizeUnit.PX);
+        assertEquals(220.0, resized.columns().getFirst().width());
+        resized = service.resizeRow("grid-ops", 0, 64.0, FormSizeUnit.PX);
+        assertEquals(64.0, resized.rows().getFirst().height());
+        FormDefinition updatedCol = service.updateColumn("grid-ops", 0, resized.columns().getFirst().withLabel("Primary"));
+        assertEquals("Primary", updatedCol.columns().getFirst().label());
+
+        // Non-resizable column/row rejects runtime resize
+        assertThrows(IllegalStateException.class, () ->
+                service.resizeColumn("grid-ops", 1, 200.0, FormSizeUnit.PX));
+        assertThrows(IllegalStateException.class, () ->
+                service.resizeRow("grid-ops", 1, 80.0, FormSizeUnit.PX));
+
+        // Out-of-bounds resize rejects
+        assertThrows(IllegalArgumentException.class, () ->
+                service.resizeColumn("grid-ops", 0, 50.0, FormSizeUnit.PX));
+        assertThrows(IllegalArgumentException.class, () ->
+                service.resizeRow("grid-ops", 0, 200.0, FormSizeUnit.PX));
+
+        // Inserting a column at index 1 expands spanning Banner (colSpan 2 -> 3) and shifts (1,1) -> (1,2)
+        FormDefinition withCol = service.insertColumn("grid-ops", 1, FormColumn.px(100));
+        assertEquals(3, withCol.columnCount());
+        assertEquals(3, withCol.getCell(0, 0).effectiveColSpan());
+        assertEquals("code", withCol.getCell(1, 2).widget().fieldName());
+        assertEquals(FormCellContentKind.EMPTY, withCol.getCell(1, 1).contentKind());
+
+        // Removing empty column 1 shrinks Banner back (colSpan 3 -> 2) and shifts (1,2) -> (1,1)
+        FormDefinition removedCol = service.removeColumn("grid-ops", 1);
+        assertEquals(2, removedCol.columnCount());
+        assertEquals(2, removedCol.getCell(0, 0).effectiveColSpan());
+        assertEquals("code", removedCol.getCell(1, 1).widget().fieldName());
+
+        // Appending column/row adds at the end
+        FormDefinition appended = service.appendColumn("grid-ops", FormColumn.of(90, FormSizeUnit.PX));
+        assertEquals(3, appended.columnCount());
+        appended = service.appendRow("grid-ops", FormRow.of(32, FormSizeUnit.PX));
+        assertEquals(3, appended.rowCount());
+        FormDefinition afterRowRemoved = service.removeRow("grid-ops", 2);
+        assertEquals(2, afterRowRemoved.rowCount());
+        service.removeColumn("grid-ops", 2);
+
+        // Removing non-empty row/column is rejected
+        assertThrows(IllegalStateException.class, () -> service.removeRow("grid-ops", 1));
+        assertThrows(IllegalStateException.class, () -> service.removeColumn("grid-ops", 1));
+    }
+
+    @Test
+    void validatesOverlapsBoundsSubformExistenceCyclesAndDeletion() {
+        FormCatalog catalog = new FormCatalog();
+        FormService service = new FormService(catalog);
+
+        // Overlapping spans rejected
+        assertThrows(IllegalArgumentException.class, () -> new FormDefinition(
+                "overlap",
+                "Overlap",
+                null, null, null, false,
+                List.of(FormColumn.fr(1), FormColumn.fr(1)),
+                List.of(FormRow.auto(), FormRow.auto()),
+                List.of(
+                        FormCell.widget(0, 0, 2, 2, FormWidget.label("Big")),
+                        FormCell.widget(1, 1, FormWidget.label("Inside"))
+                ),
+                Map.of()));
+
+        // Out of bounds cell rejected
+        assertThrows(IllegalArgumentException.class, () -> new FormDefinition(
+                "oob",
+                "OOB",
+                null, null, null, false,
+                List.of(FormColumn.fr(1)),
+                List.of(FormRow.auto()),
+                List.of(FormCell.widget(0, 0, 1, 2, FormWidget.label("Too wide"))),
+                Map.of()));
+
+        // Self-reference rejected
+        assertThrows(IllegalArgumentException.class, () -> new FormDefinition(
+                "self-ref",
+                "Self",
+                null, null, null, false,
+                List.of(FormColumn.fr(1)),
+                List.of(FormRow.auto()),
+                List.of(FormCell.subform(0, 0, SubformRef.of("self-ref"))),
+                Map.of()));
+
+        // Referencing an undefined subform rejected
+        FormDefinition missingSub = new FormDefinition(
+                "parent",
+                "Parent",
+                null, null, null, false,
+                List.of(FormColumn.fr(1)),
+                List.of(FormRow.auto()),
+                List.of(FormCell.subform(0, 0, SubformRef.of("does-not-exist"))),
+                Map.of());
+        assertThrows(IllegalArgumentException.class, () -> service.saveForm(missingSub));
+
+        // Batch registration allows out-of-order predefined forms, and catches transitive cycles
+        FormDefinition leaf = FormDefinition.grid("leaf", "Leaf Form", 1, 1);
+        FormDefinition mid = new FormDefinition(
+                "mid", "Mid", null, null, null, false,
+                List.of(FormColumn.fr(1)), List.of(FormRow.auto()),
+                List.of(FormCell.subform(0, 0, SubformRef.of("leaf"))), Map.of());
+        FormDefinition top = new FormDefinition(
+                "top", "Top", null, null, null, false,
+                List.of(FormColumn.fr(1)), List.of(FormRow.auto()),
+                List.of(FormCell.subform(0, 0, SubformRef.of("mid"))), Map.of());
+        List<FormDefinition> savedBatch = service.saveForms(List.of(top, mid, leaf));
+        assertEquals(3, savedBatch.size());
+
+        // Attempting to make leaf reference top creates cycle leaf -> top -> mid -> leaf
+        FormDefinition cyclicLeaf = leaf.withCells(List.of(FormCell.subform(0, 0, SubformRef.of("top"))));
+        assertThrows(IllegalArgumentException.class, () -> service.saveForm(cyclicLeaf));
+
+        // Deleting a standalone form via single-arg deleteForm succeeds
+        service.saveForm(FormDefinition.grid("temp-unused", 1, 1));
+        assertTrue(service.deleteForm("temp-unused"));
+
+        // Deleting a referenced subform is rejected unless forced
+        assertThrows(IllegalStateException.class, () -> service.deleteForm("leaf"));
+
+        // Renaming a referenced subform updates parent references
+        service.renameForm("leaf", "leaf-v2");
+        assertEquals("leaf-v2", service.getForm("mid").getCell(0, 0).subform().formId());
+
+        // Forced delete strips references and removes the form
+        assertTrue(service.deleteForm("leaf-v2", true));
+        assertFalse(catalog.contains("leaf-v2"));
+        assertTrue(service.getForm("mid").populatedCells().isEmpty());
+        assertNotNull(service.getForm("top"));
+    }
+}

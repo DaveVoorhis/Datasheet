@@ -156,6 +156,19 @@ class CellUriTest {
     }
 
     @Test
+    void parsesFormUris() {
+        CellUri formsRoot = CellUri.parse("ds://local-cell/forms");
+        assertTrue(formsRoot.isFormUri());
+        assertNull(formsRoot.getFormId());
+        assertEquals(formsRoot, CellUri.forForms("local-cell"));
+
+        CellUri formUri = CellUri.parse("ds://local-cell/forms/order-entry");
+        assertTrue(formUri.isFormUri());
+        assertEquals("order-entry", formUri.getFormId());
+        assertEquals(formUri, CellUri.forForm("local-cell", "order-entry"));
+    }
+
+    @Test
     void rejectsNonDatasheetScheme() {
         assertThrows(IllegalArgumentException.class, () -> CellUri.parse("http://localhost/table"));
     }

@@ -141,6 +141,7 @@ public final class SystemSchemas {
                             new ColumnMetadata("derivedCount", "INTEGER", DatasheetType.INTEGER, true, false, false, null, null),
                             new ColumnMetadata("programmaticCount", "INTEGER", DatasheetType.INTEGER, true, false, false, null, null),
                             new ColumnMetadata("fileCount", "INTEGER", DatasheetType.INTEGER, true, false, false, null, null),
+                            new ColumnMetadata("formCount", "INTEGER", DatasheetType.INTEGER, true, false, false, null, null),
                             new ColumnMetadata("gitCount", "INTEGER", DatasheetType.INTEGER, true, false, false, null, null),
                             new ColumnMetadata("hookCount", "INTEGER", DatasheetType.INTEGER, true, false, false, null, null),
                             new ColumnMetadata("endpointCount", "INTEGER", DatasheetType.INTEGER, true, false, false, null, null),

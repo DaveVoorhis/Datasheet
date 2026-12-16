@@ -113,6 +113,19 @@
                 <div id="derived-nav" class="nav-list nav-section-body tree-children"></div>
             </section>
 
+            <section class="nav-section" data-section-key="forms">
+                <div class="nav-section-header">
+                    <h2>
+                        <button type="button" class="nav-section-toggle" data-section-key="forms" aria-expanded="true" aria-controls="forms-nav">
+                            <span class="tree-caret" aria-hidden="true">▾</span>
+                            <span class="nav-section-title">Forms</span>
+                        </button>
+                    </h2>
+                    <button id="add-form-btn" class="btn-mini" type="button" title="Create a new grid form">+ Form</button>
+                </div>
+                <div id="forms-nav" class="nav-list nav-section-body tree-children"></div>
+            </section>
+
             <section class="nav-section" data-section-key="exposed">
                 <div class="nav-section-header">
                     <h2>
@@ -244,6 +257,7 @@
                 <button id="edit-file-btn" class="btn btn-secondary hidden" title="Edit, rename, or unmount file datasource">Edit File</button>
                 <button id="refresh-derived-btn" class="btn btn-secondary hidden" title="Recompute view from inputs">Recompute View</button>
                 <button id="edit-derived-btn" class="btn btn-secondary hidden" title="Edit view definition and materialization settings">Edit View</button>
+                <button id="edit-form-btn" class="btn btn-secondary hidden" type="button" title="Edit form layout, widgets, and properties">Edit</button>
                 <button id="edit-git-btn" class="btn btn-secondary hidden" title="Edit or rename Git repository">Edit Git</button>
                 <button id="open-exposed-btn" class="btn btn-primary hidden" title="Open this shared ds:// resource in the grid">Open</button>
                 <button id="edit-exposed-btn" class="btn btn-secondary hidden" title="Edit ds:// resource settings and included tables">Edit</button>
@@ -345,6 +359,8 @@
                 </div>
             </div>
         </section>
+
+        <section id="form-runtime-view" class="form-runtime-view hidden" aria-label="Form View"></section>
 
         <section id="txt-editor-view" class="txt-editor-view hidden" aria-label="Plain Text File Editor">
             <div class="txt-editor-toolbar">
@@ -1617,6 +1633,110 @@
     </div>
 </div>
 
+<!-- Form Editor Panel -->
+<div id="form-editor-panel" class="workspace-panel hidden">
+    <div class="modal-card modal-card-xl">
+        <div class="modal-header">
+            <h3 id="form-editor-title">New Form</h3>
+            <div class="modal-header-actions">
+                <div class="mode-toggle" role="group" aria-label="Form editor mode">
+                    <button id="form-editor-mode-visual-btn" class="mode-btn active" type="button">Visual Designer</button>
+                    <button id="form-editor-mode-json-btn" class="mode-btn" type="button">JSON Definition</button>
+                </div>
+                <button id="form-editor-close" class="btn btn-secondary" type="button">Close</button>
+            </div>
+        </div>
+        <div class="modal-form modal-scroll">
+            <div id="form-editor-rename-wrap" class="subpanel hidden">
+                <span class="ds-section-label">Rename Form</span>
+                <div class="input-action-row">
+                    <input id="form-editor-rename-input" type="text" aria-label="New form name" placeholder="new-form-id">
+                    <button type="button" id="form-editor-rename-btn" class="btn btn-secondary">Rename Form</button>
+                </div>
+                <div class="form-hint">Updates subform references in other forms automatically.</div>
+            </div>
+
+            <div id="form-editor-visual-pane">
+                <div class="form-grid-3">
+                    <label class="form-field">
+                        <span>Form ID</span>
+                        <input id="form-editor-id" type="text" placeholder="order-entry">
+                    </label>
+                    <label class="form-field">
+                        <span>Title</span>
+                        <input id="form-editor-title-input" type="text" placeholder="Order Entry Form">
+                    </label>
+                    <label class="form-field">
+                        <span>Description</span>
+                        <input id="form-editor-desc" type="text" placeholder="Optional description">
+                    </label>
+                </div>
+
+                <div class="subpanel">
+                    <div class="subpanel-header-row">
+                        <span class="ds-section-label">Data Binding (Optional)</span>
+                        <button id="form-editor-populate-btn" class="btn-mini" type="button" title="Generate grid rows and widgets from bound table columns">Populate from Table</button>
+                    </div>
+                    <div class="form-grid-3">
+                        <label class="form-field">
+                            <span>Datasource</span>
+                            <select id="form-editor-ds"></select>
+                        </label>
+                        <label class="form-field">
+                            <span>Table</span>
+                            <select id="form-editor-table"></select>
+                        </label>
+                        <label class="form-check" style="align-self:end; padding-bottom:6px;">
+                            <input id="form-editor-readonly" type="checkbox">
+                            <span>Read-only form</span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="subpanel">
+                    <div class="subpanel-header-row">
+                        <span class="ds-section-label">Grid Layout &amp; Resizeable Tracks</span>
+                        <div class="form-grid-toolbar">
+                            <button id="form-editor-add-row-btn" class="btn-mini" type="button">+ Row</button>
+                            <button id="form-editor-rem-row-btn" class="btn-mini" type="button">- Row</button>
+                            <button id="form-editor-add-col-btn" class="btn-mini" type="button">+ Column</button>
+                            <button id="form-editor-rem-col-btn" class="btn-mini" type="button">- Column</button>
+                        </div>
+                    </div>
+                    <div id="form-editor-designer-split" class="form-editor-designer-split">
+                        <div class="form-editor-canvas-pane">
+                            <div id="form-editor-tracks-cols" class="form-editor-tracks"></div>
+                            <div class="form-editor-grid-body-wrap">
+                                <div id="form-editor-tracks-rows" class="form-editor-row-tracks"></div>
+                                <div id="form-editor-grid-canvas" class="form-editor-grid-canvas"></div>
+                            </div>
+                        </div>
+                        <div id="form-editor-cell-inspector" class="form-editor-cell-inspector"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div id="form-editor-json-pane" class="hidden">
+                <label class="form-field">
+                    <span>FormDefinition JSON</span>
+                    <textarea id="form-editor-json-textarea" class="spec-textarea" rows="18" spellcheck="false"></textarea>
+                </label>
+            </div>
+
+            <div id="form-editor-error" class="inline-status error hidden"></div>
+        </div>
+        <div class="modal-footer">
+            <div class="modal-footer-actions">
+                <button type="button" id="form-editor-delete-btn" class="btn btn-danger hidden">Delete Form</button>
+                <button type="button" id="form-editor-open-ds-btn" class="btn btn-secondary hidden" title="Inspect this form as a datasource (form:<id> / Cells)">View Datasource</button>
+            </div>
+            <div class="modal-footer-actions">
+                <button type="button" id="form-editor-cancel-btn" class="btn btn-secondary">Cancel</button>
+                <button type="button" id="form-editor-submit-btn" class="btn btn-primary">Save Form</button>
+            </div>
+        </div>
+    </div>
+</div>
 <!-- Polyglot Runtimes & Git Artifact Builder Panel -->
 <div id="logic-modal" class="workspace-panel hidden">
     <div class="modal-card modal-card-lg">

@@ -1,6 +1,7 @@
 import { DerivedGraphEditor } from "./derived-graph-editor.js";
 import { DerivedQbeEditor } from "./derived-qbe-editor.js";
 import { TxtEditorController } from "./txt-editor-tools.js";
+import { FormsController } from "./forms-ui.js";
 
 const OPENAI_OPENAPI_PRESET_YAML = `openapi: 3.1.0
 info:
@@ -279,6 +280,10 @@ const els = {
     progNav: document.getElementById("prog-nav"),
     fileNav: document.getElementById("file-nav"),
     derivedNav: document.getElementById("derived-nav"),
+    formsNav: document.getElementById("forms-nav"),
+    addFormBtn: document.getElementById("add-form-btn"),
+    editFormBtn: document.getElementById("edit-form-btn"),
+    formRuntimeView: document.getElementById("form-runtime-view"),
     exposedResourcesNav: document.getElementById("exposed-resources-nav"),
     endpointsNav: document.getElementById("endpoints-nav"),
     gitNav: document.getElementById("git-nav"),
@@ -925,8 +930,58 @@ const els = {
     viewParamsError: document.getElementById("view-params-error"),
     viewParamsClose: document.getElementById("view-params-close"),
     viewParamsCancel: document.getElementById("view-params-cancel"),
-    viewParamsSubmit: document.getElementById("view-params-submit")
+    viewParamsSubmit: document.getElementById("view-params-submit"),
+    // Form Editor Panel
+    formEditorPanel: document.getElementById("form-editor-panel"),
+    formEditorTitle: document.getElementById("form-editor-title"),
+    formEditorClose: document.getElementById("form-editor-close"),
+    formEditorModeVisualBtn: document.getElementById("form-editor-mode-visual-btn"),
+    formEditorModeJsonBtn: document.getElementById("form-editor-mode-json-btn"),
+    formEditorRenameWrap: document.getElementById("form-editor-rename-wrap"),
+    formEditorRenameInput: document.getElementById("form-editor-rename-input"),
+    formEditorRenameBtn: document.getElementById("form-editor-rename-btn"),
+    formEditorVisualPane: document.getElementById("form-editor-visual-pane"),
+    formEditorJsonPane: document.getElementById("form-editor-json-pane"),
+    formEditorId: document.getElementById("form-editor-id"),
+    formEditorTitleInput: document.getElementById("form-editor-title-input"),
+    formEditorDesc: document.getElementById("form-editor-desc"),
+    formEditorPopulateBtn: document.getElementById("form-editor-populate-btn"),
+    formEditorDs: document.getElementById("form-editor-ds"),
+    formEditorTable: document.getElementById("form-editor-table"),
+    formEditorReadonly: document.getElementById("form-editor-readonly"),
+    formEditorAddRowBtn: document.getElementById("form-editor-add-row-btn"),
+    formEditorRemRowBtn: document.getElementById("form-editor-rem-row-btn"),
+    formEditorAddColBtn: document.getElementById("form-editor-add-col-btn"),
+    formEditorRemColBtn: document.getElementById("form-editor-rem-col-btn"),
+    formEditorTracksCols: document.getElementById("form-editor-tracks-cols"),
+    formEditorTracksRows: document.getElementById("form-editor-tracks-rows"),
+    formEditorGridCanvas: document.getElementById("form-editor-grid-canvas"),
+    formEditorCellInspector: document.getElementById("form-editor-cell-inspector"),
+    formEditorJsonTextarea: document.getElementById("form-editor-json-textarea"),
+    formEditorError: document.getElementById("form-editor-error"),
+    formEditorDeleteBtn: document.getElementById("form-editor-delete-btn"),
+    formEditorOpenDsBtn: document.getElementById("form-editor-open-ds-btn"),
+    formEditorCancelBtn: document.getElementById("form-editor-cancel-btn"),
+    formEditorSubmitBtn: document.getElementById("form-editor-submit-btn")
 };
+
+const formsController = new FormsController({
+    els,
+    apiJson,
+    formatApiErrorMessage,
+    getCellInfo: () => state.cellInfo,
+    openWorkspacePanel,
+    closeWorkspacePanel,
+    loadCellInfo,
+    openFormView: (form, opts) => openFormView(form, opts),
+    openFormDatasource: (formId) => openFormDatasourceTable(`form:${formId}`, "Cells"),
+    clearWorkspaceGridIfActiveForm: (formId) => {
+        if (state.activeView?.kind === "form"
+                && String(state.activeView.id || "").toLowerCase() === String(formId || "").toLowerCase()) {
+            clearWorkspaceGrid();
+        }
+    }
+});
 
 const txtEditor = new TxtEditorController({
     els,
@@ -1703,7 +1758,7 @@ function getWorkspacePanels() {
         els.restModal, els.exposeModal, els.dsModal,
         els.datasheetModal, els.deriveModal, els.schemaModal,
         els.editRestModal, els.editDsModal, els.progModal, els.fileModal, els.editGitModal,
-        els.logicModal, els.typesModal, els.sqlSessionPanel
+        els.logicModal, els.typesModal, els.sqlSessionPanel, els.formEditorPanel
     ].filter(Boolean);
 }
 
@@ -1784,6 +1839,8 @@ function getActiveDatasourceId() {
     if (kind === "prog") return `prog:${id}`;
     if (kind === "file") return `file:${id}`;
     if (kind === "derived") return "views";
+    if (kind === "form") return `form:${id}`;
+    if (kind === "form-ds") return id;
     if (kind === "git") return `git:${id}`;
     if (kind === "endpoints" || kind === "system") return "cell:system";
     return null;
@@ -1872,6 +1929,17 @@ async function loadCellInfo(options = {}) {
         if (updated) {
             state.activeView.meta = updated;
             state.activeView.table = updated.id;
+        }
+    }
+    if (state.activeView && state.activeView.kind === "form") {
+        const updated = (data.forms || []).find(
+            f => String(f.id || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
+        );
+        if (updated) {
+            state.activeView.meta = updated;
+            state.activeView.table = updated.id;
+        } else {
+            clearWorkspaceGrid();
         }
     }
     if (state.activeView && state.activeView.kind === "exposed") {
@@ -2395,6 +2463,33 @@ async function renderSidebar(info) {
         }
     }
 
+    // 3c. Forms (forms/<id>)
+    if (els.formsNav) {
+        els.formsNav.innerHTML = "";
+        const formsList = info.forms || [];
+        if (formsList.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "nav-empty";
+            empty.textContent = "No forms — click + Form";
+            els.formsNav.appendChild(empty);
+        } else {
+            for (const f of formsList) {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "nav-item";
+                btn.dataset.navKey = `forms:${f.id}`;
+                const dims = `${(f.rows || []).length}×${(f.columns || []).length}`;
+                const bindingHint = (f.datasourceId && f.tableName) ? `${f.datasourceId}.${f.tableName}` : "Unbound";
+                btn.title = [f.title || f.id, f.description, `${dims} · ${bindingHint}`].filter(Boolean).join(" · ");
+                const roBadge = f.readOnly ? `<span class="ds-badge ro">RO</span>` : "";
+                const displayText = f.title && f.title !== f.id ? f.title : f.id;
+                btn.innerHTML = `<span class="nav-item-text">${escapeHtml(displayText)}</span><span class="nav-item-badges">${roBadge}<span class="col-type">${escapeHtml(dims)}</span></span>`;
+                btn.addEventListener("click", () => void openFormView(f));
+                els.formsNav.appendChild(btn);
+            }
+        }
+    }
+
     // 4. Shared via ds:// Resources
     if (els.exposedResourcesNav) {
         els.exposedResourcesNav.innerHTML = "";
@@ -2533,7 +2628,9 @@ function highlightActiveNav(reveal = false) {
     const key = state.activeView
         ? (state.activeView.kind === "derived"
             ? `views:${state.activeView.id}`
-            : `${state.activeView.kind}:${state.activeView.id}:${state.activeView.table}`)
+            : (state.activeView.kind === "form"
+                ? `forms:${state.activeView.id}`
+                : `${state.activeView.kind}:${state.activeView.id}:${state.activeView.table}`))
         : "";
     let matchedBtn = null;
     document.querySelectorAll(".nav-item").forEach(btn => {
@@ -2589,7 +2686,7 @@ function canInsertOrDeleteRows() {
     if (state.activeView.kind === "file") {
         return !state.activeView.meta?.readOnly;
     }
-    if (state.activeView.kind === "endpoints") {
+    if (state.activeView.kind === "endpoints" || state.activeView.kind === "form-ds") {
         return true;
     }
     if (state.activeView.kind === "system") {
@@ -2663,6 +2760,7 @@ function updateContextualControls() {
     const txtMode = isTxtFile ? getEffectiveTxtViewMode() : null;
     const isTxtEditor = txtMode === "TEXT";
     const isDerived = Boolean(state.activeView && state.activeView.kind === "derived");
+    const isForm = Boolean(state.activeView && state.activeView.kind === "form");
     const isGit = Boolean(state.activeView && state.activeView.kind === "git");
     const isExposed = Boolean(state.activeView && state.activeView.kind === "exposed");
     if (els.editRestBtn) {
@@ -2697,6 +2795,9 @@ function updateContextualControls() {
     if (els.editDerivedBtn) {
         els.editDerivedBtn.classList.toggle("hidden", !isDerived);
     }
+    if (els.editFormBtn) {
+        els.editFormBtn.classList.toggle("hidden", !isForm);
+    }
     if (els.editGitBtn) {
         els.editGitBtn.classList.toggle("hidden", !isGit);
     }
@@ -2720,23 +2821,26 @@ function updateContextualControls() {
     if (els.exposedResourceView) {
         els.exposedResourceView.classList.toggle("hidden", !isExposed);
     }
+    if (els.formRuntimeView) {
+        els.formRuntimeView.classList.toggle("hidden", !isForm);
+    }
     if (els.txtEditorView) {
         els.txtEditorView.classList.toggle("hidden", !isTxtEditor);
     }
     if (els.gridContainer) {
-        els.gridContainer.classList.toggle("hidden", isExposed || isTxtEditor);
+        els.gridContainer.classList.toggle("hidden", isExposed || isTxtEditor || isForm);
     }
-    if (els.gridBar && (isExposed || isTxtEditor)) {
+    if (els.gridBar && (isExposed || isTxtEditor || isForm)) {
         els.gridBar.classList.add("hidden");
     }
-    if (els.paginationBar && (isExposed || isTxtEditor)) {
+    if (els.paginationBar && (isExposed || isTxtEditor || isForm)) {
         els.paginationBar.classList.add("hidden");
     }
     if (els.refreshBtn) {
-        els.refreshBtn.classList.toggle("hidden", isExposed);
+        els.refreshBtn.classList.toggle("hidden", isExposed || isForm);
     }
     if (els.commitBtn) {
-        els.commitBtn.classList.toggle("hidden", isExposed);
+        els.commitBtn.classList.toggle("hidden", isExposed || isForm);
     }
     const isSql = Boolean(state.activeView && state.activeView.kind === "sql");
     if (els.manageSchemaBtn) {
@@ -2848,6 +2952,7 @@ function isServerPaginatedView() {
         state.activeView.kind === "ds" ||
         state.activeView.kind === "prog" ||
         state.activeView.kind === "file" ||
+        state.activeView.kind === "form-ds" ||
         state.activeView.kind === "endpoints" ||
         state.activeView.kind === "system"
     ));
@@ -3188,6 +3293,25 @@ function updateActiveSubtitle() {
         const directUri = `ds://${state.cellInfo.cellId}/git:${id}/${table}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${table}` : directUri));
         appendText(`· Git-as-a-Database · ${state.rows.length} rows`);
+    } else if (kind === "form") {
+        const directUri = `ds://${state.cellInfo.cellId}/forms/${id}`;
+        els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
+        const rCount = (meta?.rows || []).length;
+        const cCount = (meta?.columns || []).length;
+        const bindLabel = (meta?.datasourceId && meta?.tableName)
+            ? `· ${meta.datasourceId} / ${meta.tableName}`
+            : "· Unbound Form";
+        appendText(`· ${rCount}×${cCount} Grid ${bindLabel}`);
+        if (meta?.readOnly) {
+            const ro = document.createElement("span");
+            ro.className = "ds-badge ro";
+            ro.textContent = "Read-Only";
+            els.gridSubtitle.appendChild(ro);
+        }
+    } else if (kind === "form-ds") {
+        const directUri = `ds://${state.cellInfo.cellId}/${id}/${table}`;
+        els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
+        appendText(`· Form Definition Datasource · ${countText}`);
     } else if (kind === "exposed") {
         const res = meta || {};
         const uri = res.resourceUri || `ds://${state.cellInfo.cellId}/resources/${id}`;
@@ -3250,7 +3374,7 @@ async function openSqlTable(datasourceId, tableName, options = {}) {
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    return await reloadActiveViewRows({ restoreScroll });
+    return reloadActiveViewRows({ restoreScroll });
 }
 
 function extractSqlParamNamesClient(sql) {
@@ -3676,14 +3800,14 @@ async function openDerivedTable(derivedSummary, options = {}) {
             if (derivedSummary.materialized) {
                 await refreshDerivedDatasource(derivedSummary.id, { paramValues: vals, quiet: true });
             }
-            return await reloadActiveViewRows({ restoreScroll });
+            return reloadActiveViewRows({ restoreScroll });
         }
         openViewParamsModal(derivedSummary, { mode: "open", restoreScroll });
         return true;
     }
 
     els.paramsBar.classList.add("hidden");
-    return await reloadActiveViewRows({ restoreScroll });
+    return reloadActiveViewRows({ restoreScroll });
 }
 
 async function openRestResource(restId, resourceMeta, options = {}) {
@@ -3704,7 +3828,7 @@ async function openRestResource(restId, resourceMeta, options = {}) {
     highlightActiveNav(options.revealNav !== false);
     updateContextualControls();
 
-    return await reloadActiveViewRows({ restoreScroll });
+    return reloadActiveViewRows({ restoreScroll });
 }
 
 async function openDsTable(dsSummary, tableName, options = {}) {
@@ -3726,7 +3850,7 @@ async function openDsTable(dsSummary, tableName, options = {}) {
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    return await reloadActiveViewRows({ restoreScroll });
+    return reloadActiveViewRows({ restoreScroll });
 }
 
 async function openProgTable(progSummary, tableName, options = {}) {
@@ -3748,7 +3872,7 @@ async function openProgTable(progSummary, tableName, options = {}) {
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    return await reloadActiveViewRows({ restoreScroll });
+    return reloadActiveViewRows({ restoreScroll });
 }
 
 async function openFileTable(fileSummary, tableName, options = {}) {
@@ -3773,7 +3897,7 @@ async function openFileTable(fileSummary, tableName, options = {}) {
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    return await reloadActiveViewRows({ restoreScroll });
+    return reloadActiveViewRows({ restoreScroll });
 }
 
 function renderExposedResourceView(res) {
@@ -3876,6 +4000,59 @@ async function openExposedResourceView(resourceSummary, options = {}) {
     renderExposedResourceView(resourceSummary);
     updateActiveSubtitle();
     return true;
+}
+
+async function openFormView(formSummary, options = {}) {
+    if (!formSummary) return false;
+    closeAllWorkspacePanels();
+    if (typeof closeLookupDropdown === "function") closeLookupDropdown();
+    saveCurrentViewState();
+    clearBanner();
+    state.activeView = {
+        kind: "form",
+        id: formSummary.id,
+        table: formSummary.id,
+        meta: formSummary,
+        displayUri: options.displayUri || null
+    };
+    state.schema = null;
+    state.rows = [];
+    state.pageInfo = null;
+    resetPendingChanges();
+    resetViewGridState();
+    highlightActiveNav(options.revealNav !== false);
+    updateContextualControls();
+    els.gridBar.classList.add("hidden");
+    els.paginationBar.classList.add("hidden");
+    els.pluginStrip.classList.add("hidden");
+    els.paramsBar.classList.add("hidden");
+    els.gridTitle.textContent = formSummary.title && formSummary.title !== formSummary.id
+        ? `Form: ${formSummary.title} (${formSummary.id})`
+        : `Form: ${formSummary.id}`;
+    updateActiveSubtitle();
+    await formsController.renderRuntimeView(formSummary);
+    return true;
+}
+
+async function openFormDatasourceTable(dsId, tableName, options = {}) {
+    closeAllWorkspacePanels();
+    if (typeof closeLookupDropdown === "function") closeLookupDropdown();
+    saveCurrentViewState();
+    clearBanner();
+    state.activeView = {
+        kind: "form-ds",
+        id: dsId,
+        table: tableName,
+        meta: null,
+        displayUri: options.displayUri || null
+    };
+    state.schema = null;
+    resetPendingChanges();
+    const restoreScroll = restoreViewStateOrDefault(state.activeView);
+    highlightActiveNav(options.revealNav !== false);
+    updateContextualControls();
+    els.paramsBar.classList.add("hidden");
+    return reloadActiveViewRows({ restoreScroll });
 }
 
 async function reloadActiveViewRows(options = {}) {
@@ -4260,6 +4437,54 @@ async function reloadActiveViewRows(options = {}) {
         state.pageInfo = null;
         renderAndRestore(false);
         return true;
+    } else if (kind === "form") {
+        const latest = (state.cellInfo?.forms || []).find(
+            f => String(f.id || "").toLowerCase() === String(id || "").toLowerCase()
+        ) || meta;
+        if (latest) {
+            state.activeView.meta = latest;
+            els.gridTitle.textContent = latest.title && latest.title !== latest.id
+                ? `Form: ${latest.title} (${latest.id})`
+                : `Form: ${latest.id}`;
+            updateActiveSubtitle();
+            await formsController.renderRuntimeView(latest);
+        }
+        return true;
+    } else if (kind === "form-ds") {
+        const qs = buildServerRowsQuery(cursor, true);
+        const isCatalog = String(id).toLowerCase() === "forms";
+        const basePath = isCatalog
+            ? `/api/v1/forms/tables/${encodeURIComponent(table)}`
+            : `/api/v1/forms/${encodeURIComponent(String(id).slice(5))}/tables/${encodeURIComponent(table)}`;
+        const rowsPromise = apiJson(`${basePath}/rows${qs}`, reqMeta(`Load ${id} / ${table}`));
+        const schemaPromise = (preserveSchema && state.schema)
+            ? Promise.resolve({ ok: true, data: state.schema })
+            : apiJson(`${basePath}/schema`, reqMeta(`Load schema for ${id} / ${table}`));
+
+        const [schemaRes, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
+        if (reqSeq !== state.fetchSeq || isEditingBlocked()) return false;
+        if (!schemaRes.ok || !rowsRes.ok) {
+            if (!schemaRes.networkError && !rowsRes.networkError) {
+                showBanner("error", `Failed to load form datasource: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
+            }
+            return false;
+        }
+        state.schema = schemaRes.data;
+        state.rows = rowsRes.data.rows || [];
+        registerFileRowKeys(state.rows, rowsRes.data.rowKeys, false);
+        state.pageInfo = rowsRes.data.pageInfo || null;
+        state.loadingMore = false;
+        state.virtualStart = 0;
+        state.virtualEnd = 0;
+        updateContextualControls();
+        els.gridTitle.textContent = `${id} / ${table}`;
+        updateActiveSubtitle();
+        renderPluginStrip(state.schema.attachedPlugins || []);
+        renderAndRestore(preserveFilterFocus);
+        if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
+            window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
+        }
+        return true;
     } else if (kind === "exposed") {
         const latest = (state.cellInfo?.exposedResources || []).find(
             r => String(r.resourceName || "").toLowerCase() === String(id || "").toLowerCase()
@@ -4338,6 +4563,10 @@ async function loadNextInfiniteChunk() {
             url = `/api/v1/programmatic/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${qs}`;
         } else if (kind === "file") {
             url = `/api/v1/files/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${qs}`;
+        } else if (kind === "form-ds") {
+            url = String(id).toLowerCase() === "forms"
+                ? `/api/v1/forms/tables/${encodeURIComponent(table)}/rows${qs}`
+                : `/api/v1/forms/${encodeURIComponent(String(id).slice(5))}/tables/${encodeURIComponent(table)}/rows${qs}`;
         } else if (kind === "endpoints" || kind === "system") {
             url = `/api/v1/system/tables/${encodeURIComponent(table)}/rows${qs}`;
         } else {
@@ -4548,7 +4777,7 @@ async function openEndpointsGrid(options = {}) {
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    return await reloadActiveViewRows({ restoreScroll });
+    return reloadActiveViewRows({ restoreScroll });
 }
 
 async function openSystemTable(tableName, tableMeta = null, options = {}) {
@@ -4576,7 +4805,7 @@ async function openSystemTable(tableName, tableMeta = null, options = {}) {
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    return await reloadActiveViewRows({ restoreScroll });
+    return reloadActiveViewRows({ restoreScroll });
 }
 
 async function openGitTable(repoName, virtualTable, options = {}) {
@@ -4597,7 +4826,7 @@ async function openGitTable(repoName, virtualTable, options = {}) {
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    return await reloadActiveViewRows({ restoreScroll });
+    return reloadActiveViewRows({ restoreScroll });
 }
 
 function renderPluginStrip(plugins) {
@@ -4628,6 +4857,7 @@ function isEditableView() {
         (state.activeView.kind === "prog" && !state.activeView.meta?.readOnly) ||
         (state.activeView.kind === "file" && !state.activeView.meta?.readOnly) ||
         state.activeView.kind === "endpoints" ||
+        state.activeView.kind === "form-ds" ||
         (state.activeView.kind === "system" && !state.activeView.meta?.readOnly)
     );
 }
@@ -6627,6 +6857,11 @@ function buildMutationRowUrl(kind, id, table, pk = null) {
     if (kind === "endpoints" || kind === "system") {
         return `/api/v1/system/tables/${encodeURIComponent(table)}/rows${pkSuffix}`;
     }
+    if (kind === "form-ds") {
+        return String(id).toLowerCase() === "forms"
+            ? `/api/v1/forms/tables/${encodeURIComponent(table)}/rows${pkSuffix}`
+            : `/api/v1/forms/${encodeURIComponent(String(id).slice(5))}/tables/${encodeURIComponent(table)}/rows${pkSuffix}`;
+    }
     return null;
 }
 
@@ -6662,7 +6897,7 @@ async function commitSingleInsert(tempId) {
 
     state.pendingInserts = state.pendingInserts.filter(p => p.tempId !== tempId);
     updateCommitButton();
-    if (kind === "system" || kind === "endpoints") {
+    if (kind === "system" || kind === "endpoints" || kind === "form-ds") {
         await loadCellInfo();
     }
     await reloadActiveViewRows();
@@ -6692,7 +6927,7 @@ async function executeDeleteRow(pkVal) {
         }
     }
     updateCommitButton();
-    if (kind === "system" || kind === "endpoints") {
+    if (kind === "system" || kind === "endpoints" || kind === "form-ds") {
         await loadCellInfo();
     }
     await reloadActiveViewRows();
@@ -6756,7 +6991,7 @@ async function deleteSelectedRows() {
         return;
     }
 
-    if ((kind === "system" || kind === "endpoints") && deletedCount > 0) {
+    if ((kind === "system" || kind === "endpoints" || kind === "form-ds") && deletedCount > 0) {
         await loadCellInfo();
     }
     await reloadActiveViewRows();
@@ -6873,7 +7108,7 @@ async function commitDirtyEdits() {
         return;
     }
 
-    if ((kind === "system" || kind === "endpoints") && (updatedCount > 0 || insertedCount > 0)) {
+    if ((kind === "system" || kind === "endpoints" || kind === "form-ds") && (updatedCount > 0 || insertedCount > 0)) {
         await loadCellInfo();
     }
     await reloadActiveViewRows();
@@ -14096,6 +14331,21 @@ if (els.dsLinkSubmit) {
     els.dsLinkSubmit.addEventListener("click", () => void submitLinkExternalDs());
 }
 
+if (els.addFormBtn) {
+    els.addFormBtn.addEventListener("click", () => formsController.openEditor(null));
+}
+if (els.editFormBtn) {
+    els.editFormBtn.addEventListener("click", () => {
+        if (state.activeView?.kind !== "form") return;
+        const formObj = (state.cellInfo?.forms || []).find(
+            f => String(f.id || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
+        ) || state.activeView.meta;
+        if (formObj) {
+            formsController.openEditor(formObj);
+        }
+    });
+}
+
 // Try drawer events
 els.tryCloseBtn.addEventListener("click", () => els.tryDrawer.classList.add("hidden"));
 els.trySendBtn.addEventListener("click", sendTryRequest);
@@ -15833,6 +16083,12 @@ function getCurrentResourceUri() {
         const exposed = findExposedForDatasource(`file:${id}`, table).find(r => r.enabled);
         return exposed ? `${exposed.resourceUri}/${table}` : `ds://${cellId}/file:${id}/${table}`;
     }
+    if (kind === "form") {
+        return `ds://${cellId}/forms/${id}`;
+    }
+    if (kind === "form-ds") {
+        return `ds://${cellId}/${id}/${table}`;
+    }
     if (kind === "exposed") {
         return meta?.resourceUri || `ds://${cellId}/resources/${id}`;
     }
@@ -15913,6 +16169,12 @@ function renderLocationDatalist(info) {
     }
     for (const d of info.derivedDatasources || []) {
         addOption(`ds://${cellId}/views/${d.id}`, `View: ${d.id}`);
+    }
+    if ((info.forms || []).length > 0) {
+        addOption(`ds://${cellId}/forms`, "Forms");
+    }
+    for (const f of info.forms || []) {
+        addOption(`ds://${cellId}/forms/${f.id}`, `Form: ${f.title || f.id}`);
     }
     for (const rs of info.restDatasources || []) {
         for (const res of rs.resources || []) {
@@ -16019,6 +16281,46 @@ async function openDatasourceTarget(dsIdArg, tableArg = null, options = {}) {
             return { ok: false, error: `View '${table}' was not found in this Datasheet.` };
         }
         const loaded = await openDerivedTable(derived, { displayUri, queryParams });
+        return { ok: Boolean(loaded) };
+    }
+
+    if (dsLower === "forms") {
+        const catalogTables = ["Forms", "Form_Columns", "Form_Rows", "Form_Cells"];
+        if (table && catalogTables.some(t => t.toLowerCase() === table.toLowerCase())) {
+            const matched = catalogTables.find(t => t.toLowerCase() === table.toLowerCase());
+            const loaded = await openFormDatasourceTable("forms", matched, { displayUri });
+            return { ok: Boolean(loaded) };
+        }
+        const formsList = info.forms || [];
+        if (!table) {
+            if (formsList.length === 0) {
+                return { ok: false, error: "No forms are defined in this Datasheet yet." };
+            }
+            const loaded = await openFormView(formsList[0], { displayUri });
+            return { ok: Boolean(loaded) };
+        }
+        const matchedForm = formsList.find(f => String(f.id).toLowerCase() === table.toLowerCase());
+        if (!matchedForm) {
+            return { ok: false, error: `Form '${table}' was not found in this Datasheet.` };
+        }
+        const loaded = await openFormView(matchedForm, { displayUri });
+        return { ok: Boolean(loaded) };
+    }
+
+    if (dsLower.startsWith("form:")) {
+        const formArg = dsId.slice("form:".length);
+        const matchedForm = (info.forms || []).find(f => String(f.id).toLowerCase() === formArg.toLowerCase());
+        if (!matchedForm) {
+            return { ok: false, error: `Form '${formArg}' was not found in this Datasheet.` };
+        }
+        const tables = ["Form", "Columns", "Rows", "Cells"];
+        const matchedTable = table
+            ? tables.find(t => t.toLowerCase() === table.toLowerCase())
+            : "Cells";
+        if (!matchedTable) {
+            return { ok: false, error: `Table '${table}' not found in form:${matchedForm.id}.` };
+        }
+        const loaded = await openFormDatasourceTable(`form:${matchedForm.id}`, matchedTable, { displayUri });
         return { ok: Boolean(loaded) };
     }
 
@@ -16235,6 +16537,14 @@ async function resolveLocalResourceSegments(selfCellId, rawSegments, queryParams
         const optView = segments[1] || null;
         return await openDatasourceTarget("views", optView, {
             displayUri: optView ? buildScopedDisplayUri(["views", optView]) : null,
+            queryParams
+        });
+    }
+
+    if (firstLower === "forms") {
+        const optForm = segments[1] || null;
+        return openDatasourceTarget("forms", optForm, {
+            displayUri: optForm ? buildScopedDisplayUri(["forms", optForm]) : null,
             queryParams
         });
     }

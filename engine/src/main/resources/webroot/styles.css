@@ -433,6 +433,7 @@ body {
 .workspace.has-workspace-panel #grid-bar,
 .workspace.has-workspace-panel #grid-container,
 .workspace.has-workspace-panel #exposed-resource-view,
+.workspace.has-workspace-panel #form-runtime-view,
 .workspace.has-workspace-panel #txt-editor-view,
 .workspace.has-workspace-panel #pagination-bar,
 .workspace.has-workspace-panel #try-drawer {
@@ -4933,4 +4934,460 @@ td.cell-readonly-string {
     text-transform: uppercase;
     letter-spacing: 0.04em;
     color: var(--muted);
+}
+
+/* ==================== Forms Runtime & Editor ==================== */
+
+.form-runtime-view {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 18px 20px 24px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.form-runtime-view.hidden {
+    display: none;
+}
+
+.form-runtime-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 14px;
+}
+
+.form-runtime-nav-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.form-runtime-nav-group select {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 5px 8px;
+    font-size: 12px;
+}
+
+.form-runtime-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+    position: relative;
+}
+
+.form-grid-surface {
+    display: grid;
+    gap: 10px 12px;
+    align-items: stretch;
+    position: relative;
+}
+
+.form-grid-cell {
+    min-width: 0;
+    min-height: 32px;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 4px;
+    border-radius: 6px;
+}
+
+.form-grid-cell.is-empty {
+    min-height: 28px;
+}
+
+.form-grid-cell.is-subform {
+    padding: 0;
+    align-items: stretch;
+    justify-content: stretch;
+}
+
+.form-track-col-resizer {
+    position: absolute;
+    top: 0;
+    right: -6px;
+    width: 8px;
+    height: 100%;
+    cursor: col-resize;
+    z-index: 4;
+}
+
+.form-track-col-resizer:hover::after,
+.form-track-col-resizer.is-resizing::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    bottom: 2px;
+    left: 3px;
+    width: 2px;
+    background: var(--accent);
+    border-radius: 2px;
+}
+
+.form-track-row-resizer {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -6px;
+    height: 8px;
+    cursor: row-resize;
+    z-index: 4;
+}
+
+.form-track-row-resizer:hover::after,
+.form-track-row-resizer.is-resizing::after {
+    content: "";
+    position: absolute;
+    left: 2px;
+    right: 2px;
+    top: 3px;
+    height: 2px;
+    background: var(--accent);
+    border-radius: 2px;
+}
+
+.form-widget-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    width: 100%;
+    min-width: 0;
+}
+
+.form-widget-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.form-widget-static-label {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text);
+    padding: 2px 0;
+}
+
+.form-widget-input,
+.form-widget-select,
+.form-widget-textarea {
+    width: 100%;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 7px 10px;
+    font-size: 13px;
+    font-family: inherit;
+}
+
+.form-widget-textarea {
+    resize: vertical;
+}
+
+.form-widget-textarea.is-json {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+}
+
+.form-widget-input:focus,
+.form-widget-select:focus,
+.form-widget-textarea:focus {
+    outline: none;
+    border-color: var(--accent);
+}
+
+.form-widget-input[readonly],
+.form-widget-textarea[readonly] {
+    opacity: 0.78;
+}
+
+.form-widget-check-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--text);
+    cursor: pointer;
+}
+
+.form-widget-toggle-switch {
+    appearance: none;
+    width: 36px;
+    height: 20px;
+    border-radius: 999px;
+    background: var(--border);
+    position: relative;
+    cursor: pointer;
+    transition: background 0.15s ease;
+    flex-shrink: 0;
+}
+
+.form-widget-toggle-switch::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--text);
+    transition: transform 0.15s ease;
+}
+
+.form-widget-toggle-switch:checked {
+    background: var(--accent);
+}
+
+.form-widget-toggle-switch:checked::after {
+    transform: translateX(16px);
+}
+
+.form-widget-radio-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+}
+
+.form-widget-radio-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 13px;
+    color: var(--text);
+    cursor: pointer;
+}
+
+.form-widget-uuid-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+
+.form-widget-divider {
+    border: none;
+    border-top: 1px solid var(--border);
+    width: 100%;
+    margin: 4px 0;
+}
+
+.form-widget-image {
+    max-width: 100%;
+    max-height: 220px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    object-fit: contain;
+}
+
+.form-widget-custom-box {
+    border: 1px dashed var(--border);
+    border-radius: 6px;
+    padding: 8px 10px;
+    background: rgba(56, 189, 248, 0.05);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.form-subform-box {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: rgba(15, 23, 42, 0.35);
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+}
+
+.form-subform-box.is-scrollable {
+    overflow: auto;
+    max-height: 420px;
+}
+
+.form-subform-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--accent);
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 5px;
+}
+
+/* Form Editor Designer */
+
+.subpanel-header-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 8px;
+    flex-wrap: wrap;
+}
+
+.form-grid-toolbar {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.form-editor-designer-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(300px, 1fr);
+    gap: 14px;
+    align-items: start;
+}
+
+@media (max-width: 1050px) {
+    .form-editor-designer-split {
+        grid-template-columns: 1fr;
+    }
+}
+
+.form-editor-canvas-pane {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.form-editor-tracks {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.form-editor-grid-body-wrap {
+    display: flex;
+    gap: 8px;
+    align-items: stretch;
+}
+
+.form-editor-row-tracks {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 132px;
+}
+
+.form-track-chip {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 5px 7px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+}
+
+.form-track-chip input[type="number"] {
+    width: 54px;
+    padding: 2px 4px;
+    font-size: 11px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 4px;
+}
+
+.form-track-chip select {
+    padding: 2px 3px;
+    font-size: 11px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 4px;
+}
+
+.form-editor-grid-canvas {
+    flex: 1;
+    display: grid;
+    gap: 6px;
+    min-width: 260px;
+}
+
+.form-design-cell {
+    border: 1px dashed var(--border);
+    border-radius: 6px;
+    padding: 8px;
+    min-height: 54px;
+    background: rgba(255, 255, 255, 0.02);
+    color: var(--text);
+    cursor: pointer;
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 4px;
+    font-size: 12px;
+}
+
+.form-design-cell:hover {
+    border-color: var(--accent);
+}
+
+.form-design-cell.is-selected {
+    border: 2px solid var(--accent);
+    background: rgba(56, 189, 248, 0.12);
+}
+
+.form-design-cell.is-widget {
+    border-style: solid;
+    background: rgba(56, 189, 248, 0.06);
+}
+
+.form-design-cell.is-subform {
+    border-style: solid;
+    border-color: rgba(168, 85, 247, 0.55);
+    background: rgba(168, 85, 247, 0.08);
+}
+
+.form-design-cell-kind {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    text-transform: uppercase;
+}
+
+.form-design-cell-summary {
+    font-weight: 600;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.form-editor-cell-inspector {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
 }

@@ -20,6 +20,9 @@ import org.reldb.datasheet.cell.engine.execution.PluginHook;
 import org.reldb.datasheet.cell.engine.file.FileDataService;
 import org.reldb.datasheet.cell.engine.file.FileDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.file.FileDatasourceConfig;
+import org.reldb.datasheet.cell.engine.form.FormCatalog;
+import org.reldb.datasheet.cell.engine.form.FormDefinition;
+import org.reldb.datasheet.cell.engine.form.FormSchemas;
 import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
@@ -82,6 +85,8 @@ public class SystemGridDataProvider implements GridDataProvider {
     private volatile FileDatasourceCatalog fileCatalog;
     @Setter
     private volatile FileDataService fileDataService;
+    @Setter
+    private volatile FormCatalog formCatalog;
 
     @Override
     public boolean supportsDatasource(String datasourceId) {
@@ -566,6 +571,28 @@ public class SystemGridDataProvider implements GridDataProvider {
             }
         }
 
+        if (formCatalog != null) {
+            List<FormDefinition> forms = formCatalog.listForms();
+            rows.add(datasourceRow(
+                    FormSchemas.FORMS_DATASOURCE_ID,
+                    "FORM",
+                    false,
+                    false,
+                    false,
+                    "Form definitions (" + forms.size() + ")",
+                    FormSchemas.catalogTables()));
+            for (FormDefinition form : forms) {
+                rows.add(datasourceRow(
+                        form.fullDatasourceId(),
+                        "FORM",
+                        false,
+                        false,
+                        false,
+                        "Form '" + form.title() + "' (" + form.rowCount() + "x" + form.columnCount() + ")",
+                        FormSchemas.perFormTables()));
+            }
+        }
+
         rows.add(datasourceRow(
                 SystemSchemas.SYSTEM_DATASOURCE_ID,
                 "SYSTEM",
@@ -612,6 +639,7 @@ public class SystemGridDataProvider implements GridDataProvider {
             row.put("derivedCount", s.get("derivedCount"));
             row.put("programmaticCount", s.get("programmaticCount"));
             row.put("fileCount", s.get("fileCount"));
+            row.put("formCount", s.get("formCount"));
             row.put("gitCount", s.get("gitCount"));
             row.put("hookCount", s.get("hookCount"));
             row.put("endpointCount", s.get("endpointCount"));

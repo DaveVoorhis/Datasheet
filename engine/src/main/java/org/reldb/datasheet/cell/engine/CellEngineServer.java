@@ -25,6 +25,8 @@ import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
 import org.reldb.datasheet.cell.engine.execution.WorkerPoolRegistry;
 import org.reldb.datasheet.cell.engine.file.FileDataService;
 import org.reldb.datasheet.cell.engine.file.FileDatasourceCatalog;
+import org.reldb.datasheet.cell.engine.form.FormCatalog;
+import org.reldb.datasheet.cell.engine.form.FormService;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.iam.IamService;
 import org.reldb.datasheet.cell.engine.lookup.LookupRegistry;
@@ -39,6 +41,7 @@ import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
 import org.reldb.datasheet.cell.engine.provider.DerivedGridDataProvider;
 import org.reldb.datasheet.cell.engine.provider.DsGridDataProvider;
 import org.reldb.datasheet.cell.engine.provider.FileGridDataProvider;
+import org.reldb.datasheet.cell.engine.provider.FormGridDataProvider;
 import org.reldb.datasheet.cell.engine.provider.GitGridDataProvider;
 import org.reldb.datasheet.cell.engine.provider.JdbcGridDataProvider;
 import org.reldb.datasheet.cell.engine.provider.ProgrammaticGridDataProvider;
@@ -90,6 +93,8 @@ public class CellEngineServer implements AutoCloseable {
     @Getter
     private final FileDatasourceCatalog fileCatalog;
     @Getter
+    private final FormCatalog formCatalog;
+    @Getter
     private final HookRegistry hookRegistry;
     @Getter
     private final LookupRegistry lookupRegistry;
@@ -110,6 +115,8 @@ public class CellEngineServer implements AutoCloseable {
     private final ProgrammaticDataService programmaticDataService;
     @Getter
     private final FileDataService fileDataService;
+    @Getter
+    private final FormService formService;
     @Getter
     private final ExposedResourceService exposedResourceService;
     @Getter
@@ -171,6 +178,8 @@ public class CellEngineServer implements AutoCloseable {
         this.derivedCatalog = new DerivedDatasourceCatalog();
         this.programmaticCatalog = new ProgrammaticDatasourceCatalog();
         this.fileCatalog = new FileDatasourceCatalog();
+        this.formCatalog = new FormCatalog();
+        this.formService = new FormService(formCatalog);
         this.hookRegistry = new HookRegistry();
         this.lookupRegistry = new LookupRegistry();
         this.introspector = new SchemaIntrospector(catalog, hookRegistry);
@@ -215,6 +224,7 @@ public class CellEngineServer implements AutoCloseable {
         providerRegistry.register(new ProgrammaticGridDataProvider(programmaticCatalog, programmaticDataService));
         this.fileDataService = new FileDataService(fileCatalog, hookRegistry);
         providerRegistry.register(new FileGridDataProvider(fileCatalog, fileDataService));
+        providerRegistry.register(new FormGridDataProvider(formService));
         this.peerClient = new PeerCellClient(cellRegistry, config.cellId(), restDataService);
         this.mutationService = new GuardedMutationService(
                 config.cellId(), providerRegistry, dataService, hookRegistry, logicExecutor, peerClient, externalDsDataService);
@@ -251,6 +261,8 @@ public class CellEngineServer implements AutoCloseable {
         this.datasheetManager.setProgrammaticDataService(programmaticDataService);
         this.datasheetManager.setFileCatalog(fileCatalog);
         this.datasheetManager.setFileDataService(fileDataService);
+        this.datasheetManager.setFormCatalog(formCatalog);
+        this.datasheetManager.setFormService(formService);
         this.datasheetManager.setTypeService(typeService);
         SystemGridDataProvider sysProvider = new SystemGridDataProvider(
                 config, catalog, restCatalog, externalDsCatalog, derivedCatalog, introspector,
@@ -260,6 +272,7 @@ public class CellEngineServer implements AutoCloseable {
         sysProvider.setProgrammaticDataService(programmaticDataService);
         sysProvider.setFileCatalog(fileCatalog);
         sysProvider.setFileDataService(fileDataService);
+        sysProvider.setFormCatalog(formCatalog);
         sysProvider.setTypeService(typeService);
         this.providerRegistry.register(sysProvider);
         this.mcpService = new McpServerService(
@@ -302,6 +315,8 @@ public class CellEngineServer implements AutoCloseable {
         cellRouter.setProgrammaticDataService(programmaticDataService);
         cellRouter.setFileCatalog(fileCatalog);
         cellRouter.setFileDataService(fileDataService);
+        cellRouter.setFormCatalog(formCatalog);
+        cellRouter.setFormService(formService);
         cellRouter.setTypeService(typeService);
         cellRouter.setSqlSessionManager(sqlSessionManager);
         cellRouter.setFrontendTracker(frontendSessionTracker);

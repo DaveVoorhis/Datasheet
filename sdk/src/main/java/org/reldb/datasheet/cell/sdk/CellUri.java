@@ -36,10 +36,12 @@ public final class CellUri {
     public static final String RESOURCES_SEGMENT = "resources";
     public static final String DATASHEETS_SEGMENT = "datasheets";
     public static final String VIEWS_SEGMENT = "views";
+    public static final String FORMS_SEGMENT = "forms";
     public static final String TYPES_SEGMENT = "types";
     public static final String REST_PREFIX = "rest:";
     public static final String PROG_PREFIX = "prog:";
     public static final String FILE_PREFIX = "file:";
+    public static final String FORM_PREFIX = "form:";
 
     private final String cellId;
     private final List<String> segments;
@@ -218,6 +220,17 @@ public final class CellUri {
         return new CellUri(cellId, List.of(TYPES_SEGMENT, typeName.trim().toUpperCase()), Collections.emptyMap());
     }
 
+    public static CellUri forForms(String cellId) {
+        return new CellUri(cellId, List.of(FORMS_SEGMENT), Collections.emptyMap());
+    }
+
+    public static CellUri forForm(String cellId, String formId) {
+        if (formId == null || formId.isBlank()) {
+            throw new IllegalArgumentException("Form ID must not be blank");
+        }
+        return new CellUri(cellId, List.of(FORMS_SEGMENT, formId.trim()), Collections.emptyMap());
+    }
+
     public boolean isEndpointUri() {
         return !segments.isEmpty() && ENDPOINTS_SEGMENT.equalsIgnoreCase(segments.getFirst());
     }
@@ -232,6 +245,14 @@ public final class CellUri {
 
     public boolean isViewUri() {
         return !segments.isEmpty() && VIEWS_SEGMENT.equalsIgnoreCase(segments.getFirst());
+    }
+
+    public boolean isFormUri() {
+        return !segments.isEmpty() && FORMS_SEGMENT.equalsIgnoreCase(segments.getFirst());
+    }
+
+    public String getFormId() {
+        return isFormUri() && segments.size() >= 2 ? segments.get(1) : null;
     }
 
     public boolean isTypeUri() {

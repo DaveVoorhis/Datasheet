@@ -1,0 +1,190 @@
+package org.reldb.datasheet.cell.engine.form;
+
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
+
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Widget placed inside a grid cell of a {@link FormDefinition}.
+ */
+@JsonInclude(JsonInclude.Include.NON_NULL)
+@JsonIgnoreProperties(ignoreUnknown = true)
+public record FormWidget(
+        @JsonProperty("type") FormWidgetType type,
+        @JsonProperty("widgetId") String widgetId,
+        @JsonProperty("label") String label,
+        @JsonProperty("fieldName") String fieldName,
+        @JsonProperty("placeholder") String placeholder,
+        @JsonProperty("defaultValue") Object defaultValue,
+        @JsonProperty("required") Boolean required,
+        @JsonProperty("readOnly") Boolean readOnly,
+        @JsonProperty("disabled") Boolean disabled,
+        @JsonProperty("visible") Boolean visible,
+        @JsonProperty("tooltip") String tooltip,
+        @JsonProperty("options") List<FormWidgetOption> options,
+        @JsonProperty("validation") FormWidgetValidation validation,
+        @JsonProperty("alignment") FormAlignment alignment,
+        @JsonProperty("properties") Map<String, Object> properties) {
+
+    @JsonCreator
+    public FormWidget {
+        if (type == null) {
+            throw new IllegalArgumentException("Form widget type must not be null");
+        }
+        widgetId = trimToNull(widgetId);
+        label = trimToNull(label);
+        fieldName = trimToNull(fieldName);
+        placeholder = (placeholder == null || placeholder.isEmpty()) ? null : placeholder;
+        required = required == null ? Boolean.FALSE : required;
+        readOnly = readOnly == null ? Boolean.FALSE : readOnly;
+        disabled = disabled == null ? Boolean.FALSE : disabled;
+        visible = visible == null ? Boolean.TRUE : visible;
+        tooltip = trimToNull(tooltip);
+        options = options == null ? List.of() : List.copyOf(options);
+        properties = (properties == null || properties.isEmpty())
+                ? Collections.emptyMap()
+                : Collections.unmodifiableMap(new LinkedHashMap<>(properties));
+
+        if (type == FormWidgetType.CUSTOM) {
+            Object customType = properties.get("customWidgetType");
+            if (customType == null || String.valueOf(customType).isBlank()) {
+                throw new IllegalArgumentException(
+                        "CUSTOM form widget requires non-blank properties.customWidgetType");
+            }
+        }
+    }
+
+    @JsonIgnore
+    public boolean isRequired() {
+        return Boolean.TRUE.equals(required);
+    }
+
+    @JsonIgnore
+    public boolean isReadOnly() {
+        return Boolean.TRUE.equals(readOnly);
+    }
+
+    @JsonIgnore
+    public boolean isDisabled() {
+        return Boolean.TRUE.equals(disabled);
+    }
+
+    @JsonIgnore
+    public boolean isVisible() {
+        return !Boolean.FALSE.equals(visible);
+    }
+
+    public static FormWidget label(String text) {
+        Map<String, Object> props = text == null ? Map.of() : Map.of("text", text);
+        return new FormWidget(FormWidgetType.LABEL, null, text, null, null, null,
+                false, false, false, true, null, List.of(), null, null, props);
+    }
+
+    public static FormWidget textInput(String fieldName, String label) {
+        return input(FormWidgetType.TEXT_INPUT, fieldName, label, Map.of());
+    }
+
+    public static FormWidget textArea(String fieldName, String label, int rows) {
+        Map<String, Object> props = rows > 0 ? Map.of("rows", rows) : Map.of();
+        return input(FormWidgetType.TEXT_AREA, fieldName, label, props);
+    }
+
+    public static FormWidget numberInput(String fieldName, String label) {
+        return input(FormWidgetType.NUMBER_INPUT, fieldName, label, Map.of());
+    }
+
+    public static FormWidget checkbox(String fieldName, String label) {
+        return input(FormWidgetType.CHECKBOX, fieldName, label, Map.of());
+    }
+
+    public static FormWidget toggle(String fieldName, String label) {
+        return input(FormWidgetType.TOGGLE, fieldName, label, Map.of());
+    }
+
+    public static FormWidget select(String fieldName, String label, List<FormWidgetOption> options) {
+        return new FormWidget(FormWidgetType.SELECT, null, label, fieldName, null, null,
+                false, false, false, true, null, options, null, null, Map.of());
+    }
+
+    public static FormWidget radioGroup(String fieldName, String label, List<FormWidgetOption> options) {
+        return new FormWidget(FormWidgetType.RADIO_GROUP, null, label, fieldName, null, null,
+                false, false, false, true, null, options, null, null, Map.of());
+    }
+
+    public static FormWidget datePicker(String fieldName, String label) {
+        return input(FormWidgetType.DATE_PICKER, fieldName, label, Map.of());
+    }
+
+    public static FormWidget dateTimePicker(String fieldName, String label) {
+        return input(FormWidgetType.DATETIME_PICKER, fieldName, label, Map.of());
+    }
+
+    public static FormWidget uuidInput(String fieldName, String label, boolean autoGenerate) {
+        return input(FormWidgetType.UUID_INPUT, fieldName, label, Map.of("autoGenerate", autoGenerate));
+    }
+
+    public static FormWidget jsonEditor(String fieldName, String label) {
+        return input(FormWidgetType.JSON_EDITOR, fieldName, label, Map.of());
+    }
+
+    public static FormWidget fileInput(String fieldName, String label, String accept) {
+        Map<String, Object> props = (accept == null || accept.isBlank()) ? Map.of() : Map.of("accept", accept.trim());
+        return input(FormWidgetType.FILE_INPUT, fieldName, label, props);
+    }
+
+    public static FormWidget button(String label, String action) {
+        Map<String, Object> props = (action == null || action.isBlank()) ? Map.of() : Map.of("action", action.trim());
+        return new FormWidget(FormWidgetType.BUTTON, null, label, null, null, null,
+                false, false, false, true, null, List.of(), null, null, props);
+    }
+
+    public static FormWidget image(String src, String alt) {
+        Map<String, Object> props = new LinkedHashMap<>();
+        if (src != null && !src.isBlank()) {
+            props.put("src", src.trim());
+        }
+        if (alt != null && !alt.isBlank()) {
+            props.put("alt", alt.trim());
+        }
+        return new FormWidget(FormWidgetType.IMAGE, null, alt, null, null, null,
+                false, false, false, true, null, List.of(), null, null, props);
+    }
+
+    public static FormWidget divider() {
+        return new FormWidget(FormWidgetType.DIVIDER, null, null, null, null, null,
+                false, false, false, true, null, List.of(), null, null, Map.of());
+    }
+
+    public static FormWidget custom(String customWidgetType, Map<String, Object> properties) {
+        Map<String, Object> merged = new LinkedHashMap<>();
+        if (properties != null) {
+            merged.putAll(properties);
+        }
+        merged.put("customWidgetType", customWidgetType);
+        return new FormWidget(FormWidgetType.CUSTOM, null, null, null, null, null,
+                false, false, false, true, null, List.of(), null, null, merged);
+    }
+
+    private static FormWidget input(
+            FormWidgetType type,
+            String fieldName,
+            String label,
+            Map<String, Object> properties) {
+        return new FormWidget(type, null, label, fieldName, null, null,
+                false, false, false, true, null, List.of(), null, null, properties);
+    }
+
+    private static String trimToNull(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        return raw.trim();
+    }
+}

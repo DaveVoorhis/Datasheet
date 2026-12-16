@@ -54,6 +54,10 @@ import org.reldb.datasheet.cell.engine.file.FileDataService;
 import org.reldb.datasheet.cell.engine.file.FileDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.file.FileDatasourceConfig;
 import org.reldb.datasheet.cell.engine.file.FileDatasourceFormat;
+import org.reldb.datasheet.cell.engine.form.FormCatalog;
+import org.reldb.datasheet.cell.engine.form.FormDefinition;
+import org.reldb.datasheet.cell.engine.form.FormSchemas;
+import org.reldb.datasheet.cell.engine.form.FormService;
 import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.iam.IamContext;
@@ -183,6 +187,10 @@ public class CellRouter {
     private volatile FileDatasourceCatalog fileCatalog;
     @Setter
     private volatile FileDataService fileDataService;
+    @Setter
+    private volatile FormCatalog formCatalog;
+    @Setter
+    private volatile FormService formService;
     @Setter
     private volatile DatasheetTypeService typeService;
     @Setter
@@ -423,6 +431,29 @@ public class CellRouter {
         router.patch("/api/v1/files/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdateFileRow), false);
         router.put("/api/v1/files/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdateFileRow), false);
         router.delete("/api/v1/files/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleDeleteFileRow), false);
+
+        // --- Forms & Form Datasource Surface ---
+        router.get("/api/v1/forms").blockingHandler(blocking(this::handleListForms), false);
+        router.post("/api/v1/forms").blockingHandler(blocking(this::handleCreateForm), false);
+        router.get("/api/v1/forms/tables").blockingHandler(blocking(this::handleListFormCatalogTables), false);
+        router.get("/api/v1/forms/tables/:table/schema").blockingHandler(blocking(this::handleFormCatalogSchema), false);
+        router.get("/api/v1/forms/tables/:table/rows").blockingHandler(blocking(this::handleListFormCatalogRows), false);
+        router.post("/api/v1/forms/tables/:table/rows").blockingHandler(blocking(this::handleInsertFormCatalogRow), false);
+        router.patch("/api/v1/forms/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdateFormCatalogRow), false);
+        router.put("/api/v1/forms/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdateFormCatalogRow), false);
+        router.delete("/api/v1/forms/tables/:table/rows/:pk").blockingHandler(blocking(this::handleDeleteFormCatalogRow), false);
+        router.get("/api/v1/forms/:id").blockingHandler(blocking(this::handleGetForm), false);
+        router.put("/api/v1/forms/:id").blockingHandler(blocking(this::handleUpdateForm), false);
+        router.patch("/api/v1/forms/:id").blockingHandler(blocking(this::handleUpdateForm), false);
+        router.post("/api/v1/forms/:id/rename").blockingHandler(blocking(this::handleRenameForm), false);
+        router.delete("/api/v1/forms/:id").blockingHandler(blocking(this::handleDeleteForm), false);
+        router.get("/api/v1/forms/:id/tables").blockingHandler(blocking(this::handleListPerFormTables), false);
+        router.get("/api/v1/forms/:id/tables/:table/schema").blockingHandler(blocking(this::handlePerFormSchema), false);
+        router.get("/api/v1/forms/:id/tables/:table/rows").blockingHandler(blocking(this::handleListPerFormRows), false);
+        router.post("/api/v1/forms/:id/tables/:table/rows").blockingHandler(blocking(this::handleInsertPerFormRow), false);
+        router.patch("/api/v1/forms/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdatePerFormRow), false);
+        router.put("/api/v1/forms/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdatePerFormRow), false);
+        router.delete("/api/v1/forms/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleDeletePerFormRow), false);
 
         // --- System Datasource (cell:system) Surface ---
         router.get("/api/v1/system/tables").blockingHandler(blocking(this::handleListSystemTables), false);
@@ -672,6 +703,7 @@ public class CellRouter {
         info.put("dsDatasources", externalDsCatalog.listSummaries());
         info.put("programmaticDatasources", buildProgrammaticSummaries());
         info.put("fileDatasources", buildFileSummaries());
+        info.put("forms", formCatalog != null ? formCatalog.listForms() : List.of());
         info.put("datasourceRenames", datasheetManager.listDatasourceRenames());
         info.put("endpoints", endpointRegistry.listAll());
         info.put("openapiUrl", "/api/v1/endpoints/openapi.json");
@@ -4899,7 +4931,7 @@ public class CellRouter {
                 JsonSupport.sendJson(ctx, 422, err);
                 return;
             }
-            if (SystemSchemas.SYSTEM_DATASOURCE_ID.equalsIgnoreCase(datasourceId)) {
+            if (shouldPersistAfterCatalogMutation(datasourceId)) {
                 datasheetManager.persistActive();
             }
             JsonSupport.sendJson(ctx, 201, Map.of("status", "APPROVED", "row", res.row()));
@@ -4942,7 +4974,7 @@ public class CellRouter {
                 JsonSupport.sendJson(ctx, 422, err);
                 return;
             }
-            if (SystemSchemas.SYSTEM_DATASOURCE_ID.equalsIgnoreCase(datasourceId)) {
+            if (shouldPersistAfterCatalogMutation(datasourceId)) {
                 datasheetManager.persistActive();
             }
             JsonSupport.sendJson(ctx, 200, Map.of(
@@ -4977,7 +5009,7 @@ public class CellRouter {
                 JsonSupport.sendJson(ctx, 422, Map.of("status", "REJECTED", "reason", res.rejectionReason()));
                 return;
             }
-            if (SystemSchemas.SYSTEM_DATASOURCE_ID.equalsIgnoreCase(datasourceId)) {
+            if (shouldPersistAfterCatalogMutation(datasourceId)) {
                 datasheetManager.persistActive();
             }
             JsonSupport.sendJson(ctx, 200, Map.of("status", "APPROVED", "deleted", res.affected()));
@@ -5263,6 +5295,258 @@ public class CellRouter {
             JsonSupport.sendJson(ctx, 200, resp);
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    // ==================== Forms & Form Datasource Handlers ====================
+
+    private static boolean shouldPersistAfterCatalogMutation(String datasourceId) {
+        if (datasourceId == null) {
+            return false;
+        }
+        String trimmed = datasourceId.trim();
+        return SystemSchemas.SYSTEM_DATASOURCE_ID.equalsIgnoreCase(trimmed)
+                || FormSchemas.FORMS_DATASOURCE_ID.equalsIgnoreCase(trimmed)
+                || trimmed.toLowerCase().startsWith(FormSchemas.FORM_PREFIX);
+    }
+
+    private void handleListForms(RoutingContext ctx) {
+        List<FormDefinition> forms = formService != null ? formService.listForms() : List.of();
+        JsonSupport.sendJson(ctx, 200, Map.of("forms", forms));
+    }
+
+    private void handleGetForm(RoutingContext ctx) {
+        if (formService == null) {
+            JsonSupport.sendError(ctx, 503, "FormService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        formService.findForm(id).ifPresentOrElse(
+                form -> JsonSupport.sendJson(ctx, 200, form),
+                () -> JsonSupport.sendError(ctx, 404, "Form not found: " + id));
+    }
+
+    private void handleCreateForm(RoutingContext ctx) {
+        if (formService == null) {
+            JsonSupport.sendError(ctx, 503, "FormService unavailable");
+            return;
+        }
+        try {
+            iamService.requireAdmin();
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            boolean overwrite = body.path("overwrite").asBoolean(false);
+            FormDefinition incoming = JsonSupport.MAPPER.treeToValue(body, FormDefinition.class);
+            if (formService.findForm(incoming.id()).isPresent() && !overwrite) {
+                JsonSupport.sendError(ctx, 400, "Form already exists: " + incoming.id());
+                return;
+            }
+            FormDefinition saved = formService.saveForm(incoming);
+            datasheetManager.persistActive();
+            if (eventBus != null) {
+                eventBus.publish("FORM_SAVED", FormSchemas.FORMS_DATASOURCE_ID, saved.id());
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("status", "created");
+            out.put("form", saved);
+            JsonSupport.sendJson(ctx, 201, out);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleUpdateForm(RoutingContext ctx) {
+        if (formService == null) {
+            JsonSupport.sendError(ctx, 503, "FormService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            iamService.requireAdmin();
+            FormDefinition existing = formService.getForm(id);
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            ObjectNode obj = body.isObject() ? ((ObjectNode) body.deepCopy()) : JsonSupport.MAPPER.createObjectNode();
+            obj.put("id", existing.id());
+            FormDefinition incoming = JsonSupport.MAPPER.treeToValue(obj, FormDefinition.class);
+            FormDefinition saved = formService.saveForm(incoming);
+            String newId = firstText(body, "newId", "newName");
+            if (newId != null && !FormDefinition.normalizeId(newId).equals(saved.id())) {
+                saved = formService.renameForm(saved.id(), newId);
+            }
+            datasheetManager.persistActive();
+            if (eventBus != null) {
+                eventBus.publish("FORM_SAVED", FormSchemas.FORMS_DATASOURCE_ID, saved.id());
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("status", "updated");
+            out.put("form", saved);
+            JsonSupport.sendJson(ctx, 200, out);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown form") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleRenameForm(RoutingContext ctx) {
+        if (formService == null) {
+            JsonSupport.sendError(ctx, 503, "FormService unavailable");
+            return;
+        }
+        String oldId = ctx.pathParam("id");
+        try {
+            iamService.requireAdmin();
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String newId = firstText(body, "newId", "newName", "id");
+            if (newId == null || newId.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Missing required 'newId'");
+                return;
+            }
+            FormDefinition renamed = formService.renameForm(oldId, newId);
+            datasheetManager.persistActive();
+            if (eventBus != null) {
+                eventBus.publish("FORM_RENAMED", FormSchemas.FORMS_DATASOURCE_ID, renamed.id());
+            }
+            JsonSupport.sendJson(ctx, 200, Map.of(
+                    "status", "renamed",
+                    "oldId", FormDefinition.normalizeId(oldId),
+                    "newId", renamed.id(),
+                    "form", renamed));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown form") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleDeleteForm(RoutingContext ctx) {
+        if (formService == null) {
+            JsonSupport.sendError(ctx, 503, "FormService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        boolean force = "true".equalsIgnoreCase(ctx.queryParams().get("force"));
+        try {
+            iamService.requireAdmin();
+            if (!formService.deleteForm(id, force)) {
+                JsonSupport.sendError(ctx, 404, "Form not found: " + id);
+                return;
+            }
+            datasheetManager.persistActive();
+            if (eventBus != null) {
+                eventBus.publish("FORM_DELETED", FormSchemas.FORMS_DATASOURCE_ID, FormDefinition.normalizeId(id));
+            }
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "deleted", "id", FormDefinition.normalizeId(id)));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalStateException e) {
+            JsonSupport.sendError(ctx, 409, e.getMessage());
+        }
+    }
+
+    private void handleListFormCatalogTables(RoutingContext ctx) {
+        JsonSupport.sendJson(ctx, 200, Map.of("tables", FormSchemas.catalogTables()));
+    }
+
+    private void handleFormCatalogSchema(RoutingContext ctx) {
+        handleFormDatasourceSchema(ctx, FormSchemas.FORMS_DATASOURCE_ID, ctx.pathParam("table"));
+    }
+
+    private void handleListFormCatalogRows(RoutingContext ctx) {
+        handleListFormDatasourceRows(ctx, FormSchemas.FORMS_DATASOURCE_ID, ctx.pathParam("table"));
+    }
+
+    private void handleInsertFormCatalogRow(RoutingContext ctx) {
+        executeGuardedInsert(ctx, FormSchemas.FORMS_DATASOURCE_ID, ctx.pathParam("table"));
+    }
+
+    private void handleUpdateFormCatalogRow(RoutingContext ctx) {
+        String override = HttpMethod.PUT.equals(ctx.request().method()) ? "PUT" : null;
+        executeGuardedUpdate(ctx, FormSchemas.FORMS_DATASOURCE_ID, ctx.pathParam("table"), ctx.pathParam("pk"), override);
+    }
+
+    private void handleDeleteFormCatalogRow(RoutingContext ctx) {
+        executeGuardedDelete(ctx, FormSchemas.FORMS_DATASOURCE_ID, ctx.pathParam("table"), ctx.pathParam("pk"));
+    }
+
+    private void handleListPerFormTables(RoutingContext ctx) {
+        if (formService == null) {
+            JsonSupport.sendError(ctx, 503, "FormService unavailable");
+            return;
+        }
+        String dsId = FormSchemas.FORM_PREFIX + FormDefinition.normalizeId(ctx.pathParam("id"));
+        try {
+            JsonSupport.sendJson(ctx, 200, Map.of("tables", formService.listTables(dsId)));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        }
+    }
+
+    private void handlePerFormSchema(RoutingContext ctx) {
+        String dsId = FormSchemas.FORM_PREFIX + FormDefinition.normalizeId(ctx.pathParam("id"));
+        handleFormDatasourceSchema(ctx, dsId, ctx.pathParam("table"));
+    }
+
+    private void handleListPerFormRows(RoutingContext ctx) {
+        String dsId = FormSchemas.FORM_PREFIX + FormDefinition.normalizeId(ctx.pathParam("id"));
+        handleListFormDatasourceRows(ctx, dsId, ctx.pathParam("table"));
+    }
+
+    private void handleInsertPerFormRow(RoutingContext ctx) {
+        String dsId = FormSchemas.FORM_PREFIX + FormDefinition.normalizeId(ctx.pathParam("id"));
+        executeGuardedInsert(ctx, dsId, ctx.pathParam("table"));
+    }
+
+    private void handleUpdatePerFormRow(RoutingContext ctx) {
+        String dsId = FormSchemas.FORM_PREFIX + FormDefinition.normalizeId(ctx.pathParam("id"));
+        String override = HttpMethod.PUT.equals(ctx.request().method()) ? "PUT" : null;
+        executeGuardedUpdate(ctx, dsId, ctx.pathParam("table"), ctx.pathParam("pk"), override);
+    }
+
+    private void handleDeletePerFormRow(RoutingContext ctx) {
+        String dsId = FormSchemas.FORM_PREFIX + FormDefinition.normalizeId(ctx.pathParam("id"));
+        executeGuardedDelete(ctx, dsId, ctx.pathParam("table"), ctx.pathParam("pk"));
+    }
+
+    private void handleFormDatasourceSchema(RoutingContext ctx, String dsId, String table) {
+        if (formService == null) {
+            JsonSupport.sendError(ctx, 503, "FormService unavailable");
+            return;
+        }
+        try {
+            iamService.requireTablePermission(dsId, table, "read");
+            TableMetadata meta = enrichSchema(formService.inspectTable(dsId, table));
+            JsonSupport.sendJson(ctx, 200, meta);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        }
+    }
+
+    private void handleListFormDatasourceRows(RoutingContext ctx, String dsId, String table) {
+        if (formService == null) {
+            JsonSupport.sendError(ctx, 503, "FormService unavailable");
+            return;
+        }
+        RowPageQuery q = RowPageQuery.from(ctx);
+        try {
+            iamService.requireTablePermission(dsId, table, "read");
+            QueryResult result = formService.listRows(
+                    dsId, table, collectQueryParams(ctx), q.limit(), q.offset(),
+                    q.cursor(), q.sortBy(), q.sortDir(), q.filter(), q.filterColumn(), q.includeTotal());
+            JsonSupport.sendJson(ctx, 200, result);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
         }
     }
 }

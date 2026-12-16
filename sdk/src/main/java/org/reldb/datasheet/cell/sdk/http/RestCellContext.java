@@ -85,6 +85,8 @@ public class RestCellContext implements CellContext {
                 uri = URI.create(cellApiBaseUrl + "/api/v1/ds/" + encode(stripDsPrefix(datasourceId)) + "/query");
             } else if (isProgrammaticDatasource(datasourceId)) {
                 uri = URI.create(cellApiBaseUrl + "/api/v1/programmatic/" + encode(stripProgPrefix(datasourceId)) + "/query");
+            } else if (isViewsDatasource(datasourceId)) {
+                uri = URI.create(cellApiBaseUrl + "/api/v1/views/query");
             } else {
                 uri = URI.create(cellApiBaseUrl + "/api/v1/datasources/" + encode(datasourceId) + "/query");
             }
@@ -128,6 +130,8 @@ public class RestCellContext implements CellContext {
             } else if (isFileDatasource(datasourceId)) {
                 uri = URI.create(cellApiBaseUrl + "/api/v1/files/" + encode(stripFilePrefix(datasourceId))
                         + "/tables/" + encode(tableName) + "/schema");
+            } else if (isViewsDatasource(datasourceId)) {
+                uri = URI.create(cellApiBaseUrl + "/api/v1/views/" + encode(tableName) + "/schema");
             } else {
                 uri = URI.create(cellApiBaseUrl + "/api/v1/datasources/" + encode(datasourceId)
                         + "/tables/" + encode(tableName) + "/schema");
@@ -317,6 +321,9 @@ public class RestCellContext implements CellContext {
             return cellApiBaseUrl + "/api/v1/files/" + encode(stripFilePrefix(datasourceId))
                     + "/tables/" + encode(tableName) + "/rows";
         }
+        if (isViewsDatasource(datasourceId)) {
+            return cellApiBaseUrl + "/api/v1/views/" + encode(tableName) + "/rows";
+        }
         return cellApiBaseUrl + "/api/v1/datasources/" + encode(datasourceId)
                 + "/tables/" + encode(tableName) + "/rows";
     }
@@ -371,6 +378,10 @@ public class RestCellContext implements CellContext {
 
     private static String stripFilePrefix(String datasourceId) {
         return datasourceId.substring("file:".length());
+    }
+
+    private static boolean isViewsDatasource(String datasourceId) {
+        return datasourceId != null && "views".equalsIgnoreCase(datasourceId.trim());
     }
 
     private static String stripTrailingSlash(String url) {

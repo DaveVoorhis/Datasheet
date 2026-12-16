@@ -16,6 +16,9 @@ import org.reldb.datasheet.cell.sdk.DatasourceRequest;
 import org.reldb.datasheet.cell.sdk.DatasourceResponse;
 import org.reldb.datasheet.cell.sdk.EndpointRequest;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
+import org.reldb.datasheet.cell.sdk.FormCodeBehindPlugin;
+import org.reldb.datasheet.cell.sdk.FormEventRequest;
+import org.reldb.datasheet.cell.sdk.FormEventResponse;
 import org.reldb.datasheet.cell.sdk.RestEndpointPlugin;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
 import org.reldb.datasheet.cell.sdk.http.RestCellContext;
@@ -66,6 +69,7 @@ public final class CellWorkerMain {
             Set<String> restPlugins = new LinkedHashSet<>();
             Set<String> dsPlugins = new LinkedHashSet<>();
             Set<String> typePlugins = new LinkedHashSet<>();
+            Set<String> formPlugins = new LinkedHashSet<>();
             defaultPlugins.forEach((k, v) -> {
                 if (v instanceof RestEndpointPlugin) {
                     restPlugins.add(k);
@@ -75,6 +79,9 @@ public final class CellWorkerMain {
                 }
                 if (v instanceof DatasheetTypePlugin) {
                     typePlugins.add(k);
+                }
+                if (v instanceof FormCodeBehindPlugin) {
+                    formPlugins.add(k);
                 }
             });
             artifactPlugins.values().forEach(map -> map.forEach((k, v) -> {
@@ -88,6 +95,9 @@ public final class CellWorkerMain {
                 if (v instanceof DatasheetTypePlugin) {
                     typePlugins.add(k);
                 }
+                if (v instanceof FormCodeBehindPlugin) {
+                    formPlugins.add(k);
+                }
             }));
             byte[] body = mapper.writeValueAsBytes(Map.of(
                     "status", "UP",
@@ -97,6 +107,7 @@ public final class CellWorkerMain {
                     "restEndpoints", restPlugins.stream().sorted().toList(),
                     "datasources", dsPlugins.stream().sorted().toList(),
                     "typePlugins", typePlugins.stream().sorted().toList(),
+                    "formPlugins", formPlugins.stream().sorted().toList(),
                     "loadedArtifacts", artifactPlugins.keySet().stream().sorted().toList()));
             sendJson(exchange, 200, body);
         });
@@ -322,6 +333,47 @@ public final class CellWorkerMain {
                 log.error("Error invoking datasheet type plugin {}", pluginName, e);
                 byte[] err = mapper.writeValueAsBytes(
                         DatasheetTypeResponse.error(500, "Worker type error: " + e.getMessage()));
+                sendJson(exchange, 500, err);
+            }
+        });
+
+        server.createContext("/form/", exchange -> {
+            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                sendJson(exchange, 405, mapper.writeValueAsBytes(Map.of("error", "Method Not Allowed")));
+                return;
+            }
+            String pluginName = URLDecoder.decode(
+                    exchange.getRequestURI().getPath().substring("/form/".length()), StandardCharsets.UTF_8);
+            String artifactKey = resolveArtifactKey(exchange);
+            CellPlugin plugin = resolvePlugin(pluginName, artifactKey, artifactPlugins, defaultPlugins);
+            if (plugin == null) {
+                sendJson(exchange, 404, mapper.writeValueAsBytes(
+                        FormEventResponse.error(404, "Plugin not loaded in worker: " + pluginName)));
+                return;
+            }
+            if (!(plugin instanceof FormCodeBehindPlugin formPlugin)) {
+                sendJson(exchange, 400, mapper.writeValueAsBytes(
+                        FormEventResponse.error(400, "Plugin does not implement FormCodeBehindPlugin: " + pluginName)));
+                return;
+            }
+            try {
+                FormEventRequest request = mapper.readValue(exchange.getRequestBody(), FormEventRequest.class);
+                String authToken = resolveBearerToken(exchange);
+                String apiUrl = resolveCellApiUrl(exchange, cellApiUrl);
+                RestCellContext ctx = new RestCellContext(cellId, apiUrl, request.getDatasourceId(), authToken);
+                if (request.getTransactionId() != null) {
+                    ctx.joinTransaction(request.getTransactionId());
+                }
+                formPlugin.onAttach(ctx);
+                FormEventResponse response = formPlugin.handleFormEvent(request);
+                if (response == null) {
+                    response = FormEventResponse.ok();
+                }
+                sendJson(exchange, 200, mapper.writeValueAsBytes(response));
+            } catch (Throwable e) {
+                log.error("Error invoking form code-behind plugin {}", pluginName, e);
+                byte[] err = mapper.writeValueAsBytes(
+                        FormEventResponse.error(500, "Worker form error: " + e.getMessage()));
                 sendJson(exchange, 500, err);
             }
         });

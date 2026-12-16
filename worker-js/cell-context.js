@@ -38,6 +38,8 @@ class RestCellContext {
             path = `/api/v1/ds/${encodeURIComponent(dsId.slice(3))}/query`;
         } else if (dsId.toLowerCase().startsWith("prog:")) {
             path = `/api/v1/programmatic/${encodeURIComponent(dsId.slice(5))}/query`;
+        } else if (dsId.trim().toLowerCase() === "views") {
+            path = "/api/v1/views/query";
         } else {
             path = `/api/v1/datasources/${encodeURIComponent(dsId)}/query`;
         }
@@ -57,6 +59,10 @@ class RestCellContext {
             path = `/api/v1/ds/${encodeURIComponent(dsId.slice(3))}/tables/${encodeURIComponent(tableName)}/schema`;
         } else if (dsId.toLowerCase().startsWith("prog:")) {
             path = `/api/v1/programmatic/${encodeURIComponent(dsId.slice(5))}/tables/${encodeURIComponent(tableName)}/schema`;
+        } else if (dsId.toLowerCase().startsWith("file:")) {
+            path = `/api/v1/files/${encodeURIComponent(dsId.slice(5))}/tables/${encodeURIComponent(tableName)}/schema`;
+        } else if (dsId.trim().toLowerCase() === "views") {
+            path = `/api/v1/views/${encodeURIComponent(tableName)}/schema`;
         } else {
             path = `/api/v1/datasources/${encodeURIComponent(dsId)}/tables/${encodeURIComponent(tableName)}/schema`;
         }
@@ -142,6 +148,12 @@ class RestCellContext {
         }
         if (dsId.toLowerCase().startsWith("prog:")) {
             return `/api/v1/programmatic/${encodeURIComponent(dsId.slice(5))}/tables/${encodeURIComponent(tableName)}/rows`;
+        }
+        if (dsId.toLowerCase().startsWith("file:")) {
+            return `/api/v1/files/${encodeURIComponent(dsId.slice(5))}/tables/${encodeURIComponent(tableName)}/rows`;
+        }
+        if (dsId.trim().toLowerCase() === "views") {
+            return `/api/v1/views/${encodeURIComponent(tableName)}/rows`;
         }
         return `/api/v1/datasources/${encodeURIComponent(dsId)}/tables/${encodeURIComponent(tableName)}/rows`;
     }

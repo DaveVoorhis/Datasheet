@@ -42,7 +42,8 @@ public class LocalCellContext implements CellContext {
         if (datasourceId != null && datasourceId.toLowerCase().startsWith("ds:") && externalDsDataService != null) {
             return externalDsDataService.executeQuery(datasourceId, sql, params);
         }
-        if (datasourceId != null && datasourceId.toLowerCase().startsWith("prog:")) {
+        if (datasourceId != null && (datasourceId.toLowerCase().startsWith("prog:")
+                || "views".equalsIgnoreCase(datasourceId.trim()))) {
             try {
                 return providerRegistry.resolve(datasourceId).executeQuery(datasourceId, sql, params);
             } catch (Exception e) {

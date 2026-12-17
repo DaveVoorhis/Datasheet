@@ -26,7 +26,9 @@ import org.reldb.datasheet.cell.engine.execution.WorkerPoolRegistry;
 import org.reldb.datasheet.cell.engine.file.FileDataService;
 import org.reldb.datasheet.cell.engine.file.FileDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.form.FormCatalog;
+import org.reldb.datasheet.cell.engine.form.FormCodeBehindService;
 import org.reldb.datasheet.cell.engine.form.FormService;
+import org.reldb.datasheet.cell.engine.form.FormViewWriteService;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.iam.IamService;
 import org.reldb.datasheet.cell.engine.lookup.LookupRegistry;
@@ -117,6 +119,10 @@ public class CellEngineServer implements AutoCloseable {
     private final FileDataService fileDataService;
     @Getter
     private final FormService formService;
+    @Getter
+    private final FormCodeBehindService formCodeBehindService;
+    @Getter
+    private final FormViewWriteService formViewWriteService;
     @Getter
     private final ExposedResourceService exposedResourceService;
     @Getter
@@ -233,6 +239,11 @@ public class CellEngineServer implements AutoCloseable {
         this.typeService.setMutationService(mutationService);
         this.programmaticDataService.setMutationService(mutationService);
         this.lookupService = new LookupService(lookupRegistry, providerRegistry, logicExecutor, mutationService);
+        this.formCodeBehindService = new FormCodeBehindService(
+                formService, logicExecutor, mutationService, gitManager, gitArtifactService, iamService);
+        this.formViewWriteService = new FormViewWriteService(
+                formService, formCodeBehindService, derivedCatalog, derivedDataService,
+                providerRegistry, mutationService, lookupService, iamService);
 
         this.endpointRegistry = new EndpointRegistry();
         SqlTemplateExecutor sqlTemplateExecutor = new SqlTemplateExecutor(dataService);
@@ -291,6 +302,8 @@ public class CellEngineServer implements AutoCloseable {
         this.mcpService.setFileServices(fileCatalog, fileDataService);
         this.mcpService.setTypeService(typeService);
         this.mcpService.setFormService(formService);
+        this.mcpService.setFormCodeBehindService(formCodeBehindService);
+        this.mcpService.setFormViewWriteService(formViewWriteService);
     }
 
     public void setOnAllFrontendsClosed(Runnable onAllFrontendsClosed) {
@@ -318,6 +331,8 @@ public class CellEngineServer implements AutoCloseable {
         cellRouter.setFileDataService(fileDataService);
         cellRouter.setFormCatalog(formCatalog);
         cellRouter.setFormService(formService);
+        cellRouter.setFormCodeBehindService(formCodeBehindService);
+        cellRouter.setFormViewWriteService(formViewWriteService);
         cellRouter.setTypeService(typeService);
         cellRouter.setSqlSessionManager(sqlSessionManager);
         cellRouter.setFrontendTracker(frontendSessionTracker);

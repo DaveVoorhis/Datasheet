@@ -175,6 +175,7 @@ public final class FormSchemas {
         cols.add(new ColumnMetadata("validation", "JSON", DatasheetType.JSON, true, false, true, null, null));
         cols.add(new ColumnMetadata("alignment", "JSON", DatasheetType.JSON, true, false, true, null, null));
         cols.add(new ColumnMetadata("properties", "JSON", DatasheetType.JSON, true, false, true, null, null));
+        cols.add(new ColumnMetadata("lookup", "JSON", DatasheetType.JSON, true, false, true, null, null));
         cols.add(new ColumnMetadata("subformId", "STRING", DatasheetType.STRING, true, false, true, 128, null));
         cols.add(new ColumnMetadata("subformTitle", "STRING", DatasheetType.STRING, true, false, true, 255, null));
         cols.add(new ColumnMetadata("subformDatasourceId", "STRING", DatasheetType.STRING, true, false, true, 128, null));

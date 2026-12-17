@@ -981,7 +981,30 @@ const els = {
     formEditorDuplicateBtn: document.getElementById("form-editor-duplicate-btn"),
     formEditorOpenDsBtn: document.getElementById("form-editor-open-ds-btn"),
     formEditorCancelBtn: document.getElementById("form-editor-cancel-btn"),
-    formEditorSubmitBtn: document.getElementById("form-editor-submit-btn")
+    formEditorSubmitBtn: document.getElementById("form-editor-submit-btn"),
+    formEditorViewOptions: document.getElementById("form-editor-view-options"),
+    formEditorViewSummary: document.getElementById("form-editor-view-summary"),
+    formEditorViewParams: document.getElementById("form-editor-view-params"),
+    formEditorWriteTargetsDetails: document.getElementById("form-editor-write-targets-details"),
+    formEditorDetectTargetsBtn: document.getElementById("form-editor-detect-targets-btn"),
+    formEditorAddTargetBtn: document.getElementById("form-editor-add-target-btn"),
+    formEditorWriteTargetsList: document.getElementById("form-editor-write-targets-list"),
+    formEditorCodebehindDetails: document.getElementById("form-editor-codebehind-details"),
+    formEditorCbEnabled: document.getElementById("form-editor-cb-enabled"),
+    formEditorCbRuntime: document.getElementById("form-editor-cb-runtime"),
+    formEditorCbPlugin: document.getElementById("form-editor-cb-plugin"),
+    formEditorCbPluginList: document.getElementById("form-editor-cb-plugin-list"),
+    formEditorCbRefreshBtn: document.getElementById("form-editor-cb-refresh-btn"),
+    formEditorCbInspectBtn: document.getElementById("form-editor-cb-inspect-btn"),
+    formEditorCbGitRepo: document.getElementById("form-editor-cb-git-repo"),
+    formEditorCbGitCommit: document.getElementById("form-editor-cb-git-commit"),
+    formEditorCbSourcePath: document.getElementById("form-editor-cb-source-path"),
+    formEditorCbEvents: document.getElementById("form-editor-cb-events"),
+    formEditorCbFields: document.getElementById("form-editor-cb-fields"),
+    formEditorCbConfig: document.getElementById("form-editor-cb-config"),
+    formEditorCbScaffoldBtn: document.getElementById("form-editor-cb-scaffold-btn"),
+    formEditorCbEditBtn: document.getElementById("form-editor-cb-edit-btn"),
+    formEditorCbInfo: document.getElementById("form-editor-cb-info")
 };
 
 function getActiveBindableTarget() {
@@ -1024,7 +1047,11 @@ const formsController = new FormsController({
                 && String(state.activeView.id || "").toLowerCase() === String(formId || "").toLowerCase()) {
             clearWorkspaceGrid();
         }
-    }
+    },
+    openTextCellModal: (opts) => openTextCellModal(opts),
+    openViewParamsModal: (viewSummary, opts) => openViewParamsModal(viewSummary, opts),
+    openGitFileEditorByPath: (repo, path, content) => openGitFileEditorByPath(repo, path, content),
+    getTextPopupIconSvg: () => TEXT_POPUP_ICON_SVG
 });
 
 const txtEditor = new TxtEditorController({
@@ -2522,12 +2549,25 @@ async function renderSidebar(info) {
                 btn.type = "button";
                 btn.className = "nav-item";
                 btn.dataset.navKey = `forms:${f.id}`;
-                const dims = `${(f.rows || []).length}×${(f.columns || []).length}`;
-                const bindingHint = (f.datasourceId && f.tableName) ? `${f.datasourceId}.${f.tableName}` : "Unbound";
-                btn.title = [f.title || f.id, f.description, `${dims} · ${bindingHint}`].filter(Boolean).join(" · ");
-                const roBadge = f.readOnly ? `<span class="ds-badge ro">RO</span>` : "";
+                const isBound = Boolean(f.datasourceId && f.tableName);
+                const isReadOnly = Boolean(f.readOnly);
+                const hasCodeBehind = Boolean(f.codeBehind && f.codeBehind.enabled !== false && f.codeBehind.pluginName);
+                const hasSubforms = Array.isArray(f.cells) && f.cells.some(c => c && (c.contentKind === "SUBFORM" || c.subform));
+                const bindingHint = isBound ? `${f.datasourceId}.${f.tableName}` : "Unbound";
+                btn.title = [
+                    f.title || f.id,
+                    f.description,
+                    bindingHint,
+                    hasCodeBehind ? `Code-Behind: ${f.codeBehind.pluginName}` : ""
+                ].filter(Boolean).join(" · ");
+                const badges = [];
+                if (hasCodeBehind) badges.push(`<span class="ds-badge">CB</span>`);
+                if (hasSubforms) badges.push(`<span class="ds-badge sys">SUB</span>`);
+                if (isReadOnly) badges.push(`<span class="ds-badge ro">RO</span>`);
+                if (!isBound) badges.push(`<span class="ds-badge off">UNBOUND</span>`);
+                const badgesHtml = badges.length > 0 ? `<span class="nav-item-badges">${badges.join("")}</span>` : "";
                 const displayText = f.title && f.title !== f.id ? f.title : f.id;
-                btn.innerHTML = `<span class="nav-item-text">${escapeHtml(displayText)}</span><span class="nav-item-badges">${roBadge}<span class="col-type">${escapeHtml(dims)}</span></span>`;
+                btn.innerHTML = `<span class="nav-item-text">${escapeHtml(displayText)}</span>${badgesHtml}`;
                 btn.addEventListener("click", () => void openFormView(f));
                 els.formsNav.appendChild(btn);
             }
@@ -3356,6 +3396,30 @@ function updateActiveSubtitle() {
             ro.textContent = "Read-Only";
             els.gridSubtitle.appendChild(ro);
         }
+        if (String(meta?.datasourceId || "").toLowerCase() === "views" && meta?.tableName) {
+            const vDef = (state.cellInfo?.derivedDatasources || []).find(
+                d => String(d.id || "").toLowerCase() === String(meta.tableName).toLowerCase()
+            );
+            if (vDef && Array.isArray(vDef.parameters) && vDef.parameters.length > 0) {
+                const pBadge = document.createElement("span");
+                pBadge.className = "ds-badge";
+                pBadge.textContent = "Parametric View";
+                els.gridSubtitle.appendChild(pBadge);
+            }
+        }
+        const enabledTargets = (meta?.writeTargets || []).filter(t => t && t.enabled !== false);
+        if (enabledTargets.length > 0) {
+            const wtBadge = document.createElement("span");
+            wtBadge.className = "ds-badge ok";
+            wtBadge.textContent = `${enabledTargets.length} Write Target${enabledTargets.length === 1 ? "" : "s"}`;
+            els.gridSubtitle.appendChild(wtBadge);
+        }
+        if (meta?.codeBehind?.enabled && meta?.codeBehind?.pluginName) {
+            const cbBadge = document.createElement("span");
+            cbBadge.className = "ds-badge";
+            cbBadge.textContent = `Code-Behind: ${meta.codeBehind.pluginName}`;
+            els.gridSubtitle.appendChild(cbBadge);
+        }
     } else if (kind === "form-ds") {
         const directUri = `ds://${state.cellInfo.cellId}/${id}/${table}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
@@ -3655,7 +3719,10 @@ function openViewParamsModal(derivedSummary, options = {}) {
     const params = getEffectiveViewParameters(derivedSummary);
     const mode = options.mode || "open";
     const viewId = derivedSummary.id;
-    const initialVals = getEffectiveViewParamValues(viewId, params);
+    const baseVals = getEffectiveViewParamValues(viewId, params);
+    const initialVals = (options.initialValues && typeof options.initialValues === "object")
+        ? { ...baseVals, ...options.initialValues }
+        : baseVals;
 
     state.viewParamsPromptContext = {
         derivedSummary,
@@ -3666,16 +3733,16 @@ function openViewParamsModal(derivedSummary, options = {}) {
     };
 
     if (els.viewParamsTitle) {
-        els.viewParamsTitle.textContent = mode === "preview"
+        els.viewParamsTitle.textContent = options.title || (mode === "preview"
             ? `Preview Parameters · ${viewId}`
-            : `Parameters · View ${viewId}`;
+            : `Parameters · View ${viewId}`);
     }
     if (els.viewParamsDesc) {
         els.viewParamsDesc.textContent = derivedSummary.description || "";
         els.viewParamsDesc.classList.toggle("hidden", !derivedSummary.description);
     }
     if (els.viewParamsSubmit) {
-        els.viewParamsSubmit.textContent = mode === "preview" ? "Preview with Parameters" : "Run View";
+        els.viewParamsSubmit.textContent = options.submitLabel || (mode === "preview" ? "Preview with Parameters" : "Run View");
     }
     setViewParamsError("");
 
@@ -4078,7 +4145,7 @@ async function openFormView(formSummary, options = {}) {
         ? `Form: ${formSummary.title} (${formSummary.id})`
         : `Form: ${formSummary.id}`;
     updateActiveSubtitle();
-    await formsController.renderRuntimeView(formSummary);
+    await formsController.renderRuntimeView(formSummary, options);
     return true;
 }
 
@@ -7329,6 +7396,34 @@ function openGitEditor(filePath, content) {
     openWorkspacePanel(els.codeModal);
 }
 
+async function openGitFileEditorByPath(repoName, filePath, initialContent = null) {
+    if (!repoName || !filePath) {
+        showBanner("error", "Git repo and source file path are required.");
+        return false;
+    }
+    let content = initialContent;
+    if (content == null) {
+        const res = await apiJson(`/api/v1/logic/repos/${encodeURIComponent(repoName)}/files`, {
+            actionLabel: `Open ${repoName}/${filePath}`,
+            isMutation: false
+        });
+        const rows = Array.isArray(res.data?.rows) ? res.data.rows : (Array.isArray(res.data) ? res.data : []);
+        const match = rows.find(r => String(r?.path || "") === String(filePath));
+        content = match && typeof match.content === "string" ? match.content : "";
+    }
+    state.modalMode = "git";
+    state.modalContext = { repo: repoName, path: filePath };
+    els.modalFilePath.textContent = `${repoName} :: ${filePath}`;
+    els.modalCodeEditor.value = content;
+    els.modalCodeEditor.readOnly = false;
+    els.modalCommitMsg.classList.remove("hidden");
+    els.modalCommitMsg.value = `Update ${filePath} via Datasheet Form Editor`;
+    els.modalCommitBtn.textContent = "Commit to Git";
+    els.modalCommitBtn.classList.remove("hidden");
+    openWorkspacePanel(els.codeModal);
+    return true;
+}
+
 function openJsonCellModal(pkVal, col, val, td, chip, pendingInsert = null) {
     state.modalMode = "json-cell";
     state.modalContext = { pkVal, col, td, chip, pendingInsert };
@@ -7411,7 +7506,7 @@ function resetTextCellModalSize() {
     }
 }
 
-function openTextCellModal({ pkVal = null, col, pendingInsert = null, value = "", originalValue = "", readOnly = false, td = null, input = null }) {
+function openTextCellModal({ pkVal = null, col, pendingInsert = null, value = "", originalValue = "", readOnly = false, td = null, input = null, title = null, footerHint = null, onApply = null }) {
     if (!els.textCellModal || !els.textCellTextarea) return;
     if (typeof closeLookupDropdown === "function") closeLookupDropdown();
     restoreTextCellModalSize();
@@ -7425,14 +7520,15 @@ function openTextCellModal({ pkVal = null, col, pendingInsert = null, value = ""
         originalValue: originalValue == null ? "" : String(originalValue),
         readOnly: effectiveRo,
         td,
-        input
+        input,
+        onApply: typeof onApply === "function" ? onApply : null
     };
     const typeLabel = col?.customType ? `${col.customType} (${col.datasheetType})` : (col?.datasheetType || "STRING");
     const rowLabel = pendingInsert ? "New Row" : `Row ${pkVal ?? "-"}`;
     if (els.textCellModalTitle) {
-        els.textCellModalTitle.textContent = effectiveRo
+        els.textCellModalTitle.textContent = title || (effectiveRo
             ? `${col?.name || "String"} (${typeLabel} · ${rowLabel} · Read-Only)`
-            : `${col?.name || "String"} (${typeLabel} · ${rowLabel})`;
+            : `${col?.name || "String"} (${typeLabel} · ${rowLabel})`);
     }
     if (els.textCellApplyBtn) {
         els.textCellApplyBtn.classList.toggle("hidden", effectiveRo);
@@ -7441,9 +7537,9 @@ function openTextCellModal({ pkVal = null, col, pendingInsert = null, value = ""
         els.textCellCancelBtn.textContent = effectiveRo ? "Close" : "Cancel";
     }
     if (els.textCellFooterHint) {
-        els.textCellFooterHint.textContent = effectiveRo
+        els.textCellFooterHint.textContent = footerHint || (effectiveRo
             ? "Read-only string inspection (Find, Go to Line, Copy & Download available)."
-            : "Stages edit into the grid cell (Cmd/Ctrl+S to apply).";
+            : "Stages edit into the grid cell (Cmd/Ctrl+S to apply).");
     }
     els.textCellModal.classList.remove("hidden");
     textCellEditor.load(initialValue);
@@ -7471,6 +7567,11 @@ function applyTextCellModalEdit() {
     const ctx = state.textCellContext;
     if (!ctx || ctx.readOnly || !els.textCellTextarea) return;
     const nextVal = els.textCellTextarea.value;
+    if (typeof ctx.onApply === "function") {
+        ctx.onApply(nextVal);
+        closeTextCellModal({ restoreFocus: true });
+        return;
+    }
     const { pkVal, col, pendingInsert, originalValue, td, input } = ctx;
     if (pendingInsert) {
         pendingInsert.values[col.name] = nextVal;
@@ -16350,18 +16451,21 @@ async function openDatasourceTarget(dsIdArg, tableArg = null, options = {}) {
             return { ok: Boolean(loaded) };
         }
         const formsList = info.forms || [];
+        const viewParams = (queryParams && typeof queryParams === "object" && Object.keys(queryParams).length > 0)
+            ? { ...queryParams }
+            : null;
         if (!table) {
             if (formsList.length === 0) {
                 return { ok: false, error: "No forms are defined in this Datasheet yet." };
             }
-            const loaded = await openFormView(formsList[0], { displayUri });
+            const loaded = await openFormView(formsList[0], { displayUri, viewParams });
             return { ok: Boolean(loaded) };
         }
         const matchedForm = formsList.find(f => String(f.id).toLowerCase() === table.toLowerCase());
         if (!matchedForm) {
             return { ok: false, error: `Form '${table}' was not found in this Datasheet.` };
         }
-        const loaded = await openFormView(matchedForm, { displayUri });
+        const loaded = await openFormView(matchedForm, { displayUri, viewParams });
         return { ok: Boolean(loaded) };
     }
 

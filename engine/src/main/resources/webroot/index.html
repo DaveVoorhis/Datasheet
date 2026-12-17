@@ -1698,6 +1698,29 @@
                             <select id="form-editor-table"></select>
                         </label>
                     </div>
+                    <div id="form-editor-view-options" class="hidden" style="margin-top:8px; padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:rgba(15, 23, 42, 0.35);">
+                        <div class="subpanel-header-row" style="margin-bottom:6px;">
+                            <span class="ds-section-label">View Binding &amp; Parameters</span>
+                            <span id="form-editor-view-summary" class="form-hint"></span>
+                        </div>
+                        <label class="form-field">
+                            <span>Default View Parameters (JSON object or <code>key: value</code> lines)</span>
+                            <textarea id="form-editor-view-params" class="form-code-textarea" rows="2" spellcheck="false" placeholder="category: Electronics"></textarea>
+                        </label>
+                    </div>
+                    <details id="form-editor-write-targets-details" class="form-inspector-details hidden" style="margin-top:8px;">
+                        <summary>View Write Targets (Mutable Datasources)</summary>
+                        <div class="form-details-body">
+                            <div class="subpanel-header-row" style="margin-bottom:0;">
+                                <span class="form-hint">Map View fields back to writable base datasources for Save &amp; Delete.</span>
+                                <div class="form-grid-toolbar">
+                                    <button type="button" id="form-editor-detect-targets-btn" class="btn-mini">Auto-Detect Targets</button>
+                                    <button type="button" id="form-editor-add-target-btn" class="btn-mini">+ Add Target</button>
+                                </div>
+                            </div>
+                            <div id="form-editor-write-targets-list" class="form-write-targets-list"></div>
+                        </div>
+                    </details>
                     <div class="form-grid-3" style="margin-top:8px;">
                         <label class="form-check">
                             <input id="form-editor-readonly" type="checkbox">
@@ -1731,6 +1754,81 @@
                                 <span>Record Label Template</span>
                                 <input id="form-editor-record-label" type="text" placeholder="{{sku}} — {{name}}">
                             </label>
+                        </div>
+                    </details>
+                    <details id="form-editor-codebehind-details" class="form-inspector-details" style="margin-top:8px;">
+                        <summary>Code-Behind Form</summary>
+                        <div class="form-details-body">
+                            <div class="subpanel-header-row" style="margin-bottom:0;">
+                                <label class="form-check">
+                                    <input id="form-editor-cb-enabled" type="checkbox">
+                                    <span>Enable code-behind</span>
+                                </label>
+                                <div class="form-grid-toolbar">
+                                    <button type="button" id="form-editor-cb-refresh-btn" class="btn-mini">Load Plugins</button>
+                                    <button type="button" id="form-editor-cb-inspect-btn" class="btn-mini">Inspect Handlers</button>
+                                    <button type="button" id="form-editor-cb-scaffold-btn" class="btn-mini">Scaffold Code</button>
+                                    <button type="button" id="form-editor-cb-edit-btn" class="btn-mini">Edit in Git</button>
+                                </div>
+                            </div>
+                            <div class="form-grid">
+                                <label class="form-field">
+                                    <span>Runtime</span>
+                                    <select id="form-editor-cb-runtime">
+                                        <option value="">Auto-detect</option>
+                                        <option value="jvm-inprocess">Java (In-Process)</option>
+                                        <option value="jvm-container">Java (Container Worker)</option>
+                                        <option value="python">Python Worker</option>
+                                        <option value="js">JavaScript / Node.js Worker</option>
+                                    </select>
+                                </label>
+                                <label class="form-field">
+                                    <span>Plugin Name</span>
+                                    <input id="form-editor-cb-plugin" type="text" list="form-editor-cb-plugin-list" placeholder="e.g. InventoryFormCodeBehindPlugin">
+                                    <datalist id="form-editor-cb-plugin-list"></datalist>
+                                </label>
+                            </div>
+                            <div class="form-grid-3-eq">
+                                <label class="form-field">
+                                    <span>Git Repo (optional)</span>
+                                    <input id="form-editor-cb-git-repo" type="text" placeholder="cell-logic">
+                                </label>
+                                <label class="form-field">
+                                    <span>Git Commit Hash</span>
+                                    <input id="form-editor-cb-git-commit" type="text" placeholder="latest / sha">
+                                </label>
+                                <label class="form-field">
+                                    <span>Source File Path</span>
+                                    <input id="form-editor-cb-source-path" type="text" placeholder="plugins/MyFormHandler.py">
+                                </label>
+                            </div>
+                            <div class="form-grid">
+                                <div class="form-field">
+                                    <div class="form-cb-check-header">
+                                        <span>Subscribed Events (none checked = all)</span>
+                                        <span class="form-cb-check-actions">
+                                            <button id="form-editor-cb-events-all-btn" type="button" class="btn-mini">All</button>
+                                            <button id="form-editor-cb-events-clear-btn" type="button" class="btn-mini">Clear</button>
+                                        </span>
+                                    </div>
+                                    <div id="form-editor-cb-events" class="form-cb-checklist" role="group" aria-label="Subscribed Events"></div>
+                                </div>
+                                <div class="form-field">
+                                    <div class="form-cb-check-header">
+                                        <span>Watched Fields for FIELD_CHANGE (none checked = all)</span>
+                                        <span class="form-cb-check-actions">
+                                            <button id="form-editor-cb-fields-all-btn" type="button" class="btn-mini">All</button>
+                                            <button id="form-editor-cb-fields-clear-btn" type="button" class="btn-mini">Clear</button>
+                                        </span>
+                                    </div>
+                                    <div id="form-editor-cb-fields" class="form-cb-checklist" role="group" aria-label="Watched Fields for FIELD_CHANGE"></div>
+                                </div>
+                            </div>
+                            <label class="form-field">
+                                <span>Handler Config (JSON)</span>
+                                <textarea id="form-editor-cb-config" class="form-code-textarea" rows="2" spellcheck="false" placeholder='{"discountPct": 10}'></textarea>
+                            </label>
+                            <div id="form-editor-cb-info" class="form-cb-info"></div>
                         </div>
                     </details>
                 </div>

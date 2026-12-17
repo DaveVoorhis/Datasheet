@@ -194,9 +194,30 @@ public class FormService {
         }
         int updated = 0;
         for (FormDefinition form : catalog.listForms()) {
+            boolean formChanged = false;
             FormCodeBehindConfig cb = form.codeBehind();
+            FormCodeBehindConfig nextCb = cb;
             if (cb != null && cb.gitRepo() != null && cb.gitRepo().equalsIgnoreCase(oldRepo.trim())) {
-                catalog.register(form.withCodeBehind(cb.withGitRepo(newRepo.trim())));
+                nextCb = cb.withGitRepo(newRepo.trim());
+                formChanged = true;
+            }
+            List<FormCell> nextCells = new ArrayList<>(form.cells().size());
+            for (FormCell cell : form.cells()) {
+                if (cell.contentKind() == FormCellContentKind.WIDGET && cell.widget() != null
+                        && cell.widget().lookup() != null
+                        && cell.widget().lookup().gitRepo() != null
+                        && cell.widget().lookup().gitRepo().equalsIgnoreCase(oldRepo.trim())) {
+                    FormWidget w = cell.widget();
+                    nextCells.add(FormCell.widget(
+                            cell.row(), cell.column(), cell.effectiveRowSpan(), cell.effectiveColSpan(),
+                            w.withLookup(w.lookup().withGitRepo(newRepo.trim()))));
+                    formChanged = true;
+                } else {
+                    nextCells.add(cell);
+                }
+            }
+            if (formChanged) {
+                catalog.register(form.withCells(nextCells).withCodeBehind(nextCb));
                 updated++;
             }
         }
@@ -255,13 +276,14 @@ public class FormService {
                 } else if (cell.contentKind() == FormCellContentKind.WIDGET && cell.widget() != null) {
                     FormWidget w = cell.widget();
                     Map<String, Object> props = w.properties();
+                    boolean wChanged = false;
+                    Map<String, Object> nextProps = props;
                     if (!props.isEmpty() && props.containsKey("lookupDatasourceId")) {
                         Object rawLkpDs = props.get("lookupDatasourceId");
                         String lkpDs = rawLkpDs == null ? null : String.valueOf(rawLkpDs);
                         Object rawLkpTbl = props.get("lookupTableName");
                         String lkpTbl = rawLkpTbl == null ? null : String.valueOf(rawLkpTbl);
-                        boolean wChanged = false;
-                        Map<String, Object> nextProps = new LinkedHashMap<>(props);
+                        nextProps = new LinkedHashMap<>(props);
                         if (isView) {
                             if ("views".equalsIgnoreCase(lkpDs) && oldTarget.equalsIgnoreCase(lkpTbl)) {
                                 nextProps.put("lookupTableName", newTarget);
@@ -271,16 +293,27 @@ public class FormService {
                             nextProps.put("lookupDatasourceId", newTarget);
                             wChanged = true;
                         }
-                        if (wChanged) {
-                            formChanged = true;
-                            FormWidget updatedW = new FormWidget(
-                                    w.type(), w.widgetId(), w.label(), w.fieldName(), w.placeholder(),
-                                    w.defaultValue(), w.required(), w.readOnly(), w.disabled(), w.visible(),
-                                    w.tooltip(), w.options(), w.validation(), w.alignment(), nextProps);
-                            nextCells.add(FormCell.widget(
-                                    cell.row(), cell.column(), cell.effectiveRowSpan(), cell.effectiveColSpan(), updatedW));
-                            continue;
+                    }
+                    FormFieldLookup lkp = w.lookup();
+                    FormFieldLookup nextLkp = lkp;
+                    if (lkp != null && lkp.targetDatasourceId() != null) {
+                        if (isView) {
+                            if ("views".equalsIgnoreCase(lkp.targetDatasourceId())
+                                    && oldTarget.equalsIgnoreCase(lkp.targetTable())) {
+                                nextLkp = lkp.withTarget(lkp.targetDatasourceId(), newTarget);
+                                wChanged = true;
+                            }
+                        } else if (oldTarget.equalsIgnoreCase(lkp.targetDatasourceId())) {
+                            nextLkp = lkp.withTarget(newTarget, lkp.targetTable());
+                            wChanged = true;
                         }
+                    }
+                    if (wChanged) {
+                        formChanged = true;
+                        FormWidget updatedW = w.withPropertiesAndLookup(nextProps, nextLkp);
+                        nextCells.add(FormCell.widget(
+                                cell.row(), cell.column(), cell.effectiveRowSpan(), cell.effectiveColSpan(), updatedW));
+                        continue;
                     }
                 }
                 nextCells.add(cell);
@@ -1090,7 +1123,7 @@ public class FormService {
         Map<String, String> viewParameters = updates.containsKey("viewParameters")
                 ? parseStringMap(updates.get("viewParameters")) : existing.viewParameters();
         List<FormWriteTarget> writeTargets = updates.containsKey("writeTargets")
-                ? parseTypedList(updates.get("writeTargets"), new TypeReference<List<FormWriteTarget>>() {})
+                ? parseTypedList(updates.get("writeTargets"), new TypeReference<>() {})
                 : existing.writeTargets();
         FormCodeBehindConfig codeBehind = updates.containsKey("codeBehind")
                 ? parseTypedObject(parseJsonAny(updates.get("codeBehind")), FormCodeBehindConfig.class)
@@ -1316,6 +1349,7 @@ public class FormService {
         row.put("validation", w != null ? w.validation() : null);
         row.put("alignment", w != null ? w.alignment() : null);
         row.put("properties", (w != null && !w.properties().isEmpty()) ? w.properties() : null);
+        row.put("lookup", w != null ? w.lookup() : null);
 
         SubformRef sf = cell.subform();
         row.put("subformId", sf != null ? sf.formId() : null);
@@ -1347,7 +1381,7 @@ public class FormService {
                     values.containsKey("properties") ? parseJsonMap(values.get("properties")) : parsed.properties(),
                     values.containsKey("viewParameters") ? parseStringMap(values.get("viewParameters")) : parsed.viewParameters(),
                     values.containsKey("writeTargets")
-                            ? parseTypedList(values.get("writeTargets"), new TypeReference<List<FormWriteTarget>>() {})
+                            ? parseTypedList(values.get("writeTargets"), new TypeReference<>() {})
                             : parsed.writeTargets(),
                     values.containsKey("codeBehind")
                             ? parseTypedObject(parseJsonAny(values.get("codeBehind")), FormCodeBehindConfig.class)
@@ -1398,7 +1432,7 @@ public class FormService {
                 cells,
                 parseJsonMap(values.get("properties")),
                 parseStringMap(values.get("viewParameters")),
-                parseTypedList(values.get("writeTargets"), new TypeReference<List<FormWriteTarget>>() {}),
+                parseTypedList(values.get("writeTargets"), new TypeReference<>() {}),
                 parseTypedObject(parseJsonAny(values.get("codeBehind")), FormCodeBehindConfig.class));
     }
 
@@ -1519,10 +1553,13 @@ public class FormService {
             Map<String, Object> properties = values.containsKey("properties")
                     ? parseJsonMap(values.get("properties"))
                     : (prev != null ? prev.properties() : Map.of());
+            FormFieldLookup lookup = values.containsKey("lookup")
+                    ? parseTypedObject(parseJsonAny(values.get("lookup")), FormFieldLookup.class)
+                    : (prev != null ? prev.lookup() : null);
 
             FormWidget widget = new FormWidget(
                     widgetType, widgetId, label, fieldName, placeholder, defaultValue,
-                    required, readOnly, disabled, visible, tooltip, options, validation, alignment, properties);
+                    required, readOnly, disabled, visible, tooltip, options, validation, alignment, properties, lookup);
             return FormCell.widget(rowIndex, colIndex, rowSpan, colSpan, widget);
         }
 

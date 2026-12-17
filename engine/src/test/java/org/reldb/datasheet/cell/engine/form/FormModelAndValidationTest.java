@@ -410,4 +410,92 @@ class FormModelAndValidationTest {
         assertTrue(service.getForm("mid").populatedCells().isEmpty());
         assertNotNull(service.getForm("top"));
     }
+
+    @Test
+    void supportsFormFieldLookupsWriteTargetsCodeBehindAndRenames() {
+        FormCatalog catalog = new FormCatalog();
+        FormService service = new FormService(catalog);
+
+        // FormFieldLookup variants and validation
+        assertThrows(IllegalArgumentException.class, () ->
+                new FormFieldLookup("INVALID", false, null, null, null, null, null, null, null, null, null));
+
+        FormFieldLookup staticLkp = new FormFieldLookup(
+                "STATIC", true, null, null, null, null, null, null, null, null,
+                List.of(new org.reldb.datasheet.cell.sdk.LookupOption("A", "Alpha")));
+        assertTrue(staticLkp.isCustom());
+        assertTrue(staticLkp.isAllowCustomValue());
+        var staticMeta = staticLkp.toLookupMetadata("grade");
+        assertNotNull(staticMeta);
+        assertEquals("Alpha", staticMeta.staticOptions().getFirst().label());
+
+        FormFieldLookup noneLkp = new FormFieldLookup(
+                "NONE", false, null, null, null, null, null, null, null, null, List.of());
+        assertTrue(noneLkp.isNone());
+        org.junit.jupiter.api.Assertions.assertNull(noneLkp.toLookupMetadata("grade"));
+
+        FormFieldLookup tableLkp = new FormFieldLookup(
+                "TABLE", false, "inventory", "Locations", "id", List.of("name"), null, null, null, null, List.of());
+        FormFieldLookup codeLkp = new FormFieldLookup(
+                "CODE", false, null, null, null, List.of(), "custom-lkp", "python", "repo-a", "HEAD", List.of());
+
+        FormWidget gradeWidget = FormWidget.textInput("grade", "Grade").withLookup(staticLkp);
+        FormWidget locWidget = FormWidget.textInput("location_id", "Location").withLookup(tableLkp);
+        FormWidget blockedWidget = FormWidget.textInput("status", "Status").withLookup(noneLkp);
+        FormWidget codeWidget = FormWidget.textInput("badge", "Badge").withLookup(codeLkp);
+
+        FormWriteTarget wt = new FormWriteTarget(
+                "inv-target", "inventory", "Inventory", "id", "id",
+                Map.of("id", "id", "grade", "grade"), true, true, false, true);
+        FormCodeBehindConfig cb = new FormCodeBehindConfig(
+                true, "InventoryFormCodeBehindPlugin", "jvm-inprocess", "repo-a", "abc123",
+                "plugins/Handler.java", List.of("FORM_OPEN", "WIDGET_CLICK"), List.of("grade"), Map.of("k", "v"));
+
+        FormDefinition form = new FormDefinition(
+                "view-backed-form",
+                "View Backed Form",
+                "Tests metadata propagation",
+                "views",
+                "inventory-summary",
+                false,
+                true,
+                true,
+                List.of(FormColumn.fr(1)),
+                List.of(FormRow.auto(), FormRow.auto(), FormRow.auto(), FormRow.auto()),
+                List.of(
+                        FormCell.widget(0, 0, gradeWidget),
+                        FormCell.widget(1, 0, locWidget),
+                        FormCell.widget(2, 0, blockedWidget),
+                        FormCell.widget(3, 0, codeWidget)),
+                Map.of(),
+                Map.of("category", "Hardware"),
+                List.of(wt),
+                cb);
+
+        FormDefinition saved = service.saveForm(form);
+        assertEquals("Hardware", saved.viewParameters().get("category"));
+        assertEquals(1, saved.writeTargets().size());
+        assertEquals("InventoryFormCodeBehindPlugin", saved.codeBehind().pluginName());
+        assertEquals("STATIC", saved.getCell(0, 0).widget().lookup().sourceType());
+        assertEquals("NONE", saved.getCell(2, 0).widget().lookup().sourceType());
+
+        FormDefinition dup = service.duplicateForm(saved.id(), "view-backed-copy", null);
+        assertEquals("Hardware", dup.viewParameters().get("category"));
+        assertEquals("InventoryFormCodeBehindPlugin", dup.codeBehind().pluginName());
+        assertEquals(1, dup.writeTargets().size());
+        assertEquals("TABLE", dup.getCell(1, 0).widget().lookup().sourceType());
+
+        assertEquals(2, service.renameDatasourceReferences("inventory", "warehouse"));
+        FormDefinition afterDsRename = service.getForm(saved.id());
+        assertEquals("warehouse", afterDsRename.writeTargets().getFirst().datasourceId());
+        assertEquals("warehouse", afterDsRename.getCell(1, 0).widget().lookup().targetDatasourceId());
+
+        assertEquals(2, service.renameGitRepoReferences("repo-a", "repo-b"));
+        FormDefinition afterGitRename = service.getForm(saved.id());
+        assertEquals("repo-b", afterGitRename.codeBehind().gitRepo());
+        assertEquals("repo-b", afterGitRename.getCell(3, 0).widget().lookup().gitRepo());
+
+        assertEquals(2, service.renameViewReferences("inventory-summary", "inventory-overview"));
+        assertEquals("inventory-overview", service.getForm(saved.id()).tableName());
+    }
 }

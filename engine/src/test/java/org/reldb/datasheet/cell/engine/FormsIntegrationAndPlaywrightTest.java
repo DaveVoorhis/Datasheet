@@ -28,6 +28,7 @@ import java.util.Map;
 
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -177,7 +178,10 @@ class FormsIntegrationAndPlaywrightTest {
             page.locator("#form-editor-submit-btn").click();
 
             assertThat(page.locator("#form-editor-panel")).not().isVisible();
-            assertThat(page.locator("#forms-nav .nav-item[data-nav-key=\"forms:contact-card\"]")).isVisible();
+            Locator contactNav = page.locator("#forms-nav .nav-item[data-nav-key=\"forms:contact-card\"]");
+            assertThat(contactNav).isVisible();
+            assertThat(contactNav.locator(".ds-badge")).containsText("UNBOUND");
+            assertThat(contactNav).not().containsText("×");
 
             // 3. Create a data-bound form populated from inventory / Inventory + embedding contact-card subform
             page.locator("#add-form-btn").click();
@@ -237,7 +241,10 @@ class FormsIntegrationAndPlaywrightTest {
             page.locator("#cell-insp-apply-btn").click();
             page.locator("#form-editor-submit-btn").click();
 
-            assertThat(page.locator("#forms-nav .nav-item[data-nav-key=\"forms:inventory-card\"]")).isVisible();
+            Locator invCardNav = page.locator("#forms-nav .nav-item[data-nav-key=\"forms:inventory-card\"]");
+            assertThat(invCardNav).isVisible();
+            assertThat(invCardNav.locator(".ds-badge")).containsText("SUB");
+            assertThat(invCardNav).not().containsText("×");
 
             // 4. Switch to a SQL table, then click on the form in the sidebar -> displays it for use as a form
             page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Locations\"]").click();
@@ -517,7 +524,10 @@ class FormsIntegrationAndPlaywrightTest {
             assertEquals(201, createInv.statusCode(), createInv.body());
 
             page.reload();
-            page.locator("#forms-nav .nav-item[data-nav-key=\"forms:inv-actions\"]").click();
+            Locator invActionsNav = page.locator("#forms-nav .nav-item[data-nav-key=\"forms:inv-actions\"]");
+            assertThat(invActionsNav.locator(".nav-item-badges")).hasCount(0);
+            assertThat(invActionsNav).not().containsText("×");
+            invActionsNav.click();
             assertThat(page.locator("#form-runtime-view")).isVisible();
 
             // Stock=120 initially -> LOW STOCK ALERT is hidden; setting stock=999 triggers inline validation error
@@ -542,6 +552,247 @@ class FormsIntegrationAndPlaywrightTest {
             page.locator("#form-runtime-view button:has-text(\"Fetch Quote\")").click();
             assertThat(page.locator("#form-action-result")).isVisible();
             assertThat(page.locator("#form-action-result")).containsText("SKU-1001");
+
+            assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+        }
+    }
+
+    @Test
+    void supportsCodeBehindParametricViewsPopupEditorAndFieldLookups(@TempDir Path tempDir) throws Exception {
+        CellConfig config = new CellConfig("forms-features-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (CellEngineServer server = new CellEngineServer(config);
+             HttpClient http = HttpClient.newHttpClient();
+             BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 960))) {
+            server.start();
+            String baseUrl = "http://127.0.0.1:" + server.getActualPort();
+
+            // Item 4 setup: Define a datasource column lookup on Inventory.category
+            HttpResponse<String> lkpRes = postJson(http, baseUrl + "/api/v1/lookups", Map.of(
+                    "datasourceId", "inventory",
+                    "tableName", "Inventory",
+                    "columnName", "category",
+                    "sourceType", "TABLE",
+                    "allowCustomValue", true,
+                    "targetDatasourceId", "inventory",
+                    "targetTable", "Inventory",
+                    "valueColumn", "category",
+                    "displayColumns", List.of("category")));
+            assertEquals(200, lkpRes.statusCode(), lkpRes.body());
+
+            // Item 4 + 5 form: inherited datasource lookup + custom STATIC lookup + NONE override + configurable status cell
+            HttpResponse<String> createLookupForm = postJson(http, baseUrl + "/api/v1/forms", Map.of(
+                    "id", "inv-lookup-form",
+                    "title", "Inventory Lookup Features",
+                    "datasourceId", "inventory",
+                    "tableName", "Inventory",
+                    "columns", List.of(Map.of("unit", "FR", "width", 1), Map.of("unit", "FR", "width", 1)),
+                    "rows", List.of(Map.of("unit", "AUTO"), Map.of("unit", "AUTO")),
+                    "cells", List.of(
+                            Map.of("row", 0, "column", 0, "contentKind", "WIDGET",
+                                    "widget", Map.of("type", "TEXT_INPUT", "fieldName", "sku", "label", "SKU",
+                                            "lookup", Map.of(
+                                                    "sourceType", "STATIC",
+                                                    "allowCustomValue", true,
+                                                    "staticOptions", List.of(
+                                                            Map.of("value", "SKU-1001", "label", "Precision Caliper"),
+                                                            Map.of("value", "SKU-CUSTOM", "label", "Custom Part"))))),
+                            Map.of("row", 0, "column", 1, "contentKind", "WIDGET",
+                                    "widget", Map.of("type", "TEXT_INPUT", "fieldName", "category", "label", "Category (Inherited)")),
+                            Map.of("row", 1, "column", 0, "contentKind", "WIDGET",
+                                    "widget", Map.of("type", "TEXT_INPUT", "fieldName", "status", "label", "Status (Editable Lookup)")),
+                            Map.of("row", 1, "column", 1, "contentKind", "WIDGET",
+                                    "widget", Map.of("type", "TEXT_INPUT", "fieldName", "category", "label", "Category (Disabled Lookup)",
+                                            "lookup", Map.of("sourceType", "NONE"))))));
+            assertEquals(201, createLookupForm.statusCode(), createLookupForm.body());
+
+            // Item 3 form: Popup text editor on string TEXT_INPUT and TEXT_AREA
+            HttpResponse<String> createNotesForm = postJson(http, baseUrl + "/api/v1/forms", Map.of(
+                    "id", "notes-popup-form",
+                    "title", "Popup Text Form",
+                    "datasourceId", "inventory",
+                    "tableName", "Inventory",
+                    "columns", List.of(Map.of("unit", "FR", "width", 1), Map.of("unit", "FR", "width", 1)),
+                    "rows", List.of(Map.of("unit", "AUTO")),
+                    "cells", List.of(
+                            Map.of("row", 0, "column", 0, "contentKind", "WIDGET",
+                                    "widget", Map.of("type", "TEXT_INPUT", "fieldName", "name", "label", "Name (String)")),
+                            Map.of("row", 0, "column", 1, "contentKind", "WIDGET",
+                                    "widget", Map.of("type", "TEXT_AREA", "fieldName", "status", "label", "Status Notes")))));
+            assertEquals(201, createNotesForm.statusCode(), createNotesForm.body());
+
+            // Item 2 setup: Parametric SQL View + View-backed form with auto-detected write targets
+            HttpResponse<String> createView = postJson(http, baseUrl + "/api/v1/views", Map.of(
+                    "id", "inv-min-stock",
+                    "kind", "SQL_QUERY",
+                    "sourceDatasourceId", "inventory",
+                    "sql", "SELECT id, sku, name, category, price, stock FROM Inventory WHERE stock >= :min_stock ORDER BY id ASC",
+                    "parameters", List.of(Map.of("name", "min_stock", "type", "INTEGER", "label", "Min Stock", "required", true)),
+                    "materialized", false));
+            assertEquals(201, createView.statusCode(), createView.body());
+
+            HttpResponse<String> genViewForm = postJson(http, baseUrl + "/api/v1/forms/generate", Map.of(
+                    "id", "view-stock-form",
+                    "title", "Stock View Form",
+                    "datasourceId", "views",
+                    "tableName", "inv-min-stock",
+                    "layout", "TABLE_2COL",
+                    "save", true));
+            assertEquals(201, genViewForm.statusCode(), genViewForm.body());
+            JsonNode genViewJson = JsonSupport.MAPPER.readTree(genViewForm.body());
+            assertFalse(genViewJson.path("form").path("writeTargets").isEmpty());
+
+            // Item 1 setup: Polyglot Code-Behind form with InventoryFormCodeBehindPlugin
+            HttpResponse<String> createCbForm = postJson(http, baseUrl + "/api/v1/forms", Map.of(
+                    "id", "ui-cb-form",
+                    "title", "Code-Behind Inventory Form",
+                    "datasourceId", "inventory",
+                    "tableName", "Inventory",
+                    "codeBehind", Map.of(
+                            "enabled", true,
+                            "pluginName", "InventoryFormCodeBehindPlugin",
+                            "runtime", "jvm-inprocess"),
+                    "columns", List.of(Map.of("unit", "FR", "width", 1), Map.of("unit", "FR", "width", 1)),
+                    "rows", List.of(Map.of("unit", "AUTO"), Map.of("unit", "AUTO")),
+                    "cells", List.of(
+                            Map.of("row", 0, "column", 0, "contentKind", "WIDGET",
+                                    "widget", Map.of("type", "NUMBER_INPUT", "fieldName", "price", "label", "Price")),
+                            Map.of("row", 0, "column", 1, "contentKind", "WIDGET",
+                                    "widget", Map.of("type", "NUMBER_INPUT", "fieldName", "stock", "label", "Stock")),
+                            Map.of("row", 1, "column", 0, "contentKind", "WIDGET",
+                                    "widget", Map.of("type", "BUTTON", "widgetId", "btnApplyDiscount",
+                                            "label", "Apply 10% Discount",
+                                            "properties", Map.of("action", "CODE_BEHIND"))))));
+            assertEquals(201, createCbForm.statusCode(), createCbForm.body());
+
+            Page page = context.newPage();
+            List<String> pageErrors = new ArrayList<>();
+            page.onPageError(pageErrors::add);
+            page.navigate(baseUrl);
+
+            // --- Verify Items 4 & 5: Datasource Lookup, NONE Override, & Custom Lookup in Cell Inspector ---
+            page.locator("#forms-nav .nav-item[data-nav-key=\"forms:inv-lookup-form\"]").click();
+            assertThat(page.locator("#form-runtime-view")).isVisible();
+
+            Locator catPickerBtn = page.locator("#form-runtime-view .form-grid-cell[data-row=\"0\"][data-col=\"1\"] .form-lookup-picker-btn");
+            assertThat(catPickerBtn).isVisible();
+            assertThat(page.locator("#form-runtime-view .form-grid-cell[data-row=\"1\"][data-col=\"1\"] .form-lookup-picker-btn")).hasCount(0);
+
+            catPickerBtn.click();
+            assertThat(page.locator(".form-lookup-popover")).isVisible();
+            page.locator(".form-lookup-popover .form-lookup-popover-item").first().click();
+            assertThat(page.locator(".form-lookup-popover")).hasCount(0);
+
+            // Configure custom STATIC lookup on cell (1,0) via Designer Cell Inspector & Test Lookup
+            page.locator("header.toolbar #edit-form-btn").click();
+            assertThat(page.locator("#form-editor-panel")).isVisible();
+            page.locator("#form-editor-grid-canvas .form-design-cell[data-row=\"1\"][data-col=\"0\"]").click();
+            page.locator("#cell-insp-lookup-details > summary").click();
+            page.locator("#cell-insp-lookup-mode").selectOption("STATIC");
+            page.locator("#cell-insp-lookup-static").fill("Active:Active Stock\nReview:Needs Review");
+            page.locator("#cell-insp-lookup-test-btn").click();
+            assertThat(page.locator("#cell-insp-lookup-preview")).containsText("2 option(s)");
+            page.locator("#cell-insp-apply-btn").click();
+            page.locator("#form-editor-submit-btn").click();
+            assertThat(page.locator("#form-editor-panel")).not().isVisible();
+
+            page.locator("#form-runtime-view .form-grid-cell[data-row=\"1\"][data-col=\"0\"] .form-lookup-picker-btn").click();
+            assertThat(page.locator(".form-lookup-popover")).containsText("Needs Review");
+            page.locator(".form-lookup-popover .form-lookup-popover-item[data-lookup-value=\"Review\"]").click();
+            assertThat(page.locator("#form-runtime-view .form-grid-cell[data-row=\"1\"][data-col=\"0\"] input")).hasValue("Review");
+
+            // --- Verify Item 3: Popup Text Editor on Multi-line / String Form Fields ---
+            page.locator("#forms-nav .nav-item[data-nav-key=\"forms:notes-popup-form\"]").click();
+            assertThat(page.locator("#form-runtime-view")).isVisible();
+
+            page.locator("#form-runtime-view .form-grid-cell[data-row=\"0\"][data-col=\"0\"] .form-text-edit-btn").click();
+            assertThat(page.locator("#text-cell-modal")).isVisible();
+            page.locator("#text-cell-textarea").fill("Precision Caliper\nLine Two");
+            page.locator("#text-cell-apply-btn").click();
+            assertThat(page.locator("#text-cell-modal")).not().isVisible();
+            Locator strNameInput = page.locator("#form-runtime-view .form-grid-cell[data-row=\"0\"][data-col=\"0\"] input");
+            assertThat(strNameInput).hasClass(java.util.regex.Pattern.compile(".*is-multiline.*"));
+            assertThat(strNameInput).hasValue("Precision Caliper ⏎ Line Two");
+
+            page.locator("#form-runtime-view .form-grid-cell[data-row=\"0\"][data-col=\"1\"] .form-text-edit-btn").click();
+            assertThat(page.locator("#text-cell-modal")).isVisible();
+            page.locator("#text-cell-textarea").fill("Line S1\nLine S2");
+            page.locator("#text-cell-apply-btn").click();
+            assertThat(page.locator("#form-runtime-view .form-grid-cell[data-row=\"0\"][data-col=\"1\"] textarea")).hasValue("Line S1\nLine S2");
+
+            page.locator("#form-runtime-view button:has-text(\"Save Record\")").click();
+            assertThat(page.locator("#form-runtime-status")).containsText("Record saved.");
+            JsonNode invAfterPopupSave = getJson(http, baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows?filterColumn=id&filter=1");
+            assertEquals("Precision Caliper\nLine Two", invAfterPopupSave.path("rows").get(0).path("name").asText());
+            assertEquals("Line S1\nLine S2", invAfterPopupSave.path("rows").get(0).path("status").asText());
+
+            // --- Verify Item 2: Parametric View Form with Write Targets ---
+            page.locator("#forms-nav .nav-item[data-nav-key=\"forms:view-stock-form\"]").click();
+            assertThat(page.locator("#view-params-modal")).isVisible();
+            page.locator("#view-params-fields input[data-param-name=\"min_stock\"]").fill("10");
+            page.locator("#view-params-submit").click();
+            assertThat(page.locator("#view-params-modal")).not().isVisible();
+            assertThat(page.locator("#form-view-params-bar")).isVisible();
+            assertThat(page.locator("#form-runtime-view")).containsText("Record 1 of");
+
+            Locator priceCellInput = page.locator("#form-runtime-view .form-grid-cell[data-row=\"4\"][data-col=\"1\"] input");
+            priceCellInput.fill("49.5");
+            page.locator("#form-runtime-view button:has-text(\"Save Record\")").click();
+            assertThat(page.locator("#form-runtime-status")).containsText("Record saved.");
+            JsonNode invAfterViewSave = getJson(http, baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows?filterColumn=id&filter=1");
+            assertEquals(49.5, invAfterViewSave.path("rows").get(0).path("price").asDouble(), 0.01);
+
+            // --- Verify Item 1: Polyglot Code-Behind Form in Browser UI & Designer ---
+            Locator uiCbNav = page.locator("#forms-nav .nav-item[data-nav-key=\"forms:ui-cb-form\"]");
+            assertThat(uiCbNav.locator(".ds-badge")).containsText("CB");
+            assertThat(uiCbNav).not().containsText("×");
+            uiCbNav.click();
+            assertThat(page.locator("#form-runtime-view")).isVisible();
+            Locator cbPriceInput = page.locator("#form-runtime-view .form-grid-cell[data-row=\"0\"][data-col=\"0\"] input");
+            assertThat(cbPriceInput).hasValue("49.5");
+            page.locator("#form-runtime-view button:has-text(\"Apply 10% Discount\")").click();
+            assertThat(page.locator("#form-runtime-status")).containsText("Applied 10% discount");
+            assertThat(cbPriceInput).hasValue("44.55");
+
+            cbPriceInput.fill("-5");
+            cbPriceInput.blur();
+            assertThat(page.locator("#form-runtime-view .form-field-error[data-error-field=\"price\"]"))
+                    .containsText("Price must be >= 0");
+
+            page.locator("header.toolbar #edit-form-btn").click();
+            assertThat(page.locator("#form-editor-panel")).isVisible();
+            assertThat(page.locator("#form-editor-codebehind-details > summary")).hasText("Code-Behind Form");
+            if (page.locator("#form-editor-codebehind-details[open]").count() == 0) {
+                page.locator("#form-editor-codebehind-details > summary").click();
+            }
+            page.locator("#form-editor-cb-refresh-btn").click();
+            assertThat(page.locator("#form-editor-cb-info")).containsText("InventoryFormCodeBehindPlugin");
+            page.locator("#form-editor-cb-inspect-btn").click();
+            assertThat(page.locator("#form-editor-cb-info")).containsText("btnApplyDiscount_Click");
+
+            Locator cbWidgetClickBox = page.locator("#form-editor-cb-events input[data-cb-event=\"WIDGET_CLICK\"]");
+            Locator cbFormOpenBox = page.locator("#form-editor-cb-events input[data-cb-event=\"FORM_OPEN\"]");
+            Locator cbPriceFieldBox = page.locator("#form-editor-cb-fields input[data-cb-field=\"price\"]");
+            assertThat(cbWidgetClickBox).isVisible();
+            assertThat(cbPriceFieldBox).isVisible();
+
+            page.locator("#form-editor-cb-events-all-btn").click();
+            assertThat(cbFormOpenBox).isChecked();
+            page.locator("#form-editor-cb-events-clear-btn").click();
+            assertThat(cbFormOpenBox).not().isChecked();
+
+            cbWidgetClickBox.check();
+            cbPriceFieldBox.check();
+            page.locator("#form-editor-submit-btn").click();
+            assertThat(page.locator("#form-editor-panel")).not().isVisible();
+
+            page.locator("header.toolbar #edit-form-btn").click();
+            assertThat(page.locator("#form-editor-panel")).isVisible();
+            if (page.locator("#form-editor-codebehind-details[open]").count() == 0) {
+                page.locator("#form-editor-codebehind-details > summary").click();
+            }
+            assertThat(page.locator("#form-editor-cb-events input[data-cb-event=\"WIDGET_CLICK\"]")).isChecked();
+            assertThat(page.locator("#form-editor-cb-events input[data-cb-event=\"FORM_OPEN\"]")).not().isChecked();
+            assertThat(page.locator("#form-editor-cb-fields input[data-cb-field=\"price\"]")).isChecked();
 
             assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
         }

@@ -31,7 +31,8 @@ public record FormWidget(
         @JsonProperty("options") List<FormWidgetOption> options,
         @JsonProperty("validation") FormWidgetValidation validation,
         @JsonProperty("alignment") FormAlignment alignment,
-        @JsonProperty("properties") Map<String, Object> properties) {
+        @JsonProperty("properties") Map<String, Object> properties,
+        @JsonProperty("lookup") FormFieldLookup lookup) {
 
     @JsonCreator
     public FormWidget {
@@ -59,6 +60,36 @@ public record FormWidget(
                         "CUSTOM form widget requires non-blank properties.customWidgetType");
             }
         }
+    }
+
+    public FormWidget(
+            FormWidgetType type,
+            String widgetId,
+            String label,
+            String fieldName,
+            String placeholder,
+            Object defaultValue,
+            Boolean required,
+            Boolean readOnly,
+            Boolean disabled,
+            Boolean visible,
+            String tooltip,
+            List<FormWidgetOption> options,
+            FormWidgetValidation validation,
+            FormAlignment alignment,
+            Map<String, Object> properties) {
+        this(type, widgetId, label, fieldName, placeholder, defaultValue, required, readOnly, disabled,
+                visible, tooltip, options, validation, alignment, properties, null);
+    }
+
+    public FormWidget withLookup(FormFieldLookup updatedLookup) {
+        return new FormWidget(type, widgetId, label, fieldName, placeholder, defaultValue, required,
+                readOnly, disabled, visible, tooltip, options, validation, alignment, properties, updatedLookup);
+    }
+
+    public FormWidget withPropertiesAndLookup(Map<String, Object> updatedProperties, FormFieldLookup updatedLookup) {
+        return new FormWidget(type, widgetId, label, fieldName, placeholder, defaultValue, required,
+                readOnly, disabled, visible, tooltip, options, validation, alignment, updatedProperties, updatedLookup);
     }
 
     @JsonIgnore

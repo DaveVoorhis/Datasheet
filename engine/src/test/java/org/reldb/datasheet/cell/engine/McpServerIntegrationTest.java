@@ -341,6 +341,75 @@ class McpServerIntegrationTest {
                     "id", "mcp-orders-copy"));
             assertFalse(delForm.path("isError").asBoolean());
 
+            JsonNode cbPlugins = callTool(http, mcpA, null, 705, "manage_form", Map.of(
+                    "action", "list_code_behind_plugins"));
+            assertFalse(cbPlugins.path("isError").asBoolean(), cbPlugins.toPrettyString());
+            assertTrue(cbPlugins.path("structuredContent").path("plugins").toString().contains("InventoryFormCodeBehindPlugin"));
+
+            JsonNode suggested = callTool(http, mcpA, null, 706, "manage_form", Map.of(
+                    "action", "suggest_write_targets",
+                    "tableName", "low-stock-alerts"));
+            assertFalse(suggested.path("isError").asBoolean(), suggested.toPrettyString());
+            assertTrue(suggested.path("structuredContent").path("targets").toString().contains("Inventory"));
+
+            JsonNode createViewForm = callTool(http, mcpA, null, 707, "manage_form", Map.of(
+                    "action", "create",
+                    "definition", Map.of(
+                            "id", "mcp-inv-view-form",
+                            "title", "MCP Inventory View Form",
+                            "datasourceId", "views",
+                            "tableName", "low-stock-alerts",
+                            "writeTargets", java.util.List.of(Map.of(
+                                    "datasourceId", "inventory",
+                                    "tableName", "Inventory",
+                                    "primaryKeyField", "id",
+                                    "primaryKeyColumn", "id",
+                                    "allowInsert", true,
+                                    "allowUpdate", true,
+                                    "allowDelete", true,
+                                    "enabled", true)),
+                            "codeBehind", Map.of(
+                                    "enabled", true,
+                                    "pluginName", "InventoryFormCodeBehindPlugin",
+                                    "runtime", "jvm-inprocess"),
+                            "columns", java.util.List.of(Map.of("width", 1, "unit", "FR")),
+                            "rows", java.util.List.of(Map.of("unit", "AUTO")),
+                            "cells", java.util.List.of())));
+            assertFalse(createViewForm.path("isError").asBoolean(), createViewForm.toPrettyString());
+
+            JsonNode invoked = callTool(http, mcpA, null, 708, "manage_form", Map.of(
+                    "action", "invoke_event",
+                    "id", "mcp-inv-view-form",
+                    "eventType", "WIDGET_CLICK",
+                    "widgetId", "btnApplyDiscount",
+                    "values", Map.of("price", 100.0)));
+            assertFalse(invoked.path("isError").asBoolean(), invoked.toPrettyString());
+            assertEquals(90.0, invoked.path("structuredContent").path("response").path("setValues").path("price").asDouble(), 0.01);
+
+            JsonNode savedRec = callTool(http, mcpA, null, 709, "manage_form", Map.of(
+                    "action", "save_record",
+                    "id", "mcp-inv-view-form",
+                    "isNewRecord", true,
+                    "values", Map.of(
+                            "sku", "  SKU-MCP-1 ",
+                            "name", "MCP Widget",
+                            "category", "Hardware",
+                            "price", 25.0,
+                            "stock", 5,
+                            "status", "Active")));
+            assertFalse(savedRec.path("isError").asBoolean(), savedRec.toPrettyString());
+            assertEquals("saved", savedRec.path("structuredContent").path("status").asText());
+            String insertedId = savedRec.path("structuredContent").path("values").path("id").asText();
+            assertEquals("SKU-MCP-1", savedRec.path("structuredContent").path("values").path("sku").asText());
+
+            JsonNode deletedRec = callTool(http, mcpA, null, 710, "manage_form", Map.of(
+                    "action", "delete_record",
+                    "id", "mcp-inv-view-form",
+                    "primaryKey", insertedId,
+                    "values", Map.of("id", insertedId)));
+            assertFalse(deletedRec.path("isError").asBoolean(), deletedRec.toPrettyString());
+            assertEquals("deleted", deletedRec.path("structuredContent").path("status").asText());
+
             // 4. Legacy HTTP+SSE transport (/mcp/sse + /mcp/messages)
             CompletableFuture<String> endpointFuture = new CompletableFuture<>();
             CompletableFuture<String> messageFuture = new CompletableFuture<>();

@@ -55,9 +55,12 @@ import org.reldb.datasheet.cell.engine.file.FileDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.file.FileDatasourceConfig;
 import org.reldb.datasheet.cell.engine.file.FileDatasourceFormat;
 import org.reldb.datasheet.cell.engine.form.FormCatalog;
+import org.reldb.datasheet.cell.engine.form.FormCodeBehindService;
 import org.reldb.datasheet.cell.engine.form.FormDefinition;
 import org.reldb.datasheet.cell.engine.form.FormSchemas;
 import org.reldb.datasheet.cell.engine.form.FormService;
+import org.reldb.datasheet.cell.engine.form.FormViewWriteService;
+import org.reldb.datasheet.cell.engine.form.FormWriteTarget;
 import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.iam.IamContext;
@@ -110,6 +113,8 @@ import org.reldb.datasheet.cell.sdk.DatasheetTypeDefinition;
 import org.reldb.datasheet.cell.sdk.DatasheetTypeResponse;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
 import org.reldb.datasheet.cell.sdk.ForeignKeyMetadata;
+import org.reldb.datasheet.cell.sdk.FormEventRequest;
+import org.reldb.datasheet.cell.sdk.FormEventResponse;
 import org.reldb.datasheet.cell.sdk.LookupOption;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
@@ -192,6 +197,10 @@ public class CellRouter {
     private volatile FormCatalog formCatalog;
     @Setter
     private volatile FormService formService;
+    @Setter
+    private volatile FormCodeBehindService formCodeBehindService;
+    @Setter
+    private volatile FormViewWriteService formViewWriteService;
     @Setter
     private volatile DatasheetTypeService typeService;
     @Setter
@@ -438,6 +447,8 @@ public class CellRouter {
         router.post("/api/v1/forms").blockingHandler(blocking(this::handleCreateForm), false);
         router.post("/api/v1/forms/generate").blockingHandler(blocking(this::handleGenerateForm), false);
         router.get("/api/v1/forms/related-tables").blockingHandler(blocking(this::handleFormRelatedTables), false);
+        router.get("/api/v1/forms/code-behind/plugins").blockingHandler(blocking(this::handleListFormCodeBehindPlugins), false);
+        router.get("/api/v1/forms/view-write-targets").blockingHandler(blocking(this::handleSuggestFormViewWriteTargets), false);
         router.get("/api/v1/forms/tables").blockingHandler(blocking(this::handleListFormCatalogTables), false);
         router.get("/api/v1/forms/tables/:table/schema").blockingHandler(blocking(this::handleFormCatalogSchema), false);
         router.get("/api/v1/forms/tables/:table/rows").blockingHandler(blocking(this::handleListFormCatalogRows), false);
@@ -451,6 +462,12 @@ public class CellRouter {
         router.post("/api/v1/forms/:id/rename").blockingHandler(blocking(this::handleRenameForm), false);
         router.post("/api/v1/forms/:id/duplicate").blockingHandler(blocking(this::handleDuplicateForm), false);
         router.delete("/api/v1/forms/:id").blockingHandler(blocking(this::handleDeleteForm), false);
+        router.get("/api/v1/forms/:id/resolved-schema").blockingHandler(blocking(this::handleGetFormResolvedSchema), false);
+        router.post("/api/v1/forms/:id/events").blockingHandler(blocking(this::handleDispatchFormEvent), false);
+        router.post("/api/v1/forms/:id/code-behind/describe").blockingHandler(blocking(this::handleDescribeFormCodeBehind), false);
+        router.post("/api/v1/forms/:id/code-behind/scaffold").blockingHandler(blocking(this::handleScaffoldFormCodeBehind), false);
+        router.post("/api/v1/forms/:id/records/save").blockingHandler(blocking(this::handleSaveFormRecord), false);
+        router.post("/api/v1/forms/:id/records/delete").blockingHandler(blocking(this::handleDeleteFormRecord), false);
         router.get("/api/v1/forms/:id/tables").blockingHandler(blocking(this::handleListPerFormTables), false);
         router.get("/api/v1/forms/:id/tables/:table/schema").blockingHandler(blocking(this::handlePerFormSchema), false);
         router.get("/api/v1/forms/:id/tables/:table/rows").blockingHandler(blocking(this::handleListPerFormRows), false);
@@ -2022,6 +2039,14 @@ public class CellRouter {
 
             if (ds != null && !ds.isBlank() && tbl != null && !tbl.isBlank()) {
                 iamService.requireTablePermission(ds, tbl, "read");
+            }
+            if (adhocLookup != null && adhocLookup.targetTable() != null && !adhocLookup.targetTable().isBlank()) {
+                String targetDs = (adhocLookup.targetDatasourceId() == null || adhocLookup.targetDatasourceId().isBlank())
+                        ? ds
+                        : adhocLookup.targetDatasourceId();
+                if (targetDs != null && !targetDs.isBlank()) {
+                    iamService.requireTablePermission(targetDs, adhocLookup.targetTable(), "read");
+                }
             }
 
             List<LookupOption> options;
@@ -5447,6 +5472,20 @@ public class CellRouter {
             GridDataProvider provider = providerRegistry.resolve(dsId);
             String canonicalDs = provider.canonicalizeDatasourceId(dsId);
             TableMetadata schema = enrichSchema(provider.inspectTable(canonicalDs, tableName));
+            List<FormWriteTarget> writeTargets = List.of();
+            boolean includeTargets = !body.has("includeWriteTargets") || body.get("includeWriteTargets").asBoolean(true);
+            if (includeTargets && formViewWriteService != null
+                    && DerivedDatasourceConfig.DATASOURCE_ID.equalsIgnoreCase(canonicalDs)) {
+                Map<String, Object> suggested = formViewWriteService.suggestWriteTargetsForView(schema.tableName());
+                Object rawTargets = suggested.get("targets");
+                if (rawTargets instanceof List<?> list) {
+                    writeTargets = list.stream()
+                            .filter(FormWriteTarget.class::isInstance)
+                            .map(FormWriteTarget.class::cast)
+                            .toList();
+                    schema = formViewWriteService.mergeWriteTargetMetadata(schema, writeTargets, false);
+                }
+            }
             String formId = textOrNull(body, "id");
             String title = textOrNull(body, "title");
             String layout = textOrNull(body, "layout");
@@ -5454,7 +5493,7 @@ public class CellRouter {
             boolean overwrite = body.path("overwrite").asBoolean(false);
 
             FormDefinition generated = formService.generateFromTable(
-                    formId, title, canonicalDs, schema.tableName(), schema, layout);
+                    formId, title, canonicalDs, schema.tableName(), schema, layout, writeTargets);
             if (!save) {
                 Map<String, Object> out = new LinkedHashMap<>();
                 out.put("status", "generated");
@@ -5691,6 +5730,242 @@ public class CellRouter {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 404, e.getMessage());
+        }
+    }
+
+    private void handleListFormCodeBehindPlugins(RoutingContext ctx) {
+        if (formCodeBehindService == null) {
+            JsonSupport.sendError(ctx, 503, "FormCodeBehindService unavailable");
+            return;
+        }
+        JsonSupport.sendJson(ctx, 200, Map.of("plugins", formCodeBehindService.listAvailableFormPlugins()));
+    }
+
+    private void handleSuggestFormViewWriteTargets(RoutingContext ctx) {
+        if (formViewWriteService == null) {
+            JsonSupport.sendError(ctx, 503, "FormViewWriteService unavailable");
+            return;
+        }
+        String viewId = ctx.queryParams().get("viewId");
+        if (viewId == null || viewId.isBlank()) {
+            viewId = ctx.queryParams().get("tableName");
+        }
+        if (viewId == null || viewId.isBlank()) {
+            JsonSupport.sendError(ctx, 400, "Query parameter 'viewId' or 'tableName' is required");
+            return;
+        }
+        try {
+            iamService.requireTablePermission(DerivedDatasourceConfig.DATASOURCE_ID, viewId, "read");
+            JsonSupport.sendJson(ctx, 200, formViewWriteService.suggestWriteTargetsForView(viewId));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown view") ? 404 : 400;
+            sendMissingOrRenamedError(ctx, "VIEW", viewId, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleGetFormResolvedSchema(RoutingContext ctx) {
+        if (formViewWriteService == null) {
+            JsonSupport.sendError(ctx, 503, "FormViewWriteService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            FormDefinition form = formService.getForm(id);
+            if (form.datasourceId() != null && form.tableName() != null) {
+                iamService.requireTablePermission(form.datasourceId(), form.tableName(), "read");
+            }
+            TableMetadata schema = formViewWriteService.resolveEffectiveFormSchema(id, extractViewParamValues(ctx));
+            if (schema == null) {
+                JsonSupport.sendJson(ctx, 200, Map.of("unbound", true, "columns", List.of(), "lookups", List.of()));
+                return;
+            }
+            JsonSupport.sendJson(ctx, 200, enrichSchema(schema));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (MissingViewParametersException e) {
+            sendMissingViewParametersError(ctx, e);
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown form") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleDispatchFormEvent(RoutingContext ctx) {
+        if (formCodeBehindService == null) {
+            JsonSupport.sendError(ctx, 503, "FormCodeBehindService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            FormEventRequest req = ctx.body() != null && !ctx.body().isEmpty()
+                    ? JsonSupport.MAPPER.treeToValue(JsonSupport.readBodyTree(ctx), FormEventRequest.class)
+                    : FormEventRequest.builder().build();
+            FormEventResponse resp = formCodeBehindService.dispatchEvent(id, req);
+            JsonSupport.sendJson(ctx, resp.isSuccess() ? 200 : resp.getStatusCode(), resp);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown form") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleDescribeFormCodeBehind(RoutingContext ctx) {
+        if (formCodeBehindService == null) {
+            JsonSupport.sendError(ctx, 503, "FormCodeBehindService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            FormDefinition form = formService.getForm(id);
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            var cb = form.codeBehind();
+            String pluginName = firstText(body, "pluginName");
+            if (pluginName == null && cb != null) pluginName = cb.pluginName();
+            String runtime = firstText(body, "runtime");
+            if (runtime == null && cb != null) runtime = cb.runtime();
+            String gitRepo = firstText(body, "gitRepo");
+            if (gitRepo == null && cb != null) gitRepo = cb.gitRepo();
+            String gitCommit = firstText(body, "gitCommitHash");
+            if (gitCommit == null && cb != null) gitCommit = cb.gitCommitHash();
+            FormEventResponse resp = formCodeBehindService.describePlugin(pluginName, runtime, gitRepo, gitCommit);
+            JsonSupport.sendJson(ctx, resp.isSuccess() ? 200 : resp.getStatusCode(), resp);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown form") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleScaffoldFormCodeBehind(RoutingContext ctx) {
+        if (formCodeBehindService == null) {
+            JsonSupport.sendError(ctx, 503, "FormCodeBehindService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            FormDefinition form = formService.getForm(id);
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String language = textOrNull(body, "language");
+            String pluginName = textOrNull(body, "pluginName");
+            String gitRepo = textOrNull(body, "gitRepo");
+            String filePath = textOrNull(body, "filePath");
+            boolean commitToGit = body.path("commitToGit").asBoolean(false);
+            boolean buildArtifact = body.path("buildArtifact").asBoolean(false);
+            Map<String, Object> result = formCodeBehindService.scaffoldCodeBehind(
+                    form, language, pluginName, gitRepo, filePath, commitToGit, buildArtifact);
+            JsonSupport.sendJson(ctx, 200, result);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown form") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleSaveFormRecord(RoutingContext ctx) {
+        if (formViewWriteService == null) {
+            JsonSupport.sendError(ctx, 503, "FormViewWriteService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            boolean isNew = body.path("isNewRecord").asBoolean(false);
+            Map<String, Object> values = body.has("values") && body.get("values").isObject()
+                    ? JsonSupport.MAPPER.convertValue(body.get("values"), new TypeReference<>() {})
+                    : Map.of();
+            Map<String, Object> originalValues = body.has("originalValues") && body.get("originalValues").isObject()
+                    ? JsonSupport.MAPPER.convertValue(body.get("originalValues"), new TypeReference<>() {})
+                    : Map.of();
+            Map<String, Object> viewParams = extractParamValuesFromJson(body);
+            if (viewParams.isEmpty() && body.has("viewParams") && body.get("viewParams").isObject()) {
+                viewParams = JsonSupport.MAPPER.convertValue(body.get("viewParams"), new TypeReference<>() {});
+            }
+            Map<String, List<Map<String, Object>>> subforms = body.has("subforms") && body.get("subforms").isObject()
+                    ? JsonSupport.MAPPER.convertValue(body.get("subforms"), new TypeReference<>() {})
+                    : Map.of();
+            String pk = textOrNull(body, "primaryKey");
+            String txId = firstText(body, "transactionId", "txId");
+            if (txId == null) txId = ctx.request().getHeader("X-Datasheet-Tx");
+            Map<String, Object> result = formViewWriteService.saveRecord(
+                    id, isNew, values, originalValues, pk, viewParams, subforms, txId);
+            int status = result.get("httpStatus") instanceof Number n ? n.intValue() : 200;
+            if (status == 200 && formService.findForm(id)
+                    .map(f -> DerivedDatasourceConfig.DATASOURCE_ID.equalsIgnoreCase(f.datasourceId())).orElse(false)) {
+                datasheetManager.persistActive();
+            }
+            JsonSupport.sendJson(ctx, status, result);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (MissingViewParametersException e) {
+            sendMissingViewParametersError(ctx, e);
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown form") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (IllegalStateException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleDeleteFormRecord(RoutingContext ctx) {
+        if (formViewWriteService == null) {
+            JsonSupport.sendError(ctx, 503, "FormViewWriteService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            Map<String, Object> values = body.has("values") && body.get("values").isObject()
+                    ? JsonSupport.MAPPER.convertValue(body.get("values"), new TypeReference<>() {})
+                    : Map.of();
+            Map<String, Object> originalValues = body.has("originalValues") && body.get("originalValues").isObject()
+                    ? JsonSupport.MAPPER.convertValue(body.get("originalValues"), new TypeReference<>() {})
+                    : Map.of();
+            Map<String, Object> viewParams = extractParamValuesFromJson(body);
+            if (viewParams.isEmpty() && body.has("viewParams") && body.get("viewParams").isObject()) {
+                viewParams = JsonSupport.MAPPER.convertValue(body.get("viewParams"), new TypeReference<>() {});
+            }
+            Map<String, List<Map<String, Object>>> subforms = body.has("subforms") && body.get("subforms").isObject()
+                    ? JsonSupport.MAPPER.convertValue(body.get("subforms"), new TypeReference<>() {})
+                    : Map.of();
+            String pk = textOrNull(body, "primaryKey");
+            String txId = firstText(body, "transactionId", "txId");
+            if (txId == null) txId = ctx.request().getHeader("X-Datasheet-Tx");
+            Map<String, Object> result = formViewWriteService.deleteRecord(
+                    id, values, originalValues, pk, viewParams, subforms, txId);
+            int status = result.get("httpStatus") instanceof Number n ? n.intValue() : 200;
+            if (status == 200 && formService.findForm(id)
+                    .map(f -> DerivedDatasourceConfig.DATASOURCE_ID.equalsIgnoreCase(f.datasourceId())).orElse(false)) {
+                datasheetManager.persistActive();
+            }
+            JsonSupport.sendJson(ctx, status, result);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (MissingViewParametersException e) {
+            sendMissingViewParametersError(ctx, e);
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown form") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (IllegalStateException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
         }
     }
 }

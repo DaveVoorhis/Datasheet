@@ -331,6 +331,160 @@ class PolyglotWorkersIntegrationTest {
             assertEquals(200, jsValid.statusCode(), jsValid.body());
             assertTrue(JsonSupport.MAPPER.readTree(jsValid.body()).path("valid").asBoolean());
             assertEquals("#AABBCC", JsonSupport.MAPPER.readTree(jsValid.body()).path("normalizedValue").asText());
+
+            // 12. Polyglot Code-Behind-Forms (JVM in-process, Git-compiled Java, Python worker, Node.js worker)
+            HttpResponse<String> cbListRes = get(http, baseUrl + "/api/v1/forms/code-behind/plugins");
+            assertEquals(200, cbListRes.statusCode(), cbListRes.body());
+            assertTrue(cbListRes.body().contains("InventoryFormCodeBehindPlugin"));
+            assertTrue(cbListRes.body().contains("PythonInventoryFormCodeBehindPlugin"));
+            assertTrue(cbListRes.body().contains("JsInventoryFormCodeBehindPlugin"));
+
+            // 12a. JVM built-in code-behind
+            assertEquals(201, postJson(http, baseUrl + "/api/v1/forms", Map.of(
+                    "id", "cb-jvm-form",
+                    "title", "JVM Code-Behind Form",
+                    "datasourceId", "inventory",
+                    "tableName", "Inventory",
+                    "codeBehind", Map.of(
+                            "enabled", true,
+                            "pluginName", "InventoryFormCodeBehindPlugin",
+                            "runtime", "jvm-inprocess",
+                            "config", Map.of("discountPct", 20, "restockDelta", 15)),
+                    "columns", java.util.List.of(Map.of("width", 1, "unit", "FR")),
+                    "rows", java.util.List.of(Map.of("unit", "AUTO")),
+                    "cells", java.util.List.of())).statusCode());
+
+            HttpResponse<String> jvmDesc = postJson(http, baseUrl + "/api/v1/forms/cb-jvm-form/code-behind/describe", Map.of());
+            assertEquals(200, jvmDesc.statusCode(), jvmDesc.body());
+            assertTrue(jvmDesc.body().contains("btnApplyDiscount_Click"));
+
+            HttpResponse<String> jvmDiscount = postJson(http, baseUrl + "/api/v1/forms/cb-jvm-form/events", Map.of(
+                    "eventType", "WIDGET_CLICK",
+                    "widgetId", "btnApplyDiscount",
+                    "values", Map.of("price", 100.0)));
+            assertEquals(200, jvmDiscount.statusCode(), jvmDiscount.body());
+            assertEquals(80.0, JsonSupport.MAPPER.readTree(jvmDiscount.body()).path("setValues").path("price").asDouble(), 0.01);
+
+            HttpResponse<String> jvmRestock = postJson(http, baseUrl + "/api/v1/forms/cb-jvm-form/events", Map.of(
+                    "eventType", "WIDGET_CLICK",
+                    "widgetId", "btnRestock",
+                    "primaryKey", "1",
+                    "values", Map.of("id", 1, "stock", 100)));
+            assertEquals(200, jvmRestock.statusCode(), jvmRestock.body());
+            assertEquals(115, JsonSupport.MAPPER.readTree(jvmRestock.body()).path("setValues").path("stock").asInt());
+
+            // 12b. Scaffold + compile Java code-behind artifact in Git
+            HttpResponse<String> scaffoldRes = postJson(http, baseUrl + "/api/v1/forms/cb-jvm-form/code-behind/scaffold", Map.of(
+                    "language", "java",
+                    "pluginName", "ScaffoldedFormCodeBehindPlugin",
+                    "gitRepo", "cell-logic",
+                    "commitToGit", true,
+                    "buildArtifact", true));
+            assertEquals(200, scaffoldRes.statusCode(), scaffoldRes.body());
+            JsonNode scaffoldJson = JsonSupport.MAPPER.readTree(scaffoldRes.body());
+            String scaffoldSha = scaffoldJson.path("gitCommitHash").asText();
+            assertFalse(scaffoldSha.isBlank());
+            assertTrue(scaffoldJson.path("artifact").path("pluginNames").toString().contains("ScaffoldedFormCodeBehindPlugin"));
+
+            assertEquals(201, postJson(http, baseUrl + "/api/v1/forms", Map.of(
+                    "id", "cb-git-form",
+                    "title", "Git Compiled Form",
+                    "datasourceId", "inventory",
+                    "tableName", "Inventory",
+                    "codeBehind", Map.of(
+                            "enabled", true,
+                            "pluginName", "ScaffoldedFormCodeBehindPlugin",
+                            "runtime", "jvm-inprocess",
+                            "gitRepo", "cell-logic",
+                            "gitCommitHash", scaffoldSha),
+                    "columns", java.util.List.of(Map.of("width", 1, "unit", "FR")),
+                    "rows", java.util.List.of(Map.of("unit", "AUTO")),
+                    "cells", java.util.List.of())).statusCode());
+            HttpResponse<String> gitOpenRes = postJson(http, baseUrl + "/api/v1/forms/cb-git-form/events", Map.of(
+                    "eventType", "FORM_OPEN"));
+            assertEquals(200, gitOpenRes.statusCode(), gitOpenRes.body());
+
+            // 12c. Python worker code-behind (PythonInventoryFormCodeBehindPlugin + RestCellContext DB mutation)
+            assertEquals(201, postJson(http, baseUrl + "/api/v1/forms", Map.of(
+                    "id", "cb-py-form",
+                    "title", "Python Code-Behind Form",
+                    "datasourceId", "inventory",
+                    "tableName", "Inventory",
+                    "codeBehind", Map.of(
+                            "enabled", true,
+                            "pluginName", "PythonInventoryFormCodeBehindPlugin",
+                            "runtime", "python",
+                            "config", Map.of("restockDelta", 5)),
+                    "columns", java.util.List.of(Map.of("width", 1, "unit", "FR")),
+                    "rows", java.util.List.of(Map.of("unit", "AUTO")),
+                    "cells", java.util.List.of())).statusCode());
+
+            HttpResponse<String> pyDesc = postJson(http, baseUrl + "/api/v1/forms/cb-py-form/code-behind/describe", Map.of());
+            assertEquals(200, pyDesc.statusCode(), pyDesc.body());
+            assertTrue(pyDesc.body().contains("btn_restock_click"));
+
+            HttpResponse<String> pyBadPrice = postJson(http, baseUrl + "/api/v1/forms/cb-py-form/events", Map.of(
+                    "eventType", "FIELD_CHANGE",
+                    "fieldName", "price",
+                    "newValue", -10));
+            assertEquals(200, pyBadPrice.statusCode(), pyBadPrice.body());
+            JsonNode pyBadJson = JsonSupport.MAPPER.readTree(pyBadPrice.body());
+            assertTrue(pyBadJson.path("cancel").asBoolean());
+            assertFalse(pyBadJson.path("fieldErrors").path("price").asText().isBlank());
+
+            HttpResponse<String> pyRestock = postJson(http, baseUrl + "/api/v1/forms/cb-py-form/events", Map.of(
+                    "eventType", "WIDGET_CLICK",
+                    "widgetId", "btnRestock",
+                    "primaryKey", "1",
+                    "values", Map.of("id", 1, "stock", 115)));
+            assertEquals(200, pyRestock.statusCode(), pyRestock.body());
+            assertEquals(120, JsonSupport.MAPPER.readTree(pyRestock.body()).path("setValues").path("stock").asInt());
+
+            HttpResponse<String> pyRejectedSave = postJson(http, baseUrl + "/api/v1/forms/cb-py-form/records/save", Map.of(
+                    "isNewRecord", false,
+                    "primaryKey", "1",
+                    "values", Map.of("id", 1, "price", -2)));
+            assertEquals(422, pyRejectedSave.statusCode(), pyRejectedSave.body());
+            assertTrue(JsonSupport.MAPPER.readTree(pyRejectedSave.body()).path("cancel").asBoolean());
+
+            // 12d. Node.js worker code-behind (JsInventoryFormCodeBehindPlugin + RestCellContext DB mutation)
+            assertEquals(201, postJson(http, baseUrl + "/api/v1/forms", Map.of(
+                    "id", "cb-js-form",
+                    "title", "JS Code-Behind Form",
+                    "datasourceId", "inventory",
+                    "tableName", "Inventory",
+                    "codeBehind", Map.of(
+                            "enabled", true,
+                            "pluginName", "JsInventoryFormCodeBehindPlugin",
+                            "runtime", "js",
+                            "config", Map.of("discountPct", 25, "restockDelta", 7)),
+                    "columns", java.util.List.of(Map.of("width", 1, "unit", "FR")),
+                    "rows", java.util.List.of(Map.of("unit", "AUTO")),
+                    "cells", java.util.List.of())).statusCode());
+
+            HttpResponse<String> jsDesc = postJson(http, baseUrl + "/api/v1/forms/cb-js-form/code-behind/describe", Map.of());
+            assertEquals(200, jsDesc.statusCode(), jsDesc.body());
+            assertTrue(jsDesc.body().contains("btnDiscount_Click"));
+
+            HttpResponse<String> jsDiscount = postJson(http, baseUrl + "/api/v1/forms/cb-js-form/events", Map.of(
+                    "eventType", "WIDGET_CLICK",
+                    "widgetId", "btnDiscount",
+                    "values", Map.of("price", 80.0)));
+            assertEquals(200, jsDiscount.statusCode(), jsDiscount.body());
+            assertEquals(60.0, JsonSupport.MAPPER.readTree(jsDiscount.body()).path("setValues").path("price").asDouble(), 0.01);
+
+            HttpResponse<String> jsRestock = postJson(http, baseUrl + "/api/v1/forms/cb-js-form/events", Map.of(
+                    "eventType", "WIDGET_CLICK",
+                    "widgetId", "btnRestock",
+                    "primaryKey", "1",
+                    "values", Map.of("id", 1, "stock", 120)));
+            assertEquals(200, jsRestock.statusCode(), jsRestock.body());
+            assertEquals(127, JsonSupport.MAPPER.readTree(jsRestock.body()).path("setValues").path("stock").asInt());
+
+            QueryResult invAfter = JsonSupport.MAPPER.readValue(
+                    get(http, baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows?filterColumn=id&filter=1").body(),
+                    QueryResult.class);
+            assertEquals(127, invAfter.getValue(0, "stock").asInt());
         } finally {
             if (pyProc != null) {
                 pyProc.destroyForcibly();

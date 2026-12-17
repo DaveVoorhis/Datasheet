@@ -39,8 +39,11 @@ import org.reldb.datasheet.cell.engine.file.FileDataService;
 import org.reldb.datasheet.cell.engine.file.FileDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.file.FileDatasourceConfig;
 import org.reldb.datasheet.cell.engine.file.FileDatasourceFormat;
+import org.reldb.datasheet.cell.engine.form.FormCodeBehindService;
 import org.reldb.datasheet.cell.engine.form.FormDefinition;
 import org.reldb.datasheet.cell.engine.form.FormService;
+import org.reldb.datasheet.cell.engine.form.FormViewWriteService;
+import org.reldb.datasheet.cell.engine.form.FormWriteTarget;
 import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.iam.IamService;
@@ -77,6 +80,8 @@ import org.reldb.datasheet.cell.sdk.DatasheetType;
 import org.reldb.datasheet.cell.sdk.DatasheetTypeResponse;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
 import org.reldb.datasheet.cell.sdk.LookupOption;
+import org.reldb.datasheet.cell.sdk.FormEventRequest;
+import org.reldb.datasheet.cell.sdk.FormEventResponse;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 
@@ -169,6 +174,10 @@ public class McpToolRegistry {
     private volatile DatasheetTypeService typeService;
     @Setter
     private volatile FormService formService;
+    @Setter
+    private volatile FormCodeBehindService formCodeBehindService;
+    @Setter
+    private volatile FormViewWriteService formViewWriteService;
 
     private final Map<String, ToolSpec> tools = new LinkedHashMap<>();
 
@@ -1092,19 +1101,39 @@ public class McpToolRegistry {
         register(new ToolSpec(
                 "manage_form",
                 "Manage Forms",
-                "List, get, create, update, duplicate, rename, delete, or generate grid-based forms from table schemas.",
+                "List, get, create, update, duplicate, rename, delete, generate forms, suggest View write targets, list/invoke/scaffold code-behind plugins, or save/delete form records.",
                 schema(Map.ofEntries(
-                        Map.entry("action", Map.of("type", "string", "enum", List.of("list", "get", "create", "update", "duplicate", "rename", "delete", "generate_from_table"), "description", "Form operation to perform")),
-                        Map.entry("id", prop("string", "Form ID (required for get/update/duplicate/rename/delete; optional for generate_from_table)")),
+                        Map.entry("action", Map.of("type", "string", "enum", List.of(
+                                "list", "get", "create", "update", "duplicate", "rename", "delete",
+                                "generate_from_table", "suggest_write_targets", "list_code_behind_plugins",
+                                "invoke_event", "scaffold_code_behind", "save_record", "delete_record"),
+                                "description", "Form operation to perform")),
+                        Map.entry("id", prop("string", "Form ID (or View name for suggest_write_targets)")),
                         Map.entry("newId", prop("string", "Target form ID for duplicate or rename")),
                         Map.entry("title", prop("string", "Form title (optional for create/duplicate/generate_from_table)")),
                         Map.entry("definition", Map.of("type", "object", "description", "Full FormDefinition JSON object (for create/update)")),
                         Map.entry("datasourceId", prop("string", "Source datasource ID for generate_from_table")),
-                        Map.entry("tableName", prop("string", "Source table name for generate_from_table")),
+                        Map.entry("tableName", prop("string", "Source table or View name for generate_from_table / suggest_write_targets")),
                         Map.entry("layout", Map.of("type", "string", "enum", List.of("TABLE_2COL", "COMPACT_2COL", "STACKED_1COL"), "description", "Generated form layout (default: TABLE_2COL)")),
+                        Map.entry("includeWriteTargets", Map.of("type", "boolean", "description", "Auto-detect writeTargets when generating from a View (default: true)")),
                         Map.entry("save", Map.of("type", "boolean", "description", "Whether generate_from_table saves the generated form (default: true)")),
                         Map.entry("overwrite", Map.of("type", "boolean", "description", "Overwrite existing form on create or generate_from_table")),
-                        Map.entry("force", Map.of("type", "boolean", "description", "Force delete even if referenced as a subform"))
+                        Map.entry("force", Map.of("type", "boolean", "description", "Force delete even if referenced as a subform")),
+                        Map.entry("eventType", prop("string", "Code-behind eventType (FORM_OPEN, RECORD_CURRENT, FIELD_CHANGE, WIDGET_CLICK, BEFORE_SAVE, etc.)")),
+                        Map.entry("widgetId", prop("string", "Target widgetId for code-behind event")),
+                        Map.entry("fieldName", prop("string", "Target fieldName for code-behind event")),
+                        Map.entry("handlerName", prop("string", "Explicit VBA-style handler method name")),
+                        Map.entry("values", Map.of("type", "object", "description", "Current form record values (for invoke_event/save_record/delete_record)")),
+                        Map.entry("originalValues", Map.of("type", "object", "description", "Baseline record values before edits")),
+                        Map.entry("viewParams", Map.of("type", "object", "description", "Bound View parameter values")),
+                        Map.entry("primaryKey", prop("string", "Primary key value for record save/delete/event")),
+                        Map.entry("isNewRecord", Map.of("type", "boolean", "description", "Whether the form record is new (for save_record/invoke_event)")),
+                        Map.entry("language", Map.of("type", "string", "enum", List.of("java", "python", "js"), "description", "Code-behind language for scaffold_code_behind")),
+                        Map.entry("pluginName", prop("string", "Code-behind plugin name")),
+                        Map.entry("gitRepo", prop("string", "Git repository name for scaffold_code_behind")),
+                        Map.entry("filePath", prop("string", "Target file path in Git repo for scaffold_code_behind")),
+                        Map.entry("commitToGit", Map.of("type", "boolean", "description", "Commit scaffolded code-behind to Git repo")),
+                        Map.entry("buildArtifact", Map.of("type", "boolean", "description", "Compile/load scaffolded artifact after committing"))
                 ), List.of("action")),
                 writeHints(false),
                 this::handleManageForm));
@@ -3032,13 +3061,27 @@ public class McpToolRegistry {
                 GridDataProvider provider = providerRegistry.resolve(dsId);
                 String canonicalDs = provider.canonicalizeDatasourceId(dsId);
                 TableMetadata schema = enrichSchema(provider.inspectTable(canonicalDs, tableName));
+                List<FormWriteTarget> writeTargets = List.of();
+                boolean includeTargets = !args.has("includeWriteTargets") || args.get("includeWriteTargets").asBoolean(true);
+                if (includeTargets && formViewWriteService != null
+                        && DerivedDatasourceConfig.DATASOURCE_ID.equalsIgnoreCase(canonicalDs)) {
+                    Map<String, Object> suggested = formViewWriteService.suggestWriteTargetsForView(schema.tableName());
+                    Object rawTargets = suggested.get("targets");
+                    if (rawTargets instanceof List<?> list) {
+                        writeTargets = list.stream()
+                                .filter(FormWriteTarget.class::isInstance)
+                                .map(FormWriteTarget.class::cast)
+                                .toList();
+                        schema = formViewWriteService.mergeWriteTargetMetadata(schema, writeTargets, false);
+                    }
+                }
                 String id = optText(args, "id");
                 String title = optText(args, "title");
                 String layout = optText(args, "layout");
                 boolean save = !args.has("save") || args.get("save").asBoolean(true);
                 boolean overwrite = args.path("overwrite").asBoolean(false);
                 FormDefinition generated = formService.generateFromTable(
-                        id, title, canonicalDs, schema.tableName(), schema, layout);
+                        id, title, canonicalDs, schema.tableName(), schema, layout, writeTargets);
                 if (!save) {
                     yield Map.of("status", "generated", "form", generated);
                 }
@@ -3049,6 +3092,90 @@ public class McpToolRegistry {
                 FormDefinition saved = formService.saveForm(generated);
                 datasheetManager.persistActive();
                 yield Map.of("status", "created", "form", saved);
+            }
+            case "suggest_write_targets" -> {
+                if (formViewWriteService == null) {
+                    throw new IllegalStateException("FormViewWriteService is not initialized");
+                }
+                String viewId = optText(args, "tableName");
+                if (viewId == null) {
+                    viewId = requireText(args, "id");
+                }
+                iamService.requireTablePermission(DerivedDatasourceConfig.DATASOURCE_ID, viewId, "read");
+                yield formViewWriteService.suggestWriteTargetsForView(viewId);
+            }
+            case "list_code_behind_plugins" -> {
+                if (formCodeBehindService == null) {
+                    throw new IllegalStateException("FormCodeBehindService is not initialized");
+                }
+                yield Map.of("plugins", formCodeBehindService.listAvailableFormPlugins());
+            }
+            case "invoke_event" -> {
+                if (formCodeBehindService == null) {
+                    throw new IllegalStateException("FormCodeBehindService is not initialized");
+                }
+                String id = requireText(args, "id");
+                String rawEv = optText(args, "eventType");
+                FormEventRequest.EventType evType = rawEv == null
+                        ? FormEventRequest.EventType.CUSTOM
+                        : FormEventRequest.EventType.valueOf(rawEv.trim().toUpperCase());
+                FormEventRequest req = FormEventRequest.builder()
+                        .eventType(evType)
+                        .widgetId(optText(args, "widgetId"))
+                        .fieldName(optText(args, "fieldName"))
+                        .handlerName(optText(args, "handlerName"))
+                        .values(readObjectMap(args, "values"))
+                        .originalValues(readObjectMap(args, "originalValues"))
+                        .viewParams(readObjectMap(args, "viewParams"))
+                        .newRecord(args.path("isNewRecord").asBoolean(false))
+                        .primaryKey(optText(args, "primaryKey"))
+                        .build();
+                FormEventResponse resp = formCodeBehindService.dispatchEvent(id, req);
+                yield Map.of("response", resp);
+            }
+            case "scaffold_code_behind" -> {
+                if (formCodeBehindService == null) {
+                    throw new IllegalStateException("FormCodeBehindService is not initialized");
+                }
+                String id = requireText(args, "id");
+                FormDefinition form = formService.getForm(id);
+                yield formCodeBehindService.scaffoldCodeBehind(
+                        form,
+                        optText(args, "language"),
+                        optText(args, "pluginName"),
+                        optText(args, "gitRepo"),
+                        optText(args, "filePath"),
+                        args.path("commitToGit").asBoolean(false),
+                        args.path("buildArtifact").asBoolean(false));
+            }
+            case "save_record" -> {
+                if (formViewWriteService == null) {
+                    throw new IllegalStateException("FormViewWriteService is not initialized");
+                }
+                String id = requireText(args, "id");
+                yield formViewWriteService.saveRecord(
+                        id,
+                        args.path("isNewRecord").asBoolean(false),
+                        readObjectMap(args, "values"),
+                        readObjectMap(args, "originalValues"),
+                        optText(args, "primaryKey"),
+                        readObjectMap(args, "viewParams"),
+                        Map.of(),
+                        optText(args, "txId"));
+            }
+            case "delete_record" -> {
+                if (formViewWriteService == null) {
+                    throw new IllegalStateException("FormViewWriteService is not initialized");
+                }
+                String id = requireText(args, "id");
+                yield formViewWriteService.deleteRecord(
+                        id,
+                        readObjectMap(args, "values"),
+                        readObjectMap(args, "originalValues"),
+                        optText(args, "primaryKey"),
+                        readObjectMap(args, "viewParams"),
+                        Map.of(),
+                        optText(args, "txId"));
             }
             default -> throw new IllegalArgumentException("Unknown manage_form action: " + action);
         };

@@ -54,7 +54,22 @@ const PALETTE_WIDGETS = [
 ];
 
 const SIZE_UNITS = ["FR", "PX", "PERCENT", "AUTO"];
-const ACTION_TYPES = ["SUBMIT", "NEW", "DUPLICATE", "RESET", "DELETE", "REFRESH", "PRINT", "SET_FIELDS", "CALL_ENDPOINT", "OPEN_FORM", "OPEN_URI"];
+const ACTION_TYPES = ["SUBMIT", "NEW", "DUPLICATE", "RESET", "DELETE", "REFRESH", "PRINT", "SET_FIELDS", "CALL_ENDPOINT", "OPEN_FORM", "OPEN_URI", "CODE_BEHIND"];
+const CODE_BEHIND_EVENTS = [
+    "FORM_OPEN",
+    "FORM_LOAD",
+    "RECORD_CURRENT",
+    "RECORD_NEW",
+    "FIELD_CHANGE",
+    "FIELD_BLUR",
+    "WIDGET_CLICK",
+    "BEFORE_SAVE",
+    "AFTER_SAVE",
+    "BEFORE_DELETE",
+    "AFTER_DELETE",
+    "PARAMS_CHANGED",
+    "CUSTOM"
+];
 
 function setElementClass(el, className, active) {
     if (el) {
@@ -140,6 +155,9 @@ function createBlankFormDraft() {
         readOnly: false,
         allowFilter: true,
         allowSort: true,
+        viewParameters: {},
+        writeTargets: [],
+        codeBehind: null,
         columns: [defaultColumnTrack(), defaultColumnTrack()],
         rows: [defaultRowTrack(), defaultRowTrack()],
         cells: [],
@@ -389,6 +407,152 @@ function parseKeyValueLines(raw) {
     return out;
 }
 
+const FIELD_LOOKUP_WIDGET_TYPES = new Set([
+    "TEXT_INPUT",
+    "TEXT_AREA",
+    "NUMBER_INPUT",
+    "SELECT",
+    "LOOKUP",
+    "RADIO_GROUP",
+    "UUID_INPUT",
+    "DATE_PICKER",
+    "DATETIME_PICKER",
+    "CHECKBOX",
+    "TOGGLE",
+    "SLIDER",
+    "RATING"
+]);
+
+function isViewDatasource(dsId) {
+    return String(dsId || "").trim().toLowerCase() === "views";
+}
+
+function isFieldWidgetBindable(widgetType) {
+    return FIELD_LOOKUP_WIDGET_TYPES.has(String(widgetType || "").toUpperCase());
+}
+
+function isMultiLineText(val) {
+    return typeof val === "string" && (val.includes("\n") || val.includes("\r"));
+}
+
+function formatMultiLinePreview(val) {
+    return String(val ?? "").replace(/\r?\n/g, " ⏎ ");
+}
+
+function parseParamsMapInput(raw) {
+    const text = String(raw || "").trim();
+    if (!text) return {};
+    if (text.startsWith("{")) {
+        try {
+            const parsed = JSON.parse(text);
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                const out = {};
+                for (const [k, v] of Object.entries(parsed)) {
+                    if (k) out[k] = v == null ? "" : String(v);
+                }
+                return out;
+            }
+        } catch { /* fall through to line parser */ }
+    }
+    const out = {};
+    for (const line of text.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        const colonIdx = trimmed.indexOf(":");
+        const eqIdx = trimmed.indexOf("=");
+        let sep = -1;
+        if (colonIdx > 0 && eqIdx > 0) sep = Math.min(colonIdx, eqIdx);
+        else sep = Math.max(colonIdx, eqIdx);
+        if (sep <= 0) continue;
+        const k = trimmed.slice(0, sep).trim();
+        const v = trimmed.slice(sep + 1).trim();
+        if (k) out[k] = v;
+    }
+    return out;
+}
+
+function formatParamsMapOutput(obj) {
+    if (!obj || typeof obj !== "object" || Object.keys(obj).length === 0) return "";
+    return Object.entries(obj)
+        .map(([k, v]) => `${k}: ${v == null ? "" : (typeof v === "object" ? JSON.stringify(v) : String(v))}`)
+        .join("\n");
+}
+
+function parseFieldMappingLines(raw) {
+    const out = {};
+    for (const line of String(raw || "").split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        const eqIdx = trimmed.indexOf("=");
+        const colonIdx = trimmed.indexOf(":");
+        let sep = -1;
+        if (eqIdx > 0 && colonIdx > 0) sep = Math.min(eqIdx, colonIdx);
+        else sep = Math.max(eqIdx, colonIdx);
+        if (sep <= 0) continue;
+        const k = trimmed.slice(0, sep).trim();
+        const v = trimmed.slice(sep + 1).trim();
+        if (k && v) out[k] = v;
+    }
+    return out;
+}
+
+function formatFieldMappingLines(map) {
+    if (!map || typeof map !== "object" || Object.keys(map).length === 0) return "";
+    return Object.entries(map).map(([k, v]) => `${k}=${v}`).join("\n");
+}
+
+function buildViewParamsQueryString(viewParams) {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(viewParams || {})) {
+        if (v !== undefined && v !== null && String(v).trim() !== "") {
+            qs.set(`param.${k}`, String(v));
+        }
+    }
+    const str = qs.toString();
+    return str ? `?${str}` : "";
+}
+
+function getEffectiveFieldLookup(widget, ctx, schema = ctx?.schema) {
+    if (!widget) return null;
+    const explicit = widget.lookup;
+    if (explicit && typeof explicit === "object") {
+        const st = String(explicit.sourceType || "AUTO").toUpperCase();
+        if (st === "NONE") {
+            return null;
+        }
+        if (st === "STATIC" || st === "TABLE" || st === "CODE") {
+            return {
+                ...explicit,
+                sourceType: st,
+                columnName: widget.fieldName || null,
+                _source: "form"
+            };
+        }
+    }
+    const props = widget.properties || {};
+    if (props.lookupDatasourceId && props.lookupTableName) {
+        return {
+            sourceType: "TABLE",
+            allowCustomValue: Boolean(explicit?.allowCustomValue),
+            targetDatasourceId: props.lookupDatasourceId,
+            targetTable: props.lookupTableName,
+            valueColumn: props.lookupValueColumn || null,
+            displayColumns: props.lookupLabelColumn ? [props.lookupLabelColumn] : [],
+            columnName: widget.fieldName || null,
+            _source: "form"
+        };
+    }
+    const schemaLkp = widget.fieldName && schema ? findSchemaLookupForField(schema, widget.fieldName) : null;
+    if (schemaLkp) {
+        return {
+            ...schemaLkp,
+            allowCustomValue: Boolean(schemaLkp.allowCustomValue || explicit?.allowCustomValue),
+            _source: "schema"
+        };
+    }
+    return null;
+}
+
 export class FormsController {
     constructor(deps) {
         this.deps = deps;
@@ -411,11 +575,15 @@ export class FormsController {
             renderSeq: 0,
             actionOutput: null,
             activeCtx: null,
+            widgetStatePatches: {},
+            lastCommittedValues: {},
             globalFilter: "",
             colFilters: {},
             showColFilters: false,
             sortSpecs: []
         };
+        this._applyingCodeBehindPatch = false;
+        this._activeLookupPopoverCleanup = null;
         this.editorState = {
             editingId: null,
             mode: "VISUAL", // 'VISUAL' | 'PREVIEW' | 'JSON'
@@ -426,6 +594,7 @@ export class FormsController {
             activeTrack: null,
             boundSchema: null,
             boundColumns: [],
+            boundViewMeta: null,
             relatedTables: [],
             undoStack: [],
             redoStack: [],
@@ -479,9 +648,14 @@ export class FormsController {
 
     // ==================== Runtime Form View ====================
 
-    async renderRuntimeView(form) {
+    async renderRuntimeView(form, options = {}) {
         const container = this.getEls().formRuntimeView;
         if (!container || !form) return;
+
+        if (typeof this._activeLookupPopoverCleanup === "function") {
+            this._activeLookupPopoverCleanup();
+            this._activeLookupPopoverCleanup = null;
+        }
 
         this.runtimeState.renderSeq += 1;
         this.runtimeState.form = cloneFormDef(form);
@@ -496,6 +670,7 @@ export class FormsController {
         this.runtimeState.subformData = {};
         this.runtimeState.lookupCache = {};
         this.runtimeState.actionOutput = null;
+        this.runtimeState.widgetStatePatches = {};
         this.runtimeState.globalFilter = "";
         this.runtimeState.colFilters = {};
         this.runtimeState.showColFilters = false;
@@ -510,17 +685,66 @@ export class FormsController {
                 }
             }
         }
+        if (form.viewParameters && typeof form.viewParameters === "object") {
+            for (const [k, v] of Object.entries(form.viewParameters)) {
+                if (v != null && String(v) !== "") initParams[k] = String(v);
+            }
+        }
+        if (options?.viewParams && typeof options.viewParams === "object") {
+            for (const [k, v] of Object.entries(options.viewParams)) {
+                if (v != null && String(v) !== "") initParams[k] = String(v);
+            }
+        }
         this.runtimeState.viewParams = initParams;
 
         const defaults = this.collectDefaultValues(form, { forNewRecord: true });
         this.runtimeState.values = defaults;
         this.runtimeState.baselineValues = cloneFormDef(defaults);
+        this.runtimeState.lastCommittedValues = cloneFormDef(defaults);
+
+        const missingRequiredParams = Boolean(
+            isViewDatasource(form.datasourceId)
+            && viewDef
+            && Array.isArray(viewDef.parameters)
+            && viewDef.parameters.some(p =>
+                p.required !== false && (initParams[p.name] == null || String(initParams[p.name]).trim() === "")
+            )
+        );
 
         if (form.datasourceId && form.tableName) {
-            await this.loadBoundDatasourceRecords(form);
+            if (missingRequiredParams) {
+                await this.loadResolvedFormSchema(form);
+            } else {
+                await this.loadBoundDatasourceRecords(form);
+            }
         }
 
         this.drawRuntimeDom();
+
+        if (missingRequiredParams) {
+            this.setRuntimeStatus("info", "Enter required View parameters above or in the dialog to load records.");
+            if (typeof this.deps.openViewParamsModal === "function" && viewDef) {
+                this.deps.openViewParamsModal(viewDef, {
+                    title: `Parameters · Form ${form.title || form.id}`,
+                    submitLabel: "Load Form",
+                    initialValues: initParams,
+                    onConfirm: async (vals) => {
+                        this.runtimeState.viewParams = { ...vals };
+                        await this.loadBoundDatasourceRecords(form);
+                        this.drawRuntimeDom();
+                        await this.dispatchCodeBehindEvent("PARAMS_CHANGED", { viewParams: vals });
+                    }
+                });
+            }
+        }
+
+        if (this.hasActiveCodeBehind(form)) {
+            await this.dispatchCodeBehindEvent("FORM_OPEN");
+            await this.dispatchCodeBehindEvent("FORM_LOAD");
+            if (!missingRequiredParams) {
+                await this.dispatchCodeBehindEvent(this.runtimeState.isNewRecord ? "RECORD_NEW" : "RECORD_CURRENT");
+            }
+        }
     }
 
     getActiveViewDef(form = this.runtimeState.form) {
@@ -595,26 +819,98 @@ export class FormsController {
         return `?${params.toString()}`;
     }
 
+    async loadResolvedFormSchema(form) {
+        if (!form?.id || !form?.datasourceId || !form?.tableName) return null;
+        const pqs = buildViewParamsQueryString(this.runtimeState.viewParams);
+        const resolvedUrl = `/api/v1/forms/${encodeURIComponent(form.id)}/resolved-schema${pqs}`;
+        const schemaRes = await this.deps.apiJson(resolvedUrl, {
+            actionLabel: `Load schema ${form.datasourceId}/${form.tableName}`,
+            skipDisconnectModal: true,
+            isMutation: false
+        });
+        if (schemaRes.ok && schemaRes.data && !schemaRes.data.unbound) {
+            this.runtimeState.schema = schemaRes.data;
+            return schemaRes.data;
+        }
+        const paths = resolveDatasourceApiPaths(form.datasourceId, form.tableName);
+        if (paths) {
+            const fallbackRes = await this.deps.apiJson(paths.schemaUrl, {
+                actionLabel: `Load schema ${form.datasourceId}/${form.tableName}`,
+                skipDisconnectModal: true,
+                isMutation: false
+            });
+            if (fallbackRes.ok) {
+                this.runtimeState.schema = fallbackRes.data;
+                return fallbackRes.data;
+            }
+        }
+        return null;
+    }
+
     async loadBoundDatasourceRecords(form, { append = false } = {}) {
         const paths = resolveDatasourceApiPaths(form.datasourceId, form.tableName);
         if (!paths) return;
-        const cursor = append ? (this.runtimeState.pageInfo?.nextCursor || null) : null;
-        const qs = this.buildBoundRowsQueryParams(form, cursor);
-        const [schemaRes, rowsRes] = await Promise.all([
-            this.runtimeState.schema && append
-                ? Promise.resolve({ ok: true, data: this.runtimeState.schema })
-                : this.deps.apiJson(paths.schemaUrl, { actionLabel: `Load schema ${form.datasourceId}/${form.tableName}`, isMutation: false }),
-            this.deps.apiJson(`${paths.rowsUrl}${qs}`, { actionLabel: `Load rows ${form.datasourceId}/${form.tableName}`, isMutation: false })
-        ]);
-        if (schemaRes.ok) {
-            this.runtimeState.schema = schemaRes.data;
+
+        const schemaPromise = this.runtimeState.schema && append
+            ? Promise.resolve(this.runtimeState.schema)
+            : this.loadResolvedFormSchema(form);
+
+        let rowsPromise;
+        if (isViewDatasource(form.datasourceId)) {
+            const cursor = append ? (this.runtimeState.pageInfo?.nextCursor || null) : null;
+            const allowFilter = form.allowFilter !== false;
+            const allowSort = form.allowSort !== false;
+            const body = {
+                paramValues: this.runtimeState.viewParams || {},
+                limit: 200,
+                cursor,
+                includeTotal: true
+            };
+            if (allowSort && this.runtimeState.sortSpecs.length > 0) {
+                body.sortBy = this.runtimeState.sortSpecs.map(s => s.col).join(",");
+                body.sortDir = this.runtimeState.sortSpecs.map(s => s.dir.toUpperCase()).join(",");
+            }
+            if (allowFilter) {
+                const g = this.runtimeState.globalFilter.trim();
+                if (g) {
+                    body.filter = g;
+                } else {
+                    const activeCols = Object.entries(this.runtimeState.colFilters)
+                        .filter(([, v]) => String(v ?? "").trim() !== "");
+                    if (activeCols.length === 1 && this.deps.isSimpleServerFilterExpr(activeCols[0][1])) {
+                        body.filterColumn = activeCols[0][0];
+                        body.filter = String(activeCols[0][1]).trim();
+                    }
+                }
+            }
+            rowsPromise = this.deps.apiJson(`/api/v1/views/${encodeURIComponent(form.tableName)}/invoke`, {
+                method: "POST",
+                body: JSON.stringify(body),
+                actionLabel: `Invoke View ${form.tableName}`,
+                skipDisconnectModal: true,
+                isMutation: false
+            });
+        } else {
+            const cursor = append ? (this.runtimeState.pageInfo?.nextCursor || null) : null;
+            const qs = this.buildBoundRowsQueryParams(form, cursor);
+            rowsPromise = this.deps.apiJson(`${paths.rowsUrl}${qs}`, {
+                actionLabel: `Load rows ${form.datasourceId}/${form.tableName}`,
+                isMutation: false
+            });
         }
+
+        const [, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
         if (rowsRes.ok && Array.isArray(rowsRes.data?.rows)) {
+            if (!this.runtimeState.schema && rowsRes.data?.schema) {
+                this.runtimeState.schema = rowsRes.data.schema;
+            }
             this.runtimeState.allRows = append
                 ? [...this.runtimeState.allRows, ...rowsRes.data.rows]
                 : rowsRes.data.rows;
             this.runtimeState.pageInfo = rowsRes.data.pageInfo || null;
             this.applyRuntimeFiltersAndSort();
+        } else if (!rowsRes.ok) {
+            this.setRuntimeStatus("error", rowsRes.data?.error || this.deps.formatApiErrorMessage(rowsRes.data, rowsRes.status));
         }
     }
 
@@ -682,9 +978,11 @@ export class FormsController {
         }
         this.runtimeState.values = nextValues;
         this.runtimeState.baselineValues = isNew ? {} : cloneFormDef(nextValues);
+        this.runtimeState.lastCommittedValues = cloneFormDef(nextValues);
         this.runtimeState.isDirty = Boolean(valuesOverride && isNew);
         this.runtimeState.fieldErrors = {};
         this.runtimeState.subformData = {};
+        this.runtimeState.widgetStatePatches = {};
     }
 
     collectDefaultValues(form, { forNewRecord = false } = {}) {
@@ -786,6 +1084,12 @@ export class FormsController {
             lbl.className = "form-view-param-item";
             const nameSpan = document.createElement("span");
             nameSpan.textContent = p.label || p.name;
+            if (p.required !== false) {
+                const star = document.createElement("span");
+                star.className = "view-param-req-star";
+                star.textContent = "*";
+                nameSpan.appendChild(star);
+            }
             const inp = document.createElement("input");
             inp.type = "text";
             inp.value = this.runtimeState.viewParams[p.name] ?? "";
@@ -794,6 +1098,12 @@ export class FormsController {
             inp.addEventListener("input", () => {
                 this.runtimeState.viewParams[p.name] = inp.value;
             });
+            inp.addEventListener("keydown", (ev) => {
+                if (ev.key === "Enter") {
+                    ev.preventDefault();
+                    applyBtn.click();
+                }
+            });
             lbl.appendChild(nameSpan);
             lbl.appendChild(inp);
             bar.appendChild(lbl);
@@ -801,15 +1111,47 @@ export class FormsController {
 
         const applyBtn = document.createElement("button");
         applyBtn.type = "button";
+        applyBtn.id = "form-view-params-apply-btn";
         applyBtn.className = "btn-mini";
         applyBtn.textContent = "Apply";
         applyBtn.addEventListener("click", () => {
             void (async () => {
                 await this.loadBoundDatasourceRecords(form);
                 this.refreshRuntimeRecordsAndCard();
+                if (this.hasActiveCodeBehind(form)) {
+                    await this.dispatchCodeBehindEvent("PARAMS_CHANGED", { viewParams: { ...this.runtimeState.viewParams } });
+                }
             })();
         });
         bar.appendChild(applyBtn);
+
+        if (typeof this.deps.openViewParamsModal === "function") {
+            const modalBtn = document.createElement("button");
+            modalBtn.type = "button";
+            modalBtn.id = "form-view-params-modal-btn";
+            modalBtn.className = "btn-mini";
+            modalBtn.textContent = "Parameters…";
+            modalBtn.addEventListener("click", () => {
+                this.deps.openViewParamsModal(viewDef, {
+                    title: `Parameters · Form ${form.title || form.id}`,
+                    submitLabel: "Apply Parameters",
+                    initialValues: { ...this.runtimeState.viewParams },
+                    onConfirm: async (vals) => {
+                        this.runtimeState.viewParams = { ...vals };
+                        bar.querySelectorAll("input[data-param-name]").forEach(el => {
+                            const pn = el.getAttribute("data-param-name");
+                            if (pn && vals[pn] !== undefined) el.value = String(vals[pn]);
+                        });
+                        await this.loadBoundDatasourceRecords(form);
+                        this.refreshRuntimeRecordsAndCard();
+                        if (this.hasActiveCodeBehind(form)) {
+                            await this.dispatchCodeBehindEvent("PARAMS_CHANGED", { viewParams: { ...vals } });
+                        }
+                    }
+                });
+            });
+            bar.appendChild(modalBtn);
+        }
         return bar;
     }
 
@@ -915,6 +1257,9 @@ export class FormsController {
         if (!this.confirmDiscardDirtyIfNeeded()) return;
         this.setRuntimeRecord(form, nextIndex, { isNew: false });
         this.refreshRuntimeRecordsAndCard();
+        if (this.hasActiveCodeBehind(form)) {
+            void this.dispatchCodeBehindEvent("RECORD_CURRENT");
+        }
     }
 
     buildRuntimeCard(form) {
@@ -930,7 +1275,9 @@ export class FormsController {
 
         const seq = ++this.runtimeState.renderSeq;
         const ctx = {
+            form,
             values: this.runtimeState.values,
+            originalValues: this.runtimeState.baselineValues,
             schema: this.runtimeState.schema,
             readOnly: Boolean(form.readOnly),
             allowTrackResize: true,
@@ -953,12 +1300,322 @@ export class FormsController {
                 this.recomputeDirtyFlag();
                 this.updateDynamicFormState(ctx);
             },
+            onFieldCommit: (field, val, widget = null) => {
+                if (!field || this._applyingCodeBehindPatch) return;
+                const oldVal = this.runtimeState.lastCommittedValues?.[field];
+                if (normalizeComparableValue(oldVal) === normalizeComparableValue(val)) {
+                    return;
+                }
+                this.runtimeState.lastCommittedValues[field] = val;
+                if (this.hasActiveCodeBehind(form)) {
+                    void this.dispatchCodeBehindEvent("FIELD_CHANGE", {
+                        fieldName: field,
+                        widgetId: widget?.widgetId || null,
+                        oldValue: oldVal ?? null,
+                        newValue: val ?? null
+                    });
+                }
+            },
             onAction: (actionPayload) => void this.handleFormAction(actionPayload)
         };
         this.runtimeState.activeCtx = ctx;
         const grid = this.buildFormGridElement(form, ctx);
         card.appendChild(grid);
         return card;
+    }
+
+    hasActiveCodeBehind(form = this.runtimeState.form) {
+        return Boolean(form?.codeBehind?.enabled !== false && form?.codeBehind?.pluginName);
+    }
+
+    shouldDispatchCodeBehindEvent(form, eventType, fieldName = null) {
+        if (!this.hasActiveCodeBehind(form)) return false;
+        const cb = form.codeBehind;
+        const evUpper = String(eventType || "CUSTOM").toUpperCase();
+        if (Array.isArray(cb.subscribedEvents) && cb.subscribedEvents.length > 0) {
+            const allowed = cb.subscribedEvents.some(e => String(e || "").trim().toUpperCase() === evUpper);
+            if (!allowed) return false;
+        }
+        if (evUpper === "FIELD_CHANGE" && Array.isArray(cb.fieldChangeFields) && cb.fieldChangeFields.length > 0 && fieldName) {
+            const fLower = String(fieldName).trim().toLowerCase();
+            return cb.fieldChangeFields.some(f => String(f || "").trim().toLowerCase() === fLower);
+        }
+        return true;
+    }
+
+    getCurrentRuntimePrimaryKey(form = this.runtimeState.form) {
+        if (this.runtimeState.isNewRecord) return null;
+        const row = this.runtimeState.rows[this.runtimeState.recordIndex] || {};
+        const pkCol = this.runtimeState.schema?.primaryKeyColumns?.[0];
+        if (pkCol && row[pkCol] != null) return String(row[pkCol]);
+        for (const wt of form?.writeTargets || []) {
+            if (!wt || wt.enabled === false) continue;
+            const f = wt.primaryKeyField || wt.primaryKeyColumn;
+            if (f && this.runtimeState.baselineValues?.[f] != null) {
+                return String(this.runtimeState.baselineValues[f]);
+            }
+        }
+        return null;
+    }
+
+    async dispatchCodeBehindEvent(eventType, extra = {}) {
+        const form = this.runtimeState.form;
+        if (!form || !this.shouldDispatchCodeBehindEvent(form, eventType, extra.fieldName)) {
+            return null;
+        }
+        if (this._applyingCodeBehindPatch && String(eventType).toUpperCase() === "FIELD_CHANGE") {
+            return null;
+        }
+        const rs = this.runtimeState;
+        const payload = {
+            eventType: String(eventType || "CUSTOM").toUpperCase(),
+            formId: form.id,
+            datasourceId: form.datasourceId || null,
+            tableName: form.tableName || null,
+            widgetId: extra.widgetId || null,
+            fieldName: extra.fieldName || null,
+            handlerName: extra.handlerName || null,
+            oldValue: extra.oldValue ?? null,
+            newValue: extra.newValue ?? null,
+            values: rs.values || {},
+            originalValues: rs.baselineValues || {},
+            viewParams: extra.viewParams || rs.viewParams || {},
+            subforms: rs.subformData || {},
+            newRecord: Boolean(rs.isNewRecord),
+            dirty: Boolean(rs.isDirty),
+            recordIndex: Number(rs.recordIndex || 0),
+            recordCount: Number(rs.rows.length || 0),
+            primaryKey: this.getCurrentRuntimePrimaryKey(form),
+            payload: extra.payload || {}
+        };
+        const res = await this.deps.apiJson(`/api/v1/forms/${encodeURIComponent(form.id)}/events`, {
+            method: "POST",
+            body: JSON.stringify(payload),
+            actionLabel: `Form event ${payload.eventType}`,
+            skipDisconnectModal: true,
+            isMutation: true
+        });
+        if (!res.data) {
+            if (!res.ok) {
+                this.setRuntimeStatus("error", this.deps.formatApiErrorMessage(res.data, res.status));
+            }
+            return null;
+        }
+        await this.applyCodeBehindResponse(res.data, form);
+        return res.data;
+    }
+
+    syncValueToDomControls(ctx, fieldName, nextVal) {
+        if (!ctx || !Array.isArray(ctx.widgetBindings)) return;
+        const fLower = String(fieldName).toLowerCase();
+        for (const binding of ctx.widgetBindings) {
+            const w = binding.widget;
+            if (!w || !w.fieldName || String(w.fieldName).toLowerCase() !== fLower) continue;
+            const wType = String(w.type || "").toUpperCase();
+            for (const ctrl of binding.controlEls || []) {
+                if (!ctrl) continue;
+                if (ctrl.type === "checkbox") {
+                    ctrl.checked = nextVal === true || String(nextVal).toLowerCase() === "true" || nextVal === 1 || nextVal === "1";
+                } else if (ctrl.type === "radio") {
+                    ctrl.checked = nextVal != null && String(nextVal) === String(ctrl.value);
+                } else if (ctrl.tagName === "SELECT") {
+                    ctrl.value = nextVal == null ? "" : String(nextVal);
+                } else if (wType === "DATE_PICKER") {
+                    ctrl.value = normalizeDateInputValue(nextVal, false);
+                } else if (wType === "DATETIME_PICKER") {
+                    ctrl.value = normalizeDateInputValue(nextVal, true);
+                } else if (ctrl.tagName === "INPUT" && ctrl.type !== "number" && ctrl.type !== "range" && ctrl.type !== "file") {
+                    const strVal = nextVal == null ? "" : String(nextVal);
+                    ctrl.dataset.rawValue = strVal;
+                    if (isMultiLineText(strVal)) {
+                        ctrl.classList.add("is-multiline");
+                        ctrl.value = formatMultiLinePreview(strVal);
+                        ctrl.readOnly = true;
+                    } else {
+                        ctrl.classList.remove("is-multiline");
+                        ctrl.value = strVal;
+                    }
+                } else {
+                    ctrl.value = nextVal == null ? "" : String(nextVal);
+                }
+            }
+            if (typeof binding.refreshLookupHint === "function") {
+                binding.refreshLookupHint(nextVal);
+            }
+        }
+    }
+
+    async applyCodeBehindResponse(resp, form = this.runtimeState.form) {
+        if (!resp || typeof resp !== "object") return;
+        const ctx = this.runtimeState.activeCtx;
+        const card = document.querySelector("#form-runtime-card-wrap .form-runtime-card");
+
+        this._applyingCodeBehindPatch = true;
+        try {
+            if (Array.isArray(resp.clearFieldErrors)) {
+                for (const fn of resp.clearFieldErrors) {
+                    if (!fn) continue;
+                    delete this.runtimeState.fieldErrors[fn];
+                    if (card) this.clearFieldErrorDom(card, fn);
+                }
+            }
+            if (resp.fieldErrors && typeof resp.fieldErrors === "object") {
+                for (const [fn, msg] of Object.entries(resp.fieldErrors)) {
+                    if (msg) this.runtimeState.fieldErrors[fn] = String(msg);
+                    else delete this.runtimeState.fieldErrors[fn];
+                }
+                if (Object.keys(resp.fieldErrors).length > 0) {
+                    this.paintRuntimeValidationErrors(this.runtimeState.fieldErrors, Object.keys(resp.fieldErrors)[0]);
+                }
+            }
+
+            if (resp.setValues && typeof resp.setValues === "object") {
+                for (const [k, v] of Object.entries(resp.setValues)) {
+                    this.runtimeState.values[k] = v;
+                    if (ctx?.values) ctx.values[k] = v;
+                    this.runtimeState.lastCommittedValues[k] = v;
+                    this.syncValueToDomControls(ctx, k, v);
+                }
+                this.recomputeDirtyFlag();
+            }
+
+            if (resp.widgetStates && typeof resp.widgetStates === "object") {
+                for (const [targetKey, patch] of Object.entries(resp.widgetStates)) {
+                    if (!targetKey || !patch) continue;
+                    this.runtimeState.widgetStatePatches[String(targetKey).toLowerCase()] = {
+                        ...(this.runtimeState.widgetStatePatches[String(targetKey).toLowerCase()] || {}),
+                        ...patch
+                    };
+                }
+            }
+
+            if (ctx) {
+                this.updateDynamicFormState(ctx);
+            }
+
+            if (resp.output !== undefined && resp.output !== null) {
+                this.runtimeState.actionOutput = {
+                    title: form?.codeBehind?.pluginName || "Code-Behind Output",
+                    payload: resp.output
+                };
+                this.renderActionResultDrawer();
+            }
+
+            if (resp.error) {
+                this.setRuntimeStatus("error", String(resp.error));
+            } else if (resp.message) {
+                const lvlRaw = String(resp.messageLevel || "ok").toLowerCase();
+                const lvl = lvlRaw === "error" ? "error" : ((lvlRaw === "warn" || lvlRaw === "warning") ? "warn" : "ok");
+                this.setRuntimeStatus(lvl, String(resp.message));
+            }
+
+            if (resp.focusTarget) {
+                const tgtKey = String(resp.focusTarget);
+                const esc = CSS.escape(tgtKey);
+                const focusHost = card?.querySelector(`[data-widget-id="${esc}"], [data-field-name="${esc}"]`);
+                const focusEl = focusHost?.querySelector("input, select, textarea, button") || focusHost;
+                if (focusEl && typeof focusEl.focus === "function") {
+                    focusEl.focus();
+                }
+            }
+        } finally {
+            this._applyingCodeBehindPatch = false;
+        }
+
+        if (resp.setViewParams && typeof resp.setViewParams === "object" && Object.keys(resp.setViewParams).length > 0) {
+            this.runtimeState.viewParams = {
+                ...this.runtimeState.viewParams,
+                ...resp.setViewParams
+            };
+            const bar = document.getElementById("form-view-params-bar");
+            if (bar) {
+                bar.querySelectorAll("input[data-param-name]").forEach(el => {
+                    const pn = el.getAttribute("data-param-name");
+                    if (pn && this.runtimeState.viewParams[pn] !== undefined) {
+                        el.value = String(this.runtimeState.viewParams[pn]);
+                    }
+                });
+            }
+            if (form) {
+                await this.loadBoundDatasourceRecords(form);
+                this.refreshRuntimeRecordsAndCard();
+            }
+        }
+
+        if (Array.isArray(resp.commands)) {
+            for (const cmd of resp.commands) {
+                await this.executeCodeBehindCommand(cmd);
+            }
+        }
+    }
+
+    async executeCodeBehindCommand(cmd) {
+        if (!cmd || !cmd.type) return;
+        const type = String(cmd.type).trim().toUpperCase();
+        const args = cmd.args && typeof cmd.args === "object" ? cmd.args : {};
+        switch (type) {
+            case "REFRESH":
+            case "RELOAD":
+                await this.handleFormAction("REFRESH");
+                break;
+            case "NEW":
+            case "NEW_RECORD":
+                await this.handleFormAction("NEW");
+                break;
+            case "SAVE":
+            case "SUBMIT":
+                await this.handleFormAction("SUBMIT");
+                break;
+            case "DELETE":
+                await this.handleFormAction("DELETE");
+                break;
+            case "NEXT":
+            case "NEXT_RECORD":
+                this.navigateRecord(this.runtimeState.recordIndex + 1);
+                break;
+            case "PREV":
+            case "PREVIOUS":
+            case "PREV_RECORD":
+                this.navigateRecord(this.runtimeState.recordIndex - 1);
+                break;
+            case "FIRST":
+            case "FIRST_RECORD":
+                this.navigateRecord(0);
+                break;
+            case "LAST":
+            case "LAST_RECORD":
+                this.navigateRecord(this.runtimeState.rows.length - 1);
+                break;
+            case "PRINT":
+                window.print();
+                break;
+            case "OPEN_FORM":
+                if (args.formId) {
+                    const target = (this.deps.getCellInfo()?.forms || [])
+                        .find(f => String(f.id).toLowerCase() === String(args.formId).toLowerCase());
+                    if (target) {
+                        if (args.filter && this.deps.openFormWithFilter) {
+                            await this.deps.openFormWithFilter(target, String(args.filter));
+                        } else {
+                            await this.deps.openFormView(target, args.viewParams ? { viewParams: args.viewParams } : {});
+                        }
+                    }
+                }
+                break;
+            case "OPEN_URI":
+                if (args.uri && this.deps.navigateToUri) {
+                    await this.deps.navigateToUri(String(args.uri));
+                }
+                break;
+            case "APPLY_FILTER":
+                await this.applyExternalGlobalFilter(args.filter || "");
+                break;
+            case "CLEAR_FILTERS":
+                await this.clearRuntimeQuery();
+                break;
+            default:
+                break;
+        }
     }
 
     clearFieldErrorDom(scopeEl, fieldName) {
@@ -1289,6 +1946,9 @@ export class FormsController {
                     }
                     this.setRuntimeRecord(form, nextIdx, { isNew: false });
                     this.refreshRuntimeRecordsAndCard();
+                    if (this.hasActiveCodeBehind(form)) {
+                        void this.dispatchCodeBehindEvent("RECORD_CURRENT");
+                    }
                 }
             });
             navGroup.appendChild(select);
@@ -1382,9 +2042,17 @@ export class FormsController {
     }
 
     isBoundSchemaWritable() {
+        const form = this.runtimeState.form;
+        if (form?.readOnly) return false;
         const schema = this.runtimeState.schema;
         if (!schema) return true;
-        return Array.isArray(schema.columns) && schema.columns.some(c => c.editable);
+        if (Array.isArray(schema.columns) && schema.columns.some(c => c.editable)) {
+            return true;
+        }
+        if (Array.isArray(form?.writeTargets) && form.writeTargets.some(t => t && t.enabled !== false && (t.allowInsert || t.allowUpdate || t.allowDelete))) {
+            return true;
+        }
+        return this.hasActiveCodeBehind(form);
     }
 
     buildFormGridElement(form, ctx) {
@@ -1486,9 +2154,15 @@ export class FormsController {
         for (const binding of ctx.widgetBindings) {
             const { widget, cellEl, wrapEl, controlEls, labelEl, displayEl, progressFill, progressText } = binding;
             const props = widget.properties || {};
+            const patches = this.runtimeState.widgetStatePatches || {};
+            const patch = (widget.widgetId && patches[String(widget.widgetId).toLowerCase()])
+                || (widget.fieldName && patches[String(widget.fieldName).toLowerCase()])
+                || null;
 
             // 1. Visibility
-            const baseVisible = widget.visible !== false;
+            const baseVisible = patch?.visible !== undefined && patch?.visible !== null
+                ? Boolean(patch.visible)
+                : widget.visible !== false;
             const condVisible = props.visibleWhen ? evaluateFormCondition(props.visibleWhen, exprCtx) : true;
             const effectiveVisible = baseVisible && condVisible;
             if (cellEl) {
@@ -1500,8 +2174,14 @@ export class FormsController {
 
             // 2. Conditional Read-Only
             const condReadOnly = props.readOnlyWhen ? evaluateFormCondition(props.readOnlyWhen, exprCtx) : false;
-            const effectiveReadOnly = Boolean(ctx.readOnly || widget.readOnly || condReadOnly);
-            const effectiveDisabled = Boolean(widget.disabled);
+            const effectiveReadOnly = Boolean(
+                ctx.readOnly
+                || (patch?.readOnly !== undefined && patch?.readOnly !== null ? patch.readOnly : widget.readOnly)
+                || condReadOnly
+            );
+            const effectiveDisabled = Boolean(
+                patch?.disabled !== undefined && patch?.disabled !== null ? patch.disabled : widget.disabled
+            );
             for (const ctrl of controlEls || []) {
                 if (!ctrl) continue;
                 const tag = ctrl.tagName;
@@ -1510,17 +2190,54 @@ export class FormsController {
                 } else if (tag === "BUTTON" && ctrl.classList.contains("form-rating-star")) {
                     ctrl.disabled = effectiveDisabled || effectiveReadOnly;
                 } else if ("readOnly" in ctrl) {
-                    ctrl.readOnly = effectiveReadOnly;
+                    ctrl.readOnly = effectiveReadOnly || ctrl.classList.contains("is-multiline");
                     ctrl.disabled = effectiveDisabled;
+                }
+                if (patch?.placeholder != null && "placeholder" in ctrl) {
+                    ctrl.placeholder = String(patch.placeholder);
                 }
             }
 
-            // 3. Conditional Required
+            // 3. Conditional Required & Dynamic Patch Metadata
             const condRequired = props.requiredWhen ? evaluateFormCondition(props.requiredWhen, exprCtx) : false;
-            const effectiveRequired = Boolean(widget.required || condRequired);
+            const effectiveRequired = Boolean(
+                (patch?.required !== undefined && patch?.required !== null ? patch.required : widget.required)
+                || condRequired
+            );
             for (const ctrl of controlEls || []) {
                 if (ctrl && "required" in ctrl) {
                     ctrl.required = effectiveRequired;
+                }
+            }
+            if (labelEl && patch?.label != null) {
+                const textNode = Array.from(labelEl.childNodes).find(n => n.nodeType === Node.TEXT_NODE);
+                if (textNode) textNode.textContent = String(patch.label);
+                else labelEl.textContent = String(patch.label);
+            }
+            if (wrapEl && patch?.tooltip != null) {
+                wrapEl.title = String(patch.tooltip);
+            }
+            if (wrapEl && patch?.style && typeof patch.style === "object") {
+                for (const [sk, sv] of Object.entries(patch.style)) {
+                    wrapEl.style[sk] = sv;
+                }
+            }
+            if (patch?.options && Array.isArray(patch.options)) {
+                const sel = (controlEls || []).find(el => el && el.tagName === "SELECT");
+                if (sel) {
+                    const currentVal = widget.fieldName ? exprCtx.values[widget.fieldName] : null;
+                    sel.innerHTML = "";
+                    const blank = document.createElement("option");
+                    blank.value = "";
+                    blank.textContent = widget.placeholder || "— Select —";
+                    sel.appendChild(blank);
+                    for (const o of patch.options) {
+                        const opt = document.createElement("option");
+                        opt.value = o.value == null ? "" : String(o.value);
+                        opt.textContent = o.label || opt.value;
+                        if (currentVal != null && String(currentVal) === opt.value) opt.selected = true;
+                        sel.appendChild(opt);
+                    }
                 }
             }
             if (labelEl) {
@@ -1681,6 +2398,8 @@ export class FormsController {
     renderWidgetControl(widget, ctx, cellEl = null) {
         const wrap = document.createElement("div");
         wrap.className = "form-widget-wrap";
+        if (widget.widgetId) wrap.dataset.widgetId = widget.widgetId;
+        if (widget.fieldName) wrap.dataset.fieldName = widget.fieldName;
         if (widget.visible === false) {
             wrap.style.display = "none";
         }
@@ -1768,7 +2487,10 @@ export class FormsController {
             input.checked = currentVal === true || String(currentVal).toLowerCase() === "true" || currentVal === 1 || currentVal === "1";
             input.disabled = isDisabled || isReadOnly;
             input.addEventListener("change", () => {
-                if (field) ctx.onFieldChange(field, input.checked);
+                if (field) {
+                    ctx.onFieldChange(field, input.checked);
+                    ctx.onFieldCommit?.(field, input.checked, widget);
+                }
             });
             binding.controlEls.push(input);
             const span = document.createElement("span");
@@ -1844,6 +2566,10 @@ export class FormsController {
                 valBadge.textContent = formatDisplayValue(n, widgetProps);
                 if (field) ctx.onFieldChange(field, n);
             });
+            slider.addEventListener("change", () => {
+                const n = Number(slider.value);
+                if (field) ctx.onFieldCommit?.(field, n, widget);
+            });
             binding.controlEls.push(slider);
             row.appendChild(slider);
             row.appendChild(valBadge);
@@ -1877,7 +2603,10 @@ export class FormsController {
                 starBtn.addEventListener("click", () => {
                     ratingVal = ratingVal === i ? 0 : i;
                     repaintStars();
-                    if (field) ctx.onFieldChange(field, ratingVal);
+                    if (field) {
+                        ctx.onFieldChange(field, ratingVal);
+                        ctx.onFieldCommit?.(field, ratingVal, widget);
+                    }
                 });
                 starBtns.push(starBtn);
                 binding.controlEls.push(starBtn);
@@ -1903,8 +2632,42 @@ export class FormsController {
             ta.addEventListener("input", () => {
                 if (field) ctx.onFieldChange(field, ta.value);
             });
+            ta.addEventListener("change", () => {
+                if (field) ctx.onFieldCommit?.(field, ta.value, widget);
+            });
             binding.controlEls.push(ta);
-            wrap.appendChild(ta);
+
+            const colMeta = findColumnSchema(ctx.schema, field) || { name: field || widget.label || "Text", datasheetType: "TEXT" };
+            const textWrap = this.attachFormTextPopupTrigger({
+                inputEl: ta,
+                widget,
+                ctx,
+                colMeta,
+                isReadOnly,
+                isDisabled,
+                getCurrentValue: () => ta.value,
+                applyValue: (nextVal) => {
+                    ta.value = nextVal;
+                    if (field) {
+                        ctx.onFieldChange(field, nextVal);
+                        ctx.onFieldCommit?.(field, nextVal, widget);
+                    }
+                }
+            });
+            const lkp = getEffectiveFieldLookup(widget, ctx);
+            if (lkp) {
+                this.attachLookupPickerToInput({
+                    inputEl: ta,
+                    hostRow: textWrap,
+                    wrap,
+                    widget,
+                    ctx,
+                    binding,
+                    isReadOnly,
+                    isDisabled
+                });
+            }
+            wrap.appendChild(textWrap);
             this.appendInlineErrorEl(wrap, field, ctx, cellEl);
             return wrap;
         }
@@ -2010,7 +2773,11 @@ export class FormsController {
                 sel.appendChild(opt);
             }
             sel.addEventListener("change", () => {
-                if (field) ctx.onFieldChange(field, sel.value === "" ? null : sel.value);
+                if (field) {
+                    const nv = sel.value === "" ? null : sel.value;
+                    ctx.onFieldChange(field, nv);
+                    ctx.onFieldCommit?.(field, nv, widget);
+                }
             });
             binding.controlEls.push(sel);
             wrap.appendChild(sel);
@@ -2032,7 +2799,10 @@ export class FormsController {
                 radio.checked = currentVal != null && String(currentVal) === String(optDef.value);
                 radio.disabled = isDisabled || isReadOnly || Boolean(optDef.disabled);
                 radio.addEventListener("change", () => {
-                    if (radio.checked && field) ctx.onFieldChange(field, optDef.value);
+                    if (radio.checked && field) {
+                        ctx.onFieldChange(field, optDef.value);
+                        ctx.onFieldCommit?.(field, optDef.value, widget);
+                    }
                 });
                 binding.controlEls.push(radio);
                 const lbl = document.createElement("span");
@@ -2059,6 +2829,9 @@ export class FormsController {
             input.addEventListener("input", () => {
                 if (field) ctx.onFieldChange(field, input.value);
             });
+            input.addEventListener("change", () => {
+                if (field) ctx.onFieldCommit?.(field, input.value, widget);
+            });
             binding.controlEls.push(input);
             row.appendChild(input);
             if (!isReadOnly && !isDisabled) {
@@ -2070,9 +2843,25 @@ export class FormsController {
                 genBtn.addEventListener("click", () => {
                     const uuid = generateUuidV4();
                     input.value = uuid;
-                    if (field) ctx.onFieldChange(field, uuid);
+                    if (field) {
+                        ctx.onFieldChange(field, uuid);
+                        ctx.onFieldCommit?.(field, uuid, widget);
+                    }
                 });
                 row.appendChild(genBtn);
+            }
+            const lkp = getEffectiveFieldLookup(widget, ctx);
+            if (lkp) {
+                this.attachLookupPickerToInput({
+                    inputEl: input,
+                    hostRow: row,
+                    wrap,
+                    widget,
+                    ctx,
+                    binding,
+                    isReadOnly,
+                    isDisabled
+                });
             }
             wrap.appendChild(row);
             this.appendInlineErrorEl(wrap, field, ctx, cellEl);
@@ -2111,6 +2900,8 @@ export class FormsController {
             inputWrap.appendChild(pre);
         }
 
+        const isStringTextInput = type !== "NUMBER_INPUT" && type !== "DATE_PICKER" && type !== "DATETIME_PICKER" && type !== "FILE_INPUT";
+        const colMeta = findColumnSchema(ctx.schema, field) || { name: field || widget.label || "String", datasheetType: "STRING" };
         const input = document.createElement("input");
         input.className = "form-widget-input";
         input.setAttribute("aria-label", widget.label || field || "Input");
@@ -2130,17 +2921,44 @@ export class FormsController {
             input.type = widgetProps.inputType || "text";
             if (widget.validation?.maxLength != null) input.maxLength = Number(widget.validation.maxLength);
         }
+
+        const applyStringValToInput = (rawVal) => {
+            const strVal = rawVal == null ? "" : String(rawVal);
+            input.dataset.rawValue = strVal;
+            if (isStringTextInput && isMultiLineText(strVal)) {
+                input.classList.add("is-multiline");
+                input.value = formatMultiLinePreview(strVal);
+                input.readOnly = true;
+                input.title = "Multi-line string — double-click, press F2, or click editor icon";
+            } else {
+                input.classList.remove("is-multiline");
+                input.value = strVal;
+                input.readOnly = Boolean(ctx.readOnly || widget.readOnly || (widgetProps.readOnlyWhen ? evaluateFormCondition(widgetProps.readOnlyWhen, {
+                    values: ctx.values || {},
+                    subforms: ctx.subformData || {},
+                    isNewRecord: Boolean(ctx.isNewRecord),
+                    recordIndex: Number(ctx.recordIndex ?? 0),
+                    recordCount: Number(ctx.recordCount ?? 0)
+                }) : false));
+                input.title = "";
+            }
+        };
+
         if (type !== "FILE_INPUT") {
             if (type === "DATE_PICKER") {
                 input.value = normalizeDateInputValue(currentVal, false);
             } else if (type === "DATETIME_PICKER") {
                 input.value = normalizeDateInputValue(currentVal, true);
+            } else if (isStringTextInput) {
+                applyStringValToInput(currentVal);
             } else {
                 input.value = currentVal == null ? "" : String(currentVal);
             }
         }
         if (widget.placeholder) input.placeholder = widget.placeholder;
-        input.readOnly = isReadOnly;
+        if (!input.classList.contains("is-multiline")) {
+            input.readOnly = isReadOnly;
+        }
         input.disabled = isDisabled;
         input.required = Boolean(widget.required);
         input.addEventListener("input", () => {
@@ -2149,12 +2967,65 @@ export class FormsController {
                 ctx.onFieldChange(field, input.value === "" ? null : Number(input.value));
             } else if (type === "FILE_INPUT") {
                 ctx.onFieldChange(field, input.files?.[0]?.name || null);
-            } else {
+            } else if (!input.classList.contains("is-multiline")) {
+                input.dataset.rawValue = input.value;
                 ctx.onFieldChange(field, input.value);
+            }
+        });
+        input.addEventListener("change", () => {
+            if (!field) return;
+            if (type === "NUMBER_INPUT") {
+                ctx.onFieldCommit?.(field, input.value === "" ? null : Number(input.value), widget);
+            } else if (type === "FILE_INPUT") {
+                ctx.onFieldCommit?.(field, input.files?.[0]?.name || null, widget);
+            } else if (!input.classList.contains("is-multiline")) {
+                ctx.onFieldCommit?.(field, input.value, widget);
             }
         });
         binding.controlEls.push(input);
         inputWrap.appendChild(input);
+
+        const effectiveLookup = getEffectiveFieldLookup(widget, ctx);
+        const supportsTextPopup = isStringTextInput && (!effectiveLookup || Boolean(effectiveLookup.allowCustomValue));
+        let hostRow = inputWrap;
+        if (supportsTextPopup) {
+            hostRow = this.attachFormTextPopupTrigger({
+                inputEl: input,
+                containerRow: inputWrap,
+                widget,
+                ctx,
+                colMeta,
+                isReadOnly,
+                isDisabled,
+                getCurrentValue: () => input.classList.contains("is-multiline")
+                    ? (input.dataset.rawValue ?? "")
+                    : input.value,
+                applyValue: (nextVal) => {
+                    applyStringValToInput(nextVal);
+                    if (field) {
+                        ctx.onFieldChange(field, nextVal);
+                        ctx.onFieldCommit?.(field, nextVal, widget);
+                    }
+                }
+            });
+            input.addEventListener("dblclick", () => {
+                if (input.classList.contains("is-multiline")) {
+                    hostRow.querySelector(".form-text-edit-btn")?.click();
+                }
+            });
+        }
+        if (effectiveLookup) {
+            this.attachLookupPickerToInput({
+                inputEl: input,
+                hostRow,
+                wrap,
+                widget,
+                ctx,
+                binding,
+                isReadOnly,
+                isDisabled
+            });
+        }
 
         if (widgetProps.suffix) {
             const suf = document.createElement("span");
@@ -2163,13 +3034,267 @@ export class FormsController {
             inputWrap.appendChild(suf);
         }
 
-        if (widgetProps.prefix || widgetProps.suffix) {
+        if (widgetProps.prefix || widgetProps.suffix || supportsTextPopup || effectiveLookup) {
             wrap.appendChild(inputWrap);
         } else {
             wrap.appendChild(input);
         }
         this.appendInlineErrorEl(wrap, field, ctx, cellEl);
         return wrap;
+    }
+
+    attachFormTextPopupTrigger({ inputEl, containerRow = null, widget, ctx, colMeta, isReadOnly, isDisabled, getCurrentValue, applyValue }) {
+        const row = containerRow || document.createElement("div");
+        if (!row.classList.contains("form-widget-input-row")) {
+            row.classList.add("form-text-control-wrap");
+        }
+        if (!inputEl.parentNode) {
+            row.appendChild(inputEl);
+        }
+        const openPopup = () => {
+            if (typeof this.deps.openTextCellModal !== "function") return;
+            const liveReadOnly = Boolean(
+                isDisabled
+                || isReadOnly
+                || ctx.readOnly
+                || widget.readOnly
+                || (!inputEl.classList.contains("is-multiline") && inputEl.readOnly)
+                || inputEl.disabled
+            );
+            const curVal = getCurrentValue();
+            const fieldTitle = widget?.label || widget?.fieldName || colMeta?.name || "Text";
+            this.deps.openTextCellModal({
+                col: colMeta || { name: fieldTitle, datasheetType: "STRING" },
+                value: curVal,
+                originalValue: widget?.fieldName && ctx.originalValues ? (ctx.originalValues[widget.fieldName] ?? "") : "",
+                readOnly: liveReadOnly,
+                input: inputEl,
+                title: liveReadOnly
+                    ? `${fieldTitle} (Form Field · Read-Only)`
+                    : `${fieldTitle} (Form Field Text Editor)`,
+                footerHint: liveReadOnly
+                    ? "Read-only form field inspection (Find, Go to Line, Copy & Download available)."
+                    : "Applies edited text back to the form field (Cmd/Ctrl+S to apply).",
+                onApply: (nextVal) => applyValue(nextVal)
+            });
+        };
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "cell-text-edit-btn form-text-edit-btn";
+        btn.title = "Open full text editor (F2 / Alt+Enter)";
+        btn.setAttribute("aria-label", `Open text editor for ${widget?.label || widget?.fieldName || "field"}`);
+        btn.innerHTML = typeof this.deps.getTextPopupIconSvg === "function"
+            ? this.deps.getTextPopupIconSvg()
+            : "⤢";
+        btn.addEventListener("click", (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            openPopup();
+        });
+        inputEl.addEventListener("keydown", (ev) => {
+            if (ev.key === "F2" || (ev.altKey && ev.key === "Enter")) {
+                ev.preventDefault();
+                openPopup();
+            }
+        });
+        row.appendChild(btn);
+        return row;
+    }
+
+    attachLookupPickerToInput({ inputEl, hostRow, wrap, widget, ctx, binding, isReadOnly, isDisabled }) {
+        const field = widget.fieldName;
+        if (field) inputEl.dataset.lookupField = field;
+
+        const pickerBtn = document.createElement("button");
+        pickerBtn.type = "button";
+        pickerBtn.className = "btn-mini form-lookup-picker-btn";
+        pickerBtn.textContent = "▾";
+        pickerBtn.title = "Choose from lookup (Alt+↓)";
+        pickerBtn.setAttribute("aria-label", `Lookup options for ${widget.label || field || "field"}`);
+        pickerBtn.disabled = Boolean(isReadOnly || isDisabled);
+
+        const hintEl = document.createElement("div");
+        hintEl.className = "form-lookup-display-hint hidden";
+
+        const refreshLookupHint = (val, cachedOpts = null) => {
+            if (!cachedOpts || !Array.isArray(cachedOpts) || val == null || val === "") {
+                hintEl.textContent = "";
+                hintEl.classList.add("hidden");
+                return;
+            }
+            const match = cachedOpts.find(o => String(o.value ?? "") === String(val));
+            if (match && match.label && String(match.label) !== String(match.value ?? "")) {
+                hintEl.textContent = String(match.label);
+                hintEl.classList.remove("hidden");
+            } else {
+                hintEl.textContent = "";
+                hintEl.classList.add("hidden");
+            }
+        };
+
+        let cachedOpts = [];
+        binding.refreshLookupHint = (nextVal) => refreshLookupHint(nextVal, cachedOpts);
+
+        const applyPickedOption = (opt) => {
+            const raw = opt.value == null ? "" : String(opt.value);
+            const colMeta = findColumnSchema(ctx.schema, field);
+            const dt = String(colMeta?.datasheetType || "").toUpperCase();
+            const isNum = String(widget.type || "").toUpperCase() === "NUMBER_INPUT" || dt === "INTEGER" || dt === "DECIMAL";
+            const typedVal = raw === "" ? null : (isNum && !Number.isNaN(Number(raw)) ? Number(raw) : raw);
+            inputEl.classList.remove("is-multiline");
+            inputEl.dataset.rawValue = raw;
+            inputEl.value = raw;
+            refreshLookupHint(typedVal, cachedOpts.length > 0 ? cachedOpts : [opt]);
+            if (field) {
+                ctx.onFieldChange(field, typedVal);
+                ctx.onFieldCommit?.(field, typedVal, widget);
+            }
+        };
+
+        const openPicker = () => {
+            if (pickerBtn.disabled || inputEl.disabled) return;
+            void this.openFormLookupPopover({
+                anchorEl: inputEl,
+                widget,
+                ctx,
+                currentValue: inputEl.classList.contains("is-multiline") ? (inputEl.dataset.rawValue ?? "") : inputEl.value,
+                onSelect: applyPickedOption
+            });
+        };
+
+        pickerBtn.addEventListener("click", (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            openPicker();
+        });
+        inputEl.addEventListener("keydown", (ev) => {
+            if (ev.altKey && ev.key === "ArrowDown") {
+                ev.preventDefault();
+                openPicker();
+            }
+        });
+        inputEl.addEventListener("input", () => {
+            refreshLookupHint(inputEl.value, cachedOpts);
+        });
+
+        hostRow.appendChild(pickerBtn);
+        wrap.appendChild(hintEl);
+
+        void (async () => {
+            const opts = await this.resolveWidgetLookupOptions(widget, ctx);
+            if (ctx.isStale && ctx.isStale()) return;
+            cachedOpts = opts;
+            const curVal = field ? ctx.values[field] : inputEl.value;
+            refreshLookupHint(curVal, cachedOpts);
+        })();
+    }
+
+    async openFormLookupPopover({ anchorEl, widget, ctx, currentValue, onSelect }) {
+        if (typeof this._activeLookupPopoverCleanup === "function") {
+            const sameAnchor = this._activeLookupPopoverAnchor === anchorEl;
+            this._activeLookupPopoverCleanup();
+            this._activeLookupPopoverCleanup = null;
+            this._activeLookupPopoverAnchor = null;
+            if (sameAnchor) return;
+        }
+
+        const popover = document.createElement("div");
+        popover.className = "form-lookup-popover";
+        popover.setAttribute("role", "listbox");
+
+        const search = document.createElement("input");
+        search.type = "text";
+        search.className = "form-lookup-popover-search";
+        search.placeholder = "Filter lookup options…";
+        popover.appendChild(search);
+
+        const listEl = document.createElement("div");
+        listEl.className = "form-lookup-popover-list";
+        popover.appendChild(listEl);
+
+        document.body.appendChild(popover);
+
+        const rect = anchorEl.getBoundingClientRect();
+        popover.style.minWidth = `${Math.max(220, Math.round(rect.width))}px`;
+        const top = Math.min(window.innerHeight - 260, rect.bottom + 4);
+        const left = Math.max(8, Math.min(window.innerWidth - 340, rect.left));
+        popover.style.top = `${top}px`;
+        popover.style.left = `${left}px`;
+
+        const cleanup = () => {
+            popover.remove();
+            document.removeEventListener("mousedown", onDocClick);
+            document.removeEventListener("keydown", onEsc);
+        };
+        const onDocClick = (ev) => {
+            if (!popover.contains(ev.target) && ev.target !== anchorEl) {
+                cleanup();
+                this._activeLookupPopoverCleanup = null;
+                this._activeLookupPopoverAnchor = null;
+            }
+        };
+        const onEsc = (ev) => {
+            if (ev.key === "Escape") {
+                cleanup();
+                this._activeLookupPopoverCleanup = null;
+                this._activeLookupPopoverAnchor = null;
+                anchorEl.focus?.();
+            }
+        };
+        document.addEventListener("mousedown", onDocClick);
+        document.addEventListener("keydown", onEsc);
+        this._activeLookupPopoverCleanup = cleanup;
+        this._activeLookupPopoverAnchor = anchorEl;
+
+        const renderOptions = (opts) => {
+            listEl.innerHTML = "";
+            if (!opts || opts.length === 0) {
+                const empty = document.createElement("div");
+                empty.className = "form-hint";
+                empty.style.padding = "8px";
+                empty.textContent = "No matching lookup options.";
+                listEl.appendChild(empty);
+                return;
+            }
+            for (const o of opts) {
+                const item = document.createElement("button");
+                item.type = "button";
+                item.className = "form-lookup-popover-item";
+                const vStr = o.value == null ? "" : String(o.value);
+                const lStr = o.label || vStr;
+                if (currentValue != null && String(currentValue) === vStr) {
+                    item.classList.add("is-selected");
+                }
+                item.textContent = lStr !== vStr && vStr !== "" ? `${lStr} (${vStr})` : lStr;
+                item.dataset.lookupValue = vStr;
+                item.addEventListener("click", () => {
+                    onSelect(o);
+                    cleanup();
+                    this._activeLookupPopoverCleanup = null;
+                    this._activeLookupPopoverAnchor = null;
+                });
+                listEl.appendChild(item);
+            }
+        };
+
+        let allOpts = await this.resolveWidgetLookupOptions(widget, ctx);
+        renderOptions(allOpts);
+        search.focus();
+
+        search.addEventListener("input", () => {
+            const q = search.value.trim().toLowerCase();
+            if (!q) {
+                renderOptions(allOpts);
+                return;
+            }
+            const filtered = allOpts.filter(o => {
+                const v = String(o.value ?? "").toLowerCase();
+                const l = String(o.label ?? "").toLowerCase();
+                return v.includes(q) || l.includes(q);
+            });
+            renderOptions(filtered);
+        });
     }
 
     appendInlineErrorEl(wrap, field, ctx, cellEl) {
@@ -2187,62 +3312,95 @@ export class FormsController {
     }
 
     widgetUsesLookup(widget, ctx) {
-        const props = widget.properties || {};
-        if (props.lookupDatasourceId && props.lookupTableName) return true;
-        if (props.autoLookup && widget.fieldName && ctx.schema) {
-            return Boolean(findSchemaLookupForField(ctx.schema, widget.fieldName));
+        if (!widget) return false;
+        const explicit = widget.lookup;
+        if (explicit && String(explicit.sourceType || "AUTO").toUpperCase() === "NONE") {
+            return false;
         }
-        return false;
+        return Boolean(getEffectiveFieldLookup(widget, ctx));
     }
 
-    async resolveWidgetLookupOptions(widget, ctx, schema = ctx.schema) {
-        const props = widget.properties || {};
+    async resolveWidgetLookupOptions(widget, ctx, schema = ctx.schema, { query = "", limit = 200 } = {}) {
+        const lkp = getEffectiveFieldLookup(widget, ctx, schema);
         const field = widget.fieldName;
-        const dsId = props.lookupDatasourceId || schema?.datasourceId || this.runtimeState.form?.datasourceId;
-        const tableName = props.lookupTableName || schema?.tableName || this.runtimeState.form?.tableName;
 
-        let adhocLookup = null;
-        if (props.lookupDatasourceId && props.lookupTableName) {
-            if (props.lookupValueColumn) {
-                adhocLookup = {
-                    sourceType: "TABLE",
-                    targetDatasourceId: props.lookupDatasourceId,
-                    targetTable: props.lookupTableName,
-                    valueColumn: props.lookupValueColumn,
-                    displayColumns: props.lookupLabelColumn ? [props.lookupLabelColumn] : []
-                };
+        if (!lkp) {
+            if (Array.isArray(widget.options) && widget.options.length > 0) {
+                const q = String(query || "").trim().toLowerCase();
+                return q
+                    ? widget.options.filter(o => String(o.value ?? "").toLowerCase().includes(q) || String(o.label ?? "").toLowerCase().includes(q))
+                    : widget.options;
             }
-        } else if (field && schema) {
-            const schemaLkp = findSchemaLookupForField(schema, field);
-            if (schemaLkp) {
-                adhocLookup = schemaLkp.id ? null : schemaLkp;
-            }
+            return [];
         }
 
+        if (String(lkp.sourceType || "").toUpperCase() === "STATIC") {
+            const rawOpts = Array.isArray(lkp.staticOptions) && lkp.staticOptions.length > 0
+                ? lkp.staticOptions
+                : (Array.isArray(widget.options) ? widget.options : []);
+            const q = String(query || "").trim().toLowerCase();
+            return rawOpts
+                .map(o => ({ value: o.value, label: o.label || String(o.value ?? "") }))
+                .filter(o => !q || String(o.value ?? "").toLowerCase().includes(q) || String(o.label ?? "").toLowerCase().includes(q));
+        }
+
+        const dsId = lkp.targetDatasourceId && lkp._source === "form"
+            ? (ctx.form?.datasourceId || schema?.datasourceId || this.runtimeState.form?.datasourceId || null)
+            : (schema?.datasourceId || this.runtimeState.form?.datasourceId || lkp.targetDatasourceId || null);
+        const tableName = lkp._source === "form"
+            ? (ctx.form?.tableName || schema?.tableName || this.runtimeState.form?.tableName || null)
+            : (schema?.tableName || this.runtimeState.form?.tableName || lkp.targetTable || null);
+
+        const qStr = String(query || "").trim();
+        const isDynamicCode = String(lkp.sourceType || "").toUpperCase() === "CODE";
         const cacheKey = JSON.stringify({
             dsId, tableName, field,
-            lkpDs: props.lookupDatasourceId || "",
-            lkpTbl: props.lookupTableName || "",
-            lkpVal: props.lookupValueColumn || "",
-            lkpLbl: props.lookupLabelColumn || ""
+            src: lkp.sourceType,
+            tgtDs: lkp.targetDatasourceId || "",
+            tgtTbl: lkp.targetTable || "",
+            valCol: lkp.valueColumn || "",
+            dispCols: lkp.displayColumns || [],
+            plugin: lkp.pluginName || "",
+            rt: lkp.runtime || "",
+            repo: lkp.gitRepo || "",
+            commit: lkp.gitCommitHash || ""
         });
         const cache = ctx.lookupCache || this.runtimeState.lookupCache;
-        if (Array.isArray(cache[cacheKey])) {
+        if (!qStr && !isDynamicCode && Array.isArray(cache[cacheKey])) {
             return cache[cacheKey];
         }
 
+        let lookupPayload = null;
+        if (lkp._source === "form" || isViewDatasource(dsId) || !lkp.id || String(lkp.id).startsWith("fk:") || String(lkp.id).startsWith("wt:")) {
+            lookupPayload = {
+                id: lkp.id || null,
+                columnName: field || lkp.columnName || "field",
+                sourceType: lkp.sourceType || "TABLE",
+                allowCustomValue: Boolean(lkp.allowCustomValue),
+                targetDatasourceId: lkp.targetDatasourceId || null,
+                targetTable: lkp.targetTable || null,
+                valueColumn: lkp.valueColumn || null,
+                displayColumns: Array.isArray(lkp.displayColumns) ? lkp.displayColumns : [],
+                pluginName: lkp.pluginName || null,
+                runtime: lkp.runtime || null,
+                gitRepo: lkp.gitRepo || null,
+                gitCommitHash: lkp.gitCommitHash || null,
+                staticOptions: Array.isArray(lkp.staticOptions) ? lkp.staticOptions : []
+            };
+        }
+
         let options = [];
-        if (adhocLookup || (dsId && tableName && field && findSchemaLookupForField(schema, field))) {
+        if (lookupPayload || (dsId && tableName && field)) {
             const res = await this.deps.apiJson("/api/v1/lookups/options", {
                 method: "POST",
                 body: JSON.stringify({
                     datasourceId: dsId,
                     tableName,
-                    columnName: field || "",
-                    query: "",
-                    limit: 200,
+                    columnName: field || lkp.columnName || "field",
+                    query: qStr,
+                    limit,
                     rowContext: ctx.values || {},
-                    lookup: adhocLookup
+                    lookup: lookupPayload
                 }),
                 skipDisconnectModal: true,
                 isMutation: false
@@ -2250,31 +3408,57 @@ export class FormsController {
             if (res.ok && Array.isArray(res.data?.options)) {
                 options = res.data.options;
             }
-        } else if (props.lookupDatasourceId && props.lookupTableName) {
-            const paths = resolveDatasourceApiPaths(props.lookupDatasourceId, props.lookupTableName);
-            if (paths) {
-                const [sRes, rRes] = await Promise.all([
-                    this.deps.apiJson(paths.schemaUrl, { skipDisconnectModal: true, isMutation: false }),
-                    this.deps.apiJson(`${paths.rowsUrl}?limit=200`, { skipDisconnectModal: true, isMutation: false })
-                ]);
-                const rows = Array.isArray(rRes.data?.rows) ? rRes.data.rows : [];
-                const valCol = props.lookupValueColumn || sRes.data?.primaryKeyColumns?.[0] || (rows[0] ? Object.keys(rows[0])[0] : "id");
-                const lblCol = props.lookupLabelColumn || sRes.data?.columns?.find(c => c.name !== valCol)?.name || valCol;
-                options = rows.map(r => ({
-                    value: r[valCol] == null ? "" : String(r[valCol]),
-                    label: r[lblCol] == null ? String(r[valCol] ?? "") : `${r[lblCol]} (${r[valCol]})`
-                }));
-            }
         } else if (Array.isArray(widget.options) && widget.options.length > 0) {
             options = widget.options;
         }
 
-        cache[cacheKey] = options;
+        if (!qStr && !isDynamicCode) {
+            cache[cacheKey] = options;
+        }
         return options;
     }
 
     renderLookupOrSelectControl(wrap, widget, ctx, binding, currentVal, isReadOnly, isDisabled, cellEl) {
         const field = widget.fieldName;
+        const lkp = getEffectiveFieldLookup(widget, ctx);
+        const type = String(widget.type || "LOOKUP").toUpperCase();
+
+        if (type === "LOOKUP" && lkp?.allowCustomValue) {
+            const inputRow = document.createElement("div");
+            inputRow.className = "form-widget-input-row";
+            const input = document.createElement("input");
+            input.type = "text";
+            input.className = "form-widget-input";
+            input.value = currentVal == null ? "" : String(currentVal);
+            if (widget.placeholder) input.placeholder = widget.placeholder;
+            input.readOnly = isReadOnly;
+            input.disabled = isDisabled;
+            input.required = Boolean(widget.required);
+            input.setAttribute("aria-label", widget.label || field || "Lookup");
+            if (field) input.dataset.lookupField = field;
+            input.addEventListener("input", () => {
+                if (field) ctx.onFieldChange(field, input.value === "" ? null : input.value);
+            });
+            input.addEventListener("change", () => {
+                if (field) ctx.onFieldCommit?.(field, input.value === "" ? null : input.value, widget);
+            });
+            binding.controlEls.push(input);
+            inputRow.appendChild(input);
+            this.attachLookupPickerToInput({
+                inputEl: input,
+                hostRow: inputRow,
+                wrap,
+                widget,
+                ctx,
+                binding,
+                isReadOnly,
+                isDisabled
+            });
+            wrap.appendChild(inputRow);
+            this.appendInlineErrorEl(wrap, field, ctx, cellEl);
+            return;
+        }
+
         const container = document.createElement("div");
         container.className = "form-widget-lookup-wrap";
 
@@ -2285,17 +3469,10 @@ export class FormsController {
         sel.setAttribute("aria-label", widget.label || field || "Lookup");
         if (field) sel.dataset.lookupField = field;
 
-        const searchInput = document.createElement("input");
-        searchInput.type = "text";
-        searchInput.className = "form-widget-lookup-search hidden";
-        searchInput.placeholder = "Filter options…";
-        searchInput.disabled = isDisabled || isReadOnly;
-
         let loadedOptions = Array.isArray(widget.options) ? [...widget.options] : [];
 
-        const populateSelect = (filterText = "") => {
+        const populateSelect = () => {
             const valNow = field ? ctx.values[field] : currentVal;
-            const needle = filterText.trim().toLowerCase();
             sel.innerHTML = "";
             const blankOpt = document.createElement("option");
             blankOpt.value = "";
@@ -2307,9 +3484,6 @@ export class FormsController {
                 const vStr = optDef.value == null ? "" : String(optDef.value);
                 const lStr = optDef.label || vStr;
                 const isSelected = valNow != null && String(valNow) === vStr;
-                if (needle && !isSelected && !vStr.toLowerCase().includes(needle) && !lStr.toLowerCase().includes(needle)) {
-                    continue;
-                }
                 const opt = document.createElement("option");
                 opt.value = vStr;
                 opt.textContent = lStr;
@@ -2329,27 +3503,22 @@ export class FormsController {
             }
         };
 
-        populateSelect("");
-        searchInput.addEventListener("input", () => populateSelect(searchInput.value));
+        populateSelect();
 
         sel.addEventListener("change", () => {
             if (!field) return;
             const raw = sel.value;
-            if (raw === "") {
-                ctx.onFieldChange(field, null);
-                return;
+            let typed = null;
+            if (raw !== "") {
+                const colMeta = findColumnSchema(ctx.schema, field);
+                const dt = String(colMeta?.datasheetType || "").toUpperCase();
+                typed = (dt === "INTEGER" || dt === "DECIMAL") && !Number.isNaN(Number(raw)) ? Number(raw) : raw;
             }
-            const colMeta = findColumnSchema(ctx.schema, field);
-            const dt = String(colMeta?.datasheetType || "").toUpperCase();
-            if ((dt === "INTEGER" || dt === "DECIMAL") && !Number.isNaN(Number(raw))) {
-                ctx.onFieldChange(field, Number(raw));
-            } else {
-                ctx.onFieldChange(field, raw);
-            }
+            ctx.onFieldChange(field, typed);
+            ctx.onFieldCommit?.(field, typed, widget);
         });
 
         binding.controlEls.push(sel);
-        container.appendChild(searchInput);
         container.appendChild(sel);
         wrap.appendChild(container);
         this.appendInlineErrorEl(wrap, field, ctx, cellEl);
@@ -2360,8 +3529,7 @@ export class FormsController {
                 if (ctx.isStale && ctx.isStale()) return;
                 if (opts.length > 0) {
                     loadedOptions = opts;
-                    searchInput.classList.toggle("hidden", opts.length <= 10);
-                    populateSelect(searchInput.value);
+                    populateSelect();
                 }
             })();
         }
@@ -2519,17 +3687,50 @@ export class FormsController {
             return;
         }
 
-        const qs = new URLSearchParams();
-        qs.set("limit", "200");
-        if (filterPairs.length === 1) {
-            qs.set("filterColumn", filterPairs[0][0]);
-            qs.set("filter", String(filterPairs[0][1]));
-        }
+        let schemaRes;
+        let rowsRes;
+        let remainingFilters = [...filterPairs];
 
-        const [schemaRes, rowsRes] = await Promise.all([
-            this.deps.apiJson(paths.schemaUrl, { skipDisconnectModal: true, isMutation: false }),
-            this.deps.apiJson(`${paths.rowsUrl}?${qs.toString()}`, { skipDisconnectModal: true, isMutation: false })
-        ]);
+        if (isViewDatasource(subDsId)) {
+            const subViewDef = (this.deps.getCellInfo()?.derivedDatasources || [])
+                .find(v => String(v.id || "").toLowerCase() === String(subTable || "").toLowerCase());
+            const subViewParamNames = new Set((subViewDef?.parameters || []).map(p => String(p.name || "").toLowerCase()));
+            const paramValues = {};
+            remainingFilters = [];
+            for (const [k, v] of filterPairs) {
+                const kStr = String(k || "");
+                if (kStr.toLowerCase().startsWith("param.")) {
+                    paramValues[kStr.slice(6)] = v;
+                } else if (subViewParamNames.has(kStr.toLowerCase())) {
+                    paramValues[kStr] = v;
+                } else {
+                    remainingFilters.push([k, v]);
+                }
+            }
+            const schemaUrl = target?.id
+                ? `/api/v1/forms/${encodeURIComponent(target.id)}/resolved-schema${buildViewParamsQueryString(paramValues)}`
+                : paths.schemaUrl;
+            [schemaRes, rowsRes] = await Promise.all([
+                this.deps.apiJson(schemaUrl, { skipDisconnectModal: true, isMutation: false }),
+                this.deps.apiJson(`/api/v1/views/${encodeURIComponent(subTable)}/invoke`, {
+                    method: "POST",
+                    body: JSON.stringify({ paramValues, limit: 200 }),
+                    skipDisconnectModal: true,
+                    isMutation: false
+                })
+            ]);
+        } else {
+            const qs = new URLSearchParams();
+            qs.set("limit", "200");
+            if (remainingFilters.length === 1) {
+                qs.set("filterColumn", remainingFilters[0][0]);
+                qs.set("filter", String(remainingFilters[0][1]));
+            }
+            [schemaRes, rowsRes] = await Promise.all([
+                this.deps.apiJson(paths.schemaUrl, { skipDisconnectModal: true, isMutation: false }),
+                this.deps.apiJson(`${paths.rowsUrl}?${qs.toString()}`, { skipDisconnectModal: true, isMutation: false })
+            ]);
+        }
         if (ctx.isStale && ctx.isStale()) return;
 
         if (!rowsRes.ok) {
@@ -2537,12 +3738,12 @@ export class FormsController {
             return;
         }
 
-        const childSchema = schemaRes.ok ? schemaRes.data : null;
+        const childSchema = schemaRes.ok && !schemaRes.data?.unbound ? schemaRes.data : (rowsRes.data?.schema || null);
         const rawRows = Array.isArray(rowsRes.data?.rows) ? rowsRes.data.rows : [];
-        const matchedRows = filterPairs.length === 0
+        const matchedRows = remainingFilters.length === 0
             ? rawRows
             : rawRows.filter(row =>
-                filterPairs.every(([colName, expected]) =>
+                remainingFilters.every(([colName, expected]) =>
                     normalizeComparableValue(row[colName]) === normalizeComparableValue(expected)
                 )
             );
@@ -2621,15 +3822,12 @@ export class FormsController {
             if (withoutFk.length > 0) displaySpecs = withoutFk;
         }
 
-        // Preload lookup options for any LOOKUP columns
+        // Preload lookup options for any LOOKUP columns (respecting custom FormFieldLookup or NONE)
         const lookupOptsMap = new Map();
         for (const spec of displaySpecs) {
-            if (this.widgetUsesLookup(spec, { ...ctx, schema: childSchema }) || findSchemaLookupForField(childSchema, spec.fieldName)) {
-                const opts = await this.resolveWidgetLookupOptions(
-                    { ...spec, properties: { ...(spec.properties || {}), autoLookup: true } },
-                    { ...ctx, schema: childSchema, values: {} },
-                    childSchema
-                );
+            const subCtx = { ...ctx, form: target, schema: childSchema, values: {} };
+            if (getEffectiveFieldLookup(spec, subCtx, childSchema)) {
+                const opts = await this.resolveWidgetLookupOptions(spec, subCtx, childSchema);
                 if (ctx.isStale && ctx.isStale()) return;
                 lookupOptsMap.set(spec.fieldName.toLowerCase(), opts);
             }
@@ -2721,13 +3919,30 @@ export class FormsController {
                         inp.className = "form-subform-input";
                         inp.dataset.subformField = spec.fieldName;
                         const isNum = wt === "NUMBER_INPUT" || ["INTEGER", "DECIMAL"].includes(String(colMeta?.datasheetType || "").toUpperCase());
+                        const isDate = wt === "DATE_PICKER" || wt === "DATETIME_PICKER";
                         inp.type = isNum ? "number" : (wt === "DATE_PICKER" ? "date" : "text");
                         if (isNum && spec.validation?.step != null) inp.step = String(spec.validation.step);
                         else if (isNum) inp.step = "any";
-                        inp.value = val == null ? "" : (wt === "DATE_PICKER" ? normalizeDateInputValue(val, false) : String(val));
-                        inp.readOnly = cellRo;
+
+                        const syncSubStrVal = (rawV) => {
+                            const sV = rawV == null ? "" : String(rawV);
+                            inp.dataset.rawValue = sV;
+                            if (!isNum && !isDate && isMultiLineText(sV)) {
+                                inp.classList.add("is-multiline");
+                                inp.value = formatMultiLinePreview(sV);
+                                inp.readOnly = true;
+                            } else {
+                                inp.classList.remove("is-multiline");
+                                inp.value = wt === "DATE_PICKER" ? normalizeDateInputValue(rawV, false) : sV;
+                                inp.readOnly = cellRo;
+                            }
+                        };
+                        syncSubStrVal(val);
+
                         inp.addEventListener("input", () => {
+                            if (inp.classList.contains("is-multiline")) return;
                             entry.data[spec.fieldName] = isNum ? (inp.value === "" ? null : Number(inp.value)) : inp.value;
+                            inp.dataset.rawValue = inp.value;
                             entry.dirty = true;
                             tr.classList.add("is-dirty");
                             if (ctx.subformData) {
@@ -2735,7 +3950,59 @@ export class FormsController {
                                 this.updateDynamicFormState(ctx);
                             }
                         });
-                        td.appendChild(inp);
+
+                        if (!isNum && !isDate && typeof this.deps.openTextCellModal === "function") {
+                            const textWrap = document.createElement("div");
+                            textWrap.className = "cell-text-wrap";
+                            textWrap.appendChild(inp);
+                            const openSubPopup = () => {
+                                this.deps.openTextCellModal({
+                                    col: colMeta || { name: spec.label || spec.fieldName, datasheetType: "STRING" },
+                                    value: inp.classList.contains("is-multiline") ? (inp.dataset.rawValue ?? "") : inp.value,
+                                    readOnly: cellRo,
+                                    input: inp,
+                                    title: `${spec.label || spec.fieldName} (Subform Field${cellRo ? " · Read-Only" : ""})`,
+                                    footerHint: cellRo
+                                        ? "Read-only subform field inspection."
+                                        : "Applies edited text back to the subform row (Cmd/Ctrl+S to apply).",
+                                    onApply: (nextVal) => {
+                                        syncSubStrVal(nextVal);
+                                        entry.data[spec.fieldName] = nextVal;
+                                        entry.dirty = true;
+                                        tr.classList.add("is-dirty");
+                                        if (ctx.subformData) {
+                                            ctx.subformData[String(target.id).toLowerCase()] = localRows.map(lr => lr.data);
+                                            this.updateDynamicFormState(ctx);
+                                        }
+                                    }
+                                });
+                            };
+                            const editBtn = document.createElement("button");
+                            editBtn.type = "button";
+                            editBtn.className = "cell-text-edit-btn form-text-edit-btn";
+                            editBtn.title = "Open full text editor (F2)";
+                            editBtn.innerHTML = typeof this.deps.getTextPopupIconSvg === "function"
+                                ? this.deps.getTextPopupIconSvg()
+                                : "⤢";
+                            editBtn.addEventListener("click", (ev) => {
+                                ev.preventDefault();
+                                ev.stopPropagation();
+                                openSubPopup();
+                            });
+                            inp.addEventListener("dblclick", () => {
+                                if (inp.classList.contains("is-multiline")) openSubPopup();
+                            });
+                            inp.addEventListener("keydown", (ev) => {
+                                if (ev.key === "F2" || (ev.altKey && ev.key === "Enter")) {
+                                    ev.preventDefault();
+                                    openSubPopup();
+                                }
+                            });
+                            textWrap.appendChild(editBtn);
+                            td.appendChild(textWrap);
+                        } else {
+                            td.appendChild(inp);
+                        }
                     }
                     tr.appendChild(td);
                 }
@@ -3207,6 +4474,9 @@ export class FormsController {
             if (!this.confirmDiscardDirtyIfNeeded()) return;
             this.setRuntimeRecord(form, 0, { isNew: true });
             this.refreshRuntimeRecordsAndCard();
+            if (this.hasActiveCodeBehind(form)) {
+                await this.dispatchCodeBehindEvent("RECORD_NEW");
+            }
             return;
         }
         if (action === "DUPLICATE") {
@@ -3223,16 +4493,30 @@ export class FormsController {
             this.setRuntimeRecord(form, 0, { isNew: true, valuesOverride: cloned });
             this.refreshRuntimeRecordsAndCard();
             this.setRuntimeStatus("ok", "Cloned record as new unsaved draft.");
+            if (this.hasActiveCodeBehind(form)) {
+                await this.dispatchCodeBehindEvent("RECORD_NEW");
+            }
             return;
         }
         if (action === "RESET") {
-            if (!this.runtimeState.isNewRecord && this.runtimeState.rows[this.runtimeState.recordIndex]) {
+            const wasNew = this.runtimeState.isNewRecord || !this.runtimeState.rows[this.runtimeState.recordIndex];
+            if (!wasNew) {
                 this.setRuntimeRecord(form, this.runtimeState.recordIndex, { isNew: false });
             } else {
                 this.setRuntimeRecord(form, 0, { isNew: true });
             }
             this.refreshRuntimeRecordsAndCard();
             this.setRuntimeStatus("ok", "Form values reset.");
+            if (this.hasActiveCodeBehind(form)) {
+                await this.dispatchCodeBehindEvent(wasNew ? "RECORD_NEW" : "RECORD_CURRENT");
+            }
+            return;
+        }
+        if (action === "CODE_BEHIND") {
+            await this.dispatchCodeBehindEvent("WIDGET_CLICK", {
+                widgetId: widget?.widgetId || null,
+                handlerName: wProps.handlerName || widget?.label || null
+            });
             return;
         }
         if (action === "REFRESH") {
@@ -3356,6 +4640,103 @@ export class FormsController {
                 return;
             }
             this.paintRuntimeValidationErrors({}, null);
+        }
+
+        const useFormWriteEndpoint = isViewDatasource(form.datasourceId)
+            || (Array.isArray(form.writeTargets) && form.writeTargets.some(t => t && t.enabled !== false))
+            || this.hasActiveCodeBehind(form);
+
+        if (useFormWriteEndpoint) {
+            if (action === "DELETE") {
+                if (this.runtimeState.isNewRecord || this.runtimeState.rows.length === 0) return;
+                const pkVal = this.getCurrentRuntimePrimaryKey(form);
+                const ok = window.confirm(`Delete record${pkVal != null ? " " + pkVal : ""} from ${form.title || form.id}?`);
+                if (!ok) return;
+                const res = await this.deps.apiJson(`/api/v1/forms/${encodeURIComponent(form.id)}/records/delete`, {
+                    method: "POST",
+                    body: JSON.stringify({
+                        values: this.runtimeState.values || {},
+                        originalValues: this.runtimeState.baselineValues || {},
+                        primaryKey: pkVal,
+                        viewParams: this.runtimeState.viewParams || {},
+                        subforms: this.runtimeState.subformData || {}
+                    }),
+                    actionLabel: `Delete ${form.id} record`,
+                    isMutation: true
+                });
+                if (!res.ok || res.data?.cancelled) {
+                    if (res.data?.codeBehind) {
+                        await this.applyCodeBehindResponse(res.data.codeBehind, form);
+                    }
+                    const errMsg = res.data?.error || res.data?.reason || res.data?.message || this.deps.formatApiErrorMessage(res.data, res.status);
+                    this.setRuntimeStatus("error", errMsg);
+                    return;
+                }
+                if (form.datasourceId && form.tableName) {
+                    await this.loadBoundDatasourceRecords(form);
+                } else {
+                    this.setRuntimeRecord(form, 0, { isNew: true });
+                }
+                this.refreshRuntimeRecordsAndCard();
+                if (res.data?.codeBehind) {
+                    await this.applyCodeBehindResponse(res.data.codeBehind, form);
+                }
+                if (!res.data?.codeBehind?.message && !res.data?.codeBehind?.error) {
+                    this.setRuntimeStatus("ok", "Record deleted.");
+                }
+                return;
+            }
+
+            if (action === "SUBMIT" || action === "SAVE") {
+                const pkVal = this.getCurrentRuntimePrimaryKey(form);
+                const wasNew = Boolean(this.runtimeState.isNewRecord);
+                const savedIdx = wasNew ? this.runtimeState.rows.length : this.runtimeState.recordIndex;
+                const res = await this.deps.apiJson(`/api/v1/forms/${encodeURIComponent(form.id)}/records/save`, {
+                    method: "POST",
+                    body: JSON.stringify({
+                        isNewRecord: wasNew,
+                        values: this.runtimeState.values || {},
+                        originalValues: this.runtimeState.baselineValues || {},
+                        primaryKey: pkVal,
+                        viewParams: this.runtimeState.viewParams || {},
+                        subforms: this.runtimeState.subformData || {}
+                    }),
+                    actionLabel: `Save ${form.id} record`,
+                    isMutation: true
+                });
+                if (!res.ok || res.data?.cancelled) {
+                    if (res.data?.codeBehind) {
+                        await this.applyCodeBehindResponse(res.data.codeBehind, form);
+                    }
+                    if (res.data?.fieldErrors && typeof res.data.fieldErrors === "object") {
+                        this.runtimeState.fieldErrors = { ...this.runtimeState.fieldErrors, ...res.data.fieldErrors };
+                        this.paintRuntimeValidationErrors(this.runtimeState.fieldErrors, Object.keys(res.data.fieldErrors)[0]);
+                    }
+                    const errMsg = res.data?.error || res.data?.reason || res.data?.message || this.deps.formatApiErrorMessage(res.data, res.status);
+                    this.setRuntimeStatus("error", errMsg);
+                    return;
+                }
+                if (res.data?.values && typeof res.data.values === "object") {
+                    this.runtimeState.values = { ...this.runtimeState.values, ...res.data.values };
+                }
+                if (form.datasourceId && form.tableName) {
+                    await this.loadBoundDatasourceRecords(form);
+                    if (this.runtimeState.rows.length > 0) {
+                        this.setRuntimeRecord(form, Math.min(savedIdx, this.runtimeState.rows.length - 1), { isNew: false });
+                    }
+                } else {
+                    this.runtimeState.baselineValues = cloneFormDef(this.runtimeState.values);
+                    this.recomputeDirtyFlag();
+                }
+                this.refreshRuntimeRecordsAndCard();
+                if (res.data?.codeBehind) {
+                    await this.applyCodeBehindResponse(res.data.codeBehind, form);
+                }
+                if (!res.data?.codeBehind?.message && !res.data?.codeBehind?.error) {
+                    this.setRuntimeStatus("ok", "Record saved.");
+                }
+                return;
+            }
         }
 
         if (!form.datasourceId || !form.tableName) {
@@ -3507,6 +4888,37 @@ export class FormsController {
             void this.refreshBoundColumns();
         });
         e.formEditorPopulateBtn?.addEventListener("click", () => void this.populateGridFromBoundTable());
+        e.formEditorDetectTargetsBtn?.addEventListener("click", () => void this.autoDetectViewWriteTargets({ quiet: false }));
+        e.formEditorAddTargetBtn?.addEventListener("click", () => {
+            this.syncDraftMetadataFromInputs();
+            if (!Array.isArray(this.editorState.draft.writeTargets)) {
+                this.editorState.draft.writeTargets = [];
+            }
+            const nextIdx = this.editorState.draft.writeTargets.length + 1;
+            this.editorState.draft.writeTargets.push({
+                id: `target-${nextIdx}`,
+                datasourceId: "",
+                tableName: "",
+                primaryKeyField: "",
+                primaryKeyColumn: "",
+                fieldMappings: {},
+                allowInsert: true,
+                allowUpdate: true,
+                allowDelete: false,
+                enabled: true
+            });
+            this.renderWriteTargetsEditor();
+        });
+        e.formEditorCbRefreshBtn?.addEventListener("click", () => void this.loadAvailableCodeBehindPlugins());
+        e.formEditorCbInspectBtn?.addEventListener("click", () => void this.inspectFormCodeBehind());
+        e.formEditorCbScaffoldBtn?.addEventListener("click", () => void this.scaffoldFormCodeBehind());
+        e.formEditorCbEditBtn?.addEventListener("click", () => void this.editFormCodeBehindInGit());
+        e.formEditorCbEvents?.addEventListener("change", () => this.syncDraftMetadataFromInputs());
+        e.formEditorCbFields?.addEventListener("change", () => this.syncDraftMetadataFromInputs());
+        document.getElementById("form-editor-cb-events-all-btn")?.addEventListener("click", () => this.setAllCodeBehindCheckboxes(e.formEditorCbEvents, true));
+        document.getElementById("form-editor-cb-events-clear-btn")?.addEventListener("click", () => this.setAllCodeBehindCheckboxes(e.formEditorCbEvents, false));
+        document.getElementById("form-editor-cb-fields-all-btn")?.addEventListener("click", () => this.setAllCodeBehindCheckboxes(e.formEditorCbFields, true));
+        document.getElementById("form-editor-cb-fields-clear-btn")?.addEventListener("click", () => this.setAllCodeBehindCheckboxes(e.formEditorCbFields, false));
 
         e.formEditorUndoBtn?.addEventListener("click", () => this.undoDraft());
         e.formEditorRedoBtn?.addEventListener("click", () => this.redoDraft());
@@ -3660,6 +5072,91 @@ export class FormsController {
         if (e.formEditorRedoBtn) e.formEditorRedoBtn.disabled = this.editorState.redoStack.length === 0;
     }
 
+    getSelectedCodeBehindValues(host, attrName) {
+        if (!host) return [];
+        return Array.from(host.querySelectorAll(`input[type="checkbox"][${attrName}]:checked`))
+            .map(el => el.getAttribute(attrName))
+            .filter(Boolean);
+    }
+
+    getSelectedCodeBehindEvents() {
+        return this.getSelectedCodeBehindValues(this.getEls().formEditorCbEvents, "data-cb-event");
+    }
+
+    getSelectedCodeBehindFields() {
+        return this.getSelectedCodeBehindValues(this.getEls().formEditorCbFields, "data-cb-field");
+    }
+
+    setAllCodeBehindCheckboxes(host, checked) {
+        if (!host) return;
+        for (const box of host.querySelectorAll('input[type="checkbox"]')) {
+            box.checked = Boolean(checked);
+        }
+        this.syncDraftMetadataFromInputs();
+    }
+
+    collectWatchableFormFields() {
+        const fields = [];
+        for (const col of (this.editorState.boundColumns || [])) {
+            if (col?.name) fields.push(col.name);
+        }
+        for (const cell of (this.editorState.draft?.cells || [])) {
+            if (cell?.contentKind === "WIDGET" && cell.widget?.fieldName) {
+                fields.push(cell.widget.fieldName);
+            }
+        }
+        return fields;
+    }
+
+    renderCodeBehindCheckboxList(host, items, selectedItems, attrName, emptyText = "") {
+        if (!host) return;
+        const selected = Array.isArray(selectedItems) ? selectedItems : [];
+        const selectedSet = new Set(selected);
+        const ordered = [];
+        const seen = new Set();
+        for (const raw of [...items, ...selected]) {
+            const val = String(raw || "").trim();
+            if (!val || seen.has(val)) continue;
+            seen.add(val);
+            ordered.push(val);
+        }
+        if (ordered.length === 0) {
+            host.innerHTML = `<div class="form-cb-checklist-empty">${escapeHtmlLocal(emptyText)}</div>`;
+            return;
+        }
+        host.innerHTML = ordered.map(val => {
+            const checked = selectedSet.has(val) ? " checked" : "";
+            return `<label class="form-check" title="${escapeHtmlLocal(val)}"><input type="checkbox" ${attrName}="${escapeHtmlLocal(val)}"${checked}><span>${escapeHtmlLocal(val)}</span></label>`;
+        }).join("");
+    }
+
+    renderCodeBehindEventCheckboxes(selectedEvents = null) {
+        const host = this.getEls().formEditorCbEvents;
+        if (!host) return;
+        const selected = Array.isArray(selectedEvents)
+            ? selectedEvents
+            : (this.editorState.draft?.codeBehind?.subscribedEvents || []);
+        this.renderCodeBehindCheckboxList(host, CODE_BEHIND_EVENTS, selected, "data-cb-event");
+    }
+
+    renderCodeBehindFieldCheckboxes(selectedFields = null) {
+        const host = this.getEls().formEditorCbFields;
+        if (!host) return;
+        const hasExistingBoxes = host.querySelectorAll('input[type="checkbox"][data-cb-field]').length > 0;
+        const selected = Array.isArray(selectedFields)
+            ? selectedFields
+            : (hasExistingBoxes
+                ? this.getSelectedCodeBehindFields()
+                : (this.editorState.draft?.codeBehind?.fieldChangeFields || []));
+        this.renderCodeBehindCheckboxList(
+            host,
+            this.collectWatchableFormFields(),
+            selected,
+            "data-cb-field",
+            "No table columns or field widgets yet."
+        );
+    }
+
     applyDraftMetadataToInputs(d) {
         const e = this.getEls();
         if (!e.formEditorId.readOnly) e.formEditorId.value = d.id || "";
@@ -3673,6 +5170,330 @@ export class FormsController {
         if (e.formEditorPaddingPx) e.formEditorPaddingPx.value = props.paddingPx != null ? String(props.paddingPx) : "";
         if (e.formEditorMaxWidthPx) e.formEditorMaxWidthPx.value = props.maxWidthPx != null ? String(props.maxWidthPx) : "";
         if (e.formEditorRecordLabel) e.formEditorRecordLabel.value = props.recordLabelTemplate || "";
+
+        if (e.formEditorViewParams) {
+            e.formEditorViewParams.value = formatParamsMapOutput(d.viewParameters || {});
+        }
+        this.renderWriteTargetsEditor();
+        this.updateViewEditorSections();
+
+        const cb = d.codeBehind || {};
+        if (e.formEditorCbEnabled) e.formEditorCbEnabled.checked = Boolean(cb.enabled && cb.pluginName);
+        if (e.formEditorCbRuntime) {
+            const rt = cb.runtime || "";
+            e.formEditorCbRuntime.value = Array.from(e.formEditorCbRuntime.options || []).some(o => o.value === rt) ? rt : "";
+        }
+        if (e.formEditorCbPlugin) e.formEditorCbPlugin.value = cb.pluginName || "";
+        if (e.formEditorCbGitRepo) e.formEditorCbGitRepo.value = cb.gitRepo || "";
+        if (e.formEditorCbGitCommit) e.formEditorCbGitCommit.value = cb.gitCommitHash || "";
+        if (e.formEditorCbSourcePath) e.formEditorCbSourcePath.value = cb.sourcePath || "";
+        this.renderCodeBehindEventCheckboxes(Array.isArray(cb.subscribedEvents) ? cb.subscribedEvents : []);
+        this.renderCodeBehindFieldCheckboxes(Array.isArray(cb.fieldChangeFields) ? cb.fieldChangeFields : []);
+        if (e.formEditorCbConfig) {
+            e.formEditorCbConfig.value = (cb.config && Object.keys(cb.config).length > 0)
+                ? JSON.stringify(cb.config, null, 2)
+                : "";
+        }
+        if (e.formEditorCbInfo) e.formEditorCbInfo.textContent = "";
+    }
+
+    updateViewEditorSections() {
+        const e = this.getEls();
+        const dsId = e.formEditorDs?.value || this.editorState.draft?.datasourceId || "";
+        const tbl = e.formEditorTable?.value || this.editorState.draft?.tableName || "";
+        const isView = isViewDatasource(dsId);
+        const hasTargets = Array.isArray(this.editorState.draft?.writeTargets) && this.editorState.draft.writeTargets.length > 0;
+        if (e.formEditorViewOptions) {
+            e.formEditorViewOptions.classList.toggle("hidden", !isView);
+        }
+        if (e.formEditorWriteTargetsDetails) {
+            e.formEditorWriteTargetsDetails.classList.toggle("hidden", !isView && !hasTargets);
+            if (isView && hasTargets) {
+                e.formEditorWriteTargetsDetails.open = true;
+            }
+        }
+        if (e.formEditorViewSummary) {
+            if (!isView || !tbl) {
+                e.formEditorViewSummary.textContent = "";
+            } else {
+                const viewDef = (this.deps.getCellInfo()?.derivedDatasources || [])
+                    .find(v => String(v.id || "").toLowerCase() === String(tbl).toLowerCase());
+                const vm = this.editorState.boundViewMeta;
+                const parts = [];
+                if (viewDef?.kind) parts.push(viewDef.kind);
+                if (viewDef?.materialized) parts.push("Materialized");
+                else parts.push("Live");
+                const pCount = (viewDef?.parameters || []).length;
+                parts.push(pCount > 0 ? `${pCount} parameter${pCount === 1 ? "" : "s"}` : "No parameters");
+                if (vm?.editable) parts.push("View-native writable");
+                e.formEditorViewSummary.textContent = parts.join(" · ");
+            }
+        }
+    }
+
+    renderWriteTargetsEditor() {
+        const host = this.getEls().formEditorWriteTargetsList;
+        if (!host) return;
+        const targets = Array.isArray(this.editorState.draft?.writeTargets) ? this.editorState.draft.writeTargets : [];
+        const dsEntries = getAllDatasourceEntries(this.deps.getCellInfo());
+        host.innerHTML = "";
+        if (targets.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "form-hint";
+            empty.textContent = "No write targets configured. Click Auto-Detect Targets or + Add Target to make View fields writable.";
+            host.appendChild(empty);
+            return;
+        }
+        targets.forEach((wt, idx) => {
+            const card = document.createElement("div");
+            card.className = "form-write-target-card";
+            card.dataset.targetIdx = String(idx);
+            const curDs = wt.datasourceId || "";
+            const mapStr = formatFieldMappingLines(wt.fieldMappings || {});
+            card.innerHTML = `
+                <div class="form-row-between" style="margin-bottom:6px;">
+                    <strong style="font-size:12px;">Target #${idx + 1} (${escapeHtmlLocal(wt.id || (wt.datasourceId ? wt.datasourceId + "." + wt.tableName : "new"))})</strong>
+                    <button type="button" class="btn-danger-mini form-wt-remove-btn">Remove</button>
+                </div>
+                <div class="form-grid-3-eq">
+                    <label class="form-field"><span>Target Datasource</span>
+                        <select class="form-wt-ds">
+                            <option value="">— Select —</option>
+                            ${dsEntries.map(de => `<option value="${escapeHtmlLocal(de.id)}"${curDs.toLowerCase() === de.id.toLowerCase() ? " selected" : ""}>${escapeHtmlLocal(de.label)}</option>`).join("")}
+                        </select>
+                    </label>
+                    <label class="form-field"><span>Target Table</span>
+                        <input type="text" class="form-wt-table" value="${escapeHtmlLocal(wt.tableName || "")}" placeholder="TableName">
+                    </label>
+                    <label class="form-field"><span>Target ID</span>
+                        <input type="text" class="form-wt-id" value="${escapeHtmlLocal(wt.id || "")}" placeholder="auto">
+                    </label>
+                </div>
+                <div class="form-grid" style="margin-top:6px;">
+                    <label class="form-field"><span>Form PK Field</span>
+                        <input type="text" class="form-wt-pk-field" value="${escapeHtmlLocal(wt.primaryKeyField || "")}" placeholder="id">
+                    </label>
+                    <label class="form-field"><span>Target PK Column</span>
+                        <input type="text" class="form-wt-pk-col" value="${escapeHtmlLocal(wt.primaryKeyColumn || "")}" placeholder="id">
+                    </label>
+                </div>
+                <label class="form-field" style="margin-top:6px;"><span>Field Mappings (<code>formField=targetCol</code> per line)</span>
+                    <textarea class="form-wt-mappings form-code-textarea" rows="2" spellcheck="false" placeholder="id=id&#10;name=name">${escapeHtmlLocal(mapStr)}</textarea>
+                </label>
+                <div class="form-grid-4" style="margin-top:6px;">
+                    <label class="form-check"><input type="checkbox" class="form-wt-enabled"${wt.enabled !== false ? " checked" : ""}><span>Enabled</span></label>
+                    <label class="form-check"><input type="checkbox" class="form-wt-insert"${wt.allowInsert !== false ? " checked" : ""}><span>Insert</span></label>
+                    <label class="form-check"><input type="checkbox" class="form-wt-update"${wt.allowUpdate !== false ? " checked" : ""}><span>Update</span></label>
+                    <label class="form-check"><input type="checkbox" class="form-wt-delete"${wt.allowDelete ? " checked" : ""}><span>Delete</span></label>
+                </div>
+            `;
+            card.querySelector(".form-wt-remove-btn")?.addEventListener("click", () => {
+                this.syncWriteTargetsFromDom();
+                this.editorState.draft.writeTargets.splice(idx, 1);
+                this.renderWriteTargetsEditor();
+                this.updateViewEditorSections();
+            });
+            card.querySelectorAll("input, select, textarea").forEach(ctrl => {
+                ctrl.addEventListener("change", () => this.syncWriteTargetsFromDom());
+            });
+            host.appendChild(card);
+        });
+    }
+
+    syncWriteTargetsFromDom() {
+        const host = this.getEls().formEditorWriteTargetsList;
+        if (!host) return;
+        const cards = host.querySelectorAll(".form-write-target-card");
+        if (cards.length === 0 && (!this.editorState.draft.writeTargets || this.editorState.draft.writeTargets.length === 0)) {
+            return;
+        }
+        if (cards.length === 0) return;
+        const out = [];
+        cards.forEach(card => {
+            const ds = (card.querySelector(".form-wt-ds")?.value || "").trim();
+            const tbl = (card.querySelector(".form-wt-table")?.value || "").trim();
+            if (!ds || !tbl) return;
+            const customId = (card.querySelector(".form-wt-id")?.value || "").trim();
+            out.push({
+                id: customId || `${ds}.${tbl}`,
+                datasourceId: ds,
+                tableName: tbl,
+                primaryKeyField: (card.querySelector(".form-wt-pk-field")?.value || "").trim() || null,
+                primaryKeyColumn: (card.querySelector(".form-wt-pk-col")?.value || "").trim() || null,
+                fieldMappings: parseFieldMappingLines(card.querySelector(".form-wt-mappings")?.value || ""),
+                enabled: Boolean(card.querySelector(".form-wt-enabled")?.checked),
+                allowInsert: Boolean(card.querySelector(".form-wt-insert")?.checked),
+                allowUpdate: Boolean(card.querySelector(".form-wt-update")?.checked),
+                allowDelete: Boolean(card.querySelector(".form-wt-delete")?.checked)
+            });
+        });
+        this.editorState.draft.writeTargets = out;
+    }
+
+    async autoDetectViewWriteTargets({ quiet = false } = {}) {
+        const dsId = this.getEls().formEditorDs?.value || this.editorState.draft?.datasourceId;
+        const viewId = this.getEls().formEditorTable?.value || this.editorState.draft?.tableName;
+        if (!isViewDatasource(dsId) || !viewId) {
+            if (!quiet) this.setEditorError("Select a View datasource (views) and View first.");
+            return [];
+        }
+        const res = await this.deps.apiJson(`/api/v1/forms/view-write-targets?viewId=${encodeURIComponent(viewId)}`, {
+            actionLabel: `Detect write targets for View ${viewId}`,
+            skipDisconnectModal: quiet,
+            isMutation: false
+        });
+        if (!res.ok) {
+            if (!quiet) this.setEditorError(this.deps.formatApiErrorMessage(res.data, res.status));
+            return [];
+        }
+        this.editorState.boundViewMeta = res.data;
+        const detected = Array.isArray(res.data?.targets) ? res.data.targets : [];
+        this.editorState.draft.writeTargets = detected;
+        this.renderWriteTargetsEditor();
+        this.updateViewEditorSections();
+        return detected;
+    }
+
+    async loadAvailableCodeBehindPlugins() {
+        const e = this.getEls();
+        const res = await this.deps.apiJson("/api/v1/forms/code-behind/plugins", {
+            actionLabel: "Load form code-behind plugins",
+            skipDisconnectModal: true,
+            isMutation: false
+        });
+        if (!res.ok) {
+            if (e.formEditorCbInfo) {
+                e.formEditorCbInfo.textContent = this.deps.formatApiErrorMessage(res.data, res.status);
+            }
+            return [];
+        }
+        const plugins = Array.isArray(res.data?.plugins) ? res.data.plugins : [];
+        if (e.formEditorCbPluginList) {
+            e.formEditorCbPluginList.innerHTML = plugins
+                .map(p => `<option value="${escapeHtmlLocal(p.pluginName)}">${escapeHtmlLocal(p.runtime || "")}${p.description ? " — " + escapeHtmlLocal(p.description) : ""}</option>`)
+                .join("");
+        }
+        if (e.formEditorCbInfo) {
+            e.formEditorCbInfo.textContent = plugins.length === 0
+                ? "No FormCodeBehindPlugin plugins discovered yet."
+                : `Discovered ${plugins.length} plugin(s): ${plugins.map(p => `${p.pluginName} [${p.runtime || "jvm"}]`).join(", ")}`;
+        }
+        return plugins;
+    }
+
+    async inspectFormCodeBehind() {
+        const e = this.getEls();
+        this.syncDraftMetadataFromInputs();
+        const cb = this.editorState.draft.codeBehind || {};
+        const pluginName = (e.formEditorCbPlugin?.value || cb.pluginName || "").trim();
+        const runtime = (e.formEditorCbRuntime?.value || cb.runtime || "").trim() || null;
+        const gitRepo = (e.formEditorCbGitRepo?.value || cb.gitRepo || "").trim() || null;
+        const gitCommitHash = (e.formEditorCbGitCommit?.value || cb.gitCommitHash || "").trim() || null;
+        if (!pluginName) {
+            if (e.formEditorCbInfo) e.formEditorCbInfo.textContent = "Enter or select a Plugin Name to inspect.";
+            return;
+        }
+        const formId = this.editorState.editingId || this.editorState.draft.id;
+        if (formId) {
+            const res = await this.deps.apiJson(`/api/v1/forms/${encodeURIComponent(formId)}/code-behind/describe`, {
+                method: "POST",
+                body: JSON.stringify({ pluginName, runtime, gitRepo, gitCommitHash }),
+                actionLabel: `Describe ${pluginName}`,
+                skipDisconnectModal: true,
+                isMutation: false
+            });
+            if (res.ok && res.data) {
+                const lines = [];
+                if (res.data.description) lines.push(res.data.description);
+                if (Array.isArray(res.data.supportedEvents) && res.data.supportedEvents.length > 0) {
+                    lines.push(`Events: ${res.data.supportedEvents.join(", ")}`);
+                }
+                if (Array.isArray(res.data.handlers) && res.data.handlers.length > 0) {
+                    lines.push(`Handlers: ${res.data.handlers.join(", ")}`);
+                }
+                if (e.formEditorCbInfo) {
+                    e.formEditorCbInfo.textContent = lines.length > 0 ? lines.join("\n") : JSON.stringify(res.data, null, 2);
+                }
+                return;
+            }
+        }
+        const plugins = await this.loadAvailableCodeBehindPlugins();
+        const match = plugins.find(p => String(p.pluginName || "").toLowerCase() === pluginName.toLowerCase());
+        if (match && e.formEditorCbInfo) {
+            const lines = [];
+            if (match.description) lines.push(match.description);
+            if (Array.isArray(match.supportedEvents) && match.supportedEvents.length > 0) {
+                lines.push(`Events: ${match.supportedEvents.join(", ")}`);
+            }
+            if (Array.isArray(match.handlers) && match.handlers.length > 0) {
+                lines.push(`Handlers: ${match.handlers.join(", ")}`);
+            }
+            e.formEditorCbInfo.textContent = lines.join("\n") || `${match.pluginName} (${match.runtime})`;
+        } else if (e.formEditorCbInfo) {
+            e.formEditorCbInfo.textContent = `Plugin '${pluginName}' not found (save form first to inspect Git artifacts).`;
+        }
+    }
+
+    async scaffoldFormCodeBehind() {
+        const e = this.getEls();
+        this.syncDraftMetadataFromInputs();
+        const formId = this.editorState.editingId || this.editorState.draft.id;
+        if (!formId) {
+            if (e.formEditorCbInfo) e.formEditorCbInfo.textContent = "Enter and Save the form first before scaffolding code-behind.";
+            return;
+        }
+        const rtVal = (e.formEditorCbRuntime?.value || "").toLowerCase();
+        const language = rtVal.includes("python") ? "python" : (rtVal === "js" ? "js" : "java");
+        const pluginName = (e.formEditorCbPlugin?.value || "").trim() || null;
+        const gitRepo = (e.formEditorCbGitRepo?.value || "").trim() || null;
+        const filePath = (e.formEditorCbSourcePath?.value || "").trim() || null;
+        const commitToGit = Boolean(gitRepo);
+        const buildArtifact = Boolean(gitRepo && language === "java");
+
+        const res = await this.deps.apiJson(`/api/v1/forms/${encodeURIComponent(formId)}/code-behind/scaffold`, {
+            method: "POST",
+            body: JSON.stringify({ language, pluginName, gitRepo, filePath, commitToGit, buildArtifact }),
+            actionLabel: `Scaffold code-behind for ${formId}`,
+            skipDisconnectModal: true,
+            isMutation: commitToGit
+        });
+        if (!res.ok) {
+            if (e.formEditorCbInfo) {
+                e.formEditorCbInfo.textContent = res.status === 404
+                    ? `Save form '${formId}' first before scaffolding code-behind.`
+                    : this.deps.formatApiErrorMessage(res.data, res.status);
+            }
+            return;
+        }
+        const d = res.data || {};
+        if (e.formEditorCbEnabled) e.formEditorCbEnabled.checked = true;
+        if (d.pluginName && e.formEditorCbPlugin) e.formEditorCbPlugin.value = d.pluginName;
+        if (d.filePath && e.formEditorCbSourcePath) e.formEditorCbSourcePath.value = d.filePath;
+        if (d.gitCommitHash && e.formEditorCbGitCommit) e.formEditorCbGitCommit.value = d.gitCommitHash;
+        if (d.runtime && e.formEditorCbRuntime && Array.from(e.formEditorCbRuntime.options || []).some(o => o.value === d.runtime)) {
+            e.formEditorCbRuntime.value = d.runtime;
+        }
+        this.syncDraftMetadataFromInputs();
+        if (e.formEditorCbInfo) {
+            e.formEditorCbInfo.textContent = d.gitCommitHash
+                ? `Scaffolded & committed '${d.pluginName}' to ${d.gitRepo}/${d.filePath} (${d.gitCommitHash.slice(0, 8)}).\n`
+                : `Generated ${d.language} template for '${d.pluginName}' (${d.filePath}):\n${d.code || ""}`;
+        }
+    }
+
+    async editFormCodeBehindInGit() {
+        const e = this.getEls();
+        const repo = (e.formEditorCbGitRepo?.value || "").trim();
+        const path = (e.formEditorCbSourcePath?.value || "").trim();
+        if (!repo || !path) {
+            if (e.formEditorCbInfo) {
+                e.formEditorCbInfo.textContent = "Specify both Git Repo and Source File Path first (or click Scaffold Code with a Git Repo).";
+            }
+            return;
+        }
+        if (typeof this.deps.openGitFileEditorByPath === "function") {
+            await this.deps.openGitFileEditorByPath(repo, path);
+        }
     }
 
     openEditor(existingForm = null) {
@@ -3931,28 +5752,38 @@ export class FormsController {
     async refreshBoundColumns() {
         const dsId = this.getEls().formEditorDs?.value;
         const tbl = this.getEls().formEditorTable?.value;
+        this.updateViewEditorSections();
         if (!dsId || !tbl) {
             this.editorState.boundSchema = null;
             this.editorState.boundColumns = [];
+            this.editorState.boundViewMeta = null;
             this.editorState.relatedTables = [];
+            this.updateViewEditorSections();
             if (this.editorState.mode === "VISUAL") {
                 this.renderDesignerPalette();
                 this.renderCellInspector();
+                this.renderCodeBehindFieldCheckboxes();
             }
             return;
         }
         const paths = resolveDatasourceApiPaths(dsId, tbl);
         if (!paths) return;
-        const [schemaRes, relRes] = await Promise.all([
+        const [schemaRes, relRes, viewMetaRes] = await Promise.all([
             this.deps.apiJson(paths.schemaUrl, { actionLabel: `Inspect ${dsId}/${tbl}`, isMutation: false }),
-            this.deps.apiJson(`/api/v1/forms/related-tables?datasourceId=${encodeURIComponent(dsId)}&tableName=${encodeURIComponent(tbl)}`, { skipDisconnectModal: true, isMutation: false })
+            this.deps.apiJson(`/api/v1/forms/related-tables?datasourceId=${encodeURIComponent(dsId)}&tableName=${encodeURIComponent(tbl)}`, { skipDisconnectModal: true, isMutation: false }),
+            isViewDatasource(dsId)
+                ? this.deps.apiJson(`/api/v1/forms/view-write-targets?viewId=${encodeURIComponent(tbl)}`, { skipDisconnectModal: true, isMutation: false })
+                : Promise.resolve({ ok: false, data: null })
         ]);
         this.editorState.boundSchema = schemaRes.ok ? schemaRes.data : null;
         this.editorState.boundColumns = schemaRes.ok && Array.isArray(schemaRes.data?.columns) ? schemaRes.data.columns : [];
         this.editorState.relatedTables = relRes.ok && Array.isArray(relRes.data?.relatedTables) ? relRes.data.relatedTables : [];
+        this.editorState.boundViewMeta = viewMetaRes.ok ? viewMetaRes.data : null;
+        this.updateViewEditorSections();
         if (this.editorState.mode === "VISUAL") {
             this.renderDesignerPalette();
             this.renderCellInspector();
+            this.renderCodeBehindFieldCheckboxes();
         }
     }
 
@@ -4005,6 +5836,9 @@ export class FormsController {
         this.pushUndoSnapshot();
 
         const draft = this.editorState.draft;
+        if (isViewDatasource(dsId) && (!draft.writeTargets || draft.writeTargets.length === 0)) {
+            await this.autoDetectViewWriteTargets({ quiet: true });
+        }
         if (!draft.id) {
             draft.id = `${sanitizeIdFragment(tbl)}-form`;
             this.getEls().formEditorId.value = draft.id;
@@ -4184,6 +6018,45 @@ export class FormsController {
             else delete props.recordLabelTemplate;
         }
         d.properties = props;
+
+        if (e.formEditorViewParams) {
+            d.viewParameters = parseParamsMapInput(e.formEditorViewParams.value);
+        }
+        this.syncWriteTargetsFromDom();
+
+        if (e.formEditorCbPlugin || e.formEditorCbEnabled) {
+            const enabled = Boolean(e.formEditorCbEnabled?.checked);
+            const pluginName = (e.formEditorCbPlugin?.value || "").trim() || null;
+            const runtime = (e.formEditorCbRuntime?.value || "").trim() || null;
+            const gitRepo = (e.formEditorCbGitRepo?.value || "").trim() || null;
+            const gitCommitHash = (e.formEditorCbGitCommit?.value || "").trim() || null;
+            const sourcePath = (e.formEditorCbSourcePath?.value || "").trim() || null;
+            const subscribedEvents = this.getSelectedCodeBehindEvents();
+            const fieldChangeFields = this.getSelectedCodeBehindFields();
+            let config = {};
+            const cfgRaw = (e.formEditorCbConfig?.value || "").trim();
+            if (cfgRaw) {
+                try {
+                    const parsed = JSON.parse(cfgRaw);
+                    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) config = parsed;
+                } catch { /* preserve invalid text in UI until fixed */ }
+            }
+            if (enabled || pluginName || gitRepo || sourcePath) {
+                d.codeBehind = {
+                    enabled,
+                    pluginName,
+                    runtime,
+                    gitRepo,
+                    gitCommitHash,
+                    sourcePath,
+                    subscribedEvents,
+                    fieldChangeFields,
+                    config
+                };
+            } else {
+                d.codeBehind = null;
+            }
+        }
     }
 
     setSingleSelection(row, col) {
@@ -4240,6 +6113,7 @@ export class FormsController {
         this.renderGridCanvas();
         this.updateSelectionToolbar();
         this.renderCellInspector();
+        this.renderCodeBehindFieldCheckboxes();
     }
 
     renderDesignerPalette() {
@@ -5294,7 +7168,26 @@ export class FormsController {
             : "";
 
         const wType = String(w.type || "TEXT_INPUT").toUpperCase();
-        const lkpMode = wp.lookupDatasourceId ? "TABLE" : (wp.autoLookup ? "AUTO" : "STATIC");
+        const lkpObj = w.lookup || (wp.lookupDatasourceId ? {
+            sourceType: "TABLE",
+            allowCustomValue: false,
+            targetDatasourceId: wp.lookupDatasourceId,
+            targetTable: wp.lookupTableName,
+            valueColumn: wp.lookupValueColumn || null,
+            displayColumns: wp.lookupLabelColumn ? [wp.lookupLabelColumn] : []
+        } : { sourceType: "AUTO", allowCustomValue: false });
+        const lkpMode = String(lkpObj.sourceType || "AUTO").toUpperCase();
+        const lkpAllowCustom = Boolean(lkpObj.allowCustomValue);
+        const lkpStaticText = Array.isArray(lkpObj.staticOptions)
+            ? lkpObj.staticOptions.map(o => (o.label && o.label !== o.value) ? `${o.value}:${o.label}` : String(o.value ?? "")).join("\n")
+            : "";
+        const lkpDispCols = Array.isArray(lkpObj.displayColumns) ? lkpObj.displayColumns.join(", ") : "";
+        const schemaLkpInfo = w.fieldName && this.editorState.boundSchema
+            ? findSchemaLookupForField(this.editorState.boundSchema, w.fieldName)
+            : null;
+        const autoLookupSummary = schemaLkpInfo
+            ? `Inherited datasource lookup: ${schemaLkpInfo.targetDatasourceId || "self"} / ${schemaLkpInfo.targetTable || "?"} (${schemaLkpInfo.valueColumn || "id"})`
+            : "No datasource lookup defined on this column.";
 
         inspector.innerHTML = `
             <div class="subpanel-header-row" style="margin-bottom:0;">
@@ -5390,39 +7283,89 @@ export class FormsController {
                         </div>
                     </div>
 
-                    <div class="form-insp-ctx${(wType === "LOOKUP" || wType === "SELECT" || wType === "RADIO_GROUP") ? "" : " hidden"}" data-ctx-types="LOOKUP SELECT RADIO_GROUP">
-                        <div class="form-grid">
+                    <details id="cell-insp-lookup-details" class="form-inspector-details form-insp-ctx${isFieldWidgetBindable(wType) ? "" : " hidden"}" data-ctx-types="TEXT_INPUT TEXT_AREA NUMBER_INPUT SELECT LOOKUP RADIO_GROUP UUID_INPUT DATE_PICKER DATETIME_PICKER CHECKBOX TOGGLE SLIDER RATING"${(wType === "LOOKUP" || lkpMode !== "AUTO" || lkpAllowCustom) ? " open" : ""}>
+                        <summary>Field Lookup</summary>
+                        <div class="form-grid" style="margin-top:6px;">
                             <label class="form-field">
-                                <span>Options Source</span>
-                                <select id="cell-insp-lkp-mode">
-                                    <option value="STATIC"${lkpMode === "STATIC" ? " selected" : ""}>Static Options</option>
-                                    <option value="AUTO"${lkpMode === "AUTO" ? " selected" : ""}>Schema FK / Auto Lookup</option>
-                                    <option value="TABLE"${lkpMode === "TABLE" ? " selected" : ""}>Custom Datasource Table</option>
+                                <span>Lookup Source</span>
+                                <select id="cell-insp-lookup-mode">
+                                    <option value="AUTO"${lkpMode === "AUTO" ? " selected" : ""}>AUTO (Inherit datasource lookup)</option>
+                                    <option value="NONE"${lkpMode === "NONE" ? " selected" : ""}>NONE (Disable datasource lookup)</option>
+                                    <option value="STATIC"${lkpMode === "STATIC" ? " selected" : ""}>STATIC (Custom option list)</option>
+                                    <option value="TABLE"${lkpMode === "TABLE" ? " selected" : ""}>TABLE (Datasource table)</option>
+                                    <option value="CODE"${lkpMode === "CODE" ? " selected" : ""}>CODE (Polyglot plugin)</option>
                                 </select>
                             </label>
-                            <label class="form-field">
-                                <span>Lookup Datasource</span>
-                                <select id="cell-insp-lkp-ds">
-                                    <option value="">— Select —</option>
-                                    ${dsEntries.map(e => `<option value="${escapeHtmlLocal(e.id)}"${String(wp.lookupDatasourceId || "").toLowerCase() === e.id.toLowerCase() ? " selected" : ""}>${escapeHtmlLocal(e.label)}</option>`).join("")}
-                                </select>
+                            <label class="form-check" style="margin-top:18px;">
+                                <input id="cell-insp-lookup-allow-custom" type="checkbox"${lkpAllowCustom ? " checked" : ""}>
+                                <span>Allow custom values</span>
                             </label>
                         </div>
-                        <div class="form-grid-3">
+                        <div id="cell-insp-lookup-auto-hint" class="form-hint${lkpMode === "AUTO" ? "" : " hidden"}" data-lkp-panel="AUTO" style="margin-top:4px;">${escapeHtmlLocal(autoLookupSummary)}</div>
+                        <div class="${lkpMode === "STATIC" ? "" : "hidden"}" data-lkp-panel="STATIC" style="margin-top:6px;">
                             <label class="form-field">
-                                <span>Lookup Table</span>
-                                <input id="cell-insp-lkp-table" type="text" value="${escapeHtmlLocal(wp.lookupTableName || "")}" placeholder="Locations">
-                            </label>
-                            <label class="form-field">
-                                <span>Value Col</span>
-                                <input id="cell-insp-lkp-valcol" type="text" value="${escapeHtmlLocal(wp.lookupValueColumn || "")}" placeholder="id">
-                            </label>
-                            <label class="form-field">
-                                <span>Label Col</span>
-                                <input id="cell-insp-lkp-lblcol" type="text" value="${escapeHtmlLocal(wp.lookupLabelColumn || "")}" placeholder="name">
+                                <span>Static Lookup Options (<code>value:Label</code> per line)</span>
+                                <textarea id="cell-insp-lookup-static" rows="3" placeholder="OPT1:Option One&#10;OPT2:Option Two">${escapeHtmlLocal(lkpStaticText)}</textarea>
                             </label>
                         </div>
-                    </div>
+                        <div class="${lkpMode === "TABLE" ? "" : "hidden"}" data-lkp-panel="TABLE" style="margin-top:6px;">
+                            <div class="form-grid">
+                                <label class="form-field">
+                                    <span>Target Datasource</span>
+                                    <select id="cell-insp-lookup-ds">
+                                        <option value="">— Select —</option>
+                                        ${dsEntries.map(e => `<option value="${escapeHtmlLocal(e.id)}"${String(lkpObj.targetDatasourceId || "").toLowerCase() === e.id.toLowerCase() ? " selected" : ""}>${escapeHtmlLocal(e.label)}</option>`).join("")}
+                                    </select>
+                                </label>
+                                <label class="form-field">
+                                    <span>Target Table</span>
+                                    <input id="cell-insp-lookup-table" type="text" value="${escapeHtmlLocal(lkpObj.targetTable || "")}" placeholder="Locations">
+                                </label>
+                            </div>
+                            <div class="form-grid">
+                                <label class="form-field">
+                                    <span>Value Column</span>
+                                    <input id="cell-insp-lookup-valcol" type="text" value="${escapeHtmlLocal(lkpObj.valueColumn || "")}" placeholder="id">
+                                </label>
+                                <label class="form-field">
+                                    <span>Display Columns (comma-separated)</span>
+                                    <input id="cell-insp-lookup-dispcols" type="text" value="${escapeHtmlLocal(lkpDispCols)}" placeholder="name, code">
+                                </label>
+                            </div>
+                        </div>
+                        <div class="${lkpMode === "CODE" ? "" : "hidden"}" data-lkp-panel="CODE" style="margin-top:6px;">
+                            <div class="form-grid">
+                                <label class="form-field">
+                                    <span>Lookup Plugin Name</span>
+                                    <input id="cell-insp-lookup-plugin" type="text" value="${escapeHtmlLocal(lkpObj.pluginName || "")}" placeholder="custom-lookup">
+                                </label>
+                                <label class="form-field">
+                                    <span>Runtime</span>
+                                    <select id="cell-insp-lookup-runtime">
+                                        <option value=""${!lkpObj.runtime ? " selected" : ""}>Auto</option>
+                                        <option value="jvm-inprocess"${lkpObj.runtime === "jvm-inprocess" ? " selected" : ""}>Java (In-Process)</option>
+                                        <option value="jvm-container"${lkpObj.runtime === "jvm-container" ? " selected" : ""}>Java (Container)</option>
+                                        <option value="python"${lkpObj.runtime === "python" ? " selected" : ""}>Python</option>
+                                        <option value="js"${lkpObj.runtime === "js" ? " selected" : ""}>JavaScript / Node.js</option>
+                                    </select>
+                                </label>
+                            </div>
+                            <div class="form-grid">
+                                <label class="form-field">
+                                    <span>Git Repo (optional)</span>
+                                    <input id="cell-insp-lookup-git-repo" type="text" value="${escapeHtmlLocal(lkpObj.gitRepo || "")}">
+                                </label>
+                                <label class="form-field">
+                                    <span>Git Commit Hash</span>
+                                    <input id="cell-insp-lookup-git-commit" type="text" value="${escapeHtmlLocal(lkpObj.gitCommitHash || "")}">
+                                </label>
+                            </div>
+                        </div>
+                        <div class="form-grid-toolbar" style="margin-top:6px;">
+                            <button id="cell-insp-lookup-test-btn" type="button" class="btn-mini">Test Lookup</button>
+                            <span id="cell-insp-lookup-preview" class="form-hint"></span>
+                        </div>
+                    </details>
 
                     <div class="form-insp-ctx${wType === "BUTTON" ? "" : " hidden"}" data-ctx-types="BUTTON">
                         <div class="form-grid">
@@ -5451,6 +7394,10 @@ export class FormsController {
                                 <input id="cell-insp-btn-setfields" type="text" value="${escapeHtmlLocal(wp.setFields ? JSON.stringify(wp.setFields) : "")}" placeholder='{"status":"APPROVED"}'>
                             </label>
                         </div>
+                        <label class="form-field">
+                            <span>Code-Behind Handler (for CODE_BEHIND)</span>
+                            <input id="cell-insp-btn-handler" type="text" value="${escapeHtmlLocal(wp.handlerName || "")}" placeholder="btnCalculate_Click">
+                        </label>
                     </div>
 
                     <div class="form-insp-ctx${wType === "LABEL" ? "" : " hidden"}" data-ctx-types="LABEL">
@@ -5647,6 +7594,35 @@ export class FormsController {
                 this.applyInspectorToDraft(r, c, { silent: true, rerenderInspector: false });
             }
         });
+        const updateLookupPanels = () => {
+            const curMode = String(document.getElementById("cell-insp-lookup-mode")?.value || "AUTO").toUpperCase();
+            inspector.querySelectorAll("[data-lkp-panel]").forEach(panel => {
+                panel.classList.toggle("hidden", panel.getAttribute("data-lkp-panel") !== curMode);
+            });
+        };
+        document.getElementById("cell-insp-lookup-mode")?.addEventListener("change", () => {
+            updateLookupPanels();
+        });
+        document.getElementById("cell-insp-lookup-test-btn")?.addEventListener("click", () => {
+            void (async () => {
+                this.applyInspectorToDraft(r, c, { silent: true, rerenderInspector: false });
+                const previewEl = document.getElementById("cell-insp-lookup-preview");
+                const updatedCell = (this.editorState.draft.cells || []).find(cell => cell.row === r && cell.column === c);
+                const updatedWidget = updatedCell?.widget;
+                if (!updatedWidget) return;
+                const opts = await this.resolveWidgetLookupOptions(
+                    updatedWidget,
+                    { form: this.editorState.draft, schema: this.editorState.boundSchema, values: {}, lookupCache: {} },
+                    this.editorState.boundSchema
+                );
+                if (previewEl) {
+                    previewEl.textContent = opts.length === 0
+                        ? "0 options returned."
+                        : `${opts.length} option(s): ${opts.slice(0, 4).map(o => o.label || o.value).join(", ")}${opts.length > 4 ? "…" : ""}`;
+                }
+            })();
+        });
+
         widgetTypeSel?.addEventListener("change", () => {
             updateContextualSections();
             this.applyInspectorToDraft(r, c, { silent: true, rerenderInspector: false });
@@ -5781,24 +7757,48 @@ export class FormsController {
                     delete properties.prefix;
                 }
             }
-            if (widgetType === "LOOKUP" || widgetType === "SELECT" || widgetType === "RADIO_GROUP") {
-                const lkpMode = document.getElementById("cell-insp-lkp-mode")?.value || "STATIC";
+            let lookup = null;
+            if (isFieldWidgetBindable(widgetType)) {
+                const lkpMode = String(document.getElementById("cell-insp-lookup-mode")?.value || "AUTO").toUpperCase();
+                const allowCustom = Boolean(document.getElementById("cell-insp-lookup-allow-custom")?.checked);
+                delete properties.lookupDatasourceId;
+                delete properties.lookupTableName;
+                delete properties.lookupValueColumn;
+                delete properties.lookupLabelColumn;
                 if (lkpMode === "AUTO") {
-                    properties.autoLookup = true;
-                    delete properties.lookupDatasourceId;
-                    delete properties.lookupTableName;
+                    if (allowCustom) {
+                        lookup = { sourceType: "AUTO", allowCustomValue: true };
+                    }
+                    if (widgetType === "LOOKUP") properties.autoLookup = true;
+                } else if (lkpMode === "NONE") {
+                    delete properties.autoLookup;
+                    lookup = { sourceType: "NONE", allowCustomValue: allowCustom };
+                } else if (lkpMode === "STATIC") {
+                    delete properties.autoLookup;
+                    const staticOpts = parseWidgetOptionsText(document.getElementById("cell-insp-lookup-static")?.value || "");
+                    lookup = { sourceType: "STATIC", allowCustomValue: allowCustom, staticOptions: staticOpts };
                 } else if (lkpMode === "TABLE") {
                     delete properties.autoLookup;
-                    setOptStr("cell-insp-lkp-ds", "lookupDatasourceId");
-                    setOptStr("cell-insp-lkp-table", "lookupTableName");
-                    setOptStr("cell-insp-lkp-valcol", "lookupValueColumn");
-                    setOptStr("cell-insp-lkp-lblcol", "lookupLabelColumn");
-                } else {
+                    const dispColsRaw = (document.getElementById("cell-insp-lookup-dispcols")?.value || "")
+                        .split(",").map(s => s.trim()).filter(Boolean);
+                    lookup = {
+                        sourceType: "TABLE",
+                        allowCustomValue: allowCustom,
+                        targetDatasourceId: (document.getElementById("cell-insp-lookup-ds")?.value || "").trim() || null,
+                        targetTable: (document.getElementById("cell-insp-lookup-table")?.value || "").trim() || null,
+                        valueColumn: (document.getElementById("cell-insp-lookup-valcol")?.value || "").trim() || null,
+                        displayColumns: dispColsRaw
+                    };
+                } else if (lkpMode === "CODE") {
                     delete properties.autoLookup;
-                    delete properties.lookupDatasourceId;
-                    delete properties.lookupTableName;
-                    delete properties.lookupValueColumn;
-                    delete properties.lookupLabelColumn;
+                    lookup = {
+                        sourceType: "CODE",
+                        allowCustomValue: allowCustom,
+                        pluginName: (document.getElementById("cell-insp-lookup-plugin")?.value || "").trim() || null,
+                        runtime: (document.getElementById("cell-insp-lookup-runtime")?.value || "").trim() || null,
+                        gitRepo: (document.getElementById("cell-insp-lookup-git-repo")?.value || "").trim() || null,
+                        gitCommitHash: (document.getElementById("cell-insp-lookup-git-commit")?.value || "").trim() || null
+                    };
                 }
             }
             if (widgetType === "BUTTON") {
@@ -5809,6 +7809,7 @@ export class FormsController {
                 if (act === "CALL_ENDPOINT") { if (tgt) properties.endpointPath = tgt; }
                 else if (act === "OPEN_FORM") { if (tgt) properties.targetFormId = tgt; }
                 else if (act === "OPEN_URI") { if (tgt) properties.targetUri = tgt; }
+                setOptStr("cell-insp-btn-handler", "handlerName");
                 const sfRaw = document.getElementById("cell-insp-btn-setfields")?.value.trim();
                 if (sfRaw) {
                     try { properties.setFields = JSON.parse(sfRaw); } catch { /* ignore until valid */ }
@@ -5890,6 +7891,7 @@ export class FormsController {
                     visible: document.getElementById("cell-insp-widget-vis")?.checked !== false,
                     tooltip: (document.getElementById("cell-insp-widget-tooltip")?.value || "").trim() || null,
                     options,
+                    lookup,
                     validation,
                     alignment,
                     properties

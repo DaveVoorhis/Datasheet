@@ -12,22 +12,23 @@ It unifies relational databases (accessed via standard JDBC/ODBC drivers with Li
 | **Datasheet** | A self-contained persisted workspace directory (`<dataDir>/datasheets/<id>/manifest.json`, or a mounted external directory) bundling SQL/REST/`ds://`/Programmatic/File/View datasources, Git repos, exposed resources, hooks, column lookups, endpoints, peers, and Liquibase migration archives. |
 | **Cell Engine** | The host software (`engine` / `datasheet-engine`) managing JDBC pools, Liquibase schema migrations, column lookups, external REST connectors, programmatic `DatasourcePlugin` connectors, file connectors (`.csv`, `.txt`, `.xls`, `.xlsx`), Views (derived SQLite materializations and visual query translation), `ds://` sharing/linking, hosted `/endpoints/*` dispatch, JGit repositories, plugin execution, peer routing, and the REST/MCP APIs. |
 | **Cell API** | The uniform REST-over-HTTP(S) surface exposed by every Cell for Datasheet workspaces, SQL/REST/`ds://`/Programmatic/File/View datasources, migrations, lookups, `cell:system` grids, hosted endpoints, Git grids, logic hooks, peers, and transactions. |
-| **Cell SDK** | The contract library (`org.reldb.datasheet.cell.sdk`) defining `CellPlugin`, `DatasheetTypePlugin`, `DatasourcePlugin`, `RestEndpointPlugin`, `DatasheetTypeDefinition`/`Request`/`Response`, `DatasourceRequest`/`DatasourceResponse`, `EndpointRequest`/`EndpointResponse`, `LookupOption`, and the `CellContext` membrane API. |
-| **Cell Logic** | Version-controlled business rules, dynamic lookup providers, custom `DatasheetTypePlugin` validators/formatters, programmatic datasource implementations, and REST endpoint handlers (Java JARs/sources compiled dynamically per Git commit, plus Python and Node.js worker runtimes). |
-| **Cell URI** | Location-transparent addressing using `ds://<cell-id>/<resource>` (e.g., `ds://local-cell/datasheets/default`, `ds://local-cell/inventory/Inventory`, `ds://local-cell/prog:fx-rates/ExchangeRates`, `ds://local-cell/file:sales/sales`, `ds://local-cell/types/EMAIL`, `ds://local-cell/resources/inventory-feed`, `ds://local-cell/endpoints/quotes/SKU-1001?qty=4`, or `ds://local-cell/rest:partner/products`). |
+| **Cell SDK** | The contract library (`org.reldb.datasheet.cell.sdk`) defining `CellPlugin`, `DatasheetTypePlugin`, `DatasourcePlugin`, `RestEndpointPlugin`, `FormCodeBehindPlugin`, `DatasheetTypeDefinition`/`Request`/`Response`, `DatasourceRequest`/`DatasourceResponse`, `EndpointRequest`/`EndpointResponse`, `FormEventRequest`/`FormEventResponse`, `LookupOption`, and the `CellContext` membrane API. |
+| **Cell Logic** | Version-controlled business rules, dynamic lookup providers, custom `DatasheetTypePlugin` validators/formatters, programmatic datasource implementations, form code-behind handlers, and REST endpoint handlers (Java JARs/sources compiled dynamically per Git commit, plus Python and Node.js worker runtimes). |
+| **Cell URI** | Location-transparent addressing using `ds://<cell-id>/<resource>` (e.g., `ds://local-cell/datasheets/default`, `ds://local-cell/inventory/Inventory`, `ds://local-cell/prog:fx-rates/ExchangeRates`, `ds://local-cell/file:sales/sales`, `ds://local-cell/views/low-stock-alerts`, `ds://local-cell/forms/orders-form`, `ds://local-cell/types/EMAIL`, `ds://local-cell/resources/inventory-feed`, `ds://local-cell/endpoints/quotes/SKU-1001?qty=4`, or `ds://local-cell/rest:partner/products`). |
 
 ## Repository Layout
 
 ```
 Datasheet/
-├── sdk/            # CellPlugin, DatasheetTypePlugin, DatasourcePlugin, RestEndpointPlugin, CellContext, CellUri, RestCellContext
-├── sample-plugins/ # Reference plugins: PriceGuardPlugin, InventoryQuotePlugin, EmailTypePlugin, CurrencyTypePlugin, FxRatesDatasourcePlugin, WorkNotesDatasourcePlugin
-├── worker/         # Containerized JVM runtime worker (ds-runtime-jvm + Dockerfile, /artifacts/load, /invoke, /endpoint, /datasource, /type)
-├── worker-python/  # Containerized Python 3 worker (ds-runtime-python + worker.py + RestCellContext, incl. PythonSemverTypePlugin)
-├── worker-js/      # Containerized Node.js worker (ds-runtime-js + worker.js + RestCellContext, incl. JsHexColorTypePlugin)
+├── sdk/            # CellPlugin, DatasheetTypePlugin, DatasourcePlugin, RestEndpointPlugin, FormCodeBehindPlugin, CellContext, CellUri, RestCellContext
+├── sample-plugins/ # Reference plugins: PriceGuardPlugin, InventoryQuotePlugin, EmailTypePlugin, CurrencyTypePlugin, FxRatesDatasourcePlugin, WorkNotesDatasourcePlugin, InventoryFormCodeBehindPlugin
+├── worker/         # Containerized JVM runtime worker (ds-runtime-jvm + Dockerfile, /artifacts/load, /invoke, /endpoint, /datasource, /type, /form)
+├── worker-python/  # Containerized Python 3 worker (ds-runtime-python + worker.py + RestCellContext, incl. PythonSemverTypePlugin & PythonInventoryFormCodeBehindPlugin)
+├── worker-js/      # Containerized Node.js worker (ds-runtime-js + worker.js + RestCellContext, incl. JsHexColorTypePlugin & JsInventoryFormCodeBehindPlugin)
 ├── _Deployment/    # Cross-platform standalone distribution builders & native launchers (Linux, macOS, Windows)
-├── engine/         # Vert.x Cell Engine, 8 GridDataProviders, LiquibaseMigrationService, LookupService, DatasheetTypeService,
-│                   # ProgrammaticDataService, FileDataService, DerivedDefinitionTranslator (SQL/Graph/QBE), GitArtifactService, IAM/JWT, 2PC/XA, SSE/WS, MCP, Grid UI
+├── engine/         # Vert.x Cell Engine, 9 GridDataProviders, LiquibaseMigrationService, LookupService, DatasheetTypeService,
+│                   # ProgrammaticDataService, FileDataService, FormService, FormCodeBehindService, FormViewWriteService,
+│                   # DerivedDefinitionTranslator (SQL/Graph/QBE), GitArtifactService, IAM/JWT, 2PC/XA, SSE/WS, MCP, Grid UI
 └── docs/
     └── ARCHITECTURE.md           # Architectural design summary
 ```
@@ -101,6 +102,11 @@ By default, starting `CellEngineMain` automatically opens **http://localhost:808
   - **Excel (`.xls` / `.xlsx`):** Supports formula evaluation, cell style preservation, single-tab mounting, multi-tab workbook mounting (default `WORKBOOK` mode, listing tabs under an expandable workbook item in **Files**), single-tab extraction (`SINGLE`), or splitting tabs into distinct datasources (`SPLIT`). Supports configurable 1-based **Start Row**, **Start Column** (numeric index or Excel column letters such as `B`), and **Headers** (`hasHeader`)—configured globally for single-tab sheets or **per tab** via `sheetOffsets` on multi-tab workbooks in **+ File** / **Edit File**, REST, and MCP—to skip leading heading rows and left-side legend columns while preserving surrounding headings and legends during row inserts, updates, deletes, and column additions.
   - File datasources participate in `HookRegistry` write guards, Cross-Source Views, `ds://` sharing/linking, portable Datasheet cloning/exports (`files/`), and `Edit File` management.
 - **Views (`ds://<cell-id>/views/<name>`) — SQL, Relational Graph, QBE & Optional Parameters:** Click **+ View** to author single-source (`SQL_QUERY`) or cross-source (`CROSS_SOURCE_SQL`) views across SQL, REST, `ds://`, Programmatic, File, Git, and system tables (the View name is its single output name everywhere, and column/attribute names with spaces or punctuation are properly quoted across SQL, Graph, QBE, and Liquibase migrations). Switch live between **SQL**, **Relational Graph** (icons-on-strings visual algebra pipeline with Tutorial D readout and per-node query result previews), and **Query-by-Example (QBE)** tabular skeletons—if switching to a mode would lose part of the definition, the UI warns and asks for confirmation while still letting you choose another mode. Views can also define optional typed **Parameters** (`:paramName` placeholders, configured manually or auto-detected via **Detect from Query**): opening a parametrised View prompts the user (`#view-params-modal`) for parameter values, exposes inline parameter controls above the grid, and supports direct invocation via `ds://<cell-id>/views/<name>?param=value`, `POST /api/v1/views/:id/invoke`, `GET /api/v1/views/:id/rows?param.<name>=...`, and MCP (`list_rows` `queryParams`). Views can be evaluated live or persisted as editable SQLite materializations with **Recompute View** and **Edit View** (distinct from **Reload Grid**, which re-fetches the currently stored rows/schema into the UI).
+- **Grid-Based Forms, Visual Designer, Polyglot Code-Behind, Parametric View Write Targets & Field Lookups (`ds://<cell-id>/forms/<name>`):** Click **+ Form** (or **Create Form** in any table/View toolbar) to design spreadsheet-grid layouts (`FormService` / `FormGridDataProvider`, also inspectable and editable directly as `forms` and `form:<id>` virtual datasources) with merged cells, resizable rows/columns, nested single-card and tabular subforms (including parameterized View subforms), reactive formulas (`SUBFORM_SUM`, etc.), conditional `visibleWhen`/`readOnlyWhen`/`requiredWhen` rules, validation, server/client filtering/sorting/pagination, and record list split view:
+  - **Polyglot Code-Behind-Forms (`FormCodeBehindPlugin`):** Attach code-behind handlers implemented in **Java** (`jvm-inprocess`, `jvm-container`, or Git-compiled artifacts), **Python**, or **Node.js** using VBA/VB-style event conventions (`form_Open`, `form_Current`, `form_BeforeInsert`, `form_BeforeUpdate`, `<field>_Change`, `<widget>_Click` via the `CODE_BEHIND` button action, or explicit `handlerName`). Includes `DESCRIBE` introspection, starter code scaffolding & Git commit/build (`/api/v1/forms/:id/code-behind/{describe,scaffold}`), event dispatch (`/api/v1/forms/:id/events`), dynamic widget patches (`WidgetStatePatch`), value updates without feedback loops, field errors, imperative UI commands (`FormCommand`), and `Edit in Git`.
+  - **Parametric View Forms & Mutable Write Targets (`FormViewWriteService`):** Bind a form to a read-only or parameterized **View** (`views/<name>`, with default `viewParameters` and `ds://...?param=value` query params), prompt/override parameters cleanly (`#view-params-modal` & `#form-view-params-bar`), auto-detect writable base tables (`/api/v1/forms/view-write-targets`), merge editability/PKs/lookups into `/api/v1/forms/:id/resolved-schema`, and save or delete records back to one or more mutable datasources through `GuardedMutationService` via `/api/v1/forms/:id/records/{save,delete}` (firing `BEFORE_*`/`AFTER_*` hooks and refreshing materialized Views automatically).
+  - **Popup Text Editor on Multi-line / String Form Fields:** String (`TEXT_INPUT`), multi-line (`TEXT_AREA`), and tabular subform string cells provide the `.form-text-edit-btn` trigger (`F2` / `Alt+Enter`, plus double-click on `.is-multiline` previews with `⏎`) opening `#text-cell-modal` (`TxtEditorController`) for multi-line editing and read-only inspection.
+  - **Datasource Lookups & Custom Form-Field Lookups (`FormFieldLookup`):** Form fields bound to columns with datasource lookups or FKs automatically expose selectable options (for both `LOOKUP` selects and regular `TEXT_INPUT`/`NUMBER_INPUT`/`UUID_INPUT` inputs via a searchable lookup popover and live display hint). Each field's Cell Inspector **Field Lookup** section (`AUTO`, `NONE`, `STATIC`, `TABLE`, `CODE`, `allowCustomValue`, plus **Test Lookup**) lets designers inherit, disable (`NONE`), or define custom static, cross-datasource table, or polyglot plugin lookups on individual form fields.
 - **Share & Link `ds://` Resources:** Click **+ Share** (or **Share ds://** in the toolbar) to expose any datasource as a policy-governed `ds://<cell-id>/resources/<name>` feed, and click **+ Link** under **Linked ds://** to discover and mount remote or local `ds://` resources as `ds:<id>`.
 - **Cell Logic Runtimes & Git Commit Artifacts:** Click **Runtimes** in the **Active Cell Logic** sidebar section to inspect loaded plugins across `jvm-inprocess`, `jvm-container`, `python`, and `js`, register worker nodes dynamically, or compile/load Git-commit-pinned `.java`/`.jar`/`.py`/`.js` artifacts.
 - **Offline IAM / JWT Authentication:** Click **IAM** in the sidebar header to inspect authentication status (`HS256`/`RS256`/`ES256`, roles/permissions) and apply a Bearer JWT when `DATASHEET_AUTH_ENABLED=true`.
@@ -218,6 +224,17 @@ curl -X POST http://localhost:8080/api/v1/views \
 curl -X POST http://localhost:8080/api/v1/views/stock-by-category/invoke \
   -H "Content-Type: application/json" \
   -d '{"paramValues": {"category": "Hardware", "max_stock": 50}}'
+
+# Generate a form backed by a View with auto-detected mutable write targets, invoke code-behind events, & save a record
+curl -X POST http://localhost:8080/api/v1/forms/generate \
+  -H "Content-Type: application/json" \
+  -d '{"id": "stock-form", "datasourceId": "views", "tableName": "stock-by-category", "save": true}'
+curl -X POST http://localhost:8080/api/v1/forms/stock-form/events \
+  -H "Content-Type: application/json" \
+  -d '{"eventType": "WIDGET_CLICK", "widgetId": "btnApplyDiscount", "values": {"price": 100.0}}'
+curl -X POST http://localhost:8080/api/v1/forms/stock-form/records/save \
+  -H "Content-Type: application/json" \
+  -d '{"isNewRecord": false, "primaryKey": "1", "values": {"id": 1, "stock": 42}, "viewParams": {"category": "Hardware", "max_stock": 50}}'
 ```
 
 ## MCP Server (AI Integration)
@@ -270,10 +287,11 @@ java -jar engine/target/datasheet-engine-0.1.0-SNAPSHOT-all.jar --mcp-stdio
 
 ### Exposed Capabilities
 
-- **46 MCP Tools:**
+- **47 MCP Tools:**
   - *Datasheet Workspaces:* `list_datasheets`, `create_datasheet`, `mount_datasheet`, `switch_datasheet`
   - *Discovery & Datasource Lifecycle:* `get_cell_info`, `list_datasources`, `create_sqlite_datasource`, `register_sql_datasource`, `register_rest_datasource`, `register_programmatic_datasource`, `register_file_datasource`, `import_openapi_datasource`, `create_derived_datasource`, `update_derived_datasource`, `translate_derived_definition`, `refresh_derived_datasource`, `delete_derived_datasource`, `edit_datasource`, `rename_datasource`, `unregister_datasource`
   - *Schema, Types, Migrations & Lookups:* `list_tables`, `get_table_schema`, `create_table`, `add_column`, `manage_table_schema`, `manage_schema_migrations`, `manage_column_lookup`, `manage_datasheet_types`
+  - *Forms & Polyglot Code-Behind:* `manage_form` (`list`, `get`, `create`, `update`, `rename`, `duplicate`, `delete`, `generate_from_table`, `suggest_write_targets`, `list_code_behind_plugins`, `invoke_event`, `scaffold_code_behind`, `save_record`, `delete_record`)
   - *Hook-Guarded Data & Queries:* `list_rows`, `get_row`, `insert_row`, `update_row`, `delete_row`, `query_sql`, `invoke_rest_action`
   - *Sharing, Endpoints, Hooks, Git & Runtimes:* `expose_resource`, `discover_peer_resources`, `link_ds_resource`, `list_endpoints`, `manage_endpoint`, `invoke_endpoint`, `manage_plugin_hook`, `git_file`, `build_git_artifact`, `manage_workers`
   - *Distributed Transactions:* `manage_transactions`

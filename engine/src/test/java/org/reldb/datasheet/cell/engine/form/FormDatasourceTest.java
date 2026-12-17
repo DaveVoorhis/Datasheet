@@ -13,6 +13,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -223,5 +224,50 @@ class FormDatasourceTest {
                 "definition", blueprint), null);
         assertEquals("SKU", service.getForm("from-json").getCell(0, 0).widget().label());
         assertEquals("sku", service.getForm("from-json").getCell(0, 1).widget().fieldName());
+
+        // Header metadata + per-cell lookup round-trip via relational Forms / Form_Cells tables
+        provider.insertRow("forms", "Forms", Map.of(
+                "id", "rel-meta",
+                "title", "Relational Metadata Form",
+                "datasourceId", "views",
+                "tableName", "active-stock",
+                "viewParameters", Map.of("warehouse", "WH-1"),
+                "writeTargets", List.of(Map.of(
+                        "datasourceId", "inventory",
+                        "tableName", "Inventory",
+                        "primaryKeyField", "id",
+                        "primaryKeyColumn", "id")),
+                "codeBehind", Map.of(
+                        "enabled", true,
+                        "pluginName", "InventoryFormCodeBehindPlugin",
+                        "runtime", "jvm-inprocess")), null);
+
+        provider.insertRow("forms", "Form_Cells", Map.of(
+                "formId", "rel-meta",
+                "rowIndex", 0,
+                "columnIndex", 0,
+                "contentKind", "WIDGET",
+                "widgetType", "TEXT_INPUT",
+                "fieldName", "priority",
+                "label", "Priority",
+                "lookup", Map.of(
+                        "sourceType", "STATIC",
+                        "allowCustomValue", true,
+                        "staticOptions", List.of(Map.of("value", "HIGH", "label", "High Priority")))), null);
+
+        FormDefinition relForm = service.getForm("rel-meta");
+        assertEquals("WH-1", relForm.viewParameters().get("warehouse"));
+        assertEquals(1, relForm.writeTargets().size());
+        assertEquals("Inventory", relForm.writeTargets().getFirst().tableName());
+        assertEquals("InventoryFormCodeBehindPlugin", relForm.codeBehind().pluginName());
+        org.junit.jupiter.api.Assertions.assertNotNull(relForm.getCell(0, 0).widget().lookup());
+        assertEquals("STATIC", relForm.getCell(0, 0).widget().lookup().sourceType());
+        assertTrue(relForm.getCell(0, 0).widget().lookup().isAllowCustomValue());
+
+        var headerRow = provider.findByPrimaryKey("forms", "Forms", "rel-meta").orElseThrow();
+        assertInstanceOf(Map.class, headerRow.get("viewParameters"));
+        assertInstanceOf(List.class, headerRow.get("writeTargets"));
+        assertTrue(headerRow.get("codeBehind") instanceof FormCodeBehindConfig cb
+                && "InventoryFormCodeBehindPlugin".equals(cb.pluginName()));
     }
 }

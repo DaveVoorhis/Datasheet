@@ -2740,6 +2740,24 @@ class WebUiPlaywrightTest {
 
     @Test
     void sidebarHierarchyExpandsContractsAndPersistsAcrossReload() {
+        // 0. Top-level and nested sidebar section ordering and headings
+        assertEquals(
+                List.of("datasources", "forms", "reports", "applications", "apis-sharing", "hooks"),
+                page.locator("#sidebar-tree > .nav-section").evaluateAll("els => els.map(el => el.dataset.sectionKey)"));
+        assertEquals(
+                List.of("Datasources", "Forms", "Reports", "Applications", "APIs & Sharing", "Logic"),
+                page.locator("#sidebar-tree > .nav-section > .nav-section-header .nav-section-title")
+                        .evaluateAll("els => els.map(el => el.textContent.trim())"));
+        assertEquals(
+                List.of("sql", "rest", "ds", "prog", "file", "git", "derived", "system"),
+                page.locator("#datasources-nav > .nav-section").evaluateAll("els => els.map(el => el.dataset.sectionKey)"));
+        assertEquals(
+                List.of("exposed", "endpoints"),
+                page.locator("#apis-sharing-nav > .nav-section").evaluateAll("els => els.map(el => el.dataset.sectionKey)"));
+        assertThat(page.locator("#system-section .nav-section-title")).hasText("System");
+        assertThat(page.locator("#system-section .nav-section-toggle")).hasAttribute("aria-expanded", "false");
+        assertThat(page.locator("#system-nav")).not().isVisible();
+
         // 1. Active datasheet switcher remains single-datasheet with + New / Manage controls
         assertThat(page.locator("#datasheet-select")).hasValue("default");
         assertThat(page.locator("#new-datasheet-btn")).isVisible();
@@ -2759,34 +2777,86 @@ class WebUiPlaywrightTest {
         // Sibling SQL datasource remains expanded
         assertThat(financeBudgetsItem).isVisible();
 
-        // 3. Section-level collapse/expand (Views)
+        // 3. Nested and parent section-level collapse/expand (Views + Datasources, APIs & Sharing)
+        Locator datasourcesToggle = page.locator(".nav-section-toggle[data-section-key=\"datasources\"]");
         Locator derivedToggle = page.locator(".nav-section-toggle[data-section-key=\"derived\"]");
+        Locator apisSharingToggle = page.locator(".nav-section-toggle[data-section-key=\"apis-sharing\"]");
         Locator derivedItem = page.locator("#derived-nav .nav-item[data-nav-key=\"views:orders-pipeline\"]");
+        assertThat(datasourcesToggle).hasAttribute("aria-expanded", "true");
         assertThat(derivedToggle).hasAttribute("aria-expanded", "true");
+        assertThat(apisSharingToggle).hasAttribute("aria-expanded", "true");
         assertThat(derivedItem).isVisible();
 
         derivedToggle.click();
         assertThat(derivedToggle).hasAttribute("aria-expanded", "false");
         assertThat(page.locator("#derived-nav")).not().isVisible();
 
-        // 4. Reload preserves both group and section collapsed states
+        datasourcesToggle.click();
+        assertThat(datasourcesToggle).hasAttribute("aria-expanded", "false");
+        assertThat(page.locator("#datasources-nav")).not().isVisible();
+
+        apisSharingToggle.click();
+        assertThat(apisSharingToggle).hasAttribute("aria-expanded", "false");
+        assertThat(page.locator("#apis-sharing-nav")).not().isVisible();
+        assertThat(page.locator("#exposed-resources-nav")).not().isVisible();
+        assertThat(page.locator("#endpoints-nav")).not().isVisible();
+
+        // 4. Reload preserves group, subsection, and parent section collapsed states
         page.reload();
         assertThat(page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] .nav-group-toggle"))
                 .hasAttribute("aria-expanded", "false");
         assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Inventory\"]")).not().isVisible();
-        assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:finance:Budgets\"]")).isVisible();
+        assertThat(page.locator(".nav-section-toggle[data-section-key=\"datasources\"]"))
+                .hasAttribute("aria-expanded", "false");
+        assertThat(page.locator("#datasources-nav")).not().isVisible();
         assertThat(page.locator(".nav-section-toggle[data-section-key=\"derived\"]"))
                 .hasAttribute("aria-expanded", "false");
         assertThat(page.locator("#derived-nav")).not().isVisible();
+        assertThat(page.locator(".nav-section-toggle[data-section-key=\"apis-sharing\"]"))
+                .hasAttribute("aria-expanded", "false");
+        assertThat(page.locator("#apis-sharing-nav")).not().isVisible();
+        assertThat(page.locator("#exposed-resources-nav")).not().isVisible();
+        assertThat(page.locator("#endpoints-nav")).not().isVisible();
 
-        // 5. Navigating via location bar to an item inside a collapsed section expands and highlights it
+        // 5. Navigating via location bar to an item inside nested collapsed sections expands all ancestor sections and highlights it
         page.locator("#ds-location-input").fill("ds://ui-test-cell/views/orders-pipeline");
         page.locator("#ds-location-go-btn").click();
         assertThat(page.locator("#grid-title")).hasText("View: orders-pipeline");
         assertThat(page.locator("#edit-derived-btn")).isVisible();
+        assertThat(page.locator(".nav-section-toggle[data-section-key=\"datasources\"]"))
+                .hasAttribute("aria-expanded", "true");
+        assertThat(page.locator("#datasources-nav")).isVisible();
         assertThat(page.locator(".nav-section-toggle[data-section-key=\"derived\"]"))
                 .hasAttribute("aria-expanded", "true");
         assertThat(page.locator("#derived-nav .nav-item[data-nav-key=\"views:orders-pipeline\"]")).isVisible();
+        assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Inventory\"]")).not().isVisible();
+        assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:finance:Budgets\"]")).isVisible();
+
+        // Navigating to Endpoints expands APIs & Sharing without expanding System
+        page.locator("#ds-location-input").fill("ds://ui-test-cell/endpoints");
+        page.locator("#ds-location-go-btn").click();
+        assertThat(page.locator("#grid-title")).hasText("cell:system / Endpoints");
+        assertThat(page.locator(".nav-section-toggle[data-section-key=\"apis-sharing\"]"))
+                .hasAttribute("aria-expanded", "true");
+        assertThat(page.locator("#apis-sharing-nav")).isVisible();
+        assertThat(page.locator("#endpoints-nav .nav-item")).isVisible();
+        assertThat(page.locator(".nav-section-toggle[data-section-key=\"system\"]"))
+                .hasAttribute("aria-expanded", "false");
+        assertThat(page.locator("#system-nav")).not().isVisible();
+
+        // Collapsing Datasources and navigating to cell:system/Datasheets expands both Datasources and System
+        datasourcesToggle.click();
+        assertThat(datasourcesToggle).hasAttribute("aria-expanded", "false");
+        assertThat(page.locator("#datasources-nav")).not().isVisible();
+        page.locator("#ds-location-input").fill("ds://ui-test-cell/cell:system/Datasheets");
+        page.locator("#ds-location-go-btn").click();
+        assertThat(page.locator("#grid-title")).hasText("cell:system / Datasheets");
+        assertThat(datasourcesToggle).hasAttribute("aria-expanded", "true");
+        assertThat(page.locator("#datasources-nav")).isVisible();
+        assertThat(page.locator(".nav-section-toggle[data-section-key=\"system\"]"))
+                .hasAttribute("aria-expanded", "true");
+        assertThat(page.locator("#system-nav")).isVisible();
+        assertThat(page.locator("#system-nav .nav-item[data-nav-key=\"system:cell:system:Datasheets\"]")).isVisible();
 
         // 6. Re-expanding inventory reveals its tables and clicking opens content; Edit button is on the database header
         page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] .nav-group-toggle").click();

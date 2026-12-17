@@ -436,11 +436,11 @@ export function syncTreeSectionsVisibility() {
         if (!key || key === "system") return;
         const collapsed = state.collapsedTreeSections.has(key);
         section.classList.toggle("is-collapsed", collapsed);
-        const toggleBtn = section.querySelector(".nav-section-toggle");
+        const toggleBtn = section.querySelector(":scope > .nav-section-header .nav-section-toggle");
         if (toggleBtn) {
             toggleBtn.setAttribute("aria-expanded", String(!collapsed));
         }
-        const body = section.querySelector(".nav-section-body");
+        const body = section.querySelector(":scope > .nav-section-body");
         if (body) {
             body.classList.toggle("hidden", collapsed);
         }
@@ -994,7 +994,7 @@ export function syncSystemDatasourcesVisibility() {
     const systemSection = document.getElementById("system-section");
     if (systemSection) {
         systemSection.classList.toggle("is-collapsed", !visible);
-        const sectionToggle = systemSection.querySelector(".nav-section-toggle");
+        const sectionToggle = systemSection.querySelector(":scope > .nav-section-header .nav-section-toggle");
         if (sectionToggle) {
             sectionToggle.setAttribute("aria-expanded", String(visible));
         }
@@ -1018,7 +1018,9 @@ export function highlightActiveNav(reveal = false) {
         const isActive = Boolean(key) && btn.dataset.navKey === key;
         btn.classList.toggle("active", isActive);
         if (isActive) {
-            matchedBtn = btn;
+            if (!matchedBtn || (matchedBtn.closest("#system-section") && !btn.closest("#system-section"))) {
+                matchedBtn = btn;
+            }
         }
     });
     if (reveal && matchedBtn) {
@@ -1036,12 +1038,15 @@ export function highlightActiveNav(reveal = false) {
             }
             groupEl = groupEl.parentElement?.closest(".tree-group[data-group-key]") || null;
         }
-        const sectionEl = matchedBtn.closest(".nav-section[data-section-key]");
-        if (sectionEl && sectionEl.classList.contains("is-collapsed")) {
-            const sKey = sectionEl.dataset.sectionKey;
-            if (sKey) {
-                setTreeSectionCollapsed(sKey, false);
+        let sectionEl = matchedBtn.closest(".nav-section[data-section-key]");
+        while (sectionEl) {
+            if (sectionEl.classList.contains("is-collapsed")) {
+                const sKey = sectionEl.dataset.sectionKey;
+                if (sKey) {
+                    setTreeSectionCollapsed(sKey, false);
+                }
             }
+            sectionEl = sectionEl.parentElement?.closest(".nav-section[data-section-key]") || null;
         }
     }
 }

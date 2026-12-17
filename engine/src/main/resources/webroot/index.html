@@ -39,82 +39,118 @@
         </section>
 
         <div id="sidebar-tree" class="sidebar-tree">
-            <section class="nav-section" data-section-key="sql">
+            <section class="nav-section nav-section-parent" data-section-key="datasources">
                 <div class="nav-section-header">
                     <h2>
-                        <button type="button" class="nav-section-toggle" data-section-key="sql" aria-expanded="true" aria-controls="sql-nav">
+                        <button type="button" class="nav-section-toggle" data-section-key="datasources" aria-expanded="true" aria-controls="datasources-nav">
                             <span class="tree-caret" aria-hidden="true">▾</span>
-                            <span class="nav-section-title">SQL Databases</span>
+                            <span class="nav-section-title">Datasources</span>
                         </button>
                     </h2>
-                    <button id="connect-sql-btn" class="btn-mini" type="button" title="Connect an additional SQL/JDBC database">+ Connect</button>
                 </div>
-                <div id="sql-nav" class="nav-list nav-section-body tree-children"></div>
-            </section>
+                <div id="datasources-nav" class="nav-section-body nav-subsections tree-children">
+                    <section class="nav-section nav-subsection" data-section-key="sql">
+                        <div class="nav-section-header">
+                            <h3>
+                                <button type="button" class="nav-section-toggle" data-section-key="sql" aria-expanded="true" aria-controls="sql-nav">
+                                    <span class="tree-caret" aria-hidden="true">▾</span>
+                                    <span class="nav-section-title">SQL Databases</span>
+                                </button>
+                            </h3>
+                            <button id="connect-sql-btn" class="btn-mini" type="button" title="Connect an additional SQL/JDBC database">+ Connect</button>
+                        </div>
+                        <div id="sql-nav" class="nav-list nav-section-body tree-children"></div>
+                    </section>
 
-            <section class="nav-section" data-section-key="rest">
-                <div class="nav-section-header">
-                    <h2>
-                        <button type="button" class="nav-section-toggle" data-section-key="rest" aria-expanded="true" aria-controls="rest-nav">
-                            <span class="tree-caret" aria-hidden="true">▾</span>
-                            <span class="nav-section-title">REST Datasources</span>
-                        </button>
-                    </h2>
-                    <button id="link-rest-btn" class="btn-mini" type="button" title="Link an external REST API via OpenAPI spec or JSON config">+ Link</button>
-                </div>
-                <div id="rest-nav" class="nav-list nav-section-body tree-children"></div>
-            </section>
+                    <section class="nav-section nav-subsection" data-section-key="rest">
+                        <div class="nav-section-header">
+                            <h3>
+                                <button type="button" class="nav-section-toggle" data-section-key="rest" aria-expanded="true" aria-controls="rest-nav">
+                                    <span class="tree-caret" aria-hidden="true">▾</span>
+                                    <span class="nav-section-title">REST Datasources</span>
+                                </button>
+                            </h3>
+                            <button id="link-rest-btn" class="btn-mini" type="button" title="Link an external REST API via OpenAPI spec or JSON config">+ Link</button>
+                        </div>
+                        <div id="rest-nav" class="nav-list nav-section-body tree-children"></div>
+                    </section>
 
-            <section class="nav-section" data-section-key="ds">
-                <div class="nav-section-header">
-                    <h2>
-                        <button type="button" class="nav-section-toggle" data-section-key="ds" aria-expanded="true" aria-controls="ds-nav">
-                            <span class="tree-caret" aria-hidden="true">▾</span>
-                            <span class="nav-section-title">Linked ds://</span>
-                        </button>
-                    </h2>
-                    <button id="link-ds-btn" class="btn-mini" type="button" title="Discover and link an external ds:// resource">+ Link</button>
-                </div>
-                <div id="ds-nav" class="nav-list nav-section-body tree-children"></div>
-            </section>
+                    <section class="nav-section nav-subsection" data-section-key="ds">
+                        <div class="nav-section-header">
+                            <h3>
+                                <button type="button" class="nav-section-toggle" data-section-key="ds" aria-expanded="true" aria-controls="ds-nav">
+                                    <span class="tree-caret" aria-hidden="true">▾</span>
+                                    <span class="nav-section-title">Linked ds://</span>
+                                </button>
+                            </h3>
+                            <button id="link-ds-btn" class="btn-mini" type="button" title="Discover and link an external ds:// resource">+ Link</button>
+                        </div>
+                        <div id="ds-nav" class="nav-list nav-section-body tree-children"></div>
+                    </section>
 
-            <section class="nav-section" data-section-key="prog">
-                <div class="nav-section-header">
-                    <h2>
-                        <button type="button" class="nav-section-toggle" data-section-key="prog" aria-expanded="true" aria-controls="prog-nav">
-                            <span class="tree-caret" aria-hidden="true">▾</span>
-                            <span class="nav-section-title">Programmatic</span>
-                        </button>
-                    </h2>
-                    <button id="link-prog-btn" class="btn-mini" type="button" title="Mount a programmatic DatasourcePlugin (update-able or read-only)">+ Mount</button>
-                </div>
-                <div id="prog-nav" class="nav-list nav-section-body tree-children"></div>
-            </section>
+                    <section class="nav-section nav-subsection" data-section-key="prog">
+                        <div class="nav-section-header">
+                            <h3>
+                                <button type="button" class="nav-section-toggle" data-section-key="prog" aria-expanded="true" aria-controls="prog-nav">
+                                    <span class="tree-caret" aria-hidden="true">▾</span>
+                                    <span class="nav-section-title">Programmatic</span>
+                                </button>
+                            </h3>
+                            <button id="link-prog-btn" class="btn-mini" type="button" title="Mount a programmatic DatasourcePlugin (update-able or read-only)">+ Mount</button>
+                        </div>
+                        <div id="prog-nav" class="nav-list nav-section-body tree-children"></div>
+                    </section>
 
-            <section class="nav-section" data-section-key="file">
-                <div class="nav-section-header">
-                    <h2>
-                        <button type="button" class="nav-section-toggle" data-section-key="file" aria-expanded="true" aria-controls="file-nav">
-                            <span class="tree-caret" aria-hidden="true">▾</span>
-                            <span class="nav-section-title">Files</span>
-                        </button>
-                    </h2>
-                    <button id="link-file-btn" class="btn-mini" type="button" title="Mount a .csv, .txt, .xls, or .xlsx file (update-able or read-only)">+ File</button>
-                </div>
-                <div id="file-nav" class="nav-list nav-section-body tree-children"></div>
-            </section>
+                    <section class="nav-section nav-subsection" data-section-key="file">
+                        <div class="nav-section-header">
+                            <h3>
+                                <button type="button" class="nav-section-toggle" data-section-key="file" aria-expanded="true" aria-controls="file-nav">
+                                    <span class="tree-caret" aria-hidden="true">▾</span>
+                                    <span class="nav-section-title">Files</span>
+                                </button>
+                            </h3>
+                            <button id="link-file-btn" class="btn-mini" type="button" title="Mount a .csv, .txt, .xls, or .xlsx file (update-able or read-only)">+ File</button>
+                        </div>
+                        <div id="file-nav" class="nav-list nav-section-body tree-children"></div>
+                    </section>
 
-            <section class="nav-section" data-section-key="derived">
-                <div class="nav-section-header">
-                    <h2>
-                        <button type="button" class="nav-section-toggle" data-section-key="derived" aria-expanded="true" aria-controls="derived-nav">
-                            <span class="tree-caret" aria-hidden="true">▾</span>
-                            <span class="nav-section-title">Views</span>
-                        </button>
-                    </h2>
-                    <button id="derive-ds-btn" class="btn-mini" type="button" title="Create a live or materialized view from existing datasources">+ View</button>
+                    <section class="nav-section nav-subsection" data-section-key="git">
+                        <div class="nav-section-header">
+                            <h3>
+                                <button type="button" class="nav-section-toggle" data-section-key="git" aria-expanded="true" aria-controls="git-nav">
+                                    <span class="tree-caret" aria-hidden="true">▾</span>
+                                    <span class="nav-section-title">Git-as-a-Database</span>
+                                </button>
+                            </h3>
+                        </div>
+                        <div id="git-nav" class="nav-list nav-section-body tree-children"></div>
+                    </section>
+
+                    <section class="nav-section nav-subsection" data-section-key="derived">
+                        <div class="nav-section-header">
+                            <h3>
+                                <button type="button" class="nav-section-toggle" data-section-key="derived" aria-expanded="true" aria-controls="derived-nav">
+                                    <span class="tree-caret" aria-hidden="true">▾</span>
+                                    <span class="nav-section-title">Views</span>
+                                </button>
+                            </h3>
+                            <button id="derive-ds-btn" class="btn-mini" type="button" title="Create a live or materialized view from existing datasources">+ View</button>
+                        </div>
+                        <div id="derived-nav" class="nav-list nav-section-body tree-children"></div>
+                    </section>
+
+                    <section id="system-section" class="nav-section nav-subsection" data-section-key="system">
+                        <div class="nav-section-header">
+                            <h3>
+                                <button type="button" class="nav-section-toggle" data-section-key="system" aria-expanded="false" aria-controls="system-nav">
+                                    <span class="tree-caret" aria-hidden="true">▾</span>
+                                    <span class="nav-section-title">System</span>
+                                </button>
+                            </h3>
+                        </div>
+                        <div id="system-nav" class="nav-list nav-section-body tree-children hidden"></div>
+                    </section>
                 </div>
-                <div id="derived-nav" class="nav-list nav-section-body tree-children"></div>
             </section>
 
             <section class="nav-section" data-section-key="forms">
@@ -128,6 +164,19 @@
                     <button id="add-form-btn" class="btn-mini" type="button" title="Create a new grid form">+ Form</button>
                 </div>
                 <div id="forms-nav" class="nav-list nav-section-body tree-children"></div>
+            </section>
+
+            <section class="nav-section" data-section-key="reports">
+                <div class="nav-section-header">
+                    <h2>
+                        <button type="button" class="nav-section-toggle" data-section-key="reports" aria-expanded="true" aria-controls="reports-nav">
+                            <span class="tree-caret" aria-hidden="true">▾</span>
+                            <span class="nav-section-title">Reports</span>
+                        </button>
+                    </h2>
+                    <button id="new-report-btn" class="btn-mini" type="button" title="Create or generate a new summary report">+ Report</button>
+                </div>
+                <div id="reports-nav" class="nav-list nav-section-body tree-children"></div>
             </section>
 
             <section class="nav-section" data-section-key="applications">
@@ -146,54 +195,41 @@
                 <div id="apps-nav" class="nav-list nav-section-body tree-children"></div>
             </section>
 
-            <section class="nav-section" data-section-key="reports">
+            <section class="nav-section nav-section-parent" data-section-key="apis-sharing">
                 <div class="nav-section-header">
                     <h2>
-                        <button type="button" class="nav-section-toggle" data-section-key="reports" aria-expanded="true" aria-controls="reports-nav">
+                        <button type="button" class="nav-section-toggle" data-section-key="apis-sharing" aria-expanded="true" aria-controls="apis-sharing-nav">
                             <span class="tree-caret" aria-hidden="true">▾</span>
-                            <span class="nav-section-title">Reports</span>
+                            <span class="nav-section-title">APIs &amp; Sharing</span>
                         </button>
                     </h2>
-                    <button id="new-report-btn" class="btn-mini" type="button" title="Create or generate a new summary report">+ Report</button>
                 </div>
-                <div id="reports-nav" class="nav-list nav-section-body tree-children"></div>
-            </section>
+                <div id="apis-sharing-nav" class="nav-section-body nav-subsections tree-children">
+                    <section class="nav-section nav-subsection" data-section-key="exposed">
+                        <div class="nav-section-header">
+                            <h3>
+                                <button type="button" class="nav-section-toggle" data-section-key="exposed" aria-expanded="true" aria-controls="exposed-resources-nav">
+                                    <span class="tree-caret" aria-hidden="true">▾</span>
+                                    <span class="nav-section-title">Shared via ds://</span>
+                                </button>
+                            </h3>
+                            <button id="expose-resource-btn" class="btn-mini" type="button" title="Expose a datasource as a named ds:// URI resource">+ Share</button>
+                        </div>
+                        <div id="exposed-resources-nav" class="nav-list nav-section-body tree-children"></div>
+                    </section>
 
-            <section class="nav-section" data-section-key="exposed">
-                <div class="nav-section-header">
-                    <h2>
-                        <button type="button" class="nav-section-toggle" data-section-key="exposed" aria-expanded="true" aria-controls="exposed-resources-nav">
-                            <span class="tree-caret" aria-hidden="true">▾</span>
-                            <span class="nav-section-title">Shared via ds://</span>
-                        </button>
-                    </h2>
-                    <button id="expose-resource-btn" class="btn-mini" type="button" title="Expose a datasource as a named ds:// URI resource">+ Share</button>
+                    <section class="nav-section nav-subsection" data-section-key="endpoints">
+                        <div class="nav-section-header">
+                            <h3>
+                                <button type="button" class="nav-section-toggle" data-section-key="endpoints" aria-expanded="true" aria-controls="endpoints-nav">
+                                    <span class="tree-caret" aria-hidden="true">▾</span>
+                                    <span class="nav-section-title">Hosted REST Endpoints</span>
+                                </button>
+                            </h3>
+                        </div>
+                        <div id="endpoints-nav" class="nav-list nav-section-body tree-children"></div>
+                    </section>
                 </div>
-                <div id="exposed-resources-nav" class="nav-list nav-section-body tree-children"></div>
-            </section>
-
-            <section class="nav-section" data-section-key="endpoints">
-                <div class="nav-section-header">
-                    <h2>
-                        <button type="button" class="nav-section-toggle" data-section-key="endpoints" aria-expanded="true" aria-controls="endpoints-nav">
-                            <span class="tree-caret" aria-hidden="true">▾</span>
-                            <span class="nav-section-title">Hosted REST Endpoints</span>
-                        </button>
-                    </h2>
-                </div>
-                <div id="endpoints-nav" class="nav-list nav-section-body tree-children"></div>
-            </section>
-
-            <section class="nav-section" data-section-key="git">
-                <div class="nav-section-header">
-                    <h2>
-                        <button type="button" class="nav-section-toggle" data-section-key="git" aria-expanded="true" aria-controls="git-nav">
-                            <span class="tree-caret" aria-hidden="true">▾</span>
-                            <span class="nav-section-title">Git-as-a-Database</span>
-                        </button>
-                    </h2>
-                </div>
-                <div id="git-nav" class="nav-list nav-section-body tree-children"></div>
             </section>
 
             <section class="nav-section" data-section-key="hooks">
@@ -201,7 +237,7 @@
                     <h2>
                         <button type="button" class="nav-section-toggle" data-section-key="hooks" aria-expanded="true" aria-controls="hooks-list">
                             <span class="tree-caret" aria-hidden="true">▾</span>
-                            <span class="nav-section-title">Active Cell Logic</span>
+                            <span class="nav-section-title">Logic</span>
                         </button>
                     </h2>
                     <div class="nav-section-actions">
@@ -210,18 +246,6 @@
                     </div>
                 </div>
                 <div id="hooks-list" class="hooks-list nav-section-body tree-children"></div>
-            </section>
-
-            <section id="system-section" class="nav-section" data-section-key="system">
-                <div class="nav-section-header">
-                    <h2>
-                        <button type="button" class="nav-section-toggle" data-section-key="system" aria-expanded="false" aria-controls="system-nav">
-                            <span class="tree-caret" aria-hidden="true">▾</span>
-                            <span class="nav-section-title">System Datasources</span>
-                        </button>
-                    </h2>
-                </div>
-                <div id="system-nav" class="nav-list nav-section-body tree-children hidden"></div>
             </section>
         </div>
     </aside>

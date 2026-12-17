@@ -372,7 +372,8 @@ body {
     gap: 14px;
 }
 
-.nav-section h2 {
+.nav-section h2,
+.nav-section h3 {
     font-size: 11px;
     text-transform: uppercase;
     letter-spacing: 0.08em;
@@ -388,11 +389,12 @@ body {
     margin-bottom: 6px;
 }
 
-.nav-section.is-collapsed .nav-section-header {
+.nav-section.is-collapsed > .nav-section-header {
     margin-bottom: 0;
 }
 
-.nav-section-header h2 {
+.nav-section-header h2,
+.nav-section-header h3 {
     margin: 0;
     flex: 1;
     min-width: 0;
@@ -417,12 +419,20 @@ body {
     text-align: left;
 }
 
+.sidebar-tree > .nav-section > .nav-section-header h2,
+.sidebar-tree > .nav-section > .nav-section-header .nav-section-toggle {
+    color: var(--text-secondary);
+    font-weight: 700;
+}
+
 .nav-section-title {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
+.sidebar-tree > .nav-section > .nav-section-header .nav-section-toggle:hover,
+.sidebar-tree > .nav-section > .nav-section-header .nav-section-toggle:focus-visible,
 .nav-section-toggle:hover,
 .nav-section-toggle:focus-visible,
 .nav-section-toggle:hover .tree-caret,
@@ -452,6 +462,28 @@ body {
     display: flex;
     flex-direction: column;
     gap: 2px;
+}
+
+.nav-subsections.tree-children {
+    margin-left: 4px;
+    padding-left: 7px;
+    gap: 10px;
+}
+
+.nav-subsection > .nav-section-header {
+    margin-bottom: 4px;
+}
+
+.nav-subsection > .nav-section-header h3 {
+    font-size: 10.5px;
+    letter-spacing: 0.06em;
+    font-weight: 600;
+    color: var(--muted);
+}
+
+.nav-subsection > .tree-children {
+    margin-left: 4px;
+    padding-left: 7px;
 }
 
 .hooks-list.tree-children {
@@ -488,6 +520,11 @@ body {
 
 .tree-group.is-collapsed .nav-group-header {
     margin-bottom: 2px;
+}
+
+#system-nav .tree-children {
+    margin-left: 4px;
+    padding-left: 7px;
 }
 
 #system-nav .tree-children .nav-group-header {

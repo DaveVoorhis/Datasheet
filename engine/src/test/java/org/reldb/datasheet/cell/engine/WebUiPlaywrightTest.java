@@ -2386,9 +2386,31 @@ class WebUiPlaywrightTest {
         page.locator("#ds-location-copy-btn").click();
         assertThat(page.locator("#banner")).containsText("Copied ds://ui-test-cell/datasheets/ops-ws/cell:system/Datasheets");
 
-        homeBtn.click();
+        Response homeLastViewResp = page.waitForResponse(
+                r -> r.url().contains("/last-view") && "PUT".equals(r.request().method()),
+                homeBtn::click);
+        assertEquals(200, homeLastViewResp.status());
+        assertThat(page.locator("#workspace-empty-view")).isVisible();
+        assertThat(page.locator("#workspace-empty-message")).containsText("Navigate using the sidebar to find items of interest.");
+        assertThat(page.locator("#grid-container")).not().isVisible();
+        assertThat(page.locator("#grid-title")).hasText("Ops Workspace");
+        assertThat(locationInput).hasValue("ds://ui-test-cell/datasheets/ops-ws");
+
+        backBtn.click();
         assertThat(page.locator("#grid-title")).hasText("cell:system / Datasheets");
-        assertThat(locationInput).hasValue("ds://ui-test-cell/cell:system/Datasheets");
+        assertThat(locationInput).hasValue("ds://ui-test-cell/datasheets/ops-ws/cell:system/Datasheets");
+
+        Response forwardHomeResp = page.waitForResponse(
+                r -> r.url().contains("/last-view") && "PUT".equals(r.request().method()),
+                forwardBtn::click);
+        assertEquals(200, forwardHomeResp.status());
+        assertThat(page.locator("#workspace-empty-view")).isVisible();
+        assertThat(page.locator("#grid-title")).hasText("Ops Workspace");
+        assertThat(locationInput).hasValue("ds://ui-test-cell/datasheets/ops-ws");
+
+        page.reload();
+        assertThat(page.locator("#workspace-empty-view")).isVisible();
+        assertThat(page.locator("#grid-title")).hasText("Ops Workspace");
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
     }

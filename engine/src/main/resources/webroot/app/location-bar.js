@@ -1,6 +1,6 @@
 import { els } from "./dom.js";
 import { state } from "./state.js";
-import { copyText, findExposedForDatasource, formatApiErrorMessage, showBanner } from "./utils.js";
+import { clearBanner, copyText, findExposedForDatasource, formatApiErrorMessage, showBanner } from "./utils.js";
 import { apiJson } from "./api.js";
 import { saveCurrentViewState } from "./view-state.js";
 import {
@@ -191,11 +191,12 @@ export function syncLocationBar(options = {}) {
         els.dsLocationInput.title = uri;
 
         const activeDsId = state.cellInfo?.activeDatasheet?.id || "default";
+        const isHome = !state.activeView && !(els.sqlSessionPanel && !els.sqlSessionPanel.classList.contains("hidden"));
         if (recordHistory && !state.isApplyingHistoryNav) {
             const currentEntry = state.navHistoryIndex >= 0 ? state.navHistory[state.navHistoryIndex] : null;
-            if (!currentEntry || currentEntry.uri !== uri || currentEntry.datasheetId !== activeDsId) {
+            if (!currentEntry || currentEntry.uri !== uri || currentEntry.datasheetId !== activeDsId || Boolean(currentEntry.isHome) !== isHome) {
                 const nextHistory = state.navHistory.slice(0, Math.max(0, state.navHistoryIndex + 1));
-                nextHistory.push({ uri, datasheetId: activeDsId });
+                nextHistory.push({ uri, datasheetId: activeDsId, isHome });
                 if (nextHistory.length > 100) {
                     nextHistory.shift();
                 }
@@ -1067,6 +1068,18 @@ export async function navigateToDsUri(rawUri, options = {}) {
     }
 }
 
+export function navigateToWorkspaceHome(options = {}) {
+    const { recordHistory = true, clearLastDisplayed = true } = options;
+    if (state.activeView) {
+        saveCurrentViewState();
+    }
+    clearBanner();
+    setLocationInvalid(false);
+    clearWorkspaceGrid({ syncLocation: false, clearLastDisplayed });
+    syncLocationBar({ force: true, recordHistory });
+    return true;
+}
+
 export async function navigateHistoryBy(delta) {
     const nextIndex = state.navHistoryIndex + delta;
     if (nextIndex < 0 || nextIndex >= state.navHistory.length) return false;
@@ -1077,10 +1090,29 @@ export async function navigateHistoryBy(delta) {
     state.navHistoryIndex = nextIndex;
     updateHistoryNavButtons();
 
-    const ok = await navigateToDsUri(entry.uri, {
-        fromHistory: true,
-        targetDatasheetId: entry.datasheetId || null
-    });
+    let ok = false;
+    if (entry.isHome) {
+        state.isApplyingHistoryNav = true;
+        try {
+            const currentWs = state.cellInfo?.activeDatasheet?.id || "default";
+            if (entry.datasheetId && entry.datasheetId !== currentWs) {
+                const switched = await activateDatasheet(entry.datasheetId, { autoOpenDefault: false });
+                if (switched) {
+                    ok = navigateToWorkspaceHome({ recordHistory: false, clearLastDisplayed: true });
+                }
+            } else {
+                ok = navigateToWorkspaceHome({ recordHistory: false, clearLastDisplayed: true });
+            }
+        } finally {
+            state.isApplyingHistoryNav = false;
+            updateHistoryNavButtons();
+        }
+    } else {
+        ok = await navigateToDsUri(entry.uri, {
+            fromHistory: true,
+            targetDatasheetId: entry.datasheetId || null
+        });
+    }
     if (!ok) {
         state.navHistoryIndex = prevIndex;
         updateHistoryNavButtons();
@@ -1136,8 +1168,7 @@ export function wireLocationBarEvents() {
     }
     if (els.locHomeBtn) {
         els.locHomeBtn.addEventListener("click", () => {
-            const cellId = state.cellInfo?.cellId || "cell";
-            void navigateToDsUri(`ds://${cellId}/datasheets`);
+            navigateToWorkspaceHome({ recordHistory: true, clearLastDisplayed: true });
         });
     }
 }

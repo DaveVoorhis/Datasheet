@@ -1,0 +1,985 @@
+import { els } from "./dom.js";
+import { state } from "./state.js";
+import { copyText, findExposedForDatasource, formatApiErrorMessage, showBanner } from "./utils.js";
+import { apiJson } from "./api.js";
+import { saveCurrentViewState } from "./view-state.js";
+import {
+    openDerivedTable,
+    openDsTable,
+    openEndpointsGrid,
+    openFileTable,
+    openFormDatasourceTable,
+    openFormView,
+    openGitTable,
+    openProgTable,
+    openRestOperationsGrid,
+    openRestResource,
+    openSqlTable,
+    openSystemTable
+} from "./views-loader.js";
+import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
+import { openLinkDsModal, updatePeerUrlHint } from "./ds-sharing.js";
+import { openSqlSessionPanel, sqlSessionState } from "./sql-sessions.js";
+import { activateDatasheet } from "./datasheet-workspace.js";
+
+export function decodeUriSegmentSafe(seg) {
+    try {
+        return decodeURIComponent(seg);
+    } catch {
+        return seg;
+    }
+}
+
+export function parseDsUriString(raw) {
+    const trimmed = String(raw || "").trim();
+    if (!trimmed || !/^ds:\/\//i.test(trimmed)) return null;
+    const withoutScheme = trimmed.slice(5);
+    const hashIdx = withoutScheme.indexOf("#");
+    const beforeHash = hashIdx >= 0 ? withoutScheme.slice(0, hashIdx) : withoutScheme;
+    const qIdx = beforeHash.indexOf("?");
+    const pathPart = qIdx >= 0 ? beforeHash.slice(0, qIdx) : beforeHash;
+    const rawQuery = qIdx >= 0 ? beforeHash.slice(qIdx + 1) : "";
+
+    const rawSegments = pathPart.split("/");
+    const cellId = decodeUriSegmentSafe((rawSegments.shift() || "").trim());
+    if (!cellId) return null;
+
+    const segments = rawSegments
+        .map(s => decodeUriSegmentSafe(s.trim()))
+        .filter(s => s.length > 0);
+
+    const queryParams = {};
+    if (rawQuery) {
+        const sp = new URLSearchParams(rawQuery);
+        for (const [k, v] of sp.entries()) {
+            queryParams[k] = v;
+        }
+    }
+
+    const cleanUriNoQuery = segments.length > 0
+        ? `ds://${cellId}/${segments.join("/")}`
+        : `ds://${cellId}`;
+
+    return {
+        cellId,
+        segments,
+        queryParams,
+        cleanUriNoQuery,
+        raw: trimmed
+    };
+}
+
+export function getCurrentResourceUri() {
+    if (!state.cellInfo) return "";
+    const cellId = state.cellInfo.cellId;
+    if (els.sqlSessionPanel && !els.sqlSessionPanel.classList.contains("hidden") && sqlSessionState.datasourceId) {
+        return `ds://${cellId}/${sqlSessionState.datasourceId}/sql`;
+    }
+    if (!state.activeView) {
+        const activeDsId = state.cellInfo.activeDatasheet?.id || "default";
+        return state.cellInfo.activeDatasheet?.uri || `ds://${cellId}/datasheets/${activeDsId}`;
+    }
+
+    const { kind, id, table, meta, displayUri } = state.activeView;
+    if (displayUri) return displayUri;
+
+    if (kind === "sql") {
+        const exposed = findExposedForDatasource(id, table).find(r => r.enabled);
+        return exposed ? `${exposed.resourceUri}/${table}` : `ds://${cellId}/${id}/${table}`;
+    }
+    if (kind === "derived") {
+        const exposed = findExposedForDatasource("views", id).find(r => r.enabled);
+        return exposed ? `${exposed.resourceUri}/${id}` : `ds://${cellId}/views/${id}`;
+    }
+    if (kind === "rest") {
+        const exposed = findExposedForDatasource(`rest:${id}`, meta?.name).find(r => r.enabled);
+        return exposed ? `${exposed.resourceUri}/${meta.name}` : `ds://${cellId}/rest:${id}/${meta?.name || table}`;
+    }
+    if (kind === "rest-ops") {
+        return `ds://${cellId}/rest:${id}/Operations`;
+    }
+    if (kind === "endpoints") {
+        const exposed = findExposedForDatasource("cell:system", "Endpoints").find(r => r.enabled);
+        return exposed ? `${exposed.resourceUri}/Endpoints` : `ds://${cellId}/cell:system/Endpoints`;
+    }
+    if (kind === "system") {
+        const exposed = findExposedForDatasource("cell:system", table).find(r => r.enabled);
+        return exposed ? `${exposed.resourceUri}/${table}` : `ds://${cellId}/cell:system/${table}`;
+    }
+    if (kind === "git") {
+        const exposed = findExposedForDatasource(`git:${id}`, table).find(r => r.enabled);
+        return exposed ? `${exposed.resourceUri}/${table}` : `ds://${cellId}/git:${id}/${table}`;
+    }
+    if (kind === "ds") {
+        if (meta?.resourceUri) {
+            const baseUri = String(meta.resourceUri).split(/[?#]/)[0].replace(/\/+$/, "");
+            const parsed = parseDsUriString(baseUri);
+            if (parsed && table) {
+                const lastSeg = parsed.segments[parsed.segments.length - 1] || "";
+                const isResRoot = parsed.segments.length === 2 && parsed.segments[0].toLowerCase() === "resources";
+                const isDsRoot = parsed.segments.length === 1;
+                if ((isResRoot || isDsRoot) && lastSeg.toLowerCase() !== String(table).toLowerCase()) {
+                    return `${baseUri}/${table}`;
+                }
+            }
+            return baseUri;
+        }
+        return `ds://${cellId}/ds:${id}/${table}`;
+    }
+    if (kind === "prog") {
+        const exposed = findExposedForDatasource(`prog:${id}`, table).find(r => r.enabled);
+        return exposed ? `${exposed.resourceUri}/${table}` : `ds://${cellId}/prog:${id}/${table}`;
+    }
+    if (kind === "file") {
+        const exposed = findExposedForDatasource(`file:${id}`, table).find(r => r.enabled);
+        return exposed ? `${exposed.resourceUri}/${table}` : `ds://${cellId}/file:${id}/${table}`;
+    }
+    if (kind === "form") {
+        return `ds://${cellId}/forms/${id}`;
+    }
+    if (kind === "form-ds") {
+        return `ds://${cellId}/${id}/${table}`;
+    }
+    if (kind === "exposed") {
+        return meta?.resourceUri || `ds://${cellId}/resources/${id}`;
+    }
+    return `ds://${cellId}/datasheets/${state.cellInfo.activeDatasheet?.id || "default"}`;
+}
+
+export function setLocationInvalid(invalid) {
+    if (els.dsLocationForm) {
+        els.dsLocationForm.classList.toggle("is-invalid", Boolean(invalid));
+    }
+}
+
+export function updateHistoryNavButtons() {
+    if (els.locBackBtn) {
+        els.locBackBtn.disabled = state.navHistoryIndex <= 0;
+    }
+    if (els.locForwardBtn) {
+        els.locForwardBtn.disabled = state.navHistoryIndex < 0 || state.navHistoryIndex >= state.navHistory.length - 1;
+    }
+}
+
+export function syncLocationBar(options = {}) {
+    const { force = false, recordHistory = true } = options;
+    if (!els.dsLocationInput) return;
+
+    const uri = getCurrentResourceUri();
+    const isFocused = document.activeElement === els.dsLocationInput;
+    if (uri) {
+        if (force || !isFocused) {
+            els.dsLocationInput.value = uri;
+            setLocationInvalid(false);
+        }
+        els.dsLocationInput.title = uri;
+
+        const activeDsId = state.cellInfo?.activeDatasheet?.id || "default";
+        if (recordHistory && !state.isApplyingHistoryNav) {
+            const currentEntry = state.navHistoryIndex >= 0 ? state.navHistory[state.navHistoryIndex] : null;
+            if (!currentEntry || currentEntry.uri !== uri || currentEntry.datasheetId !== activeDsId) {
+                const nextHistory = state.navHistory.slice(0, Math.max(0, state.navHistoryIndex + 1));
+                nextHistory.push({ uri, datasheetId: activeDsId });
+                if (nextHistory.length > 100) {
+                    nextHistory.shift();
+                }
+                state.navHistory = nextHistory;
+                state.navHistoryIndex = state.navHistory.length - 1;
+            }
+        }
+    }
+    updateHistoryNavButtons();
+}
+
+export function renderLocationDatalist(info) {
+    if (!els.dsLocationDatalist || !info || !info.cellId) return;
+    const cellId = info.cellId;
+    const seen = new Set();
+    const frag = document.createDocumentFragment();
+    const addOption = (uri, label = "") => {
+        if (!uri || seen.has(uri)) return;
+        seen.add(uri);
+        const opt = document.createElement("option");
+        opt.value = uri;
+        if (label) opt.label = label;
+        frag.appendChild(opt);
+    };
+
+    for (const d of info.datasheets || []) {
+        const uri = d.uri || `ds://${cellId}/datasheets/${d.id}`;
+        addOption(uri, `Datasheet: ${d.name || d.id}${d.active ? " (Active)" : ""}`);
+    }
+    for (const ds of info.datasources || []) {
+        addOption(`ds://${cellId}/${ds.id}/sql`, `SQL Session: ${ds.id}`);
+        for (const table of ds.tables || []) {
+            addOption(`ds://${cellId}/${ds.id}/${table}`, `SQL: ${ds.id} / ${table}`);
+        }
+    }
+    if ((info.derivedDatasources || []).length > 0) {
+        addOption(`ds://${cellId}/views`, "Views");
+    }
+    for (const d of info.derivedDatasources || []) {
+        addOption(`ds://${cellId}/views/${d.id}`, `View: ${d.id}`);
+    }
+    if ((info.forms || []).length > 0) {
+        addOption(`ds://${cellId}/forms`, "Forms");
+    }
+    for (const f of info.forms || []) {
+        addOption(`ds://${cellId}/forms/${f.id}`, `Form: ${f.title || f.id}`);
+    }
+    for (const rs of info.restDatasources || []) {
+        for (const res of rs.resources || []) {
+            addOption(`ds://${cellId}/rest:${rs.id}/${res.name}`, `REST: rest:${rs.id} / ${res.name}`);
+        }
+        if ((rs.operations || []).length > 0) {
+            addOption(`ds://${cellId}/rest:${rs.id}/Operations`, `REST Ops: rest:${rs.id} / Operations`);
+        }
+    }
+    for (const ds of info.dsDatasources || []) {
+        for (const table of ds.tables || []) {
+            addOption(`ds://${cellId}/ds:${ds.id}/${table}`, `Linked: ds:${ds.id} / ${table}`);
+            if (ds.resourceUri) {
+                const base = String(ds.resourceUri).split(/[?#]/)[0].replace(/\/+$/, "");
+                const p = parseDsUriString(base);
+                const last = p?.segments?.[p.segments.length - 1] || "";
+                const targetUri = (p && (p.segments.length === 1 || (p.segments.length === 2 && p.segments[0].toLowerCase() === "resources")) && last.toLowerCase() !== table.toLowerCase())
+                    ? `${base}/${table}`
+                    : base;
+                addOption(targetUri, `Peer ds:// (${ds.id}): ${table}`);
+            }
+        }
+    }
+    for (const prog of info.programmaticDatasources || []) {
+        for (const table of prog.tables || []) {
+            addOption(`ds://${cellId}/prog:${prog.id}/${table}`, `Programmatic: prog:${prog.id} / ${table}`);
+        }
+    }
+    for (const f of info.fileDatasources || []) {
+        for (const table of f.tables || []) {
+            addOption(`ds://${cellId}/file:${f.id}/${table}`, `${f.format || "File"}: file:${f.id} / ${table}`);
+        }
+    }
+    for (const res of info.exposedResources || []) {
+        if (!res.enabled) continue;
+        addOption(res.resourceUri, `Shared (${res.resourceName}): ${res.datasourceId}`);
+        const tbls = (res.includedTables && res.includedTables.length > 0) ? res.includedTables : (res.tables || []);
+        for (const t of tbls) {
+            addOption(`${res.resourceUri}/${t}`, `Shared (${res.resourceName}): ${t}`);
+        }
+    }
+    for (const repo of info.gitRepos || []) {
+        for (const vTable of ["Commits", "Branches", "Source_Files"]) {
+            addOption(`ds://${cellId}/git:${repo}/${vTable}`, `Git: git:${repo} / ${vTable}`);
+        }
+    }
+    addOption(`ds://${cellId}/cell:system/Endpoints`, "Hosted REST Endpoints");
+    addOption(`ds://${cellId}/endpoints`, "Hosted REST Endpoints (alias)");
+    for (const t of info.systemDatasource?.tables || []) {
+        addOption(`ds://${cellId}/cell:system/${t.name}`, `System: ${t.name}`);
+    }
+
+    els.dsLocationDatalist.innerHTML = "";
+    els.dsLocationDatalist.appendChild(frag);
+}
+
+export function findRecordedRenameAdvisory(candidateId) {
+    const renames = state.cellInfo?.datasourceRenames || [];
+    const target = String(candidateId || "").trim().toLowerCase();
+    if (!target) return null;
+    for (const rec of renames) {
+        const oldId = String(rec.oldId || "").toLowerCase();
+        if (oldId === target) return rec;
+        if (rec.kind === "VIEW" && oldId === `views/${target}`) return rec;
+    }
+    return null;
+}
+
+export async function openDatasourceTarget(dsIdArg, tableArg = null, options = {}) {
+    const { displayUri = null, queryParams = null } = options;
+    const info = state.cellInfo;
+    if (!info) return { ok: false, error: "Cell info is not loaded yet." };
+
+    const dsId = String(dsIdArg || "").trim();
+    const dsLower = dsId.toLowerCase();
+    const table = tableArg ? String(tableArg).trim() : null;
+
+    if (dsLower === "cell:system") {
+        const sysTables = info.systemDatasource?.tables || [];
+        const targetName = table || "Datasheets";
+        const matched = sysTables.find(t => String(t.name).toLowerCase() === targetName.toLowerCase());
+        if (!matched) {
+            return { ok: false, error: `System table 'cell:system/${targetName}' was not found.` };
+        }
+        const loaded = await openSystemTable(matched.name, matched, { displayUri });
+        return { ok: Boolean(loaded) };
+    }
+
+    if (dsLower === "views") {
+        const viewsList = info.derivedDatasources || [];
+        if (!table) {
+            if (viewsList.length === 0) {
+                return { ok: false, error: "No views are defined in this Datasheet yet." };
+            }
+            const loaded = await openDerivedTable(viewsList[0], { displayUri, queryParams });
+            return { ok: Boolean(loaded) };
+        }
+        const derived = viewsList.find(d => String(d.id).toLowerCase() === table.toLowerCase());
+        if (!derived) {
+            const ren = findRecordedRenameAdvisory(`views/${table}`);
+            if (ren) {
+                return { ok: false, error: ren.advice || `View '${table}' was renamed to '${ren.newId}'.` };
+            }
+            return { ok: false, error: `View '${table}' was not found in this Datasheet.` };
+        }
+        const loaded = await openDerivedTable(derived, { displayUri, queryParams });
+        return { ok: Boolean(loaded) };
+    }
+
+    if (dsLower === "forms") {
+        const catalogTables = ["Forms", "Form_Columns", "Form_Rows", "Form_Cells"];
+        if (table && catalogTables.some(t => t.toLowerCase() === table.toLowerCase())) {
+            const matched = catalogTables.find(t => t.toLowerCase() === table.toLowerCase());
+            const loaded = await openFormDatasourceTable("forms", matched, { displayUri });
+            return { ok: Boolean(loaded) };
+        }
+        const formsList = info.forms || [];
+        const viewParams = (queryParams && typeof queryParams === "object" && Object.keys(queryParams).length > 0)
+            ? { ...queryParams }
+            : null;
+        if (!table) {
+            if (formsList.length === 0) {
+                return { ok: false, error: "No forms are defined in this Datasheet yet." };
+            }
+            const loaded = await openFormView(formsList[0], { displayUri, viewParams });
+            return { ok: Boolean(loaded) };
+        }
+        const matchedForm = formsList.find(f => String(f.id).toLowerCase() === table.toLowerCase());
+        if (!matchedForm) {
+            return { ok: false, error: `Form '${table}' was not found in this Datasheet.` };
+        }
+        const loaded = await openFormView(matchedForm, { displayUri, viewParams });
+        return { ok: Boolean(loaded) };
+    }
+
+    if (dsLower.startsWith("form:")) {
+        const formArg = dsId.slice("form:".length);
+        const matchedForm = (info.forms || []).find(f => String(f.id).toLowerCase() === formArg.toLowerCase());
+        if (!matchedForm) {
+            return { ok: false, error: `Form '${formArg}' was not found in this Datasheet.` };
+        }
+        const tables = ["Form", "Columns", "Rows", "Cells"];
+        const matchedTable = table
+            ? tables.find(t => t.toLowerCase() === table.toLowerCase())
+            : "Cells";
+        if (!matchedTable) {
+            return { ok: false, error: `Table '${table}' not found in form:${matchedForm.id}.` };
+        }
+        const loaded = await openFormDatasourceTable(`form:${matchedForm.id}`, matchedTable, { displayUri });
+        return { ok: Boolean(loaded) };
+    }
+
+    if (dsLower.startsWith("rest:")) {
+        const restId = dsId.slice("rest:".length);
+        const rs = (info.restDatasources || []).find(r => String(r.id).toLowerCase() === restId.toLowerCase());
+        if (!rs) {
+            const ren = findRecordedRenameAdvisory(dsId);
+            if (ren) {
+                return { ok: false, error: ren.advice || `REST datasource '${dsId}' was renamed to '${ren.newId}'.` };
+            }
+            return { ok: false, error: `REST datasource 'rest:${restId}' was not found in this Datasheet.` };
+        }
+        if (table && table.toLowerCase() === "operations" && (rs.operations || []).length > 0) {
+            const loaded = openRestOperationsGrid(rs, { displayUri });
+            return { ok: Boolean(loaded) };
+        }
+        const resources = rs.resources || [];
+        let res = null;
+        if (!table) {
+            res = resources[0] || null;
+            if (!res && (rs.operations || []).length > 0) {
+                const loaded = openRestOperationsGrid(rs, { displayUri });
+                return { ok: Boolean(loaded) };
+            }
+        } else {
+            const tLower = table.toLowerCase();
+            res = resources.find(r => String(r.name || "").toLowerCase() === tLower)
+                || resources.find(r => String(r.path || "").replace(/^\/+/, "").toLowerCase() === tLower);
+        }
+        if (!res) {
+            return { ok: false, error: table ? `REST resource '${table}' was not found on rest:${rs.id}.` : `REST datasource rest:${rs.id} has no resources.` };
+        }
+        if (queryParams && typeof queryParams === "object") {
+            for (const [k, v] of Object.entries(queryParams)) {
+                state.restParamValues[k] = v;
+            }
+        }
+        const loaded = await openRestResource(rs.id, res, { displayUri });
+        return { ok: Boolean(loaded) };
+    }
+
+    if (dsLower.startsWith("git:")) {
+        const repoArg = dsId.slice("git:".length);
+        const repo = (info.gitRepos || []).find(r => String(r).toLowerCase() === repoArg.toLowerCase());
+        if (!repo) {
+            const ren = findRecordedRenameAdvisory(dsId);
+            if (ren) {
+                return { ok: false, error: ren.advice || `Git repository '${dsId}' was renamed to '${ren.newId}'.` };
+            }
+            return { ok: false, error: `Git repository 'git:${repoArg}' was not found.` };
+        }
+        const virtualTables = ["Commits", "Branches", "Source_Files"];
+        const targetTable = table || "Commits";
+        const matched = virtualTables.find(t => t.toLowerCase() === targetTable.toLowerCase());
+        if (!matched) {
+            return { ok: false, error: `Git virtual table '${targetTable}' was not found (expected Commits, Branches, or Source_Files).` };
+        }
+        const loaded = await openGitTable(repo, matched, { displayUri });
+        return { ok: Boolean(loaded) };
+    }
+
+    if (dsLower.startsWith("ds:")) {
+        const linkArg = dsId.slice("ds:".length);
+        const linked = (info.dsDatasources || []).find(
+            d => String(d.id).toLowerCase() === linkArg.toLowerCase()
+                || String(d.datasourceId || "").toLowerCase() === dsLower
+        );
+        if (!linked) {
+            const ren = findRecordedRenameAdvisory(dsId);
+            if (ren) {
+                return { ok: false, error: ren.advice || `Linked external datasource '${dsId}' was renamed to '${ren.newId}'.` };
+            }
+            return { ok: false, error: `Linked external datasource 'ds:${linkArg}' was not found in this Datasheet.` };
+        }
+        const tables = linked.tables || [];
+        const matched = table
+            ? tables.find(t => String(t).toLowerCase() === table.toLowerCase())
+            : tables[0];
+        if (!matched) {
+            return { ok: false, error: table ? `Table '${table}' was not found in ds:${linked.id}.` : `Linked datasource ds:${linked.id} has no tables.` };
+        }
+        const loaded = await openDsTable(linked, matched, { displayUri });
+        return { ok: Boolean(loaded) };
+    }
+
+    if (dsLower.startsWith("prog:")) {
+        const progArg = dsId.slice("prog:".length);
+        const prog = (info.programmaticDatasources || []).find(
+            p => String(p.id).toLowerCase() === progArg.toLowerCase()
+                || String(p.datasourceId || "").toLowerCase() === dsLower
+        );
+        if (!prog) {
+            const ren = findRecordedRenameAdvisory(dsId);
+            if (ren) {
+                return { ok: false, error: ren.advice || `Programmatic datasource '${dsId}' was renamed to '${ren.newId}'.` };
+            }
+            return { ok: false, error: `Programmatic datasource 'prog:${progArg}' was not found in this Datasheet.` };
+        }
+        let tables = Array.isArray(prog.tables) ? prog.tables : null;
+        if (!tables || (table && !tables.some(t => String(t).toLowerCase() === table.toLowerCase()))) {
+            const tRes = await apiJson(`/api/v1/programmatic/${encodeURIComponent(prog.id)}/tables`, {
+                actionLabel: `List tables for prog:${prog.id}`,
+                isMutation: false
+            });
+            if (tRes.ok && Array.isArray(tRes.data?.tables)) {
+                tables = tRes.data.tables;
+                prog.tables = tables;
+            }
+        }
+        tables = tables || [];
+        const matched = table
+            ? tables.find(t => String(t).toLowerCase() === table.toLowerCase())
+            : tables[0];
+        if (!matched) {
+            return { ok: false, error: table ? `Table '${table}' was not found in prog:${prog.id}.` : `Programmatic datasource prog:${prog.id} has no tables.` };
+        }
+        const loaded = await openProgTable(prog, matched, { displayUri });
+        return { ok: Boolean(loaded) };
+    }
+
+    if (dsLower.startsWith("file:")) {
+        const fileArg = dsId.slice("file:".length);
+        const f = (info.fileDatasources || []).find(x => String(x.id).toLowerCase() === fileArg.toLowerCase());
+        if (!f) {
+            const ren = findRecordedRenameAdvisory(dsId);
+            if (ren) {
+                return { ok: false, error: ren.advice || `File datasource '${dsId}' was renamed to '${ren.newId}'.` };
+            }
+            return { ok: false, error: `File datasource 'file:${fileArg}' was not found in this Datasheet.` };
+        }
+        let tables = Array.isArray(f.tables) ? f.tables : null;
+        if (!tables || (table && !tables.some(t => String(t).toLowerCase() === table.toLowerCase()))) {
+            const tRes = await apiJson(`/api/v1/files/${encodeURIComponent(f.id)}/tables`, {
+                actionLabel: `List tables for file:${f.id}`,
+                isMutation: false
+            });
+            if (tRes.ok && Array.isArray(tRes.data?.tables)) {
+                tables = tRes.data.tables;
+                f.tables = tables;
+            }
+        }
+        tables = tables || [];
+        const matched = table
+            ? tables.find(t => String(t).toLowerCase() === table.toLowerCase())
+            : tables[0];
+        if (!matched) {
+            return { ok: false, error: table ? `Table '${table}' was not found in file:${f.id}.` : `File datasource file:${f.id} has no tables.` };
+        }
+        const loaded = await openFileTable(f, matched, { displayUri });
+        return { ok: Boolean(loaded) };
+    }
+
+    const sqlDs = (info.datasources || []).find(d => String(d.id).toLowerCase() === dsLower);
+    if (sqlDs) {
+        let tables = Array.isArray(sqlDs.tables) ? sqlDs.tables : null;
+        if (!tables || (table && !tables.some(t => String(t).toLowerCase() === table.toLowerCase()))) {
+            const tRes = await apiJson(`/api/v1/datasources/${encodeURIComponent(sqlDs.id)}/tables`, {
+                actionLabel: `List tables for ${sqlDs.id}`,
+                isMutation: false
+            });
+            if (tRes.ok && Array.isArray(tRes.data?.tables)) {
+                tables = tRes.data.tables;
+                sqlDs.tables = tables;
+            }
+        }
+        tables = tables || [];
+        const matched = table
+            ? tables.find(t => String(t).toLowerCase() === table.toLowerCase())
+            : tables[0];
+        if (!matched && table && table.toLowerCase() === "sql") {
+            const opened = await openSqlSessionPanel(sqlDs.id);
+            return { ok: Boolean(opened) };
+        }
+        if (!matched) {
+            return { ok: false, error: table ? `Table '${table}' was not found in SQL datasource '${sqlDs.id}'.` : `SQL datasource '${sqlDs.id}' has no tables.` };
+        }
+        const loaded = await openSqlTable(sqlDs.id, matched, { displayUri });
+        return { ok: Boolean(loaded) };
+    }
+
+    const ren = findRecordedRenameAdvisory(dsId);
+    if (ren) {
+        return { ok: false, error: ren.advice || `Datasource '${dsId}' was renamed to '${ren.newId}'.` };
+    }
+    return { ok: false, error: `Datasource '${dsId}' was not found in the active Datasheet.` };
+}
+
+export async function resolveLocalResourceSegments(selfCellId, rawSegments, queryParams = {}, scopedDatasheetId = null) {
+    const info = state.cellInfo;
+    if (!info) return { ok: false, error: "Cell info is not loaded yet." };
+
+    let segments = [...rawSegments];
+    if (segments.length >= 3) {
+        const last = segments[segments.length - 1].toLowerCase();
+        if (last === "rows" || last === "schema") {
+            segments = segments.slice(0, -1);
+        }
+    }
+
+    if (segments.length === 0) {
+        const loaded = await openSystemTable("Datasheets");
+        return { ok: Boolean(loaded) };
+    }
+
+    const scopedPrefix = scopedDatasheetId ? `ds://${selfCellId}/datasheets/${scopedDatasheetId}` : null;
+    const buildScopedDisplayUri = (suffixParts) => (
+        scopedPrefix ? `${scopedPrefix}/${suffixParts.join("/")}` : null
+    );
+
+    const firstLower = segments[0].toLowerCase();
+
+    if (firstLower === "views") {
+        const optView = segments[1] || null;
+        return await openDatasourceTarget("views", optView, {
+            displayUri: optView ? buildScopedDisplayUri(["views", optView]) : null,
+            queryParams
+        });
+    }
+
+    if (firstLower === "forms") {
+        const optForm = segments[1] || null;
+        return openDatasourceTarget("forms", optForm, {
+            displayUri: optForm ? buildScopedDisplayUri(["forms", optForm]) : null,
+            queryParams
+        });
+    }
+
+    if (firstLower === "endpoints") {
+        const loaded = await openEndpointsGrid({
+            displayUri: buildScopedDisplayUri(["endpoints"])
+        });
+        return { ok: Boolean(loaded) };
+    }
+
+    if (firstLower === "resources") {
+        if (segments.length < 2) {
+            const hasExposed = (info.systemDatasource?.tables || []).some(t => t.name === "Exposed_Resources");
+            if (hasExposed) {
+                const loaded = await openSystemTable("Exposed_Resources", null, {
+                    displayUri: buildScopedDisplayUri(["resources"])
+                });
+                return { ok: Boolean(loaded) };
+            }
+            return { ok: false, error: "Specify a shared resource name after /resources/." };
+        }
+        const resName = segments[1];
+        const optTable = segments[2] || null;
+        const exposed = (info.exposedResources || []).find(
+            r => String(r.resourceName || "").toLowerCase() === resName.toLowerCase()
+        );
+        if (!exposed) {
+            return { ok: false, error: `Shared resource 'resources/${resName}' was not found on cell '${selfCellId}'.` };
+        }
+        const included = Array.isArray(exposed.includedTables) ? exposed.includedTables : [];
+        const fallbackTables = (included.length > 0 ? included : (exposed.tables || []));
+        let chosenTable = optTable;
+        if (chosenTable) {
+            if (included.length > 0) {
+                const incMatch = included.find(t => String(t).toLowerCase() === chosenTable.toLowerCase());
+                if (!incMatch) {
+                    return { ok: false, error: `Table '${chosenTable}' is not exposed by '${exposed.resourceName}'.` };
+                }
+                chosenTable = incMatch;
+            }
+        } else {
+            chosenTable = fallbackTables[0] || null;
+        }
+        const displayUri = scopedPrefix
+            ? (chosenTable ? `${scopedPrefix}/resources/${exposed.resourceName}/${chosenTable}` : `${scopedPrefix}/resources/${exposed.resourceName}`)
+            : null;
+        return await openDatasourceTarget(exposed.datasourceId, chosenTable, { displayUri, queryParams });
+    }
+
+    if (firstLower.startsWith("rest:") && segments.length > 2) {
+        const restPath = segments.slice(1).join("/");
+        return await openDatasourceTarget(segments[0], restPath, {
+            displayUri: buildScopedDisplayUri(segments),
+            queryParams
+        });
+    }
+
+    const dsCandidate = segments[0];
+    const tableCandidate = segments[1] || null;
+    const directRes = await openDatasourceTarget(dsCandidate, tableCandidate, {
+        displayUri: buildScopedDisplayUri(segments),
+        queryParams
+    });
+    if (directRes.ok) return directRes;
+
+    // Fallback: match bare shared resource name if unique (e.g. ds://cell/<resourceName>[/<table>])
+    if (!dsCandidate.includes(":")) {
+        const exposed = (info.exposedResources || []).find(
+            r => String(r.resourceName || "").toLowerCase() === dsCandidate.toLowerCase()
+        );
+        if (exposed) {
+            return await resolveLocalResourceSegments(
+                selfCellId,
+                ["resources", exposed.resourceName, ...(tableCandidate ? [tableCandidate] : [])],
+                queryParams,
+                scopedDatasheetId
+            );
+        }
+    }
+
+    return directRes;
+}
+
+export async function navigateLocalDsSegments(selfCellId, rawSegments, queryParams = {}) {
+    const info = state.cellInfo;
+    if (!info) return { ok: false, error: "Cell info is not loaded yet." };
+
+    if (!rawSegments || rawSegments.length === 0) {
+        const loaded = await openSystemTable("Datasheets");
+        return { ok: Boolean(loaded) };
+    }
+
+    if (rawSegments[0].toLowerCase() === "datasheets") {
+        if (rawSegments.length === 1) {
+            const loaded = await openSystemTable("Datasheets");
+            return { ok: Boolean(loaded) };
+        }
+        const targetWsArg = rawSegments[1];
+        const ws = (info.datasheets || []).find(d => String(d.id).toLowerCase() === targetWsArg.toLowerCase());
+        if (!ws) {
+            return { ok: false, error: `Datasheet '${targetWsArg}' was not found on cell '${selfCellId}'.` };
+        }
+
+        const innerSegments = rawSegments.slice(2);
+        const currentWsId = info.activeDatasheet?.id || "default";
+
+        if (innerSegments.length === 0) {
+            if (ws.id !== currentWsId) {
+                const switched = await activateDatasheet(ws.id, { autoOpenDefault: true });
+                if (!switched) return { ok: false, error: `Failed to activate Datasheet '${ws.id}'.` };
+                return { ok: true };
+            }
+            if (!state.activeView) {
+                return { ok: true };
+            }
+            if (state.activeView.kind === "system" || state.activeView.kind === "endpoints") {
+                saveCurrentViewState();
+                clearWorkspaceGrid({ syncLocation: false });
+                await loadCellInfo({ autoOpenDefault: true });
+                return { ok: true };
+            }
+            return { ok: true };
+        }
+
+        if (ws.id !== currentWsId) {
+            const switched = await activateDatasheet(ws.id, { autoOpenDefault: false });
+            if (!switched) return { ok: false, error: `Failed to activate Datasheet '${ws.id}'.` };
+        }
+        return await resolveLocalResourceSegments(selfCellId, innerSegments, queryParams, ws.id);
+    }
+
+    return await resolveLocalResourceSegments(selfCellId, rawSegments, queryParams, null);
+}
+
+export function findMatchingLinkedDs(cleanUriNoQuery, targetCellId, segments) {
+    const linkedList = state.cellInfo?.dsDatasources || [];
+    const targetClean = cleanUriNoQuery.replace(/\/+$/, "").toLowerCase();
+
+    for (const ds of linkedList) {
+        const dsUriClean = String(ds.resourceUri || "").split(/[?#]/)[0].replace(/\/+$/, "").toLowerCase();
+        if (!dsUriClean) continue;
+        if (dsUriClean === targetClean) {
+            return { ds, table: null };
+        }
+        if (targetClean.startsWith(`${dsUriClean}/`)) {
+            const remainder = cleanUriNoQuery.slice(dsUriClean.length + 1).split("/").filter(Boolean);
+            return { ds, table: remainder[0] || null };
+        }
+    }
+
+    if (segments.length >= 2) {
+        const resName = segments[0].toLowerCase() === "resources" ? segments[1] : segments[0];
+        const tableHint = segments[0].toLowerCase() === "resources" ? (segments[2] || null) : (segments[1] || null);
+        const byCell = linkedList.find(ds => {
+            if (!ds.cellId || String(ds.cellId).toLowerCase() !== targetCellId.toLowerCase()) return false;
+            const parsedLinked = parseDsUriString(ds.resourceUri);
+            if (!parsedLinked) return false;
+            const linkedName = parsedLinked.segments[0]?.toLowerCase() === "resources"
+                ? parsedLinked.segments[1]
+                : parsedLinked.segments[0];
+            return linkedName && linkedName.toLowerCase() === resName.toLowerCase();
+        });
+        if (byCell) {
+            return { ds: byCell, table: tableHint };
+        }
+    }
+    return null;
+}
+
+export function pickUniqueLinkedDsId(suggestedId, targetCellId, segments) {
+    const rawBase = suggestedId || (segments[0]?.toLowerCase() === "resources" ? segments[1] : segments[0]) || targetCellId || "external";
+    const base = String(rawBase).replace(/[^a-zA-Z0-9_-]/g, "-").replace(/^-+|-+$/g, "") || "external";
+    const existingIds = new Set((state.cellInfo?.dsDatasources || []).map(d => String(d.id).toLowerCase()));
+    if (!existingIds.has(base.toLowerCase())) return base;
+    let idx = 2;
+    while (existingIds.has(`${base}-${idx}`.toLowerCase())) {
+        idx += 1;
+    }
+    return `${base}-${idx}`;
+}
+
+export async function navigateRemoteDsUri(parsed) {
+    const { cellId: targetCellId, segments, cleanUriNoQuery, raw } = parsed;
+    const existingMatch = findMatchingLinkedDs(cleanUriNoQuery, targetCellId, segments);
+    if (existingMatch) {
+        const { ds, table } = existingMatch;
+        const tables = ds.tables || [];
+        const resolvedTable = table
+            ? tables.find(t => String(t).toLowerCase() === table.toLowerCase())
+            : tables[0];
+        if (!resolvedTable) {
+            return { ok: false, error: table ? `Table '${table}' not found in linked datasource '${ds.datasourceId}'.` : `Linked datasource '${ds.datasourceId}' has no tables.` };
+        }
+        const loaded = await openDsTable(ds, resolvedTable, { displayUri: cleanUriNoQuery });
+        return { ok: Boolean(loaded) };
+    }
+
+    const previewRes = await apiJson("/api/v1/ds/preview", {
+        method: "POST",
+        body: JSON.stringify({ resourceUri: cleanUriNoQuery }),
+        actionLabel: `Resolve ${cleanUriNoQuery}`,
+        isMutation: false
+    });
+    if (!previewRes.ok) {
+        const peerMap = state.cellInfo?.peers || {};
+        const knownPeer = Object.keys(peerMap).some(k => k.toLowerCase() === targetCellId.toLowerCase());
+        const isRenamed = previewRes.status === 410 || previewRes.data?.code === "DATASOURCE_RENAMED";
+        const errMsg = isRenamed
+            ? formatApiErrorMessage(previewRes.data, previewRes.status)
+            : (previewRes.data?.error || `Unable to resolve ${cleanUriNoQuery} (${previewRes.status}).`);
+        if (!isRenamed && !knownPeer && typeof openLinkDsModal === "function") {
+            openLinkDsModal();
+            if (els.dsResourceUri) {
+                els.dsResourceUri.value = raw;
+                updatePeerUrlHint();
+            }
+            if (els.dsError) {
+                els.dsError.textContent = `${errMsg} Enter the peer Cell Base URL to link it.`;
+                els.dsError.classList.remove("hidden");
+            }
+            if (els.dsPeerBaseUrl) els.dsPeerBaseUrl.focus();
+        }
+        return { ok: false, error: errMsg };
+    }
+
+    const preview = previewRes.data || {};
+    const linkId = pickUniqueLinkedDsId(preview.suggestedId, targetCellId, segments);
+    const linkRes = await apiJson("/api/v1/ds", {
+        method: "POST",
+        body: JSON.stringify({ resourceUri: cleanUriNoQuery, id: linkId }),
+        actionLabel: `Open external ${cleanUriNoQuery}`,
+        isMutation: true
+    });
+    if (!linkRes.ok) {
+        return { ok: false, error: linkRes.data?.error || `Failed to link ${cleanUriNoQuery} (${linkRes.status})` };
+    }
+
+    await loadCellInfo({ autoOpenDefault: false });
+    const linked = (state.cellInfo?.dsDatasources || []).find(d => d.id === linkRes.data?.id);
+    if (!linked || !Array.isArray(linked.tables) || linked.tables.length === 0) {
+        return { ok: false, error: `Linked ${cleanUriNoQuery}, but it returned no tables.` };
+    }
+
+    const segTable = segments.length >= 3 && segments[0].toLowerCase() === "resources"
+        ? segments[2]
+        : (segments.length >= 2 && segments[0].toLowerCase() !== "resources" ? segments[1] : null);
+    const resolvedTable = (segTable && linked.tables.find(t => String(t).toLowerCase() === segTable.toLowerCase()))
+        || linked.tables[0];
+
+    const loaded = await openDsTable(linked, resolvedTable, { displayUri: cleanUriNoQuery });
+    if (loaded) {
+        showBanner("ok", `Opened external ${cleanUriNoQuery} as ds:${linked.id}.`);
+    }
+    return { ok: Boolean(loaded) };
+}
+
+export async function navigateToDsUri(rawUri, options = {}) {
+    const { fromHistory = false, targetDatasheetId = null } = options;
+    const parsed = parseDsUriString(rawUri);
+    if (!parsed) {
+        setLocationInvalid(true);
+        showBanner("error", "Enter a valid ds:// URI (e.g. ds://<cellId>/datasheets/<id> or ds://<cellId>/<datasource>/<table>).");
+        return false;
+    }
+
+    if (!state.cellInfo) {
+        const infoOk = await loadCellInfo({ autoOpenDefault: false });
+        if (!infoOk) return false;
+    }
+
+    if (fromHistory) {
+        state.isApplyingHistoryNav = true;
+    }
+
+    try {
+        const selfCellId = state.cellInfo?.cellId || "";
+        const isSelf = !selfCellId || parsed.cellId.toLowerCase() === selfCellId.toLowerCase();
+
+        if (fromHistory && targetDatasheetId) {
+            const currentWs = state.cellInfo?.activeDatasheet?.id || "default";
+            const isDatasheetRoute = isSelf && parsed.segments[0]?.toLowerCase() === "datasheets";
+            if (!isDatasheetRoute && targetDatasheetId !== currentWs) {
+                await activateDatasheet(targetDatasheetId, { autoOpenDefault: false });
+            }
+        }
+
+        const result = isSelf
+            ? await navigateLocalDsSegments(selfCellId, parsed.segments, parsed.queryParams)
+            : await navigateRemoteDsUri(parsed);
+
+        if (!result || !result.ok) {
+            setLocationInvalid(true);
+            if (result?.error) {
+                showBanner("error", result.error);
+            }
+            return false;
+        }
+
+        setLocationInvalid(false);
+        syncLocationBar({ force: true, recordHistory: !fromHistory });
+        return true;
+    } finally {
+        if (fromHistory) {
+            state.isApplyingHistoryNav = false;
+            updateHistoryNavButtons();
+        }
+    }
+}
+
+export async function navigateHistoryBy(delta) {
+    const nextIndex = state.navHistoryIndex + delta;
+    if (nextIndex < 0 || nextIndex >= state.navHistory.length) return false;
+    const entry = state.navHistory[nextIndex];
+    if (!entry || !entry.uri) return false;
+
+    const prevIndex = state.navHistoryIndex;
+    state.navHistoryIndex = nextIndex;
+    updateHistoryNavButtons();
+
+    const ok = await navigateToDsUri(entry.uri, {
+        fromHistory: true,
+        targetDatasheetId: entry.datasheetId || null
+    });
+    if (!ok) {
+        state.navHistoryIndex = prevIndex;
+        updateHistoryNavButtons();
+    }
+    return ok;
+}
+
+export function wireLocationBarEvents() {
+    // Browser-style ds:// location bar & history events
+    if (els.dsLocationForm) {
+        els.dsLocationForm.addEventListener("submit", (e) => {
+            e.preventDefault();
+            void navigateToDsUri(els.dsLocationInput?.value || "");
+        });
+    }
+    if (els.dsLocationInput) {
+        els.dsLocationInput.addEventListener("input", () => {
+            setLocationInvalid(false);
+        });
+        els.dsLocationInput.addEventListener("focus", () => {
+            els.dsLocationInput.select();
+        });
+        els.dsLocationInput.addEventListener("keydown", (e) => {
+            if (e.key === "Escape") {
+                e.preventDefault();
+                setLocationInvalid(false);
+                els.dsLocationInput.value = getCurrentResourceUri();
+                els.dsLocationInput.blur();
+            }
+        });
+    }
+    if (els.dsLocationCopyBtn) {
+        els.dsLocationCopyBtn.addEventListener("click", async () => {
+            const uri = getCurrentResourceUri() || (els.dsLocationInput?.value || "").trim();
+            if (!uri) return;
+            await copyText(uri);
+            els.dsLocationCopyBtn.textContent = "Copied";
+            els.dsLocationCopyBtn.classList.add("copied");
+            window.setTimeout(() => {
+                if (els.dsLocationCopyBtn) {
+                    els.dsLocationCopyBtn.textContent = "Copy";
+                    els.dsLocationCopyBtn.classList.remove("copied");
+                }
+            }, 1200);
+            showBanner("ok", `Copied ${uri}`);
+        });
+    }
+    if (els.locBackBtn) {
+        els.locBackBtn.addEventListener("click", () => void navigateHistoryBy(-1));
+    }
+    if (els.locForwardBtn) {
+        els.locForwardBtn.addEventListener("click", () => void navigateHistoryBy(1));
+    }
+    if (els.locHomeBtn) {
+        els.locHomeBtn.addEventListener("click", () => {
+            const cellId = state.cellInfo?.cellId || "cell";
+            void navigateToDsUri(`ds://${cellId}/datasheets`);
+        });
+    }
+}

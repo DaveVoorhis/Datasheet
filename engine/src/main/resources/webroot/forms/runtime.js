@@ -1,0 +1,1181 @@
+import {
+    interpolateFormTemplate
+} from "../form-expr.js";
+import {
+    setElementClass,
+    escapeHtmlLocal,
+    cloneFormDef,
+    resolveDatasourceApiPaths,
+    generateUuidV4,
+    normalizeComparableValue,
+    isViewDatasource,
+    buildViewParamsQueryString
+} from "./helpers.js";
+
+/**
+ * @typedef {import('../forms-ui.js').FormsController} FormsController
+ */
+
+export class FormRuntime {
+    /**
+     * @param {FormsController} ctrl
+     */
+    constructor(ctrl) {
+        /** @type {FormsController} */
+        this.ctrl = ctrl;
+    }
+
+    async applyExternalGlobalFilter(filterText) {
+        if (!this.ctrl.runtimeState.form) return;
+        this.ctrl.runtimeState.globalFilter = String(filterText || "");
+        this.ctrl.runtimeState.recordIndex = 0;
+        const globalInput = /** @type {HTMLInputElement | null} */ (document.getElementById("form-filter-global"));
+        if (globalInput) globalInput.value = this.ctrl.runtimeState.globalFilter;
+        await this.applyQueryChange();
+    }
+
+    async renderRuntimeView(form, options = {}) {
+        const container = this.ctrl.getEls().formRuntimeView;
+        if (!container || !form) return;
+
+        this.ctrl.widgets.closeLookupPopover();
+
+        this.ctrl.runtimeState.renderSeq += 1;
+        this.ctrl.runtimeState.form = cloneFormDef(form);
+        this.ctrl.runtimeState.schema = null;
+        this.ctrl.runtimeState.allRows = [];
+        this.ctrl.runtimeState.rows = [];
+        this.ctrl.runtimeState.pageInfo = null;
+        this.ctrl.runtimeState.recordIndex = 0;
+        this.ctrl.runtimeState.isNewRecord = false;
+        this.ctrl.runtimeState.fieldErrors = {};
+        this.ctrl.runtimeState.isDirty = false;
+        this.ctrl.runtimeState.subformData = {};
+        this.ctrl.runtimeState.lookupCache = {};
+        this.ctrl.runtimeState.actionOutput = null;
+        this.ctrl.runtimeState.widgetStatePatches = {};
+        this.ctrl.runtimeState.globalFilter = "";
+        this.ctrl.runtimeState.colFilters = {};
+        this.ctrl.runtimeState.showColFilters = false;
+        this.ctrl.runtimeState.sortSpecs = [];
+
+        const viewDef = this.getActiveViewDef(form);
+        const initParams = {};
+        if (viewDef && Array.isArray(viewDef.parameters)) {
+            for (const p of viewDef.parameters) {
+                if (p.defaultValue != null && p.defaultValue !== "") {
+                    initParams[p.name] = String(p.defaultValue);
+                }
+            }
+        }
+        if (form.viewParameters && typeof form.viewParameters === "object") {
+            for (const [k, v] of Object.entries(form.viewParameters)) {
+                if (v != null && String(v) !== "") initParams[k] = String(v);
+            }
+        }
+        if (options?.viewParams && typeof options.viewParams === "object") {
+            for (const [k, v] of Object.entries(options.viewParams)) {
+                if (v != null && String(v) !== "") initParams[k] = String(v);
+            }
+        }
+        this.ctrl.runtimeState.viewParams = initParams;
+
+        const defaults = this.collectDefaultValues(form, { forNewRecord: true });
+        this.ctrl.runtimeState.values = defaults;
+        this.ctrl.runtimeState.baselineValues = cloneFormDef(defaults);
+        this.ctrl.runtimeState.lastCommittedValues = cloneFormDef(defaults);
+
+        const missingRequiredParams = Boolean(
+            isViewDatasource(form.datasourceId)
+            && viewDef
+            && Array.isArray(viewDef.parameters)
+            && viewDef.parameters.some(p =>
+                p.required !== false && (initParams[p.name] == null || String(initParams[p.name]).trim() === "")
+            )
+        );
+
+        if (form.datasourceId && form.tableName) {
+            if (missingRequiredParams) {
+                await this.loadResolvedFormSchema(form);
+            } else {
+                await this.loadBoundDatasourceRecords(form);
+            }
+        }
+
+        this.drawRuntimeDom();
+
+        if (missingRequiredParams) {
+            this.ctrl.actions.setRuntimeStatus("info", "Enter required View parameters above and click Apply to load records.");
+            const bar = document.getElementById("form-view-params-bar");
+            const firstMissing = (viewDef?.parameters || []).find(p =>
+                p.required !== false && (initParams[p.name] == null || String(initParams[p.name]).trim() === "")
+            );
+            if (bar && firstMissing) {
+                const ctrl = bar.querySelector(`[data-param-name="${CSS.escape(firstMissing.name)}"]`);
+                if (ctrl && typeof ctrl.focus === "function") {
+                    ctrl.focus();
+                }
+            }
+        }
+
+        if (this.ctrl.codeBehind.hasActiveCodeBehind(form)) {
+            await this.ctrl.codeBehind.dispatchCodeBehindEvent("FORM_OPEN");
+            await this.ctrl.codeBehind.dispatchCodeBehindEvent("FORM_LOAD");
+            if (!missingRequiredParams) {
+                await this.ctrl.codeBehind.dispatchCodeBehindEvent(this.ctrl.runtimeState.isNewRecord ? "RECORD_NEW" : "RECORD_CURRENT");
+            }
+        }
+    }
+
+    getActiveViewDef(form = this.ctrl.runtimeState.form) {
+        if (!form || String(form.datasourceId || "").toLowerCase() !== "views" || !form.tableName) {
+            return null;
+        }
+        const views = this.ctrl.deps.getCellInfo()?.derivedDatasources || [];
+        return views.find(v => String(v.id || "").toLowerCase() === String(form.tableName).toLowerCase()) || null;
+    }
+
+    getRuntimeColumns(form = this.ctrl.runtimeState.form) {
+        if (Array.isArray(this.ctrl.runtimeState.schema?.columns) && this.ctrl.runtimeState.schema.columns.length > 0) {
+            return this.ctrl.runtimeState.schema.columns;
+        }
+        const names = new Set();
+        for (const cell of form?.cells || []) {
+            if (cell.contentKind === "WIDGET" && cell.widget?.fieldName) {
+                names.add(cell.widget.fieldName);
+            }
+        }
+        if (this.ctrl.runtimeState.allRows.length > 0) {
+            for (const k of Object.keys(this.ctrl.runtimeState.allRows[0])) {
+                names.add(k);
+            }
+        }
+        return Array.from(names).map(name => ({ name, datasheetType: "STRING" }));
+    }
+
+    hasActiveRuntimeQuery() {
+        const rs = this.ctrl.runtimeState;
+        if (rs.globalFilter.trim() !== "") return true;
+        if (rs.sortSpecs.length > 0) return true;
+        return Object.values(rs.colFilters).some(v => String(v ?? "").trim() !== "");
+    }
+
+    hasActiveRuntimeFilters() {
+        const rs = this.ctrl.runtimeState;
+        if (rs.globalFilter.trim() !== "") return true;
+        return Object.values(rs.colFilters).some(v => String(v ?? "").trim() !== "");
+    }
+
+    buildBoundRowsQueryParams(form, cursor = null) {
+        const params = new URLSearchParams();
+        params.set("limit", "200");
+        if (cursor) {
+            params.set("cursor", cursor);
+        }
+        const allowFilter = form.allowFilter !== false;
+        const allowSort = form.allowSort !== false;
+        if (allowSort && this.ctrl.runtimeState.sortSpecs.length > 0) {
+            params.set("sortBy", this.ctrl.runtimeState.sortSpecs.map(s => s.col).join(","));
+            params.set("sortDir", this.ctrl.runtimeState.sortSpecs.map(s => s.dir.toUpperCase()).join(","));
+        }
+        if (allowFilter) {
+            const g = this.ctrl.runtimeState.globalFilter.trim();
+            if (g) {
+                params.set("filter", g);
+            } else {
+                const activeCols = Object.entries(this.ctrl.runtimeState.colFilters)
+                    .filter(([, v]) => String(v ?? "").trim() !== "");
+                if (activeCols.length === 1 && this.ctrl.deps.isSimpleServerFilterExpr(activeCols[0][1])) {
+                    params.set("filterColumn", activeCols[0][0]);
+                    params.set("filter", String(activeCols[0][1]).trim());
+                }
+            }
+        }
+        for (const [k, v] of Object.entries(this.ctrl.runtimeState.viewParams || {})) {
+            if (v !== undefined && v !== null && String(v).trim() !== "") {
+                params.set(`param.${k}`, String(v));
+            }
+        }
+        return `?${params.toString()}`;
+    }
+
+    async loadResolvedFormSchema(form) {
+        if (!form?.id || !form?.datasourceId || !form?.tableName) return null;
+        const pqs = buildViewParamsQueryString(this.ctrl.runtimeState.viewParams);
+        const resolvedUrl = `/api/v1/forms/${encodeURIComponent(form.id)}/resolved-schema${pqs}`;
+        const schemaRes = await this.ctrl.deps.apiJson(resolvedUrl, {
+            actionLabel: `Load schema ${form.datasourceId}/${form.tableName}`,
+            skipDisconnectModal: true,
+            isMutation: false
+        });
+        if (schemaRes.ok && schemaRes.data && !schemaRes.data.unbound) {
+            this.ctrl.runtimeState.schema = schemaRes.data;
+            return schemaRes.data;
+        }
+        const paths = resolveDatasourceApiPaths(form.datasourceId, form.tableName);
+        if (paths) {
+            const fallbackRes = await this.ctrl.deps.apiJson(paths.schemaUrl, {
+                actionLabel: `Load schema ${form.datasourceId}/${form.tableName}`,
+                skipDisconnectModal: true,
+                isMutation: false
+            });
+            if (fallbackRes.ok) {
+                this.ctrl.runtimeState.schema = fallbackRes.data;
+                return fallbackRes.data;
+            }
+        }
+        return null;
+    }
+
+    async loadBoundDatasourceRecords(form, { append = false } = {}) {
+        const paths = resolveDatasourceApiPaths(form.datasourceId, form.tableName);
+        if (!paths) return;
+
+        const schemaPromise = this.ctrl.runtimeState.schema && append
+            ? Promise.resolve(this.ctrl.runtimeState.schema)
+            : this.loadResolvedFormSchema(form);
+
+        let rowsPromise;
+        if (isViewDatasource(form.datasourceId)) {
+            const cursor = append ? (this.ctrl.runtimeState.pageInfo?.nextCursor || null) : null;
+            const allowFilter = form.allowFilter !== false;
+            const allowSort = form.allowSort !== false;
+            const body = {
+                paramValues: this.ctrl.runtimeState.viewParams || {},
+                limit: 200,
+                cursor,
+                includeTotal: true
+            };
+            if (allowSort && this.ctrl.runtimeState.sortSpecs.length > 0) {
+                body.sortBy = this.ctrl.runtimeState.sortSpecs.map(s => s.col).join(",");
+                body.sortDir = this.ctrl.runtimeState.sortSpecs.map(s => s.dir.toUpperCase()).join(",");
+            }
+            if (allowFilter) {
+                const g = this.ctrl.runtimeState.globalFilter.trim();
+                if (g) {
+                    body.filter = g;
+                } else {
+                    const activeCols = Object.entries(this.ctrl.runtimeState.colFilters)
+                        .filter(([, v]) => String(v ?? "").trim() !== "");
+                    if (activeCols.length === 1 && this.ctrl.deps.isSimpleServerFilterExpr(activeCols[0][1])) {
+                        body.filterColumn = activeCols[0][0];
+                        body.filter = String(activeCols[0][1]).trim();
+                    }
+                }
+            }
+            rowsPromise = this.ctrl.deps.apiJson(`/api/v1/views/${encodeURIComponent(form.tableName)}/invoke`, {
+                method: "POST",
+                body: JSON.stringify(body),
+                actionLabel: `Invoke View ${form.tableName}`,
+                skipDisconnectModal: true,
+                isMutation: false
+            });
+        } else {
+            const cursor = append ? (this.ctrl.runtimeState.pageInfo?.nextCursor || null) : null;
+            const qs = this.buildBoundRowsQueryParams(form, cursor);
+            rowsPromise = this.ctrl.deps.apiJson(`${paths.rowsUrl}${qs}`, {
+                actionLabel: `Load rows ${form.datasourceId}/${form.tableName}`,
+                isMutation: false
+            });
+        }
+
+        const [, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
+        if (rowsRes.ok && Array.isArray(rowsRes.data?.rows)) {
+            if (!this.ctrl.runtimeState.schema && rowsRes.data?.schema) {
+                this.ctrl.runtimeState.schema = rowsRes.data.schema;
+            }
+            this.ctrl.runtimeState.allRows = append
+                ? [...this.ctrl.runtimeState.allRows, ...rowsRes.data.rows]
+                : rowsRes.data.rows;
+            this.ctrl.runtimeState.pageInfo = rowsRes.data.pageInfo || null;
+            this.applyRuntimeFiltersAndSort();
+        } else if (!rowsRes.ok) {
+            this.ctrl.actions.setRuntimeStatus("error", rowsRes.data?.error || this.ctrl.deps.formatApiErrorMessage(rowsRes.data, rowsRes.status));
+        }
+    }
+
+    applyRuntimeFiltersAndSort() {
+        const form = this.ctrl.runtimeState.form;
+        if (!form) return;
+        const columns = this.getRuntimeColumns(form);
+        const colByName = new Map(columns.map(c => [c.name, c]));
+        const allowFilter = form.allowFilter !== false;
+        const allowSort = form.allowSort !== false;
+
+        let list = [...this.ctrl.runtimeState.allRows];
+        if (allowFilter) {
+            const gQuery = this.ctrl.runtimeState.globalFilter.trim().toLowerCase();
+            list = list.filter(row => {
+                if (gQuery) {
+                    const anyMatch = columns.some(col =>
+                        this.ctrl.deps.valueToFilterString(row[col.name]).toLowerCase().includes(gQuery)
+                    );
+                    if (!anyMatch) return false;
+                }
+                for (const col of columns) {
+                    const expr = this.ctrl.runtimeState.colFilters[col.name];
+                    if (expr && !this.ctrl.deps.matchesColumnFilter(row[col.name], expr, col)) {
+                        return false;
+                    }
+                }
+                return true;
+            });
+        }
+
+        if (allowSort && this.ctrl.runtimeState.sortSpecs.length > 0) {
+            list.sort((rowA, rowB) => {
+                for (const spec of this.ctrl.runtimeState.sortSpecs) {
+                    const col = colByName.get(spec.col) || { name: spec.col, datasheetType: "STRING" };
+                    const cmp = this.ctrl.deps.compareGridValues(rowA[col.name], rowB[col.name], col, spec.dir);
+                    if (cmp !== 0) return cmp;
+                }
+                return 0;
+            });
+        }
+
+        this.ctrl.runtimeState.rows = list;
+        if (list.length > 0) {
+            if (this.ctrl.runtimeState.recordIndex >= list.length || this.ctrl.runtimeState.recordIndex < 0) {
+                this.ctrl.runtimeState.recordIndex = 0;
+            }
+            this.setRuntimeRecord(form, this.ctrl.runtimeState.recordIndex, { isNew: false });
+        } else {
+            this.setRuntimeRecord(form, 0, { isNew: !this.hasActiveRuntimeFilters() });
+        }
+    }
+
+    setRuntimeRecord(form, index, { isNew = false, valuesOverride = null } = {}) {
+        const rows = this.ctrl.runtimeState.rows;
+        this.ctrl.runtimeState.recordIndex = isNew ? 0 : Math.max(0, Math.min(index, Math.max(0, rows.length - 1)));
+        this.ctrl.runtimeState.isNewRecord = Boolean(isNew);
+        let nextValues;
+        if (valuesOverride) {
+            nextValues = { ...this.collectDefaultValues(form, { forNewRecord: isNew }), ...valuesOverride };
+        } else if (isNew || !rows[this.ctrl.runtimeState.recordIndex]) {
+            nextValues = this.collectDefaultValues(form, { forNewRecord: true });
+        } else {
+            nextValues = { ...this.collectDefaultValues(form, { forNewRecord: false }), ...rows[this.ctrl.runtimeState.recordIndex] };
+        }
+        this.ctrl.runtimeState.values = nextValues;
+        this.ctrl.runtimeState.baselineValues = isNew ? {} : cloneFormDef(nextValues);
+        this.ctrl.runtimeState.lastCommittedValues = cloneFormDef(nextValues);
+        this.ctrl.runtimeState.isDirty = Boolean(valuesOverride && isNew);
+        this.ctrl.runtimeState.fieldErrors = {};
+        this.ctrl.runtimeState.subformData = {};
+        this.ctrl.runtimeState.widgetStatePatches = {};
+    }
+
+    collectDefaultValues(form, { forNewRecord = false } = {}) {
+        const vals = {};
+        for (const cell of form.cells || []) {
+            if (cell.contentKind === "WIDGET" && cell.widget?.fieldName) {
+                const w = cell.widget;
+                if (w.defaultValue !== undefined && w.defaultValue !== null) {
+                    vals[w.fieldName] = w.defaultValue;
+                } else if (forNewRecord && String(w.type).toUpperCase() === "UUID_INPUT" && w.properties?.autoGenerate) {
+                    vals[w.fieldName] = generateUuidV4();
+                }
+            }
+        }
+        return vals;
+    }
+
+    drawRuntimeDom() {
+        const container = this.ctrl.getEls().formRuntimeView;
+        const form = this.ctrl.runtimeState.form;
+        if (!container || !form) return;
+
+        container.innerHTML = "";
+        container.tabIndex = -1;
+        if (!container.dataset.keysWired) {
+            container.dataset.keysWired = "true";
+            container.addEventListener("keydown", (e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+                    e.preventDefault();
+                    void this.ctrl.actions.handleFormAction("SUBMIT");
+                } else if (e.altKey && e.key === "ArrowLeft") {
+                    e.preventDefault();
+                    this.navigateRecord(this.ctrl.runtimeState.recordIndex - 1);
+                } else if (e.altKey && e.key === "ArrowRight") {
+                    e.preventDefault();
+                    this.navigateRecord(this.ctrl.runtimeState.recordIndex + 1);
+                }
+            });
+        }
+
+        if (form.datasourceId && form.tableName) {
+            const toolbarWrap = document.createElement("div");
+            toolbarWrap.id = "form-runtime-toolbar-wrap";
+            toolbarWrap.appendChild(this.buildBoundRecordToolbar(form));
+            container.appendChild(toolbarWrap);
+
+            const viewDef = this.getActiveViewDef(form);
+            if (viewDef && Array.isArray(viewDef.parameters) && viewDef.parameters.length > 0) {
+                container.appendChild(this.buildViewParamsBar(form, viewDef));
+            }
+
+            if (form.allowFilter !== false || form.allowSort !== false) {
+                container.appendChild(this.buildRuntimeQueryBar(form));
+            }
+        }
+
+        const split = document.createElement("div");
+        split.id = "form-runtime-split";
+        split.className = "form-runtime-split";
+
+        const listPane = document.createElement("div");
+        listPane.id = "form-record-list-pane";
+        listPane.className = "form-record-list-pane hidden";
+        split.appendChild(listPane);
+
+        const cardWrap = document.createElement("div");
+        cardWrap.id = "form-runtime-card-wrap";
+        cardWrap.className = "form-runtime-card-wrap";
+        cardWrap.appendChild(this.buildRuntimeCard(form));
+        split.appendChild(cardWrap);
+
+        container.appendChild(split);
+
+        const actionResult = document.createElement("div");
+        actionResult.id = "form-action-result";
+        actionResult.className = "form-action-result hidden";
+        container.appendChild(actionResult);
+
+        const statusEl = document.createElement("div");
+        statusEl.id = "form-runtime-status";
+        statusEl.className = "inline-status hidden";
+        container.appendChild(statusEl);
+
+        this.renderRecordListPaneIfVisible(form);
+    }
+
+    buildViewParamsBar(form, viewDef) {
+        const bar = document.createElement("div");
+        bar.id = "form-view-params-bar";
+        bar.className = "form-view-params-bar";
+
+        const title = document.createElement("span");
+        title.className = "ds-section-label";
+        title.textContent = "View Parameters";
+        bar.appendChild(title);
+
+        for (const p of viewDef.parameters || []) {
+            const lbl = document.createElement("label");
+            lbl.className = "form-view-param-item";
+            const nameSpan = document.createElement("span");
+            nameSpan.textContent = p.label || p.name;
+            if (p.required !== false) {
+                const star = document.createElement("span");
+                star.className = "view-param-req-star";
+                star.textContent = "*";
+                nameSpan.appendChild(star);
+            }
+            const pt = String(p.type || "STRING").toUpperCase();
+            let ctrl;
+            if (pt === "BOOLEAN") {
+                const sel = document.createElement("select");
+                const emptyOpt = document.createElement("option");
+                emptyOpt.value = "";
+                emptyOpt.textContent = "—";
+                const trueOpt = document.createElement("option");
+                trueOpt.value = "true";
+                trueOpt.textContent = "true";
+                const falseOpt = document.createElement("option");
+                falseOpt.value = "false";
+                falseOpt.textContent = "false";
+                sel.append(emptyOpt, trueOpt, falseOpt);
+                const curVal = this.ctrl.runtimeState.viewParams[p.name] ?? "";
+                sel.value = curVal === true ? "true" : (curVal === false ? "false" : String(curVal));
+                ctrl = sel;
+            } else {
+                const inp = document.createElement("input");
+                inp.type = "text";
+                if (pt === "INTEGER") inp.inputMode = "numeric";
+                else if (pt === "DECIMAL") inp.inputMode = "decimal";
+                inp.value = this.ctrl.runtimeState.viewParams[p.name] ?? "";
+                inp.placeholder = p.defaultValue ?? "";
+                ctrl = inp;
+            }
+            ctrl.dataset.paramName = p.name;
+            const syncVal = () => {
+                this.ctrl.runtimeState.viewParams[p.name] = ctrl.value;
+            };
+            ctrl.addEventListener("input", syncVal);
+            ctrl.addEventListener("change", syncVal);
+            ctrl.addEventListener("keydown", (ev) => {
+                if (ev.key === "Enter") {
+                    ev.preventDefault();
+                    applyBtn.click();
+                }
+            });
+            lbl.appendChild(nameSpan);
+            lbl.appendChild(ctrl);
+            bar.appendChild(lbl);
+        }
+
+        const applyBtn = document.createElement("button");
+        applyBtn.type = "button";
+        applyBtn.id = "form-view-params-apply-btn";
+        applyBtn.className = "btn-mini";
+        applyBtn.textContent = "Apply";
+        applyBtn.addEventListener("click", () => {
+            void (async () => {
+                const missing = (viewDef.parameters || []).filter(p =>
+                    p.required !== false && (this.ctrl.runtimeState.viewParams[p.name] == null || String(this.ctrl.runtimeState.viewParams[p.name]).trim() === "")
+                );
+                if (missing.length > 0) {
+                    const labels = missing.map(p => p.label || p.name).join(", ");
+                    this.ctrl.actions.setRuntimeStatus("error", `Missing required View parameter(s): ${labels}.`);
+                    const firstEl = bar.querySelector(`[data-param-name="${CSS.escape(missing[0].name)}"]`);
+                    if (firstEl && typeof firstEl.focus === "function") firstEl.focus();
+                    return;
+                }
+                this.ctrl.actions.setRuntimeStatus(null, "");
+                await this.loadBoundDatasourceRecords(form);
+                this.refreshRuntimeRecordsAndCard();
+                if (this.ctrl.codeBehind.hasActiveCodeBehind(form)) {
+                    await this.ctrl.codeBehind.dispatchCodeBehindEvent("PARAMS_CHANGED", { viewParams: { ...this.ctrl.runtimeState.viewParams } });
+                }
+            })();
+        });
+        bar.appendChild(applyBtn);
+
+        if (typeof this.ctrl.deps.openViewParamsModal === "function") {
+            const modalBtn = document.createElement("button");
+            modalBtn.type = "button";
+            modalBtn.id = "form-view-params-modal-btn";
+            modalBtn.className = "btn-mini";
+            modalBtn.textContent = "Parameters…";
+            modalBtn.addEventListener("click", () => {
+                this.ctrl.deps.openViewParamsModal(viewDef, {
+                    title: `Parameters · Form ${form.title || form.id}`,
+                    submitLabel: "Apply Parameters",
+                    initialValues: { ...this.ctrl.runtimeState.viewParams },
+                    onConfirm: async (vals) => {
+                        this.ctrl.runtimeState.viewParams = { ...vals };
+                        bar.querySelectorAll("[data-param-name]").forEach(el => {
+                            const pn = el.getAttribute("data-param-name");
+                            if (pn && vals[pn] !== undefined) el.value = String(vals[pn]);
+                        });
+                        this.ctrl.actions.setRuntimeStatus(null, "");
+                        await this.loadBoundDatasourceRecords(form);
+                        this.refreshRuntimeRecordsAndCard();
+                        if (this.ctrl.codeBehind.hasActiveCodeBehind(form)) {
+                            await this.ctrl.codeBehind.dispatchCodeBehindEvent("PARAMS_CHANGED", { viewParams: { ...vals } });
+                        }
+                    }
+                });
+            });
+            bar.appendChild(modalBtn);
+        }
+        return bar;
+    }
+
+    refreshRuntimeRecordsAndCard() {
+        const form = this.ctrl.runtimeState.form;
+        if (!form) return;
+        const toolbarWrap = document.getElementById("form-runtime-toolbar-wrap");
+        if (toolbarWrap && form.datasourceId && form.tableName) {
+            toolbarWrap.innerHTML = "";
+            toolbarWrap.appendChild(this.buildBoundRecordToolbar(form));
+        }
+        const cardWrap = document.getElementById("form-runtime-card-wrap");
+        if (cardWrap) {
+            cardWrap.innerHTML = "";
+            cardWrap.appendChild(this.buildRuntimeCard(form));
+        }
+        this.renderRecordListPaneIfVisible(form);
+        this.updateRuntimeQueryBarState();
+        this.renderActionResultDrawer();
+    }
+
+    renderRecordListPaneIfVisible(form) {
+        const listPane = document.getElementById("form-record-list-pane");
+        const split = document.getElementById("form-runtime-split");
+        if (!listPane || !split) return;
+        const show = Boolean(form.datasourceId && form.tableName && this.ctrl.runtimeState.showRecordList);
+        listPane.classList.toggle("hidden", !show);
+        split.classList.toggle("has-list", show);
+        if (!show) return;
+
+        listPane.innerHTML = "";
+        const rows = this.ctrl.runtimeState.rows;
+        if (rows.length === 0) {
+            listPane.innerHTML = `<div class="form-hint" style="padding:10px;">No records</div>`;
+            return;
+        }
+        const cols = this.getRuntimeColumns(form);
+        const pkSet = new Set((this.ctrl.runtimeState.schema?.primaryKeyColumns || []).map(c => String(c).toLowerCase()));
+        const orderedCols = [
+            ...cols.filter(c => pkSet.has(String(c.name).toLowerCase())),
+            ...cols.filter(c => !pkSet.has(String(c.name).toLowerCase()))
+        ].slice(0, 4);
+
+        const table = document.createElement("table");
+        table.className = "form-record-list-table";
+        const thead = document.createElement("thead");
+        const headTr = document.createElement("tr");
+        for (const col of orderedCols) {
+            const th = document.createElement("th");
+            th.textContent = col.name;
+            headTr.appendChild(th);
+        }
+        thead.appendChild(headTr);
+        table.appendChild(thead);
+
+        const tbody = document.createElement("tbody");
+        rows.forEach((row, idx) => {
+            const tr = document.createElement("tr");
+            if (!this.ctrl.runtimeState.isNewRecord && idx === this.ctrl.runtimeState.recordIndex) {
+                tr.classList.add("is-active");
+            }
+            tr.dataset.recordIndex = String(idx);
+            for (const col of orderedCols) {
+                const td = document.createElement("td");
+                const raw = row[col.name];
+                td.textContent = raw == null ? "" : String(raw);
+                tr.appendChild(td);
+            }
+            tr.addEventListener("click", () => this.navigateRecord(idx));
+            tbody.appendChild(tr);
+        });
+        table.appendChild(tbody);
+        listPane.appendChild(table);
+    }
+
+    renderActionResultDrawer() {
+        const el = document.getElementById("form-action-result");
+        if (!el) return;
+        const out = this.ctrl.runtimeState.actionOutput;
+        if (!out) {
+            el.classList.add("hidden");
+            el.innerHTML = "";
+            return;
+        }
+        el.classList.remove("hidden");
+        el.innerHTML = `
+            <div class="subpanel-header-row" style="margin-bottom:6px;">
+                <span class="ds-section-label">${escapeHtmlLocal(out.title || "Action Result")}</span>
+                <button type="button" class="btn-mini" id="form-action-result-close">Dismiss</button>
+            </div>
+            <pre class="form-action-result-pre">${escapeHtmlLocal(typeof out.payload === "string" ? out.payload : JSON.stringify(out.payload, null, 2))}</pre>
+        `;
+        document.getElementById("form-action-result-close")?.addEventListener("click", () => {
+            this.ctrl.runtimeState.actionOutput = null;
+            this.renderActionResultDrawer();
+        });
+    }
+
+    navigateRecord(nextIndex) {
+        const form = this.ctrl.runtimeState.form;
+        const rows = this.ctrl.runtimeState.rows;
+        if (!form || !rows[nextIndex]) return;
+        if (!this.ctrl.confirmDiscardDirtyIfNeeded()) return;
+        this.setRuntimeRecord(form, nextIndex, { isNew: false });
+        this.refreshRuntimeRecordsAndCard();
+        if (this.ctrl.codeBehind.hasActiveCodeBehind(form)) {
+            void this.ctrl.codeBehind.dispatchCodeBehindEvent("RECORD_CURRENT");
+        }
+    }
+
+    buildRuntimeCard(form) {
+        const card = document.createElement("div");
+        card.className = "form-runtime-card";
+        const formProps = form.properties || {};
+        if (formProps.paddingPx != null && formProps.paddingPx !== "") {
+            card.style.padding = `${Number(formProps.paddingPx)}px`;
+        }
+        if (formProps.maxWidthPx != null && formProps.maxWidthPx !== "") {
+            card.style.maxWidth = `${Number(formProps.maxWidthPx)}px`;
+        }
+
+        const seq = ++this.ctrl.runtimeState.renderSeq;
+        const ctx = {
+            form,
+            values: this.ctrl.runtimeState.values,
+            originalValues: this.ctrl.runtimeState.baselineValues,
+            schema: this.ctrl.runtimeState.schema,
+            readOnly: Boolean(form.readOnly),
+            allowTrackResize: true,
+            isNewRecord: this.ctrl.runtimeState.isNewRecord,
+            recordIndex: this.ctrl.runtimeState.recordIndex,
+            recordCount: this.ctrl.runtimeState.rows.length,
+            fieldErrors: this.ctrl.runtimeState.fieldErrors,
+            subformData: this.ctrl.runtimeState.subformData,
+            lookupCache: this.ctrl.runtimeState.lookupCache,
+            renderSeq: seq,
+            isStale: () => seq !== this.ctrl.runtimeState.renderSeq,
+            visitedForms: new Set([String(form.id).toLowerCase()]),
+            widgetBindings: [],
+            subformBindings: [],
+            onFieldChange: (field, val) => {
+                this.ctrl.runtimeState.values[field] = val;
+                if (this.ctrl.runtimeState.fieldErrors[field]) {
+                    delete this.ctrl.runtimeState.fieldErrors[field];
+                    this.clearFieldErrorDom(card, field);
+                }
+                this.ctrl.recomputeDirtyFlag();
+                this.ctrl.widgets.updateDynamicFormState(ctx);
+                this.ctrl.subforms.scheduleSubformRefreshForField(ctx, field);
+            },
+            onFieldCommit: (field, val, widget = null) => {
+                if (!field || this.ctrl._applyingCodeBehindPatch) return;
+                const oldVal = this.ctrl.runtimeState.lastCommittedValues?.[field];
+                if (normalizeComparableValue(oldVal) === normalizeComparableValue(val)) {
+                    return;
+                }
+                this.ctrl.runtimeState.lastCommittedValues[field] = val;
+                if (this.ctrl.codeBehind.hasActiveCodeBehind(form)) {
+                    void this.ctrl.codeBehind.dispatchCodeBehindEvent("FIELD_CHANGE", {
+                        fieldName: field,
+                        widgetId: widget?.widgetId || null,
+                        oldValue: oldVal ?? null,
+                        newValue: val ?? null
+                    });
+                }
+            },
+            onAction: (actionPayload) => void this.ctrl.actions.handleFormAction(actionPayload)
+        };
+        this.ctrl.runtimeState.activeCtx = ctx;
+        const grid = this.ctrl.widgets.buildFormGridElement(form, ctx);
+        card.appendChild(grid);
+        return card;
+    }
+
+    clearFieldErrorDom(scopeEl, fieldName) {
+        scopeEl.querySelectorAll(`[data-error-field]`).forEach(errEl => {
+            if (errEl.getAttribute("data-error-field") === fieldName) {
+                errEl.textContent = "";
+                errEl.classList.add("hidden");
+                const cellEl = errEl.closest(".form-grid-cell");
+                cellEl?.classList.remove("is-invalid");
+                cellEl?.querySelectorAll(".is-invalid").forEach(ctrl => ctrl.classList.remove("is-invalid"));
+            }
+        });
+    }
+
+    buildRuntimeQueryBar(form) {
+        const allowFilter = form.allowFilter !== false;
+        const allowSort = form.allowSort !== false;
+        const columns = this.getRuntimeColumns(form);
+
+        const bar = document.createElement("div");
+        bar.id = "form-runtime-query-bar";
+        bar.className = "form-runtime-query-bar";
+
+        const topRow = document.createElement("div");
+        topRow.className = "form-runtime-query-row";
+
+        const left = document.createElement("div");
+        left.className = "form-runtime-query-left";
+
+        if (allowFilter) {
+            const searchWrap = document.createElement("div");
+            searchWrap.className = "grid-search-wrap";
+
+            const globalInput = document.createElement("input");
+            globalInput.id = "form-filter-global";
+            globalInput.type = "text";
+            globalInput.className = "grid-search-input";
+            globalInput.setAttribute("aria-label", "Filter all columns");
+            globalInput.placeholder = "Filter all columns…";
+            globalInput.value = this.ctrl.runtimeState.globalFilter;
+            globalInput.addEventListener("input", () => {
+                this.ctrl.runtimeState.globalFilter = globalInput.value;
+                this.ctrl.runtimeState.recordIndex = 0;
+                void this.applyQueryChange();
+            });
+
+            const globalClear = document.createElement("button");
+            globalClear.id = "form-filter-global-clear";
+            globalClear.type = "button";
+            globalClear.className = "grid-search-clear";
+            globalClear.title = "Clear global filter";
+            globalClear.textContent = "×";
+            setElementClass(globalClear, "hidden", this.ctrl.runtimeState.globalFilter === "");
+            globalClear.addEventListener("click", () => {
+                this.ctrl.runtimeState.globalFilter = "";
+                globalInput.value = "";
+                this.ctrl.runtimeState.recordIndex = 0;
+                void this.applyQueryChange();
+            });
+
+            searchWrap.appendChild(globalInput);
+            searchWrap.appendChild(globalClear);
+            left.appendChild(searchWrap);
+
+            const colToggleBtn = document.createElement("button");
+            colToggleBtn.id = "form-toggle-filters-btn";
+            colToggleBtn.type = "button";
+            colToggleBtn.className = "btn-mini";
+            colToggleBtn.title = "Toggle per-column filter expressions";
+            colToggleBtn.textContent = "Filters";
+            setElementClass(colToggleBtn, "active", this.ctrl.runtimeState.showColFilters);
+            colToggleBtn.addEventListener("click", () => {
+                this.ctrl.runtimeState.showColFilters = !this.ctrl.runtimeState.showColFilters;
+                this.updateRuntimeQueryBarState();
+            });
+            left.appendChild(colToggleBtn);
+        }
+
+        if (allowSort) {
+            const sortSelect = document.createElement("select");
+            sortSelect.id = "form-sort-select";
+            sortSelect.className = "form-sort-select";
+            sortSelect.setAttribute("aria-label", "Sort by column");
+            const placeholderOpt = document.createElement("option");
+            placeholderOpt.value = "";
+            placeholderOpt.textContent = "Sort by column…";
+            sortSelect.appendChild(placeholderOpt);
+            for (const col of columns) {
+                const opt = document.createElement("option");
+                opt.value = col.name;
+                opt.textContent = col.name;
+                sortSelect.appendChild(opt);
+            }
+            sortSelect.addEventListener("change", () => {
+                const chosen = sortSelect.value;
+                sortSelect.value = "";
+                if (!chosen) return;
+                this.toggleRuntimeSortColumn(chosen);
+            });
+            left.appendChild(sortSelect);
+
+            const chipsWrap = document.createElement("div");
+            chipsWrap.id = "form-sort-chips";
+            chipsWrap.className = "form-sort-chips";
+            left.appendChild(chipsWrap);
+        }
+
+        const clearBtn = document.createElement("button");
+        clearBtn.id = "form-clear-filters-btn";
+        clearBtn.type = "button";
+        clearBtn.className = "btn-mini";
+        clearBtn.title = "Clear active filters and sorting";
+        clearBtn.textContent = "Clear";
+        clearBtn.addEventListener("click", () => void this.clearRuntimeQuery());
+        left.appendChild(clearBtn);
+
+        const right = document.createElement("div");
+        right.className = "form-runtime-query-right";
+        const stats = document.createElement("span");
+        stats.id = "form-query-stats";
+        stats.className = "grid-stats";
+        right.appendChild(stats);
+
+        topRow.appendChild(left);
+        topRow.appendChild(right);
+        bar.appendChild(topRow);
+
+        if (allowFilter) {
+            const colPanel = document.createElement("div");
+            colPanel.id = "form-col-filters-panel";
+            colPanel.className = "form-col-filters-panel";
+            setElementClass(colPanel, "hidden", !this.ctrl.runtimeState.showColFilters);
+
+            for (const col of columns) {
+                const item = document.createElement("label");
+                item.className = "form-col-filter-item";
+                const lbl = document.createElement("span");
+                lbl.textContent = col.name;
+                const input = document.createElement("input");
+                input.type = "text";
+                input.dataset.formColFilter = col.name;
+                input.placeholder = "Filter… (= != < > .. !term)";
+                input.value = this.ctrl.runtimeState.colFilters[col.name] || "";
+                input.addEventListener("input", () => {
+                    if (input.value.trim() === "") {
+                        delete this.ctrl.runtimeState.colFilters[col.name];
+                    } else {
+                        this.ctrl.runtimeState.colFilters[col.name] = input.value;
+                    }
+                    this.ctrl.runtimeState.recordIndex = 0;
+                    void this.applyQueryChange();
+                });
+                item.appendChild(lbl);
+                item.appendChild(input);
+                colPanel.appendChild(item);
+            }
+            bar.appendChild(colPanel);
+        }
+
+        setTimeout(() => this.updateRuntimeQueryBarState(), 0);
+        return bar;
+    }
+
+    toggleRuntimeSortColumn(colName) {
+        const specs = this.ctrl.runtimeState.sortSpecs;
+        const idx = specs.findIndex(s => s.col === colName);
+        if (idx === -1) {
+            specs.push({ col: colName, dir: "asc" });
+        } else if (specs[idx].dir === "asc") {
+            specs[idx].dir = "desc";
+        } else {
+            specs.splice(idx, 1);
+        }
+        this.ctrl.runtimeState.recordIndex = 0;
+        void this.applyQueryChange();
+    }
+
+    async clearRuntimeQuery() {
+        this.ctrl.runtimeState.globalFilter = "";
+        this.ctrl.runtimeState.colFilters = {};
+        this.ctrl.runtimeState.sortSpecs = [];
+        this.ctrl.runtimeState.recordIndex = 0;
+        const globalInput = /** @type {HTMLInputElement | null} */ (document.getElementById("form-filter-global"));
+        if (globalInput) globalInput.value = "";
+        document.querySelectorAll("#form-col-filters-panel input").forEach(inp => {
+            if ("value" in inp) inp.value = "";
+        });
+        await this.applyQueryChange();
+    }
+
+    async applyQueryChange() {
+        const form = this.ctrl.runtimeState.form;
+        if (!form) return;
+        if (this.ctrl.runtimeState.pageInfo?.hasMore) {
+            await this.loadBoundDatasourceRecords(form);
+        } else {
+            this.applyRuntimeFiltersAndSort();
+        }
+        this.refreshRuntimeRecordsAndCard();
+    }
+
+    updateRuntimeQueryBarState() {
+        const rs = this.ctrl.runtimeState;
+        setElementClass(document.getElementById("form-filter-global-clear"), "hidden", rs.globalFilter === "");
+        setElementClass(document.getElementById("form-clear-filters-btn"), "hidden", !this.hasActiveRuntimeQuery());
+        setElementClass(document.getElementById("form-toggle-filters-btn"), "active", rs.showColFilters);
+        setElementClass(document.getElementById("form-col-filters-panel"), "hidden", !rs.showColFilters);
+
+        const chipsWrap = document.getElementById("form-sort-chips");
+        if (chipsWrap) {
+            chipsWrap.innerHTML = "";
+            rs.sortSpecs.forEach((spec, idx) => {
+                const chip = document.createElement("button");
+                chip.type = "button";
+                chip.className = "form-sort-chip";
+                chip.dataset.sortCol = spec.col;
+                chip.title = "Click to toggle ascending / descending / clear";
+                const prefix = rs.sortSpecs.length > 1 ? `${idx + 1}. ` : "";
+                chip.textContent = `${prefix}${spec.col} ${spec.dir === "asc" ? "▲" : "▼"}`;
+                chip.addEventListener("click", () => this.toggleRuntimeSortColumn(spec.col));
+                chipsWrap.appendChild(chip);
+            });
+        }
+
+        const statsEl = document.getElementById("form-query-stats");
+        if (statsEl) {
+            const shown = rs.rows.length;
+            const totalLoaded = rs.allRows.length;
+            const totalServer = rs.pageInfo?.totalCount;
+            if (totalServer != null && totalServer > totalLoaded) {
+                statsEl.textContent = `${shown} matching (${totalLoaded} of ${totalServer} loaded)`;
+            } else if (shown !== totalLoaded) {
+                statsEl.textContent = `${shown} of ${totalLoaded} matching`;
+            } else {
+                statsEl.textContent = `${totalLoaded} record${totalLoaded === 1 ? "" : "s"}`;
+            }
+        }
+    }
+
+    formatRecordSelectorLabel(form, row, index, pkCol) {
+        const tmpl = form.properties?.recordLabelTemplate;
+        if (tmpl) {
+            const text = interpolateFormTemplate(tmpl, { values: row }).trim();
+            if (text) return `#${index + 1}: ${text}`;
+        }
+        const pkVal = pkCol ? row[pkCol] : index + 1;
+        const cols = this.getRuntimeColumns(form);
+        const textCol = cols.find(c =>
+            c.name !== pkCol
+            && ["STRING", "TEXT"].includes(String(c.datasheetType || "").toUpperCase())
+            && row[c.name] != null
+            && String(row[c.name]).trim() !== ""
+        );
+        const extra = textCol ? ` — ${String(row[textCol.name]).slice(0, 32)}` : "";
+        return `#${index + 1}: ${pkVal ?? "(blank)"}${extra}`;
+    }
+
+    buildBoundRecordToolbar(form) {
+        const bar = document.createElement("div");
+        bar.className = "form-runtime-toolbar";
+
+        const navGroup = document.createElement("div");
+        navGroup.className = "form-runtime-nav-group";
+
+        const rows = this.ctrl.runtimeState.rows;
+        const idx = this.ctrl.runtimeState.recordIndex;
+        const isNew = this.ctrl.runtimeState.isNewRecord;
+
+        const firstBtn = document.createElement("button");
+        firstBtn.type = "button";
+        firstBtn.className = "btn-mini";
+        firstBtn.textContent = "⏮";
+        firstBtn.title = "First record";
+        firstBtn.disabled = isNew || idx <= 0;
+        firstBtn.addEventListener("click", () => this.navigateRecord(0));
+
+        const prevBtn = document.createElement("button");
+        prevBtn.type = "button";
+        prevBtn.className = "btn-mini";
+        prevBtn.textContent = "◀ Prev";
+        prevBtn.disabled = isNew || idx <= 0;
+        prevBtn.addEventListener("click", () => this.navigateRecord(this.ctrl.runtimeState.recordIndex - 1));
+
+        const indicator = document.createElement("span");
+        indicator.className = "form-hint";
+        indicator.textContent = isNew
+            ? `New Record (${rows.length} existing)`
+            : (rows.length === 0 ? "0 matching records" : `Record ${idx + 1} of ${rows.length}`);
+
+        const nextBtn = document.createElement("button");
+        nextBtn.type = "button";
+        nextBtn.className = "btn-mini";
+        nextBtn.textContent = "Next ▶";
+        nextBtn.disabled = isNew || idx >= rows.length - 1;
+        nextBtn.addEventListener("click", () => this.navigateRecord(this.ctrl.runtimeState.recordIndex + 1));
+
+        const lastBtn = document.createElement("button");
+        lastBtn.type = "button";
+        lastBtn.className = "btn-mini";
+        lastBtn.textContent = "⏭";
+        lastBtn.title = "Last record";
+        lastBtn.disabled = isNew || idx >= rows.length - 1;
+        lastBtn.addEventListener("click", () => this.navigateRecord(rows.length - 1));
+
+        navGroup.appendChild(firstBtn);
+        navGroup.appendChild(prevBtn);
+        navGroup.appendChild(indicator);
+        navGroup.appendChild(nextBtn);
+        navGroup.appendChild(lastBtn);
+
+        if (rows.length > 0) {
+            const pkCol = this.ctrl.runtimeState.schema?.primaryKeyColumns?.[0] || Object.keys(rows[0])[0];
+            const select = document.createElement("select");
+            select.setAttribute("aria-label", "Select record");
+            rows.forEach((r, i) => {
+                const opt = document.createElement("option");
+                opt.value = String(i);
+                opt.textContent = this.formatRecordSelectorLabel(form, r, i, pkCol);
+                if (!isNew && i === idx) opt.selected = true;
+                select.appendChild(opt);
+            });
+            select.addEventListener("change", () => {
+                const nextIdx = Number(select.value);
+                if (!Number.isNaN(nextIdx) && rows[nextIdx]) {
+                    if (!this.ctrl.confirmDiscardDirtyIfNeeded()) {
+                        select.value = isNew ? "" : String(idx);
+                        return;
+                    }
+                    this.setRuntimeRecord(form, nextIdx, { isNew: false });
+                    this.refreshRuntimeRecordsAndCard();
+                    if (this.ctrl.codeBehind.hasActiveCodeBehind(form)) {
+                        void this.ctrl.codeBehind.dispatchCodeBehindEvent("RECORD_CURRENT");
+                    }
+                }
+            });
+            navGroup.appendChild(select);
+        }
+
+        const listToggleBtn = document.createElement("button");
+        listToggleBtn.id = "form-toggle-list-btn";
+        listToggleBtn.type = "button";
+        listToggleBtn.className = "btn-mini";
+        listToggleBtn.textContent = "List";
+        listToggleBtn.title = "Toggle record list split view";
+        setElementClass(listToggleBtn, "active", this.ctrl.runtimeState.showRecordList);
+        listToggleBtn.addEventListener("click", () => {
+            this.ctrl.runtimeState.showRecordList = !this.ctrl.runtimeState.showRecordList;
+            setElementClass(listToggleBtn, "active", this.ctrl.runtimeState.showRecordList);
+            this.renderRecordListPaneIfVisible(form);
+        });
+        navGroup.appendChild(listToggleBtn);
+
+        if (this.ctrl.runtimeState.pageInfo?.hasMore && this.ctrl.runtimeState.pageInfo?.nextCursor) {
+            const moreBtn = document.createElement("button");
+            moreBtn.id = "form-load-more-btn";
+            moreBtn.type = "button";
+            moreBtn.className = "btn-mini";
+            moreBtn.textContent = "Load More";
+            moreBtn.addEventListener("click", () => {
+                void (async () => {
+                    await this.loadBoundDatasourceRecords(form, { append: true });
+                    this.refreshRuntimeRecordsAndCard();
+                })();
+            });
+            navGroup.appendChild(moreBtn);
+        }
+
+        const dirtyPill = document.createElement("span");
+        dirtyPill.id = "form-dirty-pill";
+        dirtyPill.className = `form-dirty-pill${this.ctrl.runtimeState.isDirty ? "" : " hidden"}`;
+        dirtyPill.textContent = "Unsaved changes";
+        navGroup.appendChild(dirtyPill);
+
+        const actionsGroup = document.createElement("div");
+        actionsGroup.className = "form-runtime-nav-group";
+
+        const isWritable = !form.readOnly && this.isBoundSchemaWritable();
+
+        const newBtn = document.createElement("button");
+        newBtn.type = "button";
+        newBtn.className = "btn-mini";
+        newBtn.textContent = "+ New Record";
+        newBtn.disabled = !isWritable;
+        newBtn.addEventListener("click", () => void this.ctrl.actions.handleFormAction("NEW"));
+
+        const dupBtn = document.createElement("button");
+        dupBtn.id = "form-duplicate-record-btn";
+        dupBtn.type = "button";
+        dupBtn.className = "btn-mini";
+        dupBtn.textContent = "Duplicate";
+        dupBtn.title = "Clone current record into a new record";
+        dupBtn.disabled = !isWritable || isNew || rows.length === 0;
+        dupBtn.addEventListener("click", () => void this.ctrl.actions.handleFormAction("DUPLICATE"));
+
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "button";
+        saveBtn.className = "btn btn-primary";
+        saveBtn.textContent = isNew ? "Insert Record" : "Save Record";
+        saveBtn.disabled = !isWritable;
+        saveBtn.addEventListener("click", () => void this.ctrl.actions.handleFormAction("SUBMIT"));
+
+        const resetBtn = document.createElement("button");
+        resetBtn.type = "button";
+        resetBtn.className = "btn-mini";
+        resetBtn.textContent = "Reset";
+        resetBtn.addEventListener("click", () => void this.ctrl.actions.handleFormAction("RESET"));
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn-danger-mini";
+        delBtn.textContent = "Delete";
+        delBtn.disabled = !isWritable || isNew || rows.length === 0;
+        delBtn.addEventListener("click", () => void this.ctrl.actions.handleFormAction("DELETE"));
+
+        actionsGroup.appendChild(newBtn);
+        actionsGroup.appendChild(dupBtn);
+        actionsGroup.appendChild(resetBtn);
+        actionsGroup.appendChild(delBtn);
+        actionsGroup.appendChild(saveBtn);
+
+        bar.appendChild(navGroup);
+        bar.appendChild(actionsGroup);
+        return bar;
+    }
+
+    isBoundSchemaWritable() {
+        const form = this.ctrl.runtimeState.form;
+        if (form?.readOnly) return false;
+        const schema = this.ctrl.runtimeState.schema;
+        if (!schema) return true;
+        if (Array.isArray(schema.columns) && schema.columns.some(c => c.editable)) {
+            return true;
+        }
+        if (Array.isArray(form?.writeTargets) && form.writeTargets.some(t => t && t.enabled !== false && (t.allowInsert || t.allowUpdate || t.allowDelete))) {
+            return true;
+        }
+        return this.ctrl.codeBehind.hasActiveCodeBehind(form);
+    }
+}

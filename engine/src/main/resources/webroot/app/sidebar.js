@@ -1,0 +1,977 @@
+import { actions as appActions } from "./actions.js";
+import { SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_MIN_WORKSPACE_WIDTH } from "./constants.js";
+import { writeStorage, writeStorageSet } from "./storage.js";
+import { closeAllWorkspacePanels, els } from "./dom.js";
+import { state } from "./state.js";
+import { copyText, escapeHtml, showBanner } from "./utils.js";
+import { apiJson } from "./api.js";
+import { updateCellBadgeConnectionState } from "./connection.js";
+import {
+    resetPendingChanges,
+    resetViewGridState,
+    updateActiveSubtitle,
+    updateContextualControls,
+    updatePaginationBar
+} from "./view-state.js";
+import { updateRowSelectionControls } from "./grid-model.js";
+import { closeLookupDropdown } from "./grid-lookups.js";
+import {
+    openDerivedTable,
+    openDsTable,
+    openEndpointsGrid,
+    openExposedResourceView,
+    openFileTable,
+    openFormView,
+    openGitTable,
+    openProgTable,
+    openRestOperationsGrid,
+    openRestResource,
+    openSqlTable,
+    openSystemTable,
+    renderExposedResourceView
+} from "./views-loader.js";
+
+export function clearWorkspaceGrid(options = {}) {
+    const { syncLocation = true } = options;
+    closeAllWorkspacePanels();
+    if (typeof closeLookupDropdown === "function") closeLookupDropdown();
+    state.activeView = null;
+    state.schema = null;
+    state.rows = [];
+    resetPendingChanges();
+    resetViewGridState();
+    highlightActiveNav();
+    const wsName = state.cellInfo?.activeDatasheet?.name;
+    els.gridTitle.textContent = wsName ? `${wsName} — Select a datasource` : "Select a table";
+    els.gridSubtitle.textContent = "Uniform Cell Grid · Connect or derive a datasource to get started";
+    els.gridHead.innerHTML = "";
+    els.gridBody.innerHTML = "";
+    els.gridBar.classList.add("hidden");
+    els.paramsBar.classList.add("hidden");
+    els.pluginStrip.classList.add("hidden");
+    updateContextualControls();
+    updateRowSelectionControls([]);
+    updatePaginationBar();
+    if (syncLocation && typeof appActions.syncLocationBar === "function") {
+        appActions.syncLocationBar();
+    }
+}
+
+export function renderDatasheetSwitcher(info) {
+    if (!els.datasheetSelect) return;
+    const active = info.activeDatasheet || null;
+    const list = info.datasheets || [];
+    els.datasheetSelect.innerHTML = "";
+    for (const item of list) {
+        const opt = document.createElement("option");
+        opt.value = item.id;
+        opt.textContent = item.name && item.name !== item.id ? `${item.name} (${item.id})` : item.id;
+        els.datasheetSelect.appendChild(opt);
+    }
+    const activeId = active?.id || list.find(d => d.active)?.id || "default";
+    if (activeId) {
+        els.datasheetSelect.value = activeId;
+        if (info.cellId) {
+            els.datasheetSelect.title = active?.uri || `ds://${info.cellId}/datasheets/${activeId}`;
+        }
+    }
+}
+
+export async function loadCellInfo(options = {}) {
+    const { autoOpenDefault = true } = options;
+    const { ok, networkError, data } = await apiJson("/api/v1/cell/info", {
+        actionLabel: "Load Cell Engine info",
+        retryFn: () => loadCellInfo(options),
+        isMutation: false
+    });
+    if (!ok) {
+        if (!networkError) {
+            showBanner("error", "Unable to reach Cell Engine API.");
+        }
+        return false;
+    }
+    state.cellInfo = data;
+    state.datasheetTypes = Array.isArray(data.datasheetTypes) ? data.datasheetTypes : [];
+    updateCellBadgeConnectionState();
+    await renderSidebar(data);
+    if (els.sqlSessionPanel && !els.sqlSessionPanel.classList.contains("hidden")) {
+        appActions.syncSqlSessionUiFromCellInfo();
+    }
+
+    if (state.activeView && state.activeView.kind === "derived") {
+        const updated = (data.derivedDatasources || []).find(d => d.id === state.activeView.id);
+        if (updated) {
+            state.activeView.meta = updated;
+            state.activeView.table = updated.id;
+        }
+    }
+    if (state.activeView && state.activeView.kind === "form") {
+        const updated = (data.forms || []).find(
+            f => String(f.id || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
+        );
+        if (updated) {
+            state.activeView.meta = updated;
+            state.activeView.table = updated.id;
+        } else {
+            clearWorkspaceGrid();
+        }
+    }
+    if (state.activeView && state.activeView.kind === "exposed") {
+        const updated = (data.exposedResources || []).find(
+            r => String(r.resourceName || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
+        );
+        if (updated) {
+            state.activeView.meta = updated;
+            state.activeView.table = updated.resourceName;
+            renderExposedResourceView(updated);
+        } else {
+            clearWorkspaceGrid();
+        }
+    }
+
+    updateContextualControls();
+    if (state.activeView) {
+        updateActiveSubtitle();
+        if (typeof appActions.syncLocationBar === "function") {
+            appActions.syncLocationBar({ force: false, recordHistory: false });
+        }
+    }
+
+    if (!state.activeView && autoOpenDefault) {
+        let opened = false;
+        if (data.datasources && data.datasources.length > 0) {
+            const preferredId = data.activeDatasheet?.defaultDatasourceId;
+            const firstDs = (preferredId && data.datasources.find(d => d.id === preferredId)?.id)
+                || data.datasources[0].id;
+            const tRes = await apiJson(`/api/v1/datasources/${encodeURIComponent(firstDs)}/tables`, {
+                actionLabel: `Load tables for ${firstDs}`,
+                retryFn: () => loadCellInfo(options),
+                isMutation: false
+            });
+            if (tRes.ok && tRes.data.tables.length > 0) {
+                await openSqlTable(firstDs, tRes.data.tables[0], { revealNav: false });
+                opened = true;
+            }
+        }
+        if (!opened && data.derivedDatasources && data.derivedDatasources.length > 0) {
+            await openDerivedTable(data.derivedDatasources[0], { revealNav: false });
+            opened = true;
+        }
+        if (!opened && data.restDatasources && data.restDatasources.length > 0) {
+            const firstRest = data.restDatasources[0];
+            if (firstRest.resources && firstRest.resources.length > 0) {
+                await openRestResource(firstRest.id, firstRest.resources[0], { revealNav: false });
+                opened = true;
+            }
+        }
+        if (!opened) {
+            clearWorkspaceGrid();
+        }
+    } else if (!state.activeView && typeof appActions.syncLocationBar === "function") {
+        appActions.syncLocationBar({ force: false, recordHistory: false });
+    }
+    return true;
+}
+
+export function getActiveDatasheetIdForTree() {
+    return state.cellInfo?.activeDatasheet?.id
+        || state.cellInfo?.datasheets?.find(d => d.active)?.id
+        || els.datasheetSelect?.value
+        || "default";
+}
+
+export function treeGroupStorageKey(groupKey) {
+    return `${getActiveDatasheetIdForTree()}::${groupKey}`;
+}
+
+export function isTreeGroupCollapsed(groupKey) {
+    return state.collapsedTreeGroups.has(treeGroupStorageKey(groupKey));
+}
+
+export function setTreeGroupCollapsed(groupKey, collapsed) {
+    const fullKey = treeGroupStorageKey(groupKey);
+    if (collapsed) {
+        state.collapsedTreeGroups.add(fullKey);
+    } else {
+        state.collapsedTreeGroups.delete(fullKey);
+    }
+    writeStorageSet("datasheet.collapsedTreeGroups", state.collapsedTreeGroups);
+}
+
+export function applyTreeGroupState(groupEl, toggleBtn, childrenEl, collapsed) {
+    groupEl.classList.toggle("is-collapsed", collapsed);
+    toggleBtn.setAttribute("aria-expanded", String(!collapsed));
+    childrenEl.classList.toggle("hidden", collapsed);
+}
+
+/**
+ * Renders a collapsible parent node in the sidebar tree for any multi-item source or repo.
+ */
+export function buildCollapsibleNavGroup({ groupKey, titleText, titleAttr = null, badges = [], actions = [], children = [] }) {
+    const group = document.createElement("div");
+    group.className = "tree-group";
+    group.dataset.groupKey = groupKey;
+
+    const header = document.createElement("div");
+    header.className = "nav-group-header";
+
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "nav-group-toggle";
+
+    const caret = document.createElement("span");
+    caret.className = "tree-caret";
+    caret.setAttribute("aria-hidden", "true");
+    caret.textContent = "▾";
+    toggleBtn.appendChild(caret);
+
+    const title = document.createElement("span");
+    title.className = "nav-group-title";
+    title.textContent = titleText;
+    if (titleAttr) {
+        title.title = titleAttr;
+    }
+    toggleBtn.appendChild(title);
+    header.appendChild(toggleBtn);
+
+    if (badges.length > 0 || actions.length > 0) {
+        const actionsWrap = document.createElement("div");
+        actionsWrap.className = "nav-group-actions";
+        for (const el of badges) actionsWrap.appendChild(el);
+        for (const el of actions) actionsWrap.appendChild(el);
+        header.appendChild(actionsWrap);
+    }
+    group.appendChild(header);
+
+    const childrenEl = document.createElement("div");
+    childrenEl.className = "nav-group-children tree-children";
+    for (const child of children) {
+        childrenEl.appendChild(child);
+    }
+    group.appendChild(childrenEl);
+
+    const initialCollapsed = isTreeGroupCollapsed(groupKey);
+    applyTreeGroupState(group, toggleBtn, childrenEl, initialCollapsed);
+
+    toggleBtn.addEventListener("click", () => {
+        const nextCollapsed = !group.classList.contains("is-collapsed");
+        setTreeGroupCollapsed(groupKey, nextCollapsed);
+        applyTreeGroupState(group, toggleBtn, childrenEl, nextCollapsed);
+    });
+
+    return group;
+}
+
+export function setTreeSectionCollapsed(sectionKey, collapsed) {
+    if (sectionKey === "system") {
+        state.showSystemDatasources = !collapsed;
+        writeStorage("datasheet.showSystemDatasources", String(state.showSystemDatasources));
+        syncSystemDatasourcesVisibility();
+        return;
+    }
+    if (collapsed) {
+        state.collapsedTreeSections.add(sectionKey);
+    } else {
+        state.collapsedTreeSections.delete(sectionKey);
+    }
+    writeStorageSet("datasheet.collapsedTreeSections", state.collapsedTreeSections);
+    syncTreeSectionsVisibility();
+}
+
+export function syncTreeSectionsVisibility() {
+    document.querySelectorAll(".nav-section[data-section-key]").forEach(section => {
+        const key = section.dataset.sectionKey;
+        if (!key || key === "system") return;
+        const collapsed = state.collapsedTreeSections.has(key);
+        section.classList.toggle("is-collapsed", collapsed);
+        const toggleBtn = section.querySelector(".nav-section-toggle");
+        if (toggleBtn) {
+            toggleBtn.setAttribute("aria-expanded", String(!collapsed));
+        }
+        const body = section.querySelector(".nav-section-body");
+        if (body) {
+            body.classList.toggle("hidden", collapsed);
+        }
+    });
+}
+
+export async function renderSidebar(info) {
+    renderDatasheetSwitcher(info);
+
+    // 1. SQL Datasources
+    els.sqlNav.innerHTML = "";
+    const sqlSources = info.datasources || [];
+    if (sqlSources.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "nav-empty";
+        empty.textContent = "No SQL databases connected — click + Connect";
+        els.sqlNav.appendChild(empty);
+    }
+    for (const ds of sqlSources) {
+        const actions = [];
+        const sqlBtn = document.createElement("button");
+        sqlBtn.className = "btn-mini sql-session-open-btn";
+        sqlBtn.textContent = "SQL";
+        sqlBtn.title = `Open interactive SQL session for ${ds.id}`;
+        sqlBtn.addEventListener("click", () => void appActions.openSqlSessionPanel(ds.id));
+        actions.push(sqlBtn);
+        if (!ds.readOnly) {
+            const addTableBtn = document.createElement("button");
+            addTableBtn.className = "btn-mini";
+            addTableBtn.textContent = "+ Table";
+            addTableBtn.title = `Create a new table in ${ds.id}`;
+            addTableBtn.addEventListener("click", () => appActions.openCreateTableModal(ds.id));
+            actions.push(addTableBtn);
+        }
+        const editDbBtn = document.createElement("button");
+        editDbBtn.className = "btn-mini sql-edit-btn";
+        editDbBtn.textContent = "Edit";
+        editDbBtn.title = `Edit SQL connection, tables, or remove ${ds.id}`;
+        editDbBtn.addEventListener("click", () => void appActions.openEditSqlModal(ds.id));
+        actions.push(editDbBtn);
+
+        const tRes = await apiJson(`/api/v1/datasources/${encodeURIComponent(ds.id)}/tables`, {
+            actionLabel: `List tables for ${ds.id}`,
+            retryFn: () => loadCellInfo(),
+            isMutation: false
+        });
+        const tables = (tRes.ok && tRes.data.tables) ? tRes.data.tables : [];
+        ds.tables = tables;
+
+        const children = [];
+        if (tables.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "nav-empty";
+            empty.textContent = tRes.networkError ? "Unavailable (offline)" : "No tables yet — click + Table";
+            children.push(empty);
+        }
+        for (const table of tables) {
+            const btn = document.createElement("button");
+            btn.className = "nav-item";
+            btn.dataset.navKey = `sql:${ds.id}:${table}`;
+            btn.innerHTML = `<span>${escapeHtml(table)}</span><span class="col-type">SQL</span>`;
+            btn.addEventListener("click", () => openSqlTable(ds.id, table));
+            children.push(btn);
+        }
+        els.sqlNav.appendChild(buildCollapsibleNavGroup({
+            groupKey: `sql:${ds.id}`,
+            titleText: `${ds.id} (${ds.databaseProduct})`,
+            titleAttr: `${ds.id} (${ds.databaseProduct})`,
+            actions,
+            children
+        }));
+    }
+
+    // 2. External REST Datasources
+    els.restNav.innerHTML = "";
+    const restSources = info.restDatasources || [];
+    if (restSources.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "nav-empty";
+        empty.textContent = "No external REST APIs linked";
+        els.restNav.appendChild(empty);
+    } else {
+        for (const rs of restSources) {
+            const children = [];
+            for (const res of rs.resources || []) {
+                const btn = document.createElement("button");
+                btn.className = "nav-item";
+                btn.dataset.navKey = `rest:${rs.id}:${res.name}`;
+                btn.innerHTML = `<span>${escapeHtml(res.name)}</span><span class="col-type">REST</span>`;
+                btn.addEventListener("click", () => openRestResource(rs.id, res));
+                children.push(btn);
+            }
+
+            if ((rs.operations || []).length > 0) {
+                const opsBtn = document.createElement("button");
+                opsBtn.className = "nav-item";
+                opsBtn.dataset.navKey = `rest-ops:${rs.id}:Operations`;
+                opsBtn.innerHTML = `<span>Operations</span><span class="col-type">${rs.operations.length} ops</span>`;
+                opsBtn.addEventListener("click", () => openRestOperationsGrid(rs));
+                children.push(opsBtn);
+            }
+
+            if (children.length === 0) {
+                const empty = document.createElement("div");
+                empty.className = "nav-empty";
+                empty.textContent = "No resources defined";
+                children.push(empty);
+            }
+
+            els.restNav.appendChild(buildCollapsibleNavGroup({
+                groupKey: `rest:${rs.id}`,
+                titleText: `rest:${rs.id}`,
+                titleAttr: `rest:${rs.id}`,
+                children
+            }));
+        }
+    }
+
+    // 3. Linked External ds:// Sources
+    if (els.dsNav) {
+        els.dsNav.innerHTML = "";
+        const dsSources = info.dsDatasources || [];
+        if (dsSources.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "nav-empty";
+            empty.textContent = "No linked ds:// sources — click + Link";
+            els.dsNav.appendChild(empty);
+        } else {
+            for (const ds of dsSources) {
+                const badges = [];
+                if (ds.readOnly) {
+                    const roBadge = document.createElement("span");
+                    roBadge.className = "ds-badge ro";
+                    roBadge.textContent = "RO";
+                    badges.push(roBadge);
+                }
+
+                const children = [];
+                if (ds.resourceUri) {
+                    const subUri = document.createElement("button");
+                    subUri.type = "button";
+                    subUri.className = "nav-suburi";
+                    subUri.textContent = ds.resourceUri;
+                    subUri.title = `Click to copy ${ds.resourceUri}`;
+                    subUri.addEventListener("click", async () => {
+                        await copyText(ds.resourceUri);
+                        showBanner("ok", `Copied ${ds.resourceUri}`);
+                    });
+                    children.push(subUri);
+                }
+
+                const tables = ds.tables || [];
+                if (tables.length === 0) {
+                    const empty = document.createElement("div");
+                    empty.className = "nav-empty";
+                    empty.textContent = "No tables available";
+                    children.push(empty);
+                }
+                for (const table of tables) {
+                    const btn = document.createElement("button");
+                    btn.className = "nav-item";
+                    btn.dataset.navKey = `ds:${ds.id}:${table}`;
+                    btn.innerHTML = `<span>${escapeHtml(table)}</span><span class="col-type">DS</span>`;
+                    btn.addEventListener("click", () => openDsTable(ds, table));
+                    children.push(btn);
+                }
+                els.dsNav.appendChild(buildCollapsibleNavGroup({
+                    groupKey: `ds:${ds.id}`,
+                    titleText: ds.datasourceId || `ds:${ds.id}`,
+                    titleAttr: `${ds.datasourceId || "ds:" + ds.id}${ds.resourceUri ? " · " + ds.resourceUri : ""}`,
+                    badges,
+                    children
+                }));
+            }
+        }
+    }
+
+    // 3a. Programmatic Datasources (prog:<id>)
+    if (els.progNav) {
+        els.progNav.innerHTML = "";
+        const progSources = info.programmaticDatasources || [];
+        if (progSources.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "nav-empty";
+            empty.textContent = "No programmatic sources — click + Mount";
+            els.progNav.appendChild(empty);
+        } else {
+            for (const prog of progSources) {
+                const rwBadge = document.createElement("span");
+                rwBadge.className = `ds-badge ${prog.readOnly ? "ro" : "ok"}`;
+                rwBadge.textContent = prog.readOnly ? "RO" : "RW";
+
+                const tRes = await apiJson(`/api/v1/programmatic/${encodeURIComponent(prog.id)}/tables`, {
+                    actionLabel: `List tables for prog:${prog.id}`,
+                    retryFn: () => loadCellInfo(),
+                    isMutation: false
+                });
+                const tables = (tRes.ok && Array.isArray(tRes.data?.tables)) ? tRes.data.tables : [];
+                prog.tables = tables;
+                if (tRes.ok && typeof tRes.data?.readOnly === "boolean") {
+                    prog.readOnly = tRes.data.readOnly;
+                    rwBadge.className = `ds-badge ${prog.readOnly ? "ro" : "ok"}`;
+                    rwBadge.textContent = prog.readOnly ? "RO" : "RW";
+                }
+
+                const children = [];
+                if (tables.length === 0) {
+                    const empty = document.createElement("div");
+                    empty.className = "nav-empty";
+                    empty.textContent = tRes.ok ? "No tables exposed" : "Plugin unavailable";
+                    children.push(empty);
+                }
+                for (const table of tables) {
+                    const btn = document.createElement("button");
+                    btn.className = "nav-item";
+                    btn.dataset.navKey = `prog:${prog.id}:${table}`;
+                    btn.innerHTML = `<span>${escapeHtml(table)}</span><span class="col-type">${prog.readOnly ? "RO" : "RW"}</span>`;
+                    btn.addEventListener("click", () => openProgTable(prog, table));
+                    children.push(btn);
+                }
+                els.progNav.appendChild(buildCollapsibleNavGroup({
+                    groupKey: `prog:${prog.id}`,
+                    titleText: `${prog.datasourceId || "prog:" + prog.id} (${prog.pluginName})`,
+                    titleAttr: `${prog.datasourceId || "prog:" + prog.id} · ${prog.pluginName} (${prog.runtime || "jvm-inprocess"})`,
+                    badges: [rwBadge],
+                    children
+                }));
+            }
+        }
+    }
+
+    // 3b0. File Datasources (file:<id>)
+    if (els.fileNav) {
+        els.fileNav.innerHTML = "";
+        const fileSources = info.fileDatasources || [];
+        if (fileSources.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "nav-empty";
+            empty.textContent = "No files — click + File";
+            els.fileNav.appendChild(empty);
+        } else {
+            for (const f of fileSources) {
+                const rwBadge = document.createElement("span");
+                rwBadge.className = `ds-badge ${f.readOnly ? "ro" : "ok"}`;
+                rwBadge.textContent = f.readOnly ? "RO" : "RW";
+
+                let tables = Array.isArray(f.tables) ? f.tables : null;
+                if (!tables) {
+                    const tRes = await apiJson(`/api/v1/files/${encodeURIComponent(f.id)}/tables`, {
+                        actionLabel: `List tables for file:${f.id}`,
+                        retryFn: () => loadCellInfo(),
+                        isMutation: false
+                    });
+                    tables = (tRes.ok && Array.isArray(tRes.data?.tables)) ? tRes.data.tables : [];
+                    f.tables = tables;
+                    if (tRes.ok && typeof tRes.data?.readOnly === "boolean") {
+                        f.readOnly = tRes.data.readOnly;
+                        rwBadge.className = `ds-badge ${f.readOnly ? "ro" : "ok"}`;
+                        rwBadge.textContent = f.readOnly ? "RO" : "RW";
+                    }
+                }
+
+                const fmtLabel = f.format || f.configuredFormat || "FILE";
+                const displayName = f.id;
+                const fullId = f.datasourceId || `file:${f.id}`;
+                const isMultiTabExcel = (fmtLabel === "XLS" || fmtLabel === "XLSX") && tables.length > 1;
+
+                if (!isMultiTabExcel) {
+                    const btn = document.createElement("button");
+                    btn.type = "button";
+                    btn.className = `nav-item${tables.length === 0 ? " is-disabled" : ""}`;
+                    const singleTable = tables.length === 1 ? tables[0] : (f.tableName || f.id);
+                    if (tables.length === 1) {
+                        btn.dataset.navKey = `file:${f.id}:${singleTable}`;
+                    }
+                    btn.title = f.probeError
+                        ? `${fullId} · ${f.filePath} (${f.probeError})`
+                        : `${fullId} · ${f.filePath}`;
+                    const rwBadgeHtml = `<span class="ds-badge ${f.readOnly ? "ro" : "ok"}">${f.readOnly ? "RO" : "RW"}</span>`;
+                    const errBadgeHtml = tables.length === 0 && f.probeError
+                        ? `<span class="ds-badge ro">ERR</span>`
+                        : "";
+                    btn.innerHTML = `<span class="nav-item-text">${escapeHtml(displayName)}</span><span class="nav-item-badges">${errBadgeHtml}${rwBadgeHtml}<span class="col-type">${escapeHtml(fmtLabel)}</span></span>`;
+                    btn.addEventListener("click", () => {
+                        if (tables.length === 1) {
+                            void openFileTable(f, singleTable);
+                        } else {
+                            appActions.openFileModal(f);
+                        }
+                    });
+                    els.fileNav.appendChild(btn);
+                } else {
+                    const children = [];
+                    for (const table of tables) {
+                        const btn = document.createElement("button");
+                        btn.type = "button";
+                        btn.className = "nav-item";
+                        btn.dataset.navKey = `file:${f.id}:${table}`;
+                        btn.innerHTML = `<span class="nav-item-text">${escapeHtml(table)}</span><span class="col-type">${escapeHtml(fmtLabel)}</span>`;
+                        btn.addEventListener("click", () => openFileTable(f, table));
+                        children.push(btn);
+                    }
+                    const fmtBadge = document.createElement("span");
+                    fmtBadge.className = "col-type";
+                    fmtBadge.textContent = fmtLabel;
+                    els.fileNav.appendChild(buildCollapsibleNavGroup({
+                        groupKey: `file:${f.id}`,
+                        titleText: displayName,
+                        titleAttr: `${fullId} · ${f.filePath}`,
+                        badges: [rwBadge, fmtBadge],
+                        children
+                    }));
+                }
+            }
+        }
+    }
+
+    // 3b. Views (views/<id>)
+    if (els.derivedNav) {
+        els.derivedNav.innerHTML = "";
+        const derivedSources = info.derivedDatasources || [];
+        if (derivedSources.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "nav-empty";
+            empty.textContent = "No views — click + View";
+            els.derivedNav.appendChild(empty);
+        } else {
+            for (const d of derivedSources) {
+                const btn = document.createElement("button");
+                btn.className = "nav-item";
+                btn.dataset.navKey = `views:${d.id}`;
+                const paramNames = (d.parameters || []).map(p => `:${p.name}`).join(", ");
+                btn.title = [d.description || d.sql || d.id, paramNames ? `Parameters: ${paramNames}` : ""].filter(Boolean).join(" · ");
+                const matBadgeText = d.materialized
+                    ? (d.editable && !d.readOnly ? "MAT·RW" : "MAT")
+                    : "LIVE";
+                const matBadgeCls = `ds-badge${d.materialized && d.editable && !d.readOnly ? " ok" : ""}`;
+                const modeLabel = (d.definitionMode && d.definitionMode !== "SQL")
+                    ? d.definitionMode
+                    : (d.kind === "CROSS_SOURCE_SQL" ? "X-SQL" : "VIEW");
+                const paramBadge = (d.parameters || []).length > 0 ? `<span class="ds-badge">PARAM</span>` : "";
+                btn.innerHTML = `<span>${escapeHtml(d.id)}</span><span class="nav-item-badges">${paramBadge}<span class="${matBadgeCls}">${matBadgeText}</span><span class="col-type">${escapeHtml(modeLabel)}</span></span>`;
+                btn.addEventListener("click", () => void openDerivedTable(d));
+                els.derivedNav.appendChild(btn);
+            }
+        }
+    }
+
+    // 3c. Forms (forms/<id>)
+    if (els.formsNav) {
+        els.formsNav.innerHTML = "";
+        const formsList = info.forms || [];
+        if (formsList.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "nav-empty";
+            empty.textContent = "No forms — click + Form";
+            els.formsNav.appendChild(empty);
+        } else {
+            for (const f of formsList) {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "nav-item";
+                btn.dataset.navKey = `forms:${f.id}`;
+                const isBound = Boolean(f.datasourceId && f.tableName);
+                const isReadOnly = Boolean(f.readOnly);
+                const hasCodeBehind = Boolean(f.codeBehind && f.codeBehind.enabled !== false && f.codeBehind.pluginName);
+                const hasSubforms = Array.isArray(f.cells) && f.cells.some(c => c && (c.contentKind === "SUBFORM" || c.subform));
+                const bindingHint = isBound ? `${f.datasourceId}.${f.tableName}` : "Unbound";
+                btn.title = [
+                    f.title || f.id,
+                    f.description,
+                    bindingHint,
+                    hasCodeBehind ? `Code-Behind: ${f.codeBehind.pluginName}` : ""
+                ].filter(Boolean).join(" · ");
+                const badges = [];
+                if (hasCodeBehind) badges.push(`<span class="ds-badge">CB</span>`);
+                if (hasSubforms) badges.push(`<span class="ds-badge sys">SUB</span>`);
+                if (isReadOnly) badges.push(`<span class="ds-badge ro">RO</span>`);
+                if (!isBound) badges.push(`<span class="ds-badge off">UNBOUND</span>`);
+                const badgesHtml = badges.length > 0 ? `<span class="nav-item-badges">${badges.join("")}</span>` : "";
+                const displayText = f.title && f.title !== f.id ? f.title : f.id;
+                btn.innerHTML = `<span class="nav-item-text">${escapeHtml(displayText)}</span>${badgesHtml}`;
+                btn.addEventListener("click", () => void openFormView(f));
+                els.formsNav.appendChild(btn);
+            }
+        }
+    }
+
+    // 4. Shared via ds:// Resources
+    if (els.exposedResourcesNav) {
+        els.exposedResourcesNav.innerHTML = "";
+        const exposed = info.exposedResources || [];
+        if (exposed.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "nav-empty";
+            empty.textContent = "Nothing shared yet — click + Share";
+            els.exposedResourcesNav.appendChild(empty);
+        } else {
+            for (const res of exposed) {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = `nav-item${res.enabled ? "" : " is-disabled"}`;
+                btn.dataset.navKey = `exposed:${res.resourceName}:${res.resourceName}`;
+                btn.dataset.resourceName = res.resourceName;
+                btn.title = res.description
+                    ? `${res.resourceUri} — ${res.description}`
+                    : `${res.resourceUri} (${res.datasourceId})`;
+
+                const modeText = `${res.sourceKind || "SQL"} · ${res.readOnly ? "RO" : "RW"}`;
+                const statusBadge = res.enabled ? "" : `<span class="ds-badge ro">OFF</span>`;
+                btn.innerHTML = `<span class="nav-item-label"><span class="status-dot ${res.enabled ? "on" : "off"}"></span><span class="nav-item-text">${escapeHtml(res.resourceName)}</span></span><span class="nav-item-badges">${statusBadge}<span class="col-type">${escapeHtml(modeText)}</span></span>`;
+                btn.addEventListener("click", () => void openExposedResourceView(res));
+                els.exposedResourcesNav.appendChild(btn);
+            }
+        }
+    }
+
+    // 5. Hosted REST Endpoints
+    els.endpointsNav.innerHTML = "";
+    const epBtn = document.createElement("button");
+    epBtn.className = "nav-item";
+    epBtn.dataset.navKey = "endpoints:cell:system:Endpoints";
+    epBtn.innerHTML = `<span>Endpoints</span><span class="col-type">${(info.endpoints || []).length} routes</span>`;
+    epBtn.addEventListener("click", () => openEndpointsGrid());
+    els.endpointsNav.appendChild(epBtn);
+
+    // 6. Git-as-a-Database
+    els.gitNav.innerHTML = "";
+    for (const repo of info.gitRepos || []) {
+        const children = [];
+        for (const vTable of ["Commits", "Branches", "Source_Files"]) {
+            const btn = document.createElement("button");
+            btn.className = "nav-item";
+            btn.dataset.navKey = `git:${repo}:${vTable}`;
+            btn.innerHTML = `<span>${vTable}</span><span class="col-type">GIT</span>`;
+            btn.addEventListener("click", () => openGitTable(repo, vTable));
+            children.push(btn);
+        }
+        els.gitNav.appendChild(buildCollapsibleNavGroup({
+            groupKey: `git:${repo}`,
+            titleText: `git:${repo}`,
+            titleAttr: `git:${repo}`,
+            children
+        }));
+    }
+
+    // 7. Active Cell Logic Hooks
+    els.hooksList.innerHTML = "";
+    for (const hook of info.hooks || []) {
+        const card = document.createElement("div");
+        card.className = "hook-card";
+        const shortHash = hook.gitCommitHash ? hook.gitCommitHash.slice(0, 8) : "HEAD";
+        const runtimeLabel = hook.runtime || info.runtimeMode || "jvm-inprocess";
+        card.innerHTML = `
+            <div><strong>${escapeHtml(hook.pluginName)}</strong> <span class="ds-badge">${escapeHtml(runtimeLabel)}</span></div>
+            <div>Target: <code>${escapeHtml(hook.datasourceId)}.${escapeHtml(hook.tableName)}${hook.columnName ? "." + escapeHtml(hook.columnName) : ""}</code></div>
+            <div>Git: <code>${escapeHtml(hook.gitRepo || "-")}@${escapeHtml(shortHash)}</code></div>
+        `;
+        els.hooksList.appendChild(card);
+    }
+
+    // 8. System Datasources (cell:system, toggleable)
+    if (els.systemNav) {
+        els.systemNav.innerHTML = "";
+        const sys = info.systemDatasource;
+        if (sys) {
+            const sysBadge = document.createElement("span");
+            sysBadge.className = "ds-badge sys";
+            sysBadge.textContent = "SYS";
+
+            const children = [];
+            for (const tableMeta of sys.tables || []) {
+                const tableName = tableMeta.name;
+                const isEndpointsTable = tableName === "Endpoints";
+                const btn = document.createElement("button");
+                btn.className = "nav-item";
+                btn.dataset.navKey = isEndpointsTable
+                    ? "endpoints:cell:system:Endpoints"
+                    : `system:cell:system:${tableName}`;
+                const badgeText = tableMeta.readOnly ? "SYS · RO" : "SYS";
+                btn.innerHTML = `<span>${escapeHtml(tableName)}</span><span class="col-type">${badgeText}</span>`;
+                btn.addEventListener("click", () => {
+                    if (isEndpointsTable) {
+                        void openEndpointsGrid();
+                    } else {
+                        void openSystemTable(tableName, tableMeta);
+                    }
+                });
+                children.push(btn);
+            }
+            els.systemNav.appendChild(buildCollapsibleNavGroup({
+                groupKey: "system:cell:system",
+                titleText: sys.id || "cell:system",
+                titleAttr: "Internal Cell system structures exposed as a datasource",
+                badges: [sysBadge],
+                children
+            }));
+        }
+        syncSystemDatasourcesVisibility();
+    }
+
+    syncTreeSectionsVisibility();
+    highlightActiveNav(false);
+    if (typeof appActions.renderLocationDatalist === "function") {
+        appActions.renderLocationDatalist(info);
+    }
+}
+
+export function syncSystemDatasourcesVisibility() {
+    if (!els.systemNav) return;
+    const visible = Boolean(state.showSystemDatasources);
+    els.systemNav.classList.toggle("hidden", !visible);
+    const systemSection = document.getElementById("system-section");
+    if (systemSection) {
+        systemSection.classList.toggle("is-collapsed", !visible);
+        const sectionToggle = systemSection.querySelector(".nav-section-toggle");
+        if (sectionToggle) {
+            sectionToggle.setAttribute("aria-expanded", String(visible));
+        }
+    }
+}
+
+export function highlightActiveNav(reveal = false) {
+    const key = state.activeView
+        ? (state.activeView.kind === "derived"
+            ? `views:${state.activeView.id}`
+            : (state.activeView.kind === "form"
+                ? `forms:${state.activeView.id}`
+                : `${state.activeView.kind}:${state.activeView.id}:${state.activeView.table}`))
+        : "";
+    let matchedBtn = null;
+    document.querySelectorAll(".nav-item").forEach(btn => {
+        const isActive = Boolean(key) && btn.dataset.navKey === key;
+        btn.classList.toggle("active", isActive);
+        if (isActive) {
+            matchedBtn = btn;
+        }
+    });
+    if (reveal && matchedBtn) {
+        const groupEl = matchedBtn.closest(".tree-group[data-group-key]");
+        if (groupEl && groupEl.classList.contains("is-collapsed")) {
+            const gKey = groupEl.dataset.groupKey;
+            setTreeGroupCollapsed(gKey, false);
+            const gToggle = groupEl.querySelector(".nav-group-toggle");
+            const gChildren = groupEl.querySelector(".nav-group-children");
+            if (gToggle && gChildren) {
+                applyTreeGroupState(groupEl, gToggle, gChildren, false);
+            }
+        }
+        const sectionEl = matchedBtn.closest(".nav-section[data-section-key]");
+        if (sectionEl && sectionEl.classList.contains("is-collapsed")) {
+            const sKey = sectionEl.dataset.sectionKey;
+            if (sKey) {
+                setTreeSectionCollapsed(sKey, false);
+            }
+        }
+    }
+}
+
+export function getSidebarMaxWidth() {
+    const viewportW = window.innerWidth || 1440;
+    return Math.max(SIDEBAR_MIN_WIDTH, Math.min(640, viewportW - SIDEBAR_MIN_WORKSPACE_WIDTH));
+}
+
+export function clampSidebarWidth(width) {
+    const maxW = getSidebarMaxWidth();
+    const numeric = Number(width);
+    const base = Number.isFinite(numeric) && numeric > 0 ? numeric : SIDEBAR_DEFAULT_WIDTH;
+    return Math.round(Math.max(SIDEBAR_MIN_WIDTH, Math.min(maxW, base)));
+}
+
+export function applySidebarWidth(width, { persist = false } = {}) {
+    const clamped = clampSidebarWidth(width);
+    state.sidebarWidth = clamped;
+    if (els.appShell) {
+        els.appShell.style.setProperty("--sidebar-width", `${clamped}px`);
+    }
+    if (els.sidebarResizer) {
+        els.sidebarResizer.setAttribute("aria-valuenow", String(clamped));
+        els.sidebarResizer.setAttribute("aria-valuemin", String(SIDEBAR_MIN_WIDTH));
+        els.sidebarResizer.setAttribute("aria-valuemax", String(getSidebarMaxWidth()));
+    }
+    if (persist) {
+        writeStorage("datasheet.sidebarWidth", String(clamped));
+    }
+}
+
+export function applySidebarCollapsedState() {
+    const collapsed = Boolean(state.sidebarCollapsed);
+    if (els.appShell) {
+        els.appShell.classList.toggle("sidebar-collapsed", collapsed);
+    }
+    if (els.sidebar) {
+        els.sidebar.setAttribute("aria-hidden", collapsed ? "true" : "false");
+    }
+    if (els.sidebarToggleBtn) {
+        els.sidebarToggleBtn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+        els.sidebarToggleBtn.setAttribute("aria-label", collapsed ? "Restore sidebar" : "Maximise grid area");
+        els.sidebarToggleBtn.title = collapsed ? "Show sidebar" : "Hide sidebar to maximise grid";
+    }
+}
+
+export function wireSidebarEvents() {
+    // Collapsible sidebar section toggles
+    document.querySelectorAll(".nav-section-toggle[data-section-key]").forEach(btn => {
+        btn.addEventListener("click", () => {
+            const key = btn.dataset.sectionKey;
+            if (!key) return;
+            if (key === "system") {
+                setTreeSectionCollapsed("system", Boolean(state.showSystemDatasources));
+            } else {
+                setTreeSectionCollapsed(key, !state.collapsedTreeSections.has(key));
+            }
+        });
+    });
+    syncTreeSectionsVisibility();
+    syncSystemDatasourcesVisibility();
+    // Sidebar collapse toggle, drag resizer & initial width sync
+    if (els.sidebarToggleBtn) {
+        els.sidebarToggleBtn.addEventListener("click", () => {
+            state.sidebarCollapsed = !state.sidebarCollapsed;
+            writeStorage("datasheet.sidebarCollapsed", String(state.sidebarCollapsed));
+            applySidebarCollapsedState();
+        });
+    }
+
+    if (els.sidebarResizer) {
+        els.sidebarResizer.addEventListener("pointerdown", (e) => {
+            if (e.button !== 0 || state.sidebarCollapsed) return;
+            e.preventDefault();
+            const startX = e.clientX;
+            const measuredWidth = els.sidebar ? els.sidebar.getBoundingClientRect().width : 0;
+            const startWidth = measuredWidth > 0 ? measuredWidth : state.sidebarWidth;
+            if (els.appShell) {
+                els.appShell.classList.add("is-resizing-sidebar");
+            }
+            const onMove = (ev) => {
+                applySidebarWidth(startWidth + (ev.clientX - startX), { persist: false });
+            };
+            const onUp = () => {
+                window.removeEventListener("pointermove", onMove);
+                window.removeEventListener("pointerup", onUp);
+                window.removeEventListener("pointercancel", onUp);
+                if (els.appShell) {
+                    els.appShell.classList.remove("is-resizing-sidebar");
+                }
+                applySidebarWidth(state.sidebarWidth, { persist: true });
+            };
+            window.addEventListener("pointermove", onMove);
+            window.addEventListener("pointerup", onUp);
+            window.addEventListener("pointercancel", onUp);
+        });
+
+        els.sidebarResizer.addEventListener("dblclick", () => {
+            if (state.sidebarCollapsed) return;
+            applySidebarWidth(SIDEBAR_DEFAULT_WIDTH, { persist: true });
+        });
+
+        els.sidebarResizer.addEventListener("keydown", (e) => {
+            if (state.sidebarCollapsed) return;
+            const step = e.shiftKey ? 48 : 16;
+            if (e.key === "ArrowLeft") {
+                e.preventDefault();
+                applySidebarWidth(state.sidebarWidth - step, { persist: true });
+            } else if (e.key === "ArrowRight") {
+                e.preventDefault();
+                applySidebarWidth(state.sidebarWidth + step, { persist: true });
+            } else if (e.key === "Home") {
+                e.preventDefault();
+                applySidebarWidth(SIDEBAR_MIN_WIDTH, { persist: true });
+            } else if (e.key === "End") {
+                e.preventDefault();
+                applySidebarWidth(getSidebarMaxWidth(), { persist: true });
+            } else if (e.key === "Enter") {
+                e.preventDefault();
+                applySidebarWidth(SIDEBAR_DEFAULT_WIDTH, { persist: true });
+            }
+        });
+    }
+    // Sidebar resize handler & startup layout state
+    applySidebarWidth(state.sidebarWidth, { persist: false });
+    applySidebarCollapsedState();
+    window.addEventListener("resize", () => {
+        applySidebarWidth(state.sidebarWidth, { persist: false });
+    });
+}

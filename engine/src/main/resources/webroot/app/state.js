@@ -1,0 +1,129 @@
+import { readStorage, readStorageSet } from "./storage.js";
+
+/** @type {import('./types.js').AppState} */
+export const state = {
+    /** @type {any} */
+    cellInfo: null,
+    /** @type {any} */
+    activeView: null, // { kind: 'sql'|'rest'|'rest-ops'|'endpoints'|'system'|'git'|'ds', id, table, meta }
+    showSystemDatasources: readStorage("datasheet.showSystemDatasources", "false") === "true",
+    collapsedTreeSections: readStorageSet("datasheet.collapsedTreeSections"),
+    collapsedTreeGroups: readStorageSet("datasheet.collapsedTreeGroups"),
+    sidebarCollapsed: readStorage("datasheet.sidebarCollapsed", "false") === "true",
+    sidebarWidth: parseInt(readStorage("datasheet.sidebarWidth", "290"), 10) || 290,
+    /** @type {any} */
+    schema: null,
+    rows: [],
+    fileRowKeyMap: new WeakMap(),
+    dirtyEdits: new Map(), // key: `${pk}::${col}` -> { pk, col, value }
+    pendingInserts: [], // Array of { tempId: number, values: Record<string, any>, touched: Set<string> }
+    nextTempRowId: 1,
+    sortSpecs: [], // Array of { col: string, dir: 'asc'|'desc' }
+    colFilters: {}, // Record<string, string>
+    globalFilter: "",
+    showFilterRow: true,
+    colWidths: {}, // Record<viewKey, Record<colName, number>>
+    colOrders: {}, // Record<viewKey, string[]>
+    activeCell: null, // { rowIdx: number, colName: string, isNew?: boolean }
+    selectedRowIdx: null,
+    selectedRowPks: new Map(), // String(pk) -> pkVal
+    // Pagination & virtual scrolling
+    paginationMode: readStorage("datasheet.paginationMode", "pages") === "infinite" ? "infinite" : "pages",
+    pageSize: Math.max(25, Math.min(500, parseInt(readStorage("datasheet.pageSize", "100"), 10) || 100)),
+    /** @type {any} */
+    pageInfo: null,
+    currentPageIndex: 1,
+    currentCursor: null,
+    loadingMore: false,
+    virtualStart: 0,
+    virtualEnd: 0,
+    scrollRafId: null,
+    serverFilterTimer: null,
+    fetchSeq: 0,
+    modalMode: null, // 'git' | 'json-cell' | 'openapi' | 'new-endpoint'
+    /** @type {any} */
+    modalContext: null,
+    /** @type {any} */
+    tryTarget: null, // { mode: 'hosted'|'rest-proxy', restId?, method, pathTemplate, defaultParams?, sampleBody? }
+    restParamValues: {},
+    restModalTab: "openapi", // 'openapi' | 'manual'
+    tableTargetDatasource: null,
+    /** @type {Set<string>|null} */
+    selectedPreviewPaths: null,
+    // ds:// Share & Link modal state
+    exposeEditingName: null,
+    exposeReadOnly: false,
+    /** @type {string[]} */
+    exposeAvailableTables: [],
+    /** @type {Set<string>} */
+    exposeSelectedTables: new Set(),
+    /** @type {any} */
+    dsDiscoveredPeer: null,
+    // Datasheet, Derived, Edit & Schema state
+    sqlEditingId: null,
+    sqlDiscoveredTables: [],
+    sqlSelectedTables: new Set(),
+    restEditingId: null,
+    dsEditingId: null,
+    progEditingId: null,
+    fileEditingId: null,
+    fileUploadPayload: null,
+    txtEditorOriginal: "",
+    txtEditorMeta: null,
+    textCellContext: null,
+    deriveEditingId: null,
+    deriveMode: "SQL",
+    viewParamValues: {},
+    viewParamsPromptContext: null,
+    dsWsTab: "workspaces",
+    datasheetTypes: [],
+    typesEditingName: null,
+    // Active per-view grid state preservation + Schema tabs + Lookup picker state
+    viewStates: {}, // Record<fullViewKey, { sortSpecs, colFilters, globalFilter, showFilterRow, currentPageIndex, currentCursor, scrollTop, scrollLeft, activeCell, selectedRowIdx, selectedRowPks }>
+    schemaModalTab: "structure",
+    lookupOptionsCache: {}, // Record<cacheKey, LookupOption[]>
+    activeLookupDropdown: null, // { el, inputEl, tr, cleanup }
+    // IAM Auth & Live Streaming
+    authToken: readStorage("datasheet.authToken", ""),
+    iamStatus: null,
+    liveStreamEnabled: readStorage("datasheet.liveStream", "true") !== "false",
+    /** @type {WebSocket|null} */
+    wsConn: null,
+    /** @type {EventSource|null} */
+    sseConn: null,
+    streamTransport: "connecting",
+    /** @type {number|null} */
+    streamRefreshTimer: null,
+    streamEventCount: 0,
+    unloading: false,
+    navHistory: [], // Array of { uri: string, datasheetId: string }
+    navHistoryIndex: -1,
+    isApplyingHistoryNav: false
+};
+
+/** @type {import('./types.js').ConnectionState} */
+export const connectionState = {
+    disconnected: false,
+    modalOpen: false,
+    dismissed: false,
+    retrying: false,
+    serverOnline: false,
+    attemptCount: 0,
+    lastFailureAt: 0,
+    lastError: null,
+    pendingRetryFn: null,
+    autoRetryTimer: null
+};
+
+/** @type {import('./types.js').HeartbeatState} */
+export const heartbeatState = {
+    /** @type {number|null} */
+    timerId: null,
+    /** @type {number|null} */
+    wsCloseProbeTimerId: null,
+    /** @type {number|null} */
+    pendingWsPongTimerId: null,
+    inFlight: false,
+    lastOkAt: 0,
+    lastMode: "http"
+};

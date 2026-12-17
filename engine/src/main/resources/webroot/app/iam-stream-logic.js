@@ -1,0 +1,521 @@
+import { controllers } from "./controllers.js";
+import { WS_CLOSE_PROBE_DELAY_MS } from "./constants.js";
+import { writeStorage } from "./storage.js";
+import { closeWorkspacePanel, els, openWorkspacePanel } from "./dom.js";
+import { connectionState, heartbeatState, state } from "./state.js";
+import { confirmDestructiveAction, escapeHtml, getActiveDatasourceId } from "./utils.js";
+import { apiJson } from "./api.js";
+import {
+    clearPendingWsPong,
+    clearWsCloseProbeTimer,
+    getFrontendClientId,
+    onHeartbeatPong,
+    startHeartbeatLoop,
+    stopAuthKeepaliveLoop,
+    updateCellBadgeConnectionState,
+    verifyHttpHeartbeatAndReport
+} from "./connection.js";
+import { getDirtyPendingInserts, isTxtEditorDirty } from "./view-state.js";
+import { reloadActiveViewRows } from "./views-loader.js";
+import { loadCellInfo } from "./sidebar.js";
+
+export function updateAuthUi(iam) {
+    if (iam) state.iamStatus = iam;
+    const s = state.iamStatus;
+    if (!els.authStatusBtn) return;
+    els.authStatusBtn.classList.remove("auth-protected", "auth-signed-in");
+    if (!s || !s.authEnabled) {
+        els.authStatusBtn.textContent = s?.subject && s.subject !== "anonymous"
+            ? `IAM: ${s.subject}`
+            : "IAM: Open";
+        return;
+    }
+    if (s.authenticated) {
+        els.authStatusBtn.textContent = `IAM: ${s.subject || "Signed In"}`;
+        els.authStatusBtn.classList.add("auth-signed-in");
+    } else {
+        els.authStatusBtn.textContent = "IAM: Sign In";
+        els.authStatusBtn.classList.add("auth-protected");
+    }
+}
+
+export async function refreshIamStatus() {
+    const res = await apiJson("/api/v1/iam/status", {
+        skipDisconnectModal: true,
+        isMutation: false
+    });
+    if (res.ok && res.data) {
+        updateAuthUi(res.data);
+    }
+    return res.data || null;
+}
+
+export function openAuthModal(message = null) {
+    if (!els.authModal) return;
+    const s = state.iamStatus || {};
+    if (els.authStatusSummary) {
+        const algos = Array.isArray(s.algorithms) ? s.algorithms.join(", ") : "HS256/RS256/ES256";
+        const roles = Array.isArray(s.roles) ? s.roles.join(", ") : "-";
+        els.authStatusSummary.innerHTML = `
+            <div class="conn-detail-row"><span class="conn-detail-label">Auth Required</span><span class="conn-detail-val">${s.authEnabled ? "Yes (Bearer JWT)" : "No (Local Open Mode)"}</span></div>
+            <div class="conn-detail-row"><span class="conn-detail-label">Subject</span><span class="conn-detail-val">${escapeHtml(s.subject || (s.authenticated ? "authenticated" : "anonymous"))}</span></div>
+            <div class="conn-detail-row"><span class="conn-detail-label">Roles</span><span class="conn-detail-val">${escapeHtml(roles || "-")}</span></div>
+            <div class="conn-detail-row"><span class="conn-detail-label">Algorithms</span><span class="conn-detail-val">${escapeHtml(algos)}</span></div>
+        `;
+    }
+    if (els.authTokenInput) {
+        els.authTokenInput.value = state.authToken || "";
+    }
+    if (els.authModalStatus) {
+        if (message) {
+            els.authModalStatus.className = "inline-status error";
+            els.authModalStatus.textContent = message;
+        } else {
+            els.authModalStatus.className = "inline-status hidden";
+            els.authModalStatus.textContent = "";
+        }
+    }
+    els.authModal.classList.remove("hidden");
+}
+
+export function updateStreamPill() {
+    if (!els.streamStatusPill) return;
+    els.streamStatusPill.classList.remove("live", "paused");
+    if (!state.liveStreamEnabled) {
+        els.streamStatusPill.textContent = "Stream: Paused";
+        els.streamStatusPill.classList.add("paused");
+        return;
+    }
+    const label = state.streamTransport === "ws"
+        ? "Live: WS"
+        : (state.streamTransport === "sse" ? "Live: SSE" : "Live: Connecting…");
+    const suffix = state.streamEventCount > 0 ? ` (${state.streamEventCount})` : "";
+    els.streamStatusPill.textContent = `${label}${suffix}`;
+    if (state.streamTransport === "ws" || state.streamTransport === "sse") {
+        els.streamStatusPill.classList.add("live");
+    }
+}
+
+export function closeLiveStream() {
+    if (state.streamRefreshTimer !== null) {
+        window.clearTimeout(state.streamRefreshTimer);
+        state.streamRefreshTimer = null;
+    }
+    if (state.wsConn) {
+        try {
+            state.wsConn.onclose = null;
+            state.wsConn.onerror = null;
+            state.wsConn.onmessage = null;
+            state.wsConn.close();
+        } catch {
+            // ignore
+        }
+        state.wsConn = null;
+    }
+    if (state.sseConn) {
+        try {
+            state.sseConn.close();
+        } catch {
+            // ignore
+        }
+        state.sseConn = null;
+    }
+}
+
+export function cancelPendingStreamRefresh() {
+    if (state.streamRefreshTimer !== null) {
+        window.clearTimeout(state.streamRefreshTimer);
+        state.streamRefreshTimer = null;
+    }
+}
+
+export async function runWithRenameLiveGuard(task) {
+    cancelPendingStreamRefresh();
+    state.renameInFlight = true;
+    try {
+        return await task();
+    } finally {
+        cancelPendingStreamRefresh();
+        state.renameInFlight = false;
+    }
+}
+
+export function handleIncomingStreamEvent(evt) {
+    if (!evt || typeof evt !== "object") return;
+    if (evt.eventType === "PONG" || evt.type === "pong") {
+        onHeartbeatPong();
+        return;
+    }
+    if (evt.eventType === "CONNECTED" || evt.eventType === "SUBSCRIBED" || evt.type === "subscribed") {
+        return;
+    }
+    state.streamEventCount += 1;
+    updateStreamPill();
+
+    if (connectionState.disconnected || state.unloading || state.renameInFlight) return;
+    const eventType = String(evt.eventType || "");
+    if (eventType === "DATASOURCE_RENAMED") {
+        if (state.streamRefreshTimer !== null) {
+            window.clearTimeout(state.streamRefreshTimer);
+        }
+        state.streamRefreshTimer = window.setTimeout(() => {
+            state.streamRefreshTimer = null;
+            if (!state.renameInFlight) {
+                void loadCellInfo({ autoOpenDefault: false });
+            }
+        }, 180);
+        return;
+    }
+    const activeDs = getActiveDatasourceId();
+    const matchesActiveDs = Boolean(
+        activeDs && evt.datasourceId && String(evt.datasourceId).toLowerCase() === activeDs.toLowerCase()
+    );
+    const shouldRefreshGrid =
+        matchesActiveDs ||
+        eventType === "TX_COMMITTED" ||
+        eventType === "DERIVED_REFRESHED";
+    const shouldRefreshMeta =
+        eventType === "ENDPOINTS_UPDATED" ||
+        eventType === "GIT_COMMIT";
+
+    if (!shouldRefreshGrid && !shouldRefreshMeta) return;
+    if (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || state.activeLookupDropdown || isTxtEditorDirty() || controllers.formsController.isRuntimeDirty()) return;
+
+    if (state.streamRefreshTimer !== null) {
+        window.clearTimeout(state.streamRefreshTimer);
+    }
+    state.streamRefreshTimer = window.setTimeout(() => {
+        state.streamRefreshTimer = null;
+        if (shouldRefreshMeta) {
+            void loadCellInfo();
+        }
+        if (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || state.activeLookupDropdown || isTxtEditorDirty() || controllers.formsController.isRuntimeDirty()) {
+            return;
+        }
+        if (shouldRefreshGrid && state.activeView) {
+            void reloadActiveViewRows({ preserveSchema: true, skipIfEditing: true, preserveScroll: true });
+        }
+    }, 180);
+}
+
+export function connectSseFallback() {
+    if (state.unloading || !state.liveStreamEnabled || connectionState.disconnected) return;
+    closeLiveStream();
+    if (typeof EventSource === "undefined") return;
+    const params = new URLSearchParams();
+    if (state.authToken) params.set("token", state.authToken);
+    params.set("clientId", getFrontendClientId());
+    const es = new EventSource(`/api/v1/stream/events?${params.toString()}`);
+    state.sseConn = es;
+    es.onopen = () => {
+        state.streamTransport = "sse";
+        updateStreamPill();
+    };
+    const onMsg = (e) => {
+        if (!e?.data) return;
+        try {
+            handleIncomingStreamEvent(JSON.parse(e.data));
+        } catch {
+            // ignore keepalive/non-json frames
+        }
+    };
+    es.onmessage = onMsg;
+    es.addEventListener("ROW_INSERTED", onMsg);
+    es.addEventListener("ROW_UPDATED", onMsg);
+    es.addEventListener("ROW_DELETED", onMsg);
+    es.addEventListener("TX_COMMITTED", onMsg);
+    es.addEventListener("DERIVED_REFRESHED", onMsg);
+    es.addEventListener("ENDPOINTS_UPDATED", onMsg);
+    es.addEventListener("GIT_COMMIT", onMsg);
+    es.onerror = () => {
+        if (state.unloading || connectionState.disconnected) {
+            closeLiveStream();
+        }
+    };
+}
+
+export function connectLiveStream() {
+    if (state.unloading || !state.liveStreamEnabled) {
+        closeLiveStream();
+        state.streamTransport = "paused";
+        updateStreamPill();
+        return;
+    }
+    if (state.iamStatus?.authEnabled && !state.iamStatus?.authenticated && !state.authToken) {
+        closeLiveStream();
+        state.streamTransport = "paused";
+        updateStreamPill();
+        return;
+    }
+    closeLiveStream();
+    state.streamTransport = "connecting";
+    updateStreamPill();
+
+    if (typeof WebSocket === "undefined") {
+        connectSseFallback();
+        return;
+    }
+
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const params = new URLSearchParams();
+    if (state.authToken) params.set("token", state.authToken);
+    params.set("clientId", getFrontendClientId());
+    const wsUrl = `${proto}//${window.location.host}/api/v1/ws/grid?${params.toString()}`;
+    let openedOnce = false;
+    try {
+        const ws = new WebSocket(wsUrl);
+        state.wsConn = ws;
+        ws.onopen = () => {
+            openedOnce = true;
+            clearWsCloseProbeTimer();
+            clearPendingWsPong();
+            heartbeatState.lastOkAt = Date.now();
+            heartbeatState.lastMode = "ws";
+            state.streamTransport = "ws";
+            updateStreamPill();
+            updateCellBadgeConnectionState();
+            try {
+                ws.send(JSON.stringify({ type: "subscribe", datasourceId: "*" }));
+            } catch {
+                // ignore
+            }
+        };
+        ws.onmessage = (e) => {
+            if (typeof e.data !== "string") return;
+            try {
+                handleIncomingStreamEvent(JSON.parse(e.data));
+            } catch {
+                // ignore non-json frames
+            }
+        };
+        ws.onclose = () => {
+            if (state.wsConn === ws) state.wsConn = null;
+            clearPendingWsPong();
+            if (state.unloading || !state.liveStreamEnabled || connectionState.disconnected) return;
+            if (!openedOnce) {
+                connectSseFallback();
+            } else {
+                clearWsCloseProbeTimer();
+                heartbeatState.wsCloseProbeTimerId = window.setTimeout(() => {
+                    heartbeatState.wsCloseProbeTimerId = null;
+                    void (async () => {
+                        const ok = await verifyHttpHeartbeatAndReport("WebSocket connection closed and server did not respond");
+                        if (ok && state.liveStreamEnabled && !connectionState.disconnected && !state.wsConn) {
+                            connectLiveStream();
+                        }
+                    })();
+                }, WS_CLOSE_PROBE_DELAY_MS);
+            }
+        };
+        ws.onerror = () => {
+            // handled cleanly via onclose fallback without noisy errors
+        };
+    } catch {
+        connectSseFallback();
+    }
+}
+
+export async function openLogicModal() {
+    if (!els.logicModal) return;
+    if (els.logicModalStatus) {
+        els.logicModalStatus.className = "inline-status hidden";
+        els.logicModalStatus.textContent = "";
+    }
+    openWorkspacePanel(els.logicModal);
+    await refreshLogicModalData();
+}
+
+export async function refreshLogicModalData() {
+    const [pluginsRes, workersRes] = await Promise.all([
+        apiJson("/api/v1/logic/plugins", { skipDisconnectModal: true, isMutation: false }),
+        apiJson("/api/v1/logic/workers", { skipDisconnectModal: true, isMutation: false })
+    ]);
+    if (els.logicPluginsList) {
+        els.logicPluginsList.innerHTML = "";
+        const descriptors = pluginsRes.data?.pluginDescriptors
+            || (pluginsRes.data?.plugins || []).map(p => ({ pluginName: p, runtime: "jvm-inprocess" }));
+        if (descriptors.length === 0) {
+            els.logicPluginsList.innerHTML = `<div class="nav-empty">No plugins loaded yet</div>`;
+        } else {
+            for (const d of descriptors) {
+                const row = document.createElement("div");
+                row.className = "ws-card";
+                row.innerHTML = `
+                    <div class="ws-card-info">
+                        <div class="ws-card-title">${escapeHtml(d.pluginName)}</div>
+                    </div>
+                    <div class="ws-card-actions"><span class="ds-badge">${escapeHtml(d.runtime || "jvm")}</span></div>
+                `;
+                els.logicPluginsList.appendChild(row);
+            }
+        }
+    }
+    if (els.logicWorkersList) {
+        els.logicWorkersList.innerHTML = "";
+        const workers = workersRes.data?.workers || [];
+        if (workers.length === 0) {
+            els.logicWorkersList.innerHTML = `<div class="nav-empty">No external container/polyglot workers registered</div>`;
+        } else {
+            for (const w of workers) {
+                const row = document.createElement("div");
+                row.className = "ws-card";
+                const loadedCount = Array.isArray(w.loadedArtifacts) ? w.loadedArtifacts.length : 0;
+                row.innerHTML = `
+                    <div class="ws-card-info">
+                        <div class="ws-card-title">${escapeHtml(w.id)} <span class="ds-badge">${escapeHtml(w.runtime)}</span></div>
+                        <div class="ws-card-meta">${escapeHtml(w.baseUrl)} · ${loadedCount} artifact(s) loaded</div>
+                    </div>
+                `;
+                const delBtn = document.createElement("button");
+                delBtn.type = "button";
+                delBtn.className = "btn-icon danger";
+                delBtn.textContent = "×";
+                delBtn.title = `Remove worker ${w.id}`;
+                delBtn.addEventListener("click", async () => {
+                    if (!confirmDestructiveAction(`Remove worker '${w.id}' (${w.baseUrl})?`)) {
+                        return;
+                    }
+                    await apiJson(`/api/v1/logic/workers/${encodeURIComponent(w.id)}`, { method: "DELETE" });
+                    await refreshLogicModalData();
+                    await loadCellInfo();
+                });
+                const actions = document.createElement("div");
+                actions.className = "ws-card-actions";
+                actions.appendChild(delBtn);
+                row.appendChild(actions);
+                els.logicWorkersList.appendChild(row);
+            }
+        }
+    }
+    if (els.artifactGitRepo && (state.cellInfo?.gitRepos || []).length > 0 && !els.artifactGitRepo.value.trim()) {
+        els.artifactGitRepo.value = state.cellInfo.gitRepos[0];
+    }
+}
+
+export async function registerWorkerFromUi() {
+    const runtime = els.workerRegRuntime?.value || "jvm-container";
+    const id = els.workerRegId?.value?.trim() || null;
+    const baseUrl = els.workerRegUrl?.value?.trim();
+    if (!baseUrl) {
+        if (els.logicModalStatus) {
+            els.logicModalStatus.className = "inline-status error";
+            els.logicModalStatus.textContent = "Worker Base URL is required";
+        }
+        return;
+    }
+    const res = await apiJson("/api/v1/logic/workers", {
+        method: "POST",
+        body: JSON.stringify({ id, runtime, baseUrl })
+    });
+    if (!res.ok) {
+        if (els.logicModalStatus) {
+            els.logicModalStatus.className = "inline-status error";
+            els.logicModalStatus.textContent = res.data?.error || `Failed (${res.status})`;
+        }
+        return;
+    }
+    if (els.workerRegId) els.workerRegId.value = "";
+    if (els.logicModalStatus) {
+        els.logicModalStatus.className = "inline-status ok";
+        els.logicModalStatus.textContent = `Registered ${res.data.runtime} worker ${res.data.id}`;
+    }
+    await refreshLogicModalData();
+    await loadCellInfo();
+}
+
+export async function buildArtifactFromUi() {
+    const gitRepo = els.artifactGitRepo?.value?.trim() || state.cellInfo?.gitRepos?.[0]?.name || "";
+    if (!gitRepo) {
+        if (els.logicModalStatus) {
+            els.logicModalStatus.className = "inline-status error";
+            els.logicModalStatus.textContent = "Git repository name is required.";
+        }
+        return;
+    }
+    const commitHash = els.artifactGitRef?.value?.trim() || "HEAD";
+    const runtime = els.artifactRuntime?.value || "jvm-inprocess";
+    const res = await apiJson("/api/v1/logic/artifacts/build", {
+        method: "POST",
+        body: JSON.stringify({ gitRepo, commitHash, runtime, loadWorkers: true })
+    });
+    if (!res.ok) {
+        if (els.logicModalStatus) {
+            els.logicModalStatus.className = "inline-status error";
+            els.logicModalStatus.textContent = res.data?.error || `Build failed (${res.status})`;
+        }
+        return;
+    }
+    const built = res.data?.artifact || {};
+    if (els.logicModalStatus) {
+        els.logicModalStatus.className = "inline-status ok";
+        els.logicModalStatus.textContent =
+            `Built ${built.artifactKey || gitRepo} (${built.sourceKind || "artifact"}): plugins=[${(built.pluginNames || []).join(", ")}]`;
+    }
+    await refreshLogicModalData();
+    await loadCellInfo();
+}
+
+export function wireIamStreamLogicEvents() {
+    // IAM auth, live stream toggle & logic modal events
+    if (els.authStatusBtn) {
+        els.authStatusBtn.addEventListener("click", async () => {
+            await refreshIamStatus();
+            openAuthModal();
+        });
+    }
+    if (els.authModalClose) {
+        els.authModalClose.addEventListener("click", () => els.authModal.classList.add("hidden"));
+    }
+    if (els.authSaveBtn) {
+        els.authSaveBtn.addEventListener("click", async () => {
+            const tok = (els.authTokenInput?.value || "").trim();
+            state.authToken = tok;
+            writeStorage("datasheet.authToken", tok);
+            const status = await refreshIamStatus();
+            if (status?.authEnabled && !status?.authenticated) {
+                if (els.authModalStatus) {
+                    els.authModalStatus.className = "inline-status error";
+                    els.authModalStatus.textContent = "Token was rejected or missing.";
+                }
+                return;
+            }
+            els.authModal.classList.add("hidden");
+            stopAuthKeepaliveLoop();
+            await loadCellInfo();
+            connectLiveStream();
+            startHeartbeatLoop();
+        });
+    }
+    if (els.authSignoutBtn) {
+        els.authSignoutBtn.addEventListener("click", async () => {
+            state.authToken = "";
+            writeStorage("datasheet.authToken", "");
+            if (els.authTokenInput) els.authTokenInput.value = "";
+            await refreshIamStatus();
+            els.authModal.classList.add("hidden");
+            await loadCellInfo();
+        });
+    }
+    if (els.streamStatusPill) {
+        els.streamStatusPill.addEventListener("click", () => {
+            state.liveStreamEnabled = !state.liveStreamEnabled;
+            writeStorage("datasheet.liveStream", String(state.liveStreamEnabled));
+            connectLiveStream();
+        });
+    }
+    if (els.logicRuntimeBtn) {
+        els.logicRuntimeBtn.addEventListener("click", () => void openLogicModal());
+    }
+    if (els.logicModalClose) {
+        els.logicModalClose.addEventListener("click", () => closeWorkspacePanel(els.logicModal));
+    }
+    if (els.logicRefreshBtn) {
+        els.logicRefreshBtn.addEventListener("click", () => void refreshLogicModalData());
+    }
+    if (els.workerRegSubmit) {
+        els.workerRegSubmit.addEventListener("click", () => void registerWorkerFromUi());
+    }
+    if (els.artifactBuildSubmit) {
+        els.artifactBuildSubmit.addEventListener("click", () => void buildArtifactFromUi());
+    }
+}

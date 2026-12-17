@@ -16,6 +16,7 @@ import {
 import { updateRowSelectionControls } from "./grid-model.js";
 import { closeLookupDropdown } from "./grid-lookups.js";
 import {
+    openAppView,
     openDerivedTable,
     openDsTable,
     openEndpointsGrid,
@@ -112,6 +113,18 @@ export async function loadCellInfo(options = {}) {
         if (updated) {
             state.activeView.meta = updated;
             state.activeView.table = updated.id;
+        } else {
+            clearWorkspaceGrid();
+        }
+    }
+    if (state.activeView && state.activeView.kind === "app") {
+        const updated = (data.applications || []).find(
+            a => String(a.id || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
+        );
+        if (updated) {
+            state.activeView.meta = updated;
+            state.activeView.table = updated.id;
+            appActions.renderAppDetailView?.(updated);
         } else {
             clearWorkspaceGrid();
         }
@@ -677,6 +690,41 @@ export async function renderSidebar(info) {
         }
     }
 
+    // 3d. Applications (apps/<id>)
+    if (els.appsNav) {
+        els.appsNav.innerHTML = "";
+        const appsList = info.applications || [];
+        if (appsList.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "nav-empty";
+            empty.textContent = "No apps — click + App";
+            els.appsNav.appendChild(empty);
+        } else {
+            for (const app of appsList) {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "nav-item";
+                btn.dataset.navKey = `app:${app.id}`;
+                btn.title = [
+                    app.name || app.id,
+                    `Home: ${app.homeFormId}`,
+                    app.description
+                ].filter(Boolean).join(" · ");
+                const badges = [];
+                if (app.readOnly) badges.push(`<span class="ds-badge ro">RO</span>`);
+                badges.push(`<span class="col-type">v${escapeHtml(app.version || "1.0.0")}</span>`);
+                const displayText = app.name && app.name !== app.id ? app.name : app.id;
+                const iconSrc = app.icon || app.iconUrl || "";
+                const iconHtml = iconSrc
+                    ? `<img class="app-nav-icon" src="${escapeHtml(iconSrc)}" alt="">`
+                    : "";
+                btn.innerHTML = `<span class="nav-item-label">${iconHtml}<span class="nav-item-text">${escapeHtml(displayText)}</span></span><span class="nav-item-badges">${badges.join("")}</span>`;
+                btn.addEventListener("click", () => void openAppView(app));
+                els.appsNav.appendChild(btn);
+            }
+        }
+    }
+
     // 4. Shared via ds:// Resources
     if (els.exposedResourcesNav) {
         els.exposedResourcesNav.innerHTML = "";
@@ -817,7 +865,9 @@ export function highlightActiveNav(reveal = false) {
             ? `views:${state.activeView.id}`
             : (state.activeView.kind === "form"
                 ? `forms:${state.activeView.id}`
-                : `${state.activeView.kind}:${state.activeView.id}:${state.activeView.table}`))
+                : (state.activeView.kind === "app"
+                    ? `app:${state.activeView.id}`
+                    : `${state.activeView.kind}:${state.activeView.id}:${state.activeView.table}`)))
         : "";
     let matchedBtn = null;
     document.querySelectorAll(".nav-item").forEach(btn => {

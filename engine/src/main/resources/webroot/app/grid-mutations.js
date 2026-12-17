@@ -466,6 +466,11 @@ export function buildMutationRowUrl(kind, id, table, pk = null) {
             ? `/api/v1/forms/tables/${encodeURIComponent(table)}/rows${pkSuffix}`
             : `/api/v1/forms/${encodeURIComponent(String(id).slice(5))}/tables/${encodeURIComponent(table)}/rows${pkSuffix}`;
     }
+    if (kind === "app-ds") {
+        return String(id).toLowerCase() === "applications"
+            ? `/api/v1/applications/tables/${encodeURIComponent(table)}/rows${pkSuffix}`
+            : `/api/v1/applications/${encodeURIComponent(String(id).slice(4))}/tables/${encodeURIComponent(table)}/rows${pkSuffix}`;
+    }
     return null;
 }
 
@@ -501,7 +506,7 @@ export async function commitSingleInsert(tempId) {
 
     state.pendingInserts = state.pendingInserts.filter(p => p.tempId !== tempId);
     updateCommitButton();
-    if (kind === "system" || kind === "endpoints" || kind === "form-ds") {
+    if (kind === "system" || kind === "endpoints" || kind === "form-ds" || kind === "app-ds") {
         await appActions.loadCellInfo();
     }
     await appActions.reloadActiveViewRows();
@@ -531,7 +536,7 @@ export async function executeDeleteRow(pkVal) {
         }
     }
     updateCommitButton();
-    if (kind === "system" || kind === "endpoints" || kind === "form-ds") {
+    if (kind === "system" || kind === "endpoints" || kind === "form-ds" || kind === "app-ds") {
         await appActions.loadCellInfo();
     }
     await appActions.reloadActiveViewRows();
@@ -595,7 +600,7 @@ export async function deleteSelectedRows() {
         return;
     }
 
-    if ((kind === "system" || kind === "endpoints" || kind === "form-ds") && deletedCount > 0) {
+    if ((kind === "system" || kind === "endpoints" || kind === "form-ds" || kind === "app-ds") && deletedCount > 0) {
         await appActions.loadCellInfo();
     }
     await appActions.reloadActiveViewRows();
@@ -712,7 +717,7 @@ export async function commitDirtyEdits() {
         return;
     }
 
-    if ((kind === "system" || kind === "endpoints" || kind === "form-ds") && (updatedCount > 0 || insertedCount > 0)) {
+    if ((kind === "system" || kind === "endpoints" || kind === "form-ds" || kind === "app-ds") && (updatedCount > 0 || insertedCount > 0)) {
         await appActions.loadCellInfo();
     }
     await appActions.reloadActiveViewRows();

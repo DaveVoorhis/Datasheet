@@ -5,6 +5,9 @@ import io.vertx.core.http.HttpServer;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.engine.api.CellRouter;
+import org.reldb.datasheet.cell.engine.app.ApplicationCatalog;
+import org.reldb.datasheet.cell.engine.app.ApplicationPackageService;
+import org.reldb.datasheet.cell.engine.app.ApplicationService;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
 import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
@@ -40,6 +43,7 @@ import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.peer.PeerCellClient;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDataService;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceCatalog;
+import org.reldb.datasheet.cell.engine.provider.ApplicationGridDataProvider;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
 import org.reldb.datasheet.cell.engine.provider.DerivedGridDataProvider;
 import org.reldb.datasheet.cell.engine.provider.DsGridDataProvider;
@@ -60,6 +64,7 @@ import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 import org.reldb.datasheet.cell.engine.tx.TxBranchManager;
 import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
 
+import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -98,6 +103,8 @@ public class CellEngineServer implements AutoCloseable {
     @Getter
     private final FormCatalog formCatalog;
     @Getter
+    private final ApplicationCatalog applicationCatalog;
+    @Getter
     private final HookRegistry hookRegistry;
     @Getter
     private final LookupRegistry lookupRegistry;
@@ -120,6 +127,10 @@ public class CellEngineServer implements AutoCloseable {
     private final FileDataService fileDataService;
     @Getter
     private final FormService formService;
+    @Getter
+    private final ApplicationService applicationService;
+    @Getter
+    private final ApplicationPackageService applicationPackageService;
     @Getter
     private final FormCodeBehindService formCodeBehindService;
     @Getter
@@ -164,6 +175,8 @@ public class CellEngineServer implements AutoCloseable {
     private final IamService iamService;
     @Getter
     private final FrontendSessionTracker frontendSessionTracker;
+    @lombok.Setter
+    private volatile Path startupDeployAppPath;
 
     private HttpServer httpServer;
     @Getter
@@ -189,6 +202,10 @@ public class CellEngineServer implements AutoCloseable {
         this.fileCatalog = new FileDatasourceCatalog();
         this.formCatalog = new FormCatalog();
         this.formService = new FormService(formCatalog);
+        this.applicationCatalog = new ApplicationCatalog();
+        this.applicationService = new ApplicationService(config.cellId(), applicationCatalog, formCatalog);
+        this.formService.setOnFormRenamed(applicationService::renameFormReferences);
+        this.formService.setBeforeFormDelete(applicationService::handleFormDeletion);
         this.hookRegistry = new HookRegistry();
         this.lookupRegistry = new LookupRegistry();
         this.introspector = new SchemaIntrospector(catalog, hookRegistry);
@@ -234,6 +251,7 @@ public class CellEngineServer implements AutoCloseable {
         this.fileDataService = new FileDataService(fileCatalog, hookRegistry);
         providerRegistry.register(new FileGridDataProvider(fileCatalog, fileDataService));
         providerRegistry.register(new FormGridDataProvider(formService));
+        providerRegistry.register(new ApplicationGridDataProvider(applicationService));
         this.peerClient = new PeerCellClient(cellRegistry, config.cellId(), restDataService);
         this.mutationService = new GuardedMutationService(
                 config.cellId(), providerRegistry, dataService, hookRegistry, logicExecutor, peerClient, externalDsDataService);
@@ -281,7 +299,11 @@ public class CellEngineServer implements AutoCloseable {
         this.datasheetManager.setFileDataService(fileDataService);
         this.datasheetManager.setFormCatalog(formCatalog);
         this.datasheetManager.setFormService(formService);
+        this.datasheetManager.setApplicationCatalog(applicationCatalog);
+        this.datasheetManager.setApplicationService(applicationService);
         this.datasheetManager.setTypeService(typeService);
+        this.applicationPackageService = new ApplicationPackageService(
+                config, datasheetManager, applicationCatalog, applicationService, formService);
         SystemGridDataProvider sysProvider = new SystemGridDataProvider(
                 config, catalog, restCatalog, externalDsCatalog, derivedCatalog, introspector,
                 restDataService, exposedResourceService, gitManager, hookRegistry,
@@ -291,6 +313,7 @@ public class CellEngineServer implements AutoCloseable {
         sysProvider.setFileCatalog(fileCatalog);
         sysProvider.setFileDataService(fileDataService);
         sysProvider.setFormCatalog(formCatalog);
+        sysProvider.setApplicationCatalog(applicationCatalog);
         sysProvider.setTypeService(typeService);
         this.providerRegistry.register(sysProvider);
         this.mcpService = new McpServerService(
@@ -309,6 +332,8 @@ public class CellEngineServer implements AutoCloseable {
         this.mcpService.setFileServices(fileCatalog, fileDataService);
         this.mcpService.setTypeService(typeService);
         this.mcpService.setFormService(formService);
+        this.mcpService.setApplicationService(applicationService);
+        this.mcpService.setApplicationPackageService(applicationPackageService);
         this.mcpService.setFormCodeBehindService(formCodeBehindService);
         this.mcpService.setFormViewWriteService(formViewWriteService);
         this.mcpService.setSubformQueryService(subformQueryService);
@@ -321,6 +346,17 @@ public class CellEngineServer implements AutoCloseable {
     public void start() throws Exception {
         String runtimeMode = config.workerBaseUrl() == null ? "jvm-inprocess" : "jvm-container";
         datasheetManager.initializeOnStartup(runtimeMode);
+        if (startupDeployAppPath != null) {
+            applicationPackageService.deployBundleFile(
+                    startupDeployAppPath,
+                    new ApplicationPackageService.DeployOptions(
+                            ApplicationPackageService.MODE_MERGE_ACTIVE, null, null, true, true));
+        }
+        if (config.standaloneAppId() != null && applicationCatalog.find(config.standaloneAppId()).isEmpty()) {
+            throw new IllegalStateException(
+                    "Standalone application '" + config.standaloneAppId()
+                            + "' was not found in active datasheet '" + datasheetManager.getActiveId() + "'");
+        }
         frontendSessionTracker.start();
 
         CellRouter cellRouter = new CellRouter(
@@ -339,6 +375,9 @@ public class CellEngineServer implements AutoCloseable {
         cellRouter.setFileDataService(fileDataService);
         cellRouter.setFormCatalog(formCatalog);
         cellRouter.setFormService(formService);
+        cellRouter.setApplicationCatalog(applicationCatalog);
+        cellRouter.setApplicationService(applicationService);
+        cellRouter.setApplicationPackageService(applicationPackageService);
         cellRouter.setFormCodeBehindService(formCodeBehindService);
         cellRouter.setFormViewWriteService(formViewWriteService);
         cellRouter.setSubformQueryService(subformQueryService);
@@ -365,8 +404,13 @@ public class CellEngineServer implements AutoCloseable {
         }
         preloadShutdownClasses();
 
-        log.info("Datasheet Cell Engine '{}' listening on {} (runtime={}, datasheet='{}', auth={})",
-                config.cellId(), selfUrl, runtimeMode, datasheetManager.getActiveId(), iamService.isAuthEnabled());
+        if (config.standaloneAppId() != null) {
+            log.info("Datasheet Cell Engine '{}' listening on {} in STANDALONE APP mode (app='{}', runtime={}, datasheet='{}', auth={})",
+                    config.cellId(), selfUrl, config.standaloneAppId(), runtimeMode, datasheetManager.getActiveId(), iamService.isAuthEnabled());
+        } else {
+            log.info("Datasheet Cell Engine '{}' listening on {} (runtime={}, datasheet='{}', auth={})",
+                    config.cellId(), selfUrl, runtimeMode, datasheetManager.getActiveId(), iamService.isAuthEnabled());
+        }
     }
 
     private static final AtomicBoolean SHUTDOWN_CLASSES_PRELOADED = new AtomicBoolean(false);

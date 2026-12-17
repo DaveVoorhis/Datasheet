@@ -1,5 +1,6 @@
 ## Features
 
-- Create standalone, deployable applications that run with a bundled cell-engine or that can be deployed into an existing cell-engine. They will be rooted in a parent form and display only forms with no edit functionality.
+- Add semantic versioning to the engine and SDK, with the version shown on the main UI.
+- Make sure all system datasources are accessible under System Datasources in the sidebar.
 
 ## Bugs

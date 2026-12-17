@@ -4,6 +4,13 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.Setter;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
+import org.reldb.datasheet.cell.engine.app.ApplicationBundleManifest;
+import org.reldb.datasheet.cell.engine.app.ApplicationDefinition;
+import org.reldb.datasheet.cell.engine.app.ApplicationIconSupport;
+import org.reldb.datasheet.cell.engine.app.ApplicationPackageService;
+import org.reldb.datasheet.cell.engine.app.ApplicationSchemas;
+import org.reldb.datasheet.cell.engine.app.ApplicationService;
+import org.reldb.datasheet.cell.engine.app.ApplicationVersionSupport;
 import org.reldb.datasheet.cell.engine.catalog.AddColumnRequest;
 import org.reldb.datasheet.cell.engine.catalog.CreateTableRequest;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
@@ -41,6 +48,7 @@ import org.reldb.datasheet.cell.engine.file.FileDatasourceConfig;
 import org.reldb.datasheet.cell.engine.file.FileDatasourceFormat;
 import org.reldb.datasheet.cell.engine.form.FormCodeBehindService;
 import org.reldb.datasheet.cell.engine.form.FormDefinition;
+import org.reldb.datasheet.cell.engine.form.FormSchemas;
 import org.reldb.datasheet.cell.engine.form.FormService;
 import org.reldb.datasheet.cell.engine.form.FormViewWriteService;
 import org.reldb.datasheet.cell.engine.form.FormWriteTarget;
@@ -90,6 +98,7 @@ import org.reldb.datasheet.cell.sdk.TableMetadata;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -182,6 +191,10 @@ public class McpToolRegistry {
     private volatile FormViewWriteService formViewWriteService;
     @Setter
     private volatile SubformQueryService subformQueryService;
+    @Setter
+    private volatile ApplicationService applicationService;
+    @Setter
+    private volatile ApplicationPackageService applicationPackageService;
 
     private final Map<String, ToolSpec> tools = new LinkedHashMap<>();
 
@@ -1154,6 +1167,65 @@ public class McpToolRegistry {
                 ), List.of("action")),
                 writeHints(false),
                 this::handleManageForm));
+
+        register(new ToolSpec(
+                "manage_application",
+                "Manage Applications",
+                "List, get, create, update, duplicate, rename, delete, release (with smart SemVer auto-increment & release history), manage application icons (upload or auto-generate), package (.dsapp.zip or standalone ZIP with bundled Cell Engine), or deploy standalone/form-only applications.",
+                schema(Map.ofEntries(
+                        Map.entry("action", Map.of("type", "string", "enum", List.of(
+                                "list", "get", "create", "update", "rename", "duplicate", "delete",
+                                "release", "list_releases",
+                                "set_icon", "generate_icon", "clear_icon",
+                                "export_bundle", "export_standalone", "deploy", "deploy_remote"),
+                                "description", "Application operation to perform")),
+                        Map.entry("id", prop("string", "Application ID")),
+                        Map.entry("newId", prop("string", "New application ID (for rename or duplicate)")),
+                        Map.entry("name", prop("string", "Application display name")),
+                        Map.entry("description", prop("string", "Application description")),
+                        Map.entry("version", prop("string", "Application version (default 1.0.0; also used as explicit override for release)")),
+                        Map.entry("versionBumpMode", Map.of("type", "string", "enum", List.of("manual", "patch", "minor", "major"), "description", "Automatic version bump policy on export/deploy (default manual)")),
+                        Map.entry("bump", Map.of("type", "string", "enum", List.of("auto", "none", "patch", "minor", "major"), "description", "Per-operation version bump override for release, export_bundle, export_standalone, or deploy_remote")),
+                        Map.entry("forceBump", Map.of("type", "boolean", "description", "Force version increment even when current version differs from lastReleasedVersion")),
+                        Map.entry("notes", prop("string", "Release notes recorded on release/export")),
+                        Map.entry("channel", prop("string", "Optional release channel label (default release)")),
+                        Map.entry("target", prop("string", "Optional release target identifier")),
+                        Map.entry("homeFormId", prop("string", "Required initial home form ID")),
+                        Map.entry("formIds", Map.of("type", "array", "items", prop("string", "Form ID"), "description", "Ordered list of navigable form IDs")),
+                        Map.entry("showNavigation", Map.of("type", "boolean", "description", "Show form navigation bar in player (default true)")),
+                        Map.entry("readOnly", Map.of("type", "boolean", "description", "Disable data mutations across the application (default false)")),
+                        Map.entry("properties", Map.of("type", "object", "description", "Custom application metadata properties")),
+                        Map.entry("icon", prop("string", "Application icon as a base64 data:<mime>;base64,... URI (SVG, PNG, JPEG, WebP, GIF, ICO)")),
+                        Map.entry("dataBase64", prop("string", "Base64-encoded icon image payload for set_icon")),
+                        Map.entry("mimeType", prop("string", "Optional MIME type for set_icon (image/png, image/svg+xml, image/jpeg, image/webp, image/gif, image/x-icon)")),
+                        Map.entry("filePath", prop("string", "Optional local image file path for set_icon")),
+                        Map.entry("style", Map.of("type", "string", "enum", List.of("auto", "monogram", "glyph", "geometric", "badge"), "description", "Icon generator style for generate_icon")),
+                        Map.entry("shape", Map.of("type", "string", "enum", List.of("rounded", "circle", "square"), "description", "Icon generator shape for generate_icon")),
+                        Map.entry("symbol", Map.of("type", "string", "enum", List.of("auto", "grid", "boxes", "chart", "clipboard", "calculator", "users", "gauge", "calendar", "shield", "rocket", "database", "layers"), "description", "Icon generator vector motif for generate_icon")),
+                        Map.entry("initials", prop("string", "Optional 1-3 character monogram override for generate_icon")),
+                        Map.entry("primaryColor", prop("string", "Optional #RRGGBB gradient start color for generate_icon")),
+                        Map.entry("secondaryColor", prop("string", "Optional #RRGGBB gradient end color for generate_icon")),
+                        Map.entry("seed", prop("string", "Optional seed string to vary generated palette/motif")),
+                        Map.entry("apply", Map.of("type", "boolean", "description", "Persist generated icon on the application (default true for generate_icon)")),
+                        Map.entry("definition", Map.of("type", "object", "description", "Full ApplicationDefinition JSON object (for create/update)")),
+                        Map.entry("overwrite", Map.of("type", "boolean", "description", "Overwrite existing application/datasheet items")),
+                        Map.entry("redactSecrets", Map.of("type", "boolean", "description", "Redact datasource secrets in exported archives (default true)")),
+                        Map.entry("outputPath", prop("string", "Optional file path to write exported ZIP archive to disk")),
+                        Map.entry("includeBase64", Map.of("type", "boolean", "description", "Include base64-encoded ZIP payload in export response (default false)")),
+                        Map.entry("bundlePath", prop("string", "Path to a .dsapp.zip bundle or extracted directory to deploy")),
+                        Map.entry("bundleBase64", prop("string", "Base64-encoded .dsapp.zip archive to deploy")),
+                        Map.entry("application", Map.of("type", "object", "description", "Inline ApplicationDefinition object for deploy")),
+                        Map.entry("forms", Map.of("type", "array", "description", "Optional inline FormDefinition objects to install with inline application")),
+                        Map.entry("mode", Map.of("type", "string", "enum", List.of("MERGE_ACTIVE", "DATASHEET"), "description", "Deployment mode (MERGE_ACTIVE or DATASHEET)")),
+                        Map.entry("appId", prop("string", "Optional target application ID override when deploying")),
+                        Map.entry("targetDatasheetId", prop("string", "Target Datasheet ID when deploying in DATASHEET mode")),
+                        Map.entry("activate", Map.of("type", "boolean", "description", "Activate newly created Datasheet when deploying in DATASHEET mode")),
+                        Map.entry("targetCellUrl", prop("string", "Target peer Cell HTTP base URL for deploy_remote")),
+                        Map.entry("peerCellId", prop("string", "Registered peer Cell ID for deploy_remote")),
+                        Map.entry("bearerToken", prop("string", "Optional IAM Bearer token for remote Cell authentication"))
+                ), List.of("action")),
+                writeHints(false),
+                this::handleManageApplication));
     }
 
     // ==================== Handlers ====================
@@ -1226,6 +1298,15 @@ public class McpToolRegistry {
         info.put("dsDatasources", externalDsCatalog.listSummaries());
         info.put("programmaticDatasources", programmaticCatalog != null ? programmaticCatalog.listSummaries() : List.of());
         info.put("fileDatasources", fileCatalog != null ? fileCatalog.listSummaries() : List.of());
+        if (formService != null) {
+            info.put("forms", formService.listForms());
+        }
+        if (applicationService != null) {
+            info.put("applications", applicationService.listApplications());
+        }
+        if (config.standaloneAppId() != null) {
+            info.put("standaloneAppId", config.standaloneAppId());
+        }
         info.put("endpoints", endpointRegistry.listAll());
         info.put("gitRepos", gitManager.listRepositories());
         info.put("plugins", logicExecutor.listAvailablePlugins());
@@ -1384,6 +1465,40 @@ public class McpToolRegistry {
                     }
                 }
                 items.add(item);
+            }
+        }
+
+        if (applicationService != null) {
+            List<ApplicationDefinition> apps = applicationService.listApplications();
+            if (!apps.isEmpty()) {
+                Map<String, Object> appsItem = new LinkedHashMap<>();
+                appsItem.put("id", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID);
+                appsItem.put("kind", "APPLICATION");
+                appsItem.put("uri", "ds://" + config.cellId() + "/applications");
+                appsItem.put("readOnly", false);
+                appsItem.put("supportsQuery", false);
+                appsItem.put("applications", apps);
+                if (includeTables) {
+                    appsItem.put("tables", filterReadableTables(
+                            ApplicationSchemas.APPLICATIONS_DATASOURCE_ID,
+                            ApplicationSchemas.catalogTables()));
+                }
+                items.add(appsItem);
+
+                for (ApplicationDefinition app : apps) {
+                    String fullId = app.fullDatasourceId();
+                    Map<String, Object> appItem = new LinkedHashMap<>();
+                    appItem.put("id", fullId);
+                    appItem.put("shortId", app.id());
+                    appItem.put("kind", "APPLICATION");
+                    appItem.put("homeFormId", app.homeFormId());
+                    appItem.put("readOnly", false);
+                    appItem.put("supportsQuery", false);
+                    if (includeTables) {
+                        appItem.put("tables", filterReadableTables(fullId, applicationService.listTables(fullId)));
+                    }
+                    items.add(appItem);
+                }
             }
         }
 
@@ -2386,7 +2501,7 @@ public class McpToolRegistry {
             details.put("reason", res.rejectionReason());
             throw new ToolExecutionException("Insert rejected: " + res.rejectionReason(), details);
         }
-        if (EndpointRegistry.SYSTEM_DATASOURCE_ID.equalsIgnoreCase(dsId)) {
+        if (shouldPersistCatalogMutation(dsId)) {
             datasheetManager.persistActive();
         }
         return Map.of("status", "APPROVED", "row", res.row());
@@ -2418,7 +2533,7 @@ public class McpToolRegistry {
             details.put("reason", res.rejectionReason());
             throw new ToolExecutionException("Update rejected: " + res.rejectionReason(), details);
         }
-        if (EndpointRegistry.SYSTEM_DATASOURCE_ID.equalsIgnoreCase(dsId)) {
+        if (shouldPersistCatalogMutation(dsId)) {
             datasheetManager.persistActive();
         }
         return Map.of("status", "APPROVED", "updated", res.affected(), "row", res.row());
@@ -2439,7 +2554,7 @@ public class McpToolRegistry {
             throw new ToolExecutionException("Delete rejected: " + res.rejectionReason(),
                     Map.of("status", "REJECTED", "reason", res.rejectionReason()));
         }
-        if (EndpointRegistry.SYSTEM_DATASOURCE_ID.equalsIgnoreCase(dsId)) {
+        if (shouldPersistCatalogMutation(dsId)) {
             datasheetManager.persistActive();
         }
         Map<String, Object> out = new LinkedHashMap<>();
@@ -3242,6 +3357,314 @@ public class McpToolRegistry {
                         optText(args, "txId"));
             }
             default -> throw new IllegalArgumentException("Unknown manage_form action: " + action);
+        };
+    }
+
+    private static boolean shouldPersistCatalogMutation(String dsId) {
+        if (dsId == null) {
+            return false;
+        }
+        String trimmed = dsId.trim();
+        String lower = trimmed.toLowerCase();
+        return EndpointRegistry.SYSTEM_DATASOURCE_ID.equalsIgnoreCase(trimmed)
+                || FormSchemas.FORMS_DATASOURCE_ID.equalsIgnoreCase(trimmed)
+                || lower.startsWith(FormSchemas.FORM_PREFIX)
+                || ApplicationSchemas.APPLICATIONS_DATASOURCE_ID.equalsIgnoreCase(trimmed)
+                || lower.startsWith(ApplicationSchemas.APP_PREFIX);
+    }
+
+    private Map<String, Object> handleManageApplication(JsonNode args) throws Exception {
+        if (applicationService == null) {
+            throw new IllegalStateException("ApplicationService is not initialized");
+        }
+        String action = requireText(args, "action").trim().toLowerCase();
+        return switch (action) {
+            case "list" -> Map.of("applications", applicationService.listApplications());
+            case "get" -> {
+                String id = requireText(args, "id");
+                ApplicationDefinition app = applicationService.getApplication(id);
+                ApplicationService.ResolvedApplicationForms resolved = applicationService.resolveApplicationForms(app);
+                yield Map.of("application", app, "resolvedForms", resolved);
+            }
+            case "create" -> {
+                requireAdmin();
+                JsonNode defNode = args.has("definition") && args.get("definition").isObject()
+                        ? args.get("definition")
+                        : args;
+                ApplicationDefinition incoming = JsonSupport.MAPPER.treeToValue(defNode, ApplicationDefinition.class);
+                boolean overwrite = args.path("overwrite").asBoolean(false);
+                if (applicationService.findApplication(incoming.id()).isPresent() && !overwrite) {
+                    throw new IllegalArgumentException("Application already exists: " + incoming.id());
+                }
+                ApplicationDefinition saved = applicationService.saveApplication(incoming);
+                datasheetManager.persistActive();
+                yield Map.of("status", "created", "application", saved);
+            }
+            case "update" -> {
+                requireAdmin();
+                String id = requireText(args, "id");
+                ApplicationDefinition existing = applicationService.getApplication(id);
+                JsonNode patchNode = args.has("definition") && args.get("definition").isObject()
+                        ? args.get("definition")
+                        : args;
+                var merged = (com.fasterxml.jackson.databind.node.ObjectNode) JsonSupport.MAPPER.valueToTree(existing);
+                if (patchNode.isObject()) {
+                    for (Map.Entry<String, JsonNode> entry : patchNode.properties()) {
+                        String key = entry.getKey();
+                        if (!"action".equals(key) && !"newId".equals(key)
+                                && !"definition".equals(key) && !"overwrite".equals(key)) {
+                            merged.set(key, entry.getValue());
+                        }
+                    }
+                }
+                merged.put("id", existing.id());
+                ApplicationDefinition incoming = JsonSupport.MAPPER.treeToValue(merged, ApplicationDefinition.class);
+                ApplicationDefinition saved = applicationService.saveApplication(incoming);
+                String newId = optText(args, "newId");
+                if (newId != null && !ApplicationDefinition.normalizeId(newId).equals(saved.id())) {
+                    saved = applicationService.renameApplication(saved.id(), newId);
+                }
+                datasheetManager.persistActive();
+                yield Map.of("status", "updated", "application", saved);
+            }
+            case "rename" -> {
+                requireAdmin();
+                String id = requireText(args, "id");
+                String newId = requireText(args, "newId");
+                ApplicationDefinition renamed = applicationService.renameApplication(id, newId);
+                datasheetManager.persistActive();
+                yield Map.of("status", "renamed", "application", renamed);
+            }
+            case "duplicate" -> {
+                requireAdmin();
+                String id = requireText(args, "id");
+                String newId = requireText(args, "newId");
+                ApplicationDefinition duplicated = applicationService.duplicateApplication(id, newId, optText(args, "name"));
+                datasheetManager.persistActive();
+                yield Map.of("status", "created", "application", duplicated);
+            }
+            case "delete" -> {
+                requireAdmin();
+                String id = requireText(args, "id");
+                boolean deleted = applicationService.deleteApplication(id);
+                if (!deleted) {
+                    throw new IllegalArgumentException("Unknown application: " + id);
+                }
+                datasheetManager.persistActive();
+                yield Map.of("status", "deleted", "id", ApplicationDefinition.normalizeId(id));
+            }
+            case "set_icon" -> {
+                requireAdmin();
+                String id = requireText(args, "id");
+                String rawIcon = optText(args, "icon");
+                String dataBase64 = optText(args, "dataBase64");
+                String filePath = optText(args, "filePath");
+                String mimeType = optText(args, "mimeType");
+                String iconDataUri;
+                if (rawIcon != null) {
+                    iconDataUri = ApplicationIconSupport.normalizeAndValidateIconDataUri(rawIcon);
+                } else if (dataBase64 != null) {
+                    byte[] bytes = Base64.getMimeDecoder().decode(dataBase64.trim());
+                    iconDataUri = ApplicationIconSupport.fromRawBytes(bytes, mimeType).dataUri();
+                } else if (filePath != null) {
+                    Path p = Path.of(filePath.trim()).toAbsolutePath().normalize();
+                    byte[] bytes = Files.readAllBytes(p);
+                    iconDataUri = ApplicationIconSupport.fromRawBytes(bytes, mimeType).dataUri();
+                } else {
+                    throw new IllegalArgumentException("Provide 'icon', 'dataBase64', or 'filePath'");
+                }
+                ApplicationDefinition updated = applicationService.setApplicationIcon(id, iconDataUri);
+                datasheetManager.persistActive();
+                Map<String, Object> out = new LinkedHashMap<>();
+                out.put("status", "icon_updated");
+                out.put("application", updated);
+                out.put("icon", updated.icon());
+                yield out;
+            }
+            case "generate_icon" -> {
+                requireAdmin();
+                String id = requireText(args, "id");
+                boolean apply = !args.has("apply") || args.path("apply").asBoolean(true);
+                ApplicationIconSupport.IconSpec spec = new ApplicationIconSupport.IconSpec(
+                        optText(args, "style"),
+                        optText(args, "shape"),
+                        optText(args, "symbol"),
+                        optText(args, "initials"),
+                        optText(args, "primaryColor"),
+                        optText(args, "secondaryColor"),
+                        optText(args, "seed"));
+                ApplicationIconSupport.GeneratedIcon gen = applicationService.generateApplicationIcon(id, spec, apply);
+                Map<String, Object> out = new LinkedHashMap<>();
+                out.put("status", apply ? "icon_generated" : "preview");
+                out.put("icon", gen.dataUri());
+                out.put("mimeType", gen.mimeType());
+                out.put("sizeBytes", gen.bytes().length);
+                out.put("spec", gen.resolvedSpec());
+                if (apply) {
+                    datasheetManager.persistActive();
+                    out.put("application", applicationService.getApplication(id));
+                }
+                yield out;
+            }
+            case "clear_icon" -> {
+                requireAdmin();
+                String id = requireText(args, "id");
+                ApplicationDefinition cleared = applicationService.clearApplicationIcon(id);
+                datasheetManager.persistActive();
+                yield Map.of("status", "icon_cleared", "application", cleared);
+            }
+            case "release" -> {
+                requireAdmin();
+                String id = requireText(args, "id");
+                ApplicationService.ReleaseResult rel = applicationService.releaseApplication(
+                        id,
+                        optText(args, "bump"),
+                        optText(args, "version"),
+                        optText(args, "notes"),
+                        optText(args, "channel"),
+                        optText(args, "target"),
+                        args.path("forceBump").asBoolean(false));
+                datasheetManager.persistActive();
+                Map<String, Object> out = new LinkedHashMap<>();
+                out.put("status", "released");
+                out.put("previousVersion", rel.previousVersion());
+                out.put("version", rel.version());
+                out.put("versionBumped", rel.versionBumped());
+                out.put("release", rel.release());
+                out.put("application", rel.application());
+                yield out;
+            }
+            case "list_releases" -> {
+                String id = requireText(args, "id");
+                ApplicationDefinition app = applicationService.getApplication(id);
+                Map<String, Object> out = new LinkedHashMap<>();
+                out.put("applicationId", app.id());
+                out.put("version", app.version());
+                out.put("versionBumpMode", app.effectiveVersionBumpMode());
+                if (app.lastReleasedVersion() != null) {
+                    out.put("lastReleasedVersion", app.lastReleasedVersion());
+                }
+                out.put("nextVersions", ApplicationVersionSupport.previewNextVersions(
+                        app.version(), app.lastReleasedVersion(), app.effectiveVersionBumpMode()));
+                out.put("releases", app.releases());
+                yield out;
+            }
+            case "export_bundle", "export_standalone" -> {
+                if (applicationPackageService == null) {
+                    throw new IllegalStateException("ApplicationPackageService is not initialized");
+                }
+                String id = requireText(args, "id");
+                boolean redactSecrets = !args.has("redactSecrets") || args.path("redactSecrets").asBoolean(true);
+                String bump = optText(args, "bump");
+                String notes = optText(args, "notes");
+                boolean forceBump = args.path("forceBump").asBoolean(false);
+                if (applicationService.willArtifactExportMutateVersion(id, bump)) {
+                    requireAdmin();
+                }
+                boolean standalone = "export_standalone".equals(action);
+                String fileName;
+                byte[] zipBytes;
+                ApplicationBundleManifest manifest;
+                ApplicationService.ReleaseResult rel;
+                if (standalone) {
+                    ApplicationPackageService.StandalonePackage pkg = applicationPackageService.exportStandaloneZip(
+                            id, redactSecrets, bump, notes, forceBump);
+                    fileName = pkg.fileName();
+                    zipBytes = pkg.zipBytes();
+                    manifest = pkg.manifest();
+                    rel = pkg.release();
+                } else {
+                    ApplicationPackageService.BundlePackage pkg = applicationPackageService.exportBundleZip(
+                            id, redactSecrets, bump, notes, forceBump);
+                    fileName = pkg.fileName();
+                    zipBytes = pkg.zipBytes();
+                    manifest = pkg.manifest();
+                    rel = pkg.release();
+                }
+                Map<String, Object> out = new LinkedHashMap<>();
+                out.put("status", standalone ? "exported_standalone" : "exported_bundle");
+                out.put("fileName", fileName);
+                out.put("sizeBytes", zipBytes.length);
+                out.put("version", manifest.application().version());
+                out.put("versionBumped", rel != null && rel.versionBumped());
+                if (rel != null) {
+                    out.put("release", rel.release());
+                }
+                out.put("manifest", manifest);
+                String outputPath = optText(args, "outputPath");
+                if (outputPath != null) {
+                    Path outFile = Path.of(outputPath).toAbsolutePath().normalize();
+                    if (outFile.getParent() != null) {
+                        Files.createDirectories(outFile.getParent());
+                    }
+                    Files.write(outFile, zipBytes);
+                    out.put("writtenTo", outFile.toString());
+                }
+                if (args.path("includeBase64").asBoolean(false)) {
+                    out.put("bundleBase64", Base64.getEncoder().encodeToString(zipBytes));
+                }
+                yield out;
+            }
+            case "deploy" -> {
+                if (applicationPackageService == null) {
+                    throw new IllegalStateException("ApplicationPackageService is not initialized");
+                }
+                requireAdmin();
+                ApplicationPackageService.DeployOptions options = new ApplicationPackageService.DeployOptions(
+                        optText(args, "mode"),
+                        optText(args, "appId"),
+                        optText(args, "targetDatasheetId"),
+                        args.path("overwrite").asBoolean(false),
+                        args.path("activate").asBoolean(false));
+                String bundleBase64 = optText(args, "bundleBase64");
+                String bundlePath = optText(args, "bundlePath");
+                if (bundleBase64 != null) {
+                    byte[] zipBytes = Base64.getDecoder().decode(bundleBase64.trim());
+                    yield applicationPackageService.deployBundle(zipBytes, options);
+                }
+                if (bundlePath != null) {
+                    yield applicationPackageService.deployBundleFile(Path.of(bundlePath.trim()), options);
+                }
+                if (args.has("application") && args.get("application").isObject()) {
+                    ApplicationDefinition app = JsonSupport.MAPPER.treeToValue(args.get("application"), ApplicationDefinition.class);
+                    List<FormDefinition> forms = (args.has("forms") && args.get("forms").isArray())
+                            ? JsonSupport.MAPPER.convertValue(args.get("forms"), new TypeReference<>() {})
+                            : List.of();
+                    yield applicationPackageService.deployInline(app, forms, options);
+                }
+                throw new IllegalArgumentException("Provide 'bundleBase64', 'bundlePath', or 'application'");
+            }
+            case "deploy_remote" -> {
+                if (applicationPackageService == null) {
+                    throw new IllegalStateException("ApplicationPackageService is not initialized");
+                }
+                requireAdmin();
+                String id = requireText(args, "id");
+                String targetCellUrl = optText(args, "targetCellUrl");
+                if (targetCellUrl == null) {
+                    String peerCellId = optText(args, "peerCellId");
+                    if (peerCellId != null) {
+                        targetCellUrl = cellRegistry.resolveBaseUrl(peerCellId)
+                                .orElseThrow(() -> new IllegalArgumentException("Unknown peer Cell: " + peerCellId));
+                    }
+                }
+                if (targetCellUrl == null) {
+                    throw new IllegalArgumentException("Provide 'targetCellUrl' or 'peerCellId'");
+                }
+                boolean redactSecrets = !args.has("redactSecrets") || args.path("redactSecrets").asBoolean(true);
+                String bump = optText(args, "bump");
+                String notes = optText(args, "notes");
+                boolean forceBump = args.path("forceBump").asBoolean(false);
+                ApplicationPackageService.DeployOptions options = new ApplicationPackageService.DeployOptions(
+                        optText(args, "mode"),
+                        optText(args, "appId"),
+                        optText(args, "targetDatasheetId"),
+                        args.path("overwrite").asBoolean(false),
+                        !args.has("activate") || args.path("activate").asBoolean(true));
+                yield applicationPackageService.deployToRemoteCell(
+                        id, targetCellUrl, optText(args, "bearerToken"), options, redactSecrets, bump, notes, forceBump);
+            }
+            default -> throw new IllegalArgumentException("Unknown manage_application action: " + action);
         };
     }
 

@@ -66,12 +66,24 @@ import {
 import { renderGrid, renderGridBody } from "./app/grid-render.js";
 import {
     closeViewParamsModal,
+    openAppDatasourceTable,
+    openAppView,
     openFormDatasourceTable,
     openFormView,
     openViewParamsModal,
     reloadActiveViewRows,
     wireViewsLoaderEvents
 } from "./app/views-loader.js";
+import {
+    deleteActiveApplication,
+    downloadAppBundle,
+    downloadAppStandalone,
+    openAppDeployPanel,
+    openAppEditor,
+    openAppReleasePanel,
+    renderAppDetailView,
+    wireApplicationsEvents
+} from "./app/applications-panel.js";
 import { clearWorkspaceGrid, highlightActiveNav, loadCellInfo, wireSidebarEvents } from "./app/sidebar.js";
 import {
     closeLiveStream,
@@ -484,6 +496,64 @@ function wireWorkspaceToolbarEvents(formsController) {
             }
         });
     }
+    if (els.launchAppBtn) {
+        els.launchAppBtn.addEventListener("click", () => {
+            if (state.activeView?.kind !== "app") return;
+            const path = state.activeView.meta?.launchPath || `/apps/${state.activeView.id}`;
+            window.open(path, "_blank", "noopener");
+        });
+    }
+    if (els.editAppBtn) {
+        els.editAppBtn.addEventListener("click", () => {
+            if (state.activeView?.kind !== "app") return;
+            const appObj = (state.cellInfo?.applications || []).find(
+                a => String(a.id || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
+            ) || state.activeView.meta;
+            if (appObj) openAppEditor(appObj);
+        });
+    }
+    if (els.releaseAppBtn) {
+        els.releaseAppBtn.addEventListener("click", () => {
+            if (state.activeView?.kind !== "app") return;
+            const appObj = (state.cellInfo?.applications || []).find(
+                a => String(a.id || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
+            ) || state.activeView.meta;
+            if (appObj) openAppReleasePanel(appObj);
+        });
+    }
+    if (els.exportAppBundleBtn) {
+        els.exportAppBundleBtn.addEventListener("click", () => {
+            if (state.activeView?.kind === "app") {
+                void downloadAppBundle(state.activeView.id);
+            }
+        });
+    }
+    if (els.exportAppStandaloneBtn) {
+        els.exportAppStandaloneBtn.addEventListener("click", () => {
+            if (state.activeView?.kind === "app") {
+                void downloadAppStandalone(state.activeView.id);
+            }
+        });
+    }
+    if (els.deployAppRemoteBtn) {
+        els.deployAppRemoteBtn.addEventListener("click", () => {
+            if (state.activeView?.kind === "app") {
+                openAppDeployPanel({ tab: "remote", appId: state.activeView.id });
+            }
+        });
+    }
+    if (els.openAppsDsBtn) {
+        els.openAppsDsBtn.addEventListener("click", () => {
+            if (state.activeView?.kind === "app") {
+                void openAppDatasourceTable(`app:${state.activeView.id}`, "Forms");
+            }
+        });
+    }
+    if (els.deleteAppBtn) {
+        els.deleteAppBtn.addEventListener("click", () => {
+            void deleteActiveApplication();
+        });
+    }
 }
 
 function wireGridBarEvents() {
@@ -649,6 +719,7 @@ async function bootstrapApp() {
 
 registerActions({
     clearPendingModeSwitch,
+    clearWorkspaceGrid,
     closeLiveStream,
     connectLiveStream,
     getDirtyPendingInserts,
@@ -657,11 +728,16 @@ registerActions({
     markConnectionRestored,
     navigateToDsUri,
     openAddColumnModal,
+    openAppDatasourceTable,
+    openAppDeployPanel,
+    openAppEditor,
+    openAppView,
     openAuthModal,
     openConnectionModal,
     openCreateTableModal,
     openEditSqlModal,
     openFileModal,
+    openFormView,
     openGitEditor,
     openHostedTryDrawer,
     openJsonCellModal,
@@ -670,6 +746,7 @@ registerActions({
     openTextCellModal,
     refreshDerivedDatasource,
     reloadActiveViewRows,
+    renderAppDetailView,
     renderConnectionModal,
     renderGrid,
     renderGridBody,
@@ -705,5 +782,6 @@ wireTypesModalEvents();
 wireDatasheetWorkspaceEvents();
 wireSchemaModalEvents();
 wireLocationBarEvents();
+wireApplicationsEvents();
 
 void bootstrapApp();

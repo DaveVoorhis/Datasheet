@@ -1,5 +1,7 @@
 package org.reldb.datasheet.cell.engine.config;
 
+import org.reldb.datasheet.cell.engine.app.ApplicationDefinition;
+
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -24,7 +26,8 @@ public record CellConfig(
         String jwtPublicKeyPem,
         String jwksJson,
         String jwtIssuer,
-        String jwtAudience) {
+        String jwtAudience,
+        String standaloneAppId) {
 
     /**
      * Backward-compatible 6-argument constructor for local/test setup.
@@ -50,6 +53,43 @@ public record CellConfig(
                 null,
                 null,
                 null,
+                null,
+                null);
+    }
+
+    /**
+     * Backward-compatible 14-argument constructor prior to standalone application mode.
+     */
+    public CellConfig(
+            String cellId,
+            String host,
+            int port,
+            Path dataDir,
+            boolean bootstrapDemo,
+            String workerBaseUrl,
+            String pythonWorkerBaseUrl,
+            String jsWorkerBaseUrl,
+            boolean authEnabled,
+            String jwtSecret,
+            String jwtPublicKeyPem,
+            String jwksJson,
+            String jwtIssuer,
+            String jwtAudience) {
+        this(
+                cellId,
+                host,
+                port,
+                dataDir,
+                bootstrapDemo,
+                workerBaseUrl,
+                pythonWorkerBaseUrl,
+                jsWorkerBaseUrl,
+                authEnabled,
+                jwtSecret,
+                jwtPublicKeyPem,
+                jwksJson,
+                jwtIssuer,
+                jwtAudience,
                 null);
     }
 
@@ -74,7 +114,8 @@ public record CellConfig(
                 jwtPublicKeyPem,
                 jwksJson,
                 jwtIssuer,
-                jwtAudience);
+                jwtAudience,
+                standaloneAppId);
     }
 
     public CellConfig withHostPort(String newHost, int newPort) {
@@ -92,7 +133,28 @@ public record CellConfig(
                 jwtPublicKeyPem,
                 jwksJson,
                 jwtIssuer,
-                jwtAudience);
+                jwtAudience,
+                standaloneAppId);
+    }
+
+    public CellConfig withStandaloneApp(String newStandaloneAppId) {
+        String normalized = blankToNull(newStandaloneAppId);
+        return new CellConfig(
+                cellId,
+                host,
+                port,
+                dataDir,
+                bootstrapDemo,
+                workerBaseUrl,
+                pythonWorkerBaseUrl,
+                jsWorkerBaseUrl,
+                authEnabled,
+                jwtSecret,
+                jwtPublicKeyPem,
+                jwksJson,
+                jwtIssuer,
+                jwtAudience,
+                normalized == null ? null : ApplicationDefinition.normalizeId(normalized));
     }
 
     public static CellConfig fromEnvironment() {
@@ -121,6 +183,10 @@ public record CellConfig(
         String jwksJson = readEnvOrFile(env, "DATASHEET_JWKS_JSON", "DATASHEET_JWKS_FILE");
         String jwtIssuer = blankToNull(env(env, "DATASHEET_JWT_ISSUER"));
         String jwtAudience = blankToNull(env(env, "DATASHEET_JWT_AUDIENCE"));
+        String cliApp = cli.get("app") != null ? cli.get("app") : cli.get("standalone-app");
+        String rawStandaloneApp = resolve(
+                cliApp, env, sysProps, "DATASHEET_STANDALONE_APP", "datasheet.standalone.app", null);
+        String standaloneAppId = rawStandaloneApp == null ? null : ApplicationDefinition.normalizeId(rawStandaloneApp);
 
         return new CellConfig(
                 cellId,
@@ -136,12 +202,19 @@ public record CellConfig(
                 jwtPublicKey,
                 jwksJson,
                 jwtIssuer,
-                jwtAudience);
+                jwtAudience,
+                blankToNull(standaloneAppId));
     }
 
     public static Path resolveSeedDir(String[] args, Map<String, String> env, Properties sysProps) {
         Map<String, String> cli = parseCliOptions(args);
         String raw = resolve(cli.get("seed-dir"), env, sysProps, "DATASHEET_SEED_DIR", "datasheet.seed.dir", null);
+        return raw == null ? null : Path.of(raw);
+    }
+
+    public static Path resolveDeployAppPath(String[] args, Map<String, String> env, Properties sysProps) {
+        Map<String, String> cli = parseCliOptions(args);
+        String raw = resolve(cli.get("deploy-app"), env, sysProps, "DATASHEET_DEPLOY_APP", "datasheet.deploy.app", null);
         return raw == null ? null : Path.of(raw);
     }
 
@@ -214,7 +287,8 @@ public record CellConfig(
             }
             String key = body.toLowerCase(Locale.ROOT);
             if (("cell-id".equals(key) || "host".equals(key) || "port".equals(key)
-                    || "data-dir".equals(key) || "seed-dir".equals(key) || "bootstrap".equals(key))
+                    || "data-dir".equals(key) || "seed-dir".equals(key) || "bootstrap".equals(key)
+                    || "app".equals(key) || "standalone-app".equals(key) || "deploy-app".equals(key))
                     && i + 1 < args.length) {
                 opts.put(key, args[++i]);
             }

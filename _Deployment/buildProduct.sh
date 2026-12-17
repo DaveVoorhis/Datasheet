@@ -36,6 +36,10 @@ POM_VERSION="$(read_pom_version)"
 
 APP_NAME="${APP_NAME:-Datasheet}"
 APP_VERSION="${APP_VERSION:-$POM_VERSION}"
+APP_ID="${APP_ID:-}"
+APP_BUNDLE="${APP_BUNDLE:-}"
+APP_NAME_EXPLICIT="false"
+APP_VERSION_EXPLICIT="false"
 BUNDLE_ID="${BUNDLE_ID:-}"
 SEED_DIR="${SEED_DIR:-}"
 ICON_ICNS="${ICON_ICNS:-}"
@@ -48,6 +52,14 @@ JAVA_VERSION="${JAVA_VERSION:-}"
 SKIP_BUILD="${SKIP_BUILD:-false}"
 WITH_TESTS="${WITH_TESTS:-false}"
 NO_DMG="${NO_DMG:-false}"
+TEMP_BUNDLE_DIR=""
+
+cleanup_temp_bundle() {
+    if [ -n "${TEMP_BUNDLE_DIR:-}" ] && [ -d "$TEMP_BUNDLE_DIR" ]; then
+        rm -rf "$TEMP_BUNDLE_DIR"
+    fi
+}
+trap cleanup_temp_bundle EXIT
 
 usage() {
     cat <<EOF
@@ -56,8 +68,10 @@ Usage: $(basename "$0") [options]
 Options:
   --app-name <name>       Application display and executable name (default: Datasheet)
   --version <ver>         Package version string (default: $POM_VERSION from pom.xml)
+  --app-id <id>           Standalone form-only application ID to launch at / (sets --app)
+  --app-bundle <path>     Exported .dsapp.zip bundle to unpack and package as a standalone app
   --bundle-id <id>        macOS CFBundleIdentifier (default: org.reldb.datasheet[.app])
-  --seed-dir <path>       Datasheet directory (manifest.json) or .datasheet-data dir to bundle
+  --seed-dir <path>       Datasheet directory, app bundle dir, or .datasheet-data dir to bundle
   --icon-icns <path>      Custom macOS .icns icon file
   --icon-ico <path>       Custom Windows .ico icon file
   --jvm-opts <opts>       Additional JVM options to include in .ini files
@@ -74,8 +88,10 @@ EOF
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --app-name) APP_NAME="$2"; shift 2 ;;
-        --version) APP_VERSION="$2"; shift 2 ;;
+        --app-name) APP_NAME="$2"; APP_NAME_EXPLICIT="true"; shift 2 ;;
+        --version) APP_VERSION="$2"; APP_VERSION_EXPLICIT="true"; shift 2 ;;
+        --app-id) APP_ID="$2"; shift 2 ;;
+        --app-bundle) APP_BUNDLE="$2"; shift 2 ;;
         --bundle-id) BUNDLE_ID="$2"; shift 2 ;;
         --seed-dir) SEED_DIR="$2"; shift 2 ;;
         --icon-icns) ICON_ICNS="$2"; shift 2 ;;
@@ -92,6 +108,55 @@ while [ $# -gt 0 ]; do
         *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac
 done
+
+if [ -n "$APP_BUNDLE" ]; then
+    if [ ! -f "$APP_BUNDLE" ]; then
+        echo "Error: --app-bundle file does not exist: $APP_BUNDLE" >&2
+        exit 1
+    fi
+    TEMP_BUNDLE_DIR="$(mktemp -d)"
+    python3 -m zipfile -e "$APP_BUNDLE" "$TEMP_BUNDLE_DIR"
+    eval "$(python3 - "$TEMP_BUNDLE_DIR" <<'PY'
+import json, os, shlex, sys
+
+root = sys.argv[1]
+manifest_path = os.path.join(root, "application.json")
+bundle_dir = root
+if not os.path.isfile(manifest_path):
+    for entry in sorted(os.listdir(root)):
+        cand = os.path.join(root, entry, "application.json")
+        if os.path.isfile(cand):
+            manifest_path = cand
+            bundle_dir = os.path.join(root, entry)
+            break
+
+if not os.path.isfile(manifest_path):
+    print('echo "Error: application.json not found inside --app-bundle archive" >&2; exit 1')
+    sys.exit(0)
+
+with open(manifest_path, "r", encoding="utf-8") as f:
+    data = json.load(f)
+
+app = data.get("application") if isinstance(data.get("application"), dict) else data
+print(f"BUNDLE_SEED_DIR={shlex.quote(bundle_dir)}")
+print(f"BUNDLE_APP_ID={shlex.quote(str(app.get('id') or ''))}")
+print(f"BUNDLE_APP_NAME={shlex.quote(str(app.get('name') or app.get('id') or ''))}")
+print(f"BUNDLE_APP_VERSION={shlex.quote(str(app.get('version') or ''))}")
+PY
+)"
+    if [ -z "$SEED_DIR" ] && [ -n "${BUNDLE_SEED_DIR:-}" ]; then
+        SEED_DIR="$BUNDLE_SEED_DIR"
+    fi
+    if [ -z "$APP_ID" ] && [ -n "${BUNDLE_APP_ID:-}" ]; then
+        APP_ID="$BUNDLE_APP_ID"
+    fi
+    if [ "$APP_NAME_EXPLICIT" != "true" ] && [ -n "${BUNDLE_APP_NAME:-}" ]; then
+        APP_NAME="$BUNDLE_APP_NAME"
+    fi
+    if [ "$APP_VERSION_EXPLICIT" != "true" ] && [ -n "${BUNDLE_APP_VERSION:-}" ]; then
+        APP_VERSION="$BUNDLE_APP_VERSION"
+    fi
+fi
 
 SAFE_APP_SLUG="$(printf '%s' "$APP_NAME" | tr ' ' '-' | tr -cd 'A-Za-z0-9._-')"
 [ -n "$SAFE_APP_SLUG" ] || SAFE_APP_SLUG="Datasheet"
@@ -112,6 +177,26 @@ if [ -n "$SEED_DIR" ]; then
         exit 1
     fi
     SEED_DIR="$(cd "$SEED_DIR" && pwd)"
+
+    if [ -z "$ICON_ICNS" ] && [ -f "$SEED_DIR/icon.png" ] && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
+        if [ -z "$TEMP_BUNDLE_DIR" ]; then
+            TEMP_BUNDLE_DIR="$(mktemp -d)"
+        fi
+        ICONSET_DIR="$TEMP_BUNDLE_DIR/AppIcon.iconset"
+        mkdir -p "$ICONSET_DIR"
+        for sz in 16 32 128 256 512; do
+            sips -z "$sz" "$sz" "$SEED_DIR/icon.png" --out "$ICONSET_DIR/icon_${sz}x${sz}.png" >/dev/null
+            sz2=$((sz * 2))
+            sips -z "$sz2" "$sz2" "$SEED_DIR/icon.png" --out "$ICONSET_DIR/icon_${sz}x${sz}@2x.png" >/dev/null
+        done
+        if iconutil -c icns "$ICONSET_DIR" -o "$TEMP_BUNDLE_DIR/AppIcon.icns"; then
+            ICON_ICNS="$TEMP_BUNDLE_DIR/AppIcon.icns"
+        fi
+    fi
+
+    if [ -z "$ICON_ICO" ] && [ -f "$SEED_DIR/icon.ico" ]; then
+        ICON_ICO="$SEED_DIR/icon.ico"
+    fi
 fi
 
 # Locate host JDK (prefer Java 21 if available, else JAVA_HOME, else javac on PATH)
@@ -267,11 +352,15 @@ populate_lib_dir() {
     cp "$ENGINE_JAR" "$lib_dir/$ENGINE_JAR_NAME"
 
     local seed_props=""
-    local bootstrap_flag=""
     if [ -n "$SEED_DIR" ]; then
         mkdir -p "$lib_dir/seed-data"
         cp -R "$SEED_DIR"/. "$lib_dir/seed-data/"
         seed_props=" -Ddatasheet.seed.dir=lib/seed-data -Ddatasheet.bootstrap.demo=false"
+    fi
+
+    local app_props=""
+    if [ -n "$APP_ID" ]; then
+        app_props=" -Ddatasheet.standalone.app=\"$APP_ID\""
     fi
 
     local extra_jvm=""
@@ -285,16 +374,16 @@ populate_lib_dir() {
 
     case "$platform" in
         linux)
-            printf 'jre/bin/java --enable-native-access=ALL-UNNAMED -Ddatasheet.packaged=true -Ddatasheet.app.name="%s"%s%s -cp "lib/*" org.reldb.datasheet.cell.engine.CellEngineMain%s\n' \
-                "$APP_NAME" "$seed_props" "$extra_jvm" "$extra_args" > "$lib_dir/$ini_name"
+            printf 'jre/bin/java --enable-native-access=ALL-UNNAMED -Ddatasheet.packaged=true -Ddatasheet.app.name="%s"%s%s%s -cp "lib/*" org.reldb.datasheet.cell.engine.CellEngineMain%s\n' \
+                "$APP_NAME" "$seed_props" "$app_props" "$extra_jvm" "$extra_args" > "$lib_dir/$ini_name"
             ;;
         macos)
-            printf 'jre/bin/java --enable-native-access=ALL-UNNAMED -Ddatasheet.packaged=true -Ddatasheet.app.name="%s" -Dapple.awt.UIElement=false -Xdock:name="%s" -Xdock:icon=../Resources/DatasheetAppIcon.icns%s%s -cp "lib/*" org.reldb.datasheet.cell.engine.CellEngineMain%s\n' \
-                "$APP_NAME" "$APP_NAME" "$seed_props" "$extra_jvm" "$extra_args" > "$lib_dir/$ini_name"
+            printf 'jre/bin/java --enable-native-access=ALL-UNNAMED -Ddatasheet.packaged=true -Ddatasheet.app.name="%s" -Dapple.awt.UIElement=false -Xdock:name="%s" -Xdock:icon=../Resources/DatasheetAppIcon.icns%s%s%s -cp "lib/*" org.reldb.datasheet.cell.engine.CellEngineMain%s\n' \
+                "$APP_NAME" "$APP_NAME" "$seed_props" "$app_props" "$extra_jvm" "$extra_args" > "$lib_dir/$ini_name"
             ;;
         windows)
-            printf 'jre\\bin\\java --enable-native-access=ALL-UNNAMED -Ddatasheet.packaged=true -Ddatasheet.app.name="%s" -Dfile.encoding=UTF-8%s%s -cp "lib\\*" org.reldb.datasheet.cell.engine.CellEngineMain%s' \
-                "$APP_NAME" "$seed_props" "$extra_jvm" "$extra_args" > "$lib_dir/$ini_name"
+            printf 'jre\\bin\\java --enable-native-access=ALL-UNNAMED -Ddatasheet.packaged=true -Ddatasheet.app.name="%s" -Dfile.encoding=UTF-8%s%s%s -cp "lib\\*" org.reldb.datasheet.cell.engine.CellEngineMain%s' \
+                "$APP_NAME" "$seed_props" "$app_props" "$extra_jvm" "$extra_args" > "$lib_dir/$ini_name"
             ;;
     esac
 }
@@ -414,7 +503,16 @@ if [ "$HAVE_WINDOWS_JRE" = "true" ]; then
     cp -R MakeJRE/Windows/jre "$target/jre"
 
     winExe="nativeLaunchers/binaries/Windows/x64/Release/Datasheet.exe"
-    if [ ! -f "$winExe" ] && command -v x86_64-w64-mingw32-g++ >/dev/null 2>&1; then
+    if [ -n "$ICON_ICO" ] && [ -f "$ICON_ICO" ]; then
+        cp "$ICON_ICO" "$target/DatasheetAppIcon.ico"
+        if command -v x86_64-w64-mingw32-g++ >/dev/null 2>&1; then
+            winBuildDir="$(mktemp -d)"
+            cp -R nativeLaunchers/binaries/Windows/. "$winBuildDir/"
+            cp "$ICON_ICO" "$winBuildDir/Datasheet/DatasheetAppIcon.ico"
+            make -C "$winBuildDir" -f Makefile.mingw
+            winExe="$winBuildDir/x64/Release/Datasheet.exe"
+        fi
+    elif [ ! -f "$winExe" ] && command -v x86_64-w64-mingw32-g++ >/dev/null 2>&1; then
         make -C nativeLaunchers/binaries/Windows -f Makefile.mingw
     fi
     if [ -f "$winExe" ]; then
@@ -427,6 +525,9 @@ cd /d "%~dp0"
 set /p CMDLINE=<"lib\\${SAFE_APP_SLUG}.ini"
 %CMDLINE% %*
 EOF
+    fi
+    if [ -n "${winBuildDir:-}" ] && [ -d "${winBuildDir:-}" ]; then
+        rm -rf "$winBuildDir"
     fi
 
     cp doc/* "$target/doc/"
@@ -471,9 +572,16 @@ package_server_unix() {
     cp "nativeLaunchers/DatasheetServer/$launcher_subdir/"*.sh "$stage/"
     chmod +x "$stage/"*.sh
 
+    local server_args=""
     if [ -n "$SEED_DIR" ]; then
+        server_args="${server_args} --seed-dir lib/seed-data --no-bootstrap"
+    fi
+    if [ -n "$APP_ID" ]; then
+        server_args="${server_args} --app $APP_ID"
+    fi
+    if [ -n "$server_args" ]; then
         for script in "$stage/"*.sh; do
-            sed -i.bak 's/org\.reldb\.datasheet\.cell\.engine\.CellEngineMain/org.reldb.datasheet.cell.engine.CellEngineMain --seed-dir lib\/seed-data --no-bootstrap/' "$script"
+            sed -i.bak "s|org\\.reldb\\.datasheet\\.cell\\.engine\\.CellEngineMain|org.reldb.datasheet.cell.engine.CellEngineMain${server_args}|" "$script"
             rm -f "${script}.bak"
         done
     fi
@@ -503,9 +611,16 @@ if [ "$HAVE_WINDOWS_JRE" = "true" ]; then
     cp doc/LICENSE.txt "$stage/"
     cp nativeLaunchers/DatasheetServer/Windows/*.cmd "$stage/"
 
+    win_server_args=""
     if [ -n "$SEED_DIR" ]; then
+        win_server_args="${win_server_args} --seed-dir lib\\seed-data --no-bootstrap"
+    fi
+    if [ -n "$APP_ID" ]; then
+        win_server_args="${win_server_args} --app $APP_ID"
+    fi
+    if [ -n "$win_server_args" ]; then
         for script in "$stage/"*.cmd; do
-            sed -i.bak 's/org\.reldb\.datasheet\.cell\.engine\.CellEngineMain/org.reldb.datasheet.cell.engine.CellEngineMain --seed-dir lib\\seed-data --no-bootstrap/' "$script"
+            sed -i.bak "s|org\\.reldb\\.datasheet\\.cell\\.engine\\.CellEngineMain|org.reldb.datasheet.cell.engine.CellEngineMain${win_server_args}|" "$script"
             rm -f "${script}.bak"
         done
     fi

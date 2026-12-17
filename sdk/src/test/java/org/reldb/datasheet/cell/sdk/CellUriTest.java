@@ -169,6 +169,33 @@ class CellUriTest {
     }
 
     @Test
+    void parsesApplicationUris() {
+        CellUri appsRoot = CellUri.parse("ds://local-cell/applications");
+        assertTrue(appsRoot.isAppUri());
+        assertNull(appsRoot.getAppId());
+        assertEquals(appsRoot, CellUri.forApplications("local-cell"));
+
+        CellUri appsTable = CellUri.parse("ds://local-cell/applications/Applications");
+        assertTrue(appsTable.isAppUri());
+        assertEquals("applications", appsTable.getDatasourceId());
+        assertEquals("Applications", appsTable.getTableName());
+
+        CellUri appUri = CellUri.parse("ds://local-cell/apps/operations-portal?region=EMEA");
+        assertTrue(appUri.isAppUri());
+        assertEquals("operations-portal", appUri.getAppId());
+        assertEquals("EMEA", appUri.getQueryParams().get("region"));
+        assertEquals("ds://local-cell/apps/operations-portal",
+                CellUri.forApp("local-cell", "operations-portal").toString());
+        assertEquals(appUri, CellUri.forApp("local-cell", "app:operations-portal", Map.of("region", "EMEA")));
+
+        CellUri perAppTable = CellUri.parse("ds://local-cell/app:operations-portal/Forms");
+        assertTrue(perAppTable.isAppUri());
+        assertEquals("operations-portal", perAppTable.getAppId());
+        assertEquals("app:operations-portal", perAppTable.getDatasourceId());
+        assertEquals("Forms", perAppTable.getTableName());
+    }
+
+    @Test
     void rejectsNonDatasheetScheme() {
         assertThrows(IllegalArgumentException.class, () -> CellUri.parse("http://localhost/table"));
     }

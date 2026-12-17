@@ -227,6 +227,23 @@ export function resolveDatasourceApiPaths(dsId, tableName) {
             rowUrl: (pk) => `/api/v1/forms/${id}/tables/${tbl}/rows/${encodeURIComponent(pk)}`
         };
     }
+    if (lower === "applications") {
+        return {
+            schemaUrl: `/api/v1/applications/tables/${tbl}/schema`,
+            rowsUrl: `/api/v1/applications/tables/${tbl}/rows`,
+            insertUrl: `/api/v1/applications/tables/${tbl}/rows`,
+            rowUrl: (pk) => `/api/v1/applications/tables/${tbl}/rows/${encodeURIComponent(pk)}`
+        };
+    }
+    if (lower.startsWith("app:")) {
+        const id = encodeURIComponent(raw.slice(4));
+        return {
+            schemaUrl: `/api/v1/applications/${id}/tables/${tbl}/schema`,
+            rowsUrl: `/api/v1/applications/${id}/tables/${tbl}/rows`,
+            insertUrl: `/api/v1/applications/${id}/tables/${tbl}/rows`,
+            rowUrl: (pk) => `/api/v1/applications/${id}/tables/${tbl}/rows/${encodeURIComponent(pk)}`
+        };
+    }
     const id = encodeURIComponent(raw);
     return {
         schemaUrl: `/api/v1/datasources/${id}/tables/${tbl}/schema`,
@@ -263,6 +280,13 @@ export function getAllDatasourceEntries(cellInfo) {
             id: "views",
             label: "views (Derived Views)",
             tables: (cellInfo.derivedDatasources || []).map(v => v.id)
+        });
+    }
+    if ((cellInfo.applications || []).length > 0) {
+        out.push({
+            id: "applications",
+            label: "applications (Applications Catalog)",
+            tables: ["Applications", "Application_Forms", "Application_Releases"]
         });
     }
     return out;

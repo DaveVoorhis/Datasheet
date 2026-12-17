@@ -140,6 +140,8 @@ export function getActiveDatasourceId() {
     if (kind === "derived") return "views";
     if (kind === "form") return `form:${id}`;
     if (kind === "form-ds") return id;
+    if (kind === "app") return `app:${id}`;
+    if (kind === "app-ds") return id;
     if (kind === "git") return `git:${id}`;
     if (kind === "endpoints" || kind === "system") return "cell:system";
     return null;

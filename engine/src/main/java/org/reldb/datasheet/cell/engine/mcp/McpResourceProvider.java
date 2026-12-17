@@ -3,6 +3,8 @@ package org.reldb.datasheet.cell.engine.mcp;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
+import org.reldb.datasheet.cell.engine.app.ApplicationSchemas;
+import org.reldb.datasheet.cell.engine.app.ApplicationService;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceConfig;
 import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
@@ -76,6 +78,8 @@ public class McpResourceProvider {
     private volatile FileDatasourceCatalog fileCatalog;
     @Setter
     private volatile FileDataService fileDataService;
+    @Setter
+    private volatile ApplicationService applicationService;
 
     public List<Map<String, Object>> listResources() {
         String cellId = config.cellId();
@@ -166,6 +170,13 @@ public class McpResourceProvider {
             }
         }
 
+        // Applications virtual tables
+        if (applicationService != null) {
+            for (String table : ApplicationSchemas.catalogTables()) {
+                addTableResources(resources, cellId, ApplicationSchemas.APPLICATIONS_DATASOURCE_ID, table, "APPLICATION");
+            }
+        }
+
         // System virtual tables
         try {
             GridDataProvider sysProvider = providerRegistry.resolve(EndpointRegistry.SYSTEM_DATASOURCE_ID);
@@ -250,6 +261,7 @@ public class McpResourceProvider {
             info.put("dsDatasources", externalDsCatalog.listSummaries());
             info.put("programmaticDatasources", programmaticCatalog != null ? programmaticCatalog.listSummaries() : List.of());
             info.put("fileDatasources", fileCatalog != null ? fileCatalog.listSummaries() : List.of());
+            info.put("applications", applicationService != null ? applicationService.listApplications() : List.of());
             info.put("datasourceRenames", datasheetManager.listDatasourceRenames());
             info.put("endpoints", endpointRegistry.listAll());
             info.put("gitRepos", gitManager.listRepositories());

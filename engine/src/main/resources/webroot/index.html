@@ -126,6 +126,22 @@
                 <div id="forms-nav" class="nav-list nav-section-body tree-children"></div>
             </section>
 
+            <section class="nav-section" data-section-key="applications">
+                <div class="nav-section-header">
+                    <h2>
+                        <button type="button" class="nav-section-toggle" data-section-key="applications" aria-expanded="true" aria-controls="apps-nav">
+                            <span class="tree-caret" aria-hidden="true">▾</span>
+                            <span class="nav-section-title">Applications</span>
+                        </button>
+                    </h2>
+                    <div class="nav-section-actions">
+                        <button id="deploy-app-btn" class="btn-mini" type="button" title="Deploy an application bundle or push to a remote Cell">Deploy</button>
+                        <button id="add-app-btn" class="btn-mini" type="button" title="Create a new form-only application">+ App</button>
+                    </div>
+                </div>
+                <div id="apps-nav" class="nav-list nav-section-body tree-children"></div>
+            </section>
+
             <section class="nav-section" data-section-key="exposed">
                 <div class="nav-section-header">
                     <h2>
@@ -258,6 +274,14 @@
                 <button id="refresh-derived-btn" class="btn btn-secondary hidden" title="Recompute view from inputs">Recompute View</button>
                 <button id="edit-derived-btn" class="btn btn-secondary hidden" title="Edit view definition and materialization settings">Edit View</button>
                 <button id="edit-form-btn" class="btn btn-secondary hidden" type="button" title="Edit form layout, widgets, and properties">Edit</button>
+                <button id="launch-app-btn" class="btn btn-primary hidden" type="button" title="Open form-only application player in a new tab">Launch App</button>
+                <button id="edit-app-btn" class="btn btn-secondary hidden" type="button" title="Edit application settings and navigable forms">Edit App</button>
+                <button id="release-app-btn" class="btn btn-secondary hidden" type="button" title="Cut a versioned application release">Release</button>
+                <button id="export-app-bundle-btn" class="btn btn-secondary hidden" type="button" title="Download portable .dsapp.zip deployment bundle">Export Bundle</button>
+                <button id="export-app-standalone-btn" class="btn btn-secondary hidden" type="button" title="Download standalone runnable archive with bundled Cell Engine">Export Standalone</button>
+                <button id="deploy-app-remote-btn" class="btn btn-secondary hidden" type="button" title="Push this application directly to another Cell Engine">Deploy to Cell</button>
+                <button id="open-apps-ds-btn" class="btn btn-secondary hidden" type="button" title="Inspect application metadata as a queryable datasource">Inspect Datasource</button>
+                <button id="delete-app-btn" class="btn btn-danger hidden" type="button" title="Delete this application definition">Delete App</button>
                 <button id="edit-git-btn" class="btn btn-secondary hidden" title="Edit or rename Git repository">Edit Git</button>
                 <button id="open-exposed-btn" class="btn btn-primary hidden" title="Open this shared ds:// resource in the grid">Open</button>
                 <button id="edit-exposed-btn" class="btn btn-secondary hidden" title="Edit ds:// resource settings and included tables">Edit</button>
@@ -357,6 +381,82 @@
                 <div class="form-field">
                     <span id="exposed-detail-tables-label">Included Tables</span>
                     <div id="exposed-detail-tables" class="table-chips"></div>
+                </div>
+            </div>
+        </section>
+
+        <section id="app-detail-view" class="exposed-detail-view hidden" aria-label="Application Details">
+            <div class="exposed-detail-card">
+                <div class="exposed-detail-header">
+                    <div class="exposed-detail-identity">
+                        <div id="app-detail-icon-wrap" class="app-detail-icon-wrap">
+                            <img id="app-detail-icon" class="app-detail-icon" src="logo.svg" alt="Application icon">
+                        </div>
+                        <div>
+                            <h3 id="app-detail-name" class="exposed-detail-title"></h3>
+                            <p id="app-detail-desc" class="exposed-detail-desc"></p>
+                        </div>
+                    </div>
+                    <div id="app-detail-badges" class="exposed-detail-badges"></div>
+                </div>
+
+                <div class="form-field">
+                    <span>Form-Only Player URL</span>
+                    <div class="uri-preview-bar">
+                        <code id="app-detail-launch-url" class="uri-preview-code"></code>
+                        <button type="button" id="app-detail-copy-url-btn" class="btn-mini" title="Copy player URL">Copy</button>
+                        <button type="button" id="app-detail-launch-btn" class="btn-mini" title="Open form-only player">Open Player</button>
+                    </div>
+                </div>
+
+                <div class="form-field">
+                    <span>Application ds:// URI</span>
+                    <div class="uri-preview-bar">
+                        <code id="app-detail-uri" class="uri-preview-code"></code>
+                        <button type="button" id="app-detail-copy-uri-btn" class="btn-mini" title="Copy ds:// URI">Copy</button>
+                    </div>
+                </div>
+
+                <div class="exposed-meta-grid">
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Home Form</span>
+                        <span id="app-detail-home-form" class="exposed-meta-value"></span>
+                    </div>
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Version</span>
+                        <span id="app-detail-version" class="exposed-meta-value"></span>
+                    </div>
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Last Released</span>
+                        <span id="app-detail-last-released" class="exposed-meta-value"></span>
+                    </div>
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Version Auto-Bump</span>
+                        <span id="app-detail-version-policy" class="exposed-meta-value"></span>
+                    </div>
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Data Access</span>
+                        <span id="app-detail-mode" class="exposed-meta-value"></span>
+                    </div>
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Navigation Bar</span>
+                        <span id="app-detail-nav-mode" class="exposed-meta-value"></span>
+                    </div>
+                </div>
+
+                <div class="form-field">
+                    <span>Navigable Forms</span>
+                    <div id="app-detail-forms-list" class="app-detail-forms-list"></div>
+                </div>
+
+                <div class="form-field">
+                    <span>Release History</span>
+                    <div id="app-detail-releases-list" class="app-releases-list"></div>
+                </div>
+
+                <div class="form-field">
+                    <span>Application Datasources</span>
+                    <div id="app-detail-ds-links" class="table-chips"></div>
                 </div>
             </div>
         </section>
@@ -2131,6 +2231,364 @@
                 </table>
             </div>
             <div id="sql-session-message-box" class="sql-session-message-box hidden"></div>
+        </div>
+    </div>
+</div>
+
+<!-- Inline Application Editor Panel -->
+<div id="app-editor-panel" class="workspace-panel hidden">
+    <div class="modal-card modal-card-lg">
+        <div class="modal-header">
+            <h3 id="app-editor-title">New Application</h3>
+            <button id="app-editor-close" class="btn btn-secondary" type="button">Close</button>
+        </div>
+        <div class="modal-form modal-scroll">
+            <div class="form-grid">
+                <label class="form-field">
+                    <span>Application ID</span>
+                    <input id="app-editor-id" type="text" placeholder="operations-portal" spellcheck="false">
+                </label>
+                <label class="form-field">
+                    <span>Display Name</span>
+                    <input id="app-editor-name" type="text" placeholder="Operations Portal">
+                </label>
+            </div>
+            <div id="app-editor-rename-wrap" class="form-field hidden">
+                <label for="app-editor-rename-input">Rename Application ID</label>
+                <div class="input-action-row">
+                    <input id="app-editor-rename-input" type="text" placeholder="new-app-id" spellcheck="false" style="flex:1;">
+                    <button id="app-editor-rename-btn" class="btn btn-secondary" type="button">Rename</button>
+                </div>
+            </div>
+            <div class="form-grid">
+                <label class="form-field">
+                    <span>Initial Home Form (required)</span>
+                    <select id="app-editor-home-form"></select>
+                </label>
+                <label class="form-field">
+                    <span>Description</span>
+                    <input id="app-editor-desc" type="text" placeholder="Form-only user application description">
+                </label>
+            </div>
+            <div class="form-grid">
+                <label class="form-field">
+                    <span>Version</span>
+                    <input id="app-editor-version" type="text" value="1.0.0" placeholder="1.0.0">
+                </label>
+                <label class="form-field">
+                    <span>Auto-Increment on Export / Deploy</span>
+                    <select id="app-editor-version-bump-mode">
+                        <option value="manual">Manual (Explicit Releases Only)</option>
+                        <option value="patch">Patch (e.g. 1.0.0 -> 1.0.1)</option>
+                        <option value="minor">Minor (e.g. 1.0.0 -> 1.1.0)</option>
+                        <option value="major">Major (e.g. 1.0.0 -> 2.0.0)</option>
+                    </select>
+                </label>
+            </div>
+            <div class="form-field">
+                <span>Navigable Forms (home form is always included)</span>
+                <div id="app-editor-forms-list" class="app-forms-checklist"></div>
+            </div>
+            <div class="form-grid">
+                <label class="form-check">
+                    <input id="app-editor-show-nav" type="checkbox" checked>
+                    <span>Show top form navigation bar in player</span>
+                </label>
+                <label class="form-check">
+                    <input id="app-editor-readonly" type="checkbox">
+                    <span>Data Read-Only (disallow all record inserts/updates/deletes)</span>
+                </label>
+            </div>
+            <div class="form-field">
+                <span>Application Icon (PNG, SVG, JPEG, WebP, GIF, ICO · max 512 KB)</span>
+                <div class="app-icon-editor">
+                    <div class="app-icon-editor-top">
+                        <div id="app-editor-icon-dropzone" class="app-icon-dropzone" title="Drop an image file here or click Upload Icon">
+                            <img id="app-editor-icon-preview" class="app-icon-preview" src="logo.svg" alt="Application icon preview">
+                        </div>
+                        <div class="app-icon-controls-col">
+                            <div class="app-icon-actions">
+                                <input id="app-editor-icon-file" class="hidden" type="file"
+                                       accept="image/png,image/svg+xml,image/jpeg,image/webp,image/gif,image/x-icon,.png,.svg,.jpg,.jpeg,.webp,.gif,.ico">
+                                <button id="app-editor-icon-upload-btn" class="btn btn-secondary btn-mini" type="button">Upload Icon…</button>
+                                <button id="app-editor-icon-generate-btn" class="btn btn-primary btn-mini" type="button">Auto-Generate</button>
+                                <button id="app-editor-icon-shuffle-btn" class="btn btn-secondary btn-mini" type="button" title="Generate a fresh color/motif variation">Shuffle</button>
+                                <button id="app-editor-icon-clear-btn" class="btn btn-secondary btn-mini" type="button">Clear</button>
+                            </div>
+                            <div id="app-editor-icon-meta" class="form-hint">Using default Datasheet logo (no custom icon set).</div>
+                        </div>
+                    </div>
+                    <div class="app-icon-options-grid">
+                        <label class="form-field">
+                            <span>Style</span>
+                            <select id="app-editor-icon-style">
+                                <option value="auto">Auto (Smart)</option>
+                                <option value="badge">Badge (Motif + Initials)</option>
+                                <option value="glyph">Symbol Motif</option>
+                                <option value="monogram">Monogram</option>
+                                <option value="geometric">Geometric Pattern</option>
+                            </select>
+                        </label>
+                        <label class="form-field">
+                            <span>Symbol Motif</span>
+                            <select id="app-editor-icon-symbol">
+                                <option value="auto">Auto (Smart)</option>
+                                <option value="grid">Grid</option>
+                                <option value="boxes">Inventory / Orders</option>
+                                <option value="chart">Finance / Chart</option>
+                                <option value="clipboard">Operations / Tasks</option>
+                                <option value="calculator">Calculator / Quotes</option>
+                                <option value="users">Users / CRM</option>
+                                <option value="gauge">Analytics / KPI</option>
+                                <option value="calendar">Schedule / Calendar</option>
+                                <option value="shield">Security / Audit</option>
+                                <option value="rocket">Launch / Deploy</option>
+                                <option value="database">Database</option>
+                                <option value="layers">Layers</option>
+                            </select>
+                        </label>
+                        <label class="form-field">
+                            <span>Shape</span>
+                            <select id="app-editor-icon-shape">
+                                <option value="rounded">Rounded Square</option>
+                                <option value="circle">Circle</option>
+                                <option value="square">Crisp Square</option>
+                            </select>
+                        </label>
+                        <label class="form-field">
+                            <span>Initials</span>
+                            <input id="app-editor-icon-initials" type="text" maxlength="3" placeholder="Auto" spellcheck="false">
+                        </label>
+                        <div class="form-field">
+                            <span>Gradient Colors</span>
+                            <div class="app-icon-colors-row">
+                                <label class="form-check" style="margin:0;">
+                                    <input id="app-editor-icon-auto-colors" type="checkbox" checked>
+                                    <span>Auto</span>
+                                </label>
+                                <input id="app-editor-icon-color-1" type="color" value="#2563EB" title="Gradient Start Color">
+                                <input id="app-editor-icon-color-2" type="color" value="#06B6D4" title="Gradient End Color">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <label class="form-field">
+                <span>Custom Properties (JSON object)</span>
+                <textarea id="app-editor-props" class="spec-textarea" spellcheck="false" placeholder="{}"></textarea>
+            </label>
+            <div id="app-editor-error" class="inline-status error hidden"></div>
+        </div>
+        <div class="modal-footer">
+            <div class="modal-footer-actions">
+                <button id="app-editor-delete-btn" class="btn btn-danger hidden" type="button">Delete</button>
+                <button id="app-editor-duplicate-btn" class="btn btn-secondary hidden" type="button">Duplicate…</button>
+            </div>
+            <div class="modal-footer-actions">
+                <button id="app-editor-cancel-btn" class="btn btn-secondary" type="button">Cancel</button>
+                <button id="app-editor-submit-btn" class="btn btn-primary" type="button">Save Application</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Inline Application Deploy / Push Panel -->
+<div id="app-deploy-panel" class="workspace-panel hidden">
+    <div class="modal-card modal-card-lg">
+        <div class="modal-header">
+            <h3>Deploy / Push Application</h3>
+            <button id="app-deploy-close" class="btn btn-secondary" type="button">Close</button>
+        </div>
+        <div class="modal-form modal-scroll">
+            <div class="mode-toggle" role="tablist" aria-label="Deployment direction">
+                <button id="app-deploy-tab-local-btn" class="mode-btn active" type="button" role="tab" aria-selected="true">Deploy Bundle Here</button>
+                <button id="app-deploy-tab-remote-btn" class="mode-btn" type="button" role="tab" aria-selected="false">Push to Remote Cell</button>
+            </div>
+
+            <div id="app-deploy-pane-local">
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Upload .dsapp.zip Bundle</span>
+                        <input id="app-deploy-file" type="file" accept=".zip">
+                    </label>
+                    <label class="form-field">
+                        <span>Or Bundle File / Directory Path on Server</span>
+                        <input id="app-deploy-path" type="text" placeholder="/path/to/app.dsapp.zip" spellcheck="false">
+                    </label>
+                </div>
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Deployment Mode</span>
+                        <select id="app-deploy-mode">
+                            <option value="MERGE_ACTIVE">MERGE_ACTIVE (Merge into active Datasheet)</option>
+                            <option value="DATASHEET">DATASHEET (Install as isolated Datasheet workspace)</option>
+                        </select>
+                    </label>
+                    <label class="form-field">
+                        <span>Target Datasheet ID (DATASHEET mode)</span>
+                        <input id="app-deploy-target-ds" type="text" placeholder="Optional custom Datasheet ID" spellcheck="false">
+                    </label>
+                </div>
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Override Application ID (optional)</span>
+                        <input id="app-deploy-app-id" type="text" placeholder="Leave blank to keep manifest ID" spellcheck="false">
+                    </label>
+                    <div class="form-field" style="justify-content: flex-end; gap: 6px;">
+                        <label class="form-check">
+                            <input id="app-deploy-overwrite" type="checkbox">
+                            <span>Overwrite existing application/datasources</span>
+                        </label>
+                        <label class="form-check">
+                            <input id="app-deploy-activate" type="checkbox" checked>
+                            <span>Activate installed Datasheet (DATASHEET mode)</span>
+                        </label>
+                    </div>
+                </div>
+                <div class="modal-footer-actions" style="justify-content: flex-end;">
+                    <button id="app-deploy-local-submit" class="btn btn-primary" type="button">Deploy Into This Cell</button>
+                </div>
+            </div>
+
+            <div id="app-deploy-pane-remote" class="hidden">
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Application to Push</span>
+                        <select id="app-remote-app-id"></select>
+                    </label>
+                    <label class="form-field">
+                        <span>Target Cell Base URL</span>
+                        <input id="app-remote-url" type="text" placeholder="http://127.0.0.1:8081" spellcheck="false">
+                    </label>
+                </div>
+                <div class="form-field">
+                    <span>Known Peer Cells (click to select)</span>
+                    <div id="app-remote-peer-pills" class="table-chips"></div>
+                </div>
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Remote Deployment Mode</span>
+                        <select id="app-remote-mode">
+                            <option value="MERGE_ACTIVE">MERGE_ACTIVE (Merge into target active Datasheet)</option>
+                            <option value="DATASHEET">DATASHEET (Install as isolated Datasheet on target)</option>
+                        </select>
+                    </label>
+                    <label class="form-field">
+                        <span>Bearer JWT Token (optional)</span>
+                        <input id="app-remote-token" type="password" placeholder="Optional IAM token for remote Cell" spellcheck="false">
+                    </label>
+                </div>
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Target Datasheet ID (optional)</span>
+                        <input id="app-remote-target-ds" type="text" placeholder="Optional target Datasheet ID" spellcheck="false">
+                    </label>
+                    <label class="form-field">
+                        <span>Override Application ID (optional)</span>
+                        <input id="app-remote-app-id-override" type="text" placeholder="Leave blank to keep source ID" spellcheck="false">
+                    </label>
+                </div>
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Version Bump on Push</span>
+                        <select id="app-remote-bump">
+                            <option value="auto">Follow App Policy (Auto)</option>
+                            <option value="none">None (Keep Current Version)</option>
+                            <option value="patch">Patch</option>
+                            <option value="minor">Minor</option>
+                            <option value="major">Major</option>
+                        </select>
+                    </label>
+                </div>
+                <div class="form-grid">
+                    <label class="form-check">
+                        <input id="app-remote-overwrite" type="checkbox">
+                        <span>Overwrite on remote Cell</span>
+                    </label>
+                    <label class="form-check">
+                        <input id="app-remote-activate" type="checkbox" checked>
+                        <span>Activate deployed Datasheet (DATASHEET mode)</span>
+                    </label>
+                    <label class="form-check">
+                        <input id="app-remote-redact" type="checkbox" checked>
+                        <span>Redact datasource credentials/tokens in bundle</span>
+                    </label>
+                </div>
+                <div class="modal-footer-actions" style="justify-content: flex-end;">
+                    <button id="app-deploy-remote-submit" class="btn btn-primary" type="button">Push to Remote Cell</button>
+                </div>
+            </div>
+
+            <div id="app-deploy-status" class="inline-status hidden"></div>
+            <pre id="app-deploy-result" class="app-deploy-result-pre hidden"></pre>
+        </div>
+    </div>
+</div>
+
+<!-- Inline Application Release Panel -->
+<div id="app-release-panel" class="workspace-panel hidden">
+    <div class="modal-card modal-card-lg">
+        <div class="modal-header">
+            <h3 id="app-release-title">Release Application</h3>
+            <button id="app-release-close" class="btn btn-secondary" type="button">Close</button>
+        </div>
+        <div class="modal-form modal-scroll">
+            <div class="exposed-meta-grid">
+                <div class="exposed-meta-item">
+                    <span class="exposed-meta-label">Current Version</span>
+                    <span id="app-release-current-version" class="exposed-meta-value">1.0.0</span>
+                </div>
+                <div class="exposed-meta-item">
+                    <span class="exposed-meta-label">Last Released</span>
+                    <span id="app-release-last-released" class="exposed-meta-value">-</span>
+                </div>
+                <div class="exposed-meta-item">
+                    <span class="exposed-meta-label">Target Release Version</span>
+                    <span class="exposed-meta-value"><code id="app-release-preview-version">1.0.0</code></span>
+                </div>
+            </div>
+            <div id="app-release-policy-hint" class="form-hint"></div>
+            <div class="form-grid">
+                <label class="form-field">
+                    <span>Version Increment</span>
+                    <select id="app-release-bump">
+                        <option value="auto">Smart Auto (Ship unreleased or bump Patch)</option>
+                        <option value="patch">Bump Patch</option>
+                        <option value="minor">Bump Minor</option>
+                        <option value="major">Bump Major</option>
+                        <option value="none">Keep Current Version</option>
+                        <option value="custom">Custom Version…</option>
+                    </select>
+                </label>
+                <label id="app-release-custom-wrap" class="form-field hidden">
+                    <span>Custom Version</span>
+                    <input id="app-release-custom-version" type="text" placeholder="2.0.0" spellcheck="false">
+                </label>
+            </div>
+            <label class="form-field">
+                <span>Release Notes (optional)</span>
+                <textarea id="app-release-notes" class="spec-textarea" rows="3" placeholder="Summary of changes in this release"></textarea>
+            </label>
+            <div id="app-release-status" class="inline-status hidden"></div>
+            <div id="app-release-artifacts" class="app-release-artifacts-bar hidden">
+                <span class="form-hint">Ship this stamped release:</span>
+                <div class="modal-footer-actions">
+                    <button id="app-release-download-bundle-btn" class="btn btn-secondary btn-mini" type="button">Download .dsapp.zip</button>
+                    <button id="app-release-download-standalone-btn" class="btn btn-secondary btn-mini" type="button">Download Standalone ZIP</button>
+                    <button id="app-release-push-remote-btn" class="btn btn-secondary btn-mini" type="button">Push to Remote Cell…</button>
+                </div>
+            </div>
+            <div class="form-field">
+                <span>Release History</span>
+                <div id="app-release-history" class="app-releases-list"></div>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <div class="modal-footer-actions"></div>
+            <div class="modal-footer-actions">
+                <button id="app-release-cancel-btn" class="btn btn-secondary" type="button">Cancel</button>
+                <button id="app-release-submit-btn" class="btn btn-primary" type="button">Create Release</button>
+            </div>
         </div>
     </div>
 </div>

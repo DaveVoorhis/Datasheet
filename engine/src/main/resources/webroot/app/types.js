@@ -49,6 +49,7 @@
  * @property {any[]} [fileDatasources]
  * @property {any[]} [derivedDatasources]
  * @property {any[]} [forms]
+ * @property {any[]} [applications]
  * @property {any[]} [exposedResources]
  * @property {any[]} [hostedEndpoints]
  * @property {any[]} [gitRepositories]
@@ -71,6 +72,8 @@
  *   | {kind: "exposed", id: string, table: string, meta?: any}
  *   | {kind: "form", id: string, table: string, meta?: any}
  *   | {kind: "form-ds", id: string, table: string, meta?: any}
+ *   | {kind: "app", id: string, table: string, meta?: any}
+ *   | {kind: "app-ds", id: string, table: string, meta?: any}
  * } ActiveView
  */
 
@@ -152,6 +155,13 @@
  * @property {string} dsWsTab
  * @property {any[]} datasheetTypes
  * @property {string|null} typesEditingName
+ * @property {string|null} appEditingId
+ * @property {string|null} appReleasingId
+ * @property {string} appDeployTab
+ * @property {string|null} appUploadZipBase64
+ * @property {string} appUploadFileName
+ * @property {string|null} appEditorIcon
+ * @property {number} appEditorIconSeed
  * @property {Record<string, any>} viewStates
  * @property {string} schemaModalTab
  * @property {Record<string, any[]>} lookupOptionsCache

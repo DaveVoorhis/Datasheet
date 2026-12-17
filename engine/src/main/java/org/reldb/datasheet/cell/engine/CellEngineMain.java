@@ -66,9 +66,11 @@ public final class CellEngineMain {
         if (seedDir != null) {
             SeedDataInitializer.seedIfNeeded(config.dataDir(), seedDir);
         }
+        Path deployAppPath = CellConfig.resolveDeployAppPath(args, env, sysProps);
 
         if (stdioMode) {
             try (CellEngineServer server = new CellEngineServer(config)) {
+                server.setStartupDeployAppPath(deployAppPath);
                 server.start();
                 new McpStdioTransport(server.getMcpService(), protocolIn, protocolOut).run();
             }
@@ -79,6 +81,7 @@ public final class CellEngineMain {
         CountDownLatch closedLatch = new CountDownLatch(1);
         AtomicBoolean shutdownInitiatedByHook = new AtomicBoolean(false);
         try (CellEngineServer server = new CellEngineServer(config)) {
+            server.setStartupDeployAppPath(deployAppPath);
             CellConfig finalConfig = config;
             Thread shutdownHook = new Thread(() -> {
                 shutdownInitiatedByHook.set(true);
@@ -183,7 +186,9 @@ public final class CellEngineMain {
         System.out.println("""
                 Usage: CellEngineMain [options]
                   --data-dir <path>      Root Datasheet data directory (env: DATASHEET_DATA_DIR)
-                  --seed-dir <path>      Bundled seed datasheet/data dir copied on first launch (env: DATASHEET_SEED_DIR)
+                  --seed-dir <path>      Bundled seed datasheet/app dir or .dsapp.zip copied on first launch (env: DATASHEET_SEED_DIR)
+                  --app <id>             Run in form-only standalone application mode for app <id> (env: DATASHEET_STANDALONE_APP)
+                  --deploy-app <path>    Deploy a .dsapp.zip bundle on startup (env: DATASHEET_DEPLOY_APP)
                   --host <addr>          HTTP bind address (default: 0.0.0.0, env: DATASHEET_HOST)
                   --port <port>          HTTP listen port (default: 8080, env: DATASHEET_PORT)
                   --cell-id <id>         Cell identifier (default: local-cell, env: DATASHEET_CELL_ID)

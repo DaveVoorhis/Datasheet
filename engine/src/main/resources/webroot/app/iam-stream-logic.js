@@ -170,13 +170,20 @@ export function handleIncomingStreamEvent(evt) {
     const matchesActiveDs = Boolean(
         activeDs && evt.datasourceId && String(evt.datasourceId).toLowerCase() === activeDs.toLowerCase()
     );
+    const isAppEvent =
+        eventType === "APP_SAVED" ||
+        eventType === "APP_RENAMED" ||
+        eventType === "APP_DELETED" ||
+        eventType === "APP_DEPLOYED";
     const shouldRefreshGrid =
         matchesActiveDs ||
         eventType === "TX_COMMITTED" ||
-        eventType === "DERIVED_REFRESHED";
+        eventType === "DERIVED_REFRESHED" ||
+        (isAppEvent && (state.activeView?.kind === "app-ds" || state.activeView?.kind === "app"));
     const shouldRefreshMeta =
         eventType === "ENDPOINTS_UPDATED" ||
-        eventType === "GIT_COMMIT";
+        eventType === "GIT_COMMIT" ||
+        isAppEvent;
 
     if (!shouldRefreshGrid && !shouldRefreshMeta) return;
     if (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || state.activeLookupDropdown || isTxtEditorDirty() || controllers.formsController.isRuntimeDirty()) return;
@@ -227,6 +234,10 @@ export function connectSseFallback() {
     es.addEventListener("DERIVED_REFRESHED", onMsg);
     es.addEventListener("ENDPOINTS_UPDATED", onMsg);
     es.addEventListener("GIT_COMMIT", onMsg);
+    es.addEventListener("APP_SAVED", onMsg);
+    es.addEventListener("APP_RENAMED", onMsg);
+    es.addEventListener("APP_DELETED", onMsg);
+    es.addEventListener("APP_DEPLOYED", onMsg);
     es.onerror = () => {
         if (state.unloading || connectionState.disconnected) {
             closeLiveStream();

@@ -730,6 +730,59 @@ export async function openFormDatasourceTable(dsId, tableName, options = {}) {
     return reloadActiveViewRows({ restoreScroll });
 }
 
+export async function openAppView(appSummary, options = {}) {
+    if (!appSummary) return false;
+    closeAllWorkspacePanels();
+    if (typeof closeLookupDropdown === "function") closeLookupDropdown();
+    saveCurrentViewState();
+    clearBanner();
+    state.activeView = {
+        kind: "app",
+        id: appSummary.id,
+        table: appSummary.id,
+        meta: appSummary,
+        displayUri: options.displayUri || null
+    };
+    state.schema = null;
+    state.rows = [];
+    state.pageInfo = null;
+    resetPendingChanges();
+    resetViewGridState();
+    appActions.highlightActiveNav(options.revealNav !== false);
+    updateContextualControls();
+    els.gridBar.classList.add("hidden");
+    els.paginationBar.classList.add("hidden");
+    els.pluginStrip.classList.add("hidden");
+    els.paramsBar.classList.add("hidden");
+    els.gridTitle.textContent = appSummary.name && appSummary.name !== appSummary.id
+        ? `App: ${appSummary.name} (${appSummary.id})`
+        : `App: ${appSummary.id}`;
+    appActions.renderAppDetailView?.(appSummary);
+    updateActiveSubtitle();
+    return true;
+}
+
+export async function openAppDatasourceTable(dsId, tableName, options = {}) {
+    closeAllWorkspacePanels();
+    if (typeof closeLookupDropdown === "function") closeLookupDropdown();
+    saveCurrentViewState();
+    clearBanner();
+    state.activeView = {
+        kind: "app-ds",
+        id: dsId,
+        table: tableName,
+        meta: null,
+        displayUri: options.displayUri || null
+    };
+    state.schema = null;
+    resetPendingChanges();
+    const restoreScroll = restoreViewStateOrDefault(state.activeView);
+    appActions.highlightActiveNav(options.revealNav !== false);
+    updateContextualControls();
+    els.paramsBar.classList.add("hidden");
+    return reloadActiveViewRows({ restoreScroll });
+}
+
 export async function reloadActiveViewRows(options = {}) {
     if (!state.activeView) return false;
     const { kind, id, table, meta } = state.activeView;
@@ -1160,6 +1213,54 @@ export async function reloadActiveViewRows(options = {}) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
         return true;
+    } else if (kind === "app") {
+        const latest = (state.cellInfo?.applications || []).find(
+            a => String(a.id || "").toLowerCase() === String(id || "").toLowerCase()
+        ) || meta;
+        if (latest) {
+            state.activeView.meta = latest;
+            els.gridTitle.textContent = latest.name && latest.name !== latest.id
+                ? `App: ${latest.name} (${latest.id})`
+                : `App: ${latest.id}`;
+            appActions.renderAppDetailView?.(latest);
+        }
+        updateActiveSubtitle();
+        return true;
+    } else if (kind === "app-ds") {
+        const qs = buildServerRowsQuery(cursor, true);
+        const isCatalog = String(id).toLowerCase() === "applications";
+        const basePath = isCatalog
+            ? `/api/v1/applications/tables/${encodeURIComponent(table)}`
+            : `/api/v1/applications/${encodeURIComponent(String(id).slice(4))}/tables/${encodeURIComponent(table)}`;
+        const rowsPromise = apiJson(`${basePath}/rows${qs}`, reqMeta(`Load ${id} / ${table}`));
+        const schemaPromise = (preserveSchema && state.schema)
+            ? Promise.resolve({ ok: true, data: state.schema })
+            : apiJson(`${basePath}/schema`, reqMeta(`Load schema for ${id} / ${table}`));
+
+        const [schemaRes, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
+        if (reqSeq !== state.fetchSeq || isEditingBlocked()) return false;
+        if (!schemaRes.ok || !rowsRes.ok) {
+            if (!schemaRes.networkError && !rowsRes.networkError) {
+                showBanner("error", `Failed to load application datasource: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
+            }
+            return false;
+        }
+        state.schema = schemaRes.data;
+        state.rows = rowsRes.data.rows || [];
+        registerFileRowKeys(state.rows, rowsRes.data.rowKeys, false);
+        state.pageInfo = rowsRes.data.pageInfo || null;
+        state.loadingMore = false;
+        state.virtualStart = 0;
+        state.virtualEnd = 0;
+        updateContextualControls();
+        els.gridTitle.textContent = `${id} / ${table}`;
+        updateActiveSubtitle();
+        renderPluginStrip(state.schema.attachedPlugins || []);
+        renderAndRestore(preserveFilterFocus);
+        if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
+            window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
+        }
+        return true;
     } else if (kind === "exposed") {
         const latest = (state.cellInfo?.exposedResources || []).find(
             r => String(r.resourceName || "").toLowerCase() === String(id || "").toLowerCase()
@@ -1242,6 +1343,10 @@ export async function loadNextInfiniteChunk() {
             url = String(id).toLowerCase() === "forms"
                 ? `/api/v1/forms/tables/${encodeURIComponent(table)}/rows${qs}`
                 : `/api/v1/forms/${encodeURIComponent(String(id).slice(5))}/tables/${encodeURIComponent(table)}/rows${qs}`;
+        } else if (kind === "app-ds") {
+            url = String(id).toLowerCase() === "applications"
+                ? `/api/v1/applications/tables/${encodeURIComponent(table)}/rows${qs}`
+                : `/api/v1/applications/${encodeURIComponent(String(id).slice(4))}/tables/${encodeURIComponent(table)}/rows${qs}`;
         } else if (kind === "endpoints" || kind === "system") {
             url = `/api/v1/system/tables/${encodeURIComponent(table)}/rows${qs}`;
         } else {

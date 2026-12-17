@@ -193,6 +193,12 @@ export class FormActions {
         const form = this.ctrl.runtimeState.form;
         if (!form) return;
 
+        if (this.ctrl.isAppReadOnly?.()
+                && (action === "NEW" || action === "DUPLICATE" || action === "SUBMIT" || action === "SAVE" || action === "DELETE")) {
+            this.setRuntimeStatus("error", "This application is read-only.");
+            return;
+        }
+
         if (action === "NEW") {
             if (!this.ctrl.confirmDiscardDirtyIfNeeded()) return;
             this.ctrl.runtime.setRuntimeRecord(form, 0, { isNew: true });

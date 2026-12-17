@@ -1,0 +1,909 @@
+import { FormsController } from "./forms-ui.js";
+import { TxtEditorController } from "./txt-editor-tools.js";
+import { TEXT_POPUP_ICON_SVG } from "./app/constants.js";
+import {
+    compareGridValues,
+    isSimpleServerFilterExpr,
+    matchesColumnFilter,
+    valueToFilterString
+} from "./app/filter-utils.js";
+
+const AUTH_STORAGE_KEY = "datasheet.authToken";
+
+const els = {
+    favicon: document.getElementById("app-runner-favicon"),
+    logoWrap: document.getElementById("app-runner-logo-wrap"),
+    logo: document.getElementById("app-runner-logo"),
+    title: document.getElementById("app-runner-title"),
+    version: document.getElementById("app-runner-version"),
+    readOnlyBadge: document.getElementById("app-readonly-badge"),
+    subtitle: document.getElementById("app-runner-subtitle"),
+    homeBtn: document.getElementById("app-home-btn"),
+    backBtn: document.getElementById("app-back-btn"),
+    formNav: document.getElementById("app-form-nav"),
+    streamPill: document.getElementById("app-stream-pill"),
+    authBtn: document.getElementById("app-auth-btn"),
+    banner: document.getElementById("app-runner-banner"),
+    formRuntimeView: document.getElementById("form-runtime-view"),
+    // Connection modal
+    connectionModal: document.getElementById("connection-modal"),
+    connErrorSummary: document.getElementById("conn-error-summary"),
+    connDetailOrigin: document.getElementById("conn-detail-origin"),
+    connDetailRequest: document.getElementById("conn-detail-request"),
+    connDetailReason: document.getElementById("conn-detail-reason"),
+    connRetryStatus: document.getElementById("conn-retry-status"),
+    connDismissBtn: document.getElementById("conn-dismiss-btn"),
+    connReloadBtn: document.getElementById("conn-reload-btn"),
+    connRetryBtn: document.getElementById("conn-retry-btn"),
+    // IAM auth modal
+    authModal: document.getElementById("auth-modal"),
+    authModalClose: document.getElementById("auth-modal-close"),
+    authStatusSummary: document.getElementById("auth-status-summary"),
+    authTokenInput: document.getElementById("auth-token-input"),
+    authModalStatus: document.getElementById("auth-modal-status"),
+    authSignoutBtn: document.getElementById("auth-signout-btn"),
+    authSaveBtn: document.getElementById("auth-save-btn"),
+    // Text cell popup modal
+    textCellModal: document.getElementById("text-cell-modal"),
+    textCellModalTitle: document.getElementById("text-cell-modal-title"),
+    textCellStats: document.getElementById("text-cell-stats"),
+    textCellCursor: document.getElementById("text-cell-cursor"),
+    textCellClose: document.getElementById("text-cell-close"),
+    textCellUndoBtn: document.getElementById("text-cell-undo-btn"),
+    textCellRedoBtn: document.getElementById("text-cell-redo-btn"),
+    textCellFindBtn: document.getElementById("text-cell-find-btn"),
+    textCellReplaceBtn: document.getElementById("text-cell-replace-btn"),
+    textCellGotoBtn: document.getElementById("text-cell-goto-btn"),
+    textCellWrapBtn: document.getElementById("text-cell-wrap-btn"),
+    textCellLinenumsBtn: document.getElementById("text-cell-linenums-btn"),
+    textCellToolsBtn: document.getElementById("text-cell-tools-btn"),
+    textCellToolsMenu: document.getElementById("text-cell-tools-menu"),
+    textCellFindBar: document.getElementById("text-cell-find-bar"),
+    textCellFindInput: document.getElementById("text-cell-find-input"),
+    textCellFindCase: document.getElementById("text-cell-find-case"),
+    textCellFindWord: document.getElementById("text-cell-find-word"),
+    textCellFindRegex: document.getElementById("text-cell-find-regex"),
+    textCellFindCount: document.getElementById("text-cell-find-count"),
+    textCellFindPrevBtn: document.getElementById("text-cell-find-prev-btn"),
+    textCellFindNextBtn: document.getElementById("text-cell-find-next-btn"),
+    textCellFindToggleReplaceBtn: document.getElementById("text-cell-find-toggle-replace-btn"),
+    textCellFindCloseBtn: document.getElementById("text-cell-find-close-btn"),
+    textCellReplaceRow: document.getElementById("text-cell-replace-row"),
+    textCellReplaceInput: document.getElementById("text-cell-replace-input"),
+    textCellReplaceInSel: document.getElementById("text-cell-replace-in-sel"),
+    textCellReplaceOneBtn: document.getElementById("text-cell-replace-one-btn"),
+    textCellReplaceAllBtn: document.getElementById("text-cell-replace-all-btn"),
+    textCellReplaceStatus: document.getElementById("text-cell-replace-status"),
+    textCellGotoBar: document.getElementById("text-cell-goto-bar"),
+    textCellGotoInput: document.getElementById("text-cell-goto-input"),
+    textCellGotoSubmitBtn: document.getElementById("text-cell-goto-submit-btn"),
+    textCellGotoCloseBtn: document.getElementById("text-cell-goto-close-btn"),
+    textCellGotoHint: document.getElementById("text-cell-goto-hint"),
+    textCellGutter: document.getElementById("text-cell-gutter"),
+    textCellStage: document.getElementById("text-cell-stage"),
+    textCellHighlights: document.getElementById("text-cell-highlights"),
+    textCellTextarea: document.getElementById("text-cell-textarea"),
+    textCellFooterHint: document.getElementById("text-cell-footer-hint"),
+    textCellCancelBtn: document.getElementById("text-cell-cancel-btn"),
+    textCellApplyBtn: document.getElementById("text-cell-apply-btn"),
+    // View parameters modal
+    viewParamsModal: document.getElementById("view-params-modal"),
+    viewParamsTitle: document.getElementById("view-params-title"),
+    viewParamsClose: document.getElementById("view-params-close"),
+    viewParamsDesc: document.getElementById("view-params-desc"),
+    viewParamsFields: document.getElementById("view-params-fields"),
+    viewParamsError: document.getElementById("view-params-error"),
+    viewParamsCancel: document.getElementById("view-params-cancel"),
+    viewParamsSubmit: document.getElementById("view-params-submit")
+};
+
+function createClientId() {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+        return `app-${crypto.randomUUID().toLowerCase()}`;
+    }
+    return `app-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function readToken() {
+    try {
+        return window.localStorage.getItem(AUTH_STORAGE_KEY) || "";
+    } catch {
+        return "";
+    }
+}
+
+function writeToken(tok) {
+    try {
+        if (tok) {
+            window.localStorage.setItem(AUTH_STORAGE_KEY, tok);
+        } else {
+            window.localStorage.removeItem(AUTH_STORAGE_KEY);
+        }
+    } catch {
+        // ignore storage failures
+    }
+}
+
+const clientId = createClientId();
+let closeBeaconSent = false;
+let unloading = false;
+let heartbeatTimer = null;
+let wsConn = null;
+let sseConn = null;
+let resolvedAppId = null;
+let runtimeData = null;
+let activeFormId = null;
+const formHistory = [];
+let textCellContext = null;
+let viewParamsCtx = null;
+
+function showBanner(type, text) {
+    if (!els.banner) return;
+    if (!text) {
+        els.banner.className = "banner hidden";
+        els.banner.textContent = "";
+        return;
+    }
+    els.banner.className = `banner ${type === "error" ? "error" : (type === "warn" ? "warn" : "ok")}`;
+    els.banner.textContent = text;
+}
+
+function formatApiErrorMessage(data, fallbackStatus = "") {
+    if (!data || typeof data !== "object") {
+        return fallbackStatus ? `Request failed (${fallbackStatus})` : "Request failed";
+    }
+    const base = data.error || (fallbackStatus ? `Request failed (${fallbackStatus})` : "Request failed");
+    if (data.code === "DATASOURCE_RENAMED" && data.advice && !String(base).includes(data.advice)) {
+        return `${base} — ${data.advice}`;
+    }
+    return base;
+}
+
+function setStreamPill(text, okState = true) {
+    if (!els.streamPill) return;
+    els.streamPill.textContent = text;
+    els.streamPill.classList.toggle("is-paused", !okState);
+}
+
+function openConnectionModal(requestLabel, reason) {
+    if (!els.connectionModal) return;
+    if (els.connDetailOrigin) els.connDetailOrigin.textContent = window.location.origin;
+    if (els.connDetailRequest) els.connDetailRequest.textContent = requestLabel || "API Request";
+    if (els.connDetailReason) els.connDetailReason.textContent = reason || "Network unreachable";
+    if (els.connErrorSummary) {
+        els.connErrorSummary.textContent = "Unable to communicate with the Cell Engine hosting this application.";
+    }
+    if (els.connRetryStatus) {
+        els.connRetryStatus.classList.add("hidden");
+        els.connRetryStatus.textContent = "";
+    }
+    els.connectionModal.classList.remove("hidden");
+}
+
+function closeConnectionModal() {
+    els.connectionModal?.classList.add("hidden");
+}
+
+async function apiJson(url, options = {}) {
+    const {
+        skipDisconnectModal = false,
+        skipAuthPrompt = false,
+        actionLabel = url,
+        method = "GET",
+        headers = {},
+        body
+    } = options;
+    const tok = readToken();
+    const mergedHeaders = { ...headers };
+    if (body !== undefined && !mergedHeaders["Content-Type"]) {
+        mergedHeaders["Content-Type"] = "application/json";
+    }
+    if (tok && !mergedHeaders.Authorization) {
+        mergedHeaders.Authorization = `Bearer ${tok}`;
+    }
+    try {
+        const res = await fetch(url, {
+            method,
+            headers: mergedHeaders,
+            body,
+            cache: "no-store"
+        });
+        const text = await res.text();
+        let data = null;
+        if (text) {
+            try {
+                data = JSON.parse(text);
+            } catch {
+                data = { raw: text };
+            }
+        }
+        if (res.status === 401 && !skipAuthPrompt) {
+            openAuthModal("Authentication is required to access this application.");
+        }
+        if (res.ok) {
+            closeConnectionModal();
+        }
+        return { ok: res.ok, status: res.status, data, networkError: false };
+    } catch (err) {
+        const reason = err?.message || "Network error";
+        if (!skipDisconnectModal) {
+            openConnectionModal(actionLabel, reason);
+        }
+        showBanner("error", `Connection error: ${reason}`);
+        return { ok: false, status: 0, data: { error: reason }, networkError: true };
+    }
+}
+
+async function notifyFrontendOpened() {
+    try {
+        await fetch(`/api/v1/frontend/open?clientId=${encodeURIComponent(clientId)}`, {
+            method: "POST",
+            cache: "no-store"
+        });
+    } catch {
+        // ignore startup race
+    }
+}
+
+function notifyFrontendClosed() {
+    if (closeBeaconSent) return;
+    closeBeaconSent = true;
+    const url = `/api/v1/frontend/close?clientId=${encodeURIComponent(clientId)}`;
+    try {
+        if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+            if (navigator.sendBeacon(url)) return;
+        }
+    } catch {
+        // ignore
+    }
+    try {
+        void fetch(url, { method: "POST", keepalive: true, cache: "no-store" });
+    } catch {
+        // ignore
+    }
+}
+
+function startHeartbeat() {
+    if (heartbeatTimer !== null) return;
+    heartbeatTimer = window.setInterval(() => {
+        if (unloading) return;
+        void fetch(`/api/v1/heartbeat?clientId=${encodeURIComponent(clientId)}`, {
+            method: "GET",
+            cache: "no-store"
+        }).catch(() => {});
+    }, 15000);
+}
+
+function closeLiveStream() {
+    if (wsConn) {
+        try { wsConn.close(); } catch { /* ignore */ }
+        wsConn = null;
+    }
+    if (sseConn) {
+        try { sseConn.close(); } catch { /* ignore */ }
+        sseConn = null;
+    }
+}
+
+function connectSseFallback() {
+    if (unloading || typeof EventSource === "undefined") return;
+    closeLiveStream();
+    const qs = new URLSearchParams();
+    const tok = readToken();
+    if (tok) qs.set("token", tok);
+    qs.set("clientId", clientId);
+    const es = new EventSource(`/api/v1/stream/events?${qs.toString()}`);
+    sseConn = es;
+    es.onopen = () => setStreamPill("Live (SSE)", true);
+    es.onerror = () => {
+        if (unloading) {
+            closeLiveStream();
+        } else {
+            setStreamPill("Reconnecting", false);
+        }
+    };
+}
+
+function connectLiveStream() {
+    if (unloading) return;
+    closeLiveStream();
+    if (typeof WebSocket === "undefined") {
+        connectSseFallback();
+        return;
+    }
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const qs = new URLSearchParams();
+    const tok = readToken();
+    if (tok) qs.set("token", tok);
+    qs.set("clientId", clientId);
+    let openedOnce = false;
+    try {
+        const ws = new WebSocket(`${proto}//${window.location.host}/api/v1/ws/grid?${qs.toString()}`);
+        wsConn = ws;
+        ws.onopen = () => {
+            openedOnce = true;
+            setStreamPill("Live", true);
+        };
+        ws.onclose = () => {
+            if (wsConn === ws) wsConn = null;
+            if (!unloading && !openedOnce) {
+                connectSseFallback();
+            } else if (!unloading) {
+                setStreamPill("Offline", false);
+            }
+        };
+        ws.onerror = () => {
+            if (!openedOnce && !unloading) {
+                connectSseFallback();
+            }
+        };
+    } catch {
+        connectSseFallback();
+    }
+}
+
+function isTextCellModalOpen() {
+    return Boolean(els.textCellModal && !els.textCellModal.classList.contains("hidden"));
+}
+
+function updateTextCellModalStats() {
+    if (!els.textCellStats || !els.textCellTextarea) return;
+    const val = els.textCellTextarea.value || "";
+    const lines = val ? val.split(/\r\n|\r|\n/).length : 1;
+    els.textCellStats.textContent = `${val.length} chars · ${lines} line${lines === 1 ? "" : "s"}`;
+}
+
+const textCellEditor = new TxtEditorController({
+    els: {
+        txtEditorCursor: els.textCellCursor,
+        txtUndoBtn: els.textCellUndoBtn,
+        txtRedoBtn: els.textCellRedoBtn,
+        txtFindBtn: els.textCellFindBtn,
+        txtReplaceBtn: els.textCellReplaceBtn,
+        txtGotoBtn: els.textCellGotoBtn,
+        txtWrapBtn: els.textCellWrapBtn,
+        txtLinenumsBtn: els.textCellLinenumsBtn,
+        txtToolsBtn: els.textCellToolsBtn,
+        txtToolsMenu: els.textCellToolsMenu,
+        txtFindBar: els.textCellFindBar,
+        txtFindInput: els.textCellFindInput,
+        txtFindCase: els.textCellFindCase,
+        txtFindWord: els.textCellFindWord,
+        txtFindRegex: els.textCellFindRegex,
+        txtFindCount: els.textCellFindCount,
+        txtFindPrevBtn: els.textCellFindPrevBtn,
+        txtFindNextBtn: els.textCellFindNextBtn,
+        txtFindToggleReplaceBtn: els.textCellFindToggleReplaceBtn,
+        txtFindCloseBtn: els.textCellFindCloseBtn,
+        txtReplaceRow: els.textCellReplaceRow,
+        txtReplaceInput: els.textCellReplaceInput,
+        txtReplaceInSel: els.textCellReplaceInSel,
+        txtReplaceOneBtn: els.textCellReplaceOneBtn,
+        txtReplaceAllBtn: els.textCellReplaceAllBtn,
+        txtReplaceStatus: els.textCellReplaceStatus,
+        txtGotoBar: els.textCellGotoBar,
+        txtGotoInput: els.textCellGotoInput,
+        txtGotoSubmitBtn: els.textCellGotoSubmitBtn,
+        txtGotoCloseBtn: els.textCellGotoCloseBtn,
+        txtGotoHint: els.textCellGotoHint,
+        txtEditorGutter: els.textCellGutter,
+        txtEditorStage: els.textCellStage,
+        txtEditorHighlights: els.textCellHighlights,
+        txtEditorTextarea: els.textCellTextarea
+    },
+    isActive: () => isTextCellModalOpen(),
+    isReadOnly: () => Boolean(textCellContext?.readOnly),
+    getFilename: () => `${textCellContext?.col?.name || "field"}.txt`,
+    onChanged: () => updateTextCellModalStats(),
+    onSave: () => {
+        if (!textCellContext?.readOnly) {
+            applyTextCellModalEdit();
+        }
+    },
+    onShowBanner: (type, msg) => showBanner(type, msg),
+    readStorage: (key, fallback) => {
+        try {
+            return window.localStorage.getItem(key) ?? fallback;
+        } catch {
+            return fallback;
+        }
+    },
+    writeStorage: (key, val) => {
+        try {
+            window.localStorage.setItem(key, val);
+        } catch {
+            // ignore
+        }
+    },
+    wrapStorageKey: "datasheet.textCellEditor.wordWrap",
+    lineNumsStorageKey: "datasheet.textCellEditor.showLineNumbers"
+});
+
+function openTextCellModal({ col, value = "", readOnly = false, title = null, footerHint = null, onApply = null }) {
+    if (!els.textCellModal || !els.textCellTextarea) return;
+    const effectiveRo = Boolean(readOnly);
+    textCellContext = { col, readOnly: effectiveRo, onApply: typeof onApply === "function" ? onApply : null };
+    if (els.textCellModalTitle) {
+        els.textCellModalTitle.textContent = title || `${col?.name || "Text"}${effectiveRo ? " (Read-Only)" : ""}`;
+    }
+    els.textCellApplyBtn?.classList.toggle("hidden", effectiveRo);
+    if (els.textCellCancelBtn) {
+        els.textCellCancelBtn.textContent = effectiveRo ? "Close" : "Cancel";
+    }
+    if (els.textCellFooterHint) {
+        els.textCellFooterHint.textContent = footerHint || (effectiveRo
+            ? "Read-only text view."
+            : "Apply changes back to the form field (Cmd/Ctrl+S).");
+    }
+    els.textCellModal.classList.remove("hidden");
+    textCellEditor.load(value == null ? "" : String(value));
+    updateTextCellModalStats();
+    window.requestAnimationFrame(() => {
+        if (isTextCellModalOpen()) {
+            textCellEditor.syncControls();
+            els.textCellTextarea.focus();
+        }
+    });
+}
+
+function closeTextCellModal() {
+    if (!els.textCellModal) return;
+    els.textCellModal.classList.add("hidden");
+    textCellEditor.clear();
+    textCellContext = null;
+}
+
+function applyTextCellModalEdit() {
+    if (!textCellContext || textCellContext.readOnly || !els.textCellTextarea) return;
+    if (typeof textCellContext.onApply === "function") {
+        textCellContext.onApply(els.textCellTextarea.value);
+    }
+    closeTextCellModal();
+}
+
+function openViewParamsModal(viewSummary, options = {}) {
+    if (!els.viewParamsModal || !viewSummary) return;
+    const params = Array.isArray(viewSummary.parameters) ? viewSummary.parameters : [];
+    const initialVals = options.initialValues || {};
+    viewParamsCtx = { params, onConfirm: options.onConfirm || null };
+
+    if (els.viewParamsTitle) {
+        els.viewParamsTitle.textContent = options.title || `Parameters · ${viewSummary.id}`;
+    }
+    if (els.viewParamsDesc) {
+        els.viewParamsDesc.textContent = viewSummary.description || "";
+        els.viewParamsDesc.classList.toggle("hidden", !viewSummary.description);
+    }
+    if (els.viewParamsSubmit) {
+        els.viewParamsSubmit.textContent = options.submitLabel || "Apply";
+    }
+    if (els.viewParamsError) {
+        els.viewParamsError.textContent = "";
+        els.viewParamsError.classList.add("hidden");
+    }
+    els.viewParamsFields.innerHTML = "";
+    let firstCtrl = null;
+    for (const p of params) {
+        const field = document.createElement("div");
+        field.className = "view-param-prompt-field";
+        const header = document.createElement("div");
+        header.className = "view-param-header";
+        const lbl = document.createElement("label");
+        lbl.className = "view-param-label-text";
+        lbl.htmlFor = `app-vp-${p.name}`;
+        lbl.textContent = p.label || p.name;
+        const badge = document.createElement("span");
+        badge.className = "ds-badge";
+        badge.textContent = p.type || "STRING";
+        header.append(lbl, badge);
+        field.appendChild(header);
+
+        let ctrl;
+        const pt = String(p.type || "STRING").toUpperCase();
+        if (pt === "BOOLEAN") {
+            ctrl = document.createElement("select");
+            for (const [val, txt] of [["", "-- Select --"], ["true", "true"], ["false", "false"]]) {
+                const o = document.createElement("option");
+                o.value = val;
+                o.textContent = txt;
+                ctrl.appendChild(o);
+            }
+            ctrl.value = initialVals[p.name] ?? p.defaultValue ?? "";
+        } else {
+            ctrl = document.createElement("input");
+            ctrl.type = "text";
+            ctrl.value = initialVals[p.name] ?? p.defaultValue ?? "";
+            ctrl.placeholder = p.defaultValue ? `Default: ${p.defaultValue}` : "";
+        }
+        ctrl.id = `app-vp-${p.name}`;
+        ctrl.dataset.paramName = p.name;
+        if (!firstCtrl) firstCtrl = ctrl;
+        field.appendChild(ctrl);
+        els.viewParamsFields.appendChild(field);
+    }
+    els.viewParamsModal.classList.remove("hidden");
+    firstCtrl?.focus();
+}
+
+function closeViewParamsModal() {
+    els.viewParamsModal?.classList.add("hidden");
+    viewParamsCtx = null;
+}
+
+async function submitViewParamsModal() {
+    if (!viewParamsCtx) return;
+    const values = {};
+    for (const p of viewParamsCtx.params) {
+        const el = els.viewParamsFields.querySelector(`[data-param-name="${CSS.escape(p.name)}"]`);
+        const raw = el ? String(el.value ?? "").trim() : "";
+        if (p.required !== false && !raw) {
+            if (els.viewParamsError) {
+                els.viewParamsError.textContent = `Parameter '${p.label || p.name}' is required.`;
+                els.viewParamsError.classList.remove("hidden");
+            }
+            el?.focus();
+            return;
+        }
+        if (raw) values[p.name] = raw;
+    }
+    const cb = viewParamsCtx.onConfirm;
+    closeViewParamsModal();
+    if (typeof cb === "function") {
+        await cb(values);
+    }
+}
+
+function openAuthModal(statusMsg = "") {
+    if (!els.authModal) return;
+    if (els.authTokenInput) {
+        els.authTokenInput.value = readToken();
+    }
+    if (els.authStatusSummary) {
+        const iam = runtimeData?.iam || {};
+        els.authStatusSummary.textContent = iam.authEnabled
+            ? `Authentication required (${iam.subject || "unauthenticated"}).`
+            : "IAM Bearer token settings.";
+    }
+    if (els.authModalStatus) {
+        els.authModalStatus.textContent = statusMsg || "";
+        els.authModalStatus.classList.toggle("hidden", !statusMsg);
+        els.authModalStatus.className = `inline-status${statusMsg ? " error" : " hidden"}`;
+    }
+    els.authModal.classList.remove("hidden");
+}
+
+function closeAuthModal() {
+    els.authModal?.classList.add("hidden");
+}
+
+function isFormAllowed(formId) {
+    if (!runtimeData || !formId) return false;
+    const target = String(formId).trim().toLowerCase();
+    return (runtimeData.allowedFormIds || []).some(id => String(id).toLowerCase() === target);
+}
+
+function findRuntimeForm(formId) {
+    if (!runtimeData || !formId) return null;
+    const target = String(formId).trim().toLowerCase();
+    return (runtimeData.forms || []).find(f => String(f.id).toLowerCase() === target) || null;
+}
+
+const formsController = new FormsController({
+    appMode: true,
+    isAppReadOnly: () => Boolean(runtimeData?.application?.readOnly),
+    els: {
+        formRuntimeView: els.formRuntimeView
+    },
+    apiJson,
+    formatApiErrorMessage,
+    getCellInfo: () => ({
+        cellId: runtimeData?.cellId || "",
+        forms: runtimeData?.forms || [],
+        derivedDatasources: runtimeData?.views || [],
+        types: runtimeData?.types || [],
+        datasheetTypes: runtimeData?.datasheetTypes || runtimeData?.types || []
+    }),
+    getActiveBindableTarget: () => null,
+    openWorkspacePanel: () => {},
+    closeWorkspacePanel: () => {},
+    loadCellInfo: async () => true,
+    openFormView: (form, opts) => openAppForm(form?.id, { ...(opts || {}), pushHistory: true }),
+    openFormWithFilter: async (form, filterText) => {
+        const opened = await openAppForm(form?.id, { pushHistory: true });
+        if (opened && filterText) {
+            await formsController.applyExternalGlobalFilter(filterText);
+        }
+    },
+    openFormDatasource: () => {},
+    navigateToUri: async (uri) => {
+        const parsed = String(uri || "").trim();
+        const match = parsed.match(/^ds:\/\/([^/]+)\/forms\/([^/?#]+)/i);
+        if (!match) {
+            showBanner("error", "Navigation outside application forms is not permitted.");
+            return false;
+        }
+        const targetFormId = decodeURIComponent(match[2]);
+        if (!isFormAllowed(targetFormId)) {
+            showBanner("error", `Form '${targetFormId}' is not part of this application.`);
+            return false;
+        }
+        return openAppForm(targetFormId, { pushHistory: true });
+    },
+    showBanner,
+    matchesColumnFilter,
+    compareGridValues,
+    valueToFilterString,
+    isSimpleServerFilterExpr,
+    clearWorkspaceGridIfActiveForm: () => {},
+    openTextCellModal,
+    openViewParamsModal,
+    openGitFileEditorByPath: async () => {},
+    getTextPopupIconSvg: () => TEXT_POPUP_ICON_SVG
+});
+
+function renderNavBar() {
+    if (!els.formNav || !runtimeData) return;
+    const app = runtimeData.application;
+    const navIds = runtimeData.navigableFormIds || [];
+    els.formNav.innerHTML = "";
+
+    const showNav = app?.showNavigation !== false && navIds.length > 1;
+    els.formNav.classList.toggle("hidden", !showNav);
+    if (!showNav) return;
+
+    for (const formId of navIds) {
+        const form = findRuntimeForm(formId);
+        if (!form) continue;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "app-form-nav-btn";
+        btn.dataset.appFormId = form.id;
+        btn.textContent = form.title || form.id;
+        if (activeFormId && form.id.toLowerCase() === activeFormId.toLowerCase()) {
+            btn.classList.add("active");
+        }
+        btn.addEventListener("click", () => {
+            void openAppForm(form.id, { pushHistory: true });
+        });
+        els.formNav.appendChild(btn);
+    }
+}
+
+function updateNavControls() {
+    if (els.homeBtn) {
+        const homeId = runtimeData?.homeFormId || "";
+        els.homeBtn.disabled = !homeId || (activeFormId && activeFormId.toLowerCase() === homeId.toLowerCase());
+    }
+    if (els.backBtn) {
+        els.backBtn.disabled = formHistory.length <= 1;
+    }
+    if (els.formNav) {
+        els.formNav.querySelectorAll(".app-form-nav-btn").forEach(btn => {
+            const fid = btn.dataset.appFormId || "";
+            btn.classList.toggle("active", Boolean(activeFormId && fid.toLowerCase() === activeFormId.toLowerCase()));
+        });
+    }
+}
+
+async function openAppForm(formId, { pushHistory = true, viewParams = null } = {}) {
+    if (!runtimeData || !formId) return false;
+    if (!isFormAllowed(formId)) {
+        showBanner("error", `Form '${formId}' is not accessible in this application.`);
+        return false;
+    }
+    const targetForm = findRuntimeForm(formId);
+    if (!targetForm) {
+        showBanner("error", `Form '${formId}' was not found in the application runtime bundle.`);
+        return false;
+    }
+    if (activeFormId && activeFormId.toLowerCase() !== targetForm.id.toLowerCase()) {
+        if (!formsController.confirmDiscardDirtyIfNeeded()) {
+            return false;
+        }
+    }
+    showBanner(null, "");
+    activeFormId = targetForm.id;
+    if (pushHistory) {
+        const last = formHistory[formHistory.length - 1];
+        if (!last || last.toLowerCase() !== targetForm.id.toLowerCase()) {
+            formHistory.push(targetForm.id);
+        }
+    }
+    updateNavControls();
+    await formsController.renderRuntimeView(targetForm, viewParams ? { viewParams } : {});
+    return true;
+}
+
+async function resolveTargetAppId() {
+    const path = window.location.pathname || "/";
+    const pathMatch = path.match(/^\/apps\/([^/]+)\/?$/i);
+    if (pathMatch && pathMatch[1]) {
+        return decodeURIComponent(pathMatch[1]);
+    }
+    const search = new URLSearchParams(window.location.search);
+    const qApp = search.get("app");
+    if (qApp && qApp.trim()) {
+        return qApp.trim();
+    }
+    const res = await apiJson("/api/v1/applications/standalone", {
+        actionLabel: "Check standalone application",
+        skipAuthPrompt: true
+    });
+    if (res.ok && res.data?.standaloneMode && res.data.standaloneAppId) {
+        return res.data.standaloneAppId;
+    }
+    return null;
+}
+
+function applyAppIconBranding(app) {
+    const iconSrc = app?.icon || app?.iconUrl || "";
+    const hasCustom = Boolean(iconSrc);
+    if (els.logo) {
+        els.logo.src = hasCustom ? iconSrc : "/logo.svg";
+        els.logo.alt = hasCustom ? `${app?.name || app?.id || "Application"} icon` : "Datasheet logo";
+    }
+    if (els.logoWrap) {
+        els.logoWrap.classList.toggle("has-custom-icon", hasCustom);
+        els.logoWrap.title = app?.name || app?.id || "The Datasheet Application";
+    }
+    if (els.favicon) {
+        if (hasCustom) {
+            const mimeMatch = String(iconSrc).match(/^data:([^;]+);base64,/i);
+            if (mimeMatch && mimeMatch[1]) {
+                els.favicon.type = mimeMatch[1];
+            } else {
+                els.favicon.removeAttribute("type");
+            }
+            els.favicon.href = iconSrc;
+        } else {
+            els.favicon.removeAttribute("type");
+            els.favicon.href = "/favicon.ico";
+        }
+    }
+}
+
+async function loadAndBootApplication() {
+    const iamRes = await apiJson("/api/v1/iam/status", {
+        actionLabel: "Check IAM status",
+        skipDisconnectModal: true,
+        skipAuthPrompt: true
+    });
+    if (iamRes.ok && iamRes.data) {
+        if (els.authBtn) {
+            els.authBtn.classList.toggle("hidden", !iamRes.data.authEnabled);
+            els.authBtn.textContent = iamRes.data.authenticated ? iamRes.data.subject || "Signed In" : "Sign In";
+        }
+        if (iamRes.data.authEnabled && !iamRes.data.authenticated) {
+            openAuthModal("Please provide a valid Bearer JWT token to open this application.");
+            return;
+        }
+    }
+
+    resolvedAppId = await resolveTargetAppId();
+    if (!resolvedAppId) {
+        if (els.title) els.title.textContent = "Application Not Specified";
+        showBanner("error", "No application ID was provided in the URL (/apps/<appId>) and standalone mode is not active.");
+        return;
+    }
+
+    const res = await apiJson(`/api/v1/applications/${encodeURIComponent(resolvedAppId)}/runtime`, {
+        actionLabel: `Load application ${resolvedAppId}`
+    });
+    if (!res.ok) {
+        if (!res.networkError) {
+            if (els.title) els.title.textContent = "Failed to Load Application";
+            showBanner("error", formatApiErrorMessage(res.data, res.status));
+        }
+        return;
+    }
+
+    runtimeData = res.data;
+    const app = runtimeData.application;
+    document.title = app?.name || app?.id || "Datasheet Application";
+    applyAppIconBranding(app);
+    if (els.title) els.title.textContent = app?.name || app?.id || resolvedAppId;
+    if (els.version) {
+        els.version.textContent = app?.version ? `v${app.version}` : "";
+        els.version.classList.toggle("hidden", !app?.version);
+    }
+    if (els.readOnlyBadge) {
+        els.readOnlyBadge.classList.toggle("hidden", !app?.readOnly);
+    }
+    if (els.subtitle) {
+        els.subtitle.textContent = app?.description || "";
+        els.subtitle.classList.toggle("hidden", !app?.description);
+    }
+
+    renderNavBar();
+
+    const search = new URLSearchParams(window.location.search);
+    const requestedForm = search.get("form");
+    const initialFormId = (requestedForm && isFormAllowed(requestedForm))
+        ? requestedForm
+        : runtimeData.homeFormId;
+
+    formHistory.length = 0;
+    await openAppForm(initialFormId, { pushHistory: true });
+}
+
+function wireEvents() {
+    els.homeBtn?.addEventListener("click", () => {
+        if (runtimeData?.homeFormId) {
+            void openAppForm(runtimeData.homeFormId, { pushHistory: true });
+        }
+    });
+    els.backBtn?.addEventListener("click", () => {
+        if (formHistory.length <= 1) return;
+        const current = formHistory[formHistory.length - 1];
+        const prev = formHistory[formHistory.length - 2];
+        if (!prev) return;
+        formHistory.pop();
+        void openAppForm(prev, { pushHistory: false }).then(ok => {
+            if (!ok) {
+                formHistory.push(current);
+                updateNavControls();
+            }
+        });
+    });
+
+    els.authBtn?.addEventListener("click", () => openAuthModal(""));
+    els.authModalClose?.addEventListener("click", closeAuthModal);
+    els.authSaveBtn?.addEventListener("click", () => {
+        const tok = (els.authTokenInput?.value || "").trim();
+        writeToken(tok);
+        closeAuthModal();
+        connectLiveStream();
+        void loadAndBootApplication();
+    });
+    els.authSignoutBtn?.addEventListener("click", () => {
+        writeToken("");
+        if (els.authTokenInput) els.authTokenInput.value = "";
+        closeAuthModal();
+        connectLiveStream();
+        void loadAndBootApplication();
+    });
+
+    els.connDismissBtn?.addEventListener("click", closeConnectionModal);
+    els.connReloadBtn?.addEventListener("click", () => window.location.reload());
+    els.connRetryBtn?.addEventListener("click", () => {
+        closeConnectionModal();
+        void loadAndBootApplication();
+    });
+
+    els.textCellClose?.addEventListener("click", closeTextCellModal);
+    els.textCellCancelBtn?.addEventListener("click", closeTextCellModal);
+    els.textCellApplyBtn?.addEventListener("click", applyTextCellModalEdit);
+
+    els.viewParamsClose?.addEventListener("click", closeViewParamsModal);
+    els.viewParamsCancel?.addEventListener("click", closeViewParamsModal);
+    els.viewParamsSubmit?.addEventListener("click", () => void submitViewParamsModal());
+
+    window.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+            if (isTextCellModalOpen()) closeTextCellModal();
+            else if (els.viewParamsModal && !els.viewParamsModal.classList.contains("hidden")) closeViewParamsModal();
+            else if (els.authModal && !els.authModal.classList.contains("hidden")) closeAuthModal();
+        }
+    });
+
+    window.addEventListener("pagehide", () => {
+        unloading = true;
+        closeLiveStream();
+        notifyFrontendClosed();
+    });
+    window.addEventListener("beforeunload", () => {
+        unloading = true;
+        closeLiveStream();
+        notifyFrontendClosed();
+    });
+}
+
+async function bootstrap() {
+    wireEvents();
+    await notifyFrontendOpened();
+    startHeartbeat();
+    connectLiveStream();
+    await loadAndBootApplication();
+}
+
+void bootstrap();

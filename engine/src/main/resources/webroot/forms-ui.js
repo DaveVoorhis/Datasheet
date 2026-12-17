@@ -79,11 +79,25 @@ export class FormsController {
         this.widgets = new FormWidgets(this);
         this.subforms = new FormSubforms(this);
         this.actions = new FormActions(this);
-        this.designerEditor = new FormDesignerEditor(this);
-        this.designerCanvas = new FormDesignerCanvas(this);
-        this.inspector = new FormInspector(this);
+        if (this.isAppMode()) {
+            this.designerEditor = null;
+            this.designerCanvas = null;
+            this.inspector = null;
+        } else {
+            this.designerEditor = new FormDesignerEditor(this);
+            this.designerCanvas = new FormDesignerCanvas(this);
+            this.inspector = new FormInspector(this);
 
-        this.designerEditor.wireEditorEvents();
+            this.designerEditor.wireEditorEvents();
+        }
+    }
+
+    isAppMode() {
+        return Boolean(this.deps.appMode);
+    }
+
+    isAppReadOnly() {
+        return Boolean(this.deps.isAppReadOnly?.());
     }
 
     getEls() {
@@ -126,14 +140,17 @@ export class FormsController {
     }
 
     openEditor(existingForm = null) {
+        if (this.isAppMode() || !this.designerEditor) return;
         return this.designerEditor.openEditor(existingForm);
     }
 
     async openEditorForTable(dsId, tableName) {
+        if (this.isAppMode() || !this.designerEditor) return;
         return this.designerEditor.openEditorForTable(dsId, tableName);
     }
 
     closeEditor() {
+        if (this.isAppMode() || !this.designerEditor) return;
         return this.designerEditor.closeEditor();
     }
 }

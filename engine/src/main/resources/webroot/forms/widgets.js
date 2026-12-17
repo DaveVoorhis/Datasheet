@@ -372,6 +372,7 @@ export class FormWidgets {
     }
 
     async persistTrackResize(form) {
+        if (this.ctrl.isAppMode?.()) return;
         const res = await this.ctrl.deps.apiJson(`/api/v1/forms/${encodeURIComponent(form.id)}`, {
             method: "PUT",
             body: JSON.stringify(form),
@@ -459,7 +460,11 @@ export class FormWidgets {
                 ? "btn btn-danger"
                 : (variant === "secondary" ? "btn btn-secondary" : "btn btn-primary");
             btn.textContent = widget.label || widgetProps.text || "Action";
-            btn.disabled = isDisabled;
+            const btnAction = String(widgetProps.action || "SUBMIT").toUpperCase();
+            const blockedByReadOnly = Boolean(ctx.readOnly)
+                && (btnAction === "SUBMIT" || btnAction === "SAVE" || btnAction === "DELETE"
+                    || btnAction === "NEW" || btnAction === "DUPLICATE");
+            btn.disabled = isDisabled || blockedByReadOnly;
             btn.addEventListener("click", () => {
                 ctx.onAction({ action: widgetProps.action || "SUBMIT", widget });
             });

@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <base href="/">
+    <title>Datasheet Application</title>
+    <link id="app-runner-favicon" rel="icon" href="favicon.ico" sizes="any">
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body class="app-runner-body">
+<div id="app-runner-shell" class="app-runner-shell">
+    <header id="app-runner-header" class="app-runner-header">
+        <div class="app-runner-brand-wrap">
+            <div id="app-runner-logo-wrap" class="app-runner-logo-wrap" title="The Datasheet Application">
+                <img id="app-runner-logo" src="logo.svg" alt="Datasheet logo" class="app-runner-logo">
+            </div>
+            <div class="app-runner-brand">
+                <div class="app-runner-title-row">
+                    <h1 id="app-runner-title">Loading application…</h1>
+                    <span id="app-runner-version" class="app-runner-version hidden"></span>
+                    <span id="app-readonly-badge" class="app-readonly-badge hidden">Read-Only</span>
+                </div>
+                <p id="app-runner-subtitle" class="app-runner-subtitle hidden"></p>
+            </div>
+        </div>
+
+        <div class="app-runner-nav-controls">
+            <button id="app-home-btn" class="btn-mini" type="button" title="Go to Home form" disabled>Home</button>
+            <button id="app-back-btn" class="btn-mini" type="button" title="Back to previous form" disabled>◀ Back</button>
+            <nav id="app-form-nav" class="app-form-nav hidden" aria-label="Application forms"></nav>
+        </div>
+
+        <div class="app-runner-status-wrap">
+            <span id="app-stream-pill" class="stream-pill" title="Live connection status">Connecting</span>
+            <button id="app-auth-btn" class="btn-mini hidden" type="button" title="Sign in with a Bearer JWT token">Sign In</button>
+        </div>
+    </header>
+
+    <div id="app-runner-banner" class="banner hidden" role="status"></div>
+
+    <main class="app-runner-main">
+        <section id="form-runtime-view" class="form-runtime-view"></section>
+    </main>
+</div>
+
+<!-- Server Connection Lost / Error Dialog -->
+<div id="connection-modal" class="modal modal-connection hidden" role="dialog" aria-modal="true" aria-labelledby="conn-modal-title">
+    <div class="modal-card modal-card-conn">
+        <div class="modal-header conn-modal-header">
+            <div class="conn-title-wrap">
+                <span class="conn-indicator" aria-hidden="true">!</span>
+                <div>
+                    <h3 id="conn-modal-title">Connection to Cell Engine Lost</h3>
+                    <div id="conn-modal-subtitle" class="conn-subtitle">The server could not be reached.</div>
+                </div>
+            </div>
+        </div>
+        <div class="modal-form modal-scroll conn-modal-body">
+            <p id="conn-error-summary" class="conn-summary"></p>
+            <div class="conn-details-box">
+                <div class="conn-detail-row">
+                    <span class="conn-detail-label">Server</span>
+                    <code id="conn-detail-origin" class="conn-detail-val"></code>
+                </div>
+                <div class="conn-detail-row">
+                    <span class="conn-detail-label">Request</span>
+                    <code id="conn-detail-request" class="conn-detail-val"></code>
+                </div>
+                <div class="conn-detail-row">
+                    <span class="conn-detail-label">Error</span>
+                    <span id="conn-detail-reason" class="conn-detail-val"></span>
+                </div>
+            </div>
+            <div id="conn-retry-status" class="inline-status error hidden"></div>
+        </div>
+        <div class="modal-footer conn-modal-footer">
+            <button id="conn-dismiss-btn" type="button" class="btn btn-secondary">Dismiss</button>
+            <div class="conn-footer-right">
+                <button id="conn-reload-btn" type="button" class="btn btn-secondary">Reload Page</button>
+                <button id="conn-retry-btn" type="button" class="btn btn-primary">Retry</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- IAM Authentication / JWT Modal -->
+<div id="auth-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
+    <div class="modal-card modal-card-sm">
+        <div class="modal-header">
+            <h3 id="auth-modal-title">Sign In (IAM Bearer Token)</h3>
+            <button id="auth-modal-close" class="btn btn-secondary" type="button">Close</button>
+        </div>
+        <div class="modal-form modal-scroll">
+            <div id="auth-status-summary" class="conn-details-box"></div>
+            <label class="form-field">
+                <span>Bearer JWT Token</span>
+                <textarea id="auth-token-input" class="spec-textarea" spellcheck="false" placeholder="eyJhbGciOi..."></textarea>
+            </label>
+            <div id="auth-modal-status" class="inline-status hidden"></div>
+        </div>
+        <div class="modal-footer">
+            <button id="auth-signout-btn" class="btn btn-danger" type="button">Clear Token</button>
+            <button id="auth-save-btn" class="btn btn-primary" type="button">Apply JWT Token</button>
+        </div>
+    </div>
+</div>
+
+<!-- String Cell Popup Text Editor Modal -->
+<div id="text-cell-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="text-cell-modal-title">
+    <div id="text-cell-modal-card" class="modal-card modal-card-lg">
+        <div class="modal-header">
+            <div class="text-cell-modal-heading">
+                <h3 id="text-cell-modal-title">Edit Text</h3>
+                <span id="text-cell-stats" class="form-hint"></span>
+                <span id="text-cell-cursor" class="txt-editor-cursor">Ln 1, Col 1</span>
+            </div>
+            <button id="text-cell-close" class="btn btn-secondary" type="button">Close</button>
+        </div>
+        <div class="text-cell-modal-body">
+            <div class="txt-editor-toolbar">
+                <div class="txt-editor-actions">
+                    <button id="text-cell-undo-btn" class="btn-mini" type="button" disabled title="Undo (Cmd/Ctrl+Z)">Undo</button>
+                    <button id="text-cell-redo-btn" class="btn-mini" type="button" disabled title="Redo (Cmd/Ctrl+Shift+Z / Ctrl+Y)">Redo</button>
+                    <span class="txt-toolbar-sep" aria-hidden="true"></span>
+                    <button id="text-cell-find-btn" class="btn-mini" type="button" title="Find (Cmd/Ctrl+F)">Find</button>
+                    <button id="text-cell-replace-btn" class="btn-mini" type="button" title="Find and Replace">Replace</button>
+                    <button id="text-cell-goto-btn" class="btn-mini" type="button" title="Go to Line">Go to Line</button>
+                    <span class="txt-toolbar-sep" aria-hidden="true"></span>
+                    <button id="text-cell-wrap-btn" class="btn-mini active" type="button" aria-pressed="true">Wrap</button>
+                    <button id="text-cell-linenums-btn" class="btn-mini active" type="button" aria-pressed="true">Line #</button>
+                    <div class="txt-tools-dropdown">
+                        <button id="text-cell-tools-btn" class="btn-mini" type="button" aria-haspopup="true" aria-expanded="false">Tools ▾</button>
+                        <div id="text-cell-tools-menu" class="txt-tools-menu hidden" role="menu">
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="upper">UPPERCASE</button>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="lower">lowercase</button>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="title">Title Case</button>
+                            <div class="txt-menu-sep" role="separator"></div>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="sort-asc">Sort Lines (A → Z)</button>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="sort-desc">Sort Lines (Z → A)</button>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="dedupe-lines">Remove Duplicate Lines</button>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="remove-blank-lines">Remove Blank Lines</button>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="trim-trailing">Trim Trailing Whitespace</button>
+                            <div class="txt-menu-sep" role="separator"></div>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="copy-all" data-readonly-ok="true">Copy All Text</button>
+                            <button type="button" class="txt-menu-item" role="menuitem" data-txt-action="download" data-readonly-ok="true">Download .txt</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div id="text-cell-find-bar" class="txt-find-bar hidden" role="region" aria-label="Find and Replace">
+                <div class="txt-find-row">
+                    <div class="txt-find-input-wrap">
+                        <input id="text-cell-find-input" class="txt-find-input" type="text" aria-label="Find text" placeholder="Find…">
+                        <div class="txt-find-flags">
+                            <button id="text-cell-find-case" class="txt-flag-btn" type="button" aria-pressed="false">Aa</button>
+                            <button id="text-cell-find-word" class="txt-flag-btn" type="button" aria-pressed="false">W</button>
+                            <button id="text-cell-find-regex" class="txt-flag-btn" type="button" aria-pressed="false">.*</button>
+                        </div>
+                    </div>
+                    <span id="text-cell-find-count" class="txt-find-count">No matches</span>
+                    <button id="text-cell-find-prev-btn" class="btn-mini" type="button">▲ Prev</button>
+                    <button id="text-cell-find-next-btn" class="btn-mini" type="button">▼ Next</button>
+                    <button id="text-cell-find-toggle-replace-btn" class="btn-mini" type="button" aria-expanded="false">Replace…</button>
+                    <button id="text-cell-find-close-btn" class="btn-mini" type="button">✕</button>
+                </div>
+                <div id="text-cell-replace-row" class="txt-find-row hidden">
+                    <div class="txt-find-input-wrap">
+                        <input id="text-cell-replace-input" class="txt-find-input" type="text" aria-label="Replace text" placeholder="Replace with…">
+                    </div>
+                    <label class="txt-find-scope-label">
+                        <input id="text-cell-replace-in-sel" type="checkbox">
+                        <span>In selection</span>
+                    </label>
+                    <button id="text-cell-replace-one-btn" class="btn-mini" type="button">Replace</button>
+                    <button id="text-cell-replace-all-btn" class="btn-mini" type="button">Replace All</button>
+                    <span id="text-cell-replace-status" class="form-hint"></span>
+                </div>
+            </div>
+
+            <div id="text-cell-goto-bar" class="txt-goto-bar hidden" role="region" aria-label="Go to Line">
+                <label class="txt-goto-label" for="text-cell-goto-input">Go to line[:column]</label>
+                <input id="text-cell-goto-input" class="txt-goto-input" type="text" placeholder="e.g. 25 or 25:8" aria-label="Line number">
+                <button id="text-cell-goto-submit-btn" class="btn-mini" type="button">Go</button>
+                <button id="text-cell-goto-close-btn" class="btn-mini" type="button">✕</button>
+                <span id="text-cell-goto-hint" class="form-hint"></span>
+            </div>
+
+            <div id="text-cell-surface" class="txt-editor-surface">
+                <div id="text-cell-gutter" class="txt-editor-gutter" aria-hidden="true"></div>
+                <div id="text-cell-stage" class="txt-editor-stage">
+                    <div id="text-cell-highlights" class="txt-editor-highlights" aria-hidden="true"></div>
+                    <textarea id="text-cell-textarea" class="txt-editor-textarea" aria-label="Cell text editor" spellcheck="false"></textarea>
+                </div>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <span id="text-cell-footer-hint" class="form-hint">Apply text changes to the form field (Cmd/Ctrl+S).</span>
+            <div class="modal-footer-actions">
+                <button id="text-cell-cancel-btn" class="btn btn-secondary" type="button">Cancel</button>
+                <button id="text-cell-apply-btn" class="btn btn-primary" type="button">Apply Edit</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Parameterized View Prompt Modal -->
+<div id="view-params-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="view-params-title">
+    <div class="modal-card modal-card-md">
+        <div class="modal-header">
+            <h3 id="view-params-title">View Parameters</h3>
+            <button id="view-params-close" class="btn btn-secondary" type="button">Cancel</button>
+        </div>
+        <div class="modal-form modal-scroll">
+            <p id="view-params-desc" class="form-hint"></p>
+            <div id="view-params-fields" class="view-params-fields"></div>
+            <div id="view-params-error" class="inline-status error hidden"></div>
+        </div>
+        <div class="modal-footer">
+            <span class="form-hint">Fill in parameter values and click Apply.</span>
+            <div class="modal-footer-actions">
+                <button id="view-params-cancel" class="btn btn-secondary" type="button">Cancel</button>
+                <button id="view-params-submit" class="btn btn-primary" type="button">Apply</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script type="module" src="app-runner.js"></script>
+</body>
+</html>

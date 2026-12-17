@@ -78,6 +78,13 @@ export const state = {
     dsWsTab: "workspaces",
     datasheetTypes: [],
     typesEditingName: null,
+    appEditingId: null,
+    appReleasingId: null,
+    appDeployTab: "local",
+    appUploadZipBase64: null,
+    appUploadFileName: "",
+    appEditorIcon: null,
+    appEditorIconSeed: 0,
     // Active per-view grid state preservation + Schema tabs + Lookup picker state
     viewStates: {}, // Record<fullViewKey, { sortSpecs, colFilters, globalFilter, showFilterRow, currentPageIndex, currentCursor, scrollTop, scrollLeft, activeCell, selectedRowIdx, selectedRowPks }>
     schemaModalTab: "structure",

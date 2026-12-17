@@ -188,6 +188,8 @@
 /**
  * @typedef {Object} FormsControllerDeps
  * @property {Record<string, any>} els
+ * @property {boolean} [appMode]
+ * @property {() => boolean} [isAppReadOnly]
  * @property {(url: string, options?: any) => Promise<any>} apiJson
  * @property {(data: any, status?: any) => string} formatApiErrorMessage
  * @property {() => any} getCellInfo

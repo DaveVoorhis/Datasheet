@@ -37,11 +37,14 @@ public final class CellUri {
     public static final String DATASHEETS_SEGMENT = "datasheets";
     public static final String VIEWS_SEGMENT = "views";
     public static final String FORMS_SEGMENT = "forms";
+    public static final String APPS_SEGMENT = "apps";
+    public static final String APPLICATIONS_SEGMENT = "applications";
     public static final String TYPES_SEGMENT = "types";
     public static final String REST_PREFIX = "rest:";
     public static final String PROG_PREFIX = "prog:";
     public static final String FILE_PREFIX = "file:";
     public static final String FORM_PREFIX = "form:";
+    public static final String APP_PREFIX = "app:";
 
     private final String cellId;
     private final List<String> segments;
@@ -231,6 +234,28 @@ public final class CellUri {
         return new CellUri(cellId, List.of(FORMS_SEGMENT, formId.trim()), Collections.emptyMap());
     }
 
+    public static CellUri forApplications(String cellId) {
+        return new CellUri(cellId, List.of(APPLICATIONS_SEGMENT), Collections.emptyMap());
+    }
+
+    public static CellUri forApp(String cellId, String appId) {
+        return forApp(cellId, appId, Collections.emptyMap());
+    }
+
+    public static CellUri forApp(String cellId, String appId, Map<String, String> queryParams) {
+        if (appId == null || appId.isBlank()) {
+            throw new IllegalArgumentException("Application ID must not be blank");
+        }
+        String trimmed = appId.trim();
+        if (trimmed.toLowerCase().startsWith(APP_PREFIX)) {
+            trimmed = trimmed.substring(APP_PREFIX.length()).trim();
+        }
+        if (trimmed.isBlank()) {
+            throw new IllegalArgumentException("Application ID must not be blank");
+        }
+        return new CellUri(cellId, List.of(APPS_SEGMENT, trimmed), queryParams);
+    }
+
     public boolean isEndpointUri() {
         return !segments.isEmpty() && ENDPOINTS_SEGMENT.equalsIgnoreCase(segments.getFirst());
     }
@@ -253,6 +278,32 @@ public final class CellUri {
 
     public String getFormId() {
         return isFormUri() && segments.size() >= 2 ? segments.get(1) : null;
+    }
+
+    public boolean isAppUri() {
+        if (segments.isEmpty()) {
+            return false;
+        }
+        String first = segments.getFirst();
+        return APPS_SEGMENT.equalsIgnoreCase(first)
+                || APPLICATIONS_SEGMENT.equalsIgnoreCase(first)
+                || first.toLowerCase().startsWith(APP_PREFIX);
+    }
+
+    public String getAppId() {
+        if (segments.isEmpty()) {
+            return null;
+        }
+        String first = segments.getFirst();
+        if (first.toLowerCase().startsWith(APP_PREFIX)) {
+            String stripped = first.substring(APP_PREFIX.length()).trim();
+            return stripped.isEmpty() ? null : stripped;
+        }
+        if ((APPS_SEGMENT.equalsIgnoreCase(first) || APPLICATIONS_SEGMENT.equalsIgnoreCase(first))
+                && segments.size() >= 2) {
+            return segments.get(1);
+        }
+        return null;
     }
 
     public boolean isTypeUri() {

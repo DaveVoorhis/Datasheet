@@ -1,0 +1,701 @@
+package org.reldb.datasheet.cell.engine.app;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.cell.engine.CellEngineServer;
+import org.reldb.datasheet.cell.engine.api.JsonSupport;
+import org.reldb.datasheet.cell.engine.config.CellConfig;
+import org.reldb.datasheet.cell.engine.datasheet.DatasheetManager;
+import org.reldb.datasheet.cell.engine.datasheet.DatasheetManifest;
+import org.reldb.datasheet.cell.engine.form.FormDefinition;
+import org.reldb.datasheet.cell.engine.form.FormService;
+import org.reldb.datasheet.cell.sdk.CellUri;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.stream.Stream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
+
+/**
+ * Packages Datasheet applications into portable {@code .dsapp.zip} deployment bundles
+ * and self-contained standalone runnable archives (with bundled Cell Engine JAR), and
+ * deploys bundles locally or pushes them into remote Cell Engines.
+ */
+@Slf4j
+@RequiredArgsConstructor
+public class ApplicationPackageService {
+
+    public static final String MODE_MERGE_ACTIVE = "MERGE_ACTIVE";
+    public static final String MODE_DATASHEET = "DATASHEET";
+
+    public record BundlePackage(
+            String fileName,
+            byte[] zipBytes,
+            ApplicationBundleManifest manifest,
+            ApplicationService.ReleaseResult release) {
+
+        public BundlePackage(String fileName, byte[] zipBytes, ApplicationBundleManifest manifest) {
+            this(fileName, zipBytes, manifest, null);
+        }
+    }
+
+    public record StandalonePackage(
+            String fileName,
+            byte[] zipBytes,
+            ApplicationBundleManifest manifest,
+            ApplicationService.ReleaseResult release) {
+
+        public StandalonePackage(String fileName, byte[] zipBytes, ApplicationBundleManifest manifest) {
+            this(fileName, zipBytes, manifest, null);
+        }
+    }
+
+    public record DeployOptions(
+            String mode,
+            String appIdOverride,
+            String targetDatasheetId,
+            boolean overwrite,
+            boolean activate) {
+
+        public String normalizedMode() {
+            if (mode == null || mode.isBlank()) {
+                return MODE_MERGE_ACTIVE;
+            }
+            String upper = mode.trim().toUpperCase(Locale.ROOT);
+            if (!MODE_MERGE_ACTIVE.equals(upper) && !MODE_DATASHEET.equals(upper)) {
+                throw new IllegalArgumentException(
+                        "Unsupported deployment mode '" + mode + "' (expected MERGE_ACTIVE or DATASHEET)");
+            }
+            return upper;
+        }
+    }
+
+    private final CellConfig config;
+    private final DatasheetManager datasheetManager;
+    private final ApplicationCatalog applicationCatalog;
+    private final ApplicationService applicationService;
+    private final FormService formService;
+
+    public BundlePackage exportBundleZip(String appId, boolean redactSecrets) throws IOException {
+        return exportBundleZip(appId, redactSecrets, null, null, false);
+    }
+
+    public BundlePackage exportBundleZip(
+            String appId,
+            boolean redactSecrets,
+            String requestedBump,
+            String releaseNotes,
+            boolean forceBump) throws IOException {
+        Optional<ApplicationService.ReleaseResult> relOpt = applicationService.maybeAutoReleaseForArtifact(
+                appId, requestedBump, releaseNotes, "bundle", null, forceBump);
+        ApplicationDefinition app = relOpt
+                .map(ApplicationService.ReleaseResult::application)
+                .orElseGet(() -> applicationService.getApplication(appId));
+        return exportBundleZipInternal(app, redactSecrets, relOpt.orElse(null));
+    }
+
+    private BundlePackage exportBundleZipInternal(
+            ApplicationDefinition app,
+            boolean redactSecrets,
+            ApplicationService.ReleaseResult release) throws IOException {
+        datasheetManager.checkpointActiveDatasources();
+        DatasheetManifest activeManifest = datasheetManager.persistActive();
+        DatasheetManifest exportedManifest = redactSecrets ? activeManifest.redactedCopy() : activeManifest;
+        ApplicationService.ResolvedApplicationForms resolved = applicationService.resolveApplicationForms(app);
+
+        ApplicationBundleManifest bundleManifest = new ApplicationBundleManifest(
+                ApplicationBundleManifest.CURRENT_FORMAT_VERSION,
+                Instant.now().toString(),
+                config.cellId(),
+                activeManifest.id(),
+                activeManifest.name(),
+                redactSecrets,
+                resolved.includedFormIds(),
+                app);
+
+        Path activeDataDir = datasheetManager.getActiveDataDir().toAbsolutePath().normalize();
+        String bundleJson = JsonSupport.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(bundleManifest);
+        String datasheetJson = JsonSupport.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(exportedManifest);
+
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(65536);
+        try (ZipOutputStream zos = new ZipOutputStream(baos, StandardCharsets.UTF_8)) {
+            writeZipString(zos, "application.json", bundleJson);
+            writeZipString(zos, "datasheet/manifest.json", datasheetJson);
+            if (app.hasIcon()) {
+                ApplicationIconSupport.ParsedIcon parsedIcon = ApplicationIconSupport.parseDataUri(app.icon());
+                String ext = ApplicationIconSupport.extensionForMime(parsedIcon.mimeType());
+                writeZipBytes(zos, "icon." + ext, parsedIcon.bytes());
+                if (!"png".equals(ext)) {
+                    Optional<byte[]> pngIcon = ApplicationIconSupport.rasterizeToPng(
+                            app.icon(), ApplicationIconSupport.DEFAULT_PNG_SIZE);
+                    if (pngIcon.isPresent()) {
+                        writeZipBytes(zos, "icon.png", pngIcon.get());
+                    }
+                }
+                if (!"ico".equals(ext)) {
+                    Optional<byte[]> icoIcon = ApplicationIconSupport.rasterizeToIco(app.icon());
+                    if (icoIcon.isPresent()) {
+                        writeZipBytes(zos, "icon.ico", icoIcon.get());
+                    }
+                }
+            }
+            copyDirectoryIntoZip(activeDataDir, zos);
+        }
+
+        String fileName = sanitizeSlug(app.id()) + "-" + sanitizeSlug(app.version()) + ".dsapp.zip";
+        return new BundlePackage(fileName, baos.toByteArray(), bundleManifest, release);
+    }
+
+    public StandalonePackage exportStandaloneZip(String appId, boolean redactSecrets) throws IOException {
+        return exportStandaloneZip(appId, redactSecrets, null, null, false);
+    }
+
+    public StandalonePackage exportStandaloneZip(
+            String appId,
+            boolean redactSecrets,
+            String requestedBump,
+            String releaseNotes,
+            boolean forceBump) throws IOException {
+        Path engineJar = resolveEngineJar();
+        Optional<ApplicationService.ReleaseResult> relOpt = applicationService.maybeAutoReleaseForArtifact(
+                appId, requestedBump, releaseNotes, "standalone", null, forceBump);
+        ApplicationDefinition app = relOpt
+                .map(ApplicationService.ReleaseResult::application)
+                .orElseGet(() -> applicationService.getApplication(appId));
+        BundlePackage bundle = exportBundleZipInternal(app, redactSecrets, relOpt.orElse(null));
+
+        String slug = sanitizeSlug(app.id());
+        String ver = sanitizeSlug(app.version());
+        String rootPrefix = slug + "-" + ver + "/";
+        String fileName = slug + "-" + ver + "-standalone.zip";
+
+        String bundleJson = JsonSupport.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(bundle.manifest());
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(131072);
+        try (ZipOutputStream zos = new ZipOutputStream(baos, StandardCharsets.UTF_8)) {
+            writeZipString(zos, rootPrefix + "application.json", bundleJson);
+            writeZipFile(zos, rootPrefix + "lib/datasheet-engine.jar", engineJar);
+            writeZipString(zos, rootPrefix + "lib/seed-data/application.json", bundleJson);
+
+            // Re-use the datasheet and icon entries from the generated bundle under lib/seed-data/
+            try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(bundle.zipBytes()), StandardCharsets.UTF_8)) {
+                ZipEntry entry;
+                while ((entry = zis.getNextEntry()) != null) {
+                    if (!entry.isDirectory()
+                            && (entry.getName().startsWith("datasheet/") || entry.getName().startsWith("icon."))) {
+                        zos.putNextEntry(new ZipEntry(rootPrefix + "lib/seed-data/" + entry.getName()));
+                        zis.transferTo(zos);
+                        zos.closeEntry();
+                    }
+                    zis.closeEntry();
+                }
+            }
+
+            writeZipString(zos, rootPrefix + "run.sh", buildUnixLauncher(app, false));
+            writeZipString(zos, rootPrefix + "run-server.sh", buildUnixLauncher(app, true));
+            writeZipString(zos, rootPrefix + "run.cmd", buildWindowsLauncher(app, false));
+            writeZipString(zos, rootPrefix + "run-server.cmd", buildWindowsLauncher(app, true));
+            writeZipString(zos, rootPrefix + "README.txt", buildStandaloneReadme(app, bundle.manifest()));
+        }
+
+        return new StandalonePackage(fileName, baos.toByteArray(), bundle.manifest(), relOpt.orElse(null));
+    }
+
+    public Map<String, Object> deployBundle(byte[] zipBytes, DeployOptions rawOptions) throws IOException {
+        if (zipBytes == null || zipBytes.length == 0) {
+            throw new IllegalArgumentException("Deployment bundle payload must not be empty");
+        }
+        Path tempZip = Files.createTempFile("dsapp-upload-", ".zip");
+        try {
+            Files.write(tempZip, zipBytes);
+            return deployBundleFile(tempZip, rawOptions);
+        } finally {
+            Files.deleteIfExists(tempZip);
+        }
+    }
+
+    public Map<String, Object> deployBundleFile(Path bundlePath, DeployOptions rawOptions) throws IOException {
+        if (bundlePath == null || !Files.exists(bundlePath)) {
+            throw new IllegalArgumentException("Application bundle does not exist: " + bundlePath);
+        }
+        DeployOptions options = rawOptions != null
+                ? rawOptions
+                : new DeployOptions(MODE_MERGE_ACTIVE, null, null, false, false);
+
+        if (Files.isDirectory(bundlePath)) {
+            return deployFromExtractedDirectory(bundlePath, options);
+        }
+
+        Path extractDir = Files.createTempDirectory("dsapp-deploy-");
+        try {
+            unzipSafely(bundlePath, extractDir);
+            return deployFromExtractedDirectory(extractDir, options);
+        } finally {
+            deleteDirectoryQuietly(extractDir);
+        }
+    }
+
+    public Map<String, Object> deployInline(
+            ApplicationDefinition rawApp,
+            List<FormDefinition> forms,
+            DeployOptions rawOptions) {
+        if (rawApp == null) {
+            throw new IllegalArgumentException("Application definition must not be null");
+        }
+        DeployOptions options = rawOptions != null
+                ? rawOptions
+                : new DeployOptions(MODE_MERGE_ACTIVE, null, null, false, false);
+        ApplicationDefinition app = (options.appIdOverride() != null && !options.appIdOverride().isBlank())
+                ? rawApp.withId(options.appIdOverride().trim())
+                : rawApp;
+
+        if (applicationCatalog.contains(app.id()) && !options.overwrite()) {
+            throw new IllegalStateException("Application already exists: " + app.id());
+        }
+        if (forms != null && !forms.isEmpty()) {
+            formService.saveForms(forms);
+        }
+        ApplicationDefinition saved = applicationService.saveApplication(app);
+        DatasheetManifest active = datasheetManager.persistActive();
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("status", "deployed");
+        out.put("mode", MODE_MERGE_ACTIVE);
+        out.put("datasheetId", active.id());
+        out.put("application", saved);
+        out.put("launchPath", "/apps/" + saved.id());
+        out.put("uri", CellUri.forApp(config.cellId(), saved.id()).toString());
+        return out;
+    }
+
+    public Map<String, Object> deployToRemoteCell(
+            String appId,
+            String targetCellUrl,
+            String bearerToken,
+            DeployOptions rawOptions,
+            boolean redactSecrets) throws IOException, InterruptedException {
+        return deployToRemoteCell(appId, targetCellUrl, bearerToken, rawOptions, redactSecrets, null, null, false);
+    }
+
+    public Map<String, Object> deployToRemoteCell(
+            String appId,
+            String targetCellUrl,
+            String bearerToken,
+            DeployOptions rawOptions,
+            boolean redactSecrets,
+            String requestedBump,
+            String releaseNotes,
+            boolean forceBump) throws IOException, InterruptedException {
+        if (targetCellUrl == null || targetCellUrl.isBlank()) {
+            throw new IllegalArgumentException("targetCellUrl must not be blank");
+        }
+        DeployOptions options = rawOptions != null
+                ? rawOptions
+                : new DeployOptions(MODE_MERGE_ACTIVE, null, null, false, true);
+        String normalizedTarget = targetCellUrl.trim();
+        Optional<ApplicationService.ReleaseResult> relOpt = applicationService.maybeAutoReleaseForArtifact(
+                appId, requestedBump, releaseNotes, "deploy_remote", normalizedTarget, forceBump);
+        ApplicationDefinition app = relOpt
+                .map(ApplicationService.ReleaseResult::application)
+                .orElseGet(() -> applicationService.getApplication(appId));
+        BundlePackage bundle = exportBundleZipInternal(app, redactSecrets, relOpt.orElse(null));
+
+        String base = normalizedTarget.replaceAll("/+$", "");
+        StringBuilder url = new StringBuilder(base).append("/api/v1/applications/deploy?mode=")
+                .append(encodeParam(options.normalizedMode()))
+                .append("&overwrite=").append(options.overwrite())
+                .append("&activate=").append(options.activate());
+        if (options.appIdOverride() != null && !options.appIdOverride().isBlank()) {
+            url.append("&appId=").append(encodeParam(options.appIdOverride().trim()));
+        }
+        if (options.targetDatasheetId() != null && !options.targetDatasheetId().isBlank()) {
+            url.append("&targetDatasheetId=").append(encodeParam(options.targetDatasheetId().trim()));
+        }
+
+        HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(URI.create(url.toString()))
+                .timeout(Duration.ofSeconds(60))
+                .header("Content-Type", "application/zip")
+                .header("Accept", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(bundle.zipBytes()));
+        if (bearerToken != null && !bearerToken.isBlank()) {
+            String tok = bearerToken.trim();
+            reqBuilder.header("Authorization", tok.regionMatches(true, 0, "Bearer ", 0, 7) ? tok : "Bearer " + tok);
+        }
+
+        try (HttpClient http = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .build()) {
+            HttpResponse<String> resp = http.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+                throw new IllegalStateException(
+                        "Remote Cell deployment failed with HTTP " + resp.statusCode() + ": " + resp.body());
+            }
+            Map<String, Object> parsed = JsonSupport.MAPPER.readValue(resp.body(), new TypeReference<>() {});
+            Map<String, Object> out = new LinkedHashMap<>(parsed);
+            out.put("targetCellUrl", base);
+            out.put("bundleFileName", bundle.fileName());
+            out.put("version", app.version());
+            out.put("versionBumped", relOpt.map(ApplicationService.ReleaseResult::versionBumped).orElse(false));
+            relOpt.ifPresent(r -> out.put("release", r.release()));
+            return out;
+        }
+    }
+
+    private Map<String, Object> deployFromExtractedDirectory(Path extractDir, DeployOptions options) throws IOException {
+        Path bundleRoot = locateBundleRoot(extractDir);
+        Path appJsonPath = bundleRoot.resolve("application.json");
+        if (!Files.isRegularFile(appJsonPath)) {
+            throw new IllegalArgumentException("Bundle is missing application.json");
+        }
+
+        ApplicationDefinition app = readApplicationFromManifestFile(appJsonPath);
+        if (options.appIdOverride() != null && !options.appIdOverride().isBlank()) {
+            app = app.withId(options.appIdOverride().trim());
+        }
+
+        Path datasheetDir = bundleRoot.resolve("datasheet");
+        Path manifestFile = datasheetDir.resolve("manifest.json");
+        DatasheetManifest incomingManifest = Files.isRegularFile(manifestFile)
+                ? JsonSupport.MAPPER.readValue(manifestFile.toFile(), DatasheetManifest.class)
+                : null;
+
+        String mode = options.normalizedMode();
+        if (MODE_DATASHEET.equals(mode)) {
+            if (!Files.isDirectory(datasheetDir) || incomingManifest == null) {
+                throw new IllegalArgumentException(
+                        "DATASHEET deployment mode requires datasheet/manifest.json inside the bundle");
+            }
+            String targetDsId = (options.targetDatasheetId() != null && !options.targetDatasheetId().isBlank())
+                    ? options.targetDatasheetId().trim()
+                    : sanitizeSlug("app-" + app.id());
+            DatasheetManifest installed = datasheetManager.installDatasheetFromDirectory(
+                    datasheetDir, targetDsId, app, options.overwrite(), options.activate());
+            log.info("Deployed application '{}' as isolated datasheet '{}' (activate={})",
+                    app.id(), installed.id(), options.activate());
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("status", "deployed");
+            out.put("mode", MODE_DATASHEET);
+            out.put("datasheetId", installed.id());
+            out.put("activated", options.activate());
+            out.put("application", app);
+            out.put("launchPath", "/apps/" + app.id());
+            out.put("uri", CellUri.forApp(config.cellId(), app.id()).toString());
+            return out;
+        }
+
+        DatasheetManifest merged = datasheetManager.mergeDatasheetDirectory(
+                Files.isDirectory(datasheetDir) ? datasheetDir : null,
+                incomingManifest,
+                options.overwrite(),
+                app);
+        ApplicationDefinition saved = applicationService.getApplication(app.id());
+        log.info("Deployed application '{}' into active datasheet '{}'", saved.id(), merged.id());
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("status", "deployed");
+        out.put("mode", MODE_MERGE_ACTIVE);
+        out.put("datasheetId", merged.id());
+        out.put("application", saved);
+        out.put("launchPath", "/apps/" + saved.id());
+        out.put("uri", CellUri.forApp(config.cellId(), saved.id()).toString());
+        return out;
+    }
+
+    public static ApplicationDefinition readApplicationFromManifestFile(Path appJsonPath) throws IOException {
+        var tree = JsonSupport.MAPPER.readTree(appJsonPath.toFile());
+        if (tree.has("application") && tree.get("application").isObject()) {
+            ApplicationBundleManifest bundle = JsonSupport.MAPPER.treeToValue(tree, ApplicationBundleManifest.class);
+            return bundle.application();
+        }
+        return JsonSupport.MAPPER.treeToValue(tree, ApplicationDefinition.class);
+    }
+
+    /**
+     * Resolves the shaded Cell Engine JAR for bundling inside standalone application packages.
+     */
+    public Path resolveEngineJar() {
+        String explicit = System.getProperty("datasheet.engine.jar");
+        if (explicit == null || explicit.isBlank()) {
+            explicit = System.getenv("DATASHEET_ENGINE_JAR");
+        }
+        if (explicit != null && !explicit.isBlank()) {
+            Path p = Path.of(explicit.trim()).toAbsolutePath().normalize();
+            if (Files.isRegularFile(p)) {
+                return p;
+            }
+        }
+
+        Path codeSourcePath = resolveCodeSourcePath();
+        if (codeSourcePath != null && Files.isRegularFile(codeSourcePath)
+                && codeSourcePath.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar")) {
+            return codeSourcePath;
+        }
+
+        Optional<Path> found = searchForShadedJar(
+                codeSourcePath != null ? codeSourcePath.getParent() : null,
+                Path.of("engine", "target"),
+                Path.of("target"),
+                Path.of("..", "engine", "target"));
+        if (found.isPresent()) {
+            return found.get();
+        }
+
+        throw new IllegalStateException(
+                "Shaded Cell Engine JAR (datasheet-engine-*-all.jar) not found. "
+                        + "Build it with 'mvn -pl engine -am package -DskipTests' or set DATASHEET_ENGINE_JAR.");
+    }
+
+    private static Path resolveCodeSourcePath() {
+        try {
+            var cs = CellEngineServer.class.getProtectionDomain().getCodeSource();
+            if (cs != null && cs.getLocation() != null) {
+                return Path.of(cs.getLocation().toURI()).toAbsolutePath().normalize();
+            }
+        } catch (URISyntaxException | SecurityException ignored) {
+        }
+        return null;
+    }
+
+    private static Optional<Path> searchForShadedJar(Path... candidateDirs) {
+        for (Path dir : candidateDirs) {
+            if (dir == null) {
+                continue;
+            }
+            Path absDir = dir.toAbsolutePath().normalize();
+            if (!Files.isDirectory(absDir)) {
+                continue;
+            }
+            try (Stream<Path> stream = Files.list(absDir)) {
+                Optional<Path> match = stream
+                        .filter(Files::isRegularFile)
+                        .filter(p -> {
+                            String name = p.getFileName().toString();
+                            return name.startsWith("datasheet-engine-") && name.endsWith("-all.jar");
+                        })
+                        .sorted()
+                        .findFirst();
+                if (match.isPresent()) {
+                    return match;
+                }
+            } catch (IOException ignored) {
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static Path locateBundleRoot(Path extractDir) throws IOException {
+        if (Files.isRegularFile(extractDir.resolve("application.json"))) {
+            return extractDir;
+        }
+        Path seedCandidate = extractDir.resolve("lib").resolve("seed-data");
+        if (Files.isRegularFile(seedCandidate.resolve("application.json"))) {
+            return seedCandidate;
+        }
+        try (Stream<Path> children = Files.list(extractDir)) {
+            List<Path> dirs = children.filter(Files::isDirectory).toList();
+            if (dirs.size() == 1) {
+                Path only = dirs.getFirst();
+                if (Files.isRegularFile(only.resolve("application.json"))) {
+                    return only;
+                }
+                Path nestedSeed = only.resolve("lib").resolve("seed-data");
+                if (Files.isRegularFile(nestedSeed.resolve("application.json"))) {
+                    return nestedSeed;
+                }
+            }
+        }
+        return extractDir;
+    }
+
+    private static void unzipSafely(Path zipFile, Path targetDir) throws IOException {
+        Path normRoot = targetDir.toAbsolutePath().normalize();
+        Files.createDirectories(normRoot);
+        try (ZipInputStream zis = new ZipInputStream(Files.newInputStream(zipFile), StandardCharsets.UTF_8)) {
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                Path destPath = normRoot.resolve(entry.getName()).normalize();
+                if (!destPath.startsWith(normRoot)) {
+                    throw new IOException("Blocked unsafe ZIP entry outside target directory: " + entry.getName());
+                }
+                if (entry.isDirectory()) {
+                    Files.createDirectories(destPath);
+                } else {
+                    if (destPath.getParent() != null) {
+                        Files.createDirectories(destPath.getParent());
+                    }
+                    Files.copy(zis, destPath, StandardCopyOption.REPLACE_EXISTING);
+                }
+                zis.closeEntry();
+            }
+        }
+    }
+
+    private static void copyDirectoryIntoZip(Path rootDir, ZipOutputStream zos) throws IOException {
+        if (!Files.isDirectory(rootDir)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(rootDir)) {
+            for (Path p : walk.sorted().toList()) {
+                if (Files.isDirectory(p)) {
+                    continue;
+                }
+                Path relPath = rootDir.relativize(p);
+                String relUnix = relPath.toString().replace('\\', '/');
+                String fileName = p.getFileName().toString();
+                if ("manifest.json".equals(relUnix)
+                        || ".DS_Store".equals(fileName)
+                        || fileName.endsWith(".lock")
+                        || fileName.endsWith(".lck")) {
+                    continue;
+                }
+                writeZipFile(zos, "datasheet/" + relUnix, p);
+            }
+        }
+    }
+
+    private static void writeZipString(ZipOutputStream zos, String entryName, String content) throws IOException {
+        writeZipBytes(zos, entryName, content.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void writeZipBytes(ZipOutputStream zos, String entryName, byte[] content) throws IOException {
+        zos.putNextEntry(new ZipEntry(entryName));
+        zos.write(content);
+        zos.closeEntry();
+    }
+
+    private static void writeZipFile(ZipOutputStream zos, String entryName, Path file) throws IOException {
+        zos.putNextEntry(new ZipEntry(entryName));
+        try (InputStream in = Files.newInputStream(file)) {
+            in.transferTo(zos);
+        }
+        zos.closeEntry();
+    }
+
+    private static void deleteDirectoryQuietly(Path dir) {
+        if (dir == null || !Files.exists(dir)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(dir)) {
+            for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(p);
+            }
+        } catch (IOException ignored) {
+        }
+    }
+
+    private static String buildUnixLauncher(ApplicationDefinition app, boolean serverMode) {
+        String safeName = sanitizeShellDisplay(app.name());
+        String safeAppId = sanitizeShellToken(app.id());
+        String extraFlags = serverMode ? " --noopen --daemon" : "";
+        return """
+                #!/bin/sh
+                DIR="$(cd "$(dirname "$0")" && pwd)"
+                cd "$DIR" || exit 1
+                exec java --enable-native-access=ALL-UNNAMED -Dio.netty.noUnsafe=true -Dvertx.disableDnsResolver=true \\
+                  -Ddatasheet.packaged=true -Ddatasheet.app.name="%s" \\
+                  -Ddatasheet.seed.dir="$DIR/lib/seed-data" -Ddatasheet.bootstrap.demo=false \\
+                  -Ddatasheet.standalone.app="%s" \\
+                  -jar "$DIR/lib/datasheet-engine.jar" --app "%s"%s "$@"
+                """.formatted(safeName, safeAppId, safeAppId, extraFlags);
+    }
+
+    private static String buildWindowsLauncher(ApplicationDefinition app, boolean serverMode) {
+        String safeName = sanitizeBatchToken(app.name());
+        String safeAppId = sanitizeShellToken(app.id());
+        String extraFlags = serverMode ? " --noopen --daemon" : "";
+        return String.join("\r\n",
+                "@echo off",
+                "setlocal",
+                "cd /d \"%~dp0\"",
+                "java --enable-native-access=ALL-UNNAMED -Dio.netty.noUnsafe=true -Dvertx.disableDnsResolver=true "
+                        + "-Ddatasheet.packaged=true -Ddatasheet.app.name=\"" + safeName + "\" "
+                        + "-Ddatasheet.seed.dir=\"%~dp0lib\\seed-data\" -Ddatasheet.bootstrap.demo=false "
+                        + "-Ddatasheet.standalone.app=\"" + safeAppId + "\" "
+                        + "-jar \"%~dp0lib\\datasheet-engine.jar\" --app \"" + safeAppId + "\"" + extraFlags + " %*",
+                "endlocal",
+                "");
+    }
+
+    private static String buildStandaloneReadme(ApplicationDefinition app, ApplicationBundleManifest manifest) {
+        return """
+                %s (%s) — Standalone Datasheet Application
+                ======================================================================
+                Application ID: %s
+                Version:        %s
+                Home Form:      %s
+                Bundled Forms:  %s
+
+                This package contains a self-contained Datasheet Cell Engine and seeded
+                application data running in form-only standalone mode (no workbench/design
+                edit functionality).
+
+                Launch Interactive Desktop/Browser Mode:
+                  macOS / Linux:  sh ./run.sh
+                  Windows:        run.cmd
+
+                Launch Headless Server Mode:
+                  macOS / Linux:  sh ./run-server.sh --port 8080
+                  Windows:        run-server.cmd --port 8080
+
+                Requires Java 21 or newer on PATH.
+                """.formatted(
+                app.name(),
+                app.id(),
+                app.id(),
+                app.version(),
+                app.homeFormId(),
+                String.join(", ", manifest.includedFormIds()));
+    }
+
+    private static String sanitizeSlug(String raw) {
+        String cleaned = raw == null ? "" : raw.trim().replaceAll("[^A-Za-z0-9._-]+", "-");
+        return cleaned.isEmpty() ? "datasheet-app" : cleaned;
+    }
+
+    private static String sanitizeShellDisplay(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "Datasheet App";
+        }
+        return raw.trim().replaceAll("[\"`$\\\\\\r\\n]", "");
+    }
+
+    private static String sanitizeBatchToken(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "Datasheet App";
+        }
+        return raw.trim().replaceAll("[\"%!^&|<>\\r\\n]", "");
+    }
+
+    private static String sanitizeShellToken(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "app";
+        }
+        return raw.trim().replaceAll("[^A-Za-z0-9._-]", "-");
+    }
+
+    private static String encodeParam(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8);
+    }
+}

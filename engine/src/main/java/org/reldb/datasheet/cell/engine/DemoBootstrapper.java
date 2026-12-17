@@ -3,6 +3,10 @@ package org.reldb.datasheet.cell.engine;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.cell.engine.app.ApplicationDefinition;
+import org.reldb.datasheet.cell.engine.app.ApplicationIconSupport;
+import org.reldb.datasheet.cell.engine.app.ApplicationRelease;
+import org.reldb.datasheet.cell.engine.app.ApplicationService;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceConfig;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
@@ -1472,6 +1476,164 @@ public final class DemoBootstrapper {
                                 Map.of("endpointPath", "/endpoints/quotes/{{sku}}?qty={{qty}}&discount={{discount}}"))),
                         FormCell.widget(3, 1, FormWidget.button("Reset", "RESET"))),
                 Map.of()));
+    }
+
+    /**
+     * Seeds curated demo form-only Applications wrapping the demo forms.
+     *
+     * @return number of newly registered applications
+     */
+    public static int seedDemoApplications(ApplicationService applicationService) {
+        if (applicationService == null) {
+            return 0;
+        }
+        List<ApplicationDefinition> demoApps = List.of(
+                demoApplication(
+                        "operations-portal",
+                        "Operations Portal",
+                        "Form-only operational console for Orders, Inventory, Stock Search, Work Notes, and Quick Quotes",
+                        "1.0.0",
+                        "manual",
+                        List.of(new ApplicationRelease(
+                                "1.0.0", "2026-01-15T09:00:00Z",
+                                "Initial multi-form operations portal release", "release", null)),
+                        "order-entry-master-detail",
+                        List.of(
+                                "order-entry-master-detail",
+                                "inventory-manager-cb",
+                                "stock-search-view-form",
+                                "work-notes-form",
+                                "quick-quote-calculator"),
+                        true,
+                        false,
+                        new ApplicationIconSupport.IconSpec("badge", "rounded", "boxes", "OP", "#2563EB", "#06B6D4", null)),
+                demoApplication(
+                        "finance-console",
+                        "Finance Console",
+                        "Form-only console for Cost Center Budgets and Order Predicate Review",
+                        "1.0.0",
+                        "manual",
+                        List.of(new ApplicationRelease(
+                                "1.0.0", "2026-01-20T11:00:00Z",
+                                "Initial finance budgets and order predicate review console", "release", null)),
+                        "cost-center-budgets",
+                        List.of(
+                                "cost-center-budgets",
+                                "order-predicate-review"),
+                        true,
+                        false,
+                        new ApplicationIconSupport.IconSpec("badge", "rounded", "chart", "FC", "#059669", "#14B8A6", null)),
+                demoApplication(
+                        "warehouse-kiosk",
+                        "Warehouse Stock Kiosk",
+                        "Read-only floor kiosk for parametric stock lookup, inventory metrics, and warehouse hub cards",
+                        "1.2.0",
+                        "patch",
+                        List.of(
+                                new ApplicationRelease(
+                                        "1.0.0", "2026-01-18T08:00:00Z",
+                                        "Initial read-only floor stock lookup kiosk", "release", null),
+                                new ApplicationRelease(
+                                        "1.2.0", "2026-02-12T15:15:00Z",
+                                        "Added warehouse location hub card and stock capacity view", "bundle", null)),
+                        "stock-search-view-form",
+                        List.of(
+                                "stock-search-view-form",
+                                "inventory-manager-cb",
+                                "location-detail-subform"),
+                        true,
+                        true,
+                        new ApplicationIconSupport.IconSpec("glyph", "circle", "gauge", "WK", "#0284C7", "#38BDF8", null)),
+                demoApplication(
+                        "quote-calculator",
+                        "Quick Quote Tool",
+                        "Focused single-form quote estimator with live SKU lookup, sliders, and server pricing endpoint",
+                        "1.0.1",
+                        "patch",
+                        List.of(
+                                new ApplicationRelease(
+                                        "1.0.0", "2026-01-22T13:00:00Z",
+                                        "Initial standalone quick quote estimator", "release", null),
+                                new ApplicationRelease(
+                                        "1.0.1", "2026-02-05T16:45:00Z",
+                                        "Refined live /endpoints/quotes server calculation integration", "standalone", null)),
+                        "quick-quote-calculator",
+                        List.of("quick-quote-calculator"),
+                        false,
+                        false,
+                        new ApplicationIconSupport.IconSpec("glyph", "rounded", "calculator", "QQ", "#7C3AED", "#EC4899", null)),
+                demoApplication(
+                        "work-notes-desk",
+                        "Work Notes Desk",
+                        "Operational task tracker backed by the programmatic WorkNotes datasource and Orders reference form",
+                        "1.1.0",
+                        "minor",
+                        List.of(
+                                new ApplicationRelease(
+                                        "1.0.0", "2026-01-25T10:00:00Z",
+                                        "Initial programmatic Work Notes task tracker", "release", null),
+                                new ApplicationRelease(
+                                        "1.1.0", "2026-02-14T09:30:00Z",
+                                        "Linked master-detail Orders form for fulfillment follow-ups", "release", null)),
+                        "work-notes-form",
+                        List.of(
+                                "work-notes-form",
+                                "order-entry-master-detail"),
+                        true,
+                        false,
+                        new ApplicationIconSupport.IconSpec("monogram", "square", "clipboard", "WN", "#D97706", "#F59E0B", null)));
+
+        int added = 0;
+        for (ApplicationDefinition app : demoApps) {
+            if (saveAppIfMissing(applicationService, app)) {
+                added++;
+            }
+        }
+        return added;
+    }
+
+    private static ApplicationDefinition demoApplication(
+            String id,
+            String name,
+            String description,
+            String version,
+            String versionBumpMode,
+            List<ApplicationRelease> releases,
+            String homeFormId,
+            List<String> formIds,
+            boolean showNavigation,
+            boolean readOnly,
+            ApplicationIconSupport.IconSpec iconSpec) {
+        String iconUri = ApplicationIconSupport.generateIcon(id, name, description, iconSpec).dataUri();
+        return new ApplicationDefinition(
+                id,
+                name,
+                description,
+                version,
+                homeFormId,
+                formIds,
+                showNavigation,
+                readOnly,
+                Map.of(),
+                iconUri,
+                versionBumpMode,
+                version,
+                releases,
+                null,
+                null);
+    }
+
+    private static boolean saveAppIfMissing(ApplicationService applicationService, ApplicationDefinition app) {
+        if (applicationService.findApplication(app.id()).isPresent()) {
+            return false;
+        }
+        try {
+            applicationService.saveApplication(app);
+            return true;
+        } catch (IllegalArgumentException e) {
+            log.debug("Skipped seeding demo application '{}': {}", app.id(), e.getMessage());
+            return false;
+        }
     }
 
     private static void saveIfMissing(FormService formService, FormDefinition form) {

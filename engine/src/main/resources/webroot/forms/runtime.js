@@ -695,8 +695,8 @@ export class FormRuntime {
             values: this.ctrl.runtimeState.values,
             originalValues: this.ctrl.runtimeState.baselineValues,
             schema: this.ctrl.runtimeState.schema,
-            readOnly: Boolean(form.readOnly),
-            allowTrackResize: true,
+            readOnly: Boolean(form.readOnly || this.ctrl.isAppReadOnly?.()),
+            allowTrackResize: !this.ctrl.isAppMode?.(),
             isNewRecord: this.ctrl.runtimeState.isNewRecord,
             recordIndex: this.ctrl.runtimeState.recordIndex,
             recordCount: this.ctrl.runtimeState.rows.length,
@@ -1116,56 +1116,62 @@ export class FormRuntime {
         const actionsGroup = document.createElement("div");
         actionsGroup.className = "form-runtime-nav-group";
 
-        const isWritable = !form.readOnly && this.isBoundSchemaWritable();
+        const appReadOnly = Boolean(this.ctrl.isAppReadOnly?.());
+        const isWritable = !appReadOnly && !form.readOnly && this.isBoundSchemaWritable();
 
-        const newBtn = document.createElement("button");
-        newBtn.type = "button";
-        newBtn.className = "btn-mini";
-        newBtn.textContent = "+ New Record";
-        newBtn.disabled = !isWritable;
-        newBtn.addEventListener("click", () => void this.ctrl.actions.handleFormAction("NEW"));
+        if (!appReadOnly) {
+            const newBtn = document.createElement("button");
+            newBtn.type = "button";
+            newBtn.className = "btn-mini";
+            newBtn.textContent = "+ New Record";
+            newBtn.disabled = !isWritable;
+            newBtn.addEventListener("click", () => void this.ctrl.actions.handleFormAction("NEW"));
 
-        const dupBtn = document.createElement("button");
-        dupBtn.id = "form-duplicate-record-btn";
-        dupBtn.type = "button";
-        dupBtn.className = "btn-mini";
-        dupBtn.textContent = "Duplicate";
-        dupBtn.title = "Clone current record into a new record";
-        dupBtn.disabled = !isWritable || isNew || rows.length === 0;
-        dupBtn.addEventListener("click", () => void this.ctrl.actions.handleFormAction("DUPLICATE"));
+            const dupBtn = document.createElement("button");
+            dupBtn.id = "form-duplicate-record-btn";
+            dupBtn.type = "button";
+            dupBtn.className = "btn-mini";
+            dupBtn.textContent = "Duplicate";
+            dupBtn.title = "Clone current record into a new record";
+            dupBtn.disabled = !isWritable || isNew || rows.length === 0;
+            dupBtn.addEventListener("click", () => void this.ctrl.actions.handleFormAction("DUPLICATE"));
 
-        const saveBtn = document.createElement("button");
-        saveBtn.type = "button";
-        saveBtn.className = "btn btn-primary";
-        saveBtn.textContent = isNew ? "Insert Record" : "Save Record";
-        saveBtn.disabled = !isWritable;
-        saveBtn.addEventListener("click", () => void this.ctrl.actions.handleFormAction("SUBMIT"));
+            const saveBtn = document.createElement("button");
+            saveBtn.type = "button";
+            saveBtn.className = "btn btn-primary";
+            saveBtn.textContent = isNew ? "Insert Record" : "Save Record";
+            saveBtn.disabled = !isWritable;
+            saveBtn.addEventListener("click", () => void this.ctrl.actions.handleFormAction("SUBMIT"));
 
-        const resetBtn = document.createElement("button");
-        resetBtn.type = "button";
-        resetBtn.className = "btn-mini";
-        resetBtn.textContent = "Reset";
-        resetBtn.addEventListener("click", () => void this.ctrl.actions.handleFormAction("RESET"));
+            const resetBtn = document.createElement("button");
+            resetBtn.type = "button";
+            resetBtn.className = "btn-mini";
+            resetBtn.textContent = "Reset";
+            resetBtn.addEventListener("click", () => void this.ctrl.actions.handleFormAction("RESET"));
 
-        const delBtn = document.createElement("button");
-        delBtn.type = "button";
-        delBtn.className = "btn-danger-mini";
-        delBtn.textContent = "Delete";
-        delBtn.disabled = !isWritable || isNew || rows.length === 0;
-        delBtn.addEventListener("click", () => void this.ctrl.actions.handleFormAction("DELETE"));
+            const delBtn = document.createElement("button");
+            delBtn.type = "button";
+            delBtn.className = "btn-danger-mini";
+            delBtn.textContent = "Delete";
+            delBtn.disabled = !isWritable || isNew || rows.length === 0;
+            delBtn.addEventListener("click", () => void this.ctrl.actions.handleFormAction("DELETE"));
 
-        actionsGroup.appendChild(newBtn);
-        actionsGroup.appendChild(dupBtn);
-        actionsGroup.appendChild(resetBtn);
-        actionsGroup.appendChild(delBtn);
-        actionsGroup.appendChild(saveBtn);
+            actionsGroup.appendChild(newBtn);
+            actionsGroup.appendChild(dupBtn);
+            actionsGroup.appendChild(resetBtn);
+            actionsGroup.appendChild(delBtn);
+            actionsGroup.appendChild(saveBtn);
+        }
 
         bar.appendChild(navGroup);
-        bar.appendChild(actionsGroup);
+        if (actionsGroup.childElementCount > 0) {
+            bar.appendChild(actionsGroup);
+        }
         return bar;
     }
 
     isBoundSchemaWritable() {
+        if (this.ctrl.isAppReadOnly?.()) return false;
         const form = this.ctrl.runtimeState.form;
         if (form?.readOnly) return false;
         const schema = this.ctrl.runtimeState.schema;

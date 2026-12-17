@@ -5,6 +5,8 @@ import lombok.Getter;
 import lombok.experimental.StandardException;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
+import org.reldb.datasheet.cell.engine.app.ApplicationPackageService;
+import org.reldb.datasheet.cell.engine.app.ApplicationService;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
 import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
@@ -185,6 +187,15 @@ public class McpServerService {
 
     public void setSubformQueryService(SubformQueryService subformQueryService) {
         this.toolRegistry.setSubformQueryService(subformQueryService);
+    }
+
+    public void setApplicationService(ApplicationService applicationService) {
+        this.toolRegistry.setApplicationService(applicationService);
+        this.resourceProvider.setApplicationService(applicationService);
+    }
+
+    public void setApplicationPackageService(ApplicationPackageService applicationPackageService) {
+        this.toolRegistry.setApplicationPackageService(applicationPackageService);
     }
 
     public DispatchResult handleJsonRpc(String rawBody) {

@@ -17,6 +17,13 @@ import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.engine.FrontendSessionTracker;
+import org.reldb.datasheet.cell.engine.app.ApplicationCatalog;
+import org.reldb.datasheet.cell.engine.app.ApplicationDefinition;
+import org.reldb.datasheet.cell.engine.app.ApplicationIconSupport;
+import org.reldb.datasheet.cell.engine.app.ApplicationPackageService;
+import org.reldb.datasheet.cell.engine.app.ApplicationSchemas;
+import org.reldb.datasheet.cell.engine.app.ApplicationService;
+import org.reldb.datasheet.cell.engine.app.ApplicationVersionSupport;
 import org.reldb.datasheet.cell.engine.catalog.AddColumnRequest;
 import org.reldb.datasheet.cell.engine.catalog.CreateTableRequest;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
@@ -126,6 +133,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -199,6 +207,12 @@ public class CellRouter {
     @Setter
     private volatile FormService formService;
     @Setter
+    private volatile ApplicationCatalog applicationCatalog;
+    @Setter
+    private volatile ApplicationService applicationService;
+    @Setter
+    private volatile ApplicationPackageService applicationPackageService;
+    @Setter
     private volatile FormCodeBehindService formCodeBehindService;
     @Setter
     private volatile FormViewWriteService formViewWriteService;
@@ -240,6 +254,13 @@ public class CellRouter {
         router.route("/api/*").handler(authPreHandler);
         router.route("/endpoints").handler(authPreHandler);
         router.route("/endpoints/*").handler(authPreHandler);
+
+        // --- Standalone Bundled Application Guard (blocks workbench/design/MCP routes) ---
+        if (config.standaloneAppId() != null) {
+            router.route("/api/*").handler(this::enforceStandaloneMode);
+            router.route("/mcp").handler(this::enforceStandaloneMode);
+            router.route("/mcp/*").handler(this::enforceStandaloneMode);
+        }
 
         // --- IAM Identity & Policy Administration ---
         router.get("/api/v1/iam/whoami").blockingHandler(blocking(this::handleIamWhoAmI), false);
@@ -481,6 +502,46 @@ public class CellRouter {
         router.put("/api/v1/forms/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdatePerFormRow), false);
         router.delete("/api/v1/forms/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleDeletePerFormRow), false);
 
+        // --- Standalone & Deployable Applications + Application Datasources Surface ---
+        router.get("/api/v1/applications").blockingHandler(blocking(this::handleListApplications), false);
+        router.get("/api/v1/applications/standalone").blockingHandler(blocking(this::handleGetStandaloneApplication), false);
+        router.post("/api/v1/applications").blockingHandler(blocking(this::handleCreateApplication), false);
+        router.post("/api/v1/applications/icon/generate").blockingHandler(blocking(this::handleGenerateAppIconPreview), false);
+        router.post("/api/v1/applications/deploy").blockingHandler(blocking(this::handleDeployApplication), false);
+        router.get("/api/v1/applications/tables").blockingHandler(blocking(this::handleListAppCatalogTables), false);
+        router.get("/api/v1/applications/tables/:table/schema").blockingHandler(blocking(this::handleAppCatalogSchema), false);
+        router.get("/api/v1/applications/tables/:table/rows").blockingHandler(blocking(this::handleListAppCatalogRows), false);
+        router.post("/api/v1/applications/tables/:table/rows").blockingHandler(blocking(this::handleInsertAppCatalogRow), false);
+        router.patch("/api/v1/applications/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdateAppCatalogRow), false);
+        router.put("/api/v1/applications/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdateAppCatalogRow), false);
+        router.delete("/api/v1/applications/tables/:table/rows/:pk").blockingHandler(blocking(this::handleDeleteAppCatalogRow), false);
+        router.get("/api/v1/applications/:id").blockingHandler(blocking(this::handleGetApplication), false);
+        router.put("/api/v1/applications/:id").blockingHandler(blocking(this::handleUpdateApplication), false);
+        router.patch("/api/v1/applications/:id").blockingHandler(blocking(this::handleUpdateApplication), false);
+        router.post("/api/v1/applications/:id/rename").blockingHandler(blocking(this::handleRenameApplication), false);
+        router.post("/api/v1/applications/:id/duplicate").blockingHandler(blocking(this::handleDuplicateApplication), false);
+        router.delete("/api/v1/applications/:id").blockingHandler(blocking(this::handleDeleteApplication), false);
+        router.get("/api/v1/applications/:id/icon").blockingHandler(blocking(this::handleGetAppIcon), false);
+        router.put("/api/v1/applications/:id/icon").blockingHandler(blocking(this::handleUploadAppIcon), false);
+        router.post("/api/v1/applications/:id/icon").blockingHandler(blocking(this::handleUploadAppIcon), false);
+        router.post("/api/v1/applications/:id/icon/generate").blockingHandler(blocking(this::handleGenerateAppIcon), false);
+        router.delete("/api/v1/applications/:id/icon").blockingHandler(blocking(this::handleDeleteAppIcon), false);
+        router.get("/api/v1/applications/:id/runtime").blockingHandler(blocking(this::handleGetApplicationRuntime), false);
+        router.post("/api/v1/applications/:id/release").blockingHandler(blocking(this::handleReleaseApplication), false);
+        router.get("/api/v1/applications/:id/releases").blockingHandler(blocking(this::handleListAppReleases), false);
+        router.get("/api/v1/applications/:id/package/bundle").blockingHandler(blocking(this::handleExportAppBundle), false);
+        router.post("/api/v1/applications/:id/package/bundle").blockingHandler(blocking(this::handleExportAppBundle), false);
+        router.get("/api/v1/applications/:id/package/standalone").blockingHandler(blocking(this::handleExportAppStandalone), false);
+        router.post("/api/v1/applications/:id/package/standalone").blockingHandler(blocking(this::handleExportAppStandalone), false);
+        router.post("/api/v1/applications/:id/deploy-remote").blockingHandler(blocking(this::handleDeployApplicationRemote), false);
+        router.get("/api/v1/applications/:id/tables").blockingHandler(blocking(this::handleListPerAppTables), false);
+        router.get("/api/v1/applications/:id/tables/:table/schema").blockingHandler(blocking(this::handlePerAppSchema), false);
+        router.get("/api/v1/applications/:id/tables/:table/rows").blockingHandler(blocking(this::handleListPerAppRows), false);
+        router.post("/api/v1/applications/:id/tables/:table/rows").blockingHandler(blocking(this::handleInsertPerAppRow), false);
+        router.patch("/api/v1/applications/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdatePerAppRow), false);
+        router.put("/api/v1/applications/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdatePerAppRow), false);
+        router.delete("/api/v1/applications/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleDeletePerAppRow), false);
+
         // --- System Datasource (cell:system) Surface ---
         router.get("/api/v1/system/tables").blockingHandler(blocking(this::handleListSystemTables), false);
         router.get("/api/v1/system/tables/:table/schema").blockingHandler(blocking(this::handleSystemTableSchema), false);
@@ -553,7 +614,7 @@ public class CellRouter {
         router.get("/mcp/sse").handler(mcpHttp::handleLegacySse);
         router.post("/mcp/messages").blockingHandler(mcpHttp::handleLegacyMessages, false);
 
-        // --- Dynamic Grid UI (Single Pane of Glass) ---
+        // --- Dynamic Grid UI & Form-Only Application Player ---
         Handler<RoutingContext> pageLoadNotifier = ctx -> {
             if (frontendTracker != null) {
                 frontendTracker.notePageLoad();
@@ -562,6 +623,31 @@ public class CellRouter {
         };
         router.get("/").handler(pageLoadNotifier);
         router.get("/index.html").handler(pageLoadNotifier);
+        router.get("/app.html").handler(pageLoadNotifier);
+        router.get("/apps/:appId").handler(pageLoadNotifier);
+        router.get("/apps/:appId/").handler(pageLoadNotifier);
+
+        if (config.standaloneAppId() != null) {
+            Handler<RoutingContext> serveStandaloneShell = this::serveAppPlayerHtml;
+            Handler<RoutingContext> serveMatchingStandaloneApp = ctx -> {
+                String requested = ctx.pathParam("appId");
+                if (requested != null && ApplicationDefinition.normalizeId(requested).equalsIgnoreCase(config.standaloneAppId())) {
+                    serveAppPlayerHtml(ctx);
+                } else {
+                    JsonSupport.sendError(ctx, 404, "Application not found in standalone mode: " + requested);
+                }
+            };
+            router.get("/").handler(serveStandaloneShell);
+            router.get("/index.html").handler(serveStandaloneShell);
+            router.get("/app.html").handler(serveStandaloneShell);
+            router.get("/apps/:appId").handler(serveMatchingStandaloneApp);
+            router.get("/apps/:appId/").handler(serveMatchingStandaloneApp);
+        } else {
+            Handler<RoutingContext> serveAppShell = this::serveAppPlayerHtml;
+            router.get("/app.html").handler(serveAppShell);
+            router.get("/apps/:appId").handler(serveAppShell);
+            router.get("/apps/:appId/").handler(serveAppShell);
+        }
         router.route("/*").handler(StaticHandler.create("webroot").setCachingEnabled(false));
 
         router.errorHandler(500, ctx -> {
@@ -730,6 +816,10 @@ public class CellRouter {
         info.put("programmaticDatasources", buildProgrammaticSummaries());
         info.put("fileDatasources", buildFileSummaries());
         info.put("forms", formCatalog != null ? formCatalog.listForms() : List.of());
+        info.put("applications", buildApplicationSummaries());
+        if (config.standaloneAppId() != null) {
+            info.put("standaloneAppId", config.standaloneAppId());
+        }
         info.put("datasourceRenames", datasheetManager.listDatasourceRenames());
         info.put("endpoints", endpointRegistry.listAll());
         info.put("openapiUrl", "/api/v1/endpoints/openapi.json");
@@ -5990,6 +6080,1047 @@ public class CellRouter {
             JsonSupport.sendError(ctx, code, e.getMessage());
         } catch (IllegalStateException e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    // ==================== Standalone Mode Guard & HTML Shell ====================
+
+    private void serveAppPlayerHtml(RoutingContext ctx) {
+        String resourcePath = "webroot/app.html";
+        try (var in = CellRouter.class.getClassLoader().getResourceAsStream(resourcePath)) {
+            if (in == null) {
+                JsonSupport.sendError(ctx, 404, "Web resource not found: " + resourcePath);
+                return;
+            }
+            byte[] bytes = in.readAllBytes();
+            ctx.response()
+                    .setStatusCode(200)
+                    .putHeader("Content-Type", "text/html; charset=utf-8")
+                    .putHeader("Cache-Control", "no-cache, no-store, must-revalidate")
+                    .end(Buffer.buffer(bytes));
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, "Failed serving web resource: " + e.getMessage());
+        }
+    }
+
+    private void enforceStandaloneMode(RoutingContext ctx) {
+        String standaloneAppId = config.standaloneAppId();
+        if (standaloneAppId == null || standaloneAppId.isBlank()) {
+            ctx.next();
+            return;
+        }
+        String rawPath = ctx.normalizedPath();
+        String path = rawPath == null ? "/" : rawPath;
+        if (path.length() > 1 && path.endsWith("/")) {
+            path = path.substring(0, path.length() - 1);
+        }
+        if (isStandaloneApiAllowed(path, ctx.request().method(), standaloneAppId)) {
+            ctx.next();
+            return;
+        }
+        JsonSupport.sendJson(ctx, 403, Map.of(
+                "error", "Operation not permitted in standalone application mode",
+                "code", "STANDALONE_APP_MODE",
+                "standaloneAppId", standaloneAppId));
+    }
+
+    private boolean isStandaloneApiAllowed(String path, HttpMethod method, String standaloneAppId) {
+        String[] segs = java.util.Arrays.stream(path.split("/"))
+                .filter(s -> !s.isEmpty())
+                .toArray(String[]::new);
+        if (segs.length < 3 || !"api".equalsIgnoreCase(segs[0]) || !"v1".equalsIgnoreCase(segs[1])) {
+            return false;
+        }
+        boolean isGet = HttpMethod.GET.equals(method);
+        boolean isHead = HttpMethod.HEAD.equals(method);
+        boolean isPost = HttpMethod.POST.equals(method);
+        boolean ro = isStandaloneAppReadOnly(standaloneAppId);
+
+        String area = segs[2].toLowerCase();
+        return switch (area) {
+            case "health", "heartbeat" -> segs.length == 3 && (isGet || isHead);
+            case "frontend" -> segs.length == 4 && isPost
+                    && ("open".equalsIgnoreCase(segs[3]) || "close".equalsIgnoreCase(segs[3]));
+            case "iam" -> segs.length == 4 && isGet
+                    && ("status".equalsIgnoreCase(segs[3]) || "whoami".equalsIgnoreCase(segs[3]));
+            case "stream" -> segs.length == 4 && isGet && "events".equalsIgnoreCase(segs[3]);
+            case "ws" -> segs.length == 4 && isGet && "grid".equalsIgnoreCase(segs[3]);
+            case "applications" -> {
+                if (segs.length == 4 && isGet && "standalone".equalsIgnoreCase(segs[3])) {
+                    yield true;
+                }
+                if (segs.length == 5 && isGet && ("runtime".equalsIgnoreCase(segs[4]) || "icon".equalsIgnoreCase(segs[4]))) {
+                    yield ApplicationDefinition.normalizeId(urlDecode(segs[3])).equalsIgnoreCase(standaloneAppId);
+                }
+                if (isGet && segs.length >= 4 && "tables".equalsIgnoreCase(segs[3])) {
+                    yield true;
+                }
+                yield isGet && segs.length >= 5 && "tables".equalsIgnoreCase(segs[4])
+                        && ApplicationDefinition.normalizeId(urlDecode(segs[3])).equalsIgnoreCase(standaloneAppId);
+            }
+            case "forms" -> {
+                if (segs.length == 5 && isPost && "subforms".equalsIgnoreCase(segs[3]) && "query".equalsIgnoreCase(segs[4])) {
+                    yield true;
+                }
+                if (segs.length < 4) {
+                    yield false;
+                }
+                String formIdSeg = urlDecode(segs[3]);
+                if ("tables".equalsIgnoreCase(formIdSeg)
+                        || "related-tables".equalsIgnoreCase(formIdSeg)
+                        || "view-write-targets".equalsIgnoreCase(formIdSeg)
+                        || "generate".equalsIgnoreCase(formIdSeg)
+                        || "code-behind".equalsIgnoreCase(formIdSeg)
+                        || "subforms".equalsIgnoreCase(formIdSeg)) {
+                    yield false;
+                }
+                if (!isFormAllowedInStandalone(standaloneAppId, formIdSeg)) {
+                    yield false;
+                }
+                if (segs.length == 4) {
+                    yield isGet;
+                }
+                if (segs.length == 5) {
+                    if (isGet && "resolved-schema".equalsIgnoreCase(segs[4])) {
+                        yield true;
+                    }
+                    yield isPost && "events".equalsIgnoreCase(segs[4]);
+                }
+                if (segs.length == 6 && isPost) {
+                    if ("subforms".equalsIgnoreCase(segs[4]) && "query".equalsIgnoreCase(segs[5])) {
+                        yield true;
+                    }
+                    if (!ro && "records".equalsIgnoreCase(segs[4])
+                            && ("save".equalsIgnoreCase(segs[5]) || "delete".equalsIgnoreCase(segs[5]))) {
+                        yield true;
+                    }
+                }
+                yield false;
+            }
+            case "lookups" -> segs.length == 4 && "options".equalsIgnoreCase(segs[3]) && (isGet || isPost);
+            case "types" -> segs.length == 5 && isPost
+                    && ("validate".equalsIgnoreCase(segs[4]) || "format".equalsIgnoreCase(segs[4]));
+            case "views" -> {
+                if (segs.length == 5) {
+                    if (isGet && ("schema".equalsIgnoreCase(segs[4]) || "rows".equalsIgnoreCase(segs[4]))) {
+                        yield true;
+                    }
+                    if (isPost && "invoke".equalsIgnoreCase(segs[4])) {
+                        yield true;
+                    }
+                    yield !ro && isPost && "rows".equalsIgnoreCase(segs[4]);
+                }
+                yield segs.length == 6 && "rows".equalsIgnoreCase(segs[4]) && isBoundRowAccessAllowed(method, ro);
+            }
+            case "datasources", "ds", "programmatic", "files" ->
+                    isBoundTableRouteAllowed(segs, "tables", method, ro);
+            case "rest" ->
+                    isBoundTableRouteAllowed(segs, "resources", method, ro);
+            default -> false;
+        };
+    }
+
+    private static boolean isBoundTableRouteAllowed(String[] segs, String containerSeg, HttpMethod method, boolean ro) {
+        if (segs.length < 7 || !containerSeg.equalsIgnoreCase(segs[4])) {
+            return false;
+        }
+        String leaf = segs[6].toLowerCase();
+        if (segs.length == 7) {
+            if (HttpMethod.GET.equals(method)) {
+                return "schema".equals(leaf) || "rows".equals(leaf);
+            }
+            return !ro && HttpMethod.POST.equals(method) && "rows".equals(leaf);
+        }
+        return segs.length == 8 && "rows".equals(leaf) && isBoundRowAccessAllowed(method, ro);
+    }
+
+    private static boolean isBoundRowAccessAllowed(HttpMethod method, boolean ro) {
+        if (HttpMethod.GET.equals(method)) {
+            return true;
+        }
+        return !ro && (HttpMethod.PATCH.equals(method) || HttpMethod.PUT.equals(method) || HttpMethod.DELETE.equals(method));
+    }
+
+    private boolean isStandaloneAppReadOnly(String appId) {
+        if (applicationCatalog == null) {
+            return false;
+        }
+        return applicationCatalog.find(appId).map(ApplicationDefinition::isReadOnly).orElse(false);
+    }
+
+    private boolean isFormAllowedInStandalone(String appId, String requestedFormId) {
+        if (applicationService == null || applicationCatalog == null) {
+            return false;
+        }
+        Optional<ApplicationDefinition> appOpt = applicationCatalog.find(appId);
+        if (appOpt.isEmpty()) {
+            return false;
+        }
+        String norm = FormDefinition.normalizeId(requestedFormId);
+        ApplicationService.ResolvedApplicationForms resolved = applicationService.resolveApplicationForms(appOpt.get());
+        return resolved.allowedFormIds().stream().anyMatch(f -> f.equalsIgnoreCase(norm));
+    }
+
+    private static String urlDecode(String value) {
+        return URLDecoder.decode(value, StandardCharsets.UTF_8);
+    }
+
+    // ==================== Standalone & Deployable Applications ====================
+
+    private List<Map<String, Object>> buildApplicationSummaries() {
+        if (applicationService == null) {
+            return List.of();
+        }
+        return applicationService.listApplications().stream()
+                .map(this::toApplicationSummary)
+                .toList();
+    }
+
+    private Map<String, Object> toApplicationSummary(ApplicationDefinition app) {
+        Map<String, Object> item = JsonSupport.MAPPER.convertValue(app, new TypeReference<>() {});
+        item.put("launchPath", "/apps/" + app.id());
+        item.put("uri", CellUri.forApp(config.cellId(), app.id()).toString());
+        item.put("hasIcon", app.hasIcon());
+        item.put("iconUrl", app.hasIcon()
+                ? "/api/v1/applications/" + app.id() + "/icon?v=" + ApplicationIconSupport.shortHash(app.icon())
+                : null);
+        item.put("versionBumpMode", app.effectiveVersionBumpMode());
+        item.put("lastReleasedVersion", app.lastReleasedVersion());
+        item.put("releaseCount", app.releases().size());
+        item.put("nextVersions", ApplicationVersionSupport.previewNextVersions(
+                app.version(), app.lastReleasedVersion(), app.effectiveVersionBumpMode()));
+        return item;
+    }
+
+    private void handleListApplications(RoutingContext ctx) {
+        if (applicationService == null) {
+            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
+            return;
+        }
+        JsonSupport.sendJson(ctx, 200, Map.of("applications", buildApplicationSummaries()));
+    }
+
+    private void handleGetStandaloneApplication(RoutingContext ctx) {
+        if (config.standaloneAppId() == null) {
+            JsonSupport.sendJson(ctx, 200, Map.of("standaloneMode", false));
+            return;
+        }
+        if (applicationService == null) {
+            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
+            return;
+        }
+        try {
+            ApplicationDefinition app = applicationService.getApplication(config.standaloneAppId());
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("standaloneMode", true);
+            out.put("standaloneAppId", app.id());
+            out.put("application", toApplicationSummary(app));
+            JsonSupport.sendJson(ctx, 200, out);
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        }
+    }
+
+    private void handleGetApplication(RoutingContext ctx) {
+        if (applicationService == null) {
+            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        applicationService.findApplication(id).ifPresentOrElse(
+                app -> JsonSupport.sendJson(ctx, 200, toApplicationSummary(app)),
+                () -> JsonSupport.sendError(ctx, 404, "Application not found: " + id));
+    }
+
+    private void handleCreateApplication(RoutingContext ctx) {
+        if (applicationService == null) {
+            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
+            return;
+        }
+        try {
+            iamService.requireAdmin();
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            boolean overwrite = body.path("overwrite").asBoolean(false);
+            ApplicationDefinition incoming = JsonSupport.MAPPER.treeToValue(body, ApplicationDefinition.class);
+            if (applicationService.findApplication(incoming.id()).isPresent() && !overwrite) {
+                JsonSupport.sendError(ctx, 400, "Application already exists: " + incoming.id());
+                return;
+            }
+            ApplicationDefinition saved = applicationService.saveApplication(incoming);
+            datasheetManager.persistActive();
+            if (eventBus != null) {
+                eventBus.publish("APP_SAVED", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID, saved.id());
+            }
+            JsonSupport.sendJson(ctx, 201, Map.of("status", "created", "application", toApplicationSummary(saved)));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleUpdateApplication(RoutingContext ctx) {
+        if (applicationService == null) {
+            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            iamService.requireAdmin();
+            ApplicationDefinition existing = applicationService.getApplication(id);
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            ObjectNode merged = JsonSupport.MAPPER.valueToTree(existing);
+            if (body.isObject()) {
+                for (Map.Entry<String, JsonNode> entry : body.properties()) {
+                    if (!"newId".equals(entry.getKey()) && !"newName".equals(entry.getKey())) {
+                        merged.set(entry.getKey(), entry.getValue());
+                    }
+                }
+            }
+            merged.put("id", existing.id());
+            ApplicationDefinition incoming = JsonSupport.MAPPER.treeToValue(merged, ApplicationDefinition.class);
+            ApplicationDefinition saved = applicationService.saveApplication(incoming);
+            String newId = firstText(body, "newId");
+            if (newId != null && !ApplicationDefinition.normalizeId(newId).equals(saved.id())) {
+                saved = applicationService.renameApplication(saved.id(), newId);
+            }
+            datasheetManager.persistActive();
+            if (eventBus != null) {
+                eventBus.publish("APP_SAVED", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID, saved.id());
+            }
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "updated", "application", toApplicationSummary(saved)));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown application") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleRenameApplication(RoutingContext ctx) {
+        if (applicationService == null) {
+            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
+            return;
+        }
+        String oldId = ctx.pathParam("id");
+        try {
+            iamService.requireAdmin();
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String newId = firstText(body, "newId", "newName", "id");
+            if (newId == null || newId.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Missing required 'newId'");
+                return;
+            }
+            ApplicationDefinition renamed = applicationService.renameApplication(oldId, newId);
+            datasheetManager.persistActive();
+            if (eventBus != null) {
+                eventBus.publish("APP_RENAMED", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID, renamed.id());
+            }
+            JsonSupport.sendJson(ctx, 200, Map.of(
+                    "status", "renamed",
+                    "oldId", ApplicationDefinition.normalizeId(oldId),
+                    "newId", renamed.id(),
+                    "application", toApplicationSummary(renamed)));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown application") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleDuplicateApplication(RoutingContext ctx) {
+        if (applicationService == null) {
+            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
+            return;
+        }
+        String sourceId = ctx.pathParam("id");
+        try {
+            iamService.requireAdmin();
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String newId = firstText(body, "newId", "id");
+            if (newId == null || newId.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Missing required 'newId'");
+                return;
+            }
+            String newName = firstText(body, "name", "newName");
+            ApplicationDefinition duplicated = applicationService.duplicateApplication(sourceId, newId, newName);
+            datasheetManager.persistActive();
+            if (eventBus != null) {
+                eventBus.publish("APP_SAVED", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID, duplicated.id());
+            }
+            JsonSupport.sendJson(ctx, 201, Map.of("status", "created", "application", toApplicationSummary(duplicated)));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown application") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleDeleteApplication(RoutingContext ctx) {
+        if (applicationService == null) {
+            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            iamService.requireAdmin();
+            if (!applicationService.deleteApplication(id)) {
+                JsonSupport.sendError(ctx, 404, "Application not found: " + id);
+                return;
+            }
+            datasheetManager.persistActive();
+            if (eventBus != null) {
+                eventBus.publish("APP_DELETED", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID, ApplicationDefinition.normalizeId(id));
+            }
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "deleted", "id", ApplicationDefinition.normalizeId(id)));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        }
+    }
+
+    private void handleGetAppIcon(RoutingContext ctx) {
+        if (applicationService == null) {
+            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            ApplicationDefinition app = applicationService.getApplication(id);
+            String effectiveUri = app.icon();
+            if (effectiveUri == null && "auto".equalsIgnoreCase(ctx.queryParams().get("fallback"))) {
+                effectiveUri = ApplicationIconSupport.generateIcon(
+                        app.id(), app.name(), app.description(), null).dataUri();
+            }
+            if (effectiveUri == null || effectiveUri.isBlank()) {
+                JsonSupport.sendError(ctx, 404, "Application '" + app.id() + "' has no icon");
+                return;
+            }
+            ApplicationIconSupport.ParsedIcon parsed = ApplicationIconSupport.parseDataUri(effectiveUri);
+            String format = Optional.ofNullable(ctx.queryParams().get("format")).orElse("").trim().toLowerCase();
+            byte[] outBytes;
+            String outMime;
+            String etagSuffix;
+            if ("png".equals(format)) {
+                int size = ApplicationIconSupport.DEFAULT_PNG_SIZE;
+                String rawSize = ctx.queryParams().get("size");
+                if (rawSize != null && !rawSize.isBlank()) {
+                    try {
+                        size = Integer.parseInt(rawSize.trim());
+                    } catch (NumberFormatException e) {
+                        JsonSupport.sendError(ctx, 400, "Invalid icon PNG size: " + rawSize);
+                        return;
+                    }
+                }
+                int clamped = Math.clamp(size, 16, 1024);
+                Optional<byte[]> pngOpt = ApplicationIconSupport.rasterizeToPng(effectiveUri, clamped);
+                if (pngOpt.isEmpty()) {
+                    JsonSupport.sendError(ctx, 400,
+                            "Unable to convert stored icon format (" + parsed.mimeType() + ") to PNG");
+                    return;
+                }
+                outBytes = pngOpt.get();
+                outMime = ApplicationIconSupport.MIME_PNG;
+                etagSuffix = "-png-" + clamped;
+            } else if ("ico".equals(format)) {
+                Optional<byte[]> icoOpt = ApplicationIconSupport.rasterizeToIco(effectiveUri);
+                if (icoOpt.isEmpty()) {
+                    JsonSupport.sendError(ctx, 400,
+                            "Unable to convert stored icon format (" + parsed.mimeType() + ") to ICO");
+                    return;
+                }
+                outBytes = icoOpt.get();
+                outMime = ApplicationIconSupport.MIME_ICO;
+                etagSuffix = "-ico";
+            } else {
+                outBytes = parsed.bytes();
+                outMime = parsed.mimeType();
+                etagSuffix = "";
+            }
+
+            var resp = ctx.response()
+                    .setStatusCode(200)
+                    .putHeader("Content-Type", outMime)
+                    .putHeader("X-Content-Type-Options", "nosniff")
+                    .putHeader("Cache-Control", "no-cache")
+                    .putHeader("ETag", "\"" + ApplicationIconSupport.shortHash(effectiveUri) + etagSuffix + "\"");
+            if (ApplicationIconSupport.MIME_SVG.equalsIgnoreCase(outMime)) {
+                resp.putHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'");
+            }
+            resp.end(Buffer.buffer(outBytes));
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown application") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        }
+    }
+
+    private void handleUploadAppIcon(RoutingContext ctx) {
+        if (applicationService == null) {
+            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            iamService.requireAdmin();
+            applicationService.getApplication(id);
+            String contentType = Optional.ofNullable(ctx.request().getHeader("Content-Type")).orElse("").trim();
+            String lowerCt = contentType.toLowerCase();
+            String dataUri;
+            if (lowerCt.startsWith("image/") || lowerCt.startsWith("application/octet-stream")) {
+                Buffer buf = ctx.body().buffer();
+                byte[] rawBytes = buf == null ? new byte[0] : buf.getBytes();
+                dataUri = ApplicationIconSupport.fromRawBytes(rawBytes, contentType).dataUri();
+            } else {
+                JsonNode body = JsonSupport.readBodyTree(ctx);
+                String rawIcon = textOrNull(body, "icon");
+                String dataBase64 = textOrNull(body, "dataBase64");
+                if (rawIcon != null && !rawIcon.isBlank()) {
+                    dataUri = ApplicationIconSupport.normalizeAndValidateIconDataUri(rawIcon);
+                } else if (dataBase64 != null && !dataBase64.isBlank()) {
+                    byte[] rawBytes = Base64.getMimeDecoder().decode(dataBase64.trim());
+                    String mimeType = firstText(body, "mimeType", "contentType");
+                    dataUri = ApplicationIconSupport.fromRawBytes(rawBytes, mimeType).dataUri();
+                } else {
+                    JsonSupport.sendError(ctx, 400,
+                            "Expected binary image/* body or JSON containing 'icon' or 'dataBase64'");
+                    return;
+                }
+            }
+            ApplicationDefinition updated = applicationService.setApplicationIcon(id, dataUri);
+            datasheetManager.persistActive();
+            if (eventBus != null) {
+                eventBus.publish("APP_SAVED", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID, updated.id());
+            }
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "updated", "application", toApplicationSummary(updated)));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown application") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleGenerateAppIcon(RoutingContext ctx) {
+        if (applicationService == null) {
+            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            iamService.requireAdmin();
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            ApplicationIconSupport.IconSpec spec = parseIconSpec(body);
+            boolean apply = !body.has("apply") || body.path("apply").asBoolean(true);
+            ApplicationIconSupport.GeneratedIcon generated = applicationService.generateApplicationIcon(id, spec, apply);
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("status", apply ? "generated" : "preview");
+            out.put("icon", generated.dataUri());
+            out.put("mimeType", generated.mimeType());
+            out.put("sizeBytes", generated.bytes().length);
+            out.put("spec", generated.resolvedSpec());
+            if (apply) {
+                ApplicationDefinition updated = applicationService.getApplication(id);
+                datasheetManager.persistActive();
+                if (eventBus != null) {
+                    eventBus.publish("APP_SAVED", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID, updated.id());
+                }
+                out.put("application", toApplicationSummary(updated));
+            }
+            JsonSupport.sendJson(ctx, 200, out);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown application") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleGenerateAppIconPreview(RoutingContext ctx) {
+        try {
+            iamService.requireAdmin();
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String appId = firstText(body, "id", "appId");
+            String name = textOrNull(body, "name");
+            String desc = textOrNull(body, "description");
+            ApplicationIconSupport.IconSpec spec = parseIconSpec(body);
+            ApplicationIconSupport.GeneratedIcon generated = ApplicationIconSupport.generateIcon(appId, name, desc, spec);
+            JsonSupport.sendJson(ctx, 200, Map.of(
+                    "icon", generated.dataUri(),
+                    "mimeType", generated.mimeType(),
+                    "sizeBytes", generated.bytes().length,
+                    "spec", generated.resolvedSpec()));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleDeleteAppIcon(RoutingContext ctx) {
+        if (applicationService == null) {
+            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            iamService.requireAdmin();
+            ApplicationDefinition updated = applicationService.clearApplicationIcon(id);
+            datasheetManager.persistActive();
+            if (eventBus != null) {
+                eventBus.publish("APP_SAVED", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID, updated.id());
+            }
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "deleted", "application", toApplicationSummary(updated)));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown application") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        }
+    }
+
+    private ApplicationIconSupport.IconSpec parseIconSpec(JsonNode body) {
+        if (body == null || body.isNull() || !body.isObject()) {
+            return null;
+        }
+        return new ApplicationIconSupport.IconSpec(
+                textOrNull(body, "style"),
+                textOrNull(body, "shape"),
+                textOrNull(body, "symbol"),
+                textOrNull(body, "initials"),
+                textOrNull(body, "primaryColor"),
+                textOrNull(body, "secondaryColor"),
+                textOrNull(body, "seed"));
+    }
+
+    private void handleGetApplicationRuntime(RoutingContext ctx) {
+        if (applicationService == null) {
+            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            ApplicationDefinition app = applicationService.getApplication(id);
+            ApplicationService.ResolvedApplicationForms resolved = applicationService.resolveApplicationForms(app);
+            List<Map<String, Object>> views = new ArrayList<>();
+            for (String viewName : resolved.referencedViewNames()) {
+                derivedCatalog.findEntry(viewName)
+                        .ifPresent(entry -> views.add(DerivedDatasourceCatalog.summaryMap(entry)));
+            }
+            List<DatasheetTypeDefinition> types = typeService != null ? typeService.listAllTypes() : List.of();
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("cellId", config.cellId());
+            out.put("standaloneMode", config.standaloneAppId() != null);
+            if (config.standaloneAppId() != null) {
+                out.put("standaloneAppId", config.standaloneAppId());
+            }
+            out.put("application", toApplicationSummary(app));
+            out.put("homeFormId", app.homeFormId());
+            out.put("navigableFormIds", resolved.navigableFormIds());
+            out.put("allowedFormIds", resolved.allowedFormIds());
+            out.put("forms", resolved.forms());
+            out.put("views", views);
+            out.put("types", types);
+            out.put("datasheetTypes", types);
+            out.put("iam", iamService.statusSummary(iamService.currentPrincipalOrDefault()));
+            JsonSupport.sendJson(ctx, 200, out);
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        }
+    }
+
+    private void handleReleaseApplication(RoutingContext ctx) {
+        if (applicationService == null) {
+            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            iamService.requireAdmin();
+            String rawBody = ctx.body() != null ? ctx.body().asString() : null;
+            JsonNode body = (rawBody != null && !rawBody.isBlank())
+                    ? JsonSupport.MAPPER.readTree(rawBody)
+                    : JsonSupport.MAPPER.createObjectNode();
+            String bump = firstText(body, "bump", "level");
+            String explicitVersion = textOrNull(body, "version");
+            String notes = textOrNull(body, "notes");
+            String channel = textOrNull(body, "channel");
+            String target = textOrNull(body, "target");
+            boolean forceBump = body.path("forceBump").asBoolean(false);
+
+            ApplicationService.ReleaseResult res = applicationService.releaseApplication(
+                    id, bump, explicitVersion, notes, channel, target, forceBump);
+            datasheetManager.persistActive();
+            if (eventBus != null) {
+                eventBus.publish("APP_SAVED", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID, res.application().id());
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("status", "released");
+            out.put("previousVersion", res.previousVersion());
+            out.put("version", res.version());
+            out.put("versionBumped", res.versionBumped());
+            out.put("release", res.release());
+            out.put("application", toApplicationSummary(res.application()));
+            JsonSupport.sendJson(ctx, 200, out);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown application") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleListAppReleases(RoutingContext ctx) {
+        if (applicationService == null) {
+            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            ApplicationDefinition app = applicationService.getApplication(id);
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("applicationId", app.id());
+            out.put("version", app.version());
+            out.put("versionBumpMode", app.effectiveVersionBumpMode());
+            out.put("lastReleasedVersion", app.lastReleasedVersion());
+            out.put("nextVersions", ApplicationVersionSupport.previewNextVersions(
+                    app.version(), app.lastReleasedVersion(), app.effectiveVersionBumpMode()));
+            out.put("releases", app.releases());
+            JsonSupport.sendJson(ctx, 200, out);
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        }
+    }
+
+    private record ExportRequestParams(boolean redactSecrets, String bump, String notes, boolean forceBump) {
+    }
+
+    private static ExportRequestParams parseExportRequestParams(RoutingContext ctx) throws Exception {
+        boolean redactSecrets = !"false".equalsIgnoreCase(ctx.queryParams().get("redactSecrets"));
+        String bump = ctx.queryParams().get("bump");
+        String notes = ctx.queryParams().get("notes");
+        boolean forceBump = "true".equalsIgnoreCase(ctx.queryParams().get("forceBump"));
+        String rawBody = ctx.body() != null ? ctx.body().asString() : null;
+        if (rawBody != null && !rawBody.isBlank()) {
+            JsonNode body = JsonSupport.MAPPER.readTree(rawBody);
+            if (body.isObject()) {
+                if (body.has("redactSecrets")) {
+                    redactSecrets = body.path("redactSecrets").asBoolean(redactSecrets);
+                }
+                if (bump == null || bump.isBlank()) {
+                    bump = textOrNull(body, "bump");
+                }
+                if (notes == null || notes.isBlank()) {
+                    notes = textOrNull(body, "notes");
+                }
+                if (body.has("forceBump")) {
+                    forceBump = body.path("forceBump").asBoolean(forceBump);
+                }
+            }
+        }
+        return new ExportRequestParams(redactSecrets, bump, notes, forceBump);
+    }
+
+    private void sendApplicationPackageResponse(
+            RoutingContext ctx,
+            String fileName,
+            byte[] zipBytes,
+            String version,
+            ApplicationService.ReleaseResult release) {
+        if (release != null && eventBus != null) {
+            eventBus.publish("APP_SAVED", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID, release.application().id());
+        }
+        boolean bumped = release != null && release.versionBumped();
+        ctx.response()
+                .setStatusCode(200)
+                .putHeader("Content-Type", "application/zip")
+                .putHeader("Content-Disposition", "attachment; filename=\"" + fileName + "\"")
+                .putHeader("X-Application-Version", version != null ? version : "")
+                .putHeader("X-Application-Version-Bumped", Boolean.toString(bumped))
+                .putHeader("Access-Control-Expose-Headers",
+                        "Content-Disposition, X-Application-Version, X-Application-Version-Bumped")
+                .end(Buffer.buffer(zipBytes));
+    }
+
+    private void handleExportAppBundle(RoutingContext ctx) {
+        if (applicationPackageService == null || applicationService == null) {
+            JsonSupport.sendError(ctx, 503, "ApplicationPackageService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            ExportRequestParams params = parseExportRequestParams(ctx);
+            if (applicationService.willArtifactExportMutateVersion(id, params.bump())) {
+                iamService.requireAdmin();
+            }
+            ApplicationPackageService.BundlePackage pkg = applicationPackageService.exportBundleZip(
+                    id, params.redactSecrets(), params.bump(), params.notes(), params.forceBump());
+            sendApplicationPackageResponse(
+                    ctx, pkg.fileName(), pkg.zipBytes(),
+                    pkg.manifest().application().version(), pkg.release());
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown application") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleExportAppStandalone(RoutingContext ctx) {
+        if (applicationPackageService == null || applicationService == null) {
+            JsonSupport.sendError(ctx, 503, "ApplicationPackageService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            ExportRequestParams params = parseExportRequestParams(ctx);
+            if (applicationService.willArtifactExportMutateVersion(id, params.bump())) {
+                iamService.requireAdmin();
+            }
+            ApplicationPackageService.StandalonePackage pkg = applicationPackageService.exportStandaloneZip(
+                    id, params.redactSecrets(), params.bump(), params.notes(), params.forceBump());
+            sendApplicationPackageResponse(
+                    ctx, pkg.fileName(), pkg.zipBytes(),
+                    pkg.manifest().application().version(), pkg.release());
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown application") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (IllegalStateException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleDeployApplication(RoutingContext ctx) {
+        if (applicationPackageService == null) {
+            JsonSupport.sendError(ctx, 503, "ApplicationPackageService unavailable");
+            return;
+        }
+        try {
+            iamService.requireAdmin();
+            String contentType = Optional.ofNullable(ctx.request().getHeader("Content-Type")).orElse("").toLowerCase();
+            boolean isBinaryZip = contentType.contains("application/zip")
+                    || contentType.contains("application/octet-stream");
+
+            Map<String, Object> result;
+            if (isBinaryZip) {
+                Buffer buf = ctx.body().buffer();
+                byte[] zipBytes = buf == null ? new byte[0] : buf.getBytes();
+                ApplicationPackageService.DeployOptions options = new ApplicationPackageService.DeployOptions(
+                        ctx.queryParams().get("mode"),
+                        ctx.queryParams().get("appId"),
+                        ctx.queryParams().get("targetDatasheetId"),
+                        "true".equalsIgnoreCase(ctx.queryParams().get("overwrite")),
+                        "true".equalsIgnoreCase(ctx.queryParams().get("activate")));
+                result = applicationPackageService.deployBundle(zipBytes, options);
+            } else {
+                JsonNode body = JsonSupport.readBodyTree(ctx);
+                ApplicationPackageService.DeployOptions options = new ApplicationPackageService.DeployOptions(
+                        firstText(body, "mode"),
+                        firstText(body, "appId", "appIdOverride"),
+                        firstText(body, "targetDatasheetId"),
+                        body.path("overwrite").asBoolean(false),
+                        body.path("activate").asBoolean(false));
+                String bundleBase64 = textOrNull(body, "bundleBase64");
+                String bundlePath = textOrNull(body, "bundlePath");
+                if (bundleBase64 != null && !bundleBase64.isBlank()) {
+                    byte[] zipBytes = Base64.getDecoder().decode(bundleBase64.trim());
+                    result = applicationPackageService.deployBundle(zipBytes, options);
+                } else if (bundlePath != null && !bundlePath.isBlank()) {
+                    result = applicationPackageService.deployBundleFile(Path.of(bundlePath.trim()), options);
+                } else if (body.has("application") && body.get("application").isObject()) {
+                    ApplicationDefinition app = JsonSupport.MAPPER.treeToValue(body.get("application"), ApplicationDefinition.class);
+                    List<FormDefinition> forms = (body.has("forms") && body.get("forms").isArray())
+                            ? JsonSupport.MAPPER.convertValue(body.get("forms"), new TypeReference<>() {})
+                            : List.of();
+                    result = applicationPackageService.deployInline(app, forms, options);
+                } else {
+                    JsonSupport.sendError(ctx, 400,
+                            "Expected application/zip body or JSON containing bundleBase64, bundlePath, or application");
+                    return;
+                }
+            }
+
+            if (eventBus != null) {
+                Object appObj = result.get("application");
+                String deployedId = appObj instanceof ApplicationDefinition a ? a.id() : "";
+                eventBus.publish("APP_DEPLOYED", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID, deployedId);
+            }
+            JsonSupport.sendJson(ctx, 200, result);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalStateException e) {
+            JsonSupport.sendError(ctx, 409, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleDeployApplicationRemote(RoutingContext ctx) {
+        if (applicationPackageService == null) {
+            JsonSupport.sendError(ctx, 503, "ApplicationPackageService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            iamService.requireAdmin();
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String targetCellUrl = firstText(body, "targetCellUrl", "baseUrl");
+            if (targetCellUrl == null || targetCellUrl.isBlank()) {
+                String peerCellId = firstText(body, "peerCellId", "cellId");
+                if (peerCellId != null && !peerCellId.isBlank()) {
+                    targetCellUrl = cellRegistry.resolveBaseUrl(peerCellId.trim())
+                            .orElseThrow(() -> new IllegalArgumentException("Unknown peer Cell: " + peerCellId));
+                }
+            }
+            if (targetCellUrl == null || targetCellUrl.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Either 'targetCellUrl' or 'peerCellId' is required");
+                return;
+            }
+            String bearerToken = firstText(body, "bearerToken", "token");
+            boolean redactSecrets = !body.has("redactSecrets") || body.path("redactSecrets").asBoolean(true);
+            String bump = firstText(body, "bump", "level");
+            String notes = textOrNull(body, "notes");
+            boolean forceBump = body.path("forceBump").asBoolean(false);
+            ApplicationPackageService.DeployOptions options = new ApplicationPackageService.DeployOptions(
+                    firstText(body, "mode"),
+                    firstText(body, "appId", "appIdOverride"),
+                    firstText(body, "targetDatasheetId"),
+                    body.path("overwrite").asBoolean(false),
+                    body.path("activate").asBoolean(true));
+            Map<String, Object> result = applicationPackageService.deployToRemoteCell(
+                    id, targetCellUrl, bearerToken, options, redactSecrets, bump, notes, forceBump);
+            if (result.containsKey("release")) {
+                if (eventBus != null) {
+                    eventBus.publish("APP_SAVED", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID,
+                            ApplicationDefinition.normalizeId(id));
+                }
+                result.put("sourceApplication", toApplicationSummary(applicationService.getApplication(id)));
+            }
+            JsonSupport.sendJson(ctx, 200, result);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown application") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 502, e.getMessage());
+        }
+    }
+
+    private void handleListAppCatalogTables(RoutingContext ctx) {
+        JsonSupport.sendJson(ctx, 200, Map.of("tables", ApplicationSchemas.catalogTables()));
+    }
+
+    private void handleAppCatalogSchema(RoutingContext ctx) {
+        handleVirtualSchema(ctx, ApplicationSchemas.APPLICATIONS_DATASOURCE_ID, ctx.pathParam("table"));
+    }
+
+    private void handleListAppCatalogRows(RoutingContext ctx) {
+        handleVirtualRows(ctx, ApplicationSchemas.APPLICATIONS_DATASOURCE_ID, ctx.pathParam("table"));
+    }
+
+    private void handleInsertAppCatalogRow(RoutingContext ctx) {
+        executeGuardedInsert(ctx, ApplicationSchemas.APPLICATIONS_DATASOURCE_ID, ctx.pathParam("table"));
+    }
+
+    private void handleUpdateAppCatalogRow(RoutingContext ctx) {
+        String override = HttpMethod.PUT.equals(ctx.request().method()) ? "PUT" : null;
+        executeGuardedUpdate(ctx, ApplicationSchemas.APPLICATIONS_DATASOURCE_ID, ctx.pathParam("table"), ctx.pathParam("pk"), override);
+    }
+
+    private void handleDeleteAppCatalogRow(RoutingContext ctx) {
+        executeGuardedDelete(ctx, ApplicationSchemas.APPLICATIONS_DATASOURCE_ID, ctx.pathParam("table"), ctx.pathParam("pk"));
+    }
+
+    private void handleListPerAppTables(RoutingContext ctx) {
+        if (applicationService == null) {
+            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
+            return;
+        }
+        String dsId = ApplicationSchemas.APP_PREFIX + ApplicationDefinition.normalizeId(ctx.pathParam("id"));
+        try {
+            JsonSupport.sendJson(ctx, 200, Map.of("tables", applicationService.listTables(dsId)));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        }
+    }
+
+    private void handlePerAppSchema(RoutingContext ctx) {
+        String dsId = ApplicationSchemas.APP_PREFIX + ApplicationDefinition.normalizeId(ctx.pathParam("id"));
+        handleVirtualSchema(ctx, dsId, ctx.pathParam("table"));
+    }
+
+    private void handleListPerAppRows(RoutingContext ctx) {
+        String dsId = ApplicationSchemas.APP_PREFIX + ApplicationDefinition.normalizeId(ctx.pathParam("id"));
+        handleVirtualRows(ctx, dsId, ctx.pathParam("table"));
+    }
+
+    private void handleInsertPerAppRow(RoutingContext ctx) {
+        String dsId = ApplicationSchemas.APP_PREFIX + ApplicationDefinition.normalizeId(ctx.pathParam("id"));
+        executeGuardedInsert(ctx, dsId, ctx.pathParam("table"));
+    }
+
+    private void handleUpdatePerAppRow(RoutingContext ctx) {
+        String dsId = ApplicationSchemas.APP_PREFIX + ApplicationDefinition.normalizeId(ctx.pathParam("id"));
+        String override = HttpMethod.PUT.equals(ctx.request().method()) ? "PUT" : null;
+        executeGuardedUpdate(ctx, dsId, ctx.pathParam("table"), ctx.pathParam("pk"), override);
+    }
+
+    private void handleDeletePerAppRow(RoutingContext ctx) {
+        String dsId = ApplicationSchemas.APP_PREFIX + ApplicationDefinition.normalizeId(ctx.pathParam("id"));
+        executeGuardedDelete(ctx, dsId, ctx.pathParam("table"), ctx.pathParam("pk"));
+    }
+
+    private void handleVirtualSchema(RoutingContext ctx, String dsId, String table) {
+        try {
+            iamService.requireTablePermission(dsId, table, "read");
+            GridDataProvider provider = providerRegistry.resolve(dsId);
+            TableMetadata meta = enrichSchema(provider.inspectTable(dsId, table));
+            JsonSupport.sendJson(ctx, 200, meta);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleVirtualRows(RoutingContext ctx, String dsId, String table) {
+        RowPageQuery q = RowPageQuery.from(ctx);
+        try {
+            iamService.requireTablePermission(dsId, table, "read");
+            GridDataProvider provider = providerRegistry.resolve(dsId);
+            QueryResult result = provider.listRows(
+                    dsId, table, collectQueryParams(ctx), q.limit(), q.offset(),
+                    q.cursor(), q.sortBy(), q.sortDir(), q.filter(), q.filterColumn(), q.includeTotal());
+            JsonSupport.sendJson(ctx, 200, result);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }

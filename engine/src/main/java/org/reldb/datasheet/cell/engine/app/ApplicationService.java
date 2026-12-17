@@ -1,0 +1,1264 @@
+package org.reldb.datasheet.cell.engine.app;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import lombok.RequiredArgsConstructor;
+import org.reldb.datasheet.cell.engine.api.JsonSupport;
+import org.reldb.datasheet.cell.engine.catalog.PageCursor;
+import org.reldb.datasheet.cell.engine.form.FormCatalog;
+import org.reldb.datasheet.cell.engine.form.FormCell;
+import org.reldb.datasheet.cell.engine.form.FormCellContentKind;
+import org.reldb.datasheet.cell.engine.form.FormDefinition;
+import org.reldb.datasheet.cell.engine.form.FormWidget;
+import org.reldb.datasheet.cell.engine.form.FormWidgetType;
+import org.reldb.datasheet.cell.sdk.CellUri;
+import org.reldb.datasheet.cell.sdk.ColumnMetadata;
+import org.reldb.datasheet.cell.sdk.QueryResult;
+import org.reldb.datasheet.cell.sdk.TableMetadata;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Queue;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+/**
+ * Core service managing {@link ApplicationDefinition} lifecycles, form referential integrity,
+ * runtime form resolution, and the virtual {@code applications} / {@code app:<id>} grid datasources.
+ */
+@RequiredArgsConstructor
+public class ApplicationService {
+
+    private final String cellId;
+    private final ApplicationCatalog catalog;
+    private final FormCatalog formCatalog;
+
+    /**
+     * Resolved forms and view dependencies for launching an application.
+     */
+    public record ResolvedApplicationForms(
+            List<String> navigableFormIds,
+            List<String> includedFormIds,
+            List<String> allowedFormIds,
+            List<FormDefinition> forms,
+            Set<String> referencedViewNames) {
+    }
+
+    /**
+     * Result of cutting or recording a versioned application release.
+     */
+    public record ReleaseResult(
+            ApplicationDefinition application,
+            ApplicationRelease release,
+            String previousVersion,
+            String version,
+            boolean versionBumped) {
+    }
+
+    // ==================== Lifecycle & Validation ====================
+
+    public synchronized ApplicationDefinition saveApplication(ApplicationDefinition app) {
+        if (app == null) {
+            throw new IllegalArgumentException("Application definition must not be null");
+        }
+        ApplicationDefinition validated = validateAndCanonicalize(app);
+        Optional<ApplicationDefinition> existing = catalog.find(validated.id());
+        String createdAt = existing.map(ApplicationDefinition::createdAt).orElse(validated.createdAt());
+        String lastReleasedVersion = validated.lastReleasedVersion();
+        List<ApplicationRelease> releases = validated.releases();
+        if (existing.isPresent() && lastReleasedVersion == null && releases.isEmpty()) {
+            lastReleasedVersion = existing.get().lastReleasedVersion();
+            releases = existing.get().releases();
+        }
+        ApplicationDefinition normalized = new ApplicationDefinition(
+                validated.id(),
+                validated.name(),
+                validated.description(),
+                validated.version(),
+                validated.homeFormId(),
+                validated.formIds(),
+                validated.showNavigation(),
+                validated.readOnly(),
+                validated.properties(),
+                validated.icon(),
+                validated.versionBumpMode(),
+                lastReleasedVersion,
+                releases,
+                createdAt,
+                Instant.now().toString());
+        return catalog.register(normalized);
+    }
+
+    public synchronized ReleaseResult releaseApplication(
+            String appId,
+            String requestedBump,
+            String explicitVersion,
+            String notes,
+            String channel,
+            String target,
+            boolean forceBump) {
+        ApplicationDefinition existing = catalog.get(appId);
+        String defaultLevel = ApplicationVersionSupport.MODE_MANUAL.equals(existing.effectiveVersionBumpMode())
+                ? ApplicationVersionSupport.MODE_PATCH
+                : existing.effectiveVersionBumpMode();
+        String effectiveBump = ApplicationVersionSupport.normalizeRequestedBump(requestedBump, defaultLevel);
+        ApplicationVersionSupport.VersionResolution resolution = ApplicationVersionSupport.resolveNextVersion(
+                existing.version(),
+                existing.lastReleasedVersion(),
+                effectiveBump,
+                explicitVersion,
+                forceBump);
+        ApplicationRelease rel = new ApplicationRelease(
+                resolution.targetVersion(),
+                Instant.now().toString(),
+                notes,
+                channel,
+                target);
+        ApplicationDefinition saved = saveApplication(existing.withVersionAndRelease(resolution.targetVersion(), rel));
+        return new ReleaseResult(
+                saved,
+                rel,
+                resolution.previousVersion(),
+                resolution.targetVersion(),
+                resolution.bumped());
+    }
+
+    public synchronized Optional<ReleaseResult> maybeAutoReleaseForArtifact(
+            String appId,
+            String requestedBump,
+            String notes,
+            String channel,
+            String target,
+            boolean forceBump) {
+        ApplicationDefinition existing = catalog.get(appId);
+        String effectiveBump = ApplicationVersionSupport.normalizeRequestedBump(
+                requestedBump, existing.effectiveVersionBumpMode());
+        if (ApplicationVersionSupport.BUMP_NONE.equals(effectiveBump)
+                || ApplicationVersionSupport.MODE_MANUAL.equals(effectiveBump)) {
+            return Optional.empty();
+        }
+        return Optional.of(releaseApplication(appId, effectiveBump, null, notes, channel, target, forceBump));
+    }
+
+    /**
+     * Returns {@code true} if exporting an artifact with {@code requestedBump} will record a release
+     * and potentially increment the application's persisted version.
+     */
+    public boolean willArtifactExportMutateVersion(String appId, String requestedBump) {
+        ApplicationDefinition existing = catalog.get(appId);
+        String effectiveBump = ApplicationVersionSupport.normalizeRequestedBump(
+                requestedBump, existing.effectiveVersionBumpMode());
+        return ApplicationVersionSupport.MODE_PATCH.equals(effectiveBump)
+                || ApplicationVersionSupport.MODE_MINOR.equals(effectiveBump)
+                || ApplicationVersionSupport.MODE_MAJOR.equals(effectiveBump);
+    }
+
+    public synchronized ApplicationDefinition setApplicationIcon(String appId, String iconDataUri) {
+        ApplicationDefinition existing = catalog.get(appId);
+        return saveApplication(existing.withIcon(iconDataUri));
+    }
+
+    public synchronized ApplicationIconSupport.GeneratedIcon generateApplicationIcon(
+            String appId,
+            ApplicationIconSupport.IconSpec spec,
+            boolean apply) {
+        ApplicationDefinition existing = catalog.get(appId);
+        ApplicationIconSupport.GeneratedIcon generated = ApplicationIconSupport.generateIcon(
+                existing.id(), existing.name(), existing.description(), spec);
+        if (apply) {
+            saveApplication(existing.withIcon(generated.dataUri()));
+        }
+        return generated;
+    }
+
+    public synchronized ApplicationDefinition clearApplicationIcon(String appId) {
+        ApplicationDefinition existing = catalog.get(appId);
+        return saveApplication(existing.withIcon(null));
+    }
+
+    public synchronized void saveApplications(List<ApplicationDefinition> apps) {
+        if (apps == null || apps.isEmpty()) {
+            return;
+        }
+        Map<String, ApplicationDefinition> seen = new LinkedHashMap<>();
+        List<ApplicationDefinition> validated = new ArrayList<>(apps.size());
+        for (ApplicationDefinition app : apps) {
+            if (app == null) {
+                throw new IllegalArgumentException("Applications list must not contain null entries");
+            }
+            String key = app.id().toLowerCase(Locale.ROOT);
+            if (seen.containsKey(key)) {
+                throw new IllegalArgumentException("Duplicate application id in batch: " + app.id());
+            }
+            ApplicationDefinition norm = validateAndCanonicalize(app);
+            seen.put(key, norm);
+            validated.add(norm);
+        }
+        for (ApplicationDefinition app : validated) {
+            catalog.register(app);
+        }
+    }
+
+    public ApplicationDefinition getApplication(String appId) {
+        return catalog.get(appId);
+    }
+
+    public Optional<ApplicationDefinition> findApplication(String appId) {
+        return catalog.find(appId);
+    }
+
+    public List<ApplicationDefinition> listApplications() {
+        return catalog.listApplications();
+    }
+
+    public synchronized boolean deleteApplication(String appId) {
+        return catalog.unregister(appId);
+    }
+
+    public synchronized ApplicationDefinition renameApplication(String oldId, String newId) {
+        ApplicationDefinition existing = catalog.get(oldId);
+        ApplicationDefinition renamed = existing.withId(newId);
+        if (existing.id().equals(renamed.id())) {
+            return existing;
+        }
+        if (!existing.id().equalsIgnoreCase(renamed.id()) && catalog.contains(renamed.id())) {
+            throw new IllegalArgumentException("Application already exists: " + renamed.id());
+        }
+        catalog.unregister(existing.id());
+        return catalog.register(renamed);
+    }
+
+    public synchronized ApplicationDefinition duplicateApplication(String sourceId, String newId, String newName) {
+        ApplicationDefinition existing = catalog.get(sourceId);
+        String cleanNewId = ApplicationDefinition.normalizeId(newId);
+        if (cleanNewId.isBlank()) {
+            throw new IllegalArgumentException("New application id must not be blank");
+        }
+        if (catalog.contains(cleanNewId)) {
+            throw new IllegalArgumentException("Application already exists: " + cleanNewId);
+        }
+        String now = Instant.now().toString();
+        String effectiveName = (newName == null || newName.isBlank())
+                ? existing.name() + " (Copy)"
+                : newName.trim();
+        ApplicationDefinition copy = new ApplicationDefinition(
+                cleanNewId,
+                effectiveName,
+                existing.description(),
+                existing.version(),
+                existing.homeFormId(),
+                existing.formIds(),
+                existing.showNavigation(),
+                existing.readOnly(),
+                existing.properties(),
+                existing.icon(),
+                existing.versionBumpMode(),
+                null,
+                List.of(),
+                now,
+                now);
+        return saveApplication(copy);
+    }
+
+    // ==================== Form Referential Integrity & Resolution ====================
+
+    public ResolvedApplicationForms resolveApplicationForms(ApplicationDefinition app) {
+        if (app == null) {
+            throw new IllegalArgumentException("Application must not be null");
+        }
+        List<String> navigableIds = new ArrayList<>();
+        Set<String> navSeen = new LinkedHashSet<>();
+        for (String fid : app.effectiveNavigableFormIds()) {
+            formCatalog.find(fid).ifPresent(f -> {
+                if (navSeen.add(f.id().toLowerCase(Locale.ROOT))) {
+                    navigableIds.add(f.id());
+                }
+            });
+        }
+
+        List<String> includedIds = new ArrayList<>();
+        Set<String> includedSeen = new LinkedHashSet<>();
+        Queue<String> queue = new ArrayDeque<>(navigableIds);
+        while (!queue.isEmpty()) {
+            String candidate = queue.poll();
+            Optional<FormDefinition> formOpt = formCatalog.find(candidate);
+            if (formOpt.isEmpty()) {
+                continue;
+            }
+            FormDefinition form = formOpt.get();
+            if (!includedSeen.add(form.id().toLowerCase(Locale.ROOT))) {
+                continue;
+            }
+            includedIds.add(form.id());
+
+            queue.addAll(form.referencedSubformIds());
+            for (FormCell cell : form.cells()) {
+                if (cell.contentKind() != FormCellContentKind.WIDGET || cell.widget() == null) {
+                    continue;
+                }
+                FormWidget w = cell.widget();
+                if (w.type() == FormWidgetType.BUTTON) {
+                    Object actionObj = w.properties().get("action");
+                    String action = actionObj == null ? "" : String.valueOf(actionObj).trim().toUpperCase(Locale.ROOT);
+                    if ("OPEN_FORM".equals(action)) {
+                        Object targetObj = w.properties().get("targetFormId");
+                        if (targetObj != null && !String.valueOf(targetObj).isBlank()) {
+                            queue.add(FormDefinition.normalizeId(String.valueOf(targetObj)));
+                        }
+                    } else if ("OPEN_URI".equals(action)) {
+                        Object uriObj = w.properties().get("targetUri");
+                        if (uriObj != null) {
+                            extractFormIdFromUri(String.valueOf(uriObj)).ifPresent(queue::add);
+                        }
+                    }
+                }
+            }
+        }
+
+        List<String> allowedIds = new ArrayList<>(includedIds);
+        if (app.formIds().isEmpty()) {
+            for (FormDefinition f : formCatalog.listForms()) {
+                if (includedSeen.add(f.id().toLowerCase(Locale.ROOT))) {
+                    allowedIds.add(f.id());
+                }
+            }
+        }
+
+        List<FormDefinition> resolvedForms = new ArrayList<>(allowedIds.size());
+        Set<String> viewNames = new LinkedHashSet<>();
+        for (String fid : allowedIds) {
+            formCatalog.find(fid).ifPresent(form -> {
+                resolvedForms.add(form);
+                if ("views".equalsIgnoreCase(form.datasourceId()) && form.tableName() != null) {
+                    viewNames.add(form.tableName());
+                }
+                for (FormCell cell : form.cells()) {
+                    if (cell.subform() != null
+                            && "views".equalsIgnoreCase(cell.subform().datasourceId())
+                            && cell.subform().tableName() != null) {
+                        viewNames.add(cell.subform().tableName());
+                    }
+                    if (cell.widget() != null
+                            && cell.widget().lookup() != null
+                            && "views".equalsIgnoreCase(cell.widget().lookup().targetDatasourceId())
+                            && cell.widget().lookup().targetTable() != null) {
+                        viewNames.add(cell.widget().lookup().targetTable());
+                    }
+                }
+            });
+        }
+
+        return new ResolvedApplicationForms(
+                List.copyOf(navigableIds),
+                List.copyOf(includedIds),
+                List.copyOf(allowedIds),
+                List.copyOf(resolvedForms),
+                Set.copyOf(viewNames));
+    }
+
+    public synchronized void renameFormReferences(String oldFormId, String newFormId) {
+        if (oldFormId == null || oldFormId.isBlank() || newFormId == null || newFormId.isBlank()) {
+            return;
+        }
+        String oldTrim = FormDefinition.normalizeId(oldFormId);
+        String newTrim = FormDefinition.normalizeId(newFormId);
+        for (ApplicationDefinition app : catalog.listApplications()) {
+            boolean changed = false;
+            String nextHome = app.homeFormId();
+            if (nextHome.equalsIgnoreCase(oldTrim)) {
+                nextHome = newTrim;
+                changed = true;
+            }
+            List<String> nextFormIds = new ArrayList<>(app.formIds().size());
+            for (String fid : app.formIds()) {
+                if (fid.equalsIgnoreCase(oldTrim)) {
+                    nextFormIds.add(newTrim);
+                    changed = true;
+                } else {
+                    nextFormIds.add(fid);
+                }
+            }
+            if (changed) {
+                catalog.register(app.withHomeFormId(nextHome).withFormIds(nextFormIds));
+            }
+        }
+    }
+
+    public synchronized void handleFormDeletion(String formId, boolean force) {
+        if (formId == null || formId.isBlank()) {
+            return;
+        }
+        String normForm = FormDefinition.normalizeId(formId);
+        List<ApplicationDefinition> homeRefs = catalog.findByHomeForm(normForm);
+        if (!force && !homeRefs.isEmpty()) {
+            String appIds = homeRefs.stream().map(ApplicationDefinition::id).collect(Collectors.joining(", "));
+            throw new IllegalStateException(
+                    "Cannot delete form '" + normForm + "' because it is the home form of application(s): " + appIds);
+        }
+
+        for (ApplicationDefinition app : catalog.listApplications()) {
+            boolean isHome = app.homeFormId().equalsIgnoreCase(normForm);
+            boolean inList = app.formIds().stream().anyMatch(f -> f.equalsIgnoreCase(normForm));
+            if (!isHome && !inList) {
+                continue;
+            }
+            List<String> remaining = app.formIds().stream()
+                    .filter(f -> !f.equalsIgnoreCase(normForm))
+                    .toList();
+            if (isHome) {
+                if (remaining.isEmpty()) {
+                    catalog.unregister(app.id());
+                } else {
+                    catalog.register(app.withHomeFormId(remaining.getFirst()).withFormIds(remaining));
+                }
+            } else {
+                catalog.register(app.withFormIds(remaining));
+            }
+        }
+    }
+
+    // ==================== GridDataProvider Datasource Surface ====================
+
+    public boolean supportsDatasource(String datasourceId) {
+        if (datasourceId == null || datasourceId.isBlank()) {
+            return false;
+        }
+        String trimmed = datasourceId.trim();
+        if (ApplicationSchemas.APPLICATIONS_DATASOURCE_ID.equalsIgnoreCase(trimmed)) {
+            return true;
+        }
+        if (trimmed.toLowerCase(Locale.ROOT).startsWith(ApplicationSchemas.APP_PREFIX)) {
+            String bare = ApplicationDefinition.normalizeId(trimmed);
+            return catalog.contains(bare);
+        }
+        return false;
+    }
+
+    public String canonicalizeDatasourceId(String datasourceId) {
+        if (datasourceId == null || datasourceId.isBlank()) {
+            return "";
+        }
+        String trimmed = datasourceId.trim();
+        if (ApplicationSchemas.APPLICATIONS_DATASOURCE_ID.equalsIgnoreCase(trimmed)) {
+            return ApplicationSchemas.APPLICATIONS_DATASOURCE_ID;
+        }
+        if (trimmed.toLowerCase(Locale.ROOT).startsWith(ApplicationSchemas.APP_PREFIX)) {
+            return catalog.find(trimmed)
+                    .map(ApplicationDefinition::fullDatasourceId)
+                    .orElse(ApplicationSchemas.APP_PREFIX + ApplicationDefinition.normalizeId(trimmed));
+        }
+        return trimmed;
+    }
+
+    public List<String> listTables(String datasourceId) {
+        if (isCatalogDatasource(datasourceId)) {
+            return ApplicationSchemas.catalogTables();
+        }
+        catalog.get(requireAppIdFromDs(datasourceId));
+        return ApplicationSchemas.perAppTables();
+    }
+
+    public TableMetadata inspectTable(String datasourceId, String tableName) {
+        if (isCatalogDatasource(datasourceId)) {
+            return ApplicationSchemas.schemaForCatalog(tableName);
+        }
+        ApplicationDefinition app = catalog.get(requireAppIdFromDs(datasourceId));
+        return ApplicationSchemas.schemaForApp(app.id(), tableName);
+    }
+
+    public QueryResult listRows(
+            String datasourceId,
+            String tableName,
+            int limit,
+            int offset,
+            String rawCursor,
+            String sortBy,
+            String sortDir,
+            String filter,
+            String filterColumn,
+            boolean includeTotal) {
+        TableMetadata schema = inspectTable(datasourceId, tableName);
+        List<String> columns = schema.columns().stream().map(ColumnMetadata::name).toList();
+
+        List<Map<String, Object>> allRows;
+        if (isCatalogDatasource(datasourceId)) {
+            String canonicalTable = ApplicationSchemas.canonicalizeCatalogTable(tableName);
+            allRows = switch (canonicalTable) {
+                case ApplicationSchemas.TABLE_APPLICATIONS -> catalog.listApplications().stream()
+                        .map(this::toApplicationHeaderRow)
+                        .toList();
+                case ApplicationSchemas.TABLE_APPLICATION_FORMS -> loadAllApplicationFormRows();
+                case ApplicationSchemas.TABLE_APPLICATION_RELEASES -> loadAllApplicationReleaseRows();
+                default -> throw new IllegalArgumentException("Unknown applications datasource table: " + tableName);
+            };
+        } else {
+            ApplicationDefinition app = catalog.get(requireAppIdFromDs(datasourceId));
+            String canonicalTable = ApplicationSchemas.canonicalizePerAppTable(tableName);
+            allRows = switch (canonicalTable) {
+                case ApplicationSchemas.TABLE_APPLICATION -> List.of(toApplicationHeaderRow(app));
+                case ApplicationSchemas.TABLE_FORMS -> toPerAppFormRows(app);
+                case ApplicationSchemas.TABLE_RELEASES -> toPerAppReleaseRows(app);
+                default -> throw new IllegalArgumentException("Unknown application datasource table: " + tableName);
+            };
+        }
+
+        return paginateFilterSort(columns, allRows, limit, offset, rawCursor, sortBy, sortDir, filter, filterColumn, includeTotal);
+    }
+
+    public Optional<Map<String, Object>> findByPrimaryKey(String datasourceId, String tableName, String primaryKey) {
+        if (primaryKey == null) {
+            return Optional.empty();
+        }
+        TableMetadata schema = inspectTable(datasourceId, tableName);
+        String pkCol = schema.primaryKeyColumns().getFirst();
+        QueryResult all = listRows(datasourceId, tableName, Integer.MAX_VALUE, 0, null, null, null, null, null, false);
+        return all.getRows().stream()
+                .filter(row -> primaryKey.equals(String.valueOf(row.get(pkCol))))
+                .findFirst();
+    }
+
+    public synchronized Map<String, Object> insertRow(String datasourceId, String tableName, Map<String, Object> values) {
+        Map<String, Object> safeValues = values == null ? Map.of() : values;
+        if (isCatalogDatasource(datasourceId)) {
+            String canonicalTable = ApplicationSchemas.canonicalizeCatalogTable(tableName);
+            return switch (canonicalTable) {
+                case ApplicationSchemas.TABLE_APPLICATIONS -> insertApplicationRow(safeValues);
+                case ApplicationSchemas.TABLE_APPLICATION_FORMS -> {
+                    String appId = requireString(safeValues, "applicationId");
+                    yield insertAppFormRow(appId, safeValues, true);
+                }
+                case ApplicationSchemas.TABLE_APPLICATION_RELEASES -> throw readOnlyReleasesException();
+                default -> throw new IllegalArgumentException("Unknown applications datasource table: " + tableName);
+            };
+        }
+        ApplicationDefinition app = catalog.get(requireAppIdFromDs(datasourceId));
+        String canonicalTable = ApplicationSchemas.canonicalizePerAppTable(tableName);
+        return switch (canonicalTable) {
+            case ApplicationSchemas.TABLE_APPLICATION -> throw new IllegalArgumentException(
+                    "Cannot insert into single-application table 'Application' for '" + app.fullDatasourceId()
+                            + "'; insert into 'applications / Applications' to create a new application");
+            case ApplicationSchemas.TABLE_FORMS -> insertAppFormRow(app.id(), safeValues, false);
+            case ApplicationSchemas.TABLE_RELEASES -> throw readOnlyReleasesException();
+            default -> throw new IllegalArgumentException("Unknown application datasource table: " + tableName);
+        };
+    }
+
+    public synchronized int updateRow(
+            String datasourceId,
+            String tableName,
+            String primaryKey,
+            Map<String, Object> updates) {
+        if (primaryKey == null || primaryKey.isBlank()) {
+            throw new IllegalArgumentException("Primary key must not be blank");
+        }
+        Map<String, Object> safeUpdates = updates == null ? Map.of() : updates;
+        if (isCatalogDatasource(datasourceId)) {
+            String canonicalTable = ApplicationSchemas.canonicalizeCatalogTable(tableName);
+            return switch (canonicalTable) {
+                case ApplicationSchemas.TABLE_APPLICATIONS -> {
+                    updateApplicationRow(primaryKey.trim(), safeUpdates);
+                    yield 1;
+                }
+                case ApplicationSchemas.TABLE_APPLICATION_FORMS -> {
+                    AppFormKey key = parseAppFormKey(primaryKey);
+                    yield updateAppFormRow(key.appId(), key.formId(), safeUpdates);
+                }
+                case ApplicationSchemas.TABLE_APPLICATION_RELEASES -> throw readOnlyReleasesException();
+                default -> throw new IllegalArgumentException("Unknown applications datasource table: " + tableName);
+            };
+        }
+        ApplicationDefinition app = catalog.get(requireAppIdFromDs(datasourceId));
+        String canonicalTable = ApplicationSchemas.canonicalizePerAppTable(tableName);
+        return switch (canonicalTable) {
+            case ApplicationSchemas.TABLE_APPLICATION -> {
+                if (!app.id().equalsIgnoreCase(primaryKey.trim())) {
+                    throw new IllegalArgumentException(
+                            "Unknown application primary key '" + primaryKey + "' for " + app.fullDatasourceId());
+                }
+                updateApplicationRow(app.id(), safeUpdates);
+                yield 1;
+            }
+            case ApplicationSchemas.TABLE_FORMS -> updateAppFormRow(app.id(), primaryKey.trim(), safeUpdates);
+            case ApplicationSchemas.TABLE_RELEASES -> throw readOnlyReleasesException();
+            default -> throw new IllegalArgumentException("Unknown application datasource table: " + tableName);
+        };
+    }
+
+    public synchronized int deleteRow(String datasourceId, String tableName, String primaryKey) {
+        if (primaryKey == null || primaryKey.isBlank()) {
+            throw new IllegalArgumentException("Primary key must not be blank");
+        }
+        if (isCatalogDatasource(datasourceId)) {
+            String canonicalTable = ApplicationSchemas.canonicalizeCatalogTable(tableName);
+            return switch (canonicalTable) {
+                case ApplicationSchemas.TABLE_APPLICATIONS -> deleteApplication(primaryKey.trim()) ? 1 : 0;
+                case ApplicationSchemas.TABLE_APPLICATION_FORMS -> {
+                    AppFormKey key = parseAppFormKey(primaryKey);
+                    yield deleteAppFormRow(key.appId(), key.formId());
+                }
+                case ApplicationSchemas.TABLE_APPLICATION_RELEASES -> throw readOnlyReleasesException();
+                default -> throw new IllegalArgumentException("Unknown applications datasource table: " + tableName);
+            };
+        }
+        ApplicationDefinition app = catalog.get(requireAppIdFromDs(datasourceId));
+        String canonicalTable = ApplicationSchemas.canonicalizePerAppTable(tableName);
+        return switch (canonicalTable) {
+            case ApplicationSchemas.TABLE_APPLICATION -> {
+                if (!app.id().equalsIgnoreCase(primaryKey.trim())) {
+                    yield 0;
+                }
+                yield deleteApplication(app.id()) ? 1 : 0;
+            }
+            case ApplicationSchemas.TABLE_FORMS -> deleteAppFormRow(app.id(), primaryKey.trim());
+            case ApplicationSchemas.TABLE_RELEASES -> throw readOnlyReleasesException();
+            default -> throw new IllegalArgumentException("Unknown application datasource table: " + tableName);
+        };
+    }
+
+    private static IllegalArgumentException readOnlyReleasesException() {
+        return new IllegalArgumentException(
+                "Release history tables are read-only; use the Release action or API to record application releases");
+    }
+
+    // ==================== Mutation & Validation Helpers ====================
+
+    private ApplicationDefinition validateAndCanonicalize(ApplicationDefinition app) {
+        FormDefinition homeForm = formCatalog.find(app.homeFormId())
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Application '" + app.id() + "' references unknown homeFormId '" + app.homeFormId() + "'"));
+        List<String> canonicalFormIds = new ArrayList<>(app.formIds().size());
+        for (String fid : app.formIds()) {
+            FormDefinition resolved = formCatalog.find(fid)
+                    .orElseThrow(() -> new IllegalArgumentException(
+                            "Application '" + app.id() + "' references unknown form '" + fid + "'"));
+            canonicalFormIds.add(resolved.id());
+        }
+        return new ApplicationDefinition(
+                app.id(),
+                app.name(),
+                app.description(),
+                app.version(),
+                homeForm.id(),
+                canonicalFormIds,
+                app.showNavigation(),
+                app.readOnly(),
+                app.properties(),
+                app.icon(),
+                app.versionBumpMode(),
+                app.lastReleasedVersion(),
+                app.releases(),
+                app.createdAt(),
+                app.updatedAt());
+    }
+
+    private Map<String, Object> insertApplicationRow(Map<String, Object> values) {
+        String id = requireString(values, "id");
+        if (catalog.contains(id)) {
+            throw new IllegalArgumentException("Application already exists: " + id);
+        }
+        ApplicationDefinition created;
+        if (values.containsKey("definition") && values.get("definition") != null) {
+            created = parseApplicationDefinition(values.get("definition"), id).withId(id);
+        } else {
+            String homeFormId = requireString(values, "homeFormId");
+            String name = optString(values, "name");
+            String description = optString(values, "description");
+            String version = optString(values, "version");
+            String versionBumpMode = optString(values, "versionBumpMode");
+            List<String> formIds = parseStringList(values.get("formIds"));
+            Boolean showNavigation = optBoolean(values, "showNavigation");
+            Boolean readOnly = optBoolean(values, "readOnly");
+            Map<String, Object> properties = parseJsonMap(values.get("properties"));
+            String icon = optString(values, "icon");
+            created = new ApplicationDefinition(
+                    id, name, description, version, homeFormId, formIds, showNavigation, readOnly,
+                    properties, icon, versionBumpMode, null, List.of(), null, null);
+        }
+        return toApplicationHeaderRow(saveApplication(created));
+    }
+
+    private void updateApplicationRow(String appId, Map<String, Object> updates) {
+        ApplicationDefinition existing = catalog.get(appId);
+        if (updates.containsKey("definition") && updates.get("definition") != null) {
+            ApplicationDefinition parsed = parseApplicationDefinition(updates.get("definition"), existing.id());
+            if (!existing.id().equalsIgnoreCase(parsed.id())) {
+                throw new IllegalArgumentException(
+                        "Cannot change application id via updateRow ('" + existing.id() + "' -> '" + parsed.id() + "')");
+            }
+            saveApplication(parsed.withId(existing.id()));
+            return;
+        }
+        String name = updates.containsKey("name") ? optString(updates, "name") : existing.name();
+        String description = updates.containsKey("description") ? optString(updates, "description") : existing.description();
+        String version = updates.containsKey("version") ? optString(updates, "version") : existing.version();
+        String versionBumpMode = updates.containsKey("versionBumpMode")
+                ? optString(updates, "versionBumpMode")
+                : existing.versionBumpMode();
+        String homeFormId = updates.containsKey("homeFormId") ? requireString(updates, "homeFormId") : existing.homeFormId();
+        List<String> formIds = updates.containsKey("formIds") ? parseStringList(updates.get("formIds")) : existing.formIds();
+        Boolean showNavigation = updates.containsKey("showNavigation")
+                ? optBoolean(updates, "showNavigation")
+                : existing.showNavigation();
+        Boolean readOnly = updates.containsKey("readOnly")
+                ? optBoolean(updates, "readOnly")
+                : existing.readOnly();
+        Map<String, Object> properties = updates.containsKey("properties")
+                ? parseJsonMap(updates.get("properties"))
+                : existing.properties();
+        String icon = updates.containsKey("icon")
+                ? optString(updates, "icon")
+                : existing.icon();
+
+        ApplicationDefinition updated = new ApplicationDefinition(
+                existing.id(),
+                name,
+                description,
+                version,
+                homeFormId,
+                formIds,
+                showNavigation,
+                readOnly,
+                properties,
+                icon,
+                versionBumpMode,
+                existing.lastReleasedVersion(),
+                existing.releases(),
+                existing.createdAt(),
+                Instant.now().toString());
+        saveApplication(updated);
+    }
+
+    private Map<String, Object> insertAppFormRow(String appId, Map<String, Object> values, boolean includeAppId) {
+        ApplicationDefinition app = catalog.get(appId);
+        String rawFormId = requireString(values, "formId");
+        FormDefinition resolvedForm = formCatalog.find(rawFormId)
+                .orElseThrow(() -> new IllegalArgumentException("Unknown form: " + rawFormId));
+
+        List<String> mutable = new ArrayList<>(app.effectiveNavigableFormIds());
+        boolean alreadyPresent = mutable.stream().anyMatch(f -> f.equalsIgnoreCase(resolvedForm.id()));
+        if (alreadyPresent) {
+            throw new IllegalArgumentException(
+                    "Form '" + resolvedForm.id() + "' is already in application '" + app.id() + "'");
+        }
+
+        Integer orderIndex = optOrderIndex(values);
+        int targetIdx = orderIndex == null ? mutable.size() : Math.clamp(orderIndex, 0, mutable.size());
+        mutable.add(targetIdx, resolvedForm.id());
+
+        Boolean makeHome = optBoolean(values, "isHome");
+        String nextHome = Boolean.TRUE.equals(makeHome) ? resolvedForm.id() : app.homeFormId();
+        ApplicationDefinition saved = saveApplication(app.withHomeFormId(nextHome).withFormIds(mutable));
+        return buildAppFormRow(saved, resolvedForm, targetIdx, includeAppId);
+    }
+
+    private int updateAppFormRow(String appId, String formId, Map<String, Object> updates) {
+        ApplicationDefinition app = catalog.get(appId);
+        List<String> current = new ArrayList<>(app.effectiveNavigableFormIds());
+        int currentIdx = -1;
+        String matchedFormId = null;
+        for (int i = 0; i < current.size(); i++) {
+            if (current.get(i).equalsIgnoreCase(formId)) {
+                currentIdx = i;
+                matchedFormId = current.get(i);
+                break;
+            }
+        }
+        if (currentIdx < 0) {
+            throw new IllegalArgumentException(
+                    "Form '" + formId + "' is not configured in application '" + app.id() + "'");
+        }
+
+        String nextHome = app.homeFormId();
+        if (updates.containsKey("isHome")) {
+            Boolean isHome = optBoolean(updates, "isHome");
+            if (Boolean.TRUE.equals(isHome)) {
+                nextHome = matchedFormId;
+            } else if (Boolean.FALSE.equals(isHome) && matchedFormId.equalsIgnoreCase(app.homeFormId())) {
+                throw new IllegalArgumentException(
+                        "Cannot unset isHome on current home form '" + matchedFormId
+                                + "'; set isHome=true on another form or update homeFormId");
+            }
+        }
+
+        if (updates.containsKey("orderIndex")) {
+            Integer requested = optOrderIndex(updates);
+            if (requested != null) {
+                current.remove(currentIdx);
+                int clamped = Math.clamp(requested, 0, current.size());
+                current.add(clamped, matchedFormId);
+            }
+        }
+
+        saveApplication(app.withHomeFormId(nextHome).withFormIds(current));
+        return 1;
+    }
+
+    private int deleteAppFormRow(String appId, String formId) {
+        ApplicationDefinition app = catalog.get(appId);
+        if (app.homeFormId().equalsIgnoreCase(formId)) {
+            throw new IllegalArgumentException(
+                    "Cannot remove home form '" + app.homeFormId() + "' from application '" + app.id()
+                            + "'; update homeFormId first");
+        }
+        List<String> remaining = app.effectiveNavigableFormIds().stream()
+                .filter(f -> !f.equalsIgnoreCase(formId))
+                .toList();
+        if (remaining.size() == app.effectiveNavigableFormIds().size()) {
+            return 0;
+        }
+        saveApplication(app.withFormIds(remaining));
+        return 1;
+    }
+
+    // ==================== Row Mappers ====================
+
+    private Map<String, Object> toApplicationHeaderRow(ApplicationDefinition app) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("id", app.id());
+        row.put("name", app.name());
+        row.put("description", app.description());
+        row.put("version", app.version());
+        row.put("versionBumpMode", app.effectiveVersionBumpMode());
+        row.put("lastReleasedVersion", app.lastReleasedVersion());
+        row.put("releaseCount", app.releases().size());
+        row.put("homeFormId", app.homeFormId());
+        row.put("formIds", app.formIds());
+        row.put("showNavigation", app.isShowNavigation());
+        row.put("readOnly", app.isReadOnly());
+        row.put("launchPath", "/apps/" + app.id());
+        row.put("uri", CellUri.forApp(cellId, app.id()).toString());
+        row.put("properties", app.properties().isEmpty() ? null : app.properties());
+        row.put("icon", app.icon());
+        row.put("iconUrl", app.hasIcon()
+                ? "/api/v1/applications/" + app.id() + "/icon?v=" + ApplicationIconSupport.shortHash(app.icon())
+                : null);
+        row.put("createdAt", app.createdAt());
+        row.put("updatedAt", app.updatedAt());
+        Map<String, Object> definitionMap = JsonSupport.MAPPER.convertValue(app, new TypeReference<>() {});
+        row.put("definition", definitionMap);
+        return row;
+    }
+
+    private List<Map<String, Object>> loadAllApplicationFormRows() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (ApplicationDefinition app : catalog.listApplications()) {
+            List<String> navIds = app.effectiveNavigableFormIds();
+            for (int i = 0; i < navIds.size(); i++) {
+                String fid = navIds.get(i);
+                FormDefinition form = formCatalog.find(fid).orElse(null);
+                out.add(buildAppFormRow(app, form, i, true));
+            }
+        }
+        return out;
+    }
+
+    private List<Map<String, Object>> toPerAppFormRows(ApplicationDefinition app) {
+        List<String> navIds = app.effectiveNavigableFormIds();
+        List<Map<String, Object>> out = new ArrayList<>(navIds.size());
+        for (int i = 0; i < navIds.size(); i++) {
+            String fid = navIds.get(i);
+            FormDefinition form = formCatalog.find(fid).orElse(null);
+            out.add(buildAppFormRow(app, form, i, false));
+        }
+        return out;
+    }
+
+    private static Map<String, Object> buildAppFormRow(
+            ApplicationDefinition app,
+            FormDefinition form,
+            int orderIndex,
+            boolean includeAppId) {
+        String formId = form != null ? form.id() : app.effectiveNavigableFormIds().get(orderIndex);
+        Map<String, Object> row = new LinkedHashMap<>();
+        if (includeAppId) {
+            row.put("appFormKey", app.id() + ":" + formId);
+            row.put("applicationId", app.id());
+        }
+        row.put("formId", formId);
+        row.put("orderIndex", orderIndex);
+        row.put("isHome", formId.equalsIgnoreCase(app.homeFormId()));
+        if (!includeAppId) {
+            row.put("title", form != null ? form.title() : null);
+            row.put("datasourceId", form != null ? form.datasourceId() : null);
+            row.put("tableName", form != null ? form.tableName() : null);
+            row.put("readOnly", form != null ? form.isReadOnly() : null);
+        }
+        return row;
+    }
+
+    private List<Map<String, Object>> loadAllApplicationReleaseRows() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (ApplicationDefinition app : catalog.listApplications()) {
+            List<ApplicationRelease> rels = app.releases();
+            for (int i = 0; i < rels.size(); i++) {
+                out.add(buildAppReleaseRow(app, rels.get(i), i + 1, true));
+            }
+        }
+        return out;
+    }
+
+    private List<Map<String, Object>> toPerAppReleaseRows(ApplicationDefinition app) {
+        List<ApplicationRelease> rels = app.releases();
+        List<Map<String, Object>> out = new ArrayList<>(rels.size());
+        for (int i = 0; i < rels.size(); i++) {
+            out.add(buildAppReleaseRow(app, rels.get(i), i + 1, false));
+        }
+        return out;
+    }
+
+    private static Map<String, Object> buildAppReleaseRow(
+            ApplicationDefinition app,
+            ApplicationRelease rel,
+            int releaseNumber,
+            boolean includeAppId) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        if (includeAppId) {
+            row.put("releaseKey", app.id() + ":" + releaseNumber);
+            row.put("applicationId", app.id());
+        }
+        row.put("releaseNumber", releaseNumber);
+        row.put("version", rel.version());
+        row.put("releasedAt", rel.releasedAt());
+        row.put("channel", rel.channel());
+        row.put("target", rel.target());
+        row.put("notes", rel.notes());
+        return row;
+    }
+
+    // ==================== URI & Datasource Key Parsing ====================
+
+    private static Optional<String> extractFormIdFromUri(String rawUri) {
+        if (rawUri == null || rawUri.isBlank() || rawUri.contains("{{")) {
+            return Optional.empty();
+        }
+        try {
+            CellUri parsed = CellUri.parse(rawUri);
+            if (parsed.isFormUri() && parsed.getFormId() != null) {
+                return Optional.of(FormDefinition.normalizeId(parsed.getFormId()));
+            }
+        } catch (Exception ignored) {
+        }
+        return Optional.empty();
+    }
+
+    private static boolean isCatalogDatasource(String datasourceId) {
+        return datasourceId != null
+                && ApplicationSchemas.APPLICATIONS_DATASOURCE_ID.equalsIgnoreCase(datasourceId.trim());
+    }
+
+    private static String requireAppIdFromDs(String datasourceId) {
+        if (datasourceId == null || !datasourceId.trim().toLowerCase(Locale.ROOT).startsWith(ApplicationSchemas.APP_PREFIX)) {
+            throw new IllegalArgumentException("Unsupported application datasource id: " + datasourceId);
+        }
+        String appId = ApplicationDefinition.normalizeId(datasourceId);
+        if (appId.isBlank()) {
+            throw new IllegalArgumentException("Application datasource id must include an application id: " + datasourceId);
+        }
+        return appId;
+    }
+
+    private record AppFormKey(String appId, String formId) {
+    }
+
+    private static AppFormKey parseAppFormKey(String rawKey) {
+        int sep = rawKey.lastIndexOf(':');
+        if (sep <= 0 || sep >= rawKey.length() - 1) {
+            throw new IllegalArgumentException(
+                    "Invalid appFormKey '" + rawKey + "' (expected <applicationId>:<formId>)");
+        }
+        String appId = rawKey.substring(0, sep).trim();
+        String formId = rawKey.substring(sep + 1).trim();
+        return new AppFormKey(appId, formId);
+    }
+
+    // ==================== Pagination, Filter & Sort ====================
+
+    private static QueryResult paginateFilterSort(
+            List<String> columns,
+            List<Map<String, Object>> sourceRows,
+            int limit,
+            int offset,
+            String rawCursor,
+            String sortBy,
+            String sortDir,
+            String filter,
+            String filterColumn,
+            boolean includeTotal) {
+        List<Map<String, Object>> rows = sourceRows;
+
+        String trimmedFilter = (filter == null || filter.isBlank()) ? null : filter.trim();
+        if (trimmedFilter != null) {
+            String needle = trimmedFilter.toLowerCase(Locale.ROOT);
+            String colFilter = (filterColumn == null || filterColumn.isBlank()) ? null : filterColumn.trim();
+            rows = rows.stream()
+                    .filter(row -> matchesFilter(row, needle, colFilter))
+                    .toList();
+        }
+
+        String effectiveSortBy = (sortBy == null || sortBy.isBlank()) ? null : sortBy.trim();
+        String effectiveSortDir = (sortDir == null || sortDir.isBlank()) ? "ASC" : sortDir.trim();
+        if (effectiveSortBy != null) {
+            String[] colTokens = effectiveSortBy.split(",");
+            String[] dirTokens = effectiveSortDir.split(",");
+            List<String> sortCols = new ArrayList<>();
+            List<Boolean> sortDescs = new ArrayList<>();
+            for (int i = 0; i < colTokens.length; i++) {
+                String col = colTokens[i].trim();
+                if (col.isEmpty()) {
+                    continue;
+                }
+                String rawDir = i < dirTokens.length
+                        ? dirTokens[i].trim()
+                        : (dirTokens.length == 1 ? dirTokens[0].trim() : "ASC");
+                sortCols.add(col);
+                sortDescs.add("DESC".equalsIgnoreCase(rawDir));
+            }
+            if (!sortCols.isEmpty()) {
+                rows = new ArrayList<>(rows);
+                rows.sort((a, b) -> {
+                    for (int i = 0; i < sortCols.size(); i++) {
+                        String col = sortCols.get(i);
+                        int cmp = compareCellValues(findCaseInsensitive(a, col), findCaseInsensitive(b, col), sortDescs.get(i));
+                        if (cmp != 0) {
+                            return cmp;
+                        }
+                    }
+                    return 0;
+                });
+            }
+        }
+
+        int boundedLimit = limit == Integer.MAX_VALUE ? Integer.MAX_VALUE : Math.clamp(limit <= 0 ? 100 : limit, 1, 1000);
+        PageCursor cursor = PageCursor.decode(rawCursor);
+        int effectiveOffset = (cursor != null && PageCursor.MODE_OFFSET.equals(cursor.mode()) && cursor.offset() != null)
+                ? cursor.offset()
+                : Math.max(0, offset);
+
+        long totalCount = rows.size();
+        List<Map<String, Object>> pageRows;
+        boolean hasMore;
+        if (effectiveOffset < rows.size()) {
+            int end = boundedLimit == Integer.MAX_VALUE
+                    ? rows.size()
+                    : Math.min(rows.size(), effectiveOffset + boundedLimit);
+            pageRows = rows.subList(effectiveOffset, end);
+            hasMore = end < rows.size();
+        } else {
+            pageRows = List.of();
+            hasMore = false;
+        }
+        boolean hasPrev = effectiveOffset > 0;
+        String nextCursor = (hasMore && boundedLimit != Integer.MAX_VALUE)
+                ? PageCursor.offset(effectiveOffset + boundedLimit).encode()
+                : null;
+        String prevCursor = (hasPrev && boundedLimit != Integer.MAX_VALUE)
+                ? PageCursor.offset(Math.max(0, effectiveOffset - boundedLimit)).encode()
+                : null;
+
+        QueryResult.PageInfo pageInfo = new QueryResult.PageInfo(
+                boundedLimit == Integer.MAX_VALUE ? Math.max(1, rows.size()) : boundedLimit,
+                hasMore,
+                hasPrev,
+                nextCursor,
+                prevCursor,
+                includeTotal ? totalCount : null,
+                false,
+                effectiveSortBy,
+                effectiveSortDir,
+                trimmedFilter);
+        return new QueryResult(columns, pageRows, pageInfo);
+    }
+
+    private static boolean matchesFilter(Map<String, Object> row, String needle, String filterColumn) {
+        if (filterColumn != null) {
+            Object val = findCaseInsensitive(row, filterColumn);
+            return val != null && String.valueOf(val).toLowerCase(Locale.ROOT).contains(needle);
+        }
+        for (Object val : row.values()) {
+            if (val != null && String.valueOf(val).toLowerCase(Locale.ROOT).contains(needle)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Object findCaseInsensitive(Map<String, Object> row, String key) {
+        if (row.containsKey(key)) {
+            return row.get(key);
+        }
+        for (Map.Entry<String, Object> entry : row.entrySet()) {
+            if (entry.getKey().equalsIgnoreCase(key)) {
+                return entry.getValue();
+            }
+        }
+        return null;
+    }
+
+    private static int compareCellValues(Object a, Object b, boolean desc) {
+        if (a == null && b == null) {
+            return 0;
+        }
+        if (a == null) {
+            return 1;
+        }
+        if (b == null) {
+            return -1;
+        }
+        int cmp;
+        if (a instanceof Number && b instanceof Number) {
+            cmp = new BigDecimal(a.toString()).compareTo(new BigDecimal(b.toString()));
+        } else if (a instanceof Boolean ab && b instanceof Boolean bb) {
+            cmp = Boolean.compare(ab, bb);
+        } else {
+            cmp = String.valueOf(a).compareToIgnoreCase(String.valueOf(b));
+        }
+        return desc ? -cmp : cmp;
+    }
+
+    // ==================== Value Extraction & JSON Parsing ====================
+
+    private static String requireString(Map<String, Object> map, String key) {
+        String val = optString(map, key);
+        if (val == null || val.isBlank()) {
+            throw new IllegalArgumentException("Missing required field '" + key + "'");
+        }
+        return val;
+    }
+
+    private static String optString(Map<String, Object> map, String key) {
+        if (!map.containsKey(key) || map.get(key) == null) {
+            return null;
+        }
+        String text = String.valueOf(map.get(key)).trim();
+        return text.isEmpty() ? null : text;
+    }
+
+    private static Integer optOrderIndex(Map<String, Object> map) {
+        if (!map.containsKey("orderIndex") || map.get("orderIndex") == null) {
+            return null;
+        }
+        Object raw = map.get("orderIndex");
+        if (raw instanceof Number n) {
+            return n.intValue();
+        }
+        String text = String.valueOf(raw).trim();
+        if (text.isEmpty()) {
+            return null;
+        }
+        try {
+            return Integer.parseInt(text);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Invalid integer for 'orderIndex': " + raw, e);
+        }
+    }
+
+    private static Boolean optBoolean(Map<String, Object> map, String key) {
+        if (!map.containsKey(key) || map.get(key) == null) {
+            return null;
+        }
+        Object raw = map.get(key);
+        if (raw instanceof Boolean b) {
+            return b;
+        }
+        String text = String.valueOf(raw).trim();
+        if (text.isEmpty() || "null".equalsIgnoreCase(text)) {
+            return null;
+        }
+        if ("true".equalsIgnoreCase(text)) {
+            return Boolean.TRUE;
+        }
+        if ("false".equalsIgnoreCase(text)) {
+            return Boolean.FALSE;
+        }
+        throw new IllegalArgumentException("Invalid boolean for '" + key + "': " + raw);
+    }
+
+    private static ApplicationDefinition parseApplicationDefinition(Object raw, String fallbackId) {
+        if (raw instanceof ApplicationDefinition def) {
+            return def;
+        }
+        try {
+            if (raw instanceof String text) {
+                Map<String, Object> map = JsonSupport.MAPPER.readValue(text, new TypeReference<>() {});
+                map.putIfAbsent("id", fallbackId);
+                return JsonSupport.MAPPER.convertValue(map, ApplicationDefinition.class);
+            }
+            if (raw instanceof Map<?, ?> rawMap) {
+                Map<String, Object> copy = new LinkedHashMap<>();
+                rawMap.forEach((k, v) -> copy.put(String.valueOf(k), v));
+                copy.putIfAbsent("id", fallbackId);
+                return JsonSupport.MAPPER.convertValue(copy, ApplicationDefinition.class);
+            }
+            return JsonSupport.MAPPER.convertValue(raw, ApplicationDefinition.class);
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Invalid application definition payload: " + e.getMessage(), e);
+        }
+    }
+
+    private static List<String> parseStringList(Object raw) {
+        if (raw == null) {
+            return List.of();
+        }
+        try {
+            if (raw instanceof String text) {
+                String trimmed = text.trim();
+                if (trimmed.isEmpty() || "null".equalsIgnoreCase(trimmed)) {
+                    return List.of();
+                }
+                if (trimmed.startsWith("[")) {
+                    return JsonSupport.MAPPER.readValue(trimmed, new TypeReference<>() {});
+                }
+                List<String> out = new ArrayList<>();
+                for (String part : trimmed.split(",")) {
+                    if (!part.isBlank()) {
+                        out.add(part.trim());
+                    }
+                }
+                return out;
+            }
+            if (raw instanceof List<?> list) {
+                List<String> out = new ArrayList<>(list.size());
+                for (Object item : list) {
+                    if (item != null && !String.valueOf(item).isBlank()) {
+                        out.add(String.valueOf(item).trim());
+                    }
+                }
+                return out;
+            }
+            return JsonSupport.MAPPER.convertValue(raw, new TypeReference<>() {});
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Invalid string array payload: " + e.getMessage(), e);
+        }
+    }
+
+    private static Map<String, Object> parseJsonMap(Object raw) {
+        if (raw == null) {
+            return Map.of();
+        }
+        if (raw instanceof Map<?, ?> m) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            m.forEach((k, v) -> out.put(String.valueOf(k), v));
+            return out;
+        }
+        String text = String.valueOf(raw).trim();
+        if (text.isEmpty() || "null".equalsIgnoreCase(text)) {
+            return Map.of();
+        }
+        try {
+            return JsonSupport.MAPPER.readValue(text, new TypeReference<>() {});
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Expected JSON object: " + e.getMessage(), e);
+        }
+    }
+}

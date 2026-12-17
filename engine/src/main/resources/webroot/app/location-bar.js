@@ -4,6 +4,8 @@ import { copyText, findExposedForDatasource, formatApiErrorMessage, showBanner }
 import { apiJson } from "./api.js";
 import { saveCurrentViewState } from "./view-state.js";
 import {
+    openAppDatasourceTable,
+    openAppView,
     openDerivedTable,
     openDsTable,
     openEndpointsGrid,
@@ -140,6 +142,12 @@ export function getCurrentResourceUri() {
     if (kind === "form-ds") {
         return `ds://${cellId}/${id}/${table}`;
     }
+    if (kind === "app") {
+        return `ds://${cellId}/apps/${id}`;
+    }
+    if (kind === "app-ds") {
+        return `ds://${cellId}/${id}/${table}`;
+    }
     if (kind === "exposed") {
         return meta?.resourceUri || `ds://${cellId}/resources/${id}`;
     }
@@ -226,6 +234,18 @@ export function renderLocationDatalist(info) {
     }
     for (const f of info.forms || []) {
         addOption(`ds://${cellId}/forms/${f.id}`, `Form: ${f.title || f.id}`);
+    }
+    if ((info.applications || []).length > 0) {
+        addOption(`ds://${cellId}/applications`, "Applications Catalog");
+        addOption(`ds://${cellId}/applications/Applications`, "applications / Applications");
+        addOption(`ds://${cellId}/applications/Application_Forms`, "applications / Application_Forms");
+        addOption(`ds://${cellId}/applications/Application_Releases`, "applications / Application_Releases");
+    }
+    for (const a of info.applications || []) {
+        addOption(`ds://${cellId}/apps/${a.id}`, `Application: ${a.name || a.id}`);
+        addOption(`ds://${cellId}/app:${a.id}/Application`, `app:${a.id} / Application`);
+        addOption(`ds://${cellId}/app:${a.id}/Forms`, `app:${a.id} / Forms`);
+        addOption(`ds://${cellId}/app:${a.id}/Releases`, `app:${a.id} / Releases`);
     }
     for (const rs of info.restDatasources || []) {
         for (const res of rs.resources || []) {
@@ -375,6 +395,35 @@ export async function openDatasourceTarget(dsIdArg, tableArg = null, options = {
             return { ok: false, error: `Table '${table}' not found in form:${matchedForm.id}.` };
         }
         const loaded = await openFormDatasourceTable(`form:${matchedForm.id}`, matchedTable, { displayUri });
+        return { ok: Boolean(loaded) };
+    }
+
+    if (dsLower === "applications") {
+        const catalogTables = ["Applications", "Application_Forms", "Application_Releases"];
+        const matchedTable = table
+            ? catalogTables.find(t => t.toLowerCase() === table.toLowerCase())
+            : "Applications";
+        if (!matchedTable) {
+            return { ok: false, error: `Table '${table}' not found in applications.` };
+        }
+        const loaded = await openAppDatasourceTable("applications", matchedTable, { displayUri });
+        return { ok: Boolean(loaded) };
+    }
+
+    if (dsLower.startsWith("app:")) {
+        const appArg = dsId.slice("app:".length);
+        const matchedApp = (info.applications || []).find(a => String(a.id).toLowerCase() === appArg.toLowerCase());
+        if (!matchedApp) {
+            return { ok: false, error: `Application '${appArg}' was not found in this Datasheet.` };
+        }
+        const tables = ["Application", "Forms", "Releases"];
+        const matchedTable = table
+            ? tables.find(t => t.toLowerCase() === table.toLowerCase())
+            : "Forms";
+        if (!matchedTable) {
+            return { ok: false, error: `Table '${table}' not found in app:${matchedApp.id}.` };
+        }
+        const loaded = await openAppDatasourceTable(`app:${matchedApp.id}`, matchedTable, { displayUri });
         return { ok: Boolean(loaded) };
     }
 
@@ -600,6 +649,33 @@ export async function resolveLocalResourceSegments(selfCellId, rawSegments, quer
         return openDatasourceTarget("forms", optForm, {
             displayUri: optForm ? buildScopedDisplayUri(["forms", optForm]) : null,
             queryParams
+        });
+    }
+
+    if (firstLower === "apps") {
+        const appsList = info.applications || [];
+        const optApp = segments[1] || null;
+        const target = optApp
+            ? appsList.find(a => String(a.id).toLowerCase() === optApp.toLowerCase())
+            : appsList[0];
+        if (!target) {
+            return {
+                ok: false,
+                error: optApp
+                    ? `Application '${optApp}' was not found in this Datasheet.`
+                    : "No applications are defined in this Datasheet yet."
+            };
+        }
+        const loaded = await openAppView(target, {
+            displayUri: buildScopedDisplayUri(["apps", target.id]) || `ds://${selfCellId}/apps/${target.id}`
+        });
+        return { ok: Boolean(loaded) };
+    }
+
+    if (firstLower === "applications") {
+        const optTable = segments[1] || "Applications";
+        return openDatasourceTarget("applications", optTable, {
+            displayUri: buildScopedDisplayUri(["applications", optTable])
         });
     }
 

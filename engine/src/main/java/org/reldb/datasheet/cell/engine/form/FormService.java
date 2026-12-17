@@ -2,6 +2,7 @@ package org.reldb.datasheet.cell.engine.form;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.catalog.PageCursor;
 import org.reldb.datasheet.cell.sdk.ColumnLookupMetadata;
@@ -19,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 
 /**
@@ -30,6 +32,10 @@ import java.util.stream.Collectors;
 public class FormService {
 
     private final FormCatalog catalog;
+    @Setter
+    private volatile BiConsumer<String, String> onFormRenamed;
+    @Setter
+    private volatile BiConsumer<String, Boolean> beforeFormDelete;
 
     // ==================== Form Lifecycle & Validation ====================
 
@@ -107,6 +113,9 @@ public class FormService {
                 catalog.register(dep.withCells(remaining));
             }
         }
+        if (beforeFormDelete != null) {
+            beforeFormDelete.accept(target.id(), force);
+        }
         return catalog.unregister(target.id());
     }
 
@@ -144,6 +153,9 @@ public class FormService {
             if (changed) {
                 catalog.register(other.withCells(updatedCells));
             }
+        }
+        if (onFormRenamed != null) {
+            onFormRenamed.accept(existing.id(), renamed.id());
         }
         return renamed;
     }

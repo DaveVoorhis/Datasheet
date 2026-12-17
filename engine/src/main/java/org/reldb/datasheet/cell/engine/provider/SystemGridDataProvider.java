@@ -4,6 +4,9 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
+import org.reldb.datasheet.cell.engine.app.ApplicationCatalog;
+import org.reldb.datasheet.cell.engine.app.ApplicationDefinition;
+import org.reldb.datasheet.cell.engine.app.ApplicationSchemas;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceConfig;
 import org.reldb.datasheet.cell.engine.catalog.PageCursor;
@@ -87,6 +90,8 @@ public class SystemGridDataProvider implements GridDataProvider {
     private volatile FileDataService fileDataService;
     @Setter
     private volatile FormCatalog formCatalog;
+    @Setter
+    private volatile ApplicationCatalog applicationCatalog;
 
     @Override
     public boolean supportsDatasource(String datasourceId) {
@@ -593,6 +598,28 @@ public class SystemGridDataProvider implements GridDataProvider {
             }
         }
 
+        if (applicationCatalog != null) {
+            List<ApplicationDefinition> apps = applicationCatalog.listApplications();
+            rows.add(datasourceRow(
+                    ApplicationSchemas.APPLICATIONS_DATASOURCE_ID,
+                    "APPLICATION",
+                    false,
+                    false,
+                    false,
+                    "Application definitions (" + apps.size() + ")",
+                    ApplicationSchemas.catalogTables()));
+            for (ApplicationDefinition app : apps) {
+                rows.add(datasourceRow(
+                        app.fullDatasourceId(),
+                        "APPLICATION",
+                        false,
+                        false,
+                        false,
+                        "Application '" + app.name() + "' (home: " + app.homeFormId() + ")",
+                        ApplicationSchemas.perAppTables()));
+            }
+        }
+
         rows.add(datasourceRow(
                 SystemSchemas.SYSTEM_DATASOURCE_ID,
                 "SYSTEM",
@@ -640,6 +667,7 @@ public class SystemGridDataProvider implements GridDataProvider {
             row.put("programmaticCount", s.get("programmaticCount"));
             row.put("fileCount", s.get("fileCount"));
             row.put("formCount", s.get("formCount"));
+            row.put("applicationCount", s.get("applicationCount"));
             row.put("gitCount", s.get("gitCount"));
             row.put("hookCount", s.get("hookCount"));
             row.put("endpointCount", s.get("endpointCount"));

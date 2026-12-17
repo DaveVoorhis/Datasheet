@@ -1,6 +1,7 @@
 import { actions as appActions } from "./actions.js";
 import { controllers } from "./controllers.js";
 import { els } from "./dom.js";
+import { isSimpleServerFilterExpr } from "./filter-utils.js";
 import { state } from "./state.js";
 import {
     copyText,
@@ -35,7 +36,7 @@ export function canInsertOrDeleteRows() {
     if (state.activeView.kind === "file") {
         return !state.activeView.meta?.readOnly;
     }
-    if (state.activeView.kind === "endpoints" || state.activeView.kind === "form-ds") {
+    if (state.activeView.kind === "endpoints" || state.activeView.kind === "form-ds" || state.activeView.kind === "app-ds") {
         return true;
     }
     if (state.activeView.kind === "system") {
@@ -110,8 +111,10 @@ export function updateContextualControls() {
     const isTxtEditor = txtMode === "TEXT";
     const isDerived = Boolean(state.activeView && state.activeView.kind === "derived");
     const isForm = Boolean(state.activeView && state.activeView.kind === "form");
+    const isApp = Boolean(state.activeView && state.activeView.kind === "app");
     const isGit = Boolean(state.activeView && state.activeView.kind === "git");
     const isExposed = Boolean(state.activeView && state.activeView.kind === "exposed");
+    const hidesGrid = isExposed || isTxtEditor || isForm || isApp;
     if (els.editRestBtn) {
         els.editRestBtn.classList.toggle("hidden", !(isRest || isRestOps));
     }
@@ -147,6 +150,14 @@ export function updateContextualControls() {
     if (els.editFormBtn) {
         els.editFormBtn.classList.toggle("hidden", !isForm);
     }
+    if (els.launchAppBtn) els.launchAppBtn.classList.toggle("hidden", !isApp);
+    if (els.editAppBtn) els.editAppBtn.classList.toggle("hidden", !isApp);
+    if (els.releaseAppBtn) els.releaseAppBtn.classList.toggle("hidden", !isApp);
+    if (els.exportAppBundleBtn) els.exportAppBundleBtn.classList.toggle("hidden", !isApp);
+    if (els.exportAppStandaloneBtn) els.exportAppStandaloneBtn.classList.toggle("hidden", !isApp);
+    if (els.deployAppRemoteBtn) els.deployAppRemoteBtn.classList.toggle("hidden", !isApp);
+    if (els.openAppsDsBtn) els.openAppsDsBtn.classList.toggle("hidden", !isApp);
+    if (els.deleteAppBtn) els.deleteAppBtn.classList.toggle("hidden", !isApp);
     if (els.editGitBtn) {
         els.editGitBtn.classList.toggle("hidden", !isGit);
     }
@@ -170,6 +181,9 @@ export function updateContextualControls() {
     if (els.exposedResourceView) {
         els.exposedResourceView.classList.toggle("hidden", !isExposed);
     }
+    if (els.appDetailView) {
+        els.appDetailView.classList.toggle("hidden", !isApp);
+    }
     if (els.formRuntimeView) {
         els.formRuntimeView.classList.toggle("hidden", !isForm);
     }
@@ -177,23 +191,23 @@ export function updateContextualControls() {
         els.txtEditorView.classList.toggle("hidden", !isTxtEditor);
     }
     if (els.gridContainer) {
-        els.gridContainer.classList.toggle("hidden", isExposed || isTxtEditor || isForm);
+        els.gridContainer.classList.toggle("hidden", hidesGrid);
     }
-    if (els.gridBar && (isExposed || isTxtEditor || isForm)) {
+    if (els.gridBar && hidesGrid) {
         els.gridBar.classList.add("hidden");
     }
     if (els.createFormFromGridBtn) {
         const bindable = getActiveBindableTarget();
         els.createFormFromGridBtn.classList.toggle("hidden", !bindable || isTxtEditor);
     }
-    if (els.paginationBar && (isExposed || isTxtEditor || isForm)) {
+    if (els.paginationBar && hidesGrid) {
         els.paginationBar.classList.add("hidden");
     }
     if (els.refreshBtn) {
-        els.refreshBtn.classList.toggle("hidden", isExposed || isForm);
+        els.refreshBtn.classList.toggle("hidden", isExposed || isForm || isApp);
     }
     if (els.commitBtn) {
-        els.commitBtn.classList.toggle("hidden", isExposed || isForm);
+        els.commitBtn.classList.toggle("hidden", isExposed || isForm || isApp);
     }
     const isSql = Boolean(state.activeView && state.activeView.kind === "sql");
     if (els.manageSchemaBtn) {
@@ -306,6 +320,7 @@ export function isServerPaginatedView() {
         state.activeView.kind === "prog" ||
         state.activeView.kind === "file" ||
         state.activeView.kind === "form-ds" ||
+        state.activeView.kind === "app-ds" ||
         state.activeView.kind === "endpoints" ||
         state.activeView.kind === "system"
     ));
@@ -318,12 +333,7 @@ export function isFullyLoadedLocally() {
     return !pi.hasMore && !pi.hasPrev && state.currentPageIndex === 1 && !pi.filter;
 }
 
-export function isSimpleServerFilterExpr(raw) {
-    const trimmed = String(raw ?? "").trim();
-    if (!trimmed) return false;
-    if (/^(>=|<=|!=|>|<|=|!|is:|not:)/i.test(trimmed)) return false;
-    return !trimmed.includes("..");
-}
+export { isSimpleServerFilterExpr };
 
 export function buildServerRowsQuery(cursor, includeTotal, restMeta = null) {
     const params = new URLSearchParams();
@@ -689,6 +699,20 @@ export function updateActiveSubtitle() {
         const directUri = `ds://${state.cellInfo.cellId}/${id}/${table}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
         appendText(`· Form Definition Datasource · ${countText}`);
+    } else if (kind === "app") {
+        const directUri = meta?.uri || `ds://${state.cellInfo.cellId}/apps/${id}`;
+        els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
+        appendText(`· Standalone/Deployable Form-Only Application · Home: ${meta?.homeFormId || "-"}`);
+        if (meta?.readOnly) {
+            const ro = document.createElement("span");
+            ro.className = "ds-badge ro";
+            ro.textContent = "Read-Only Data";
+            els.gridSubtitle.appendChild(ro);
+        }
+    } else if (kind === "app-ds") {
+        const directUri = `ds://${state.cellInfo.cellId}/${id}/${table}`;
+        els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
+        appendText(`· Application Definition Datasource · ${countText}`);
     } else if (kind === "exposed") {
         const res = meta || {};
         const uri = res.resourceUri || `ds://${state.cellInfo.cellId}/resources/${id}`;

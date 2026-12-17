@@ -825,7 +825,7 @@ export class DerivedGraphEditor {
                 g.setAttribute("class", "dgraph-wire-delete");
                 g.setAttribute("transform", `translate(${mx},${my})`);
                 g.style.cursor = "pointer";
-                g.innerHTML = `<circle r="10" fill="#ef4444" stroke="#0f172a" stroke-width="2"></circle><text text-anchor="middle" dy="4" fill="#fff" font-size="12" font-weight="bold">×</text>`;
+                g.innerHTML = `<circle r="10" fill="#ef4444" stroke="var(--dgraph-canvas-bg, #0f172a)" stroke-width="2"></circle><text text-anchor="middle" dy="4" fill="#fff" font-size="12" font-weight="bold">×</text>`;
                 g.addEventListener("click", (ev) => {
                     ev.stopPropagation();
                     this.deleteEdge(edge.id);

@@ -6,6 +6,7 @@
     <base href="/">
     <title>Datasheet Application</title>
     <link id="app-runner-favicon" rel="icon" href="favicon.ico" sizes="any">
+    <script src="theme-init.js"></script>
     <link rel="stylesheet" href="styles.css">
 </head>
 <body class="app-runner-body">
@@ -34,6 +35,20 @@
         <div class="app-runner-status-wrap">
             <span id="app-stream-pill" class="stream-pill" title="Live connection status">Connecting</span>
             <button id="app-auth-btn" class="btn-mini hidden" type="button" title="Sign in with a Bearer JWT token">Sign In</button>
+            <div id="theme-toggle" class="theme-toggle" role="group" aria-label="Color theme">
+                <button id="theme-mode-auto-btn" class="theme-toggle-btn" type="button" data-theme-choice="system" aria-pressed="false" title="Follow browser theme">Auto</button>
+                <button id="theme-mode-light-btn" class="theme-toggle-btn" type="button" data-theme-choice="light" aria-pressed="false" aria-label="Light mode" title="Switch to Light mode">
+                    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                        <circle cx="8" cy="8" r="3"/>
+                        <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/>
+                    </svg>
+                </button>
+                <button id="theme-mode-dark-btn" class="theme-toggle-btn" type="button" data-theme-choice="dark" aria-pressed="false" aria-label="Dark mode" title="Switch to Dark mode">
+                    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M13.2 9.8A5.4 5.4 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7z"/>
+                    </svg>
+                </button>
+            </div>
         </div>
     </header>
 

@@ -9,6 +9,7 @@ import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.assertions.LocatorAssertions;
 import com.microsoft.playwright.options.BoundingBox;
+import com.microsoft.playwright.options.ColorScheme;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -42,6 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WebUiPlaywrightTest {
@@ -3407,6 +3409,87 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(hwCount);
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void supportsBrowserLightAndDarkThemeWithToggleOverrideAndPersistence() {
+        String baseUrl = "http://127.0.0.1:" + server.getActualPort();
+        List<String> themeErrors = new ArrayList<>();
+        try (BrowserContext themeContext = browser.newContext(new Browser.NewContextOptions()
+                .setViewportSize(1440, 900)
+                .setColorScheme(ColorScheme.LIGHT))) {
+            Page themePage = themeContext.newPage();
+            themePage.onPageError(err -> themeErrors.add("pageerror: " + err));
+            themePage.onConsoleMessage(msg -> {
+                if ("error".equals(msg.type()) && !msg.text().contains("422")) {
+                    themeErrors.add("console.error: " + msg.text());
+                }
+            });
+
+            themePage.navigate(baseUrl + "/");
+            assertThat(themePage.locator("#grid-body tr:not(.new-row)")).hasCount(4);
+
+            // 1. Auto mode tracks browser Light preference
+            assertThat(themePage.locator("html")).hasAttribute("data-theme", "light");
+            assertThat(themePage.locator("html")).hasAttribute("data-theme-mode", "system");
+            assertThat(themePage.locator("#theme-mode-auto-btn")).hasAttribute("aria-pressed", "true");
+            assertThat(themePage.locator("#theme-mode-light-btn")).hasAttribute("aria-pressed", "false");
+            assertThat(themePage.locator("#theme-mode-dark-btn")).hasAttribute("aria-pressed", "false");
+            assertEquals("rgb(248, 250, 252)",
+                    themePage.evaluate("() => getComputedStyle(document.body).backgroundColor"));
+            assertEquals("rgb(15, 23, 42)",
+                    themePage.evaluate("() => getComputedStyle(document.body).color"));
+
+            // 2. Live browser switch to Dark updates UI automatically in Auto mode
+            themePage.emulateMedia(new Page.EmulateMediaOptions().setColorScheme(ColorScheme.DARK));
+            assertThat(themePage.locator("html")).hasAttribute("data-theme", "dark");
+            assertThat(themePage.locator("html")).hasAttribute("data-theme-mode", "system");
+            assertEquals("rgb(15, 23, 42)",
+                    themePage.evaluate("() => getComputedStyle(document.body).backgroundColor"));
+
+            // 3. Explicit Light toggle overrides browser Dark and persists in localStorage
+            themePage.locator("#theme-mode-light-btn").click();
+            assertThat(themePage.locator("html")).hasAttribute("data-theme", "light");
+            assertThat(themePage.locator("html")).hasAttribute("data-theme-mode", "light");
+            assertThat(themePage.locator("#theme-mode-light-btn")).hasAttribute("aria-pressed", "true");
+            assertEquals("light", themePage.evaluate("() => window.localStorage.getItem('datasheet.theme')"));
+            assertEquals("rgb(248, 250, 252)",
+                    themePage.evaluate("() => getComputedStyle(document.body).backgroundColor"));
+
+            // 4. Browser scheme switches and reload preserve the Light override
+            themePage.emulateMedia(new Page.EmulateMediaOptions().setColorScheme(ColorScheme.LIGHT));
+            themePage.emulateMedia(new Page.EmulateMediaOptions().setColorScheme(ColorScheme.DARK));
+            assertThat(themePage.locator("html")).hasAttribute("data-theme", "light");
+            themePage.reload();
+            assertThat(themePage.locator("#grid-body tr:not(.new-row)")).hasCount(4);
+            assertThat(themePage.locator("html")).hasAttribute("data-theme", "light");
+            assertThat(themePage.locator("html")).hasAttribute("data-theme-mode", "light");
+            assertEquals("rgb(248, 250, 252)",
+                    themePage.evaluate("() => getComputedStyle(document.body).backgroundColor"));
+
+            // 5. Explicit Dark toggle overrides browser Light and persists across reload
+            themePage.emulateMedia(new Page.EmulateMediaOptions().setColorScheme(ColorScheme.LIGHT));
+            themePage.locator("#theme-mode-dark-btn").click();
+            assertThat(themePage.locator("html")).hasAttribute("data-theme", "dark");
+            assertThat(themePage.locator("html")).hasAttribute("data-theme-mode", "dark");
+            assertEquals("dark", themePage.evaluate("() => window.localStorage.getItem('datasheet.theme')"));
+            themePage.reload();
+            assertThat(themePage.locator("#grid-body tr:not(.new-row)")).hasCount(4);
+            assertThat(themePage.locator("html")).hasAttribute("data-theme", "dark");
+            assertThat(themePage.locator("html")).hasAttribute("data-theme-mode", "dark");
+            assertEquals("rgb(15, 23, 42)",
+                    themePage.evaluate("() => getComputedStyle(document.body).backgroundColor"));
+
+            // 6. Clicking Auto clears the manual override and follows browser Light immediately
+            themePage.locator("#theme-mode-auto-btn").click();
+            assertNull(themePage.evaluate("() => window.localStorage.getItem('datasheet.theme')"));
+            assertThat(themePage.locator("html")).hasAttribute("data-theme-mode", "system");
+            assertThat(themePage.locator("html")).hasAttribute("data-theme", "light");
+            assertEquals("rgb(248, 250, 252)",
+                    themePage.evaluate("() => getComputedStyle(document.body).backgroundColor"));
+
+            assertTrue(themeErrors.isEmpty(), "Unexpected browser errors during theme test: " + themeErrors);
+        }
     }
 
     private static BoundingBox requireBoundingBox(Locator locator) {

@@ -13,6 +13,7 @@ export const els = {
     dsLocationDatalist: document.getElementById("ds-location-datalist"),
     dsLocationCopyBtn: document.getElementById("ds-location-copy-btn"),
     dsLocationGoBtn: document.getElementById("ds-location-go-btn"),
+    themeToggle: document.getElementById("theme-toggle"),
     cellBadge: document.getElementById("cell-badge"),
     engineVersionBadge: document.getElementById("engine-version-badge"),
     authStatusBtn: document.getElementById("auth-status-btn"),

@@ -143,6 +143,7 @@ import { openHostedTryDrawer, openRestProxyTryDrawer, wireTryDrawerEvents } from
 import { wireTypesModalEvents } from "./app/types-modal.js";
 import { wireDatasheetWorkspaceEvents } from "./app/datasheet-workspace.js";
 import { openSchemaModal, wireSchemaModalEvents } from "./app/schema-modal.js";
+import { initThemeController } from "./app/theme.js";
 import {
     navigateHistoryBy,
     navigateToDsUri,
@@ -793,5 +794,6 @@ wireDatasheetWorkspaceEvents();
 wireSchemaModalEvents();
 wireLocationBarEvents();
 wireApplicationsEvents();
+initThemeController(els.themeToggle);
 
 void bootstrapApp();

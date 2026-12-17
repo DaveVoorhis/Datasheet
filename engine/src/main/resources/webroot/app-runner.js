@@ -1,6 +1,7 @@
 import { FormsController } from "./forms-ui.js";
 import { TxtEditorController } from "./txt-editor-tools.js";
 import { TEXT_POPUP_ICON_SVG } from "./app/constants.js";
+import { initThemeController } from "./app/theme.js";
 import {
     compareGridValues,
     isSimpleServerFilterExpr,
@@ -23,6 +24,7 @@ const els = {
     formNav: document.getElementById("app-form-nav"),
     streamPill: document.getElementById("app-stream-pill"),
     authBtn: document.getElementById("app-auth-btn"),
+    themeToggle: document.getElementById("theme-toggle"),
     banner: document.getElementById("app-runner-banner"),
     formRuntimeView: document.getElementById("form-runtime-view"),
     // Connection modal
@@ -827,6 +829,7 @@ async function loadAndBootApplication() {
 }
 
 function wireEvents() {
+    initThemeController(els.themeToggle);
     els.homeBtn?.addEventListener("click", () => {
         if (runtimeData?.homeFormId) {
             void openAppForm(runtimeData.homeFormId, { pushHistory: true });

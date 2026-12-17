@@ -9,6 +9,7 @@ import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.options.BoundingBox;
+import com.microsoft.playwright.options.ColorScheme;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -860,6 +861,65 @@ class ApplicationsIntegrationAndPlaywrightTest {
             assertThat(saPage.locator("#form-runtime-toolbar-wrap button:has-text('Save Record')")).hasCount(0);
             assertTrue(pageErrors.isEmpty(), "Unexpected standalone Playwright errors: " + pageErrors);
             saPage.close();
+        }
+    }
+
+    @Test
+    void applicationPlayerFollowsBrowserThemeAndSharesToggleOverride(@TempDir Path tempDir) throws Exception {
+        try (CellEngineServer server = new CellEngineServer(new CellConfig("app-theme-cell", "127.0.0.1", 0, tempDir, true, null));
+             BrowserContext ctx = browser.newContext(new Browser.NewContextOptions()
+                     .setViewportSize(1280, 860)
+                     .setColorScheme(ColorScheme.LIGHT))) {
+            server.start();
+            String baseUrl = "http://127.0.0.1:" + server.getActualPort();
+
+            List<String> pageErrors = new ArrayList<>();
+            Page playerPage = ctx.newPage();
+            attachErrorListeners(playerPage, pageErrors);
+
+            playerPage.navigate(baseUrl + "/apps/operations-portal");
+            assertThat(playerPage.locator("#app-runner-shell")).isVisible();
+            assertThat(playerPage.locator("#app-runner-title")).not().hasText("Loading application…");
+            assertThat(playerPage.locator("html")).hasAttribute("data-theme", "light");
+            assertThat(playerPage.locator("html")).hasAttribute("data-theme-mode", "system");
+            assertEquals("rgb(248, 250, 252)",
+                    playerPage.evaluate("() => getComputedStyle(document.body).backgroundColor"));
+
+            playerPage.emulateMedia(new Page.EmulateMediaOptions().setColorScheme(ColorScheme.DARK));
+            assertThat(playerPage.locator("html")).hasAttribute("data-theme", "dark");
+            assertThat(playerPage.locator("html")).hasAttribute("data-theme-mode", "system");
+            assertEquals("rgb(15, 23, 42)",
+                    playerPage.evaluate("() => getComputedStyle(document.body).backgroundColor"));
+
+            playerPage.locator("#theme-mode-light-btn").click();
+            assertThat(playerPage.locator("html")).hasAttribute("data-theme", "light");
+            assertThat(playerPage.locator("html")).hasAttribute("data-theme-mode", "light");
+            playerPage.reload();
+            assertThat(playerPage.locator("#app-runner-shell")).isVisible();
+            assertThat(playerPage.locator("html")).hasAttribute("data-theme", "light");
+            assertThat(playerPage.locator("html")).hasAttribute("data-theme-mode", "light");
+
+            Page workbenchPage = ctx.newPage();
+            attachErrorListeners(workbenchPage, pageErrors);
+            workbenchPage.navigate(baseUrl + "/");
+            assertThat(workbenchPage.locator("#grid-body tr:not(.new-row)")).hasCount(4);
+            assertThat(workbenchPage.locator("html")).hasAttribute("data-theme", "light");
+            assertThat(workbenchPage.locator("html")).hasAttribute("data-theme-mode", "light");
+
+            workbenchPage.locator("#theme-mode-dark-btn").click();
+            assertThat(workbenchPage.locator("html")).hasAttribute("data-theme", "dark");
+            assertThat(workbenchPage.locator("html")).hasAttribute("data-theme-mode", "dark");
+            assertThat(playerPage.locator("html")).hasAttribute("data-theme", "dark");
+            assertThat(playerPage.locator("html")).hasAttribute("data-theme-mode", "dark");
+
+            playerPage.emulateMedia(new Page.EmulateMediaOptions().setColorScheme(ColorScheme.LIGHT));
+            playerPage.locator("#theme-mode-auto-btn").click();
+            assertThat(playerPage.locator("html")).hasAttribute("data-theme-mode", "system");
+            assertThat(playerPage.locator("html")).hasAttribute("data-theme", "light");
+            assertThat(workbenchPage.locator("html")).hasAttribute("data-theme-mode", "system");
+            assertThat(workbenchPage.locator("html")).hasAttribute("data-theme", "light");
+
+            assertTrue(pageErrors.isEmpty(), "Unexpected Playwright errors: " + pageErrors);
         }
     }
 

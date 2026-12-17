@@ -870,7 +870,7 @@ async function deleteActiveOrEditingReport(targetId) {
     }
     closeWorkspacePanel(els.reportEditorPanel);
     if (state.activeView?.kind === "report" && state.activeView.id.toLowerCase() === targetId.toLowerCase()) {
-        clearWorkspaceGrid();
+        clearWorkspaceGrid({ clearLastDisplayed: true });
     }
     await loadCellInfo({ autoOpenDefault: false });
     showBanner("ok", `Deleted report '${targetId}'.`);

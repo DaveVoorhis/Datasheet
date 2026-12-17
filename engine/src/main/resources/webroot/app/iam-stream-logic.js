@@ -199,6 +199,7 @@ export function handleIncomingStreamEvent(evt) {
     }
     state.streamRefreshTimer = window.setTimeout(() => {
         state.streamRefreshTimer = null;
+        if (state.renameInFlight || connectionState.disconnected || state.unloading) return;
         if (shouldRefreshMeta) {
             void loadCellInfo();
         }

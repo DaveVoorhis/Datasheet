@@ -46,7 +46,7 @@ export async function openSqlTable(datasourceId, tableName, options = {}) {
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    return reloadActiveViewRows({ restoreScroll });
+    return reloadActiveViewRows({ restoreScroll, suppressErrorBanner: Boolean(options.suppressErrorBanner) });
 }
 
 export function extractSqlParamNamesClient(sql) {
@@ -475,14 +475,14 @@ export async function openDerivedTable(derivedSummary, options = {}) {
             if (derivedSummary.materialized) {
                 await appActions.refreshDerivedDatasource(derivedSummary.id, { paramValues: vals, quiet: true });
             }
-            return reloadActiveViewRows({ restoreScroll });
+            return reloadActiveViewRows({ restoreScroll, suppressErrorBanner: Boolean(options.suppressErrorBanner) });
         }
         openViewParamsModal(derivedSummary, { mode: "open", restoreScroll });
         return true;
     }
 
     els.paramsBar.classList.add("hidden");
-    return reloadActiveViewRows({ restoreScroll });
+    return reloadActiveViewRows({ restoreScroll, suppressErrorBanner: Boolean(options.suppressErrorBanner) });
 }
 
 export async function openRestResource(restId, resourceMeta, options = {}) {
@@ -503,7 +503,7 @@ export async function openRestResource(restId, resourceMeta, options = {}) {
     appActions.highlightActiveNav(options.revealNav !== false);
     updateContextualControls();
 
-    return reloadActiveViewRows({ restoreScroll });
+    return reloadActiveViewRows({ restoreScroll, suppressErrorBanner: Boolean(options.suppressErrorBanner) });
 }
 
 export async function openDsTable(dsSummary, tableName, options = {}) {
@@ -525,7 +525,7 @@ export async function openDsTable(dsSummary, tableName, options = {}) {
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    return reloadActiveViewRows({ restoreScroll });
+    return reloadActiveViewRows({ restoreScroll, suppressErrorBanner: Boolean(options.suppressErrorBanner) });
 }
 
 export async function openProgTable(progSummary, tableName, options = {}) {
@@ -547,7 +547,7 @@ export async function openProgTable(progSummary, tableName, options = {}) {
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    return reloadActiveViewRows({ restoreScroll });
+    return reloadActiveViewRows({ restoreScroll, suppressErrorBanner: Boolean(options.suppressErrorBanner) });
 }
 
 export async function openFileTable(fileSummary, tableName, options = {}) {
@@ -572,7 +572,7 @@ export async function openFileTable(fileSummary, tableName, options = {}) {
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    return reloadActiveViewRows({ restoreScroll });
+    return reloadActiveViewRows({ restoreScroll, suppressErrorBanner: Boolean(options.suppressErrorBanner) });
 }
 
 export function renderExposedResourceView(res) {
@@ -748,7 +748,7 @@ export async function openFormDatasourceTable(dsId, tableName, options = {}) {
     appActions.highlightActiveNav(options.revealNav !== false);
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
-    return reloadActiveViewRows({ restoreScroll });
+    return reloadActiveViewRows({ restoreScroll, suppressErrorBanner: Boolean(options.suppressErrorBanner) });
 }
 
 export async function openAppView(appSummary, options = {}) {
@@ -802,7 +802,7 @@ export async function openAppDatasourceTable(dsId, tableName, options = {}) {
     appActions.highlightActiveNav(options.revealNav !== false);
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
-    return reloadActiveViewRows({ restoreScroll });
+    return reloadActiveViewRows({ restoreScroll, suppressErrorBanner: Boolean(options.suppressErrorBanner) });
 }
 
 export async function openReportView(reportSummary, options = {}) {
@@ -868,13 +868,18 @@ export async function openReportDatasourceTable(dsId, tableName, options = {}) {
     appActions.highlightActiveNav(options.revealNav !== false);
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
-    return reloadActiveViewRows({ restoreScroll });
+    return reloadActiveViewRows({ restoreScroll, suppressErrorBanner: Boolean(options.suppressErrorBanner) });
 }
 
 export async function reloadActiveViewRows(options = {}) {
     if (!state.activeView) return false;
     const { kind, id, table, meta } = state.activeView;
-    const { cursor = state.currentCursor, preserveSchema = false, preserveFilterFocus = false, restoreScroll = null, preserveScroll = false, skipIfEditing = false } = options;
+    const { cursor = state.currentCursor, preserveSchema = false, preserveFilterFocus = false, restoreScroll = null, preserveScroll = false, skipIfEditing = false, suppressErrorBanner = false } = options;
+    const maybeShowError = (msg) => {
+        if (!suppressErrorBanner) {
+            showBanner("error", msg);
+        }
+    };
     const isEditingBlocked = () => skipIfEditing && (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || Boolean(state.activeLookupDropdown) || isTxtEditorDirty() || controllers.formsController.isRuntimeDirty());
     if (isEditingBlocked()) return false;
     const renderAndRestore = (useFilterBody = false) => {
@@ -910,7 +915,7 @@ export async function reloadActiveViewRows(options = {}) {
             if (!schemaRes.networkError && !rowsRes.networkError) {
                 const errPayload = rowsRes.ok ? schemaRes.data : rowsRes.data;
                 const errStatus = rowsRes.ok ? schemaRes.status : rowsRes.status;
-                showBanner("error", `Failed to load SQL table: ${formatApiErrorMessage(errPayload, errStatus)}`);
+                maybeShowError(`Failed to load SQL table: ${formatApiErrorMessage(errPayload, errStatus)}`);
             }
             return false;
         }
@@ -960,7 +965,7 @@ export async function reloadActiveViewRows(options = {}) {
             if (!schemaRes.networkError && !rowsRes.networkError) {
                 const errPayload = rowsRes.ok ? schemaRes.data : rowsRes.data;
                 const errStatus = rowsRes.ok ? schemaRes.status : rowsRes.status;
-                showBanner("error", `Failed to load view: ${formatApiErrorMessage(errPayload, errStatus)}`);
+                maybeShowError(`Failed to load view: ${formatApiErrorMessage(errPayload, errStatus)}`);
             }
             return false;
         }
@@ -995,7 +1000,7 @@ export async function reloadActiveViewRows(options = {}) {
             if (!schemaRes.networkError && !rowsRes.networkError) {
                 const errPayload = rowsRes.ok ? schemaRes.data : rowsRes.data;
                 const errStatus = rowsRes.ok ? schemaRes.status : rowsRes.status;
-                showBanner("error", `Failed to load ds:// resource: ${formatApiErrorMessage(errPayload, errStatus)}`);
+                maybeShowError(`Failed to load ds:// resource: ${formatApiErrorMessage(errPayload, errStatus)}`);
             }
             return false;
         }
@@ -1030,7 +1035,7 @@ export async function reloadActiveViewRows(options = {}) {
             if (!schemaRes.networkError && !rowsRes.networkError) {
                 const errPayload = rowsRes.ok ? schemaRes.data : rowsRes.data;
                 const errStatus = rowsRes.ok ? schemaRes.status : rowsRes.status;
-                showBanner("error", `Failed to load programmatic datasource: ${formatApiErrorMessage(errPayload, errStatus)}`);
+                maybeShowError(`Failed to load programmatic datasource: ${formatApiErrorMessage(errPayload, errStatus)}`);
             }
             return false;
         }
@@ -1057,7 +1062,7 @@ export async function reloadActiveViewRows(options = {}) {
             if (reqSeq !== state.fetchSeq || isEditingBlocked()) return false;
             if (!textRes.ok) {
                 if (!textRes.networkError) {
-                    showBanner("error", `Failed to load text file: ${formatApiErrorMessage(textRes.data, textRes.status)}`);
+                    maybeShowError(`Failed to load text file: ${formatApiErrorMessage(textRes.data, textRes.status)}`);
                 }
                 return false;
             }
@@ -1091,7 +1096,7 @@ export async function reloadActiveViewRows(options = {}) {
             if (!schemaRes.networkError && !rowsRes.networkError) {
                 const errPayload = rowsRes.ok ? schemaRes.data : rowsRes.data;
                 const errStatus = rowsRes.ok ? schemaRes.status : rowsRes.status;
-                showBanner("error", `Failed to load file datasource: ${formatApiErrorMessage(errPayload, errStatus)}`);
+                maybeShowError(`Failed to load file datasource: ${formatApiErrorMessage(errPayload, errStatus)}`);
             }
             return false;
         }
@@ -1126,7 +1131,7 @@ export async function reloadActiveViewRows(options = {}) {
             if (!schemaRes.networkError && !rowsRes.networkError) {
                 const errPayload = rowsRes.ok ? schemaRes.data : rowsRes.data;
                 const errStatus = rowsRes.ok ? schemaRes.status : rowsRes.status;
-                showBanner("error", `Failed to load REST resource: ${formatApiErrorMessage(errPayload, errStatus)}`);
+                maybeShowError(`Failed to load REST resource: ${formatApiErrorMessage(errPayload, errStatus)}`);
             }
             return false;
         }
@@ -1165,7 +1170,7 @@ export async function reloadActiveViewRows(options = {}) {
 
         if (!schemaRes.ok || !rowsRes.ok) {
             if (!schemaRes.networkError && !rowsRes.networkError) {
-                showBanner("error", `Failed to load Hosted Endpoints grid: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
+                maybeShowError(`Failed to load Hosted Endpoints grid: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
             }
             return false;
         }
@@ -1198,7 +1203,7 @@ export async function reloadActiveViewRows(options = {}) {
 
         if (!schemaRes.ok || !rowsRes.ok) {
             if (!schemaRes.networkError && !rowsRes.networkError) {
-                showBanner("error", `Failed to load system table: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
+                maybeShowError(`Failed to load system table: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
             }
             return false;
         }
@@ -1235,7 +1240,7 @@ export async function reloadActiveViewRows(options = {}) {
             if (!schemaRes.networkError && !rowsRes.networkError) {
                 const errPayload = rowsRes.ok ? schemaRes.data : rowsRes.data;
                 const errStatus = rowsRes.ok ? schemaRes.status : rowsRes.status;
-                showBanner("error", `Failed to load Git virtual table: ${formatApiErrorMessage(errPayload, errStatus)}`);
+                maybeShowError(`Failed to load Git virtual table: ${formatApiErrorMessage(errPayload, errStatus)}`);
             }
             return false;
         }
@@ -1281,7 +1286,7 @@ export async function reloadActiveViewRows(options = {}) {
         if (reqSeq !== state.fetchSeq || isEditingBlocked()) return false;
         if (!schemaRes.ok || !rowsRes.ok) {
             if (!schemaRes.networkError && !rowsRes.networkError) {
-                showBanner("error", `Failed to load form datasource: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
+                maybeShowError(`Failed to load form datasource: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
             }
             return false;
         }
@@ -1329,7 +1334,7 @@ export async function reloadActiveViewRows(options = {}) {
         if (reqSeq !== state.fetchSeq || isEditingBlocked()) return false;
         if (!schemaRes.ok || !rowsRes.ok) {
             if (!schemaRes.networkError && !rowsRes.networkError) {
-                showBanner("error", `Failed to load application datasource: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
+                maybeShowError(`Failed to load application datasource: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
             }
             return false;
         }
@@ -1379,7 +1384,7 @@ export async function reloadActiveViewRows(options = {}) {
         if (reqSeq !== state.fetchSeq || isEditingBlocked()) return false;
         if (!schemaRes.ok || !rowsRes.ok) {
             if (!schemaRes.networkError && !rowsRes.networkError) {
-                showBanner("error", `Failed to load report datasource: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
+                maybeShowError(`Failed to load report datasource: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
             }
             return false;
         }
@@ -1690,7 +1695,7 @@ export async function openEndpointsGrid(options = {}) {
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    return reloadActiveViewRows({ restoreScroll });
+    return reloadActiveViewRows({ restoreScroll, suppressErrorBanner: Boolean(options.suppressErrorBanner) });
 }
 
 export async function openSystemTable(tableName, tableMeta = null, options = {}) {
@@ -1718,7 +1723,7 @@ export async function openSystemTable(tableName, tableMeta = null, options = {})
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    return reloadActiveViewRows({ restoreScroll });
+    return reloadActiveViewRows({ restoreScroll, suppressErrorBanner: Boolean(options.suppressErrorBanner) });
 }
 
 export async function openGitTable(repoName, virtualTable, options = {}) {
@@ -1739,7 +1744,7 @@ export async function openGitTable(repoName, virtualTable, options = {}) {
     updateContextualControls();
     els.paramsBar.classList.add("hidden");
 
-    return reloadActiveViewRows({ restoreScroll });
+    return reloadActiveViewRows({ restoreScroll, suppressErrorBanner: Boolean(options.suppressErrorBanner) });
 }
 
 export function renderPluginStrip(plugins) {

@@ -7,6 +7,7 @@ import com.microsoft.playwright.Dialog;
 import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
+import com.microsoft.playwright.Response;
 import com.microsoft.playwright.options.BoundingBox;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
@@ -84,7 +85,8 @@ class FileDatasourcePlaywrightTest {
         });
 
         page.navigate(baseUrl + "/");
-        assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
+        assertThat(page.locator("#workspace-empty-view")).isVisible();
+        assertThat(page.locator("#workspace-empty-message")).containsText("Navigate using the sidebar to find items of interest.");
     }
 
     @AfterEach
@@ -382,7 +384,10 @@ class FileDatasourcePlaywrightTest {
         // 4a. Toggle directly on the .txt display to Text Editor and back to Row View without shifting the top bar
         var rowToolbarBox = requireBoundingBox(page.locator(".toolbar"));
         var rowEditBtnBox = requireBoundingBox(page.locator("#edit-file-btn"));
-        page.locator("#txt-mode-text-btn").click();
+        Response txtModeLv = page.waitForResponse(
+                r -> r.url().contains("/last-view") && "PUT".equals(r.request().method()),
+                () -> page.locator("#txt-mode-text-btn").click());
+        assertEquals(200, txtModeLv.status());
         assertThat(page.locator("#txt-editor-view")).isVisible();
         assertThat(page.locator("#txt-mode-text-btn")).hasClass(java.util.regex.Pattern.compile(".*\\bactive\\b.*"));
         assertThat(page.locator("#txt-editor-textarea")).hasValue("Line one edited\nLine two\nLine three\n");
@@ -390,6 +395,14 @@ class FileDatasourcePlaywrightTest {
         var textEditBtnBox = requireBoundingBox(page.locator("#edit-file-btn"));
         assertEquals(rowToolbarBox.height, textToolbarBox.height, 1.0);
         assertEquals(rowEditBtnBox.x, textEditBtnBox.x, 1.0);
+
+        // Reloading preserves both the .txt file and its active TEXT editor mode
+        page.reload();
+        assertThat(page.locator("#grid-title")).hasText("file:notes-txt / notes");
+        assertThat(page.locator("#txt-editor-view")).isVisible();
+        assertThat(page.locator("#txt-mode-text-btn")).hasClass(java.util.regex.Pattern.compile(".*\\bactive\\b.*"));
+        assertThat(page.locator("#txt-editor-textarea")).hasValue("Line one edited\nLine two\nLine three\n");
+
         page.locator("#txt-mode-rows-btn").click();
         assertThat(page.locator("#txt-editor-view")).isHidden();
         assertThat(page.locator("#grid-container")).isVisible();

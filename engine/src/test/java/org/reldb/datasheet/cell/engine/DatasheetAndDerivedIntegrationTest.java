@@ -7,7 +7,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
+import org.reldb.datasheet.cell.engine.iam.JwtVerifier;
 
+import java.io.ByteArrayInputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -17,10 +19,15 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -846,6 +853,167 @@ class DatasheetAndDerivedIntegrationTest {
         }
     }
 
+    @Test
+    void lastDisplayedViewPersistsPerDatasheetAndSubjectAndExcludesExports(@TempDir Path tempDir) throws Exception {
+        Path cellDir = tempDir.resolve("cell");
+        Path authCellDir = tempDir.resolve("auth-cell");
+
+        // 1. Fresh server: no lastDisplayedView initially, per-datasheet isolation, monotonic guard, clear, restart, bundle exclusion
+        try (CellEngineServer server = new CellEngineServer(new CellConfig("last-view-cell", "127.0.0.1", 0, cellDir, true, null));
+             HttpClient http = HttpClient.newHttpClient()) {
+            server.start();
+            String baseUrl = "http://127.0.0.1:" + server.getActualPort();
+
+            JsonNode initialInfo = getJson(http, baseUrl + "/api/v1/cell/info");
+            assertTrue(initialInfo.path("activeDatasheet").path("lastDisplayedView").isMissingNode());
+
+            // Create a second datasheet 'ops-q1'
+            postJson(http, baseUrl + "/api/v1/datasheets", 201, Map.of(
+                    "id", "ops-q1",
+                    "name", "Ops Q1",
+                    "cloneActive", false,
+                    "activate", false));
+
+            // Save last-view for 'default' with updatedAt = 2000
+            HttpResponse<String> saveDefault = putRaw(http, baseUrl + "/api/v1/datasheets/default/last-view", Map.of(
+                    "view", Map.of("kind", "sql", "id", "inventory", "table", "Orders"),
+                    "updatedAt", 2000L));
+            assertEquals(200, saveDefault.statusCode(), saveDefault.body());
+            assertTrue(Files.isRegularFile(cellDir.resolve("datasheets/default/ui-state.json")));
+
+            // Older timestamp (1500) must NOT overwrite newer (2000)
+            HttpResponse<String> staleDefault = putRaw(http, baseUrl + "/api/v1/datasheets/default/last-view", Map.of(
+                    "view", Map.of("kind", "sql", "id", "inventory", "table", "Inventory"),
+                    "updatedAt", 1500L));
+            assertEquals(200, staleDefault.statusCode(), staleDefault.body());
+            JsonNode staleNode = JsonSupport.MAPPER.readTree(staleDefault.body());
+            assertEquals("Orders", staleNode.path("lastDisplayedView").path("view").path("table").asText());
+            assertEquals(2000L, staleNode.path("lastDisplayedView").path("updatedAt").asLong());
+
+            // Save distinct last-view for 'ops-q1'
+            HttpResponse<String> saveOps = putRaw(http, baseUrl + "/api/v1/datasheets/ops-q1/last-view", Map.of(
+                    "view", Map.of("kind", "system", "id", "cell:system", "table", "Datasheets"),
+                    "updatedAt", 2100L));
+            assertEquals(200, saveOps.statusCode(), saveOps.body());
+
+            // Invalid kind -> 400; unknown datasheet -> 404
+            HttpResponse<String> invalidKind = putRaw(http, baseUrl + "/api/v1/datasheets/default/last-view", Map.of(
+                    "view", Map.of("kind", "bogus", "id", "inventory", "table", "Orders"),
+                    "updatedAt", 3000L));
+            assertEquals(400, invalidKind.statusCode(), invalidKind.body());
+
+            HttpResponse<String> missingDs = putRaw(http, baseUrl + "/api/v1/datasheets/missing-ws/last-view", Map.of(
+                    "view", Map.of("kind", "sql", "id", "inventory", "table", "Orders"),
+                    "updatedAt", 3000L));
+            assertEquals(404, missingDs.statusCode(), missingDs.body());
+
+            // Export manifest and application bundle must NOT include ui-state.json
+            String exportBody = getJson(http, baseUrl + "/api/v1/datasheets/default/export").toString();
+            assertFalse(exportBody.contains("lastViews"));
+            HttpResponse<byte[]> bundleResp = http.send(
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications/operations-portal/package/bundle"))
+                            .GET().build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals(200, bundleResp.statusCode());
+            Set<String> bundleEntries = new HashSet<>();
+            try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(bundleResp.body()))) {
+                ZipEntry entry;
+                while ((entry = zis.getNextEntry()) != null) {
+                    bundleEntries.add(entry.getName());
+                }
+            }
+            assertFalse(bundleEntries.contains("datasheet/ui-state.json"),
+                    "Application bundle must exclude ui-state.json: " + bundleEntries);
+        }
+
+        // 2. Restart CellEngineServer on a new port and verify persistence + clear
+        try (CellEngineServer restarted = new CellEngineServer(new CellConfig("last-view-cell", "127.0.0.1", 0, cellDir, true, null));
+             HttpClient http = HttpClient.newHttpClient()) {
+            restarted.start();
+            String baseUrl = "http://127.0.0.1:" + restarted.getActualPort();
+
+            JsonNode infoDefault = getJson(http, baseUrl + "/api/v1/cell/info");
+            assertEquals("Orders", infoDefault.path("activeDatasheet").path("lastDisplayedView").path("view").path("table").asText());
+
+            postJson(http, baseUrl + "/api/v1/datasheets/ops-q1/activate", 200, Map.of());
+            JsonNode infoOps = getJson(http, baseUrl + "/api/v1/cell/info");
+            assertEquals("Datasheets", infoOps.path("activeDatasheet").path("lastDisplayedView").path("view").path("table").asText());
+
+            // Explicit clear
+            HttpResponse<String> cleared = putRaw(http, baseUrl + "/api/v1/datasheets/active/last-view", Map.of(
+                    "clear", true,
+                    "updatedAt", 4000L));
+            assertEquals(200, cleared.statusCode(), cleared.body());
+            JsonNode infoCleared = getJson(http, baseUrl + "/api/v1/cell/info");
+            assertTrue(infoCleared.path("activeDatasheet").path("lastDisplayedView").path("view").isNull());
+            assertEquals(4000L, infoCleared.path("activeDatasheet").path("lastDisplayedView").path("updatedAt").asLong());
+        }
+
+        // 3. IAM enabled: non-admin users save & read isolated per-subject lastDisplayedView
+        String secret = "integration-last-view-jwt-secret-key-min-32-bytes";
+        CellConfig authConfig = new CellConfig("auth-last-view-cell", "127.0.0.1", 0, authCellDir, true, null)
+                .withAuth(true, secret, null, null, "https://idp.local", "datasheet-cell");
+        try (CellEngineServer authServer = new CellEngineServer(authConfig);
+             HttpClient http = HttpClient.newHttpClient()) {
+            authServer.start();
+            String baseUrl = "http://127.0.0.1:" + authServer.getActualPort();
+            long exp = Instant.now().getEpochSecond() + 600;
+            String aliceToken = JwtVerifier.signHs256(secret, Map.of(
+                    "sub", "alice",
+                    "iss", "https://idp.local",
+                    "aud", "datasheet-cell",
+                    "exp", exp,
+                    "roles", List.of("viewer")));
+            String bobToken = JwtVerifier.signHs256(secret, Map.of(
+                    "sub", "bob",
+                    "iss", "https://idp.local",
+                    "aud", "datasheet-cell",
+                    "exp", exp,
+                    "roles", List.of("viewer")));
+
+            HttpResponse<String> alicePut = http.send(
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasheets/active/last-view"))
+                            .header("Authorization", "Bearer " + aliceToken)
+                            .header("Content-Type", "application/json")
+                            .PUT(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(Map.of(
+                                    "view", Map.of("kind", "sql", "id", "inventory", "table", "Orders"),
+                                    "updatedAt", 1000L))))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, alicePut.statusCode(), alicePut.body());
+
+            HttpResponse<String> bobPut = http.send(
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasheets/active/last-view"))
+                            .header("Authorization", "Bearer " + bobToken)
+                            .header("Content-Type", "application/json")
+                            .PUT(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(Map.of(
+                                    "view", Map.of("kind", "report", "id", "inventory-executive-summary", "table", "inventory-executive-summary"),
+                                    "updatedAt", 1000L))))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, bobPut.statusCode(), bobPut.body());
+
+            HttpResponse<String> aliceInfoRes = http.send(
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/cell/info"))
+                            .header("Authorization", "Bearer " + aliceToken)
+                            .GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, aliceInfoRes.statusCode(), aliceInfoRes.body());
+            JsonNode aliceInfo = JsonSupport.MAPPER.readTree(aliceInfoRes.body());
+            assertEquals("Orders", aliceInfo.path("activeDatasheet").path("lastDisplayedView").path("view").path("table").asText());
+
+            HttpResponse<String> bobInfoRes = http.send(
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/cell/info"))
+                            .header("Authorization", "Bearer " + bobToken)
+                            .GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, bobInfoRes.statusCode(), bobInfoRes.body());
+            JsonNode bobInfo = JsonSupport.MAPPER.readTree(bobInfoRes.body());
+            assertEquals("report", bobInfo.path("activeDatasheet").path("lastDisplayedView").path("view").path("kind").asText());
+            assertEquals("inventory-executive-summary", bobInfo.path("activeDatasheet").path("lastDisplayedView").path("view").path("id").asText());
+        }
+    }
+
     // ==================== HTTP & MCP Helpers ====================
 
     private static JsonNode getJson(HttpClient http, String url) throws Exception {
@@ -867,6 +1035,15 @@ class DatasheetAndDerivedIntegrationTest {
                 HttpRequest.newBuilder(URI.create(url))
                         .header("Content-Type", "application/json")
                         .POST(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(payload)))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static HttpResponse<String> putRaw(HttpClient http, String url, Object payload) throws Exception {
+        return http.send(
+                HttpRequest.newBuilder(URI.create(url))
+                        .header("Content-Type", "application/json")
+                        .PUT(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(payload)))
                         .build(),
                 HttpResponse.BodyHandlers.ofString());
     }

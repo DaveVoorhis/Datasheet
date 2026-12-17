@@ -7,6 +7,7 @@ import com.microsoft.playwright.Dialog;
 import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
+import com.microsoft.playwright.Response;
 import com.microsoft.playwright.assertions.LocatorAssertions;
 import com.microsoft.playwright.options.BoundingBox;
 import com.microsoft.playwright.options.ColorScheme;
@@ -105,6 +106,12 @@ class WebUiPlaywrightTest {
 
         page.navigate(baseUrl + "/");
         try {
+            assertThat(page.locator("#workspace-empty-view")).isVisible();
+            assertThat(page.locator("#workspace-empty-message")).containsText("Navigate using the sidebar to find items of interest.");
+            Response lastViewResp = page.waitForResponse(
+                    r -> r.url().contains("/last-view") && "PUT".equals(r.request().method()),
+                    () -> page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Inventory\"]").click());
+            assertEquals(200, lastViewResp.status());
             assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
             assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(4);
         } catch (AssertionError err) {
@@ -983,13 +990,18 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#datasheet-modal")).not().isVisible();
 
         assertThat(page.locator("#datasheet-select")).hasValue("ops-ws");
-        assertThat(page.locator("#grid-title")).hasText("Ops Workspace — Select a datasource");
+        assertThat(page.locator("#grid-title")).hasText("Ops Workspace");
+        assertThat(page.locator("#workspace-empty-view")).isVisible();
+        assertThat(page.locator("#workspace-empty-title")).hasText("Ops Workspace");
+        assertThat(page.locator("#workspace-empty-message")).containsText("Navigate using the sidebar to find items of interest.");
         assertThat(page.locator("#sql-nav")).containsText("No SQL databases connected");
 
         // 3. Reload confirms active Datasheet persists on the server
         page.reload();
         assertThat(page.locator("#datasheet-select")).hasValue("ops-ws");
-        assertThat(page.locator("#grid-title")).hasText("Ops Workspace — Select a datasource");
+        assertThat(page.locator("#grid-title")).hasText("Ops Workspace");
+        assertThat(page.locator("#workspace-empty-view")).isVisible();
+        assertThat(page.locator("#workspace-empty-message")).containsText("Navigate using the sidebar to find items of interest.");
 
         // 4. Switch back to 'default' via sidebar dropdown
         page.locator("#datasheet-select").selectOption("default");
@@ -1161,6 +1173,8 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#derive-modal")).not().isVisible();
 
         page.reload();
+        assertThat(page.locator("#grid-title")).hasText("View: poly-view");
+        page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Inventory\"]").click();
         assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
         page.locator("#ds-location-input").fill("ds://ui-test-cell/views/poly-view");
         page.locator("#ds-location-input").press("Enter");
@@ -1450,6 +1464,9 @@ class WebUiPlaywrightTest {
 
             assertThat(authPage.locator("#auth-modal")).not().isVisible();
             assertThat(authPage.locator("#auth-status-btn")).containsText("ui-admin");
+            assertThat(authPage.locator("#workspace-empty-view")).isVisible();
+            assertThat(authPage.locator("#workspace-empty-message")).containsText("Navigate using the sidebar to find items of interest.");
+            authPage.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Inventory\"]").click();
             assertThat(authPage.locator("#grid-title")).hasText("inventory / Inventory");
             assertThat(authPage.locator("#grid-body tr:not(.new-row)")).hasCount(4);
             assertThat(authPage.locator("#stream-status-pill")).containsText("Live: WS");
@@ -2354,8 +2371,8 @@ class WebUiPlaywrightTest {
         locationInput.fill("ds://ui-test-cell/datasheets/default");
         locationInput.press("Enter");
         assertThat(page.locator("#datasheet-select")).hasValue("default");
-        assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
-        assertThat(locationInput).hasValue("ds://ui-test-cell/inventory/Inventory");
+        assertThat(page.locator("#grid-title")).hasText("git:cell-logic / Commits");
+        assertThat(locationInput).hasValue("ds://ui-test-cell/git:cell-logic/Commits");
 
         // 8. Scoped datasheet + resource ds:// URI switches datasheet AND opens the scoped system table
         locationInput.fill("ds://ui-test-cell/datasheets/ops-ws/cell:system/Datasheets");
@@ -2649,7 +2666,8 @@ class WebUiPlaywrightTest {
             page.onPageError(pageErrors::add);
 
             page.navigate(baseUrl + "/");
-            assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
+            assertThat(page.locator("#workspace-empty-view")).isVisible();
+            assertThat(page.locator("#workspace-empty-message")).containsText("Navigate using the sidebar to find items of interest.");
 
             // 1. Multi-table FK Demo: sidebar shows all 6 inventory tables, Orders has FK dropdowns
             assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Locations\"]")).isVisible();
@@ -3570,6 +3588,157 @@ class WebUiPlaywrightTest {
 
             assertTrue(themeErrors.isEmpty(), "Unexpected browser errors during theme test: " + themeErrors);
         }
+    }
+
+    @Test
+    void defaultsToEmptyGuidanceAndRestoresLastDisplayedViewAcrossReloadRestartAndSwitch(@TempDir Path freshDir) throws Exception {
+        List<String> uiErrors = new ArrayList<>();
+        int port1;
+        try (CellEngineServer server1 = new CellEngineServer(new CellConfig("last-view-ui-cell", "127.0.0.1", 0, freshDir, true, null));
+             BrowserContext ctx1 = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 900))) {
+            server1.start();
+            port1 = server1.getActualPort();
+            String baseUrl1 = "http://127.0.0.1:" + port1;
+            Page p1 = ctx1.newPage();
+            p1.onPageError(err -> uiErrors.add("pageerror: " + err));
+            p1.onConsoleMessage(msg -> {
+                if ("error".equals(msg.type())) {
+                    uiErrors.add("console.error: " + msg.text());
+                }
+            });
+
+            // 1. Fresh datasheet shows empty guidance view, not a SQL datasource
+            p1.navigate(baseUrl1 + "/");
+            assertThat(p1.locator("#workspace-empty-view")).isVisible();
+            assertThat(p1.locator("#workspace-empty-message")).containsText("Navigate using the sidebar to find items of interest.");
+            assertThat(p1.locator("#grid-container")).not().isVisible();
+            assertThat(p1.locator("#grid-bar")).not().isVisible();
+            assertThat(p1.locator("#refresh-btn")).not().isVisible();
+            assertThat(p1.locator("#commit-btn")).not().isVisible();
+            assertThat(p1.locator("#ds-location-input")).hasValue("ds://last-view-ui-cell/datasheets/default");
+
+            // 2. Collapse sidebar -> Show Sidebar button restores it
+            p1.locator("#sidebar-toggle-btn").click();
+            assertThat(p1.locator("#workspace-empty-show-sidebar-btn")).isVisible();
+            p1.locator("#workspace-empty-show-sidebar-btn").click();
+            assertThat(p1.locator("#sidebar")).isVisible();
+            assertThat(p1.locator("#workspace-empty-show-sidebar-btn")).not().isVisible();
+
+            // 3. Open Form -> reload -> Form restored
+            Response formLv = p1.waitForResponse(
+                    r -> r.url().contains("/last-view") && "PUT".equals(r.request().method()),
+                    () -> p1.locator("#forms-nav .nav-item[data-nav-key=\"forms:order-entry-master-detail\"]").click());
+            assertEquals(200, formLv.status());
+            assertThat(p1.locator("#form-runtime-view")).isVisible();
+            p1.reload();
+            assertThat(p1.locator("#grid-title")).containsText("order-entry-master-detail");
+            assertThat(p1.locator("#form-runtime-view")).isVisible();
+
+            // 4. Open Report -> reload -> Report restored
+            Response reportLv = p1.waitForResponse(
+                    r -> r.url().contains("/last-view") && "PUT".equals(r.request().method()),
+                    () -> p1.locator("#reports-nav .nav-item[data-nav-key=\"report:inventory-executive-summary\"]").click());
+            assertEquals(200, reportLv.status());
+            assertThat(p1.locator("#report-viewer-view")).isVisible();
+            p1.reload();
+            assertThat(p1.locator("#grid-title")).containsText("inventory-executive-summary");
+            assertThat(p1.locator("#report-viewer-view")).isVisible();
+
+            // 5. Open Application -> reload -> Application detail restored
+            Response appLv = p1.waitForResponse(
+                    r -> r.url().contains("/last-view") && "PUT".equals(r.request().method()),
+                    () -> p1.locator("#apps-nav .nav-item[data-nav-key=\"app:operations-portal\"]").click());
+            assertEquals(200, appLv.status());
+            assertThat(p1.locator("#app-detail-view")).isVisible();
+            p1.reload();
+            assertThat(p1.locator("#grid-title")).containsText("operations-portal");
+            assertThat(p1.locator("#app-detail-view")).isVisible();
+
+            // 6. Open View -> reload -> View restored
+            Response viewLv = p1.waitForResponse(
+                    r -> r.url().contains("/last-view") && "PUT".equals(r.request().method()),
+                    () -> p1.locator("#derived-nav .nav-item[data-nav-key=\"views:orders-pipeline\"]").click());
+            assertEquals(200, viewLv.status());
+            assertThat(p1.locator("#grid-title")).hasText("View: orders-pipeline");
+            p1.reload();
+            assertThat(p1.locator("#grid-title")).hasText("View: orders-pipeline");
+            assertThat(p1.locator("#grid-container")).isVisible();
+
+            // 7. Open SQL table (inventory / Orders), wait for server persistence, then stop server1
+            Response sqlLv = p1.waitForResponse(
+                    r -> r.url().contains("/last-view") && "PUT".equals(r.request().method()),
+                    () -> p1.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Orders\"]").click());
+            assertEquals(200, sqlLv.status());
+            assertThat(p1.locator("#grid-title")).hasText("inventory / Orders");
+        }
+
+        // Restart CellEngineServer on a fresh port with brand-new BrowserContext (empty localStorage)
+        try (CellEngineServer server2 = new CellEngineServer(new CellConfig("last-view-ui-cell", "127.0.0.1", 0, freshDir, true, null));
+             BrowserContext ctx2 = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 900));
+             HttpClient http = HttpClient.newHttpClient()) {
+            server2.start();
+            String baseUrl2 = "http://127.0.0.1:" + server2.getActualPort();
+            Page p2 = ctx2.newPage();
+            p2.onPageError(err -> uiErrors.add("pageerror2: " + err));
+            p2.onConsoleMessage(msg -> {
+                if ("error".equals(msg.type())) {
+                    uiErrors.add("console.error2: " + msg.text());
+                }
+            });
+
+            p2.navigate(baseUrl2 + "/");
+            assertThat(p2.locator("#grid-title")).hasText("inventory / Orders");
+            assertThat(p2.locator("#grid-body tr:not(.new-row)")).hasCount(4);
+
+            // 8. Create blank Datasheet -> shows empty guidance; switch back to default -> restores Orders
+            p2.locator("#new-datasheet-btn").click();
+            p2.locator("#ds-ws-create-id").fill("ops-ws");
+            p2.locator("#ds-ws-create-name").fill("Ops Workspace");
+            p2.locator("#ds-ws-create-submit").click();
+            assertThat(p2.locator("#datasheet-select")).hasValue("ops-ws");
+            assertThat(p2.locator("#workspace-empty-view")).isVisible();
+            assertThat(p2.locator("#workspace-empty-title")).hasText("Ops Workspace");
+
+            p2.locator("#datasheet-select").selectOption("default");
+            assertThat(p2.locator("#grid-title")).hasText("inventory / Orders");
+            assertThat(p2.locator("#grid-body tr:not(.new-row)")).hasCount(4);
+
+            // 9. Open a table, drop it externally via REST, reload -> clean empty guidance with no error banner
+            HttpResponse<String> createTbl = http.send(
+                    HttpRequest.newBuilder(URI.create(baseUrl2 + "/api/v1/datasources/inventory/tables"))
+                            .header("Content-Type", "application/json")
+                            .POST(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(Map.of(
+                                    "tableName", "TempCheck",
+                                    "columns", List.of(
+                                            Map.of("name", "id", "datasheetType", "INTEGER", "primaryKey", true),
+                                            Map.of("name", "label", "datasheetType", "STRING", "nullable", true))))))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(201, createTbl.statusCode(), createTbl.body());
+
+            Response tempLv = p2.waitForResponse(
+                    r -> r.url().contains("/last-view") && "PUT".equals(r.request().method()),
+                    () -> {
+                        p2.locator("#ds-location-input").fill("ds://last-view-ui-cell/inventory/TempCheck");
+                        p2.locator("#ds-location-input").press("Enter");
+                    });
+            assertEquals(200, tempLv.status());
+            assertThat(p2.locator("#grid-title")).hasText("inventory / TempCheck");
+
+            HttpResponse<String> dropTbl = http.send(
+                    HttpRequest.newBuilder(URI.create(baseUrl2 + "/api/v1/datasources/inventory/tables/TempCheck"))
+                            .DELETE()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, dropTbl.statusCode(), dropTbl.body());
+
+            p2.reload();
+            assertThat(p2.locator("#workspace-empty-view")).isVisible();
+            assertThat(p2.locator("#workspace-empty-message")).containsText("Navigate using the sidebar to find items of interest.");
+            assertThat(p2.locator("#banner")).not().isVisible();
+        }
+
+        assertTrue(uiErrors.isEmpty(), "Unexpected browser errors: " + uiErrors);
     }
 
     private static BoundingBox requireBoundingBox(Locator locator) {

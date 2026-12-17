@@ -16,6 +16,13 @@ import {
 import { updateRowSelectionControls } from "./grid-model.js";
 import { closeLookupDropdown } from "./grid-lookups.js";
 import {
+    clearLastDisplayedView,
+    markLastViewAsSynced,
+    resetLastViewSyncCache,
+    resolveLastViewCandidate,
+    warmLocalLastView
+} from "./last-view.js";
+import {
     openAppDatasourceTable,
     openAppView,
     openDerivedTable,
@@ -68,7 +75,11 @@ export function renderEngineVersionBadge(info) {
 }
 
 export function clearWorkspaceGrid(options = {}) {
-    const { syncLocation = true } = options;
+    const { syncLocation = true, clearLastDisplayed = false } = options;
+    if (state.streamRefreshTimer !== null) {
+        window.clearTimeout(state.streamRefreshTimer);
+        state.streamRefreshTimer = null;
+    }
     closeAllWorkspacePanels();
     if (typeof closeLookupDropdown === "function") closeLookupDropdown();
     state.activeView = null;
@@ -78,8 +89,16 @@ export function clearWorkspaceGrid(options = {}) {
     resetViewGridState();
     highlightActiveNav();
     const wsName = state.cellInfo?.activeDatasheet?.name;
-    els.gridTitle.textContent = wsName ? `${wsName} — Select a datasource` : "Select a table";
-    els.gridSubtitle.textContent = "Uniform Cell Grid · Connect or derive a datasource to get started";
+    const emptyTitle = wsName || "The Datasheet";
+    const emptyMessage = "Navigate using the sidebar to find items of interest.";
+    els.gridTitle.textContent = emptyTitle;
+    els.gridSubtitle.textContent = emptyMessage;
+    if (els.workspaceEmptyTitle) {
+        els.workspaceEmptyTitle.textContent = emptyTitle;
+    }
+    if (els.workspaceEmptyMessage) {
+        els.workspaceEmptyMessage.textContent = emptyMessage;
+    }
     els.gridHead.innerHTML = "";
     els.gridBody.innerHTML = "";
     els.gridBar.classList.add("hidden");
@@ -88,9 +107,156 @@ export function clearWorkspaceGrid(options = {}) {
     updateContextualControls();
     updateRowSelectionControls([]);
     updatePaginationBar();
-    if (syncLocation && typeof appActions.syncLocationBar === "function") {
-        appActions.syncLocationBar();
+    if (clearLastDisplayed) {
+        clearLastDisplayedView();
     }
+    if (syncLocation && typeof appActions.syncLocationBar === "function") {
+        appActions.syncLocationBar({ recordHistory: state.navHistory.length > 0 });
+    }
+}
+
+function findSystemDatasourceTable(data, dsIdLower, tableLower) {
+    for (const sysDs of data.systemDatasources || []) {
+        if (String(sysDs.id || "").toLowerCase() === dsIdLower) {
+            const tbl = (sysDs.tables || []).find(t => String(t.name || "").toLowerCase() === tableLower);
+            if (tbl) return { dsId: sysDs.id, tableMeta: tbl };
+        }
+        for (const child of sysDs.children || []) {
+            if (String(child.id || "").toLowerCase() === dsIdLower) {
+                const tbl = (child.tables || []).find(t => String(t.name || "").toLowerCase() === tableLower);
+                if (tbl) return { dsId: child.id, tableMeta: tbl };
+            }
+        }
+    }
+    return null;
+}
+
+async function restoreLastDisplayedView(data, candidate) {
+    if (!candidate || !candidate.kind) return false;
+    const kind = String(candidate.kind).toLowerCase();
+    const idLower = String(candidate.id || "").toLowerCase();
+    const tableLower = String(candidate.table || "").toLowerCase();
+
+    if (kind === "sql") {
+        const ds = (data.datasources || []).find(d => String(d.id || "").toLowerCase() === idLower);
+        if (!ds || !tableLower) return false;
+        const matchedTable = (ds.tables || []).find(t => String(t).toLowerCase() === tableLower);
+        if (!matchedTable) return false;
+        return Boolean(await openSqlTable(ds.id, matchedTable, { revealNav: false, suppressErrorBanner: true }));
+    }
+    if (kind === "derived") {
+        const derived = (data.derivedDatasources || []).find(d => String(d.id || "").toLowerCase() === idLower);
+        if (!derived) return false;
+        return Boolean(await openDerivedTable(derived, {
+            revealNav: false,
+            suppressErrorBanner: true,
+            queryParams: candidate.viewParams || null
+        }));
+    }
+    if (kind === "rest") {
+        const rs = (data.restDatasources || []).find(r => String(r.id || "").toLowerCase() === idLower);
+        if (!rs || !tableLower) return false;
+        const res = (rs.resources || []).find(r => String(r.name || "").toLowerCase() === tableLower);
+        if (!res) return false;
+        return Boolean(await openRestResource(rs.id, res, { revealNav: false, suppressErrorBanner: true }));
+    }
+    if (kind === "rest-ops") {
+        const rs = (data.restDatasources || []).find(r => String(r.id || "").toLowerCase() === idLower);
+        if (!rs || !(rs.operations || []).length) return false;
+        return Boolean(openRestOperationsGrid(rs, { revealNav: false }));
+    }
+    if (kind === "ds") {
+        const ds = (data.dsDatasources || []).find(d => String(d.id || "").toLowerCase() === idLower);
+        if (!ds || !tableLower) return false;
+        const matchedTable = (ds.tables || []).find(t => String(t).toLowerCase() === tableLower);
+        if (!matchedTable) return false;
+        return Boolean(await openDsTable(ds, matchedTable, { revealNav: false, suppressErrorBanner: true }));
+    }
+    if (kind === "prog") {
+        const prog = (data.programmaticDatasources || []).find(p => String(p.id || "").toLowerCase() === idLower);
+        if (!prog || !tableLower) return false;
+        const matchedTable = (prog.tables || []).find(t => String(t).toLowerCase() === tableLower);
+        if (!matchedTable) return false;
+        return Boolean(await openProgTable(prog, matchedTable, { revealNav: false, suppressErrorBanner: true }));
+    }
+    if (kind === "file") {
+        const fileMeta = (data.fileDatasources || []).find(f => String(f.id || "").toLowerCase() === idLower);
+        if (!fileMeta || !tableLower) return false;
+        const matchedTable = (fileMeta.tables || []).find(t => String(t).toLowerCase() === tableLower);
+        if (!matchedTable) return false;
+        return Boolean(await openFileTable(fileMeta, matchedTable, {
+            revealNav: false,
+            suppressErrorBanner: true,
+            txtViewMode: candidate.txtViewMode || undefined
+        }));
+    }
+    if (kind === "git") {
+        const repo = (data.gitRepos || []).find(r => String(r).toLowerCase() === idLower);
+        if (!repo || !tableLower) return false;
+        const matchedTable = ["Commits", "Branches", "Source_Files"].find(t => t.toLowerCase() === tableLower);
+        if (!matchedTable) return false;
+        return Boolean(await openGitTable(repo, matchedTable, { revealNav: false, suppressErrorBanner: true }));
+    }
+    if (kind === "exposed") {
+        const res = (data.exposedResources || []).find(r => String(r.resourceName || "").toLowerCase() === idLower);
+        if (!res) return false;
+        return Boolean(await openExposedResourceView(res, { revealNav: false }));
+    }
+    if (kind === "endpoints") {
+        return Boolean(await openEndpointsGrid({ revealNav: false, suppressErrorBanner: true }));
+    }
+    if (kind === "system") {
+        if (!tableLower) return false;
+        const tbl = (data.systemDatasource?.tables || []).find(t => String(t.name || "").toLowerCase() === tableLower);
+        if (!tbl) return false;
+        return Boolean(await openSystemTable(tbl.name, tbl, { revealNav: false, suppressErrorBanner: true }));
+    }
+    if (kind === "form") {
+        const form = (data.forms || []).find(f => String(f.id || "").toLowerCase() === idLower);
+        if (!form) return false;
+        return Boolean(await openFormView(form, { revealNav: false }));
+    }
+    if (kind === "form-ds") {
+        if (!tableLower) return false;
+        const match = findSystemDatasourceTable(data, idLower, tableLower);
+        if (!match) return false;
+        return Boolean(await openFormDatasourceTable(match.dsId, match.tableMeta.name, {
+            revealNav: false,
+            suppressErrorBanner: true,
+            tableMeta: match.tableMeta
+        }));
+    }
+    if (kind === "app") {
+        const app = (data.applications || []).find(a => String(a.id || "").toLowerCase() === idLower);
+        if (!app) return false;
+        return Boolean(await openAppView(app, { revealNav: false }));
+    }
+    if (kind === "app-ds") {
+        if (!tableLower) return false;
+        const match = findSystemDatasourceTable(data, idLower, tableLower);
+        if (!match) return false;
+        return Boolean(await openAppDatasourceTable(match.dsId, match.tableMeta.name, {
+            revealNav: false,
+            suppressErrorBanner: true,
+            tableMeta: match.tableMeta
+        }));
+    }
+    if (kind === "report") {
+        const report = (data.reports || []).find(r => String(r.id || "").toLowerCase() === idLower);
+        if (!report) return false;
+        return Boolean(await openReportView(report, { revealNav: false }));
+    }
+    if (kind === "report-ds") {
+        if (!tableLower) return false;
+        const match = findSystemDatasourceTable(data, idLower, tableLower);
+        if (!match) return false;
+        return Boolean(await openReportDatasourceTable(match.dsId, match.tableMeta.name, {
+            revealNav: false,
+            suppressErrorBanner: true,
+            tableMeta: match.tableMeta
+        }));
+    }
+    return false;
 }
 
 export function renderDatasheetSwitcher(info) {
@@ -150,7 +316,7 @@ export async function loadCellInfo(options = {}) {
             state.activeView.meta = updated;
             state.activeView.table = updated.id;
         } else {
-            clearWorkspaceGrid();
+            clearWorkspaceGrid({ clearLastDisplayed: true });
         }
     }
     if (state.activeView && state.activeView.kind === "app") {
@@ -162,7 +328,7 @@ export async function loadCellInfo(options = {}) {
             state.activeView.table = updated.id;
             appActions.renderAppDetailView?.(updated);
         } else {
-            clearWorkspaceGrid();
+            clearWorkspaceGrid({ clearLastDisplayed: true });
         }
     }
     if (state.activeView && state.activeView.kind === "report") {
@@ -174,7 +340,7 @@ export async function loadCellInfo(options = {}) {
             state.activeView.table = updated.id;
             void appActions.renderReportViewer?.(updated, { filter: state.reportRuntimeFilter || "" });
         } else {
-            clearWorkspaceGrid();
+            clearWorkspaceGrid({ clearLastDisplayed: true });
         }
     }
     if (state.activeView && state.activeView.kind === "exposed") {
@@ -186,7 +352,7 @@ export async function loadCellInfo(options = {}) {
             state.activeView.table = updated.resourceName;
             renderExposedResourceView(updated);
         } else {
-            clearWorkspaceGrid();
+            clearWorkspaceGrid({ clearLastDisplayed: true });
         }
     }
 
@@ -200,36 +366,28 @@ export async function loadCellInfo(options = {}) {
 
     if (!state.activeView && autoOpenDefault) {
         let opened = false;
-        if (data.datasources && data.datasources.length > 0) {
-            const preferredId = data.activeDatasheet?.defaultDatasourceId;
-            const firstDs = (preferredId && data.datasources.find(d => d.id === preferredId)?.id)
-                || data.datasources[0].id;
-            const tRes = await apiJson(`/api/v1/datasources/${encodeURIComponent(firstDs)}/tables`, {
-                actionLabel: `Load tables for ${firstDs}`,
-                retryFn: () => loadCellInfo(options),
-                isMutation: false
-            });
-            if (tRes.ok && tRes.data.tables.length > 0) {
-                await openSqlTable(firstDs, tRes.data.tables[0], { revealNav: false });
-                opened = true;
+        const resolved = resolveLastViewCandidate(data);
+        if (resolved.descriptor) {
+            if (resolved.serverMatches) {
+                markLastViewAsSynced(data, resolved.descriptor);
             }
-        }
-        if (!opened && data.derivedDatasources && data.derivedDatasources.length > 0) {
-            await openDerivedTable(data.derivedDatasources[0], { revealNav: false });
-            opened = true;
-        }
-        if (!opened && data.restDatasources && data.restDatasources.length > 0) {
-            const firstRest = data.restDatasources[0];
-            if (firstRest.resources && firstRest.resources.length > 0) {
-                await openRestResource(firstRest.id, firstRest.resources[0], { revealNav: false });
-                opened = true;
+            opened = Boolean(await restoreLastDisplayedView(data, resolved.descriptor));
+            if (opened) {
+                if (resolved.fromServer) {
+                    warmLocalLastView(data, resolved.descriptor, resolved.updatedAt);
+                }
+            } else {
+                resetLastViewSyncCache(data);
             }
+        } else if (resolved.fromServer) {
+            markLastViewAsSynced(data, null);
+            warmLocalLastView(data, null, resolved.updatedAt);
         }
         if (!opened) {
-            clearWorkspaceGrid();
+            clearWorkspaceGrid({ syncLocation: true, clearLastDisplayed: false });
         }
     } else if (!state.activeView && typeof appActions.syncLocationBar === "function") {
-        appActions.syncLocationBar({ force: false, recordHistory: false });
+        appActions.syncLocationBar({ force: false, recordHistory: state.navHistory.length > 0 });
     }
     return true;
 }
@@ -1114,6 +1272,13 @@ export function wireSidebarEvents() {
         els.sidebarToggleBtn.addEventListener("click", () => {
             state.sidebarCollapsed = !state.sidebarCollapsed;
             writeStorage("datasheet.sidebarCollapsed", String(state.sidebarCollapsed));
+            applySidebarCollapsedState();
+        });
+    }
+    if (els.workspaceEmptyShowSidebarBtn) {
+        els.workspaceEmptyShowSidebarBtn.addEventListener("click", () => {
+            state.sidebarCollapsed = false;
+            writeStorage("datasheet.sidebarCollapsed", "false");
             applySidebarCollapsedState();
         });
     }

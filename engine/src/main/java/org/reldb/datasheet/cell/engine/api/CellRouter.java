@@ -38,6 +38,7 @@ import org.reldb.datasheet.cell.engine.datasheet.DatasourceRenameRecord;
 import org.reldb.datasheet.cell.engine.datasheet.DatasourceRenamedException;
 import org.reldb.datasheet.cell.engine.datasheet.DatasheetManager;
 import org.reldb.datasheet.cell.engine.datasheet.DatasheetManifest;
+import org.reldb.datasheet.cell.engine.datasheet.DatasheetUiState;
 import org.reldb.datasheet.cell.engine.derived.DerivedDataService;
 import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceConfig;
@@ -304,6 +305,8 @@ public class CellRouter {
         router.post("/api/v1/datasheets/mount").blockingHandler(blocking(this::handleMountDatasheet), false);
         router.post("/api/v1/datasheets/import").blockingHandler(blocking(this::handleImportDatasheet), false);
         router.post("/api/v1/datasheets/active/save").blockingHandler(blocking(this::handleSaveActiveDatasheet), false);
+        router.put("/api/v1/datasheets/active/last-view").blockingHandler(blocking(this::handleSetLastDisplayedView), false);
+        router.put("/api/v1/datasheets/:id/last-view").blockingHandler(blocking(this::handleSetLastDisplayedView), false);
         router.post("/api/v1/datasheets/:id/activate").blockingHandler(blocking(this::handleActivateDatasheet), false);
         router.patch("/api/v1/datasheets/:id").blockingHandler(blocking(this::handleUpdateDatasheetMetadata), false);
         router.delete("/api/v1/datasheets/:id").blockingHandler(blocking(this::handleDeleteDatasheet), false);
@@ -871,7 +874,8 @@ public class CellRouter {
         info.put("cellDataDir", config.dataDir().toAbsolutePath().normalize().toString());
         info.put("baseUrl", resolveRequestBaseUrl(ctx));
         info.put("runtimeMode", config.workerBaseUrl() == null ? "jvm-inprocess" : "jvm-container");
-        info.put("activeDatasheet", datasheetManager.getActiveSummary());
+        String subject = iamService.currentPrincipalOrDefault().subject();
+        info.put("activeDatasheet", datasheetManager.getActiveSummary(subject));
         info.put("datasheets", datasheetManager.listSummaries());
         info.put("datasources", catalog.listSummaries());
         info.put("restDatasources", restCatalog.listSummaries());
@@ -1414,6 +1418,48 @@ public class CellRouter {
         iamService.requireAdmin();
         DatasheetManifest saved = datasheetManager.persistActive();
         JsonSupport.sendJson(ctx, 200, Map.of("status", "saved", "datasheet", saved.redactedCopy()));
+    }
+
+    private void handleSetLastDisplayedView(RoutingContext ctx) {
+        try {
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String pathId = ctx.pathParam("id");
+            String targetId = (pathId != null && !pathId.isBlank())
+                    ? pathId
+                    : textOrNull(body, "datasheetId");
+            if (targetId == null || targetId.isBlank()) {
+                targetId = datasheetManager.getActiveId();
+            }
+            Long updatedAt = (body != null && body.has("updatedAt") && body.get("updatedAt").isNumber())
+                    ? body.get("updatedAt").asLong()
+                    : null;
+            DatasheetUiState.LastDisplayedView view;
+            if (body == null
+                    || body.path("clear").asBoolean(false)
+                    || !body.has("view")
+                    || body.get("view").isNull()) {
+                view = null;
+            } else {
+                view = JsonSupport.MAPPER.treeToValue(body.get("view"), DatasheetUiState.LastDisplayedView.class);
+            }
+            String subject = iamService.currentPrincipalOrDefault().subject();
+            DatasheetUiState.LastViewEntry saved = datasheetManager.setLastDisplayedView(targetId, subject, view, updatedAt);
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("status", "ok");
+            out.put("datasheetId", targetId);
+            out.put("lastDisplayedView", saved);
+            JsonSupport.sendJson(ctx, 200, out);
+        } catch (IllegalArgumentException e) {
+            String msg = e.getMessage();
+            int status = (msg != null && msg.startsWith("Datasheet not found")) ? 404 : 400;
+            JsonSupport.sendError(ctx, status, msg);
+        } catch (Exception e) {
+            Throwable cause = e.getCause();
+            String msg = (cause instanceof IllegalArgumentException && cause.getMessage() != null)
+                    ? cause.getMessage()
+                    : e.getMessage();
+            JsonSupport.sendError(ctx, 400, msg);
+        }
     }
 
     private void handleExportDatasheet(RoutingContext ctx) {

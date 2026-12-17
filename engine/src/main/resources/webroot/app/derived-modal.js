@@ -1160,9 +1160,9 @@ export async function deleteDerivedDatasource(id) {
         closeWorkspacePanel(els.deriveModal);
     }
     if (state.activeView && state.activeView.kind === "derived" && state.activeView.id === id) {
-        clearWorkspaceGrid();
+        clearWorkspaceGrid({ clearLastDisplayed: true });
     }
-    await loadCellInfo();
+    await loadCellInfo({ autoOpenDefault: false });
     showBanner("ok", `Deleted view '${id}'.`);
 }
 

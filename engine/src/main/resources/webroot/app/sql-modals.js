@@ -318,23 +318,25 @@ export async function disconnectSqlDatasource() {
     if (!confirmDestructiveAction(`Remove SQL database connection '${editingId}' from this Datasheet?`)) {
         return;
     }
-    const res = await apiJson(`/api/v1/datasources/${encodeURIComponent(editingId)}`, {
-        method: "DELETE",
-        actionLabel: `Remove SQL database connection '${editingId}'`,
-        retryFn: () => disconnectSqlDatasource(),
-        isMutation: true
+    await runWithRenameLiveGuard(async () => {
+        const res = await apiJson(`/api/v1/datasources/${encodeURIComponent(editingId)}`, {
+            method: "DELETE",
+            actionLabel: `Remove SQL database connection '${editingId}'`,
+            retryFn: () => disconnectSqlDatasource(),
+            isMutation: true
+        });
+        if (!res.ok) {
+            els.sqlTestResult.className = "inline-status error";
+            els.sqlTestResult.textContent = res.data?.error || `Remove failed (${res.status})`;
+            return;
+        }
+        closeWorkspacePanel(els.sqlModal);
+        if (state.activeView && state.activeView.kind === "sql" && state.activeView.id === editingId) {
+            clearWorkspaceGrid({ clearLastDisplayed: true });
+        }
+        await loadCellInfo({ autoOpenDefault: false });
+        showBanner("ok", `Removed SQL database connection '${editingId}'.`);
     });
-    if (!res.ok) {
-        els.sqlTestResult.className = "inline-status error";
-        els.sqlTestResult.textContent = res.data?.error || `Remove failed (${res.status})`;
-        return;
-    }
-    closeWorkspacePanel(els.sqlModal);
-    if (state.activeView && state.activeView.kind === "sql" && state.activeView.id === editingId) {
-        clearWorkspaceGrid();
-    }
-    await loadCellInfo();
-    showBanner("ok", `Removed SQL database connection '${editingId}'.`);
 }
 
 export function getSqlDatasourceTables(datasourceId) {
@@ -858,28 +860,30 @@ export async function submitCreateTable() {
         }
     }
 
-    const res = await apiJson(`/api/v1/datasources/${encodeURIComponent(dsId)}/tables`, {
-        method: "POST",
-        body: JSON.stringify({ tableName, columns, foreignKeys }),
-        actionLabel: `Create table '${tableName}' in '${dsId}'`,
-        retryFn: () => submitCreateTable(),
-        isMutation: true
-    });
-    if (!res.ok) {
-        if (!res.networkError) {
-            const msg = res.data?.error || `Create table failed (${res.status})`;
-            if (els.tableCreateError) {
-                els.tableCreateError.textContent = msg;
-                els.tableCreateError.classList.remove("hidden");
+    await runWithRenameLiveGuard(async () => {
+        const res = await apiJson(`/api/v1/datasources/${encodeURIComponent(dsId)}/tables`, {
+            method: "POST",
+            body: JSON.stringify({ tableName, columns, foreignKeys }),
+            actionLabel: `Create table '${tableName}' in '${dsId}'`,
+            retryFn: () => submitCreateTable(),
+            isMutation: true
+        });
+        if (!res.ok) {
+            if (!res.networkError) {
+                const msg = res.data?.error || `Create table failed (${res.status})`;
+                if (els.tableCreateError) {
+                    els.tableCreateError.textContent = msg;
+                    els.tableCreateError.classList.remove("hidden");
+                }
+                showBanner("error", `Create table failed: ${msg}`);
             }
-            showBanner("error", `Create table failed: ${msg}`);
+            return;
         }
-        return;
-    }
-    closeWorkspacePanel(els.tableModal);
-    await loadCellInfo();
-    await openSqlTable(dsId, tableName);
-    showBanner("ok", `Created table '${tableName}' in '${dsId}'.`);
+        closeWorkspacePanel(els.tableModal);
+        await loadCellInfo();
+        await openSqlTable(dsId, tableName);
+        showBanner("ok", `Created table '${tableName}' in '${dsId}'.`);
+    });
 }
 
 export function openAddColumnModal() {

@@ -651,6 +651,7 @@ body {
 .workspace.has-workspace-panel #params-bar,
 .workspace.has-workspace-panel #grid-bar,
 .workspace.has-workspace-panel #grid-container,
+.workspace.has-workspace-panel #workspace-empty-view,
 .workspace.has-workspace-panel #exposed-resource-view,
 .workspace.has-workspace-panel #app-detail-view,
 .workspace.has-workspace-panel #form-runtime-view,
@@ -7715,4 +7716,85 @@ td.cell-readonly-string {
 
 .app-runner-main .report-viewer-view {
     margin: -16px -20px -24px -20px;
+}
+
+.workspace-empty-view {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 32px 24px;
+    background: var(--bg);
+}
+
+.workspace-empty-view.hidden {
+    display: none;
+}
+
+.workspace-empty-card {
+    max-width: 480px;
+    width: 100%;
+    text-align: center;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 32px 28px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    box-shadow: var(--shadow-sm);
+}
+
+.workspace-empty-icon {
+    width: 56px;
+    height: 56px;
+    border-radius: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent);
+    background: rgba(var(--accent-rgb), 0.12);
+    border: 1px solid rgba(var(--accent-rgb), 0.25);
+    margin-bottom: 4px;
+}
+
+.workspace-empty-title {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--text-strong);
+}
+
+.workspace-empty-message {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--text-secondary);
+}
+
+.workspace-empty-hint {
+    margin: 2px 0 0 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--muted);
+}
+
+.workspace-empty-hint code {
+    font-size: 11px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--surface-inset);
+    border: 1px solid var(--border-subtle);
+    color: var(--accent-text-mid);
+}
+
+.workspace-empty-show-sidebar-btn {
+    margin-top: 6px;
+}
+
+.app-shell:not(.sidebar-collapsed) .workspace-empty-show-sidebar-btn {
+    display: none;
 }

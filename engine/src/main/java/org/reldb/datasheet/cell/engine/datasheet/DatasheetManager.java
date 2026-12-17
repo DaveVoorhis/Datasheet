@@ -50,6 +50,7 @@ import org.reldb.datasheet.cell.sdk.CellUri;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -81,6 +82,7 @@ public class DatasheetManager {
 
     public static final String DEFAULT_DATASHEET_ID = "default";
     private static final String MANIFEST_FILE = "manifest.json";
+    private static final String UI_STATE_FILE = "ui-state.json";
     private static final String REGISTRY_FILE = "registry.json";
     private static final Pattern SAFE_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
 
@@ -242,6 +244,10 @@ public class DatasheetManager {
     }
 
     public Map<String, Object> getActiveSummary() {
+        return getActiveSummary(null);
+    }
+
+    public Map<String, Object> getActiveSummary(String subject) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", activeId);
         m.put("name", activeName);
@@ -249,10 +255,61 @@ public class DatasheetManager {
         if (activeDefaultDatasourceId != null) {
             m.put("defaultDatasourceId", activeDefaultDatasourceId);
         }
+        if (subject != null && !subject.isBlank()) {
+            DatasheetUiState.LastViewEntry lastView = getActiveLastDisplayedView(subject);
+            if (lastView != null) {
+                m.put("lastDisplayedView", lastView);
+            }
+        }
         m.put("createdAt", activeCreatedAt);
         m.put("dataDir", dataDirFor(activeId).toString());
         m.put("uri", CellUri.forDatasheet(config.cellId(), activeId).toString());
         return m;
+    }
+
+    public synchronized DatasheetUiState.LastViewEntry getActiveLastDisplayedView(String subject) {
+        return getLastDisplayedView(activeId, subject);
+    }
+
+    public synchronized DatasheetUiState.LastViewEntry getLastDisplayedView(String datasheetId, String subject) {
+        String cleanId = validateId(datasheetId);
+        if (!Files.exists(manifestPath(cleanId))) {
+            return null;
+        }
+        DatasheetUiState uiState = readUiStateFile(dataDirFor(cleanId));
+        if (uiState == null || uiState.lastViews().isEmpty()) {
+            return null;
+        }
+        return uiState.lastViews().get(normalizeUiSubject(subject));
+    }
+
+    public synchronized DatasheetUiState.LastViewEntry setLastDisplayedView(
+            String datasheetId,
+            String subject,
+            DatasheetUiState.LastDisplayedView view,
+            Long updatedAt) {
+        String cleanId = validateId(datasheetId);
+        if (!Files.exists(manifestPath(cleanId))) {
+            throw new IllegalArgumentException("Datasheet not found: " + cleanId);
+        }
+        Path dsDir = dataDirFor(cleanId);
+        String normalizedSubject = normalizeUiSubject(subject);
+        long ts = (updatedAt != null && updatedAt > 0L) ? updatedAt : System.currentTimeMillis();
+
+        DatasheetUiState current = readUiStateFile(dsDir);
+        DatasheetUiState.LastViewEntry existing = current != null ? current.lastViews().get(normalizedSubject) : null;
+        if (existing != null && existing.updatedAt() > ts) {
+            return existing;
+        }
+
+        Map<String, DatasheetUiState.LastViewEntry> nextViews = new LinkedHashMap<>();
+        if (current != null && !current.lastViews().isEmpty()) {
+            nextViews.putAll(current.lastViews());
+        }
+        DatasheetUiState.LastViewEntry entry = new DatasheetUiState.LastViewEntry(view, ts);
+        nextViews.put(normalizedSubject, entry);
+        writeUiStateFile(new DatasheetUiState(nextViews), dsDir);
+        return entry;
     }
 
     public synchronized List<Map<String, Object>> listSummaries() {
@@ -1962,6 +2019,44 @@ public class DatasheetManager {
             Files.writeString(regFile, json, StandardCharsets.UTF_8);
         } catch (Exception e) {
             throw new IllegalStateException("Failed writing datasheet registry: " + e.getMessage(), e);
+        }
+    }
+
+    private static String normalizeUiSubject(String subject) {
+        return (subject == null || subject.isBlank()) ? "local-admin" : subject.trim();
+    }
+
+    private DatasheetUiState readUiStateFile(Path dsDir) {
+        Path file = dsDir.resolve(UI_STATE_FILE);
+        if (!Files.isRegularFile(file)) {
+            return null;
+        }
+        try {
+            return JsonSupport.MAPPER.readValue(file.toFile(), DatasheetUiState.class);
+        } catch (Exception e) {
+            log.warn("Failed reading datasheet UI state {}: {}", file, e.getMessage());
+            return null;
+        }
+    }
+
+    private void writeUiStateFile(DatasheetUiState uiState, Path targetDir) {
+        try {
+            Files.createDirectories(targetDir);
+            String json = JsonSupport.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(uiState);
+            Path targetFile = targetDir.resolve(UI_STATE_FILE);
+            Path tmpFile = Files.createTempFile(targetDir, "ui-state-", ".tmp");
+            try {
+                Files.writeString(tmpFile, json, StandardCharsets.UTF_8);
+                try {
+                    Files.move(tmpFile, targetFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException e) {
+                    Files.move(tmpFile, targetFile, StandardCopyOption.REPLACE_EXISTING);
+                }
+            } finally {
+                Files.deleteIfExists(tmpFile);
+            }
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed writing datasheet UI state in '" + targetDir + "': " + e.getMessage(), e);
         }
     }
 

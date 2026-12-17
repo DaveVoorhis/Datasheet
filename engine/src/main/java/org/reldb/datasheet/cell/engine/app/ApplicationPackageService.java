@@ -582,6 +582,7 @@ public class ApplicationPackageService {
                 String relUnix = relPath.toString().replace('\\', '/');
                 String fileName = p.getFileName().toString();
                 if ("manifest.json".equals(relUnix)
+                        || "ui-state.json".equals(relUnix)
                         || ".DS_Store".equals(fileName)
                         || fileName.endsWith(".lock")
                         || fileName.endsWith(".lck")) {

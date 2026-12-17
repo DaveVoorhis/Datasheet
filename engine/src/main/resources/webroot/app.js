@@ -186,7 +186,7 @@ function initControllers() {
         clearWorkspaceGridIfActiveForm: (formId) => {
             if (state.activeView?.kind === "form"
                     && String(state.activeView.id || "").toLowerCase() === String(formId || "").toLowerCase()) {
-                clearWorkspaceGrid();
+                clearWorkspaceGrid({ clearLastDisplayed: true });
             }
         },
         openTextCellModal: (opts) => openTextCellModal(opts),

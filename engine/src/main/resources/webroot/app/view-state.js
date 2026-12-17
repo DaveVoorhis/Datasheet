@@ -2,6 +2,7 @@ import { actions as appActions } from "./actions.js";
 import { controllers } from "./controllers.js";
 import { els } from "./dom.js";
 import { isSimpleServerFilterExpr } from "./filter-utils.js";
+import { recordLastDisplayedView } from "./last-view.js";
 import { state } from "./state.js";
 import {
     copyText,
@@ -115,7 +116,8 @@ export function updateContextualControls() {
     const isReport = Boolean(state.activeView && state.activeView.kind === "report");
     const isGit = Boolean(state.activeView && state.activeView.kind === "git");
     const isExposed = Boolean(state.activeView && state.activeView.kind === "exposed");
-    const hidesGrid = isExposed || isTxtEditor || isForm || isApp || isReport;
+    const hasNoView = !state.activeView;
+    const hidesGrid = hasNoView || isExposed || isTxtEditor || isForm || isApp || isReport;
     if (els.editRestBtn) {
         els.editRestBtn.classList.toggle("hidden", !(isRest || isRestOps));
     }
@@ -202,6 +204,9 @@ export function updateContextualControls() {
     if (els.txtEditorView) {
         els.txtEditorView.classList.toggle("hidden", !isTxtEditor);
     }
+    if (els.workspaceEmptyView) {
+        els.workspaceEmptyView.classList.toggle("hidden", !hasNoView);
+    }
     if (els.gridContainer) {
         els.gridContainer.classList.toggle("hidden", hidesGrid);
     }
@@ -220,10 +225,10 @@ export function updateContextualControls() {
         els.paginationBar.classList.add("hidden");
     }
     if (els.refreshBtn) {
-        els.refreshBtn.classList.toggle("hidden", isExposed || isForm || isApp || isReport);
+        els.refreshBtn.classList.toggle("hidden", hasNoView || isExposed || isForm || isApp || isReport);
     }
     if (els.commitBtn) {
-        els.commitBtn.classList.toggle("hidden", isExposed || isForm || isApp || isReport);
+        els.commitBtn.classList.toggle("hidden", hasNoView || isExposed || isForm || isApp || isReport);
     }
     const isSql = Boolean(state.activeView && state.activeView.kind === "sql");
     if (els.manageSchemaBtn) {
@@ -770,6 +775,7 @@ export function updateActiveSubtitle() {
     if (typeof appActions.syncLocationBar === "function") {
         appActions.syncLocationBar({ force: false });
     }
+    recordLastDisplayedView(state.activeView);
 }
 
 let pendingScrollRestoreRaf = null;

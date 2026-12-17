@@ -643,7 +643,7 @@ export async function deleteApplicationById(appId) {
     }
     closeWorkspacePanel(els.appEditorPanel);
     if (state.activeView?.kind === "app" && String(state.activeView.id).toLowerCase() === String(appId).toLowerCase()) {
-        appActions.clearWorkspaceGrid?.();
+        appActions.clearWorkspaceGrid?.({ clearLastDisplayed: true });
     }
     await appActions.loadCellInfo({ autoOpenDefault: false });
     showBanner("ok", `Deleted application '${appId}'.`);

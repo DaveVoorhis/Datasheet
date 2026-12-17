@@ -1320,9 +1320,12 @@ export class FormDesignerEditor {
             return;
         }
         const savedForm = res.data?.form || payload;
-        this.closeEditor();
         await this.ctrl.deps.loadCellInfo({ autoOpenDefault: false });
-        await this.ctrl.deps.openFormView(savedForm);
+        if (savedForm) {
+            await this.ctrl.deps.openFormView(savedForm);
+        } else {
+            this.closeEditor();
+        }
     }
 
     async duplicateEditingForm() {

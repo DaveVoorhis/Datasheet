@@ -963,7 +963,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
             Page workbenchPage = ctx.newPage();
             attachErrorListeners(workbenchPage, pageErrors);
             workbenchPage.navigate(baseUrl + "/");
-            assertThat(workbenchPage.locator("#grid-body tr:not(.new-row)")).hasCount(4);
+            assertThat(workbenchPage.locator("#workspace-empty-view")).isVisible();
             assertThat(workbenchPage.locator("html")).hasAttribute("data-theme", "light");
             assertThat(workbenchPage.locator("html")).hasAttribute("data-theme-mode", "light");
 

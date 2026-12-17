@@ -211,10 +211,10 @@ export async function deleteProgDatasource() {
     }
     closeWorkspacePanel(els.progModal);
     const wasActive = state.activeView && state.activeView.kind === "prog" && state.activeView.id === id;
-    await loadCellInfo({ autoOpenDefault: wasActive });
-    if (wasActive && !state.activeView) {
-        clearWorkspaceGrid();
+    if (wasActive) {
+        clearWorkspaceGrid({ clearLastDisplayed: true });
     }
+    await loadCellInfo({ autoOpenDefault: false });
     showBanner("ok", `Unmounted programmatic datasource prog:${id}.`);
 }
 

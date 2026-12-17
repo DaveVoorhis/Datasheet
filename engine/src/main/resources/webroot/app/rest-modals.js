@@ -316,7 +316,7 @@ export async function submitEditRest() {
                 state.activeView.meta = matchRes;
                 await reloadActiveViewRows();
             } else {
-                clearWorkspaceGrid();
+                clearWorkspaceGrid({ clearLastDisplayed: true });
             }
         } else if (updated) {
             openRestOperationsGrid(updated);
@@ -344,9 +344,9 @@ export async function deleteRestDatasource() {
     }
     closeWorkspacePanel(els.editRestModal);
     if (state.activeView && (state.activeView.kind === "rest" || state.activeView.kind === "rest-ops") && state.activeView.id === restId) {
-        clearWorkspaceGrid();
+        clearWorkspaceGrid({ clearLastDisplayed: true });
     }
-    await loadCellInfo();
+    await loadCellInfo({ autoOpenDefault: false });
     showBanner("ok", `Unlinked REST datasource rest:${restId}.`);
 }
 

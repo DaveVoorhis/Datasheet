@@ -9,7 +9,6 @@ import {
     showBanner
 } from "./utils.js";
 import { apiJson, fetchTablesForDatasource } from "./api.js";
-import { updateContextualControls, updatePaginationBar } from "./view-state.js";
 import { openDsTable, reloadActiveViewRows } from "./views-loader.js";
 import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
 import { runWithRenameLiveGuard } from "./iam-stream-logic.js";
@@ -366,9 +365,9 @@ export async function unexposeResource(resourceName) {
         String(state.activeView.id || "").toLowerCase() === String(resourceName || "").toLowerCase()
     );
     if (wasActiveExposed) {
-        clearWorkspaceGrid({ syncLocation: false });
+        clearWorkspaceGrid({ syncLocation: false, clearLastDisplayed: true });
     }
-    await loadCellInfo({ autoOpenDefault: wasActiveExposed });
+    await loadCellInfo({ autoOpenDefault: false });
     showBanner("ok", `Unshared ds:// resource '${resourceName}'.`);
 }
 
@@ -649,17 +648,9 @@ export async function unlinkExternalDs(id) {
         return;
     }
     if (state.activeView && state.activeView.kind === "ds" && state.activeView.id === id) {
-        state.activeView = null;
-        state.schema = null;
-        state.rows = [];
-        els.gridTitle.textContent = "Select a table";
-        els.gridSubtitle.textContent = "Uniform Cell Grid · Schema-Driven View";
-        els.gridHead.innerHTML = "";
-        els.gridBody.innerHTML = "";
-        updateContextualControls();
-        updatePaginationBar();
+        clearWorkspaceGrid({ clearLastDisplayed: true });
     }
-    await loadCellInfo();
+    await loadCellInfo({ autoOpenDefault: false });
     showBanner("ok", `Unlinked external datasource ds:${id}.`);
 }
 

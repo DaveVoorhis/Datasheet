@@ -1228,14 +1228,24 @@ public class LiquibaseMigrationService {
             boolean isSqlite = isSqlite(conn.getMetaData().getDatabaseProductName() == null
                     ? ""
                     : conn.getMetaData().getDatabaseProductName().toLowerCase(Locale.ROOT));
+            boolean failed = false;
             try {
                 JdbcConnection jdbcConn = new JdbcConnection(conn);
                 Database database = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(jdbcConn);
                 Liquibase liquibase = new Liquibase("changelog.xml", accessor, database);
                 liquibase.update(new Contexts(), new LabelExpression());
+            } catch (Exception e) {
+                failed = true;
+                throw e;
             } finally {
                 if (isSqlite) {
                     try (Statement st = conn.createStatement()) {
+                        if (failed && conn.getAutoCommit()) {
+                            try {
+                                st.execute("ROLLBACK");
+                            } catch (SQLException ignored) {
+                            }
+                        }
                         st.execute("PRAGMA foreign_keys = ON");
                     } catch (SQLException ignored) {
                     }
@@ -1652,6 +1662,7 @@ public class LiquibaseMigrationService {
 
         StringBuilder sql = new StringBuilder();
         sql.append("PRAGMA foreign_keys = OFF;\n");
+        sql.append("SAVEPOINT ds_rebuild;\n");
         sql.append(createTemp).append(";\n");
         sql.append("INSERT INTO ").append(quoteId(tempName)).append(" (").append(colList)
                 .append(") SELECT ").append(colList).append(" FROM ").append(quoteId(tableName)).append(";\n");
@@ -1660,6 +1671,7 @@ public class LiquibaseMigrationService {
         for (String idxSql : indexDdls) {
             sql.append(idxSql).append("\n");
         }
+        sql.append("RELEASE SAVEPOINT ds_rebuild;\n");
         sql.append("PRAGMA foreign_keys = ON;");
         return sql.toString();
     }

@@ -869,10 +869,10 @@ export async function deleteFileDatasource() {
     }
     closeWorkspacePanel(els.fileModal);
     const wasActive = state.activeView && state.activeView.kind === "file" && state.activeView.id === id;
-    await loadCellInfo({ autoOpenDefault: wasActive });
-    if (wasActive && !state.activeView) {
-        clearWorkspaceGrid();
+    if (wasActive) {
+        clearWorkspaceGrid({ clearLastDisplayed: true });
     }
+    await loadCellInfo({ autoOpenDefault: false });
     showBanner("ok", `Unmounted file datasource file:${id}.`);
 }
 

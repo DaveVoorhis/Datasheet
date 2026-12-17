@@ -7,6 +7,7 @@ import { findColumnLookup } from "./grid-model.js";
 import { fetchLookupOptions } from "./grid-lookups.js";
 import { openSqlTable, reloadActiveViewRows } from "./views-loader.js";
 import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
+import { runWithRenameLiveGuard } from "./iam-stream-logic.js";
 import { createForeignKeyEditorRow, readForeignKeyEditorRow } from "./sql-modals.js";
 
 export function setSchemaError(msg = "") {
@@ -274,26 +275,28 @@ export async function submitAddSchemaForeignKey() {
         return;
     }
 
-    const res = await apiJson(
-        `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/foreign-keys`,
-        {
-            method: "POST",
-            body: JSON.stringify(parsed.value),
-            actionLabel: `Add FK on ${table} → ${parsed.value.referencedTable}`,
-            retryFn: () => submitAddSchemaForeignKey(),
-            isMutation: true
+    await runWithRenameLiveGuard(async () => {
+        const res = await apiJson(
+            `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/foreign-keys`,
+            {
+                method: "POST",
+                body: JSON.stringify(parsed.value),
+                actionLabel: `Add FK on ${table} → ${parsed.value.referencedTable}`,
+                retryFn: () => submitAddSchemaForeignKey(),
+                isMutation: true
+            }
+        );
+        if (!res.ok) {
+            setSchemaError(res.data?.error || `Add foreign key failed (${res.status})`);
+            return;
         }
-    );
-    if (!res.ok) {
-        setSchemaError(res.data?.error || `Add foreign key failed (${res.status})`);
-        return;
-    }
-    builderRow?._reset();
-    await reloadActiveViewRows();
-    renderSchemaColumnsEditor();
-    renderSchemaForeignKeys();
-    setSchemaOk(`Added foreign key → ${parsed.value.referencedTable}.`);
-    showBanner("ok", `Added foreign key on ${id} / ${table} → ${parsed.value.referencedTable}.`);
+        builderRow?._reset();
+        await reloadActiveViewRows();
+        renderSchemaColumnsEditor();
+        renderSchemaForeignKeys();
+        setSchemaOk(`Added foreign key → ${parsed.value.referencedTable}.`);
+        showBanner("ok", `Added foreign key on ${id} / ${table} → ${parsed.value.referencedTable}.`);
+    });
 }
 
 export async function submitDropSchemaForeignKey(fkName) {
@@ -304,24 +307,26 @@ export async function submitDropSchemaForeignKey(fkName) {
     }
     setSchemaError("");
     setSchemaOk("");
-    const res = await apiJson(
-        `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/foreign-keys/${encodeURIComponent(fkName)}`,
-        {
-            method: "DELETE",
-            actionLabel: `Drop FK '${fkName}' from ${table}`,
-            retryFn: () => submitDropSchemaForeignKey(fkName),
-            isMutation: true
+    await runWithRenameLiveGuard(async () => {
+        const res = await apiJson(
+            `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/foreign-keys/${encodeURIComponent(fkName)}`,
+            {
+                method: "DELETE",
+                actionLabel: `Drop FK '${fkName}' from ${table}`,
+                retryFn: () => submitDropSchemaForeignKey(fkName),
+                isMutation: true
+            }
+        );
+        if (!res.ok) {
+            setSchemaError(res.data?.error || `Drop foreign key failed (${res.status})`);
+            return;
         }
-    );
-    if (!res.ok) {
-        setSchemaError(res.data?.error || `Drop foreign key failed (${res.status})`);
-        return;
-    }
-    await reloadActiveViewRows();
-    renderSchemaColumnsEditor();
-    renderSchemaForeignKeys();
-    setSchemaOk(`Dropped foreign key '${fkName}'.`);
-    showBanner("ok", `Dropped foreign key '${fkName}' from ${table}.`);
+        await reloadActiveViewRows();
+        renderSchemaColumnsEditor();
+        renderSchemaForeignKeys();
+        setSchemaOk(`Dropped foreign key '${fkName}'.`);
+        showBanner("ok", `Dropped foreign key '${fkName}' from ${table}.`);
+    });
 }
 
 export function getAllDatasourcesForLookupConfig() {
@@ -948,31 +953,33 @@ export async function submitRenameTable() {
         return;
     }
     const oldViewKey = fullViewStateKey(state.activeView);
-    const res = await apiJson(
-        `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}`,
-        {
-            method: "PATCH",
-            body: JSON.stringify({ newTableName }),
-            actionLabel: `Rename table '${table}' to '${newTableName}'`,
-            retryFn: () => submitRenameTable(),
-            isMutation: true
+    await runWithRenameLiveGuard(async () => {
+        const res = await apiJson(
+            `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}`,
+            {
+                method: "PATCH",
+                body: JSON.stringify({ newTableName }),
+                actionLabel: `Rename table '${table}' to '${newTableName}'`,
+                retryFn: () => submitRenameTable(),
+                isMutation: true
+            }
+        );
+        if (!res.ok) {
+            setSchemaError(res.data?.error || `Rename table failed (${res.status})`);
+            return;
         }
-    );
-    if (!res.ok) {
-        setSchemaError(res.data?.error || `Rename table failed (${res.status})`);
-        return;
-    }
-    const finalName = res.data.tableName || newTableName;
-    if (oldViewKey && state.viewStates[oldViewKey]) {
-        const wsId = state.cellInfo?.activeDatasheet?.id || "default";
-        const newViewKey = `${wsId}::sql:${id}:${finalName}`;
-        state.viewStates[newViewKey] = state.viewStates[oldViewKey];
-        delete state.viewStates[oldViewKey];
-    }
-    closeWorkspacePanel(els.schemaModal);
-    await loadCellInfo();
-    await openSqlTable(id, finalName);
-    showBanner("ok", `Renamed table '${table}' to '${finalName}'.`);
+        const finalName = res.data.tableName || newTableName;
+        if (oldViewKey && state.viewStates[oldViewKey]) {
+            const wsId = state.cellInfo?.activeDatasheet?.id || "default";
+            const newViewKey = `${wsId}::sql:${id}:${finalName}`;
+            state.viewStates[newViewKey] = state.viewStates[oldViewKey];
+            delete state.viewStates[oldViewKey];
+        }
+        closeWorkspacePanel(els.schemaModal);
+        await loadCellInfo();
+        await openSqlTable(id, finalName);
+        showBanner("ok", `Renamed table '${table}' to '${finalName}'.`);
+    });
 }
 
 export async function submitRenameColumn(oldName, newNameRaw) {
@@ -985,24 +992,26 @@ export async function submitRenameColumn(oldName, newNameRaw) {
         setSchemaError("Enter a different column name before renaming.");
         return;
     }
-    const res = await apiJson(
-        `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/columns/${encodeURIComponent(oldName)}`,
-        {
-            method: "PATCH",
-            body: JSON.stringify({ newName }),
-            actionLabel: `Rename column '${oldName}' to '${newName}'`,
-            retryFn: () => submitRenameColumn(oldName, newNameRaw),
-            isMutation: true
+    await runWithRenameLiveGuard(async () => {
+        const res = await apiJson(
+            `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/columns/${encodeURIComponent(oldName)}`,
+            {
+                method: "PATCH",
+                body: JSON.stringify({ newName }),
+                actionLabel: `Rename column '${oldName}' to '${newName}'`,
+                retryFn: () => submitRenameColumn(oldName, newNameRaw),
+                isMutation: true
+            }
+        );
+        if (!res.ok) {
+            setSchemaError(res.data?.error || `Rename column failed (${res.status})`);
+            return;
         }
-    );
-    if (!res.ok) {
-        setSchemaError(res.data?.error || `Rename column failed (${res.status})`);
-        return;
-    }
-    await reloadActiveViewRows();
-    renderSchemaColumnsEditor();
-    renderSchemaForeignKeys();
-    showBanner("ok", `Renamed column '${oldName}' to '${newName}'.`);
+        await reloadActiveViewRows();
+        renderSchemaColumnsEditor();
+        renderSchemaForeignKeys();
+        showBanner("ok", `Renamed column '${oldName}' to '${newName}'.`);
+    });
 }
 
 export async function submitDropColumn(colName) {
@@ -1015,23 +1024,25 @@ export async function submitDropColumn(colName) {
     }
     setSchemaError("");
     setSchemaOk("");
-    const res = await apiJson(
-        `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/columns/${encodeURIComponent(colName)}`,
-        {
-            method: "DELETE",
-            actionLabel: `Drop column '${colName}' from ${table}`,
-            retryFn: () => submitDropColumn(colName),
-            isMutation: true
+    await runWithRenameLiveGuard(async () => {
+        const res = await apiJson(
+            `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/columns/${encodeURIComponent(colName)}`,
+            {
+                method: "DELETE",
+                actionLabel: `Drop column '${colName}' from ${table}`,
+                retryFn: () => submitDropColumn(colName),
+                isMutation: true
+            }
+        );
+        if (!res.ok) {
+            setSchemaError(res.data?.error || `Drop column failed (${res.status})`);
+            return;
         }
-    );
-    if (!res.ok) {
-        setSchemaError(res.data?.error || `Drop column failed (${res.status})`);
-        return;
-    }
-    await reloadActiveViewRows();
-    renderSchemaColumnsEditor();
-    renderSchemaForeignKeys();
-    showBanner("ok", `Dropped column '${colName}' from ${table}.`);
+        await reloadActiveViewRows();
+        renderSchemaColumnsEditor();
+        renderSchemaForeignKeys();
+        showBanner("ok", `Dropped column '${colName}' from ${table}.`);
+    });
 }
 
 export async function submitDropTable() {
@@ -1045,24 +1056,26 @@ export async function submitDropTable() {
     setSchemaError("");
     setSchemaOk("");
     const oldViewKey = fullViewStateKey(state.activeView);
-    const res = await apiJson(
-        `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}`,
-        {
-            method: "DELETE",
-            actionLabel: `Drop table '${table}' from '${id}'`,
-            retryFn: () => submitDropTable(),
-            isMutation: true
+    await runWithRenameLiveGuard(async () => {
+        const res = await apiJson(
+            `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}`,
+            {
+                method: "DELETE",
+                actionLabel: `Drop table '${table}' from '${id}'`,
+                retryFn: () => submitDropTable(),
+                isMutation: true
+            }
+        );
+        if (!res.ok) {
+            setSchemaError(res.data?.error || `Drop table failed (${res.status})`);
+            return;
         }
-    );
-    if (!res.ok) {
-        setSchemaError(res.data?.error || `Drop table failed (${res.status})`);
-        return;
-    }
-    if (oldViewKey) delete state.viewStates[oldViewKey];
-    closeWorkspacePanel(els.schemaModal);
-    clearWorkspaceGrid();
-    await loadCellInfo();
-    showBanner("ok", `Dropped table '${table}' from '${id}'.`);
+        if (oldViewKey) delete state.viewStates[oldViewKey];
+        closeWorkspacePanel(els.schemaModal);
+        clearWorkspaceGrid({ clearLastDisplayed: true });
+        await loadCellInfo({ autoOpenDefault: false });
+        showBanner("ok", `Dropped table '${table}' from '${id}'.`);
+    });
 }
 
 export function wireSchemaModalEvents() {

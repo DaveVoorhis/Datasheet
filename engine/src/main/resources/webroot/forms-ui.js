@@ -1,6 +1,7 @@
 import {
     evaluateFormExpression,
     evaluateFormCondition,
+    extractParentFieldsFromPredicate,
     interpolateFormTemplate,
     formatDisplayValue,
     humanizeFieldName,
@@ -143,6 +144,58 @@ function defaultRowTrack() {
 
 function cloneFormDef(form) {
     return JSON.parse(JSON.stringify(form));
+}
+
+function inferSubformLinkMode(sf) {
+    if (!sf) return "NONE";
+    const raw = sf.linkMode ? String(sf.linkMode).trim().toUpperCase() : "";
+    if (raw === "NONE" || raw === "FOREIGN_KEY" || raw === "FIELD_MAPPING" || raw === "PREDICATE") {
+        return raw;
+    }
+    if (sf.foreignKeyName) return "FOREIGN_KEY";
+    const hasMaps = sf.fieldMappings && Object.keys(sf.fieldMappings).length > 0;
+    if (sf.predicate && !hasMaps) return "PREDICATE";
+    if (hasMaps) return "FIELD_MAPPING";
+    return "NONE";
+}
+
+function formatPredicateIdent(prefix, name) {
+    const clean = String(name || "").trim();
+    if (!clean) return "";
+    if (/^[A-Za-z_][A-Za-z0-9_$]*$/.test(clean)) {
+        return `${prefix}${clean}`;
+    }
+    return `${prefix}[${clean}]`;
+}
+
+function formatSubformRestrictionBadge(sf, resolvedInfo = null) {
+    const mode = inferSubformLinkMode(resolvedInfo || sf);
+    if (mode === "NONE") {
+        return "All";
+    }
+    if (mode === "FOREIGN_KEY") {
+        const maps = resolvedInfo?.resolvedFieldMappings || sf?.fieldMappings || {};
+        const entries = Object.entries(maps);
+        if (entries.length === 1) {
+            return `FK: ${entries[0][0]} → ${entries[0][1]}`;
+        }
+        if (entries.length > 1) {
+            return `FK (${entries.length})`;
+        }
+        const fkName = resolvedInfo?.foreignKeyName || sf?.foreignKeyName;
+        return fkName ? `FK: ${fkName}` : "FK";
+    }
+    if (mode === "FIELD_MAPPING") {
+        const maps = resolvedInfo?.resolvedFieldMappings || sf?.fieldMappings || {};
+        const entries = Object.entries(maps);
+        if (entries.length === 1) {
+            return `Map: ${entries[0][0]} → ${entries[0][1]}`;
+        }
+        return `Map: ${entries.length} field${entries.length === 1 ? "" : "s"}`;
+    }
+    const pred = String((resolvedInfo?.predicate ?? sf?.predicate) || "").trim();
+    if (!pred) return "Where";
+    return pred.length > 34 ? `Where: ${pred.slice(0, 31)}…` : `Where: ${pred}`;
 }
 
 function createBlankFormDraft() {
@@ -596,6 +649,10 @@ export class FormsController {
             boundColumns: [],
             boundViewMeta: null,
             relatedTables: [],
+            referencedTables: [],
+            allRelationships: [],
+            subformSchemas: {},
+            subformRelationshipsCache: {},
             undoStack: [],
             redoStack: [],
             clipboardCell: null,
@@ -722,19 +779,16 @@ export class FormsController {
         this.drawRuntimeDom();
 
         if (missingRequiredParams) {
-            this.setRuntimeStatus("info", "Enter required View parameters above or in the dialog to load records.");
-            if (typeof this.deps.openViewParamsModal === "function" && viewDef) {
-                this.deps.openViewParamsModal(viewDef, {
-                    title: `Parameters · Form ${form.title || form.id}`,
-                    submitLabel: "Load Form",
-                    initialValues: initParams,
-                    onConfirm: async (vals) => {
-                        this.runtimeState.viewParams = { ...vals };
-                        await this.loadBoundDatasourceRecords(form);
-                        this.drawRuntimeDom();
-                        await this.dispatchCodeBehindEvent("PARAMS_CHANGED", { viewParams: vals });
-                    }
-                });
+            this.setRuntimeStatus("info", "Enter required View parameters above and click Apply to load records.");
+            const bar = document.getElementById("form-view-params-bar");
+            const firstMissing = (viewDef?.parameters || []).find(p =>
+                p.required !== false && (initParams[p.name] == null || String(initParams[p.name]).trim() === "")
+            );
+            if (bar && firstMissing) {
+                const ctrl = bar.querySelector(`[data-param-name="${CSS.escape(firstMissing.name)}"]`);
+                if (ctrl && typeof ctrl.focus === "function") {
+                    ctrl.focus();
+                }
             }
         }
 
@@ -1090,22 +1144,46 @@ export class FormsController {
                 star.textContent = "*";
                 nameSpan.appendChild(star);
             }
-            const inp = document.createElement("input");
-            inp.type = "text";
-            inp.value = this.runtimeState.viewParams[p.name] ?? "";
-            inp.placeholder = p.defaultValue ?? "";
-            inp.dataset.paramName = p.name;
-            inp.addEventListener("input", () => {
-                this.runtimeState.viewParams[p.name] = inp.value;
-            });
-            inp.addEventListener("keydown", (ev) => {
+            const pt = String(p.type || "STRING").toUpperCase();
+            let ctrl;
+            if (pt === "BOOLEAN") {
+                const sel = document.createElement("select");
+                const emptyOpt = document.createElement("option");
+                emptyOpt.value = "";
+                emptyOpt.textContent = "—";
+                const trueOpt = document.createElement("option");
+                trueOpt.value = "true";
+                trueOpt.textContent = "true";
+                const falseOpt = document.createElement("option");
+                falseOpt.value = "false";
+                falseOpt.textContent = "false";
+                sel.append(emptyOpt, trueOpt, falseOpt);
+                const curVal = this.runtimeState.viewParams[p.name] ?? "";
+                sel.value = curVal === true ? "true" : (curVal === false ? "false" : String(curVal));
+                ctrl = sel;
+            } else {
+                const inp = document.createElement("input");
+                inp.type = "text";
+                if (pt === "INTEGER") inp.inputMode = "numeric";
+                else if (pt === "DECIMAL") inp.inputMode = "decimal";
+                inp.value = this.runtimeState.viewParams[p.name] ?? "";
+                inp.placeholder = p.defaultValue ?? "";
+                ctrl = inp;
+            }
+            ctrl.dataset.paramName = p.name;
+            const syncVal = () => {
+                this.runtimeState.viewParams[p.name] = ctrl.value;
+            };
+            ctrl.addEventListener("input", syncVal);
+            ctrl.addEventListener("change", syncVal);
+            ctrl.addEventListener("keydown", (ev) => {
                 if (ev.key === "Enter") {
                     ev.preventDefault();
                     applyBtn.click();
                 }
             });
             lbl.appendChild(nameSpan);
-            lbl.appendChild(inp);
+            lbl.appendChild(ctrl);
             bar.appendChild(lbl);
         }
 
@@ -1116,6 +1194,17 @@ export class FormsController {
         applyBtn.textContent = "Apply";
         applyBtn.addEventListener("click", () => {
             void (async () => {
+                const missing = (viewDef.parameters || []).filter(p =>
+                    p.required !== false && (this.runtimeState.viewParams[p.name] == null || String(this.runtimeState.viewParams[p.name]).trim() === "")
+                );
+                if (missing.length > 0) {
+                    const labels = missing.map(p => p.label || p.name).join(", ");
+                    this.setRuntimeStatus("error", `Missing required View parameter(s): ${labels}.`);
+                    const firstEl = bar.querySelector(`[data-param-name="${CSS.escape(missing[0].name)}"]`);
+                    if (firstEl && typeof firstEl.focus === "function") firstEl.focus();
+                    return;
+                }
+                this.setRuntimeStatus(null, "");
                 await this.loadBoundDatasourceRecords(form);
                 this.refreshRuntimeRecordsAndCard();
                 if (this.hasActiveCodeBehind(form)) {
@@ -1138,10 +1227,11 @@ export class FormsController {
                     initialValues: { ...this.runtimeState.viewParams },
                     onConfirm: async (vals) => {
                         this.runtimeState.viewParams = { ...vals };
-                        bar.querySelectorAll("input[data-param-name]").forEach(el => {
+                        bar.querySelectorAll("[data-param-name]").forEach(el => {
                             const pn = el.getAttribute("data-param-name");
                             if (pn && vals[pn] !== undefined) el.value = String(vals[pn]);
                         });
+                        this.setRuntimeStatus(null, "");
                         await this.loadBoundDatasourceRecords(form);
                         this.refreshRuntimeRecordsAndCard();
                         if (this.hasActiveCodeBehind(form)) {
@@ -1291,6 +1381,7 @@ export class FormsController {
             isStale: () => seq !== this.runtimeState.renderSeq,
             visitedForms: new Set([String(form.id).toLowerCase()]),
             widgetBindings: [],
+            subformBindings: [],
             onFieldChange: (field, val) => {
                 this.runtimeState.values[field] = val;
                 if (this.runtimeState.fieldErrors[field]) {
@@ -1299,6 +1390,7 @@ export class FormsController {
                 }
                 this.recomputeDirtyFlag();
                 this.updateDynamicFormState(ctx);
+                this.scheduleSubformRefreshForField(ctx, field);
             },
             onFieldCommit: (field, val, widget = null) => {
                 if (!field || this._applyingCodeBehindPatch) return;
@@ -1529,7 +1621,7 @@ export class FormsController {
             };
             const bar = document.getElementById("form-view-params-bar");
             if (bar) {
-                bar.querySelectorAll("input[data-param-name]").forEach(el => {
+                bar.querySelectorAll("[data-param-name]").forEach(el => {
                     const pn = el.getAttribute("data-param-name");
                     if (pn && this.runtimeState.viewParams[pn] !== undefined) {
                         el.value = String(this.runtimeState.viewParams[pn]);
@@ -3548,6 +3640,21 @@ export class FormsController {
         return lbl;
     }
 
+    scheduleSubformRefreshForField(ctx, field) {
+        if (!ctx || !Array.isArray(ctx.subformBindings) || !field) return;
+        const fieldLower = String(field).trim().toLowerCase();
+        for (const binding of ctx.subformBindings) {
+            const refs = binding.referencedParentFields || [];
+            const matches = refs.some(rf => String(rf).trim().toLowerCase() === fieldLower);
+            if (!matches) continue;
+            if (binding.refreshTimer) clearTimeout(binding.refreshTimer);
+            binding.refreshTimer = setTimeout(() => {
+                if (ctx.isStale && ctx.isStale()) return;
+                void binding.refresh();
+            }, 180);
+        }
+    }
+
     renderSubformCell(subformRef, ctx) {
         const box = document.createElement("div");
         const isTabular = String(subformRef.displayMode || "SINGLE").toUpperCase() === "TABULAR";
@@ -3563,9 +3670,16 @@ export class FormsController {
         titleSpan.textContent = subformRef.title || target?.title || subformRef.formId;
         const headerRight = document.createElement("div");
         headerRight.className = "form-subform-header-right";
+        const badgeSpan = document.createElement("span");
+        badgeSpan.className = "form-subform-link-badge";
+        badgeSpan.textContent = formatSubformRestrictionBadge(subformRef);
+        if (subformRef.predicate) {
+            badgeSpan.title = subformRef.predicate;
+        }
         const typeSpan = document.createElement("span");
         typeSpan.className = "col-type";
         typeSpan.textContent = `SUBFORM: ${subformRef.formId}`;
+        headerRight.appendChild(badgeSpan);
         headerRight.appendChild(typeSpan);
         header.appendChild(titleSpan);
         header.appendChild(headerRight);
@@ -3615,11 +3729,14 @@ export class FormsController {
                 ctx.subformData[key] = [childValues];
             }
             const subGrid = this.buildFormGridElement(target, {
+                form: target,
                 values: childValues,
                 readOnly: subReadOnly,
                 allowTrackResize: false,
                 isNewRecord: ctx.isNewRecord,
                 visitedForms: nextVisited,
+                widgetBindings: [],
+                subformBindings: [],
                 onFieldChange: (f, v) => {
                     childValues[f] = v;
                     const mappedParent = reverseMap.get(f) || f;
@@ -3632,123 +3749,112 @@ export class FormsController {
         }
 
         // Data-bound Master-Detail subform
-        const mappings = subformRef.fieldMappings || {};
-        const mappingEntries = Object.entries(mappings);
-        const filterPairs = [];
-        let missingParentKey = false;
-        for (const [parentField, childField] of mappingEntries) {
-            const parentVal = ctx.values[parentField];
-            if (parentVal == null || parentVal === "") {
-                missingParentKey = true;
-            } else {
-                filterPairs.push([childField, parentVal]);
-            }
-        }
-
-        if (mappingEntries.length > 0 && (ctx.isNewRecord || missingParentKey)) {
-            if (ctx.subformData) {
-                ctx.subformData[key] = [];
-            }
-            const emptyHint = document.createElement("div");
-            emptyHint.className = "form-hint";
-            emptyHint.style.padding = "8px";
-            emptyHint.textContent = `Save parent record first to manage linked ${subTable} records.`;
-            box.appendChild(emptyHint);
-            return box;
-        }
-
         const body = document.createElement("div");
         body.className = "form-subform-body";
         body.innerHTML = `<div class="form-hint" style="padding:8px;">Loading ${escapeHtmlLocal(subTable)}…</div>`;
         box.appendChild(body);
 
-        void this.loadAndRenderBoundSubform({
+        const initialRefs = new Set(Object.keys(subformRef.fieldMappings || {}));
+        if (subformRef.predicate) {
+            for (const pf of extractParentFieldsFromPredicate(subformRef.predicate)) {
+                initialRefs.add(pf);
+            }
+        }
+        const binding = {
+            subformRef,
+            referencedParentFields: Array.from(initialRefs),
+            refreshTimer: null,
+            refreshSeq: 0,
+            refresh: null
+        };
+        binding.refresh = () => this.loadAndRenderBoundSubform({
             box,
             headerRight,
+            badgeSpan,
             body,
             target,
+            subformRef,
             subDsId,
             subTable,
             subReadOnly,
             isTabular,
-            filterPairs,
             nextVisited,
-            ctx
+            ctx,
+            binding
         });
+        if (!Array.isArray(ctx.subformBindings)) {
+            ctx.subformBindings = [];
+        }
+        ctx.subformBindings.push(binding);
+        void binding.refresh();
 
         return box;
     }
 
     async loadAndRenderBoundSubform(opts) {
-        const { headerRight, body, target, subDsId, subTable, subReadOnly, isTabular, filterPairs, nextVisited, ctx } = opts;
-        const paths = resolveDatasourceApiPaths(subDsId, subTable);
-        if (!paths) {
-            body.innerHTML = `<div class="form-hint">Invalid subform datasource: ${escapeHtmlLocal(subDsId)}</div>`;
+        const { headerRight, badgeSpan, body, target, subformRef, subDsId, subTable, subReadOnly, isTabular, nextVisited, ctx, binding } = opts;
+        const mySeq = binding ? ++binding.refreshSeq : 0;
+
+        const savedForms = this.deps.getCellInfo()?.forms || [];
+        const hasSavedParent = Boolean(
+            ctx.form?.id
+            && !ctx.isPreview
+            && savedForms.some(f => String(f.id).toLowerCase() === String(ctx.form.id).toLowerCase())
+        );
+        const queryUrl = hasSavedParent
+            ? `/api/v1/forms/${encodeURIComponent(ctx.form.id)}/subforms/query`
+            : "/api/v1/forms/subforms/query";
+
+        const res = await this.deps.apiJson(queryUrl, {
+            method: "POST",
+            body: JSON.stringify({
+                parentFormId: ctx.form?.id || null,
+                parentDatasourceId: ctx.form?.datasourceId || null,
+                parentTableName: ctx.form?.tableName || null,
+                subform: subformRef,
+                parentValues: ctx.values || {},
+                isNewParent: Boolean(ctx.isNewRecord),
+                limit: 200,
+                offset: 0
+            }),
+            skipDisconnectModal: true,
+            isMutation: false
+        });
+        if ((ctx.isStale && ctx.isStale()) || (binding && mySeq !== binding.refreshSeq)) return;
+
+        if (!res.ok) {
+            headerRight.querySelectorAll(".form-subform-add-btn").forEach(b => b.remove());
+            body.innerHTML = `<div class="form-hint" style="padding:8px;">Failed to load ${escapeHtmlLocal(subTable)}: ${escapeHtmlLocal(res.data?.error || this.deps.formatApiErrorMessage(res.data, res.status))}</div>`;
             return;
         }
 
-        let schemaRes;
-        let rowsRes;
-        let remainingFilters = [...filterPairs];
-
-        if (isViewDatasource(subDsId)) {
-            const subViewDef = (this.deps.getCellInfo()?.derivedDatasources || [])
-                .find(v => String(v.id || "").toLowerCase() === String(subTable || "").toLowerCase());
-            const subViewParamNames = new Set((subViewDef?.parameters || []).map(p => String(p.name || "").toLowerCase()));
-            const paramValues = {};
-            remainingFilters = [];
-            for (const [k, v] of filterPairs) {
-                const kStr = String(k || "");
-                if (kStr.toLowerCase().startsWith("param.")) {
-                    paramValues[kStr.slice(6)] = v;
-                } else if (subViewParamNames.has(kStr.toLowerCase())) {
-                    paramValues[kStr] = v;
-                } else {
-                    remainingFilters.push([k, v]);
-                }
-            }
-            const schemaUrl = target?.id
-                ? `/api/v1/forms/${encodeURIComponent(target.id)}/resolved-schema${buildViewParamsQueryString(paramValues)}`
-                : paths.schemaUrl;
-            [schemaRes, rowsRes] = await Promise.all([
-                this.deps.apiJson(schemaUrl, { skipDisconnectModal: true, isMutation: false }),
-                this.deps.apiJson(`/api/v1/views/${encodeURIComponent(subTable)}/invoke`, {
-                    method: "POST",
-                    body: JSON.stringify({ paramValues, limit: 200 }),
-                    skipDisconnectModal: true,
-                    isMutation: false
-                })
-            ]);
-        } else {
-            const qs = new URLSearchParams();
-            qs.set("limit", "200");
-            if (remainingFilters.length === 1) {
-                qs.set("filterColumn", remainingFilters[0][0]);
-                qs.set("filter", String(remainingFilters[0][1]));
-            }
-            [schemaRes, rowsRes] = await Promise.all([
-                this.deps.apiJson(paths.schemaUrl, { skipDisconnectModal: true, isMutation: false }),
-                this.deps.apiJson(`${paths.rowsUrl}?${qs.toString()}`, { skipDisconnectModal: true, isMutation: false })
-            ]);
+        const data = res.data || {};
+        if (binding && Array.isArray(data.referencedParentFields)) {
+            binding.referencedParentFields = data.referencedParentFields;
         }
-        if (ctx.isStale && ctx.isStale()) return;
-
-        if (!rowsRes.ok) {
-            body.innerHTML = `<div class="form-hint">Failed to load ${escapeHtmlLocal(subTable)}: ${escapeHtmlLocal(this.deps.formatApiErrorMessage(rowsRes.data, rowsRes.status))}</div>`;
-            return;
+        if (badgeSpan) {
+            badgeSpan.textContent = formatSubformRestrictionBadge(subformRef, data);
+            if (data.predicate) badgeSpan.title = data.predicate;
         }
-
-        const childSchema = schemaRes.ok && !schemaRes.data?.unbound ? schemaRes.data : (rowsRes.data?.schema || null);
-        const rawRows = Array.isArray(rowsRes.data?.rows) ? rowsRes.data.rows : [];
-        const matchedRows = remainingFilters.length === 0
-            ? rawRows
-            : rawRows.filter(row =>
-                remainingFilters.every(([colName, expected]) =>
-                    normalizeComparableValue(row[colName]) === normalizeComparableValue(expected)
-                )
-            );
 
         const subKey = String(target.id).toLowerCase();
+        if (data.waitingForParent) {
+            headerRight.querySelectorAll(".form-subform-add-btn").forEach(b => b.remove());
+            if (!ctx.subformData) ctx.subformData = {};
+            ctx.subformData[subKey] = [];
+            if (ctx.subformData === this.runtimeState.subformData) {
+                this.runtimeState.subformData[subKey] = [];
+            }
+            this.updateDynamicFormState(ctx);
+            body.innerHTML = `<div class="form-hint" style="padding:8px;">${escapeHtmlLocal(data.waitingReason || `Waiting for parent ${subTable} criteria.`)}</div>`;
+            return;
+        }
+
+        const childSchema = data.schema || null;
+        const matchedRows = Array.isArray(data.rows) ? data.rows : [];
+        const childColumnDefaults = data.childColumnDefaults || {};
+        const resolvedViewParams = data.resolvedViewParams || {};
+
         if (!ctx.subformData) ctx.subformData = {};
         ctx.subformData[subKey] = matchedRows;
         if (ctx.subformData === this.runtimeState.subformData) {
@@ -3756,8 +3862,14 @@ export class FormsController {
         }
         this.updateDynamicFormState(ctx);
 
-        const canWrite = !subReadOnly && (!childSchema || (childSchema.columns || []).some(c => c.editable));
-        const reloadSelf = () => this.loadAndRenderBoundSubform(opts);
+        const hasWriteTargets = Array.isArray(target.writeTargets) && target.writeTargets.some(wt => wt && wt.enabled !== false);
+        const canWrite = !subReadOnly && (
+            isViewDatasource(subDsId)
+                ? (hasWriteTargets || (childSchema && (childSchema.columns || []).some(c => c.editable)))
+                : (!childSchema || (childSchema.columns || []).some(c => c.editable))
+        );
+        const paths = resolveDatasourceApiPaths(subDsId, subTable);
+        const reloadSelf = binding?.refresh || (() => this.loadAndRenderBoundSubform(opts));
 
         if (isTabular) {
             await this.renderTabularSubform({
@@ -3769,7 +3881,8 @@ export class FormsController {
                 paths,
                 childSchema,
                 rows: matchedRows,
-                filterPairs,
+                childColumnDefaults,
+                resolvedViewParams,
                 canWrite,
                 ctx,
                 reloadSelf
@@ -3784,7 +3897,8 @@ export class FormsController {
                 paths,
                 childSchema,
                 rows: matchedRows,
-                filterPairs,
+                childColumnDefaults,
+                resolvedViewParams,
                 canWrite,
                 nextVisited,
                 ctx,
@@ -3793,11 +3907,119 @@ export class FormsController {
         }
     }
 
+    async saveSubformRow({ target, subDsId, subTable, paths, childSchema, pkCol, rowValues, originalValues, isNew, resolvedViewParams }) {
+        const useFormWrite = isViewDatasource(subDsId)
+            || (Array.isArray(target.writeTargets) && target.writeTargets.some(wt => wt && wt.enabled !== false))
+            || this.hasActiveCodeBehind(target);
+
+        if (useFormWrite) {
+            const pkVal = (!isNew && rowValues?.[pkCol] != null) ? String(rowValues[pkCol]) : null;
+            const res = await this.deps.apiJson(`/api/v1/forms/${encodeURIComponent(target.id)}/records/save`, {
+                method: "POST",
+                body: JSON.stringify({
+                    isNewRecord: Boolean(isNew),
+                    values: rowValues || {},
+                    originalValues: originalValues || {},
+                    primaryKey: pkVal,
+                    viewParams: resolvedViewParams || {}
+                }),
+                actionLabel: `${isNew ? "Insert" : "Update"} ${subTable} row`,
+                isMutation: true
+            });
+            if (!res.ok || res.data?.cancelled) {
+                return {
+                    ok: false,
+                    error: res.data?.error || res.data?.reason || res.data?.message || this.deps.formatApiErrorMessage(res.data, res.status)
+                };
+            }
+            return { ok: true };
+        }
+
+        if (!paths) {
+            return { ok: false, error: `Invalid subform datasource: ${subDsId}` };
+        }
+        const payload = this.buildSubformWritePayload(rowValues, childSchema, isNew);
+        let res;
+        if (isNew) {
+            res = await this.deps.apiJson(paths.insertUrl, {
+                method: "POST",
+                body: JSON.stringify(payload),
+                actionLabel: `Insert ${subTable} row`,
+                isMutation: true
+            });
+        } else {
+            const pk = rowValues?.[pkCol];
+            if (pk == null) {
+                return { ok: false, error: "Cannot update subform row without primary key." };
+            }
+            res = await this.deps.apiJson(paths.rowUrl(pk), {
+                method: "PATCH",
+                body: JSON.stringify(payload),
+                actionLabel: `Update ${subTable} row`,
+                isMutation: true
+            });
+        }
+        if (!res.ok) {
+            return { ok: false, error: res.data?.reason || this.deps.formatApiErrorMessage(res.data, res.status) };
+        }
+        return { ok: true };
+    }
+
+    async deleteSubformRow({ target, subDsId, subTable, paths, pkCol, rowValues, originalValues, resolvedViewParams }) {
+        const pk = rowValues?.[pkCol];
+        if (pk == null) {
+            return { ok: false, error: "Cannot delete subform row without primary key." };
+        }
+        const ok = window.confirm(`Delete row ${pkCol}=${pk} from ${subTable}?`);
+        if (!ok) {
+            return { cancelled: true };
+        }
+
+        const useFormWrite = isViewDatasource(subDsId)
+            || (Array.isArray(target.writeTargets) && target.writeTargets.some(wt => wt && wt.enabled !== false))
+            || this.hasActiveCodeBehind(target);
+
+        let res;
+        if (useFormWrite) {
+            res = await this.deps.apiJson(`/api/v1/forms/${encodeURIComponent(target.id)}/records/delete`, {
+                method: "POST",
+                body: JSON.stringify({
+                    values: rowValues || {},
+                    originalValues: originalValues || {},
+                    primaryKey: String(pk),
+                    viewParams: resolvedViewParams || {}
+                }),
+                actionLabel: `Delete ${subTable} row`,
+                isMutation: true
+            });
+            if (!res.ok || res.data?.cancelled) {
+                return {
+                    ok: false,
+                    error: res.data?.error || res.data?.reason || res.data?.message || this.deps.formatApiErrorMessage(res.data, res.status)
+                };
+            }
+            return { ok: true };
+        }
+
+        if (!paths) {
+            return { ok: false, error: `Invalid subform datasource: ${subDsId}` };
+        }
+        res = await this.deps.apiJson(paths.rowUrl(pk), {
+            method: "DELETE",
+            actionLabel: `Delete ${subTable} row`,
+            isMutation: true
+        });
+        if (!res.ok) {
+            return { ok: false, error: res.data?.reason || this.deps.formatApiErrorMessage(res.data, res.status) };
+        }
+        return { ok: true };
+    }
+
     async renderTabularSubform(params) {
-        const { headerRight, body, target, subTable, paths, childSchema, rows, filterPairs, canWrite, ctx, reloadSelf } = params;
+        const { headerRight, body, target, subDsId, subTable, paths, childSchema, rows, childColumnDefaults, resolvedViewParams, canWrite, ctx, reloadSelf } = params;
         headerRight.querySelectorAll(".form-subform-add-btn").forEach(b => b.remove());
 
-        const mappedChildCols = new Set(filterPairs.map(([c]) => String(c).toLowerCase()));
+        const mappedChildCols = new Set(Object.keys(childColumnDefaults || {}).map(c => String(c).toLowerCase()));
         const widgetCols = [];
         for (const cell of target.cells || []) {
             if (cell.contentKind === "WIDGET" && cell.widget?.fieldName) {
@@ -3833,7 +4055,7 @@ export class FormsController {
             }
         }
 
-        const localRows = rows.map(r => ({ data: { ...r }, isNew: false, dirty: false }));
+        const localRows = rows.map(r => ({ data: { ...r }, originalData: { ...r }, isNew: false, dirty: false }));
         const pkCol = childSchema?.primaryKeyColumns?.[0] || "id";
 
         const renderTable = () => {
@@ -4017,27 +4239,13 @@ export class FormsController {
                     saveBtn.title = entry.isNew ? "Insert row" : "Save row";
                     saveBtn.addEventListener("click", () => {
                         void (async () => {
-                            const payload = this.buildSubformWritePayload(entry.data, childSchema, entry.isNew);
-                            let res;
-                            if (entry.isNew) {
-                                res = await this.deps.apiJson(paths.insertUrl, {
-                                    method: "POST",
-                                    body: JSON.stringify(payload),
-                                    actionLabel: `Insert ${subTable} row`,
-                                    isMutation: true
-                                });
-                            } else {
-                                const pk = entry.data[pkCol];
-                                if (pk == null) return;
-                                res = await this.deps.apiJson(paths.rowUrl(pk), {
-                                    method: "PATCH",
-                                    body: JSON.stringify(payload),
-                                    actionLabel: `Update ${subTable} row`,
-                                    isMutation: true
-                                });
-                            }
+                            const res = await this.saveSubformRow({
+                                target, subDsId, subTable, paths, childSchema, pkCol,
+                                rowValues: entry.data, originalValues: entry.originalData,
+                                isNew: entry.isNew, resolvedViewParams
+                            });
                             if (!res.ok) {
-                                this.setRuntimeStatus("error", res.data?.reason || this.deps.formatApiErrorMessage(res.data, res.status));
+                                this.setRuntimeStatus("error", res.error);
                                 return;
                             }
                             this.setRuntimeStatus("ok", `${subTable} row saved.`);
@@ -4062,15 +4270,13 @@ export class FormsController {
                                 renderTable();
                                 return;
                             }
-                            const pk = entry.data[pkCol];
-                            if (pk == null) return;
-                            const res = await this.deps.apiJson(paths.rowUrl(pk), {
-                                method: "DELETE",
-                                actionLabel: `Delete ${subTable} row`,
-                                isMutation: true
+                            const res = await this.deleteSubformRow({
+                                target, subDsId, subTable, paths, pkCol,
+                                rowValues: entry.data, originalValues: entry.originalData, resolvedViewParams
                             });
+                            if (res.cancelled) return;
                             if (!res.ok) {
-                                this.setRuntimeStatus("error", this.deps.formatApiErrorMessage(res.data, res.status));
+                                this.setRuntimeStatus("error", res.error);
                                 return;
                             }
                             this.setRuntimeStatus("ok", `${subTable} row deleted.`);
@@ -4121,10 +4327,10 @@ export class FormsController {
             addBtn.textContent = "+ Add Row";
             addBtn.addEventListener("click", () => {
                 const newData = this.collectDefaultValues(target, { forNewRecord: true });
-                for (const [childCol, parentVal] of filterPairs) {
+                for (const [childCol, parentVal] of Object.entries(childColumnDefaults || {})) {
                     newData[childCol] = parentVal;
                 }
-                localRows.push({ data: newData, isNew: true, dirty: true });
+                localRows.push({ data: newData, originalData: {}, isNew: true, dirty: true });
                 if (ctx.subformData) {
                     ctx.subformData[String(target.id).toLowerCase()] = localRows.map(lr => lr.data);
                     this.updateDynamicFormState(ctx);
@@ -4138,19 +4344,23 @@ export class FormsController {
     }
 
     renderSingleCardSubform(params) {
-        const { body, target, subTable, paths, childSchema, rows, filterPairs, canWrite, nextVisited, ctx, reloadSelf } = params;
+        const { headerRight, body, target, subDsId, subTable, paths, childSchema, rows, childColumnDefaults, resolvedViewParams, canWrite, nextVisited, ctx, reloadSelf } = params;
+        headerRight?.querySelectorAll(".form-subform-add-btn").forEach(b => b.remove());
         let idx = 0;
         let isNew = rows.length === 0;
         const makeValuesFor = (newMode, index) => {
             const vals = newMode || !rows[index]
                 ? this.collectDefaultValues(target, { forNewRecord: true })
                 : { ...this.collectDefaultValues(target, { forNewRecord: false }), ...rows[index] };
-            for (const [childCol, parentVal] of filterPairs) {
-                vals[childCol] = parentVal;
+            if (newMode || !rows[index]) {
+                for (const [childCol, parentVal] of Object.entries(childColumnDefaults || {})) {
+                    vals[childCol] = parentVal;
+                }
             }
             return vals;
         };
         let childValues = makeValuesFor(isNew, 0);
+        let originalValues = isNew ? {} : { ...(rows[0] || {}) };
         const pkCol = childSchema?.primaryKeyColumns?.[0] || "id";
 
         const renderChildCard = () => {
@@ -4169,6 +4379,7 @@ export class FormsController {
                 idx = Math.max(0, idx - 1);
                 isNew = false;
                 childValues = makeValuesFor(false, idx);
+                originalValues = { ...(rows[idx] || {}) };
                 renderChildCard();
             });
             const ind = document.createElement("span");
@@ -4183,6 +4394,7 @@ export class FormsController {
                 idx = Math.min(rows.length - 1, idx + 1);
                 isNew = false;
                 childValues = makeValuesFor(false, idx);
+                originalValues = { ...(rows[idx] || {}) };
                 renderChildCard();
             });
             nav.appendChild(prev);
@@ -4199,6 +4411,7 @@ export class FormsController {
                 newBtn.addEventListener("click", () => {
                     isNew = true;
                     childValues = makeValuesFor(true, 0);
+                    originalValues = {};
                     renderChildCard();
                 });
 
@@ -4208,22 +4421,12 @@ export class FormsController {
                 saveBtn.textContent = isNew ? "Insert" : "Save";
                 saveBtn.addEventListener("click", () => {
                     void (async () => {
-                        const payload = this.buildSubformWritePayload(childValues, childSchema, isNew);
-                        const res = isNew
-                            ? await this.deps.apiJson(paths.insertUrl, {
-                                method: "POST",
-                                body: JSON.stringify(payload),
-                                actionLabel: `Insert ${subTable}`,
-                                isMutation: true
-                            })
-                            : await this.deps.apiJson(paths.rowUrl(childValues[pkCol]), {
-                                method: "PATCH",
-                                body: JSON.stringify(payload),
-                                actionLabel: `Update ${subTable}`,
-                                isMutation: true
-                            });
+                        const res = await this.saveSubformRow({
+                            target, subDsId, subTable, paths, childSchema, pkCol,
+                            rowValues: childValues, originalValues, isNew, resolvedViewParams
+                        });
                         if (!res.ok) {
-                            this.setRuntimeStatus("error", res.data?.reason || this.deps.formatApiErrorMessage(res.data, res.status));
+                            this.setRuntimeStatus("error", res.error);
                             return;
                         }
                         this.setRuntimeStatus("ok", `${subTable} saved.`);
@@ -4238,13 +4441,13 @@ export class FormsController {
                 delBtn.disabled = isNew || rows.length === 0 || childValues[pkCol] == null;
                 delBtn.addEventListener("click", () => {
                     void (async () => {
-                        const res = await this.deps.apiJson(paths.rowUrl(childValues[pkCol]), {
-                            method: "DELETE",
-                            actionLabel: `Delete ${subTable}`,
-                            isMutation: true
+                        const res = await this.deleteSubformRow({
+                            target, subDsId, subTable, paths, pkCol,
+                            rowValues: childValues, originalValues, resolvedViewParams
                         });
+                        if (res.cancelled) return;
                         if (!res.ok) {
-                            this.setRuntimeStatus("error", this.deps.formatApiErrorMessage(res.data, res.status));
+                            this.setRuntimeStatus("error", res.error);
                             return;
                         }
                         this.setRuntimeStatus("ok", `${subTable} deleted.`);
@@ -4262,6 +4465,7 @@ export class FormsController {
             body.appendChild(bar);
 
             const childCtx = {
+                form: target,
                 values: childValues,
                 schema: childSchema,
                 readOnly: !canWrite,
@@ -4271,9 +4475,19 @@ export class FormsController {
                 lookupCache: ctx.lookupCache,
                 visitedForms: nextVisited,
                 widgetBindings: [],
+                subformBindings: [],
                 onFieldChange: (f, v) => {
                     childValues[f] = v;
+                    if (!isNew && rows[idx]) {
+                        rows[idx][f] = v;
+                    }
+                    if (ctx.subformData) {
+                        const subKey = String(target.id).toLowerCase();
+                        ctx.subformData[subKey] = isNew ? [childValues] : rows;
+                    }
                     this.updateDynamicFormState(childCtx);
+                    this.updateDynamicFormState(ctx);
+                    this.scheduleSubformRefreshForField(childCtx, f);
                 },
                 onAction: ctx.onAction
             };
@@ -4309,7 +4523,8 @@ export class FormsController {
             el.textContent = "";
             return;
         }
-        el.className = `inline-status ${kind === "error" ? "error" : "ok"}`;
+        const normalized = (kind === "error" || kind === "warn" || kind === "info") ? kind : "ok";
+        el.className = `inline-status ${normalized}`;
         el.textContent = msg;
         el.classList.remove("hidden");
     }
@@ -5507,6 +5722,10 @@ export class FormsController {
         this.editorState.previewValues = null;
         this.editorState.previewSubformData = {};
         this.editorState.previewRowSample = null;
+        this.editorState.referencedTables = [];
+        this.editorState.allRelationships = [];
+        this.editorState.subformSchemas = {};
+        this.editorState.subformRelationshipsCache = {};
         this.updateEditorModeButtons("VISUAL");
 
         if (existingForm) {
@@ -5670,19 +5889,23 @@ export class FormsController {
         previewStatus.style.marginTop = "10px";
 
         const ctx = {
+            form: draft,
             values: this.editorState.previewValues,
             schema: this.editorState.boundSchema,
             readOnly: Boolean(draft.readOnly),
             allowTrackResize: false,
             isNewRecord: !this.editorState.previewRowSample,
+            isPreview: true,
             fieldErrors: {},
             subformData: this.editorState.previewSubformData,
             lookupCache: {},
             visitedForms: new Set([String(draft.id || "preview").toLowerCase()]),
             widgetBindings: [],
+            subformBindings: [],
             onFieldChange: (field, val) => {
                 this.editorState.previewValues[field] = val;
                 this.updateDynamicFormState(ctx);
+                this.scheduleSubformRefreshForField(ctx, field);
             },
             onAction: (actionPayload) => {
                 void (async () => {
@@ -5758,6 +5981,9 @@ export class FormsController {
             this.editorState.boundColumns = [];
             this.editorState.boundViewMeta = null;
             this.editorState.relatedTables = [];
+            this.editorState.referencedTables = [];
+            this.editorState.allRelationships = [];
+            this.editorState.subformRelationshipsCache = {};
             this.updateViewEditorSections();
             if (this.editorState.mode === "VISUAL") {
                 this.renderDesignerPalette();
@@ -5778,6 +6004,11 @@ export class FormsController {
         this.editorState.boundSchema = schemaRes.ok ? schemaRes.data : null;
         this.editorState.boundColumns = schemaRes.ok && Array.isArray(schemaRes.data?.columns) ? schemaRes.data.columns : [];
         this.editorState.relatedTables = relRes.ok && Array.isArray(relRes.data?.relatedTables) ? relRes.data.relatedTables : [];
+        this.editorState.referencedTables = relRes.ok && Array.isArray(relRes.data?.referencedTables) ? relRes.data.referencedTables : [];
+        this.editorState.allRelationships = relRes.ok && Array.isArray(relRes.data?.relationships)
+            ? relRes.data.relationships
+            : [...this.editorState.relatedTables, ...this.editorState.referencedTables];
+        this.editorState.subformRelationshipsCache = {};
         this.editorState.boundViewMeta = viewMetaRes.ok ? viewMetaRes.data : null;
         this.updateViewEditorSections();
         if (this.editorState.mode === "VISUAL") {
@@ -5931,10 +6162,13 @@ export class FormsController {
                                 title: humanizeFieldName(rel.tableName),
                                 datasourceId: rel.datasourceId,
                                 tableName: rel.tableName,
+                                linkMode: "FOREIGN_KEY",
+                                foreignKeyName: rel.foreignKeyName || null,
                                 fieldMappings: rel.fieldMappings || {},
+                                predicate: null,
                                 readOnly: false,
                                 scrollable: true,
-                                displayMode: "TABULAR"
+                                displayMode: rel.recommendedDisplayMode || "TABULAR"
                             }
                         });
                         r += 1;
@@ -6183,8 +6417,8 @@ export class FormsController {
             host.appendChild(fRow);
         }
 
-        // 3. Related Child FK Tables row
-        if (this.editorState.relatedTables.length > 0) {
+        // 3. Related FK Tables row (inbound child FKs + outbound referenced FKs)
+        if (this.editorState.relatedTables.length > 0 || this.editorState.referencedTables.length > 0) {
             const rRow = document.createElement("div");
             rRow.className = "form-palette-row";
             const rTitle = document.createElement("span");
@@ -6198,6 +6432,17 @@ export class FormsController {
                 chip.className = "form-palette-chip is-subform-suggest";
                 chip.dataset.relatedTable = rel.tableName;
                 chip.textContent = `+ Embed ${rel.tableName} (${rel.childColumn} → ${rel.parentColumn})`;
+                chip.addEventListener("click", () => {
+                    void this.embedRelatedChildSubform(rel);
+                });
+                rRow.appendChild(chip);
+            }
+            for (const rel of this.editorState.referencedTables) {
+                const chip = document.createElement("button");
+                chip.type = "button";
+                chip.className = "form-palette-chip is-subform-suggest";
+                chip.dataset.referencedTable = rel.tableName;
+                chip.textContent = `+ Embed ${rel.tableName} (${rel.parentColumn} → ${rel.childColumn})`;
                 chip.addEventListener("click", () => {
                     void this.embedRelatedChildSubform(rel);
                 });
@@ -6309,10 +6554,13 @@ export class FormsController {
                 title: humanizeFieldName(rel.tableName),
                 datasourceId: rel.datasourceId,
                 tableName: rel.tableName,
+                linkMode: "FOREIGN_KEY",
+                foreignKeyName: rel.foreignKeyName || null,
                 fieldMappings: rel.fieldMappings || {},
+                predicate: null,
                 readOnly: false,
                 scrollable: true,
-                displayMode: "TABULAR"
+                displayMode: rel.recommendedDisplayMode || "TABULAR"
             }
         });
         this.setSingleSelection(rowIdx, 0);
@@ -6899,7 +7147,7 @@ export class FormsController {
                     const sf = cell.subform;
                     kindLabel = `${refLabel} · SUBFORM`;
                     summary = sf.title || sf.formId;
-                    badges = `<span class="form-design-cell-badges">${escapeHtmlLocal(sf.displayMode || "SINGLE")}</span>`;
+                    badges = `<span class="form-design-cell-badges">${escapeHtmlLocal(`${sf.displayMode || "SINGLE"} · ${formatSubformRestrictionBadge(sf)}`)}</span>`;
                 }
 
                 const dragHtml = cell.contentKind !== "EMPTY"
@@ -7153,6 +7401,14 @@ export class FormsController {
         const wv = w.validation || {};
         const wa = w.alignment || {};
         const sf = existing.subform || { formId: "", fieldMappings: {}, scrollable: true, displayMode: "SINGLE" };
+        const sfLinkMode = inferSubformLinkMode(sf);
+        const sfInitFkMappingsJson = JSON.stringify(sf.fieldMappings || {});
+        const sfHasInitFk = Boolean(sf.foreignKeyName) || Object.keys(sf.fieldMappings || {}).length > 0;
+        const sfInitFkLabel = sf.foreignKeyName
+            ? `${sf.foreignKeyName}: ${Object.entries(sf.fieldMappings || {}).map(([p, cCol]) => `${p} → ${cCol}`).join(", ") || "FK"}`
+            : (Object.keys(sf.fieldMappings || {}).length > 0
+                ? Object.entries(sf.fieldMappings || {}).map(([p, cCol]) => `${p} → ${cCol}`).join(", ")
+                : "");
         const otherForms = (this.deps.getCellInfo()?.forms || [])
             .filter(f => !d.id || String(f.id).toLowerCase() !== String(d.id).toLowerCase());
         const colOptionsDatalist = this.editorState.boundColumns
@@ -7549,11 +7805,13 @@ export class FormsController {
                         <input id="cell-insp-subform-title" type="text" value="${escapeHtmlLocal(sf.title || "")}">
                     </label>
                     <label class="form-field">
-                        <span>Field Mappings JSON</span>
-                        <div class="input-action-row">
-                            <input id="cell-insp-subform-map" type="text" value="${escapeHtmlLocal(JSON.stringify(sf.fieldMappings || {}))}" placeholder='{"id":"order_id"}'>
-                            <button id="cell-insp-subform-autofk" type="button" class="btn-mini" title="Auto-detect FK mapping from bound table">Auto FK</button>
-                        </div>
+                        <span>Link Mode</span>
+                        <select id="cell-insp-subform-link-mode">
+                            <option value="NONE"${sfLinkMode === "NONE" ? " selected" : ""}>None (Show all records)</option>
+                            <option value="FOREIGN_KEY"${sfLinkMode === "FOREIGN_KEY" ? " selected" : ""}>Foreign Key Relationship</option>
+                            <option value="FIELD_MAPPING"${sfLinkMode === "FIELD_MAPPING" ? " selected" : ""}>Attribute Value Mapping</option>
+                            <option value="PREDICATE"${sfLinkMode === "PREDICATE" ? " selected" : ""}>Restricting Predicate Expression</option>
+                        </select>
                     </label>
                 </div>
                 <div class="form-grid">
@@ -7570,6 +7828,65 @@ export class FormsController {
                     <label class="form-check"><input id="cell-insp-subform-ro" type="checkbox"${sf.readOnly ? " checked" : ""}><span>Read-only subform</span></label>
                     <label class="form-check"><input id="cell-insp-subform-scroll" type="checkbox"${sf.scrollable !== false ? " checked" : ""}><span>Scrollable</span></label>
                 </div>
+
+                <datalist id="cell-insp-sf-parent-fields">${colOptionsDatalist}</datalist>
+                <datalist id="cell-insp-sf-child-fields"></datalist>
+
+                <div class="form-subform-restriction-box">
+                    <div data-sf-panel="NONE" class="${sfLinkMode === "NONE" ? "" : "hidden"}">
+                        <div class="form-hint">Shows all child records without filtering by the parent record.</div>
+                    </div>
+
+                    <div data-sf-panel="FOREIGN_KEY" class="${sfLinkMode === "FOREIGN_KEY" ? "" : "hidden"}">
+                        <label class="form-field">
+                            <span>Foreign Key Relationship</span>
+                            <div class="input-action-row">
+                                <select id="cell-insp-subform-fk-select">
+                                    <option value="">Auto-detect FK to child table</option>
+                                    ${sfLinkMode === "FOREIGN_KEY" && sfHasInitFk
+                                        ? `<option value="__saved__" data-fk-name="${escapeHtmlLocal(sf.foreignKeyName || "")}" data-mappings="${escapeHtmlLocal(sfInitFkMappingsJson)}" selected>${escapeHtmlLocal(sfInitFkLabel)}</option>`
+                                        : ""}
+                                </select>
+                                <button id="cell-insp-subform-autofk" type="button" class="btn-mini" title="Auto-detect FK relationship with child table">Auto FK</button>
+                            </div>
+                        </label>
+                        <div id="cell-insp-subform-fk-summary" class="form-hint"></div>
+                    </div>
+
+                    <div data-sf-panel="FIELD_MAPPING" class="${sfLinkMode === "FIELD_MAPPING" ? "" : "hidden"}">
+                        <div class="subpanel-header-row">
+                            <span class="form-hint">Map parent fields to child columns (or View <code>param.&lt;name&gt;</code>)</span>
+                            <div class="inline-actions">
+                                <button id="cell-insp-subform-autofill-fk-map-btn" type="button" class="btn-mini" title="Pre-fill rows from detected FK">Fill from FK</button>
+                                <button id="cell-insp-subform-add-mapping-btn" type="button" class="btn-mini">+ Add Mapping</button>
+                            </div>
+                        </div>
+                        <div id="cell-insp-subform-mapping-rows" class="form-subform-mapping-list"></div>
+                        <input id="cell-insp-subform-map" type="hidden" value="${escapeHtmlLocal(sfInitFkMappingsJson)}">
+                    </div>
+
+                    <div data-sf-panel="PREDICATE" class="${sfLinkMode === "PREDICATE" ? "" : "hidden"}">
+                        <label class="form-field">
+                            <span>Restricting Predicate Expression</span>
+                            <textarea id="cell-insp-subform-predicate" class="spec-textarea" rows="3" spellcheck="false" placeholder="e.g. order_id == $parent.id && quantity >= 2">${escapeHtmlLocal(sfLinkMode === "PREDICATE" ? (sf.predicate || "") : "")}</textarea>
+                        </label>
+                        <div class="form-hint">Child fields use <code>column</code> or <code>[Col Name]</code>; parent fields use <code>$parent.column</code>, <code>$parent.[Col]</code>, or <code>PARENT('column')</code>. Supports <code>==</code>, <code>!=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>&amp;&amp;</code>/<code>AND</code>, <code>||</code>/<code>OR</code>, <code>IN</code>, <code>LIKE</code>, <code>IS [NOT] NULL</code>, <code>CONTAINS</code>.</div>
+                        <div id="cell-insp-sf-pred-chips" class="form-subform-chips"></div>
+                    </div>
+
+                    <details id="cell-insp-subform-extra-pred-details" class="form-inspector-details${(sfLinkMode === "FOREIGN_KEY" || sfLinkMode === "FIELD_MAPPING") ? "" : " hidden"}"${sfLinkMode !== "PREDICATE" && sf.predicate ? " open" : ""}>
+                        <summary>Optional Additional Predicate Filter</summary>
+                        <label class="form-field" style="margin-top:6px;">
+                            <span>Extra Filter Predicate</span>
+                            <textarea id="cell-insp-subform-extra-predicate" class="spec-textarea" rows="2" spellcheck="false" placeholder="Optional extra filter, e.g. quantity > 1 && price <= $parent.budget">${escapeHtmlLocal(sfLinkMode !== "PREDICATE" ? (sf.predicate || "") : "")}</textarea>
+                        </label>
+                    </details>
+
+                    <div class="form-subform-test-row">
+                        <button id="cell-insp-subform-test-btn" type="button" class="btn-mini">Test Restriction</button>
+                        <span id="cell-insp-subform-test-result" class="form-subform-test-result form-hint"></span>
+                    </div>
+                </div>
             </div>
             <div class="modal-inline-actions">
                 <button id="cell-insp-apply-btn" type="button" class="btn btn-secondary">Apply Cell</button>
@@ -7578,6 +7895,202 @@ export class FormsController {
 
         const kindSel = /** @type {HTMLSelectElement | null} */ (document.getElementById("cell-insp-kind"));
         const widgetTypeSel = /** @type {HTMLSelectElement | null} */ (document.getElementById("cell-insp-widget-type"));
+        const sfLinkModeSel = /** @type {HTMLSelectElement | null} */ (document.getElementById("cell-insp-subform-link-mode"));
+        const sfMappingRowsHost = document.getElementById("cell-insp-subform-mapping-rows");
+
+        const syncMappingJsonHidden = () => {
+            const hidden = /** @type {HTMLInputElement | null} */ (document.getElementById("cell-insp-subform-map"));
+            if (!hidden || !sfMappingRowsHost) return;
+            const out = {};
+            sfMappingRowsHost.querySelectorAll(".form-subform-mapping-row").forEach(rowEl => {
+                const p = (/** @type {HTMLInputElement | null} */ (rowEl.querySelector(".cell-insp-sf-map-parent"))?.value || "").trim();
+                const cField = (/** @type {HTMLInputElement | null} */ (rowEl.querySelector(".cell-insp-sf-map-child"))?.value || "").trim();
+                if (p && cField) out[p] = cField;
+            });
+            hidden.value = JSON.stringify(out);
+        };
+
+        const addMappingRow = (parentVal = "", childVal = "", { focus = false } = {}) => {
+            if (!sfMappingRowsHost) return;
+            const row = this.createSubformMappingRow(
+                parentVal,
+                childVal,
+                () => {
+                    syncMappingJsonHidden();
+                    this.applyInspectorToDraft(r, c, { silent: true, rerenderInspector: false });
+                },
+                () => {
+                    syncMappingJsonHidden();
+                    if (sfMappingRowsHost.children.length === 0) {
+                        addMappingRow("", "");
+                    }
+                    this.applyInspectorToDraft(r, c, { silent: true, rerenderInspector: false });
+                }
+            );
+            sfMappingRowsHost.appendChild(row);
+            syncMappingJsonHidden();
+            if (focus) {
+                row.querySelector(".cell-insp-sf-map-parent")?.focus();
+            }
+        };
+
+        if (sfMappingRowsHost) {
+            const existingEntries = Object.entries(sf.fieldMappings || {});
+            if (existingEntries.length > 0) {
+                for (const [pKey, cVal] of existingEntries) {
+                    addMappingRow(pKey, cVal);
+                }
+            } else {
+                addMappingRow("", "");
+            }
+        }
+
+        const updateSubformPanels = () => {
+            const curMode = String(sfLinkModeSel?.value || "NONE").toUpperCase();
+            inspector.querySelectorAll("[data-sf-panel]").forEach(panel => {
+                panel.classList.toggle("hidden", panel.getAttribute("data-sf-panel") !== curMode);
+            });
+            const extraDet = document.getElementById("cell-insp-subform-extra-pred-details");
+            if (extraDet) {
+                extraDet.classList.toggle("hidden", curMode !== "FOREIGN_KEY" && curMode !== "FIELD_MAPPING");
+            }
+            const testResult = document.getElementById("cell-insp-subform-test-result");
+            if (testResult) {
+                testResult.className = "form-subform-test-result form-hint";
+                testResult.textContent = "";
+            }
+        };
+
+        let subformMetaSeq = 0;
+        const refreshSubformMetadata = async ({ preferAutoFk = false } = {}) => {
+            const seq = ++subformMetaSeq;
+            const curSfId = (document.getElementById("cell-insp-subform-id")?.value || "").trim();
+            const curDs = (document.getElementById("cell-insp-subform-ds")?.value || "").trim();
+            const curTbl = (document.getElementById("cell-insp-subform-tbl")?.value || "").trim();
+            const targetForm = otherForms.find(f => String(f.id).toLowerCase() === curSfId.toLowerCase()) || null;
+            const childDsId = curDs || targetForm?.datasourceId || null;
+            const childTbl = curTbl || targetForm?.tableName || null;
+
+            const [rels, childFields] = await Promise.all([
+                this.fetchSubformRelationshipsForInspector(d.datasourceId, d.tableName, childDsId, childTbl),
+                this.fetchSubformChildFieldsForInspector(childDsId, childTbl, targetForm)
+            ]);
+            if (seq !== subformMetaSeq || !inspector.isConnected) return;
+
+            const childDatalist = document.getElementById("cell-insp-sf-child-fields");
+            if (childDatalist) {
+                childDatalist.innerHTML = childFields
+                    .map(f => `<option value="${escapeHtmlLocal(f)}"></option>`)
+                    .join("");
+            }
+
+            const chipsHost = document.getElementById("cell-insp-sf-pred-chips");
+            if (chipsHost) {
+                chipsHost.innerHTML = "";
+                const insertChip = (token) => {
+                    const extraArea = /** @type {HTMLTextAreaElement | null} */ (document.getElementById("cell-insp-subform-extra-predicate"));
+                    const predArea = /** @type {HTMLTextAreaElement | null} */ (document.getElementById("cell-insp-subform-predicate"));
+                    const curMode = String(sfLinkModeSel?.value || "NONE").toUpperCase();
+                    const area = (curMode === "PREDICATE" || document.activeElement === predArea) ? predArea : extraArea;
+                    if (!area) return;
+                    const start = area.selectionStart ?? area.value.length;
+                    const end = area.selectionEnd ?? area.value.length;
+                    const before = area.value.slice(0, start);
+                    const after = area.value.slice(end);
+                    const needsLeadingSpace = before.length > 0 && !/[\s(]$/.test(before);
+                    const inserted = `${needsLeadingSpace ? " " : ""}${token}`;
+                    area.value = `${before}${inserted}${after}`;
+                    const nextPos = before.length + inserted.length;
+                    area.focus();
+                    area.setSelectionRange(nextPos, nextPos);
+                    this.applyInspectorToDraft(r, c, { silent: true, rerenderInspector: false });
+                };
+                for (const col of this.editorState.boundColumns.slice(0, 6)) {
+                    const token = formatPredicateIdent("$parent.", col.name);
+                    const btn = document.createElement("button");
+                    btn.type = "button";
+                    btn.className = "form-subform-chip is-parent";
+                    btn.textContent = `+ ${token}`;
+                    btn.addEventListener("click", () => insertChip(token));
+                    chipsHost.appendChild(btn);
+                }
+                for (const cf of childFields.filter(f => !f.startsWith("param.")).slice(0, 6)) {
+                    const token = formatPredicateIdent("", cf);
+                    const btn = document.createElement("button");
+                    btn.type = "button";
+                    btn.className = "form-subform-chip is-child";
+                    btn.textContent = `+ ${token}`;
+                    btn.addEventListener("click", () => insertChip(token));
+                    chipsHost.appendChild(btn);
+                }
+            }
+
+            const fkSel = /** @type {HTMLSelectElement | null} */ (document.getElementById("cell-insp-subform-fk-select"));
+            const fkSummary = document.getElementById("cell-insp-subform-fk-summary");
+            if (fkSel) {
+                const prevOpt = fkSel.selectedIndex >= 0 ? fkSel.options[fkSel.selectedIndex] : null;
+                const prevFkName = prevOpt?.dataset?.fkName || "";
+                const prevMappingsJson = prevOpt?.dataset?.mappings || sfInitFkMappingsJson;
+                fkSel.innerHTML = "";
+                const autoOpt = document.createElement("option");
+                autoOpt.value = "";
+                autoOpt.textContent = rels.length > 0
+                    ? "Auto-detect FK to child table"
+                    : "No foreign key found — use Attribute Mapping or Predicate";
+                fkSel.appendChild(autoOpt);
+
+                let matchedIdx = -1;
+                rels.forEach((rel, idx) => {
+                    const opt = document.createElement("option");
+                    const mapEntries = Object.entries(rel.fieldMappings || {});
+                    const mapStr = mapEntries.map(([p, cCol]) => `${p} → ${cCol}`).join(", ");
+                    const dirTag = rel.direction === "PARENT_REFERENCES_CHILD"
+                        ? "Parent FK"
+                        : (rel.direction === "SELF_REFERENCE" ? "Self FK" : "Child FK");
+                    const fkLabel = rel.foreignKeyName ? `${rel.foreignKeyName}: ` : "";
+                    opt.value = `fk:${idx}`;
+                    opt.dataset.fkName = rel.foreignKeyName || "";
+                    opt.dataset.mappings = JSON.stringify(rel.fieldMappings || {});
+                    opt.dataset.direction = rel.direction || "";
+                    opt.textContent = `${fkLabel}${mapStr} (${dirTag})`;
+                    fkSel.appendChild(opt);
+
+                    if (preferAutoFk && idx === 0) {
+                        matchedIdx = idx + 1;
+                    } else if (prevFkName && rel.foreignKeyName && rel.foreignKeyName.toLowerCase() === prevFkName.toLowerCase()) {
+                        matchedIdx = idx + 1;
+                    } else if (matchedIdx < 0 && prevMappingsJson && prevMappingsJson !== "{}" && opt.dataset.mappings === prevMappingsJson) {
+                        matchedIdx = idx + 1;
+                    }
+                });
+                if (matchedIdx >= 0) {
+                    fkSel.selectedIndex = matchedIdx;
+                } else if (preferAutoFk && rels.length > 0) {
+                    fkSel.selectedIndex = 1;
+                }
+                const updateFkSummary = () => {
+                    if (!fkSummary) return;
+                    const chosen = fkSel.selectedIndex >= 0 ? fkSel.options[fkSel.selectedIndex] : null;
+                    if (chosen && chosen.value) {
+                        fkSummary.textContent = `Active FK link: ${chosen.textContent}`;
+                    } else if (rels.length > 0) {
+                        fkSummary.textContent = `${rels.length} FK relationship(s) detected. Will auto-match at runtime.`;
+                    } else if (childTbl) {
+                        fkSummary.textContent = `No declared FK between ${d.tableName || "parent"} and ${childTbl}.`;
+                    } else {
+                        fkSummary.textContent = "Bind both parent and child forms to tables to discover FKs.";
+                    }
+                };
+                updateFkSummary();
+                fkSel.onchange = () => {
+                    updateFkSummary();
+                    this.applyInspectorToDraft(r, c, { silent: true, rerenderInspector: false });
+                };
+                if (preferAutoFk && rels.length > 0) {
+                    this.applyInspectorToDraft(r, c, { silent: true, rerenderInspector: false });
+                }
+            }
+        };
 
         const updateContextualSections = () => {
             const curType = String(widgetTypeSel?.value || "TEXT_INPUT").toUpperCase();
@@ -7590,10 +8103,35 @@ export class FormsController {
         kindSel?.addEventListener("change", () => {
             setElementClass(document.getElementById("cell-insp-widget-fields"), "hidden", kindSel.value !== "WIDGET");
             setElementClass(document.getElementById("cell-insp-subform-fields"), "hidden", kindSel.value !== "SUBFORM");
-            if (kindSel.value === "EMPTY") {
+            if (kindSel.value === "SUBFORM") {
+                void refreshSubformMetadata();
+            } else if (kindSel.value === "EMPTY") {
                 this.applyInspectorToDraft(r, c, { silent: true, rerenderInspector: false });
             }
         });
+        sfLinkModeSel?.addEventListener("change", () => {
+            updateSubformPanels();
+            const curMode = String(sfLinkModeSel.value || "NONE").toUpperCase();
+            if (curMode === "FOREIGN_KEY") {
+                const fkSel = /** @type {HTMLSelectElement | null} */ (document.getElementById("cell-insp-subform-fk-select"));
+                if (fkSel && fkSel.options.length > 1 && !fkSel.value) {
+                    fkSel.selectedIndex = 1;
+                    fkSel.dispatchEvent(new Event("change"));
+                    return;
+                }
+            }
+            this.applyInspectorToDraft(r, c, { silent: true, rerenderInspector: false });
+        });
+        document.getElementById("cell-insp-subform-id")?.addEventListener("change", () => {
+            void refreshSubformMetadata({ preferAutoFk: String(sfLinkModeSel?.value || "").toUpperCase() === "FOREIGN_KEY" });
+        });
+        document.getElementById("cell-insp-subform-ds")?.addEventListener("change", () => {
+            void refreshSubformMetadata();
+        });
+        document.getElementById("cell-insp-subform-tbl")?.addEventListener("change", () => {
+            void refreshSubformMetadata();
+        });
+
         const updateLookupPanels = () => {
             const curMode = String(document.getElementById("cell-insp-lookup-mode")?.value || "AUTO").toUpperCase();
             inspector.querySelectorAll("[data-lkp-panel]").forEach(panel => {
@@ -7639,21 +8177,47 @@ export class FormsController {
             this.renderDesigner();
         });
         document.getElementById("cell-insp-subform-autofk")?.addEventListener("click", () => {
-            const sfId = document.getElementById("cell-insp-subform-id")?.value;
-            const sfObj = otherForms.find(f => String(f.id).toLowerCase() === String(sfId || "").toLowerCase());
-            const rel = this.editorState.relatedTables.find(rt =>
-                sfObj && String(rt.tableName).toLowerCase() === String(sfObj.tableName || "").toLowerCase()
-            );
-            const mapInput = /** @type {HTMLInputElement | null} */ (document.getElementById("cell-insp-subform-map"));
-            if (rel && mapInput) {
-                mapInput.value = JSON.stringify(rel.fieldMappings || {});
-                this.applyInspectorToDraft(r, c, { silent: true, rerenderInspector: false });
-            }
+            void refreshSubformMetadata({ preferAutoFk: true });
         });
+        document.getElementById("cell-insp-subform-add-mapping-btn")?.addEventListener("click", () => {
+            addMappingRow("", "", { focus: true });
+        });
+        document.getElementById("cell-insp-subform-autofill-fk-map-btn")?.addEventListener("click", () => {
+            void (async () => {
+                const curSfId = (document.getElementById("cell-insp-subform-id")?.value || "").trim();
+                const curDs = (document.getElementById("cell-insp-subform-ds")?.value || "").trim();
+                const curTbl = (document.getElementById("cell-insp-subform-tbl")?.value || "").trim();
+                const targetForm = otherForms.find(f => String(f.id).toLowerCase() === curSfId.toLowerCase()) || null;
+                const rels = await this.fetchSubformRelationshipsForInspector(
+                    d.datasourceId, d.tableName, curDs || targetForm?.datasourceId, curTbl || targetForm?.tableName
+                );
+                if (rels.length > 0 && sfMappingRowsHost) {
+                    sfMappingRowsHost.innerHTML = "";
+                    for (const [pKey, cVal] of Object.entries(rels[0].fieldMappings || {})) {
+                        addMappingRow(pKey, cVal);
+                    }
+                    this.applyInspectorToDraft(r, c, { silent: true, rerenderInspector: false });
+                }
+            })();
+        });
+        document.getElementById("cell-insp-subform-test-btn")?.addEventListener("click", () => {
+            void this.testSubformRestrictionFromInspector(r, c);
+        });
+
+        if (kind === "SUBFORM") {
+            void refreshSubformMetadata();
+        }
 
         // Live silent auto-apply on change without rebuilding inspector (preserves typing focus)
         inspector.querySelectorAll("input, select, textarea").forEach(ctrl => {
-            if (ctrl.id === "cell-insp-kind" || ctrl.id === "cell-insp-widget-type") return;
+            if (ctrl.id === "cell-insp-kind"
+                || ctrl.id === "cell-insp-widget-type"
+                || ctrl.id === "cell-insp-subform-link-mode"
+                || ctrl.id === "cell-insp-subform-fk-select"
+                || ctrl.classList.contains("cell-insp-sf-map-parent")
+                || ctrl.classList.contains("cell-insp-sf-map-child")) {
+                return;
+            }
             ctrl.addEventListener("change", () => {
                 this.applyInspectorToDraft(r, c, { silent: true, rerenderInspector: false });
             });
@@ -7662,6 +8226,232 @@ export class FormsController {
         document.getElementById("cell-insp-apply-btn")?.addEventListener("click", () => {
             this.applyInspectorToDraft(r, c, { silent: false, rerenderInspector: true });
         });
+    }
+
+    createSubformMappingRow(parentVal, childVal, onChange, onRemove) {
+        const row = document.createElement("div");
+        row.className = "form-subform-mapping-row";
+
+        const parentInp = document.createElement("input");
+        parentInp.type = "text";
+        parentInp.className = "cell-insp-sf-map-parent";
+        parentInp.setAttribute("list", "cell-insp-sf-parent-fields");
+        parentInp.placeholder = "Parent field";
+        parentInp.value = parentVal || "";
+
+        const arrow = document.createElement("span");
+        arrow.className = "form-subform-map-arrow";
+        arrow.textContent = "→";
+
+        const childInp = document.createElement("input");
+        childInp.type = "text";
+        childInp.className = "cell-insp-sf-map-child";
+        childInp.setAttribute("list", "cell-insp-sf-child-fields");
+        childInp.placeholder = "Child field or param.<name>";
+        childInp.value = childVal || "";
+
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "btn-mini cell-insp-sf-map-remove";
+        removeBtn.title = "Remove mapping row";
+        removeBtn.textContent = "×";
+
+        parentInp.addEventListener("change", onChange);
+        childInp.addEventListener("change", onChange);
+        removeBtn.addEventListener("click", () => {
+            row.remove();
+            onRemove();
+        });
+
+        row.append(parentInp, arrow, childInp, removeBtn);
+        return row;
+    }
+
+    async fetchSubformRelationshipsForInspector(parentDs, parentTbl, childDs, childTbl) {
+        if (!parentDs || !parentTbl) return [];
+        const key = `${parentDs}|${parentTbl}|${childDs || ""}|${childTbl || ""}`.toLowerCase();
+        const cached = this.editorState.subformRelationshipsCache[key];
+        if (cached) return cached;
+
+        if (!childDs && !childTbl) {
+            return this.editorState.allRelationships || [];
+        }
+        const qs = new URLSearchParams({ datasourceId: parentDs, tableName: parentTbl });
+        if (childDs) qs.set("childDatasourceId", childDs);
+        if (childTbl) qs.set("childTableName", childTbl);
+        const res = await this.deps.apiJson(`/api/v1/forms/related-tables?${qs.toString()}`, {
+            skipDisconnectModal: true,
+            isMutation: false
+        });
+        const rels = res.ok && Array.isArray(res.data?.relationships) ? res.data.relationships : [];
+        this.editorState.subformRelationshipsCache[key] = rels;
+        return rels;
+    }
+
+    async fetchSubformChildFieldsForInspector(childDs, childTbl, sfObj) {
+        const fields = [];
+        const seen = new Set();
+        const pushField = (name) => {
+            const trimmed = String(name || "").trim();
+            if (trimmed && !seen.has(trimmed.toLowerCase())) {
+                seen.add(trimmed.toLowerCase());
+                fields.push(trimmed);
+            }
+        };
+        if (childDs && childTbl) {
+            const key = `${childDs}|${childTbl}`.toLowerCase();
+            let schema = this.editorState.subformSchemas[key];
+            if (!schema) {
+                const paths = resolveDatasourceApiPaths(childDs, childTbl);
+                if (paths) {
+                    const res = await this.deps.apiJson(paths.schemaUrl, { skipDisconnectModal: true, isMutation: false });
+                    if (res.ok && res.data) {
+                        schema = res.data;
+                        this.editorState.subformSchemas[key] = schema;
+                    }
+                }
+            }
+            for (const col of schema?.columns || []) {
+                pushField(col.name);
+            }
+            for (const p of schema?.parameters || []) {
+                if (p?.name) pushField(`param.${p.name}`);
+            }
+        }
+        if (sfObj?.viewParameters && typeof sfObj.viewParameters === "object") {
+            for (const k of Object.keys(sfObj.viewParameters)) {
+                pushField(`param.${k}`);
+            }
+        }
+        return fields;
+    }
+
+    buildSubformSpecFromInspector({ silent = true } = {}) {
+        const subformId = (document.getElementById("cell-insp-subform-id")?.value || "").trim();
+        if (!subformId) {
+            if (!silent) this.setEditorError("Select a predefined form for the subform cell.");
+            return null;
+        }
+        const linkMode = String(document.getElementById("cell-insp-subform-link-mode")?.value || "NONE").trim().toUpperCase();
+        const dsOverride = (document.getElementById("cell-insp-subform-ds")?.value || "").trim() || null;
+        const tblOverride = (document.getElementById("cell-insp-subform-tbl")?.value || "").trim() || null;
+        const titleOverride = (document.getElementById("cell-insp-subform-title")?.value || "").trim() || null;
+        const readOnly = Boolean(document.getElementById("cell-insp-subform-ro")?.checked);
+        const scrollable = Boolean(document.getElementById("cell-insp-subform-scroll")?.checked);
+        const displayMode = document.getElementById("cell-insp-subform-mode")?.value || "SINGLE";
+
+        let foreignKeyName = null;
+        let fieldMappings = {};
+        let predicate = null;
+
+        if (linkMode === "FOREIGN_KEY") {
+            const fkSel = /** @type {HTMLSelectElement | null} */ (document.getElementById("cell-insp-subform-fk-select"));
+            const opt = fkSel && fkSel.selectedIndex >= 0 ? fkSel.options[fkSel.selectedIndex] : null;
+            if (opt && opt.value) {
+                foreignKeyName = opt.dataset.fkName || null;
+                if (opt.dataset.mappings) {
+                    try {
+                        fieldMappings = JSON.parse(opt.dataset.mappings);
+                    } catch {
+                        fieldMappings = {};
+                    }
+                }
+            }
+            const extraPred = (document.getElementById("cell-insp-subform-extra-predicate")?.value || "").trim();
+            predicate = extraPred || null;
+        } else if (linkMode === "FIELD_MAPPING") {
+            const rows = document.querySelectorAll("#cell-insp-subform-mapping-rows .form-subform-mapping-row");
+            rows.forEach(rowEl => {
+                const p = (/** @type {HTMLInputElement | null} */ (rowEl.querySelector(".cell-insp-sf-map-parent"))?.value || "").trim();
+                const cField = (/** @type {HTMLInputElement | null} */ (rowEl.querySelector(".cell-insp-sf-map-child"))?.value || "").trim();
+                if (p && cField) {
+                    fieldMappings[p] = cField;
+                }
+            });
+            const extraPred = (document.getElementById("cell-insp-subform-extra-predicate")?.value || "").trim();
+            predicate = extraPred || null;
+        } else if (linkMode === "PREDICATE") {
+            predicate = (document.getElementById("cell-insp-subform-predicate")?.value || "").trim() || null;
+            if (!silent && !predicate) {
+                this.setEditorError("Enter a restricting predicate expression.");
+                return null;
+            }
+        }
+
+        return {
+            formId: subformId,
+            title: titleOverride,
+            datasourceId: dsOverride,
+            tableName: tblOverride,
+            linkMode,
+            foreignKeyName,
+            fieldMappings,
+            predicate,
+            readOnly,
+            scrollable,
+            displayMode
+        };
+    }
+
+    async testSubformRestrictionFromInspector(r, c) {
+        const resultEl = document.getElementById("cell-insp-subform-test-result");
+        const setTestResult = (cls, msg) => {
+            if (!resultEl) return;
+            resultEl.className = `form-subform-test-result inline-status ${cls}`;
+            resultEl.textContent = msg;
+        };
+
+        const spec = this.buildSubformSpecFromInspector({ silent: false });
+        if (!spec) {
+            setTestResult("error", "Configure subform ID and restriction first.");
+            return;
+        }
+        this.applyInspectorToDraft(r, c, { silent: true, rerenderInspector: false });
+
+        const draft = this.editorState.draft;
+        let sampleParent = this.editorState.previewValues || this.editorState.previewRowSample || null;
+        if (!sampleParent && draft.datasourceId && draft.tableName) {
+            const paths = resolveDatasourceApiPaths(draft.datasourceId, draft.tableName);
+            if (paths) {
+                const rowRes = await this.deps.apiJson(`${paths.rowsUrl}?limit=1`, { skipDisconnectModal: true, isMutation: false });
+                if (rowRes.ok && Array.isArray(rowRes.data?.rows) && rowRes.data.rows.length > 0) {
+                    sampleParent = rowRes.data.rows[0];
+                    this.editorState.previewRowSample = sampleParent;
+                }
+            }
+        }
+
+        setTestResult("info", "Testing…");
+        const res = await this.deps.apiJson("/api/v1/forms/subforms/query", {
+            method: "POST",
+            body: JSON.stringify({
+                parentFormId: draft.id || null,
+                parentDatasourceId: draft.datasourceId || null,
+                parentTableName: draft.tableName || null,
+                subform: spec,
+                parentValues: sampleParent || {},
+                isNewParent: !sampleParent,
+                limit: 20,
+                offset: 0
+            }),
+            skipDisconnectModal: true,
+            isMutation: false
+        });
+        if (!res.ok) {
+            setTestResult("error", res.data?.error || this.deps.formatApiErrorMessage(res.data, res.status));
+            return;
+        }
+        const data = res.data || {};
+        if (data.waitingForParent) {
+            setTestResult("warn", data.waitingReason || "Waiting for parent values.");
+            return;
+        }
+        const count = data.totalCount ?? (Array.isArray(data.rows) ? data.rows.length : 0);
+        const refVals = (data.referencedParentFields || [])
+            .map(pf => `${pf}=${sampleParent?.[pf] ?? "null"}`)
+            .slice(0, 3)
+            .join(", ");
+        setTestResult("ok", `Matched ${count} row(s)${refVals ? ` (${refVals})` : ""}`);
     }
 
     removeCellFromDraft(r, c) {
@@ -7908,32 +8698,18 @@ export class FormsController {
             return;
         }
 
-        const subformId = (document.getElementById("cell-insp-subform-id")?.value || "").trim();
-        if (!subformId) {
-            if (!silent) this.setEditorError("Select a predefined form for the subform cell.");
-            return;
-        }
-        let fieldMappings = {};
-        try {
-            const rawMap = (document.getElementById("cell-insp-subform-map")?.value || "").trim();
-            fieldMappings = rawMap ? JSON.parse(rawMap) : {};
-        } catch (err) {
-            if (!silent) this.setEditorError(`Invalid field mappings JSON: ${err.message}`);
+        const subformSpec = this.buildSubformSpecFromInspector({ silent });
+        if (!subformSpec) {
             return;
         }
         if (!silent) this.pushUndoSnapshot();
         const cell = {
-            row: r, column: c, rowSpan, colSpan, contentKind: "SUBFORM",
-            subform: {
-                formId: subformId,
-                title: (document.getElementById("cell-insp-subform-title")?.value || "").trim() || null,
-                datasourceId: (document.getElementById("cell-insp-subform-ds")?.value || "").trim() || null,
-                tableName: (document.getElementById("cell-insp-subform-tbl")?.value || "").trim() || null,
-                fieldMappings,
-                readOnly: Boolean(document.getElementById("cell-insp-subform-ro")?.checked),
-                scrollable: Boolean(document.getElementById("cell-insp-subform-scroll")?.checked),
-                displayMode: document.getElementById("cell-insp-subform-mode")?.value || "SINGLE"
-            }
+            row: r,
+            column: c,
+            rowSpan,
+            colSpan,
+            contentKind: "SUBFORM",
+            subform: subformSpec
         };
         this.removeCellFromDraft(r, c);
         d.cells.push(cell);

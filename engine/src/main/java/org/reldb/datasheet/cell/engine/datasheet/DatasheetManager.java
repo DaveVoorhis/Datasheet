@@ -159,9 +159,10 @@ public class DatasheetManager {
                     manifestLoader,
                     runtimeMode));
             DemoBootstrapper.seedDemoTypes(typeService);
+            DemoBootstrapper.seedDemoForms(formService, runtimeMode);
             this.activeId = DEFAULT_DATASHEET_ID;
             this.activeName = "Inventory & Finance Demo";
-            this.activeDescription = "Multi-datasource demo workspace: SQL FK schemas (inventory, finance), programmatic plugins, loopback REST APIs, linked ds:// feeds, SQL/Graph/QBE Views, and polyglot Git repos";
+            this.activeDescription = "Multi-datasource demo workspace: SQL FK schemas (inventory, finance), programmatic plugins, loopback REST APIs, linked ds:// feeds, SQL/Graph/QBE/parametric Views, diverse master-detail/code-behind/View/unbound Forms, and polyglot Git repos";
             this.activeDefaultDatasourceId = DemoBootstrapper.DEMO_DATASOURCE_ID;
             this.activeCreatedAt = Instant.now().toString();
             persistActive();

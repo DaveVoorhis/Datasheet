@@ -220,6 +220,14 @@ const BUILTIN_FUNCTIONS = {
     NOW() {
         return new Date().toISOString();
     },
+    PARENT(args, ctx) {
+        const name = args[0] == null ? "" : String(args[0]).trim();
+        return name ? safePropGet(ctx?.parentValues, name) : undefined;
+    },
+    CHILD(args, ctx) {
+        const name = args[0] == null ? "" : String(args[0]).trim();
+        return name ? safePropGet(ctx?.values, name) : undefined;
+    },
     SUBFORM_COUNT(args, ctx) {
         return getSubformRows(ctx, args[0]).length;
     },
@@ -305,8 +313,17 @@ function tokenize(input) {
             tokens.push({ type: "STRING", value: str });
             continue;
         }
-        // Bracketed field names e.g. [Unit Price]
+        // Bracketed field names e.g. [Unit Price] vs bracket string subscript ['Unit Price']
         if (ch === "[") {
+            let probe = i + 1;
+            while (probe < len && /\s/.test(input[probe])) {
+                probe++;
+            }
+            if (probe < len && (input[probe] === "'" || input[probe] === "\"")) {
+                tokens.push({ type: "PUNCT", value: "[", raw: "[" });
+                i++;
+                continue;
+            }
             i++;
             let name = "";
             let closed = false;
@@ -321,7 +338,12 @@ function tokenize(input) {
             if (!closed || !name.trim()) {
                 throw new Error("Invalid bracketed identifier");
             }
-            tokens.push({ type: "IDENT", value: name.trim(), bracketed: true });
+            tokens.push({ type: "IDENT", value: name.trim(), raw: `[${name.trim()}]`, bracketed: true });
+            continue;
+        }
+        if (ch === "]") {
+            tokens.push({ type: "PUNCT", value: "]", raw: "]" });
+            i++;
             continue;
         }
         // Multi-char operators
@@ -359,19 +381,19 @@ function tokenize(input) {
             const raw = input.slice(start, i);
             const upper = raw.toUpperCase();
             if (upper === "TRUE") {
-                tokens.push({ type: "BOOLEAN", value: true });
+                tokens.push({ type: "BOOLEAN", value: true, raw });
             } else if (upper === "FALSE") {
-                tokens.push({ type: "BOOLEAN", value: false });
+                tokens.push({ type: "BOOLEAN", value: false, raw });
             } else if (upper === "NULL") {
-                tokens.push({ type: "NULL", value: null });
+                tokens.push({ type: "NULL", value: null, raw });
             } else if (upper === "AND" && input[i] !== "(") {
-                tokens.push({ type: "OP", value: "&&" });
+                tokens.push({ type: "OP", value: "&&", raw });
             } else if (upper === "OR" && input[i] !== "(") {
-                tokens.push({ type: "OP", value: "||" });
-            } else if (upper === "NOT" && input[i] !== "(") {
-                tokens.push({ type: "OP", value: "!" });
+                tokens.push({ type: "OP", value: "||", raw });
+            } else if ((upper === "NOT" || upper === "IN" || upper === "IS" || upper === "LIKE") && input[i] !== "(") {
+                tokens.push({ type: "KEYWORD", value: upper, raw });
             } else {
-                tokens.push({ type: "IDENT", value: raw, bracketed: false });
+                tokens.push({ type: "IDENT", value: raw, raw, bracketed: false });
             }
             continue;
         }
@@ -401,6 +423,18 @@ class ExprParser {
         if (value !== undefined && t.value !== value) return false;
         this.pos++;
         return true;
+    }
+
+    matchKeyword(kw) {
+        const t = this.peek();
+        if (!t || t.type !== "KEYWORD" || t.value !== kw) return false;
+        this.pos++;
+        return true;
+    }
+
+    peekKeyword(offset, kw) {
+        const t = this.peek(offset);
+        return Boolean(t && t.type === "KEYWORD" && t.value === kw);
     }
 
     parse() {
@@ -466,11 +500,52 @@ class ExprParser {
                 this.consume();
                 const right = this.parseAdditive();
                 left = compareOrdered(left, right, t.value);
+            } else if (this.matchKeyword("IS")) {
+                const negated = this.matchKeyword("NOT");
+                if (!this.match("NULL")) {
+                    throw new Error(`Expected NULL after IS${negated ? " NOT" : ""}`);
+                }
+                const isNull = left == null;
+                left = negated ? !isNull : isNull;
+            } else if (this.matchKeyword("IN")) {
+                const list = this.parseInList();
+                left = list.some(item => compareEqual(left, item));
+            } else if (this.matchKeyword("LIKE")) {
+                const pat = this.parseAdditive();
+                left = matchesSqlLike(left, pat);
+            } else if (this.peekKeyword(0, "NOT") && this.peekKeyword(1, "IN")) {
+                this.consume();
+                this.consume();
+                const list = this.parseInList();
+                left = !list.some(item => compareEqual(left, item));
+            } else if (this.peekKeyword(0, "NOT") && this.peekKeyword(1, "LIKE")) {
+                this.consume();
+                this.consume();
+                const pat = this.parseAdditive();
+                left = !matchesSqlLike(left, pat);
             } else {
                 break;
             }
         }
         return left;
+    }
+
+    parseInList() {
+        if (!this.match("PUNCT", "(")) {
+            throw new Error("Expected '(' after IN");
+        }
+        const items = [];
+        if (!this.match("PUNCT", ")")) {
+            do {
+                const val = this.parseTernary();
+                if (Array.isArray(val)) items.push(...val);
+                else items.push(val);
+            } while (this.match("PUNCT", ","));
+            if (!this.match("PUNCT", ")")) {
+                throw new Error("Expected ')' after IN list");
+            }
+        }
+        return items;
     }
 
     parseAdditive() {
@@ -520,7 +595,7 @@ class ExprParser {
     }
 
     parseUnary() {
-        if (this.match("OP", "!")) {
+        if (this.match("OP", "!") || this.matchKeyword("NOT")) {
             return !isTruthy(this.parseUnary());
         }
         if (this.match("OP", "-")) {
@@ -534,12 +609,27 @@ class ExprParser {
 
     parsePostfix() {
         let val = this.parsePrimary();
-        while (this.match("PUNCT", ".")) {
-            const propTok = this.consume();
-            if (!propTok || propTok.type !== "IDENT") {
-                throw new Error("Expected property name after '.'");
+        while (true) {
+            if (this.match("PUNCT", ".")) {
+                const propTok = this.consume();
+                if (!propTok || (propTok.type !== "IDENT" && propTok.type !== "KEYWORD"
+                        && propTok.type !== "BOOLEAN" && propTok.type !== "NULL")) {
+                    throw new Error("Expected property name after '.'");
+                }
+                const propName = propTok.type === "IDENT" ? propTok.value : (propTok.raw || String(propTok.value));
+                val = safePropGet(val, propName);
+            } else if (this.match("PUNCT", "[")) {
+                const strTok = this.consume();
+                if (!strTok || strTok.type !== "STRING") {
+                    throw new Error("Expected quoted property name inside '[...]'");
+                }
+                if (!this.match("PUNCT", "]")) {
+                    throw new Error("Expected ']' after property name");
+                }
+                val = safePropGet(val, strTok.value);
+            } else {
+                break;
             }
-            val = safePropGet(val, propTok.value);
         }
         return val;
     }
@@ -582,17 +672,25 @@ class ExprParser {
                 }
                 return fn(args, this.ctx);
             }
-            return this.resolveIdentifier(tok.value);
+            return this.resolveIdentifier(tok.value, tok.bracketed);
         }
         throw new Error(`Unexpected token '${tok.value}'`);
     }
 
-    resolveIdentifier(name) {
+    resolveIdentifier(name, bracketed = false) {
         if (BLOCKED_KEYS.has(name)) return undefined;
+        const lower = String(name).toLowerCase();
         if (name === "$isNew") return Boolean(this.ctx.isNewRecord);
         if (name === "$recordIndex") return Number(this.ctx.recordIndex ?? 0);
         if (name === "$recordCount") return Number(this.ctx.recordCount ?? 0);
-        if (name === "$row") return this.ctx.values || {};
+        if (lower === "$parent" && !bracketed) return this.ctx.parentValues || {};
+        if ((lower === "$row" || lower === "$child") && !bracketed) return this.ctx.values || {};
+        if (lower === "parent" && !bracketed) {
+            const next = this.peek();
+            if (next && next.type === "PUNCT" && (next.value === "." || next.value === "[")) {
+                return this.ctx.parentValues || {};
+            }
+        }
         return safePropGet(this.ctx.values, name);
     }
 }
@@ -626,6 +724,57 @@ function compareOrdered(a, b, op) {
     if (op === ">") return cmp > 0;
     if (op === ">=") return cmp >= 0;
     return false;
+}
+
+function matchesSqlLike(textVal, patternVal) {
+    if (textVal == null || patternVal == null) return false;
+    const text = String(textVal);
+    const pat = String(patternVal);
+    let regex = "^";
+    for (let i = 0; i < pat.length; i++) {
+        const c = pat[i];
+        if (c === "%") regex += ".*";
+        else if (c === "_") regex += ".";
+        else regex += c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+    regex += "$";
+    return new RegExp(regex, "is").test(text);
+}
+
+export function extractParentFieldsFromPredicate(rawExpr) {
+    if (rawExpr == null) return [];
+    let expr = String(rawExpr).trim();
+    if (expr.startsWith("=")) expr = expr.slice(1).trim();
+    if (!expr) return [];
+    const fields = new Set();
+    try {
+        const tokens = tokenize(expr);
+        for (let i = 0; i < tokens.length; i++) {
+            const t = tokens[i];
+            if (t.type === "IDENT" && !t.bracketed) {
+                const lower = String(t.value).toLowerCase();
+                if (lower === "parent" && tokens[i + 1]?.type === "PUNCT" && tokens[i + 1].value === "(") {
+                    const arg = tokens[i + 2];
+                    if (arg?.type === "STRING" && arg.value) {
+                        fields.add(String(arg.value).trim());
+                    }
+                } else if (lower === "$parent" || lower === "parent") {
+                    const p1 = tokens[i + 1];
+                    const p2 = tokens[i + 2];
+                    const p3 = tokens[i + 3];
+                    if (p1?.type === "PUNCT" && p1.value === "." && p2 && (p2.type === "IDENT" || p2.type === "KEYWORD" || p2.type === "BOOLEAN" || p2.type === "NULL")) {
+                        const name = p2.type === "IDENT" ? p2.value : (p2.raw || String(p2.value));
+                        if (name) fields.add(String(name).trim());
+                    } else if (p1?.type === "PUNCT" && p1.value === "[" && p2?.type === "STRING" && p3?.type === "PUNCT" && p3.value === "]") {
+                        if (p2.value) fields.add(String(p2.value).trim());
+                    }
+                }
+            }
+        }
+    } catch {
+        // Ignore partial syntax while typing
+    }
+    return Array.from(fields);
 }
 
 export function evaluateFormExpression(rawExpr, ctx = {}) {

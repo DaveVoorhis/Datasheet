@@ -44,6 +44,8 @@ import org.reldb.datasheet.cell.engine.form.FormDefinition;
 import org.reldb.datasheet.cell.engine.form.FormService;
 import org.reldb.datasheet.cell.engine.form.FormViewWriteService;
 import org.reldb.datasheet.cell.engine.form.FormWriteTarget;
+import org.reldb.datasheet.cell.engine.form.SubformQueryService;
+import org.reldb.datasheet.cell.engine.form.SubformRef;
 import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.iam.IamService;
@@ -178,6 +180,8 @@ public class McpToolRegistry {
     private volatile FormCodeBehindService formCodeBehindService;
     @Setter
     private volatile FormViewWriteService formViewWriteService;
+    @Setter
+    private volatile SubformQueryService subformQueryService;
 
     private final Map<String, ToolSpec> tools = new LinkedHashMap<>();
 
@@ -1101,19 +1105,32 @@ public class McpToolRegistry {
         register(new ToolSpec(
                 "manage_form",
                 "Manage Forms",
-                "List, get, create, update, duplicate, rename, delete, generate forms, suggest View write targets, list/invoke/scaffold code-behind plugins, or save/delete form records.",
+                "List, get, create, update, duplicate, rename, delete, generate forms, inspect related FK tables, query subforms, suggest View write targets, list/invoke/scaffold code-behind plugins, or save/delete form records.",
                 schema(Map.ofEntries(
                         Map.entry("action", Map.of("type", "string", "enum", List.of(
                                 "list", "get", "create", "update", "duplicate", "rename", "delete",
-                                "generate_from_table", "suggest_write_targets", "list_code_behind_plugins",
+                                "generate_from_table", "related_tables", "query_subform",
+                                "suggest_write_targets", "list_code_behind_plugins",
                                 "invoke_event", "scaffold_code_behind", "save_record", "delete_record"),
                                 "description", "Form operation to perform")),
                         Map.entry("id", prop("string", "Form ID (or View name for suggest_write_targets)")),
                         Map.entry("newId", prop("string", "Target form ID for duplicate or rename")),
                         Map.entry("title", prop("string", "Form title (optional for create/duplicate/generate_from_table)")),
                         Map.entry("definition", Map.of("type", "object", "description", "Full FormDefinition JSON object (for create/update)")),
-                        Map.entry("datasourceId", prop("string", "Source datasource ID for generate_from_table")),
-                        Map.entry("tableName", prop("string", "Source table or View name for generate_from_table / suggest_write_targets")),
+                        Map.entry("datasourceId", prop("string", "Source datasource ID for generate_from_table or related_tables")),
+                        Map.entry("tableName", prop("string", "Source table or View name for generate_from_table / related_tables / suggest_write_targets")),
+                        Map.entry("parentFormId", prop("string", "Parent form ID (for query_subform)")),
+                        Map.entry("parentDatasourceId", prop("string", "Parent datasource ID (for query_subform)")),
+                        Map.entry("parentTableName", prop("string", "Parent table or View name (for query_subform)")),
+                        Map.entry("childDatasourceId", prop("string", "Optional child datasource filter for related_tables")),
+                        Map.entry("childTableName", prop("string", "Optional child table filter for related_tables")),
+                        Map.entry("subform", Map.of("type", "object", "description", "Inline SubformRef definition (for query_subform)")),
+                        Map.entry("subformFormId", prop("string", "Subform formId inside parent form (for query_subform)")),
+                        Map.entry("rowIndex", Map.of("type", "integer", "description", "Subform cell rowIndex inside parent form (for query_subform)")),
+                        Map.entry("columnIndex", Map.of("type", "integer", "description", "Subform cell columnIndex inside parent form (for query_subform)")),
+                        Map.entry("parentValues", Map.of("type", "object", "description", "Parent record values (for query_subform)")),
+                        Map.entry("limit", Map.of("type", "integer", "description", "Max rows to return (for query_subform)")),
+                        Map.entry("offset", Map.of("type", "integer", "description", "Row offset (for query_subform)")),
                         Map.entry("layout", Map.of("type", "string", "enum", List.of("TABLE_2COL", "COMPACT_2COL", "STACKED_1COL"), "description", "Generated form layout (default: TABLE_2COL)")),
                         Map.entry("includeWriteTargets", Map.of("type", "boolean", "description", "Auto-detect writeTargets when generating from a View (default: true)")),
                         Map.entry("save", Map.of("type", "boolean", "description", "Whether generate_from_table saves the generated form (default: true)")),
@@ -1127,7 +1144,7 @@ public class McpToolRegistry {
                         Map.entry("originalValues", Map.of("type", "object", "description", "Baseline record values before edits")),
                         Map.entry("viewParams", Map.of("type", "object", "description", "Bound View parameter values")),
                         Map.entry("primaryKey", prop("string", "Primary key value for record save/delete/event")),
-                        Map.entry("isNewRecord", Map.of("type", "boolean", "description", "Whether the form record is new (for save_record/invoke_event)")),
+                        Map.entry("isNewRecord", Map.of("type", "boolean", "description", "Whether the form record is new (for save_record/invoke_event/query_subform)")),
                         Map.entry("language", Map.of("type", "string", "enum", List.of("java", "python", "js"), "description", "Code-behind language for scaffold_code_behind")),
                         Map.entry("pluginName", prop("string", "Code-behind plugin name")),
                         Map.entry("gitRepo", prop("string", "Git repository name for scaffold_code_behind")),
@@ -3092,6 +3109,53 @@ public class McpToolRegistry {
                 FormDefinition saved = formService.saveForm(generated);
                 datasheetManager.persistActive();
                 yield Map.of("status", "created", "form", saved);
+            }
+            case "related_tables" -> {
+                if (subformQueryService == null) {
+                    throw new IllegalStateException("SubformQueryService is not initialized");
+                }
+                String dsId = requireText(args, "datasourceId");
+                String tableName = requireText(args, "tableName");
+                yield subformQueryService.discoverRelationships(
+                        dsId, tableName, optText(args, "childDatasourceId"), optText(args, "childTableName"));
+            }
+            case "query_subform" -> {
+                if (subformQueryService == null) {
+                    throw new IllegalStateException("SubformQueryService is not initialized");
+                }
+                SubformRef subform = (args.has("subform") && args.get("subform").isObject())
+                        ? JsonSupport.MAPPER.treeToValue(args.get("subform"), SubformRef.class)
+                        : null;
+                Integer rowIndex = args.has("rowIndex") && args.get("rowIndex").isNumber()
+                        ? args.get("rowIndex").asInt()
+                        : null;
+                Integer columnIndex = args.has("columnIndex") && args.get("columnIndex").isNumber()
+                        ? args.get("columnIndex").asInt()
+                        : null;
+                int limit = args.has("limit") && args.get("limit").isNumber() ? args.get("limit").asInt(200) : 200;
+                int offset = args.has("offset") && args.get("offset").isNumber() ? args.get("offset").asInt(0) : 0;
+                Map<String, Object> parentValues = readObjectMap(args, "parentValues");
+                if (parentValues.isEmpty()) {
+                    parentValues = readObjectMap(args, "values");
+                }
+                String pFormId = optText(args, "parentFormId");
+                if (pFormId == null) pFormId = optText(args, "id");
+                String pDsId = optText(args, "parentDatasourceId");
+                if (pDsId == null) pDsId = optText(args, "datasourceId");
+                String pTable = optText(args, "parentTableName");
+                if (pTable == null) pTable = optText(args, "tableName");
+                yield subformQueryService.querySubformRows(new SubformQueryService.QuerySubformRequest(
+                        pFormId,
+                        pDsId,
+                        pTable,
+                        subform,
+                        optText(args, "subformFormId"),
+                        rowIndex,
+                        columnIndex,
+                        parentValues,
+                        args.path("isNewRecord").asBoolean(false),
+                        limit,
+                        offset));
             }
             case "suggest_write_targets" -> {
                 if (formViewWriteService == null) {

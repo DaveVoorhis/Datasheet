@@ -25,6 +25,7 @@ import org.reldb.datasheet.cell.engine.file.FileDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.form.FormCodeBehindService;
 import org.reldb.datasheet.cell.engine.form.FormService;
 import org.reldb.datasheet.cell.engine.form.FormViewWriteService;
+import org.reldb.datasheet.cell.engine.form.SubformQueryService;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.iam.IamService;
 import org.reldb.datasheet.cell.engine.lookup.LookupRegistry;
@@ -180,6 +181,10 @@ public class McpServerService {
 
     public void setFormViewWriteService(FormViewWriteService formViewWriteService) {
         this.toolRegistry.setFormViewWriteService(formViewWriteService);
+    }
+
+    public void setSubformQueryService(SubformQueryService subformQueryService) {
+        this.toolRegistry.setSubformQueryService(subformQueryService);
     }
 
     public DispatchResult handleJsonRpc(String rawBody) {

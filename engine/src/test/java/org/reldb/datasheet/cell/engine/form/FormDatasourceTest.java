@@ -231,6 +231,10 @@ class FormDatasourceTest {
                 "title", "Relational Metadata Form",
                 "datasourceId", "views",
                 "tableName", "active-stock",
+                "rows", List.of(
+                        Map.of("unit", "AUTO"),
+                        Map.of("unit", "AUTO"),
+                        Map.of("unit", "AUTO")),
                 "viewParameters", Map.of("warehouse", "WH-1"),
                 "writeTargets", List.of(Map.of(
                         "datasourceId", "inventory",
@@ -269,5 +273,47 @@ class FormDatasourceTest {
         assertInstanceOf(List.class, headerRow.get("writeTargets"));
         assertTrue(headerRow.get("codeBehind") instanceof FormCodeBehindConfig cb
                 && "InventoryFormCodeBehindPlugin".equals(cb.pluginName()));
+
+        // Master-detail subform restriction columns persisted in Forms / Form_Cells / form:<id>.Cells
+        provider.insertRow("forms", "Forms", Map.of(
+                "id", "subform-child-rel",
+                "title", "Child Subform Rel"), null);
+        provider.insertRow("forms", "Form_Cells", Map.of(
+                "formId", "rel-meta",
+                "rowIndex", 1,
+                "columnIndex", 0,
+                "contentKind", "SUBFORM",
+                "subformId", "subform-child-rel",
+                "subformDisplayMode", "TABULAR",
+                "subformLinkMode", "FOREIGN_KEY",
+                "subformForeignKeyName", "fk_order_items",
+                "subformFieldMappings", Map.of("id", "order_id")), null);
+        provider.insertRow("forms", "Form_Cells", Map.of(
+                "formId", "rel-meta",
+                "rowIndex", 2,
+                "columnIndex", 0,
+                "contentKind", "SUBFORM",
+                "subformId", "subform-child-rel",
+                "subformDisplayMode", "TABULAR",
+                "subformLinkMode", "PREDICATE",
+                "subformPredicate", "order_id == $parent.id && quantity >= 2"), null);
+
+        FormDefinition withSubforms = service.getForm("rel-meta");
+        assertEquals("FOREIGN_KEY", withSubforms.getCell(1, 0).subform().linkMode());
+        assertEquals("fk_order_items", withSubforms.getCell(1, 0).subform().foreignKeyName());
+        assertEquals("PREDICATE", withSubforms.getCell(2, 0).subform().linkMode());
+        assertEquals("order_id == $parent.id && quantity >= 2", withSubforms.getCell(2, 0).subform().predicate());
+
+        QueryResult perFormCells = provider.listRows(
+                "form:rel-meta", "Cells", Map.of(), 10, 0, null, null, null, null, null, false);
+        assertEquals(3, perFormCells.getRows().size());
+        var fkRow = perFormCells.getRows().stream()
+                .filter(r -> Integer.valueOf(1).equals(r.get("rowIndex"))).findFirst().orElseThrow();
+        var predRow = perFormCells.getRows().stream()
+                .filter(r -> Integer.valueOf(2).equals(r.get("rowIndex"))).findFirst().orElseThrow();
+        assertEquals("FOREIGN_KEY", fkRow.get("subformLinkMode"));
+        assertEquals("fk_order_items", fkRow.get("subformForeignKeyName"));
+        assertEquals("PREDICATE", predRow.get("subformLinkMode"));
+        assertEquals("order_id == $parent.id && quantity >= 2", predRow.get("subformPredicate"));
     }
 }

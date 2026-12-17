@@ -15,6 +15,19 @@ import org.reldb.datasheet.cell.engine.derived.DerivedQbeSpec;
 import org.reldb.datasheet.cell.engine.endpoint.GitEndpointManifestLoader;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.engine.execution.PluginHook;
+import org.reldb.datasheet.cell.engine.form.FormCell;
+import org.reldb.datasheet.cell.engine.form.FormCodeBehindConfig;
+import org.reldb.datasheet.cell.engine.form.FormColumn;
+import org.reldb.datasheet.cell.engine.form.FormDefinition;
+import org.reldb.datasheet.cell.engine.form.FormFieldLookup;
+import org.reldb.datasheet.cell.engine.form.FormRow;
+import org.reldb.datasheet.cell.engine.form.FormService;
+import org.reldb.datasheet.cell.engine.form.FormWidget;
+import org.reldb.datasheet.cell.engine.form.FormWidgetOption;
+import org.reldb.datasheet.cell.engine.form.FormWidgetType;
+import org.reldb.datasheet.cell.engine.form.FormWidgetValidation;
+import org.reldb.datasheet.cell.engine.form.FormWriteTarget;
+import org.reldb.datasheet.cell.engine.form.SubformRef;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceConfig;
@@ -48,7 +61,8 @@ import java.util.Map;
  *     <li>Programmatic datasources ({@code prog:fx-rates} [RO USD], {@code prog:fx-rates-eur} [RO EUR], and {@code prog:work-notes} [RW]).</li>
  *     <li>External REST datasources ({@code rest:inventory-api} [RW] and {@code rest:cell-directory} [RO]).</li>
  *     <li>Exposed {@code ds://} resources and linked {@code ds://} datasources ({@code ds:shared-finance}, {@code ds:shared-notes}).</li>
- *     <li>Derived Views across SQL, Graph, QBE, live, materialized, and SQL+Programmatic joins.</li>
+ *     <li>Derived Views across SQL, Graph, QBE, live, materialized, parameterized, and SQL+Programmatic joins.</li>
+ *     <li>Predefined Forms across master-detail (inbound FK, outbound FK, cross-DB attribute mapping, and predicate expressions), code-behind, parametric View write targets, programmatic datasources, read-only cards, and unbound calculators.</li>
  * </ul>
  */
 @Slf4j
@@ -996,6 +1010,516 @@ public final class DemoBootstrapper {
                     null,
                     null), true);
         }
+
+        if (!derivedCatalog.contains("inventory-stock-search")) {
+            ctx.derivedDataService().createOrUpdate(new DerivedDatasourceConfig(
+                    "inventory-stock-search",
+                    DerivedDatasourceConfig.DerivationKind.SQL_QUERY,
+                    DEMO_DATASOURCE_ID,
+                    List.of(),
+                    "SELECT id, sku, name, category, price, stock, status FROM Inventory WHERE stock >= :min_stock ORDER BY id ASC",
+                    "id",
+                    false,
+                    false,
+                    true,
+                    "Parameterized live SQL View filtering Inventory by minimum stock level",
+                    DerivedDefinitionMode.SQL,
+                    null,
+                    null,
+                    List.of(new DerivedDatasourceConfig.ViewParameter(
+                            "min_stock", DatasheetType.INTEGER, "Min Stock", "Minimum units in stock", true, "20"))),
+                    false);
+        }
+    }
+
+    /**
+     * Seeds a curated set of demo Forms covering reusable subforms, master-detail linking modes
+     * (inbound FK, outbound FK, cross-database attribute mapping, and predicate expression),
+     * code-behind event handlers, parameterized View write targets, programmatic datasources,
+     * read-only inspection cards, and unbound calculated forms.
+     */
+    public static void seedDemoForms(FormService formService, String runtimeMode) {
+        if (formService == null) {
+            return;
+        }
+        String effectiveRuntime = (runtimeMode == null || runtimeMode.isBlank()) ? "jvm-inprocess" : runtimeMode;
+        FormFieldLookup staticCategoryLookup = new FormFieldLookup(
+                "STATIC", true, null, null, null, List.of(), null, null, null, null,
+                List.of(
+                        new org.reldb.datasheet.cell.sdk.LookupOption("Hardware", "Hardware"),
+                        new org.reldb.datasheet.cell.sdk.LookupOption("Electronics", "Electronics"),
+                        new org.reldb.datasheet.cell.sdk.LookupOption("Chassis", "Chassis"),
+                        new org.reldb.datasheet.cell.sdk.LookupOption("Optics", "Optics")));
+        FormFieldLookup skuTableLookup = new FormFieldLookup(
+                "TABLE", false, DEMO_DATASOURCE_ID, DEMO_TABLE_NAME, "sku", List.of("sku", "name"),
+                null, null, null, null, List.of());
+
+        // 1. Reusable subforms (saved first so parent SubformRef resolution succeeds)
+        saveIfMissing(formService, new FormDefinition(
+                "orderitems-subform",
+                "Order Line Items",
+                "Reusable subform for OrderItems (tabular lines or single-item edit card)",
+                DEMO_DATASOURCE_ID,
+                "OrderItems",
+                false,
+                true,
+                true,
+                List.of(FormColumn.fr(1), FormColumn.fr(1)),
+                List.of(FormRow.auto(), FormRow.auto()),
+                List.of(
+                        FormCell.widget(0, 0, required(
+                                FormWidget.lookup("inventory_id", "Inventory Item", DEMO_DATASOURCE_ID, DEMO_TABLE_NAME, "id", "name"))),
+                        FormCell.widget(0, 1, withValidation(
+                                required(FormWidget.numberInput("quantity", "Quantity")),
+                                minNumberValidation(1.0, "Quantity must be >= 1"))),
+                        FormCell.widget(1, 0, withValidation(
+                                required(FormWidget.numberInput("unit_price", "Unit Price")),
+                                minNumberValidation(0.0, "Unit price must be >= 0"))),
+                        FormCell.widget(1, 1, withProps(
+                                FormWidget.computed("Line Total", "quantity * unit_price"),
+                                Map.of("format", "currency")))),
+                Map.of()));
+
+        saveIfMissing(formService, new FormDefinition(
+                "location-detail-subform",
+                "Warehouse Location Card",
+                "Read-only card displaying fulfillment hub details",
+                DEMO_DATASOURCE_ID,
+                "Locations",
+                true,
+                true,
+                true,
+                List.of(FormColumn.fr(1), FormColumn.fr(1)),
+                List.of(FormRow.auto(), FormRow.auto()),
+                List.of(
+                        FormCell.widget(0, 0, readOnly(FormWidget.textInput("code", "Location Code"))),
+                        FormCell.widget(0, 1, readOnly(FormWidget.textInput("name", "Warehouse Name"))),
+                        FormCell.widget(1, 0, withProps(
+                                FormWidget.badge("region", "Region"),
+                                Map.of("colorMap", Map.of("EMEA", "#38bdf8", "AMER", "#a855f7", "APAC", "#22c55e")))),
+                        FormCell.widget(1, 1, readOnly(FormWidget.textInput("kind", "Facility Type")))),
+                Map.of("recordLabelTemplate", "{{code}} — {{name}}")));
+
+        saveIfMissing(formService, new FormDefinition(
+                "invoices-subform",
+                "Finance Invoices",
+                "Reusable subform bound to finance / Invoices",
+                DEMO_FINANCE_DATASOURCE_ID,
+                "Invoices",
+                false,
+                true,
+                true,
+                List.of(FormColumn.fr(1), FormColumn.fr(1)),
+                List.of(FormRow.auto(), FormRow.auto(), FormRow.auto()),
+                List.of(
+                        FormCell.widget(0, 0, required(FormWidget.textInput("invoice_number", "Invoice #"))),
+                        FormCell.widget(0, 1, required(FormWidget.textInput("order_number", "Order #"))),
+                        FormCell.widget(1, 0, required(FormWidget.textInput("supplier_code", "Supplier Code"))),
+                        FormCell.widget(1, 1, required(FormWidget.numberInput("amount_usd", "Amount (USD)"))),
+                        FormCell.widget(2, 0, FormWidget.select("currency", "Currency", List.of(
+                                FormWidgetOption.of("USD"),
+                                FormWidgetOption.of("EUR"),
+                                FormWidgetOption.of("GBP"),
+                                FormWidgetOption.of("JPY")))),
+                        FormCell.widget(2, 1, FormWidget.checkbox("paid", "Paid"))),
+                Map.of()));
+
+        saveIfMissing(formService, new FormDefinition(
+                "budget-lines-subform",
+                "Quarterly Budget Lines",
+                "Reusable subform bound to finance / Budgets with remaining balance formula",
+                DEMO_FINANCE_DATASOURCE_ID,
+                "Budgets",
+                false,
+                true,
+                true,
+                List.of(FormColumn.fr(1), FormColumn.fr(1)),
+                List.of(FormRow.auto(), FormRow.auto()),
+                List.of(
+                        FormCell.widget(0, 0, required(FormWidget.textInput("fiscal_quarter", "Fiscal Quarter"))),
+                        FormCell.widget(0, 1, withValidation(
+                                required(FormWidget.numberInput("allocated_usd", "Allocated (USD)")),
+                                minNumberValidation(0.0, "Allocated budget must be >= 0"))),
+                        FormCell.widget(1, 0, withValidation(
+                                required(FormWidget.numberInput("spent_usd", "Spent (USD)")),
+                                minNumberValidation(0.0, "Spent amount must be >= 0"))),
+                        FormCell.widget(1, 1, withProps(
+                                FormWidget.computed("Remaining (USD)", "allocated_usd - spent_usd"),
+                                Map.of("format", "currency")))),
+                Map.of()));
+
+        // 2. Master-Detail form demonstrating outbound FK, inbound FK, cross-DB attribute mapping, & subform aggregates
+        saveIfMissing(formService, new FormDefinition(
+                "order-entry-master-detail",
+                "Order Entry (Master-Detail)",
+                "Orders with outbound FK Location card, inbound FK OrderItems, and cross-database Finance Invoices",
+                DEMO_DATASOURCE_ID,
+                "Orders",
+                false,
+                true,
+                true,
+                List.of(FormColumn.fr(1), FormColumn.fr(1), FormColumn.fr(1)),
+                List.of(FormRow.auto(), FormRow.auto(), FormRow.auto(), FormRow.auto(), FormRow.auto(), FormRow.auto()),
+                List.of(
+                        FormCell.widget(0, 0, required(FormWidget.textInput("order_number", "Order Number"))),
+                        FormCell.widget(0, 1, FormWidget.datePicker("order_date", "Order Date")),
+                        FormCell.widget(0, 2, FormWidget.select("status", "Status", List.of(
+                                FormWidgetOption.of("OPEN"),
+                                FormWidgetOption.of("SHIPPED"),
+                                FormWidgetOption.of("CLOSED")))),
+                        FormCell.widget(1, 0, FormWidget.select("order_type", "Order Type", List.of(
+                                FormWidgetOption.of("RESTOCK", "Restock"),
+                                FormWidgetOption.of("INTERNAL_TRANSFER", "Internal Transfer")))),
+                        FormCell.widget(1, 1, FormWidget.lookup("location_id", "Location", DEMO_DATASOURCE_ID, "Locations", "id", "name")),
+                        FormCell.widget(1, 2, FormWidget.lookup("supplier_id", "Supplier", DEMO_DATASOURCE_ID, "Suppliers", "id", "name")),
+                        FormCell.subform(2, 0, 1, 3, new SubformRef(
+                                "location-detail-subform",
+                                "Fulfillment Location (Outbound FK)",
+                                DEMO_DATASOURCE_ID,
+                                "Locations",
+                                Map.of("location_id", "id"),
+                                Boolean.TRUE,
+                                Boolean.TRUE,
+                                "SINGLE",
+                                "FOREIGN_KEY",
+                                null,
+                                null)),
+                        FormCell.subform(3, 0, 1, 3, new SubformRef(
+                                "orderitems-subform",
+                                "Order Line Items (Inbound FK)",
+                                DEMO_DATASOURCE_ID,
+                                "OrderItems",
+                                Map.of("id", "order_id"),
+                                Boolean.FALSE,
+                                Boolean.TRUE,
+                                "TABULAR",
+                                "FOREIGN_KEY",
+                                null,
+                                null)),
+                        FormCell.subform(4, 0, 1, 3, new SubformRef(
+                                "invoices-subform",
+                                "Matching Finance Invoices (Cross-DB Mapping)",
+                                DEMO_FINANCE_DATASOURCE_ID,
+                                "Invoices",
+                                Map.of("order_number", "order_number"),
+                                Boolean.FALSE,
+                                Boolean.TRUE,
+                                "TABULAR",
+                                "FIELD_MAPPING",
+                                null,
+                                null)),
+                        FormCell.widget(5, 0, withProps(
+                                FormWidget.computed("Line Items", "SUBFORM_COUNT('orderitems-subform')"),
+                                Map.of("format", "number"))),
+                        FormCell.widget(5, 1, withProps(
+                                FormWidget.computed("Total Units", "SUBFORM_SUM('orderitems-subform', 'quantity')"),
+                                Map.of("format", "number"))),
+                        FormCell.widget(5, 2, withProps(
+                                FormWidget.computed("Invoiced USD", "SUBFORM_SUM('invoices-subform', 'amount_usd')"),
+                                Map.of("format", "currency")))),
+                Map.of("recordLabelTemplate", "{{order_number}} — {{status}}")));
+
+        // 3. Master-Detail form demonstrating live restricting predicate expression ($parent.id & $parent.min_qty)
+        saveIfMissing(formService, new FormDefinition(
+                "order-predicate-review",
+                "High-Volume Order Review (Predicate)",
+                "Filters embedded OrderItems via live parent predicate order_id == $parent.id && quantity >= $parent.min_qty",
+                DEMO_DATASOURCE_ID,
+                "Orders",
+                false,
+                true,
+                true,
+                List.of(FormColumn.fr(1), FormColumn.fr(1), FormColumn.fr(1)),
+                List.of(FormRow.auto(), FormRow.auto(), FormRow.auto()),
+                List.of(
+                        FormCell.widget(0, 0, readOnly(FormWidget.textInput("order_number", "Order Number"))),
+                        FormCell.widget(0, 1, withProps(
+                                FormWidget.badge("status", "Status"),
+                                Map.of("colorMap", Map.of("OPEN", "#f59e0b", "SHIPPED", "#38bdf8", "CLOSED", "#22c55e")))),
+                        FormCell.widget(0, 2, new FormWidget(
+                                FormWidgetType.NUMBER_INPUT,
+                                null,
+                                "Min Line Qty Filter",
+                                "min_qty",
+                                null,
+                                10,
+                                Boolean.FALSE,
+                                Boolean.FALSE,
+                                Boolean.FALSE,
+                                Boolean.TRUE,
+                                "Adjust threshold to live-filter matching order lines below",
+                                List.of(),
+                                null,
+                                null,
+                                Map.of(),
+                                null)),
+                        FormCell.subform(1, 0, 1, 3, new SubformRef(
+                                "orderitems-subform",
+                                "Qualifying Order Lines (Predicate)",
+                                DEMO_DATASOURCE_ID,
+                                "OrderItems",
+                                Map.of(),
+                                Boolean.FALSE,
+                                Boolean.TRUE,
+                                "TABULAR",
+                                "PREDICATE",
+                                null,
+                                "order_id == $parent.id && quantity >= $parent.min_qty")),
+                        FormCell.widget(2, 0, withProps(
+                                FormWidget.computed("Matching Lines", "SUBFORM_COUNT('orderitems-subform')"),
+                                Map.of("format", "number"))),
+                        FormCell.widget(2, 1, 1, 2, withProps(
+                                FormWidget.computed("Matching Units", "SUBFORM_SUM('orderitems-subform', 'quantity')"),
+                                Map.of("format", "number")))),
+                Map.of("recordLabelTemplate", "{{order_number}} · {{order_type}}")));
+
+        // 4. Finance domain master-detail form
+        saveIfMissing(formService, new FormDefinition(
+                "cost-center-budgets",
+                "Cost Center Budgets (Finance)",
+                "Finance CostCenters with quarterly Budgets subform and live totals",
+                DEMO_FINANCE_DATASOURCE_ID,
+                "CostCenters",
+                false,
+                true,
+                true,
+                List.of(FormColumn.fr(1), FormColumn.fr(1), FormColumn.fr(1)),
+                List.of(FormRow.auto(), FormRow.auto(), FormRow.auto(), FormRow.auto()),
+                List.of(
+                        FormCell.widget(0, 0, required(FormWidget.textInput("code", "Cost Center Code"))),
+                        FormCell.widget(0, 1, 1, 2, required(FormWidget.textInput("name", "Cost Center Name"))),
+                        FormCell.widget(1, 0, required(FormWidget.textInput("department", "Department"))),
+                        FormCell.widget(1, 1, 1, 2, required(FormWidget.textInput("owner", "Owner"))),
+                        FormCell.subform(2, 0, 1, 3, new SubformRef(
+                                "budget-lines-subform",
+                                "Quarterly Budgets (Inbound FK)",
+                                DEMO_FINANCE_DATASOURCE_ID,
+                                "Budgets",
+                                Map.of("id", "cost_center_id"),
+                                Boolean.FALSE,
+                                Boolean.TRUE,
+                                "TABULAR",
+                                "FOREIGN_KEY",
+                                null,
+                                null)),
+                        FormCell.widget(3, 0, withProps(
+                                FormWidget.computed("Total Allocated", "SUBFORM_SUM('budget-lines-subform', 'allocated_usd')"),
+                                Map.of("format", "currency"))),
+                        FormCell.widget(3, 1, withProps(
+                                FormWidget.computed("Total Spent", "SUBFORM_SUM('budget-lines-subform', 'spent_usd')"),
+                                Map.of("format", "currency"))),
+                        FormCell.widget(3, 2, withProps(
+                                FormWidget.computed("Remaining Budget",
+                                        "SUBFORM_SUM('budget-lines-subform', 'allocated_usd') - SUBFORM_SUM('budget-lines-subform', 'spent_usd')"),
+                                Map.of("format", "currency")))),
+                Map.of("recordLabelTemplate", "{{code}} — {{name}}")));
+
+        // 5. Polyglot Code-Behind form bound to Inventory + InventoryFormCodeBehindPlugin
+        saveIfMissing(formService, new FormDefinition(
+                "inventory-manager-cb",
+                "Inventory Manager (Code-Behind)",
+                "Inventory editor with InventoryFormCodeBehindPlugin events, conditional alert, progress bar, and quote endpoint action",
+                DEMO_DATASOURCE_ID,
+                DEMO_TABLE_NAME,
+                false,
+                true,
+                true,
+                List.of(FormColumn.fr(1), FormColumn.fr(1), FormColumn.fr(1)),
+                List.of(FormRow.auto(), FormRow.auto(), FormRow.auto(), FormRow.auto(), FormRow.auto()),
+                List.of(
+                        FormCell.widget(0, 0, required(FormWidget.textInput("sku", "SKU"))),
+                        FormCell.widget(0, 1, required(FormWidget.textInput("name", "Item Name"))),
+                        FormCell.widget(0, 2, FormWidget.textInput("category", "Category").withLookup(staticCategoryLookup)),
+                        FormCell.widget(1, 0, withValidation(
+                                required(FormWidget.numberInput("price", "Unit Price")),
+                                minNumberValidation(0.0, "Price must be >= 0"))),
+                        FormCell.widget(1, 1, withValidation(
+                                required(FormWidget.numberInput("stock", "Stock on Hand")),
+                                minNumberValidation(0.0, "Stock must be >= 0"))),
+                        FormCell.widget(1, 2, FormWidget.select("status", "Status", List.of(
+                                FormWidgetOption.of("Active"),
+                                FormWidgetOption.of("Review"),
+                                FormWidgetOption.of("Discontinued")))),
+                        FormCell.widget(2, 0, FormWidget.progress("stock", "Stock Capacity", 250.0)),
+                        FormCell.widget(2, 1, withProps(
+                                FormWidget.computed("Inventory Value", "price * stock"),
+                                Map.of("format", "currency"))),
+                        FormCell.widget(2, 2, withProps(
+                                FormWidget.badge("status", "Status"),
+                                Map.of("colorMap", Map.of("Active", "#22c55e", "Review", "#f59e0b", "Discontinued", "#ef4444")))),
+                        FormCell.widget(3, 0, 1, 3, withProps(
+                                FormWidget.label("LOW STOCK ALERT — Stock is below 50 units"),
+                                Map.of("visibleWhen", "stock < 50", "color", "#f59e0b", "fontWeight", "600"))),
+                        FormCell.widget(4, 0, withWidgetId(
+                                FormWidget.button("Apply 10% Discount", "CODE_BEHIND"),
+                                "btnApplyDiscount")),
+                        FormCell.widget(4, 1, withWidgetId(
+                                FormWidget.button("Restock +10", "CODE_BEHIND"),
+                                "btnRestock")),
+                        FormCell.widget(4, 2, withProps(
+                                FormWidget.button("Fetch Live Quote", "CALL_ENDPOINT"),
+                                Map.of("endpointPath", "/endpoints/quotes/{{sku}}")))),
+                Map.of("recordLabelTemplate", "{{sku}} — {{name}}"),
+                Map.of(),
+                List.of(),
+                new FormCodeBehindConfig(
+                        true,
+                        "InventoryFormCodeBehindPlugin",
+                        effectiveRuntime,
+                        null,
+                        null,
+                        null,
+                        List.of("FORM_OPEN", "RECORD_CURRENT", "FIELD_CHANGE", "WIDGET_CLICK", "BEFORE_SAVE"),
+                        List.of("price"),
+                        Map.of("discountPct", 10, "restockDelta", 10))));
+
+        // 6. Parametric View form with mutable write target back to inventory.Inventory
+        saveIfMissing(formService, new FormDefinition(
+                "stock-search-view-form",
+                "Stock Search (Parametric View)",
+                "Bound to parametric View inventory-stock-search with inline parameter bar and write target back to Inventory",
+                "views",
+                "inventory-stock-search",
+                false,
+                true,
+                true,
+                List.of(FormColumn.fr(1), FormColumn.fr(1)),
+                List.of(FormRow.auto(), FormRow.auto(), FormRow.auto(), FormRow.auto()),
+                List.of(
+                        FormCell.widget(0, 0, readOnly(FormWidget.textInput("sku", "SKU"))),
+                        FormCell.widget(0, 1, required(FormWidget.textInput("name", "Item Name"))),
+                        FormCell.widget(1, 0, FormWidget.textInput("category", "Category")),
+                        FormCell.widget(1, 1, FormWidget.select("status", "Status", List.of(
+                                FormWidgetOption.of("Active"),
+                                FormWidgetOption.of("Review"),
+                                FormWidgetOption.of("Discontinued")))),
+                        FormCell.widget(2, 0, withValidation(
+                                required(FormWidget.numberInput("price", "Unit Price")),
+                                minNumberValidation(0.0, "Price must be >= 0"))),
+                        FormCell.widget(2, 1, withValidation(
+                                required(FormWidget.numberInput("stock", "Stock")),
+                                minNumberValidation(0.0, "Stock must be >= 0"))),
+                        FormCell.widget(3, 0, 1, 2, withProps(
+                                FormWidget.computed("On-Hand Value", "price * stock"),
+                                Map.of("format", "currency")))),
+                Map.of("recordLabelTemplate", "{{sku}} — {{name}}"),
+                Map.of("min_stock", "20"),
+                List.of(new FormWriteTarget(
+                        "inventory.Inventory",
+                        DEMO_DATASOURCE_ID,
+                        DEMO_TABLE_NAME,
+                        "id",
+                        "id",
+                        Map.of("id", "id", "sku", "sku", "name", "name", "category", "category",
+                                "price", "price", "stock", "stock", "status", "status"),
+                        true,
+                        true,
+                        false,
+                        true)),
+                null));
+
+        // 7. Programmatic datasource form (prog:work-notes / WorkNotes)
+        saveIfMissing(formService, new FormDefinition(
+                "work-notes-form",
+                "Operational Work Notes (Programmatic)",
+                "Form backed by update-able programmatic datasource prog:work-notes / WorkNotes",
+                "prog:work-notes",
+                "WorkNotes",
+                false,
+                true,
+                true,
+                List.of(FormColumn.fr(1), FormColumn.fr(1)),
+                List.of(FormRow.auto(), FormRow.auto(), FormRow.auto()),
+                List.of(
+                        FormCell.widget(0, 0, 1, 2, required(FormWidget.textInput("title", "Note Title"))),
+                        FormCell.widget(1, 0, FormWidget.textInput("owner", "Owner")),
+                        FormCell.widget(1, 1, withProps(
+                                FormWidget.badge("priority", "Priority Badge"),
+                                Map.of("colorMap", Map.of("HIGH", "#ef4444", "MEDIUM", "#f59e0b", "LOW", "#22c55e")))),
+                        FormCell.widget(2, 0, FormWidget.radioGroup("priority", "Priority", List.of(
+                                FormWidgetOption.of("LOW", "Low"),
+                                FormWidgetOption.of("MEDIUM", "Medium"),
+                                FormWidgetOption.of("HIGH", "High")))),
+                        FormCell.widget(2, 1, FormWidget.toggle("completed", "Completed"))),
+                Map.of("recordLabelTemplate", "{{title}} ({{priority}})")));
+
+        // 8. Unbound calculated form with TABLE lookup, sliders, formulas, and CALL_ENDPOINT action
+        saveIfMissing(formService, new FormDefinition(
+                "quick-quote-calculator",
+                "Quick Quote Calculator",
+                "Unbound interactive calculator estimating line quotes and invoking /endpoints/quotes/:sku",
+                null,
+                null,
+                false,
+                true,
+                true,
+                List.of(FormColumn.fr(1), FormColumn.fr(1)),
+                List.of(FormRow.auto(), FormRow.auto(), FormRow.auto(), FormRow.auto()),
+                List.of(
+                        FormCell.widget(0, 0, withDefault(FormWidget.textInput("sku", "SKU"), "SKU-1001")
+                                .withLookup(skuTableLookup)),
+                        FormCell.widget(0, 1, withDefault(FormWidget.numberInput("unit_price", "Est. Unit Price"), 45.0)),
+                        FormCell.widget(1, 0, withDefault(FormWidget.slider("qty", "Quantity", 1.0, 100.0, 1.0), 10)),
+                        FormCell.widget(1, 1, withDefault(FormWidget.slider("discount", "Discount Rate", 0.0, 0.25, 0.05), 0.10)),
+                        FormCell.widget(2, 0, withProps(
+                                FormWidget.computed("Subtotal", "unit_price * qty"),
+                                Map.of("format", "currency"))),
+                        FormCell.widget(2, 1, withProps(
+                                FormWidget.computed("Estimated Net Total", "unit_price * qty * (1 - discount)"),
+                                Map.of("format", "currency"))),
+                        FormCell.widget(3, 0, withProps(
+                                FormWidget.button("Fetch Server Quote", "CALL_ENDPOINT"),
+                                Map.of("endpointPath", "/endpoints/quotes/{{sku}}?qty={{qty}}&discount={{discount}}"))),
+                        FormCell.widget(3, 1, FormWidget.button("Reset", "RESET"))),
+                Map.of()));
+    }
+
+    private static void saveIfMissing(FormService formService, FormDefinition form) {
+        if (formService.findForm(form.id()).isEmpty()) {
+            formService.saveForm(form);
+        }
+    }
+
+    private static FormWidgetValidation minNumberValidation(double min, String message) {
+        return new FormWidgetValidation(null, null, min, null, null, null, null, message);
+    }
+
+    private static FormWidget required(FormWidget w) {
+        return new FormWidget(w.type(), w.widgetId(), w.label(), w.fieldName(), w.placeholder(),
+                w.defaultValue(), Boolean.TRUE, w.readOnly(), w.disabled(), w.visible(), w.tooltip(),
+                w.options(), w.validation(), w.alignment(), w.properties(), w.lookup());
+    }
+
+    private static FormWidget readOnly(FormWidget w) {
+        return new FormWidget(w.type(), w.widgetId(), w.label(), w.fieldName(), w.placeholder(),
+                w.defaultValue(), w.required(), Boolean.TRUE, w.disabled(), w.visible(), w.tooltip(),
+                w.options(), w.validation(), w.alignment(), w.properties(), w.lookup());
+    }
+
+    private static FormWidget withDefault(FormWidget w, Object defaultValue) {
+        return new FormWidget(w.type(), w.widgetId(), w.label(), w.fieldName(), w.placeholder(),
+                defaultValue, w.required(), w.readOnly(), w.disabled(), w.visible(), w.tooltip(),
+                w.options(), w.validation(), w.alignment(), w.properties(), w.lookup());
+    }
+
+    private static FormWidget withValidation(FormWidget w, FormWidgetValidation validation) {
+        return new FormWidget(w.type(), w.widgetId(), w.label(), w.fieldName(), w.placeholder(),
+                w.defaultValue(), w.required(), w.readOnly(), w.disabled(), w.visible(), w.tooltip(),
+                w.options(), validation, w.alignment(), w.properties(), w.lookup());
+    }
+
+    private static FormWidget withWidgetId(FormWidget w, String widgetId) {
+        return new FormWidget(w.type(), widgetId, w.label(), w.fieldName(), w.placeholder(),
+                w.defaultValue(), w.required(), w.readOnly(), w.disabled(), w.visible(), w.tooltip(),
+                w.options(), w.validation(), w.alignment(), w.properties(), w.lookup());
+    }
+
+    private static FormWidget withProps(FormWidget w, Map<String, Object> extraProps) {
+        Map<String, Object> merged = new LinkedHashMap<>(w.properties());
+        if (extraProps != null) {
+            merged.putAll(extraProps);
+        }
+        return w.withPropertiesAndLookup(merged, w.lookup());
     }
 
     public static void seedDemoTypes(DatasheetTypeService typeService) {

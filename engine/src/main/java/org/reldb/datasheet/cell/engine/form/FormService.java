@@ -133,9 +133,7 @@ public class FormService {
                         && cell.subform() != null
                         && cell.subform().formId().equalsIgnoreCase(existing.id())) {
                     SubformRef oldRef = cell.subform();
-                    SubformRef newRef = new SubformRef(
-                            renamed.id(), oldRef.title(), oldRef.datasourceId(), oldRef.tableName(),
-                            oldRef.fieldMappings(), oldRef.readOnly(), oldRef.scrollable(), oldRef.displayMode());
+                    SubformRef newRef = oldRef.withFormId(renamed.id());
                     updatedCells.add(FormCell.subform(
                             cell.row(), cell.column(), cell.effectiveRowSpan(), cell.effectiveColSpan(), newRef));
                     changed = true;
@@ -266,9 +264,7 @@ public class FormService {
                     }
                     if (sfChanged) {
                         formChanged = true;
-                        SubformRef updatedSf = new SubformRef(
-                                sf.formId(), sf.title(), sfDs, sfTbl,
-                                sf.fieldMappings(), sf.readOnly(), sf.scrollable(), sf.displayMode());
+                        SubformRef updatedSf = sf.withTarget(sfDs, sfTbl);
                         nextCells.add(FormCell.subform(
                                 cell.row(), cell.column(), cell.effectiveRowSpan(), cell.effectiveColSpan(), updatedSf));
                         continue;
@@ -1360,6 +1356,9 @@ public class FormService {
         row.put("subformReadOnly", sf != null ? sf.readOnly() : null);
         row.put("subformScrollable", sf != null ? sf.isScrollable() : null);
         row.put("subformDisplayMode", sf != null ? sf.displayMode() : null);
+        row.put("subformLinkMode", sf != null ? sf.linkMode() : null);
+        row.put("subformForeignKeyName", sf != null ? sf.foreignKeyName() : null);
+        row.put("subformPredicate", sf != null ? sf.predicate() : null);
         return row;
     }
 
@@ -1582,10 +1581,25 @@ public class FormService {
         String subformDisplayMode = values.containsKey("subformDisplayMode")
                 ? optString(values, "subformDisplayMode")
                 : (prev != null ? prev.displayMode() : "SINGLE");
+        String subformLinkMode;
+        if (values.containsKey("subformLinkMode")) {
+            subformLinkMode = optString(values, "subformLinkMode");
+        } else if (prev != null && !"NONE".equalsIgnoreCase(prev.linkMode())) {
+            subformLinkMode = prev.linkMode();
+        } else {
+            subformLinkMode = null;
+        }
+        String subformForeignKeyName = values.containsKey("subformForeignKeyName")
+                ? optString(values, "subformForeignKeyName")
+                : (prev != null ? prev.foreignKeyName() : null);
+        String subformPredicate = values.containsKey("subformPredicate")
+                ? optString(values, "subformPredicate")
+                : (prev != null ? prev.predicate() : null);
 
         SubformRef subform = new SubformRef(
                 subformId, subformTitle, subformDsId, subformTable, fieldMappings,
-                subformReadOnly, subformScrollable, subformDisplayMode);
+                subformReadOnly, subformScrollable, subformDisplayMode,
+                subformLinkMode, subformForeignKeyName, subformPredicate);
         return FormCell.subform(rowIndex, colIndex, rowSpan, colSpan, subform);
     }
 
@@ -1623,9 +1637,7 @@ public class FormService {
                             "Form '" + form.id() + "' cell (" + cell.row() + "," + cell.column()
                                     + ") references unknown predefined subform '" + ref.formId() + "'"));
             if (!target.id().equals(ref.formId())) {
-                SubformRef canonicalRef = new SubformRef(
-                        target.id(), ref.title(), ref.datasourceId(), ref.tableName(),
-                        ref.fieldMappings(), ref.readOnly(), ref.scrollable(), ref.displayMode());
+                SubformRef canonicalRef = ref.withFormId(target.id());
                 updatedCells.add(FormCell.subform(
                         cell.row(), cell.column(), cell.effectiveRowSpan(), cell.effectiveColSpan(), canonicalRef));
                 modified = true;

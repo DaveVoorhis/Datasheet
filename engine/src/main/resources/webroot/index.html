@@ -1658,7 +1658,7 @@
                 <div class="form-hint">Updates subform references in other forms automatically.</div>
             </div>
 
-            <div id="form-editor-visual-pane">
+            <div id="form-editor-visual-pane" class="form-editor-mode-pane">
                 <div class="form-grid-3">
                     <label class="form-field">
                         <span>Form ID</span>
@@ -1698,7 +1698,7 @@
                             <select id="form-editor-table"></select>
                         </label>
                     </div>
-                    <div id="form-editor-view-options" class="hidden" style="margin-top:8px; padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:rgba(15, 23, 42, 0.35);">
+                    <div id="form-editor-view-options" class="hidden" style="padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:rgba(15, 23, 42, 0.35);">
                         <div class="subpanel-header-row" style="margin-bottom:6px;">
                             <span class="ds-section-label">View Binding &amp; Parameters</span>
                             <span id="form-editor-view-summary" class="form-hint"></span>
@@ -1708,7 +1708,7 @@
                             <textarea id="form-editor-view-params" class="form-code-textarea" rows="2" spellcheck="false" placeholder="category: Electronics"></textarea>
                         </label>
                     </div>
-                    <details id="form-editor-write-targets-details" class="form-inspector-details hidden" style="margin-top:8px;">
+                    <details id="form-editor-write-targets-details" class="form-inspector-details hidden">
                         <summary>View Write Targets (Mutable Datasources)</summary>
                         <div class="form-details-body">
                             <div class="subpanel-header-row" style="margin-bottom:0;">
@@ -1721,7 +1721,7 @@
                             <div id="form-editor-write-targets-list" class="form-write-targets-list"></div>
                         </div>
                     </details>
-                    <div class="form-grid-3" style="margin-top:8px;">
+                    <div class="form-grid-3">
                         <label class="form-check">
                             <input id="form-editor-readonly" type="checkbox">
                             <span>Read-only form</span>
@@ -1735,7 +1735,7 @@
                             <span>Enable sorting</span>
                         </label>
                     </div>
-                    <details id="form-editor-style-details" class="form-inspector-details" style="margin-top:8px;">
+                    <details id="form-editor-style-details" class="form-inspector-details">
                         <summary>Appearance &amp; Record Display</summary>
                         <div class="form-grid-4" style="margin-top:6px;">
                             <label class="form-field">
@@ -1756,7 +1756,7 @@
                             </label>
                         </div>
                     </details>
-                    <details id="form-editor-codebehind-details" class="form-inspector-details" style="margin-top:8px;">
+                    <details id="form-editor-codebehind-details" class="form-inspector-details">
                         <summary>Code-Behind Form</summary>
                         <div class="form-details-body">
                             <div class="subpanel-header-row" style="margin-bottom:0;">
@@ -1861,7 +1861,7 @@
                 </div>
             </div>
 
-            <div id="form-editor-preview-pane" class="hidden">
+            <div id="form-editor-preview-pane" class="form-editor-mode-pane hidden">
                 <div class="form-preview-banner">
                     <span class="form-hint">Interactive preview — test layout, formulas, conditional rules, lookups, and validation before saving.</span>
                     <button id="form-editor-preview-refresh-btn" type="button" class="btn-mini">Reset Preview Data</button>
@@ -1869,7 +1869,7 @@
                 <div id="form-editor-preview-host" class="form-editor-preview-host"></div>
             </div>
 
-            <div id="form-editor-json-pane" class="hidden">
+            <div id="form-editor-json-pane" class="form-editor-mode-pane hidden">
                 <label class="form-field">
                     <span>FormDefinition JSON</span>
                     <textarea id="form-editor-json-textarea" class="spec-textarea" rows="18" spellcheck="false"></textarea>

@@ -6494,6 +6494,127 @@ td.cell-readonly-string {
     background: rgba(15, 23, 42, 0.35);
 }
 
+#form-editor-panel .modal-form {
+    gap: 10px;
+}
+
+.form-editor-mode-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.form-editor-mode-pane .subpanel > .subpanel-header-row,
+.form-editor-mode-pane .form-editor-palette,
+.form-editor-mode-pane .form-sheet-track-bar,
+.form-editor-mode-pane .form-preview-banner {
+    margin-bottom: 0;
+}
+
+.form-subform-restriction-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: rgba(15, 23, 42, 0.28);
+}
+
+.form-subform-restriction-box [data-sf-panel] {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.form-subform-link-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    color: #bae6fd;
+    max-width: 240px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.form-subform-mapping-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.form-subform-mapping-row {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr auto;
+    gap: 6px;
+    align-items: center;
+}
+
+.form-subform-mapping-row input {
+    min-width: 0;
+}
+
+.form-subform-map-arrow {
+    color: var(--muted);
+    font-size: 12px;
+    user-select: none;
+}
+
+.form-subform-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 4px;
+}
+
+.form-subform-chip {
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 2px 8px;
+    font-size: 11px;
+    background: var(--bg);
+    color: var(--text);
+    cursor: pointer;
+}
+
+.form-subform-chip.is-parent {
+    border-color: rgba(56, 189, 248, 0.45);
+    color: #bae6fd;
+}
+
+.form-subform-chip.is-child {
+    border-color: rgba(168, 85, 247, 0.45);
+    color: #e9d5ff;
+}
+
+.form-subform-chip:hover {
+    filter: brightness(1.15);
+}
+
+.form-subform-test-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-top: 4px;
+    border-top: 1px solid var(--border);
+}
+
+.form-subform-test-result {
+    font-size: 12px;
+}
+
+.form-subform-test-result.inline-status {
+    padding: 3px 8px;
+}
+
 @media print {
     .sidebar,
     .sidebar-resizer,

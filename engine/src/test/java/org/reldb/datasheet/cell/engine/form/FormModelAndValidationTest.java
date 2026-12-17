@@ -498,4 +498,79 @@ class FormModelAndValidationTest {
         assertEquals(2, service.renameViewReferences("inventory-summary", "inventory-overview"));
         assertEquals("inventory-overview", service.getForm(saved.id()).tableName());
     }
+
+    @Test
+    void subformRefSupportsAndPersistsForeignKeyMappingAndPredicateModes() throws Exception {
+        FormCatalog catalog = new FormCatalog();
+        FormService service = new FormService(catalog);
+
+        SubformRef noneRef = SubformRef.of("child-a");
+        assertEquals("NONE", noneRef.linkMode());
+        assertFalse(noneRef.hasRestriction());
+
+        SubformRef inferredMapRef = SubformRef.of("child-a", Map.of("id", "order_id"));
+        assertEquals("FIELD_MAPPING", inferredMapRef.linkMode());
+        assertTrue(inferredMapRef.isFieldMappingLinked());
+        assertTrue(inferredMapRef.hasRestriction());
+
+        SubformRef fkRef = SubformRef.foreignKey("child-fk", "fk_order", Map.of("id", "order_id"), "TABULAR");
+        assertEquals("FOREIGN_KEY", fkRef.linkMode());
+        assertTrue(fkRef.isForeignKeyLinked());
+        assertEquals("fk_order", fkRef.foreignKeyName());
+
+        SubformRef predRef = SubformRef.predicate(
+                "child-pred",
+                "order_id == $parent.id && quantity >= $parent.min_qty",
+                "TABULAR");
+        assertEquals("PREDICATE", predRef.linkMode());
+        assertTrue(predRef.isPredicateLinked());
+        assertEquals("order_id == $parent.id && quantity >= $parent.min_qty", predRef.predicate());
+
+        SubformRef renamedRef = predRef.withFormId("child-pred-v2").withTarget("inventory", "OrderItems");
+        assertEquals("child-pred-v2", renamedRef.formId());
+        assertEquals("PREDICATE", renamedRef.linkMode());
+        assertEquals("inventory", renamedRef.datasourceId());
+        assertEquals("OrderItems", renamedRef.tableName());
+
+        assertThrows(IllegalArgumentException.class, () ->
+                new SubformRef("child-a", null, null, null, Map.of(), null, true, "SINGLE", "BAD_MODE", null, null));
+        assertThrows(IllegalArgumentException.class, () ->
+                SubformRef.predicate("child-a", "quantity >= ", "SINGLE"));
+
+        FormDefinition childFkForm = new FormDefinition(
+                "child-fk", "Child FK", null, "inventory", "OrderItems", false,
+                List.of(FormColumn.fr(1)), List.of(FormRow.auto()),
+                List.of(FormCell.widget(0, 0, FormWidget.numberInput("quantity", "Quantity"))),
+                Map.of());
+        FormDefinition childPredForm = new FormDefinition(
+                "child-pred", "Child Pred", null, "inventory", "OrderItems", false,
+                List.of(FormColumn.fr(1)), List.of(FormRow.auto()),
+                List.of(FormCell.widget(0, 0, FormWidget.numberInput("quantity", "Quantity"))),
+                Map.of());
+        service.saveForm(childFkForm);
+        service.saveForm(childPredForm);
+
+        FormDefinition master = new FormDefinition(
+                "master-modes", "Master Modes", null, "inventory", "Orders", false,
+                List.of(FormColumn.fr(1)), List.of(FormRow.auto(), FormRow.auto()),
+                List.of(
+                        FormCell.subform(0, 0, fkRef),
+                        FormCell.subform(1, 0, predRef)),
+                Map.of());
+        FormDefinition savedMaster = service.saveForm(master);
+
+        String json = JsonSupport.MAPPER.writeValueAsString(savedMaster);
+        FormDefinition parsed = JsonSupport.MAPPER.readValue(json, FormDefinition.class);
+        assertEquals("FOREIGN_KEY", parsed.getCell(0, 0).subform().linkMode());
+        assertEquals("fk_order", parsed.getCell(0, 0).subform().foreignKeyName());
+        assertEquals("PREDICATE", parsed.getCell(1, 0).subform().linkMode());
+        assertEquals("order_id == $parent.id && quantity >= $parent.min_qty", parsed.getCell(1, 0).subform().predicate());
+
+        service.renameForm("child-pred", "child-pred-renamed");
+        FormDefinition afterRename = service.getForm("master-modes");
+        assertEquals("child-pred-renamed", afterRename.getCell(1, 0).subform().formId());
+        assertEquals("PREDICATE", afterRename.getCell(1, 0).subform().linkMode());
+        assertEquals("order_id == $parent.id && quantity >= $parent.min_qty",
+                afterRename.getCell(1, 0).subform().predicate());
+    }
 }

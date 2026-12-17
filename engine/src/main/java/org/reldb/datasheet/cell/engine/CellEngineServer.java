@@ -29,6 +29,7 @@ import org.reldb.datasheet.cell.engine.form.FormCatalog;
 import org.reldb.datasheet.cell.engine.form.FormCodeBehindService;
 import org.reldb.datasheet.cell.engine.form.FormService;
 import org.reldb.datasheet.cell.engine.form.FormViewWriteService;
+import org.reldb.datasheet.cell.engine.form.SubformQueryService;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.iam.IamService;
 import org.reldb.datasheet.cell.engine.lookup.LookupRegistry;
@@ -123,6 +124,8 @@ public class CellEngineServer implements AutoCloseable {
     private final FormCodeBehindService formCodeBehindService;
     @Getter
     private final FormViewWriteService formViewWriteService;
+    @Getter
+    private final SubformQueryService subformQueryService;
     @Getter
     private final ExposedResourceService exposedResourceService;
     @Getter
@@ -244,6 +247,10 @@ public class CellEngineServer implements AutoCloseable {
         this.formViewWriteService = new FormViewWriteService(
                 formService, formCodeBehindService, derivedCatalog, derivedDataService,
                 providerRegistry, mutationService, lookupService, iamService);
+        this.subformQueryService = new SubformQueryService(
+                formService, formViewWriteService, derivedCatalog, derivedDataService,
+                providerRegistry, lookupService, iamService);
+        this.subformQueryService.setTypeService(typeService);
 
         this.endpointRegistry = new EndpointRegistry();
         SqlTemplateExecutor sqlTemplateExecutor = new SqlTemplateExecutor(dataService);
@@ -304,6 +311,7 @@ public class CellEngineServer implements AutoCloseable {
         this.mcpService.setFormService(formService);
         this.mcpService.setFormCodeBehindService(formCodeBehindService);
         this.mcpService.setFormViewWriteService(formViewWriteService);
+        this.mcpService.setSubformQueryService(subformQueryService);
     }
 
     public void setOnAllFrontendsClosed(Runnable onAllFrontendsClosed) {
@@ -333,6 +341,7 @@ public class CellEngineServer implements AutoCloseable {
         cellRouter.setFormService(formService);
         cellRouter.setFormCodeBehindService(formCodeBehindService);
         cellRouter.setFormViewWriteService(formViewWriteService);
+        cellRouter.setSubformQueryService(subformQueryService);
         cellRouter.setTypeService(typeService);
         cellRouter.setSqlSessionManager(sqlSessionManager);
         cellRouter.setFrontendTracker(frontendSessionTracker);

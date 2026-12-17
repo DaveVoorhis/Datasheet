@@ -410,6 +410,81 @@ class McpServerIntegrationTest {
             assertFalse(deletedRec.path("isError").asBoolean(), deletedRec.toPrettyString());
             assertEquals("deleted", deletedRec.path("structuredContent").path("status").asText());
 
+            JsonNode relTables = callTool(http, mcpA, null, 711, "manage_form", Map.of(
+                    "action", "related_tables",
+                    "datasourceId", "inventory",
+                    "tableName", "Orders"));
+            assertFalse(relTables.path("isError").asBoolean(), relTables.toPrettyString());
+            assertTrue(relTables.path("structuredContent").path("relatedTables").toString().contains("OrderItems"));
+            assertTrue(relTables.path("structuredContent").path("referencedTables").toString().contains("Locations"));
+
+            JsonNode createSubForm = callTool(http, mcpA, null, 712, "manage_form", Map.of(
+                    "action", "create",
+                    "definition", Map.of(
+                            "id", "mcp-orderitems-sub",
+                            "title", "MCP OrderItems",
+                            "datasourceId", "inventory",
+                            "tableName", "OrderItems",
+                            "columns", java.util.List.of(Map.of("width", 1, "unit", "FR")),
+                            "rows", java.util.List.of(Map.of("unit", "AUTO")),
+                            "cells", java.util.List.of())));
+            assertFalse(createSubForm.path("isError").asBoolean(), createSubForm.toPrettyString());
+
+            JsonNode qFk = callTool(http, mcpA, null, 713, "manage_form", Map.of(
+                    "action", "query_subform",
+                    "parentDatasourceId", "inventory",
+                    "parentTableName", "Orders",
+                    "subform", Map.of(
+                            "formId", "mcp-orderitems-sub",
+                            "linkMode", "FOREIGN_KEY",
+                            "displayMode", "TABULAR"),
+                    "parentValues", Map.of("id", 1)));
+            assertFalse(qFk.path("isError").asBoolean(), qFk.toPrettyString());
+            assertEquals("FOREIGN_KEY", qFk.path("structuredContent").path("linkMode").asText());
+            assertEquals(2, qFk.path("structuredContent").path("rows").size());
+
+            JsonNode qPred = callTool(http, mcpA, null, 714, "manage_form", Map.of(
+                    "action", "query_subform",
+                    "parentDatasourceId", "inventory",
+                    "parentTableName", "Orders",
+                    "subform", Map.of(
+                            "formId", "mcp-orderitems-sub",
+                            "linkMode", "PREDICATE",
+                            "predicate", "order_id == $parent.id && quantity >= 25",
+                            "displayMode", "TABULAR"),
+                    "parentValues", Map.of("id", 1)));
+            assertFalse(qPred.path("isError").asBoolean(), qPred.toPrettyString());
+            assertEquals("PREDICATE", qPred.path("structuredContent").path("linkMode").asText());
+            assertEquals(1, qPred.path("structuredContent").path("rows").size());
+            assertEquals(50, qPred.path("structuredContent").path("rows").get(0).path("quantity").asInt());
+
+            JsonNode createLocSubForm = callTool(http, mcpA, null, 715, "manage_form", Map.of(
+                    "action", "create",
+                    "definition", Map.of(
+                            "id", "mcp-locations-sub",
+                            "title", "MCP Locations",
+                            "datasourceId", "inventory",
+                            "tableName", "Locations",
+                            "columns", java.util.List.of(Map.of("width", 1, "unit", "FR")),
+                            "rows", java.util.List.of(Map.of("unit", "AUTO")),
+                            "cells", java.util.List.of())));
+            assertFalse(createLocSubForm.path("isError").asBoolean(), createLocSubForm.toPrettyString());
+
+            JsonNode qMap = callTool(http, mcpA, null, 716, "manage_form", Map.of(
+                    "action", "query_subform",
+                    "parentDatasourceId", "inventory",
+                    "parentTableName", "Orders",
+                    "subform", Map.of(
+                            "formId", "mcp-locations-sub",
+                            "linkMode", "FIELD_MAPPING",
+                            "fieldMappings", Map.of("location_id", "id"),
+                            "displayMode", "SINGLE"),
+                    "parentValues", Map.of("location_id", 2)));
+            assertFalse(qMap.path("isError").asBoolean(), qMap.toPrettyString());
+            assertEquals("FIELD_MAPPING", qMap.path("structuredContent").path("linkMode").asText());
+            assertEquals(1, qMap.path("structuredContent").path("rows").size());
+            assertEquals(2, qMap.path("structuredContent").path("rows").get(0).path("id").asInt());
+
             // 4. Legacy HTTP+SSE transport (/mcp/sse + /mcp/messages)
             CompletableFuture<String> endpointFuture = new CompletableFuture<>();
             CompletableFuture<String> messageFuture = new CompletableFuture<>();

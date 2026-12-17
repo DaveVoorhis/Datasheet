@@ -61,6 +61,8 @@ import org.reldb.datasheet.cell.engine.form.FormSchemas;
 import org.reldb.datasheet.cell.engine.form.FormService;
 import org.reldb.datasheet.cell.engine.form.FormViewWriteService;
 import org.reldb.datasheet.cell.engine.form.FormWriteTarget;
+import org.reldb.datasheet.cell.engine.form.SubformQueryService;
+import org.reldb.datasheet.cell.engine.form.SubformRef;
 import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.iam.IamContext;
@@ -112,7 +114,6 @@ import org.reldb.datasheet.cell.sdk.DatasheetType;
 import org.reldb.datasheet.cell.sdk.DatasheetTypeDefinition;
 import org.reldb.datasheet.cell.sdk.DatasheetTypeResponse;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
-import org.reldb.datasheet.cell.sdk.ForeignKeyMetadata;
 import org.reldb.datasheet.cell.sdk.FormEventRequest;
 import org.reldb.datasheet.cell.sdk.FormEventResponse;
 import org.reldb.datasheet.cell.sdk.LookupOption;
@@ -201,6 +202,8 @@ public class CellRouter {
     private volatile FormCodeBehindService formCodeBehindService;
     @Setter
     private volatile FormViewWriteService formViewWriteService;
+    @Setter
+    private volatile SubformQueryService subformQueryService;
     @Setter
     private volatile DatasheetTypeService typeService;
     @Setter
@@ -447,6 +450,7 @@ public class CellRouter {
         router.post("/api/v1/forms").blockingHandler(blocking(this::handleCreateForm), false);
         router.post("/api/v1/forms/generate").blockingHandler(blocking(this::handleGenerateForm), false);
         router.get("/api/v1/forms/related-tables").blockingHandler(blocking(this::handleFormRelatedTables), false);
+        router.post("/api/v1/forms/subforms/query").blockingHandler(blocking(this::handleQuerySubform), false);
         router.get("/api/v1/forms/code-behind/plugins").blockingHandler(blocking(this::handleListFormCodeBehindPlugins), false);
         router.get("/api/v1/forms/view-write-targets").blockingHandler(blocking(this::handleSuggestFormViewWriteTargets), false);
         router.get("/api/v1/forms/tables").blockingHandler(blocking(this::handleListFormCatalogTables), false);
@@ -468,6 +472,7 @@ public class CellRouter {
         router.post("/api/v1/forms/:id/code-behind/scaffold").blockingHandler(blocking(this::handleScaffoldFormCodeBehind), false);
         router.post("/api/v1/forms/:id/records/save").blockingHandler(blocking(this::handleSaveFormRecord), false);
         router.post("/api/v1/forms/:id/records/delete").blockingHandler(blocking(this::handleDeleteFormRecord), false);
+        router.post("/api/v1/forms/:id/subforms/query").blockingHandler(blocking(this::handleQuerySubform), false);
         router.get("/api/v1/forms/:id/tables").blockingHandler(blocking(this::handleListPerFormTables), false);
         router.get("/api/v1/forms/:id/tables/:table/schema").blockingHandler(blocking(this::handlePerFormSchema), false);
         router.get("/api/v1/forms/:id/tables/:table/rows").blockingHandler(blocking(this::handleListPerFormRows), false);
@@ -5530,46 +5535,67 @@ public class CellRouter {
             JsonSupport.sendError(ctx, 400, "Query parameters 'datasourceId' and 'tableName' are required");
             return;
         }
+        if (subformQueryService == null) {
+            JsonSupport.sendError(ctx, 503, "SubformQueryService unavailable");
+            return;
+        }
         try {
-            iamService.requireTablePermission(dsId, tableName, "read");
-            GridDataProvider provider = providerRegistry.resolve(dsId);
-            String canonicalDs = provider.canonicalizeDatasourceId(dsId);
-            List<Map<String, Object>> related = new ArrayList<>();
-            for (String candidate : provider.listTables(canonicalDs)) {
-                if (candidate.equalsIgnoreCase(tableName)) {
-                    continue;
-                }
-                try {
-                    TableMetadata childSchema = enrichSchema(provider.inspectTable(canonicalDs, candidate));
-                    for (ForeignKeyMetadata fk : childSchema.foreignKeys()) {
-                        if (fk.referencedTable() != null
-                                && fk.referencedTable().equalsIgnoreCase(tableName)
-                                && !fk.columns().isEmpty()
-                                && !fk.referencedColumns().isEmpty()) {
-                            Map<String, String> fieldMappings = new LinkedHashMap<>();
-                            int pairCount = Math.min(fk.columns().size(), fk.referencedColumns().size());
-                            for (int i = 0; i < pairCount; i++) {
-                                fieldMappings.put(fk.referencedColumns().get(i), fk.columns().get(i));
-                            }
-                            Map<String, Object> item = new LinkedHashMap<>();
-                            item.put("datasourceId", canonicalDs);
-                            item.put("tableName", childSchema.tableName());
-                            item.put("foreignKeyName", fk.name());
-                            item.put("parentColumn", fk.referencedColumns().getFirst());
-                            item.put("childColumn", fk.columns().getFirst());
-                            item.put("fieldMappings", fieldMappings);
-                            related.add(item);
-                        }
-                    }
-                } catch (Exception ignored) {
-                    // Skip tables that cannot be inspected (e.g., restricted or parameterized)
-                }
-            }
-            JsonSupport.sendJson(ctx, 200, Map.of("relatedTables", related));
+            String childDsId = ctx.queryParams().get("childDatasourceId");
+            String childTable = ctx.queryParams().get("childTableName");
+            JsonSupport.sendJson(ctx, 200, subformQueryService.discoverRelationships(dsId, tableName, childDsId, childTable));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleQuerySubform(RoutingContext ctx) {
+        if (subformQueryService == null) {
+            JsonSupport.sendError(ctx, 503, "SubformQueryService unavailable");
+            return;
+        }
+        try {
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String parentFormId = ctx.pathParam("id");
+            if (parentFormId == null || parentFormId.isBlank()) {
+                parentFormId = textOrNull(body, "parentFormId");
+            }
+            String parentDsId = textOrNull(body, "parentDatasourceId");
+            String parentTable = textOrNull(body, "parentTableName");
+            SubformRef subform = (body.has("subform") && body.get("subform").isObject())
+                    ? JsonSupport.MAPPER.treeToValue(body.get("subform"), SubformRef.class)
+                    : null;
+            String subformFormId = firstText(body, "subformFormId", "subformId");
+            Integer rowIndex = body.has("rowIndex") && body.get("rowIndex").isNumber()
+                    ? body.get("rowIndex").asInt()
+                    : null;
+            Integer colIndex = body.has("columnIndex") && body.get("columnIndex").isNumber()
+                    ? body.get("columnIndex").asInt()
+                    : null;
+            Map<String, Object> parentValues = (body.has("parentValues") && body.get("parentValues").isObject())
+                    ? JsonSupport.MAPPER.convertValue(body.get("parentValues"), new TypeReference<>() {})
+                    : Map.of();
+            boolean isNewParent = body.path("isNewParent").asBoolean(false);
+            int limit = body.has("limit") && body.get("limit").isNumber() ? body.get("limit").asInt(200) : 200;
+            int offset = body.has("offset") && body.get("offset").isNumber() ? body.get("offset").asInt(0) : 0;
+
+            SubformQueryService.QuerySubformRequest req = new SubformQueryService.QuerySubformRequest(
+                    parentFormId, parentDsId, parentTable, subform, subformFormId,
+                    rowIndex, colIndex, parentValues, isNewParent, limit, offset);
+            JsonSupport.sendJson(ctx, 200, subformQueryService.querySubformRows(req));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            Throwable root = e.getCause() != null ? e.getCause() : e;
+            JsonSupport.sendError(ctx, 400, root.getMessage());
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (MissingViewParametersException e) {
+            sendMissingViewParametersError(ctx, e);
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown form") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }

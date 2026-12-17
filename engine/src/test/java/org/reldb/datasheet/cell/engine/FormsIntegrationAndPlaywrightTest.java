@@ -55,10 +55,13 @@ class FormsIntegrationAndPlaywrightTest {
 
     @Test
     void formsPersistAcrossRestartAndExposeDatasourceRestRoutes(@TempDir Path tempDir) throws Exception {
+        int baselineFormCount;
         try (CellEngineServer server = new CellEngineServer(new CellConfig("form-cell", "127.0.0.1", 0, tempDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
+            baselineFormCount = getJson(http, baseUrl + "/api/v1/forms").path("forms").size();
+            assertTrue(baselineFormCount >= 11, "Expected seeded demo forms, got " + baselineFormCount);
 
             // Create predefined subform via /api/v1/forms/tables/Forms/rows
             HttpResponse<String> createSub = postJson(http, baseUrl + "/api/v1/forms/tables/Forms/rows", Map.of(
@@ -103,7 +106,7 @@ class FormsIntegrationAndPlaywrightTest {
 
             // Verify /api/v1/cell/info and cell:system/Datasources include forms
             JsonNode info = getJson(http, baseUrl + "/api/v1/cell/info");
-            assertEquals(2, info.path("forms").size());
+            assertEquals(baselineFormCount + 2, info.path("forms").size());
 
             HttpResponse<String> sysDs = http.send(
                     HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/system/tables/Datasources/rows")).GET().build(),
@@ -119,7 +122,7 @@ class FormsIntegrationAndPlaywrightTest {
             String baseUrl = "http://127.0.0.1:" + restarted.getActualPort();
 
             JsonNode formsList = getJson(http, baseUrl + "/api/v1/forms");
-            assertEquals(2, formsList.path("forms").size());
+            assertEquals(baselineFormCount + 2, formsList.path("forms").size());
 
             JsonNode cells = getJson(http, baseUrl + "/api/v1/forms/item-editor/tables/Cells/rows");
             assertEquals(3, cells.path("rows").size());
@@ -154,7 +157,10 @@ class FormsIntegrationAndPlaywrightTest {
             assertThat(formsTitle).hasText("Forms");
             Locator formsToggle = page.locator(".nav-section-toggle[data-section-key=\"forms\"]");
             assertThat(formsToggle).hasAttribute("aria-expanded", "true");
-            assertThat(page.locator("#forms-nav")).containsText("No forms");
+            assertThat(page.locator("#forms-nav .nav-item[data-nav-key=\"forms:order-entry-master-detail\"]")).containsText("SUB");
+            assertThat(page.locator("#forms-nav .nav-item[data-nav-key=\"forms:inventory-manager-cb\"]")).containsText("CB");
+            assertThat(page.locator("#forms-nav .nav-item[data-nav-key=\"forms:location-detail-subform\"]")).containsText("RO");
+            assertThat(page.locator("#forms-nav .nav-item[data-nav-key=\"forms:quick-quote-calculator\"]")).containsText("UNBOUND");
 
             formsToggle.click();
             assertThat(formsToggle).hasAttribute("aria-expanded", "false");
@@ -342,11 +348,21 @@ class FormsIntegrationAndPlaywrightTest {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
-            // 1. Discover related child tables for inventory / Orders -> finds OrderItems
+            // 1. Discover related tables for inventory / Orders -> inbound OrderItems and outbound Locations
             JsonNode rel = getJson(http, baseUrl + "/api/v1/forms/related-tables?datasourceId=inventory&tableName=Orders");
             assertEquals(1, rel.path("relatedTables").size());
             assertEquals("OrderItems", rel.path("relatedTables").get(0).path("tableName").asText());
             assertEquals("order_id", rel.path("relatedTables").get(0).path("fieldMappings").path("id").asText());
+            assertEquals("CHILD_REFERENCES_PARENT", rel.path("relatedTables").get(0).path("direction").asText());
+            assertEquals(2, rel.path("referencedTables").size());
+            assertTrue(rel.path("referencedTables").toString().contains("Locations"));
+            assertTrue(rel.path("referencedTables").toString().contains("Suppliers"));
+            assertEquals("id", java.util.stream.StreamSupport.stream(rel.path("referencedTables").spliterator(), false)
+                    .filter(n -> "Locations".equals(n.path("tableName").asText()))
+                    .findFirst().orElseThrow()
+                    .path("fieldMappings").path("location_id").asText());
+            assertEquals("PARENT_REFERENCES_CHILD", rel.path("referencedTables").get(0).path("direction").asText());
+            assertEquals(3, rel.path("relationships").size());
 
             // 2. Generate form preview (save=false) then save=true
             HttpResponse<String> genPreview = postJson(http, baseUrl + "/api/v1/forms/generate", Map.of(
@@ -725,13 +741,13 @@ class FormsIntegrationAndPlaywrightTest {
             assertEquals("Precision Caliper\nLine Two", invAfterPopupSave.path("rows").get(0).path("name").asText());
             assertEquals("Line S1\nLine S2", invAfterPopupSave.path("rows").get(0).path("status").asText());
 
-            // --- Verify Item 2: Parametric View Form with Write Targets ---
+            // --- Verify Item 2: Parametric View Form with Write Targets & inline parameter entry (Bug #1) ---
             page.locator("#forms-nav .nav-item[data-nav-key=\"forms:view-stock-form\"]").click();
-            assertThat(page.locator("#view-params-modal")).isVisible();
-            page.locator("#view-params-fields input[data-param-name=\"min_stock\"]").fill("10");
-            page.locator("#view-params-submit").click();
             assertThat(page.locator("#view-params-modal")).not().isVisible();
             assertThat(page.locator("#form-view-params-bar")).isVisible();
+            assertThat(page.locator("#form-runtime-status")).containsText("Enter required View parameters above");
+            page.locator("#form-view-params-bar [data-param-name=\"min_stock\"]").fill("10");
+            page.locator("#form-view-params-apply-btn").click();
             assertThat(page.locator("#form-runtime-view")).containsText("Record 1 of");
 
             Locator priceCellInput = page.locator("#form-runtime-view .form-grid-cell[data-row=\"4\"][data-col=\"1\"] input");
@@ -740,6 +756,15 @@ class FormsIntegrationAndPlaywrightTest {
             assertThat(page.locator("#form-runtime-status")).containsText("Record saved.");
             JsonNode invAfterViewSave = getJson(http, baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows?filterColumn=id&filter=1");
             assertEquals(49.5, invAfterViewSave.path("rows").get(0).path("price").asDouble(), 0.01);
+
+            // Manual Parameters... button still opens the modal on demand and updates loaded records
+            String posBeforeModal = page.locator("#form-runtime-toolbar-wrap .form-hint").innerText();
+            page.locator("#form-view-params-modal-btn").click();
+            assertThat(page.locator("#view-params-modal")).isVisible();
+            page.locator("#view-params-fields input[data-param-name=\"min_stock\"]").fill("100");
+            page.locator("#view-params-submit").click();
+            assertThat(page.locator("#view-params-modal")).not().isVisible();
+            assertThat(page.locator("#form-runtime-toolbar-wrap .form-hint")).not().hasText(posBeforeModal);
 
             // --- Verify Item 1: Polyglot Code-Behind Form in Browser UI & Designer ---
             Locator uiCbNav = page.locator("#forms-nav .nav-item[data-nav-key=\"forms:ui-cb-form\"]");
@@ -760,6 +785,23 @@ class FormsIntegrationAndPlaywrightTest {
 
             page.locator("header.toolbar #edit-form-btn").click();
             assertThat(page.locator("#form-editor-panel")).isVisible();
+
+            // Verify Bug #2: spacing between panels inside the form editor modal
+            BoundingBox renameBox = page.locator("#form-editor-rename-wrap").boundingBox();
+            BoundingBox topMetaBox = page.locator("#form-editor-visual-pane > .form-grid-3").boundingBox();
+            BoundingBox bindingSubpanelBox = page.locator("#form-editor-visual-pane > .subpanel").nth(0).boundingBox();
+            BoundingBox designerSubpanelBox = page.locator("#form-editor-visual-pane > .subpanel").nth(1).boundingBox();
+            assertNotNull(renameBox);
+            assertNotNull(topMetaBox);
+            assertNotNull(bindingSubpanelBox);
+            assertNotNull(designerSubpanelBox);
+            assertTrue(topMetaBox.y - (renameBox.y + renameBox.height) >= 8.0,
+                    "Expected gap below rename panel, got " + (topMetaBox.y - (renameBox.y + renameBox.height)));
+            assertTrue(bindingSubpanelBox.y - (topMetaBox.y + topMetaBox.height) >= 8.0,
+                    "Expected gap above binding panel, got " + (bindingSubpanelBox.y - (topMetaBox.y + topMetaBox.height)));
+            assertTrue(designerSubpanelBox.y - (bindingSubpanelBox.y + bindingSubpanelBox.height) >= 8.0,
+                    "Expected gap between subpanels, got " + (designerSubpanelBox.y - (bindingSubpanelBox.y + bindingSubpanelBox.height)));
+
             assertThat(page.locator("#form-editor-codebehind-details > summary")).hasText("Code-Behind Form");
             if (page.locator("#form-editor-codebehind-details[open]").count() == 0) {
                 page.locator("#form-editor-codebehind-details > summary").click();
@@ -793,6 +835,315 @@ class FormsIntegrationAndPlaywrightTest {
             assertThat(page.locator("#form-editor-cb-events input[data-cb-event=\"WIDGET_CLICK\"]")).isChecked();
             assertThat(page.locator("#form-editor-cb-events input[data-cb-event=\"FORM_OPEN\"]")).not().isChecked();
             assertThat(page.locator("#form-editor-cb-fields input[data-cb-field=\"price\"]")).isChecked();
+
+            assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+        }
+    }
+
+    @Test
+    void masterDetailSubformRestrictionModesRestAndPlaywrightUi(@TempDir Path tempDir) throws Exception {
+        CellConfig config = new CellConfig("subform-modes-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (CellEngineServer server = new CellEngineServer(config);
+             BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 900));
+             HttpClient http = HttpClient.newHttpClient()) {
+            server.start();
+            String baseUrl = "http://127.0.0.1:" + server.getActualPort();
+
+            // 1. Setup child subforms (SQLite OrderItems, SQLite Locations, and parametric SQL View)
+            assertEquals(201, postJson(http, baseUrl + "/api/v1/forms/generate", Map.of(
+                    "id", "md-orderitems-sub",
+                    "title", "Order Items",
+                    "datasourceId", "inventory",
+                    "tableName", "OrderItems",
+                    "layout", "COMPACT_2COL",
+                    "save", true)).statusCode());
+            assertEquals(201, postJson(http, baseUrl + "/api/v1/forms/generate", Map.of(
+                    "id", "md-locations-sub",
+                    "title", "Location Detail",
+                    "datasourceId", "inventory",
+                    "tableName", "Locations",
+                    "layout", "COMPACT_2COL",
+                    "save", true)).statusCode());
+            assertEquals(201, postJson(http, baseUrl + "/api/v1/views", Map.of(
+                    "id", "inv-min-stock-subview",
+                    "kind", "SQL_QUERY",
+                    "sourceDatasourceId", "inventory",
+                    "sql", "SELECT id, sku, name, stock FROM Inventory WHERE stock >= :min_stock ORDER BY id ASC",
+                    "parameters", List.of(Map.of("name", "min_stock", "type", "INTEGER", "label", "Min Stock", "required", true)),
+                    "materialized", false)).statusCode());
+            assertEquals(201, postJson(http, baseUrl + "/api/v1/forms/generate", Map.of(
+                    "id", "md-stockview-sub",
+                    "title", "High Stock View",
+                    "datasourceId", "views",
+                    "tableName", "inv-min-stock-subview",
+                    "layout", "COMPACT_2COL",
+                    "save", true)).statusCode());
+
+            // 2. REST API tests across FOREIGN_KEY (inbound & outbound), FIELD_MAPPING (column & param.*), and PREDICATE
+            HttpResponse<String> fkInboundResp = postJson(http, baseUrl + "/api/v1/forms/subforms/query", Map.of(
+                    "parentDatasourceId", "inventory",
+                    "parentTableName", "Orders",
+                    "subform", Map.of(
+                            "formId", "md-orderitems-sub",
+                            "linkMode", "FOREIGN_KEY",
+                            "displayMode", "TABULAR"),
+                    "parentValues", Map.of("id", 1)));
+            assertEquals(200, fkInboundResp.statusCode(), fkInboundResp.body());
+            JsonNode fkInboundJson = JsonSupport.MAPPER.readTree(fkInboundResp.body());
+            assertEquals("FOREIGN_KEY", fkInboundJson.path("linkMode").asText());
+            assertFalse(fkInboundJson.path("waitingForParent").asBoolean());
+            assertEquals(2, fkInboundJson.path("rows").size());
+
+            HttpResponse<String> fkOutboundResp = postJson(http, baseUrl + "/api/v1/forms/subforms/query", Map.of(
+                    "parentDatasourceId", "inventory",
+                    "parentTableName", "Orders",
+                    "subform", Map.of(
+                            "formId", "md-locations-sub",
+                            "linkMode", "FOREIGN_KEY",
+                            "displayMode", "SINGLE"),
+                    "parentValues", Map.of("location_id", 1)));
+            assertEquals(200, fkOutboundResp.statusCode(), fkOutboundResp.body());
+            JsonNode fkOutboundJson = JsonSupport.MAPPER.readTree(fkOutboundResp.body());
+            assertEquals("PARENT_REFERENCES_CHILD", fkOutboundJson.path("direction").asText());
+            assertEquals(1, fkOutboundJson.path("rows").size());
+            assertEquals(1, fkOutboundJson.path("rows").get(0).path("id").asInt());
+
+            HttpResponse<String> waitingMapResp = postJson(http, baseUrl + "/api/v1/forms/subforms/query", Map.of(
+                    "parentDatasourceId", "inventory",
+                    "parentTableName", "Orders",
+                    "subform", Map.of(
+                            "formId", "md-stockview-sub",
+                            "linkMode", "FIELD_MAPPING",
+                            "fieldMappings", Map.of("threshold", "param.min_stock"),
+                            "displayMode", "TABULAR"),
+                    "parentValues", Map.of()));
+            assertEquals(200, waitingMapResp.statusCode(), waitingMapResp.body());
+            assertTrue(JsonSupport.MAPPER.readTree(waitingMapResp.body()).path("waitingForParent").asBoolean());
+
+            HttpResponse<String> viewParamMapResp = postJson(http, baseUrl + "/api/v1/forms/subforms/query", Map.of(
+                    "parentDatasourceId", "inventory",
+                    "parentTableName", "Orders",
+                    "subform", Map.of(
+                            "formId", "md-stockview-sub",
+                            "linkMode", "FIELD_MAPPING",
+                            "fieldMappings", Map.of("threshold", "param.min_stock"),
+                            "displayMode", "TABULAR"),
+                    "parentValues", Map.of("threshold", 100)));
+            assertEquals(200, viewParamMapResp.statusCode(), viewParamMapResp.body());
+            JsonNode viewParamJson = JsonSupport.MAPPER.readTree(viewParamMapResp.body());
+            assertEquals("100", viewParamJson.path("resolvedViewParams").path("min_stock").asText());
+            assertFalse(viewParamJson.path("rows").isEmpty());
+            for (JsonNode r : viewParamJson.path("rows")) {
+                assertTrue(r.path("stock").asInt() >= 100);
+            }
+
+            HttpResponse<String> predResp = postJson(http, baseUrl + "/api/v1/forms/subforms/query", Map.of(
+                    "parentDatasourceId", "inventory",
+                    "parentTableName", "Orders",
+                    "subform", Map.of(
+                            "formId", "md-orderitems-sub",
+                            "linkMode", "PREDICATE",
+                            "predicate", "order_id == $parent.id && quantity >= $parent.min_qty",
+                            "displayMode", "TABULAR"),
+                    "parentValues", Map.of("id", 1, "min_qty", 25)));
+            assertEquals(200, predResp.statusCode(), predResp.body());
+            JsonNode predJson = JsonSupport.MAPPER.readTree(predResp.body());
+            assertEquals("PREDICATE", predJson.path("linkMode").asText());
+            assertEquals(1, predJson.path("rows").size());
+            assertEquals(50, predJson.path("rows").get(0).path("quantity").asInt());
+
+            HttpResponse<String> badPredResp = postJson(http, baseUrl + "/api/v1/forms/subforms/query", Map.of(
+                    "parentDatasourceId", "inventory",
+                    "parentTableName", "Orders",
+                    "subform", Map.of(
+                            "formId", "md-orderitems-sub",
+                            "linkMode", "PREDICATE",
+                            "predicate", "order_id == "),
+                    "parentValues", Map.of("id", 1)));
+            assertEquals(400, badPredResp.statusCode());
+
+            // 3. Create a saved parent form with PREDICATE (using live parent min_qty) and FIELD_MAPPING (location_id -> id)
+            assertEquals(201, postJson(http, baseUrl + "/api/v1/forms", Map.of(
+                    "id", "orders-filter-live",
+                    "title", "Orders Filter Live",
+                    "datasourceId", "inventory",
+                    "tableName", "Orders",
+                    "columns", List.of(Map.of("unit", "FR", "width", 1), Map.of("unit", "FR", "width", 1)),
+                    "rows", List.of(Map.of("unit", "AUTO"), Map.of("unit", "AUTO"), Map.of("unit", "AUTO")),
+                    "cells", List.of(
+                            Map.of("row", 0, "column", 0, "contentKind", "WIDGET",
+                                    "widget", Map.of("type", "NUMBER_INPUT", "fieldName", "id", "label", "Order ID")),
+                            Map.of("row", 0, "column", 1, "contentKind", "WIDGET",
+                                    "widget", Map.of("type", "NUMBER_INPUT", "fieldName", "min_qty", "label", "Min Qty", "defaultValue", 1)),
+                            Map.of("row", 1, "column", 0, "colSpan", 2, "contentKind", "SUBFORM",
+                                    "subform", Map.of(
+                                            "formId", "md-orderitems-sub",
+                                            "title", "Filtered Order Items",
+                                            "linkMode", "PREDICATE",
+                                            "predicate", "order_id == $parent.id && quantity >= $parent.min_qty",
+                                            "displayMode", "TABULAR")),
+                            Map.of("row", 2, "column", 0, "contentKind", "WIDGET",
+                                    "widget", Map.of("type", "NUMBER_INPUT", "fieldName", "location_id", "label", "Location ID")),
+                            Map.of("row", 2, "column", 1, "contentKind", "SUBFORM",
+                                    "subform", Map.of(
+                                            "formId", "md-locations-sub",
+                                            "title", "Mapped Location",
+                                            "linkMode", "FIELD_MAPPING",
+                                            "fieldMappings", Map.of("location_id", "id"),
+                                            "displayMode", "SINGLE"))
+                    ))).statusCode());
+
+            // 4. Playwright UI verification: Cell Inspector FK/Mapping/Predicate + Test Restriction + Live Refresh
+            Page page = context.newPage();
+            List<String> pageErrors = new ArrayList<>();
+            page.onPageError(err -> pageErrors.add("pageerror: " + err));
+            page.onConsoleMessage(msg -> {
+                if ("error".equals(msg.type())) {
+                    pageErrors.add("console.error: " + msg.text());
+                }
+            });
+
+            page.navigate(baseUrl + "/");
+            page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Orders\"]").click();
+            page.locator("#create-form-from-grid-btn").click();
+            assertThat(page.locator("#form-editor-panel")).isVisible();
+
+            // Palette exposes both inbound OrderItems and outbound Locations FK chips
+            assertThat(page.locator("#form-editor-palette button[data-related-table=\"OrderItems\"]")).isVisible();
+            assertThat(page.locator("#form-editor-palette button[data-referenced-table=\"Locations\"]")).isVisible();
+
+            // Embed OrderItems (FK mode), verify inspector controls, switch to FIELD_MAPPING, then PREDICATE + Test
+            page.locator("#form-editor-palette button[data-related-table=\"OrderItems\"]").click();
+            assertThat(page.locator("#cell-insp-subform-link-mode")).hasValue("FOREIGN_KEY");
+            assertThat(page.locator("#cell-insp-subform-fk-summary")).containsText("OrderItems");
+
+            page.locator("#cell-insp-subform-link-mode").selectOption("FIELD_MAPPING");
+            assertThat(page.locator("#cell-insp-subform-mapping-rows .cell-insp-sf-map-parent")).hasValue("id");
+            assertThat(page.locator("#cell-insp-subform-mapping-rows .cell-insp-sf-map-child")).hasValue("order_id");
+
+            page.locator("#cell-insp-subform-link-mode").selectOption("PREDICATE");
+            page.locator("#cell-insp-subform-predicate").fill("order_id == $parent.id && quantity >= 25");
+            page.locator("#cell-insp-subform-test-btn").click();
+            assertThat(page.locator("#cell-insp-subform-test-result")).containsText("Matched 1 row(s)");
+
+            page.locator("#cell-insp-apply-btn").click();
+            page.locator("#form-editor-submit-btn").click();
+            assertThat(page.locator("#form-editor-panel")).not().isVisible();
+            assertThat(page.locator("#form-runtime-view .form-subform-link-badge")).containsText("Where:");
+            assertThat(page.locator("#form-runtime-view .form-subform-table tbody tr")).hasCount(1);
+
+            // Switch to orders-filter-live -> test live parent-field refresh for both PREDICATE and FIELD_MAPPING subforms
+            page.locator("#forms-nav .nav-item[data-nav-key=\"forms:orders-filter-live\"]").click();
+            assertThat(page.locator("#form-runtime-view")).isVisible();
+            assertThat(page.locator("#form-runtime-view .form-subform-table tbody tr")).hasCount(2);
+
+            Locator minQtyInput = page.locator("#form-runtime-view .form-grid-cell[data-row=\"0\"][data-col=\"1\"] input");
+            minQtyInput.fill("25");
+            assertThat(page.locator("#form-runtime-view .form-subform-table tbody tr")).hasCount(1);
+
+            assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+        }
+    }
+
+    @Test
+    void seededDemoFormsCoverAllTypesAndMasterDetailModes(@TempDir Path tempDir) throws Exception {
+        CellConfig config = new CellConfig("demo-forms-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (CellEngineServer server = new CellEngineServer(config);
+             BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 960));
+             HttpClient http = HttpClient.newHttpClient()) {
+            server.start();
+            String baseUrl = "http://127.0.0.1:" + server.getActualPort();
+
+            JsonNode formsList = getJson(http, baseUrl + "/api/v1/forms").path("forms");
+            assertEquals(11, formsList.size());
+            JsonNode info = getJson(http, baseUrl + "/api/v1/cell/info");
+            assertEquals(5, info.path("derivedDatasources").size());
+
+            Page page = context.newPage();
+            List<String> pageErrors = new ArrayList<>();
+            page.onPageError(err -> pageErrors.add("pageerror: " + err));
+            page.onConsoleMessage(msg -> {
+                if ("error".equals(msg.type())) {
+                    pageErrors.add("console.error: " + msg.text());
+                }
+            });
+
+            page.navigate(baseUrl + "/");
+
+            // 1. Verify sidebar badges across seeded demo forms
+            assertThat(page.locator("#forms-nav .nav-item[data-nav-key=\"forms:order-entry-master-detail\"]")).containsText("SUB");
+            assertThat(page.locator("#forms-nav .nav-item[data-nav-key=\"forms:order-predicate-review\"]")).containsText("SUB");
+            assertThat(page.locator("#forms-nav .nav-item[data-nav-key=\"forms:cost-center-budgets\"]")).containsText("SUB");
+            assertThat(page.locator("#forms-nav .nav-item[data-nav-key=\"forms:inventory-manager-cb\"]")).containsText("CB");
+            assertThat(page.locator("#forms-nav .nav-item[data-nav-key=\"forms:location-detail-subform\"]")).containsText("RO");
+            assertThat(page.locator("#forms-nav .nav-item[data-nav-key=\"forms:quick-quote-calculator\"]")).containsText("UNBOUND");
+
+            // 2. Master-Detail Order Entry: Outbound FK Location card + Inbound FK OrderItems + Cross-DB Finance Invoices
+            page.locator("#forms-nav .nav-item[data-nav-key=\"forms:order-entry-master-detail\"]").click();
+            assertThat(page.locator("#form-runtime-view")).isVisible();
+            Locator locSubCell = page.locator("#form-runtime-view .form-grid-cell[data-row=\"2\"][data-col=\"0\"]");
+            Locator itemsSubCell = page.locator("#form-runtime-view .form-grid-cell[data-row=\"3\"][data-col=\"0\"]");
+            Locator invSubCell = page.locator("#form-runtime-view .form-grid-cell[data-row=\"4\"][data-col=\"0\"]");
+            assertThat(locSubCell.locator("input[aria-label=\"Warehouse Name\"]")).hasValue("London Hub");
+            assertThat(itemsSubCell.locator(".form-subform-table tbody tr")).hasCount(2);
+            assertThat(invSubCell.locator(".form-subform-table tbody tr")).hasCount(1);
+            assertThat(invSubCell.locator(".form-subform-table tbody tr input[data-subform-field=\"invoice_number\"]"))
+                    .hasValue("INV-2026-801");
+            assertThat(page.locator("#form-runtime-view .form-grid-cell[data-row=\"5\"][data-col=\"0\"] .form-widget-computed")).hasText("2");
+            assertThat(page.locator("#form-runtime-view .form-grid-cell[data-row=\"5\"][data-col=\"1\"] .form-widget-computed")).hasText("70");
+            assertThat(page.locator("#form-runtime-view .form-grid-cell[data-row=\"5\"][data-col=\"2\"] .form-widget-computed")).hasText("$4,650.00");
+
+            // Next Order -> updates all 3 subforms and aggregates
+            page.locator("#form-runtime-view button:has-text(\"Next ▶\")").click();
+            assertThat(locSubCell.locator("input[aria-label=\"Warehouse Name\"]")).hasValue("Newark Depot");
+            assertThat(itemsSubCell.locator(".form-subform-table tbody tr")).hasCount(1);
+            assertThat(invSubCell.locator(".form-subform-table tbody tr input[data-subform-field=\"invoice_number\"]"))
+                    .hasValue("INV-2026-802");
+            assertThat(page.locator("#form-runtime-view .form-grid-cell[data-row=\"5\"][data-col=\"1\"] .form-widget-computed")).hasText("12");
+            assertThat(page.locator("#form-runtime-view .form-grid-cell[data-row=\"5\"][data-col=\"2\"] .form-widget-computed")).hasText("$1,380.00");
+
+            // 3. Predicate Master-Detail form: live-filters embedded subform via $parent.min_qty
+            page.locator("#forms-nav .nav-item[data-nav-key=\"forms:order-predicate-review\"]").click();
+            assertThat(page.locator("#form-runtime-view .form-subform-table tbody tr")).hasCount(2);
+            assertThat(page.locator("#form-runtime-view .form-grid-cell[data-row=\"2\"][data-col=\"1\"] .form-widget-computed")).hasText("70");
+            page.locator("#form-runtime-view .form-grid-cell[data-row=\"0\"][data-col=\"2\"] input").fill("25");
+            assertThat(page.locator("#form-runtime-view .form-subform-table tbody tr")).hasCount(1);
+            assertThat(page.locator("#form-runtime-view .form-grid-cell[data-row=\"2\"][data-col=\"1\"] .form-widget-computed")).hasText("50");
+
+            // 4. Finance domain Cost Center Budgets Master-Detail form
+            page.locator("#forms-nav .nav-item[data-nav-key=\"forms:cost-center-budgets\"]").click();
+            assertThat(page.locator("#form-runtime-view .form-grid-cell[data-row=\"0\"][data-col=\"0\"] input")).hasValue("CC-OPS");
+            assertThat(page.locator("#form-runtime-view .form-subform-table tbody tr")).hasCount(2);
+            assertThat(page.locator("#form-runtime-view .form-grid-cell[data-row=\"3\"][data-col=\"0\"] .form-widget-computed")).hasText("$95,000.00");
+
+            // 5. Polyglot Code-Behind form
+            page.locator("#forms-nav .nav-item[data-nav-key=\"forms:inventory-manager-cb\"]").click();
+            Locator cbPriceInput = page.locator("#form-runtime-view .form-grid-cell[data-row=\"1\"][data-col=\"0\"] input");
+            assertThat(cbPriceInput).hasValue("45");
+            page.locator("#form-runtime-view button:has-text(\"Apply 10% Discount\")").click();
+            assertThat(page.locator("#form-runtime-status")).containsText("Applied 10% discount");
+            assertThat(cbPriceInput).hasValue("40.5");
+
+            // 6. Parametric View form with default param & inline parameter bar (no blocking modal)
+            page.locator("#forms-nav .nav-item[data-nav-key=\"forms:stock-search-view-form\"]").click();
+            assertThat(page.locator("#view-params-modal")).not().isVisible();
+            assertThat(page.locator("#form-view-params-bar")).isVisible();
+            assertThat(page.locator("#form-runtime-toolbar-wrap .form-hint")).hasText("Record 1 of 3");
+            page.locator("#form-view-params-bar [data-param-name=\"min_stock\"]").fill("100");
+            page.locator("#form-view-params-apply-btn").click();
+            assertThat(page.locator("#form-runtime-toolbar-wrap .form-hint")).hasText("Record 1 of 2");
+
+            // 7. Programmatic datasource form
+            page.locator("#forms-nav .nav-item[data-nav-key=\"forms:work-notes-form\"]").click();
+            assertThat(page.locator("#form-runtime-toolbar-wrap .form-hint")).hasText("Record 1 of 2");
+
+            // 8. Unbound calculated quote estimator with lookup + endpoint action
+            page.locator("#forms-nav .nav-item[data-nav-key=\"forms:quick-quote-calculator\"]").click();
+            assertThat(page.locator("#form-runtime-view .form-grid-cell[data-row=\"2\"][data-col=\"0\"] .form-widget-computed")).hasText("$450.00");
+            assertThat(page.locator("#form-runtime-view .form-grid-cell[data-row=\"2\"][data-col=\"1\"] .form-widget-computed")).hasText("$405.00");
+            page.locator("#form-runtime-view button:has-text(\"Fetch Server Quote\")").click();
+            assertThat(page.locator("#form-action-result")).isVisible();
+            assertThat(page.locator("#form-action-result")).containsText("SKU-1001");
 
             assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
         }

@@ -2,6 +2,7 @@ package org.reldb.datasheet.cell.engine.mcp;
 
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
+import org.reldb.datasheet.cell.engine.EngineVersion;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.app.ApplicationSchemas;
 import org.reldb.datasheet.cell.engine.app.ApplicationService;
@@ -20,6 +21,8 @@ import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
 import org.reldb.datasheet.cell.engine.file.FileDataService;
 import org.reldb.datasheet.cell.engine.file.FileDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.file.FileDatasourceConfig;
+import org.reldb.datasheet.cell.engine.form.FormSchemas;
+import org.reldb.datasheet.cell.engine.form.FormService;
 import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
@@ -34,6 +37,7 @@ import org.reldb.datasheet.cell.engine.resource.ExternalDsDataService;
 import org.reldb.datasheet.cell.engine.rest.RestDataService;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.cell.sdk.QueryResult;
+import org.reldb.datasheet.cell.sdk.SdkVersion;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 
 import java.net.URI;
@@ -78,6 +82,8 @@ public class McpResourceProvider {
     private volatile FileDatasourceCatalog fileCatalog;
     @Setter
     private volatile FileDataService fileDataService;
+    @Setter
+    private volatile FormService formService;
     @Setter
     private volatile ApplicationService applicationService;
 
@@ -170,6 +176,13 @@ public class McpResourceProvider {
             }
         }
 
+        // Forms virtual tables
+        if (formService != null) {
+            for (String table : FormSchemas.catalogTables()) {
+                addTableResources(resources, cellId, FormSchemas.FORMS_DATASOURCE_ID, table, "FORM");
+            }
+        }
+
         // Applications virtual tables
         if (applicationService != null) {
             for (String table : ApplicationSchemas.catalogTables()) {
@@ -249,6 +262,9 @@ public class McpResourceProvider {
         if (segments.size() == 1 && "info".equalsIgnoreCase(segments.getFirst())) {
             Map<String, Object> info = new LinkedHashMap<>();
             info.put("cellId", config.cellId());
+            info.put("engineVersion", EngineVersion.versionString());
+            info.put("sdkVersion", SdkVersion.versionString());
+            info.put("versions", EngineVersion.toMetadataMap());
             info.put("cellDataDir", config.dataDir().toAbsolutePath().normalize().toString());
             info.put("baseUrl", config.selfBaseUrl());
             info.put("runtimeMode", config.workerBaseUrl() == null ? "jvm-inprocess" : "jvm-container");

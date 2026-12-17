@@ -16,6 +16,7 @@ import io.vertx.ext.web.handler.StaticHandler;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.cell.engine.EngineVersion;
 import org.reldb.datasheet.cell.engine.FrontendSessionTracker;
 import org.reldb.datasheet.cell.engine.app.ApplicationCatalog;
 import org.reldb.datasheet.cell.engine.app.ApplicationDefinition;
@@ -125,6 +126,7 @@ import org.reldb.datasheet.cell.sdk.FormEventRequest;
 import org.reldb.datasheet.cell.sdk.FormEventResponse;
 import org.reldb.datasheet.cell.sdk.LookupOption;
 import org.reldb.datasheet.cell.sdk.QueryResult;
+import org.reldb.datasheet.cell.sdk.SdkVersion;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
 
@@ -240,9 +242,11 @@ public class CellRouter {
                 .exposedHeader("Mcp-Session-Id"));
         router.route().handler(BodyHandler.create());
 
-        // --- Public Health, Heartbeat & IAM Discovery (optional Bearer parsing on /iam/status) ---
+        // --- Public Health, Version, Heartbeat & IAM Discovery (optional Bearer parsing on /iam/status) ---
         router.get("/api/v1/health").handler(this::handleHealth);
         router.head("/api/v1/health").handler(this::handleHeartbeat);
+        router.get("/api/v1/version").handler(this::handleVersion);
+        router.head("/api/v1/version").handler(this::handleHeartbeat);
         router.get("/api/v1/heartbeat").handler(this::handleHeartbeat);
         router.head("/api/v1/heartbeat").handler(this::handleHeartbeat);
         router.post("/api/v1/frontend/open").handler(this::handleFrontendOpen);
@@ -718,7 +722,16 @@ public class CellRouter {
     }
 
     private void handleHealth(RoutingContext ctx) {
-        JsonSupport.sendJson(ctx, 200, Map.of("status", "UP", "cellId", config.cellId()));
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("status", "UP");
+        body.put("cellId", config.cellId());
+        body.put("version", EngineVersion.versionString());
+        body.put("sdkVersion", SdkVersion.versionString());
+        JsonSupport.sendJson(ctx, 200, body);
+    }
+
+    private void handleVersion(RoutingContext ctx) {
+        JsonSupport.sendJson(ctx, 200, EngineVersion.toMetadataMap());
     }
 
     private void handleHeartbeat(RoutingContext ctx) {
@@ -803,6 +816,9 @@ public class CellRouter {
     private void handleCellInfo(RoutingContext ctx) {
         Map<String, Object> info = new LinkedHashMap<>();
         info.put("cellId", config.cellId());
+        info.put("engineVersion", EngineVersion.versionString());
+        info.put("sdkVersion", SdkVersion.versionString());
+        info.put("versions", EngineVersion.toMetadataMap());
         info.put("cellDataDir", config.dataDir().toAbsolutePath().normalize().toString());
         info.put("baseUrl", resolveRequestBaseUrl(ctx));
         info.put("runtimeMode", config.workerBaseUrl() == null ? "jvm-inprocess" : "jvm-container");
@@ -845,24 +861,96 @@ public class CellRouter {
             info.put("sharedTypes", typeService.listSharedTypes());
         }
         info.put("systemDatasource", buildSystemDatasourceSummary());
+        info.put("systemDatasources", buildSystemDatasourcesSummary());
         JsonSupport.sendJson(ctx, 200, info);
+    }
+
+    private static Map<String, Object> systemTableEntry(String tableName, boolean readOnly) {
+        Map<String, Object> entry = new LinkedHashMap<>();
+        entry.put("name", tableName);
+        entry.put("readOnly", readOnly);
+        return entry;
     }
 
     private Map<String, Object> buildSystemDatasourceSummary() {
         List<Map<String, Object>> tableMeta = SystemSchemas.virtualTables().stream()
-                .map(t -> {
-                    Map<String, Object> entry = new LinkedHashMap<>();
-                    entry.put("name", t);
-                    entry.put("readOnly", SystemSchemas.isReadOnlyTable(t));
-                    return entry;
-                })
+                .map(t -> systemTableEntry(t, SystemSchemas.isReadOnlyTable(t)))
                 .toList();
         Map<String, Object> sys = new LinkedHashMap<>();
         sys.put("id", SystemSchemas.SYSTEM_DATASOURCE_ID);
         sys.put("kind", "SYSTEM");
+        sys.put("badge", "SYS");
         sys.put("system", true);
+        sys.put("description", "Internal Cell system structures");
         sys.put("tables", tableMeta);
         return sys;
+    }
+
+    private List<Map<String, Object>> buildSystemDatasourcesSummary() {
+        List<Map<String, Object>> list = new ArrayList<>();
+        list.add(buildSystemDatasourceSummary());
+
+        if (formCatalog != null) {
+            Map<String, Object> formsSys = new LinkedHashMap<>();
+            formsSys.put("id", FormSchemas.FORMS_DATASOURCE_ID);
+            formsSys.put("kind", "FORM");
+            formsSys.put("badge", "FORM");
+            formsSys.put("system", true);
+            formsSys.put("description", "Form definitions virtual datasource");
+            formsSys.put("tables", FormSchemas.catalogTables().stream()
+                    .map(t -> systemTableEntry(t, false))
+                    .toList());
+            List<Map<String, Object>> formChildren = new ArrayList<>();
+            List<Map<String, Object>> perFormTables = FormSchemas.perFormTables().stream()
+                    .map(t -> systemTableEntry(t, false))
+                    .toList();
+            for (FormDefinition form : formCatalog.listForms()) {
+                Map<String, Object> child = new LinkedHashMap<>();
+                child.put("id", form.fullDatasourceId());
+                child.put("shortId", form.id());
+                child.put("name", form.title());
+                child.put("kind", "FORM");
+                child.put("badge", "FORM");
+                child.put("system", true);
+                child.put("description", "Form '" + form.title() + "' (" + form.rowCount() + "x" + form.columnCount() + ")");
+                child.put("tables", perFormTables);
+                formChildren.add(child);
+            }
+            formsSys.put("children", formChildren);
+            list.add(formsSys);
+        }
+
+        if (applicationCatalog != null) {
+            Map<String, Object> appsSys = new LinkedHashMap<>();
+            appsSys.put("id", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID);
+            appsSys.put("kind", "APPLICATION");
+            appsSys.put("badge", "APP");
+            appsSys.put("system", true);
+            appsSys.put("description", "Application definitions virtual datasource");
+            appsSys.put("tables", ApplicationSchemas.catalogTables().stream()
+                    .map(t -> systemTableEntry(t, ApplicationSchemas.TABLE_APPLICATION_RELEASES.equalsIgnoreCase(t)))
+                    .toList());
+            List<Map<String, Object>> appChildren = new ArrayList<>();
+            List<Map<String, Object>> perAppTables = ApplicationSchemas.perAppTables().stream()
+                    .map(t -> systemTableEntry(t, ApplicationSchemas.TABLE_RELEASES.equalsIgnoreCase(t)))
+                    .toList();
+            for (ApplicationDefinition app : applicationCatalog.listApplications()) {
+                Map<String, Object> child = new LinkedHashMap<>();
+                child.put("id", app.fullDatasourceId());
+                child.put("shortId", app.id());
+                child.put("name", app.name());
+                child.put("kind", "APPLICATION");
+                child.put("badge", "APP");
+                child.put("system", true);
+                child.put("description", "Application '" + app.name() + "' (home: " + app.homeFormId() + ")");
+                child.put("tables", perAppTables);
+                appChildren.add(child);
+            }
+            appsSys.put("children", appChildren);
+            list.add(appsSys);
+        }
+
+        return list;
     }
 
     // ==================== IAM & Access Control ====================
@@ -6140,7 +6228,7 @@ public class CellRouter {
 
         String area = segs[2].toLowerCase();
         return switch (area) {
-            case "health", "heartbeat" -> segs.length == 3 && (isGet || isHead);
+            case "health", "heartbeat", "version" -> segs.length == 3 && (isGet || isHead);
             case "frontend" -> segs.length == 4 && isPost
                     && ("open".equalsIgnoreCase(segs[3]) || "close".equalsIgnoreCase(segs[3]));
             case "iam" -> segs.length == 4 && isGet

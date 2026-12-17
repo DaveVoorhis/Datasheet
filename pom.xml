@@ -34,7 +34,7 @@
         <maven.compiler.release>21</maven.compiler.release>
 
         <vertx.version>4.5.14</vertx.version>
-        <jackson.version>2.21.9</jackson.version>
+        <jackson.version>2.21.10</jackson.version>
         <hikaricp.version>6.2.1</hikaricp.version>
         <liquibase.version>4.31.1</liquibase.version>
         <jgit.version>7.8.1.202611041320-r</jgit.version>
@@ -203,6 +203,19 @@
                     <configuration>
                         <argLine>--enable-native-access=ALL-UNNAMED -Dio.netty.noUnsafe=true -Dvertx.disableDnsResolver=true</argLine>
                     </configuration>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-resources-plugin</artifactId>
+                    <version>3.3.1</version>
+                    <configuration>
+                        <propertiesEncoding>${project.build.sourceEncoding}</propertiesEncoding>
+                    </configuration>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-jar-plugin</artifactId>
+                    <version>3.4.2</version>
                 </plugin>
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>

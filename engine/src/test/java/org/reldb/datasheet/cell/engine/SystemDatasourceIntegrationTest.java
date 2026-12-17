@@ -69,7 +69,7 @@ class SystemDatasourceIntegrationTest {
             assertEquals(201, txRes.statusCode());
             String txId = JsonSupport.MAPPER.readTree(txRes.body()).path("txId").asText();
 
-            // 1. /api/v1/cell/info exposes systemDatasource metadata
+            // 1. /api/v1/cell/info exposes systemDatasource and unified systemDatasources metadata
             HttpResponse<String> infoRes = sendGet(http, baseA + "/api/v1/cell/info");
             assertEquals(200, infoRes.statusCode());
             JsonNode infoJson = JsonSupport.MAPPER.readTree(infoRes.body());
@@ -78,6 +78,20 @@ class SystemDatasourceIntegrationTest {
             assertEquals("SYSTEM", sysSummary.path("kind").asText());
             assertTrue(sysSummary.path("system").asBoolean());
             assertEquals(10, sysSummary.path("tables").size());
+
+            JsonNode sysList = infoJson.path("systemDatasources");
+            assertEquals(3, sysList.size(), "Expected cell:system, forms, and applications under systemDatasources");
+            Map<String, JsonNode> sysById = new java.util.LinkedHashMap<>();
+            sysList.forEach(node -> sysById.put(node.path("id").asText(), node));
+            assertTrue(sysById.containsKey("cell:system"));
+            assertTrue(sysById.containsKey("forms"));
+            assertTrue(sysById.containsKey("applications"));
+            assertTrue(sysById.get("forms").path("system").asBoolean());
+            assertEquals(4, sysById.get("forms").path("tables").size());
+            assertFalse(sysById.get("forms").path("children").isEmpty());
+            assertTrue(sysById.get("applications").path("system").asBoolean());
+            assertEquals(3, sysById.get("applications").path("tables").size());
+            assertFalse(sysById.get("applications").path("children").isEmpty());
 
             // 2. /api/v1/system/tables lists all 10 virtual tables
             HttpResponse<String> tablesRes = sendGet(http, baseA + "/api/v1/system/tables");
@@ -95,6 +109,11 @@ class SystemDatasourceIntegrationTest {
             assertTrue(dsBody.contains("git:cell-logic"));
             assertTrue(dsBody.contains("cell:system"));
             assertFalse(dsBody.contains("super-secret-token-value"), "Secrets must never appear in Datasources table");
+            Map<String, JsonNode> dsRowsById = new java.util.LinkedHashMap<>();
+            JsonSupport.MAPPER.readTree(dsBody).path("rows").forEach(r -> dsRowsById.put(r.path("id").asText(), r));
+            assertTrue(dsRowsById.get("cell:system").path("system").asBoolean());
+            assertTrue(dsRowsById.get("forms").path("system").asBoolean());
+            assertTrue(dsRowsById.get("applications").path("system").asBoolean());
 
             String datasheetsBody = sendGet(http, baseA + "/api/v1/system/tables/Datasheets/rows").body();
             assertTrue(datasheetsBody.contains("\"id\":\"default\""));
@@ -265,16 +284,18 @@ class SystemDatasourceIntegrationTest {
 
             JsonNode listedDs = callTool(http, mcpUrl, sessionId, 2, "list_datasources", Map.of());
             assertFalse(listedDs.path("isError").asBoolean());
-            JsonNode sysEntry = null;
+            Map<String, JsonNode> mcpDsById = new java.util.LinkedHashMap<>();
             for (JsonNode item : listedDs.path("structuredContent").path("datasources")) {
-                if ("cell:system".equals(item.path("id").asText())) {
-                    sysEntry = item;
-                    break;
-                }
+                mcpDsById.put(item.path("id").asText(), item);
             }
+            JsonNode sysEntry = mcpDsById.get("cell:system");
             assertNotNull(sysEntry, "list_datasources must include cell:system");
             assertTrue(sysEntry.path("system").asBoolean());
             assertEquals(10, sysEntry.path("tables").size());
+            assertNotNull(mcpDsById.get("forms"), "list_datasources must include forms");
+            assertTrue(mcpDsById.get("forms").path("system").asBoolean());
+            assertNotNull(mcpDsById.get("applications"), "list_datasources must include applications");
+            assertTrue(mcpDsById.get("applications").path("system").asBoolean());
 
             JsonNode listTables = callTool(http, mcpUrl, sessionId, 3, "list_tables", Map.of("datasourceId", "cell:system"));
             assertFalse(listTables.path("isError").asBoolean());
@@ -313,6 +334,8 @@ class SystemDatasourceIntegrationTest {
             assertTrue(resListStr.contains("ds://sys-cell-a/cell:system/Datasources/rows"));
             assertTrue(resListStr.contains("ds://sys-cell-a/cell:system/Datasheets/schema"));
             assertTrue(resListStr.contains("ds://sys-cell-a/cell:system/Datasheets/rows"));
+            assertTrue(resListStr.contains("ds://sys-cell-a/forms/Forms/schema"));
+            assertTrue(resListStr.contains("ds://sys-cell-a/applications/Applications/schema"));
 
             JsonNode readSysRows = rpcCall(http, mcpUrl, sessionId, 9, "resources/read", Map.of(
                     "uri", "ds://sys-cell-a/cell:system/Datasources/rows"));

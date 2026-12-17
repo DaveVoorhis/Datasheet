@@ -340,7 +340,7 @@ export function getAllDatasourcesForLookupConfig() {
     for (const r of (info.restDatasources || [])) {
         out.push({ id: `rest:${r.id}`, label: `REST: rest:${r.id}`, tables: (r.resources || []).map(res => res.name) });
     }
-    for (const ext of (info.externalDatasources || [])) {
+    for (const ext of (info.dsDatasources || info.externalDatasources || [])) {
         out.push({ id: `ds:${ext.id}`, label: `ds:// ${ext.id}`, tables: ext.tables || [] });
     }
     for (const prog of (info.programmaticDatasources || [])) {
@@ -355,6 +355,23 @@ export function getAllDatasourcesForLookupConfig() {
             label: "System: cell:system",
             tables: (info.systemDatasource.tables || []).map(t => t.name)
         });
+    }
+    for (const sysDs of info.systemDatasources || []) {
+        if (!sysDs?.id || sysDs.id === "cell:system") continue;
+        out.push({
+            id: sysDs.id,
+            label: `System: ${sysDs.id}`,
+            tables: (sysDs.tables || []).map(t => t.name)
+        });
+        for (const child of sysDs.children || []) {
+            if (child?.id) {
+                out.push({
+                    id: child.id,
+                    label: `System: ${child.id}`,
+                    tables: (child.tables || []).map(t => t.name)
+                });
+            }
+        }
     }
     return out;
 }

@@ -41,6 +41,9 @@
 /**
  * @typedef {Object} CellInfo
  * @property {string} cellId
+ * @property {string} [engineVersion]
+ * @property {string} [sdkVersion]
+ * @property {any} [versions]
  * @property {any} [activeDatasheet]
  * @property {any[]} [datasources]
  * @property {any[]} [restDatasources]
@@ -55,6 +58,7 @@
  * @property {any[]} [gitRepositories]
  * @property {any[]} [hooks]
  * @property {any} [systemDatasource]
+ * @property {any[]} [systemDatasources]
  * @property {any[]} [datasheetTypes]
  */
 
@@ -97,6 +101,7 @@
  * @property {boolean} showSystemDatasources
  * @property {Set<string>} collapsedTreeSections
  * @property {Set<string>} collapsedTreeGroups
+ * @property {Set<string>} expandedTreeGroups
  * @property {boolean} sidebarCollapsed
  * @property {number} sidebarWidth
  * @property {TableSchema|null} schema

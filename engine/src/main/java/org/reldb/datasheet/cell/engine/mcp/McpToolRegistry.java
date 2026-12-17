@@ -3,6 +3,7 @@ package org.reldb.datasheet.cell.engine.mcp;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.Setter;
+import org.reldb.datasheet.cell.engine.EngineVersion;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.app.ApplicationBundleManifest;
 import org.reldb.datasheet.cell.engine.app.ApplicationDefinition;
@@ -83,6 +84,7 @@ import org.reldb.datasheet.cell.engine.tx.DistributedTransaction;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 import org.reldb.datasheet.cell.engine.type.CustomDatasheetTypeConfig;
 import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
+import org.reldb.datasheet.cell.sdk.SdkVersion;
 import org.reldb.datasheet.cell.sdk.CellResponse;
 import org.reldb.datasheet.cell.sdk.CellUri;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
@@ -95,6 +97,7 @@ import org.reldb.datasheet.cell.sdk.FormEventResponse;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 
+import java.io.Serial;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -393,7 +396,7 @@ public class McpToolRegistry {
         register(new ToolSpec(
                 "list_datasources",
                 "List Datasources",
-                "List all unified datasources in the active Datasheet across SQL (JDBC), Views ('views'), external REST (rest:<id>), Git (git:<repo>), linked ds:// resources (ds:<id>), and system (cell:system).",
+                "List all unified datasources in the active Datasheet across SQL (JDBC), Views ('views'), external REST (rest:<id>), programmatic (prog:<id>), files (file:<id>), Git (git:<repo>), linked ds:// resources (ds:<id>), and system datasources ('cell:system', 'forms', 'form:<id>', 'applications', 'app:<id>').",
                 schema(Map.of(
                         "includeTables", prop("boolean", "Whether to include table/resource names for each datasource (default: true)")
                 ), List.of()),
@@ -1286,6 +1289,9 @@ public class McpToolRegistry {
     private Map<String, Object> handleGetCellInfo(JsonNode args) {
         Map<String, Object> info = new LinkedHashMap<>();
         info.put("cellId", config.cellId());
+        info.put("engineVersion", EngineVersion.versionString());
+        info.put("sdkVersion", SdkVersion.versionString());
+        info.put("versions", EngineVersion.toMetadataMap());
         info.put("cellDataDir", config.dataDir().toAbsolutePath().normalize().toString());
         info.put("baseUrl", config.selfBaseUrl());
         info.put("runtimeMode", config.workerBaseUrl() == null ? "jvm-inprocess" : "jvm-container");
@@ -1468,37 +1474,71 @@ public class McpToolRegistry {
             }
         }
 
+        if (formService != null) {
+            List<FormDefinition> forms = formService.listForms();
+            Map<String, Object> formsItem = new LinkedHashMap<>();
+            formsItem.put("id", FormSchemas.FORMS_DATASOURCE_ID);
+            formsItem.put("kind", "FORM");
+            formsItem.put("system", true);
+            formsItem.put("uri", "ds://" + config.cellId() + "/forms");
+            formsItem.put("readOnly", false);
+            formsItem.put("supportsQuery", false);
+            formsItem.put("formCount", forms.size());
+            if (includeTables) {
+                formsItem.put("tables", filterReadableTables(
+                        FormSchemas.FORMS_DATASOURCE_ID,
+                        FormSchemas.catalogTables()));
+            }
+            items.add(formsItem);
+
+            for (FormDefinition form : forms) {
+                String fullId = form.fullDatasourceId();
+                Map<String, Object> formItem = new LinkedHashMap<>();
+                formItem.put("id", fullId);
+                formItem.put("shortId", form.id());
+                formItem.put("kind", "FORM");
+                formItem.put("system", true);
+                formItem.put("title", form.title());
+                formItem.put("readOnly", false);
+                formItem.put("supportsQuery", false);
+                if (includeTables) {
+                    formItem.put("tables", filterReadableTables(fullId, formService.listTables(fullId)));
+                }
+                items.add(formItem);
+            }
+        }
+
         if (applicationService != null) {
             List<ApplicationDefinition> apps = applicationService.listApplications();
-            if (!apps.isEmpty()) {
-                Map<String, Object> appsItem = new LinkedHashMap<>();
-                appsItem.put("id", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID);
-                appsItem.put("kind", "APPLICATION");
-                appsItem.put("uri", "ds://" + config.cellId() + "/applications");
-                appsItem.put("readOnly", false);
-                appsItem.put("supportsQuery", false);
-                appsItem.put("applications", apps);
-                if (includeTables) {
-                    appsItem.put("tables", filterReadableTables(
-                            ApplicationSchemas.APPLICATIONS_DATASOURCE_ID,
-                            ApplicationSchemas.catalogTables()));
-                }
-                items.add(appsItem);
+            Map<String, Object> appsItem = new LinkedHashMap<>();
+            appsItem.put("id", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID);
+            appsItem.put("kind", "APPLICATION");
+            appsItem.put("system", true);
+            appsItem.put("uri", "ds://" + config.cellId() + "/applications");
+            appsItem.put("readOnly", false);
+            appsItem.put("supportsQuery", false);
+            appsItem.put("applications", apps);
+            if (includeTables) {
+                appsItem.put("tables", filterReadableTables(
+                        ApplicationSchemas.APPLICATIONS_DATASOURCE_ID,
+                        ApplicationSchemas.catalogTables()));
+            }
+            items.add(appsItem);
 
-                for (ApplicationDefinition app : apps) {
-                    String fullId = app.fullDatasourceId();
-                    Map<String, Object> appItem = new LinkedHashMap<>();
-                    appItem.put("id", fullId);
-                    appItem.put("shortId", app.id());
-                    appItem.put("kind", "APPLICATION");
-                    appItem.put("homeFormId", app.homeFormId());
-                    appItem.put("readOnly", false);
-                    appItem.put("supportsQuery", false);
-                    if (includeTables) {
-                        appItem.put("tables", filterReadableTables(fullId, applicationService.listTables(fullId)));
-                    }
-                    items.add(appItem);
+            for (ApplicationDefinition app : apps) {
+                String fullId = app.fullDatasourceId();
+                Map<String, Object> appItem = new LinkedHashMap<>();
+                appItem.put("id", fullId);
+                appItem.put("shortId", app.id());
+                appItem.put("kind", "APPLICATION");
+                appItem.put("system", true);
+                appItem.put("homeFormId", app.homeFormId());
+                appItem.put("readOnly", false);
+                appItem.put("supportsQuery", false);
+                if (includeTables) {
+                    appItem.put("tables", filterReadableTables(fullId, applicationService.listTables(fullId)));
                 }
+                items.add(appItem);
             }
         }
 
@@ -3721,7 +3761,9 @@ public class McpToolRegistry {
     }
 
     private static final class ToolExecutionException extends RuntimeException {
-        private final Map<String, Object> details;
+        @Serial
+        private static final long serialVersionUID = 1L;
+        private final transient Map<String, Object> details;
 
         ToolExecutionException(String message, Map<String, Object> details) {
             super(message);

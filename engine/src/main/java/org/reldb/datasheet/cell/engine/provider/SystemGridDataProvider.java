@@ -581,7 +581,7 @@ public class SystemGridDataProvider implements GridDataProvider {
             rows.add(datasourceRow(
                     FormSchemas.FORMS_DATASOURCE_ID,
                     "FORM",
-                    false,
+                    true,
                     false,
                     false,
                     "Form definitions (" + forms.size() + ")",
@@ -590,7 +590,7 @@ public class SystemGridDataProvider implements GridDataProvider {
                 rows.add(datasourceRow(
                         form.fullDatasourceId(),
                         "FORM",
-                        false,
+                        true,
                         false,
                         false,
                         "Form '" + form.title() + "' (" + form.rowCount() + "x" + form.columnCount() + ")",
@@ -603,7 +603,7 @@ public class SystemGridDataProvider implements GridDataProvider {
             rows.add(datasourceRow(
                     ApplicationSchemas.APPLICATIONS_DATASOURCE_ID,
                     "APPLICATION",
-                    false,
+                    true,
                     false,
                     false,
                     "Application definitions (" + apps.size() + ")",
@@ -612,7 +612,7 @@ public class SystemGridDataProvider implements GridDataProvider {
                 rows.add(datasourceRow(
                         app.fullDatasourceId(),
                         "APPLICATION",
-                        false,
+                        true,
                         false,
                         false,
                         "Application '" + app.name() + "' (home: " + app.homeFormId() + ")",

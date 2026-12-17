@@ -9,6 +9,7 @@ export const state = {
     showSystemDatasources: readStorage("datasheet.showSystemDatasources", "false") === "true",
     collapsedTreeSections: readStorageSet("datasheet.collapsedTreeSections"),
     collapsedTreeGroups: readStorageSet("datasheet.collapsedTreeGroups"),
+    expandedTreeGroups: readStorageSet("datasheet.expandedTreeGroups"),
     sidebarCollapsed: readStorage("datasheet.sidebarCollapsed", "false") === "true",
     sidebarWidth: parseInt(readStorage("datasheet.sidebarWidth", "290"), 10) || 290,
     /** @type {any} */

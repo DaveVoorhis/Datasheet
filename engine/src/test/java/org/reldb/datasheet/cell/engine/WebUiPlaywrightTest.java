@@ -19,6 +19,7 @@ import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
 import org.reldb.datasheet.cell.engine.iam.JwtVerifier;
 import org.reldb.datasheet.cell.engine.resource.ExposedResourceRequest;
+import org.reldb.datasheet.cell.sdk.SdkVersion;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -689,6 +690,13 @@ class WebUiPlaywrightTest {
 
     @Test
     void togglesSystemDatasourcesVisibilityPersistsAcrossReloadAndEditsSystemTables() {
+        // 0. Main UI header shows semantic version of Engine & SDK
+        Locator versionBadge = page.locator("#engine-version-badge");
+        assertThat(versionBadge).isVisible();
+        assertThat(versionBadge).hasText("v" + EngineVersion.versionString());
+        assertThat(versionBadge).hasAttribute("data-engine-version", EngineVersion.versionString());
+        assertThat(versionBadge).hasAttribute("data-sdk-version", SdkVersion.versionString());
+
         Locator systemToggle = page.locator(".nav-section-toggle[data-section-key=\"system\"]");
         Locator systemNav = page.locator("#system-nav");
 
@@ -697,18 +705,62 @@ class WebUiPlaywrightTest {
         assertThat(systemToggle).hasAttribute("aria-expanded", "false");
         assertThat(systemNav).not().isVisible();
 
-        // 2. Toggle via section header -> reveals cell:system and all 10 virtual tables, persists across reload
+        // 2. Toggle via section header -> reveals cell:system, forms, and applications groups, persists across reload
         systemToggle.click();
         assertThat(systemToggle).hasAttribute("aria-expanded", "true");
         assertThat(systemNav).isVisible();
-        assertThat(systemNav.locator(".nav-group-title")).hasText("cell:system");
-        assertThat(systemNav.locator(".nav-item")).hasCount(10);
+
+        Locator cellSysGroup = systemNav.locator("> .tree-group[data-group-key=\"system:cell:system\"]");
+        Locator formsSysGroup = systemNav.locator("> .tree-group[data-group-key=\"system:forms\"]");
+        Locator appsSysGroup = systemNav.locator("> .tree-group[data-group-key=\"system:applications\"]");
+        assertThat(cellSysGroup).isVisible();
+        assertThat(formsSysGroup).isVisible();
+        assertThat(appsSysGroup).isVisible();
+        assertThat(cellSysGroup.locator("> .nav-group-header .nav-group-title")).hasText("cell:system");
+        assertThat(cellSysGroup.locator("> .nav-group-children > .nav-item")).hasCount(10);
+        assertThat(formsSysGroup.locator("> .nav-group-children > .nav-item")).hasCount(4);
+        assertThat(appsSysGroup.locator("> .nav-group-children > .nav-item")).hasCount(3);
+
+        // Nested per-form and per-app groups start collapsed by default
+        Locator nestedOrderFormGroup = formsSysGroup.locator(
+                ".tree-group[data-group-key=\"system:form:order-entry-master-detail\"]");
+        assertThat(nestedOrderFormGroup).isVisible();
+        assertThat(nestedOrderFormGroup.locator("> .nav-group-header > .nav-group-toggle"))
+                .hasAttribute("aria-expanded", "false");
 
         page.reload();
         assertThat(page.locator(".nav-section-toggle[data-section-key=\"system\"]"))
                 .hasAttribute("aria-expanded", "true");
         assertThat(page.locator("#system-nav")).isVisible();
-        assertThat(page.locator("#system-nav .nav-item")).hasCount(10);
+        assertThat(page.locator("#system-nav > .tree-group[data-group-key=\"system:cell:system\"] > .nav-group-children > .nav-item"))
+                .hasCount(10);
+        assertThat(page.locator("#system-nav > .tree-group[data-group-key=\"system:forms\"] > .nav-group-children > .nav-item"))
+                .hasCount(4);
+        assertThat(page.locator("#system-nav > .tree-group[data-group-key=\"system:applications\"] > .nav-group-children > .nav-item"))
+                .hasCount(3);
+
+        // 2b. Access forms, form:<id>, applications, and read-only Application_Releases under System Datasources
+        page.locator("#system-nav .nav-item[data-nav-key=\"form-ds:forms:Forms\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("forms / Forms");
+        assertThat(page.locator("#grid-body")).containsText("order-entry-master-detail");
+
+        Locator nestedFormGroup = page.locator(
+                "#system-nav .tree-group[data-group-key=\"system:form:order-entry-master-detail\"]");
+        nestedFormGroup.locator("> .nav-group-header > .nav-group-toggle").click();
+        assertThat(nestedFormGroup.locator("> .nav-group-header > .nav-group-toggle"))
+                .hasAttribute("aria-expanded", "true");
+        nestedFormGroup.locator(".nav-item[data-nav-key=\"form-ds:form:order-entry-master-detail:Cells\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("form:order-entry-master-detail / Cells");
+
+        page.locator("#system-nav .nav-item[data-nav-key=\"app-ds:applications:Applications\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("applications / Applications");
+        assertThat(page.locator("#grid-body")).containsText("operations-portal");
+
+        page.locator("#system-nav .nav-item[data-nav-key=\"app-ds:applications:Application_Releases\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("applications / Application_Releases");
+        assertThat(page.locator("#grid-subtitle")).containsText("Read-Only");
+        assertThat(page.locator("#add-row-btn")).not().isVisible();
+        assertThat(page.locator("#grid-body tr.new-row")).hasCount(0);
 
         // 3. Open read-only system table (Datasources) -> Read-Only badge, + Add Row hidden, no blank bottom row
         page.locator("#system-nav .nav-item[data-nav-key=\"system:cell:system:Datasources\"]").click();

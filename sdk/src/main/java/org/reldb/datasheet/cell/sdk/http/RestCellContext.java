@@ -8,6 +8,7 @@ import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
 import org.reldb.datasheet.cell.sdk.CellResponse;
 import org.reldb.datasheet.cell.sdk.QueryResult;
+import org.reldb.datasheet.cell.sdk.SemanticVersion;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 
 import java.io.IOException;
@@ -41,6 +42,7 @@ public class RestCellContext implements CellContext {
     private final ObjectMapper objectMapper;
     private volatile String activeTransactionId;
     private volatile String authToken;
+    private volatile SemanticVersion cachedEngineVersion;
 
     public RestCellContext(String cellId, String cellApiBaseUrl, String defaultDatasourceId) {
         this(cellId, cellApiBaseUrl, defaultDatasourceId, System.getenv("DATASHEET_AUTH_TOKEN"));
@@ -63,6 +65,38 @@ public class RestCellContext implements CellContext {
 
     public Optional<String> getAuthToken() {
         return Optional.ofNullable(authToken);
+    }
+
+    @Override
+    public Optional<SemanticVersion> getEngineVersion() {
+        SemanticVersion cached = cachedEngineVersion;
+        if (cached != null) {
+            return Optional.of(cached);
+        }
+        try {
+            URI uri = URI.create(cellApiBaseUrl + "/api/v1/version");
+            HttpRequest.Builder req = HttpRequest.newBuilder(uri)
+                    .timeout(Duration.ofSeconds(5))
+                    .GET();
+            applyAuthHeader(req);
+            HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() >= 400 || response.body() == null || response.body().isBlank()) {
+                return Optional.empty();
+            }
+            Map<String, Object> parsed = objectMapper.readValue(response.body(), new TypeReference<>() {});
+            Object raw = parsed.get("engineVersion");
+            if (raw == null) {
+                return Optional.empty();
+            }
+            Optional<SemanticVersion> resolved = SemanticVersion.tryParse(String.valueOf(raw));
+            resolved.ifPresent(v -> cachedEngineVersion = v);
+            return resolved;
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            return Optional.empty();
+        }
     }
 
     @Override

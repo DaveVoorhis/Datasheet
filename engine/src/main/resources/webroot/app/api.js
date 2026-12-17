@@ -140,6 +140,18 @@ export async function fetchTablesForDatasource(datasourceId, retryFn = null) {
     if (lower === "cell:system") {
         return (state.cellInfo?.systemDatasource?.tables || []).map(t => t.name);
     }
+    if (lower === "forms") {
+        return ["Forms", "Form_Columns", "Form_Rows", "Form_Cells"];
+    }
+    if (lower.startsWith("form:")) {
+        return ["Form", "Columns", "Rows", "Cells"];
+    }
+    if (lower === "applications") {
+        return ["Applications", "Application_Forms", "Application_Releases"];
+    }
+    if (lower.startsWith("app:")) {
+        return ["Application", "Forms", "Releases"];
+    }
     if (lower === "views") {
         return (state.cellInfo?.derivedDatasources || []).map(d => d.id);
     }

@@ -63,6 +63,7 @@ import org.reldb.datasheet.cell.engine.stream.GridEventBus;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 import org.reldb.datasheet.cell.engine.tx.TxBranchManager;
 import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
+import org.reldb.datasheet.cell.sdk.SdkVersion;
 
 import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
@@ -405,10 +406,12 @@ public class CellEngineServer implements AutoCloseable {
         preloadShutdownClasses();
 
         if (config.standaloneAppId() != null) {
-            log.info("Datasheet Cell Engine '{}' listening on {} in STANDALONE APP mode (app='{}', runtime={}, datasheet='{}', auth={})",
+            log.info("Datasheet Cell Engine v{} (sdk={}) '{}' listening on {} in STANDALONE APP mode (app='{}', runtime={}, datasheet='{}', auth={})",
+                    EngineVersion.versionString(), SdkVersion.versionString(),
                     config.cellId(), selfUrl, config.standaloneAppId(), runtimeMode, datasheetManager.getActiveId(), iamService.isAuthEnabled());
         } else {
-            log.info("Datasheet Cell Engine '{}' listening on {} (runtime={}, datasheet='{}', auth={})",
+            log.info("Datasheet Cell Engine v{} (sdk={}) '{}' listening on {} (runtime={}, datasheet='{}', auth={})",
+                    EngineVersion.versionString(), SdkVersion.versionString(),
                     config.cellId(), selfUrl, runtimeMode, datasheetManager.getActiveId(), iamService.isAuthEnabled());
         }
     }

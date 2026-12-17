@@ -178,6 +178,23 @@ export function populateExposeDatasourceSelect(defaultDatasourceId = null) {
             kind: "SYSTEM"
         });
     }
+    for (const sysDs of info.systemDatasources || []) {
+        if (!sysDs?.id || sysDs.id === "cell:system") continue;
+        options.push({
+            value: sysDs.id,
+            label: `${sysDs.id} (System)`,
+            kind: sysDs.kind || "SYSTEM"
+        });
+        for (const child of sysDs.children || []) {
+            if (child?.id) {
+                options.push({
+                    value: child.id,
+                    label: `${child.id} (System)`,
+                    kind: child.kind || sysDs.kind || "SYSTEM"
+                });
+            }
+        }
+    }
 
     els.exposeDatasourceSelect.innerHTML = "";
     for (const optInfo of options) {

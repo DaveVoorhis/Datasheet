@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import lombok.Getter;
 import lombok.experimental.StandardException;
 import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.cell.engine.EngineVersion;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.app.ApplicationPackageService;
 import org.reldb.datasheet.cell.engine.app.ApplicationService;
@@ -45,6 +46,7 @@ import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
 
+import java.io.Serial;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -175,6 +177,7 @@ public class McpServerService {
 
     public void setFormService(FormService formService) {
         this.toolRegistry.setFormService(formService);
+        this.resourceProvider.setFormService(formService);
     }
 
     public void setFormCodeBehindService(FormCodeBehindService formCodeBehindService) {
@@ -305,7 +308,7 @@ public class McpServerService {
         Map<String, Object> serverInfo = new LinkedHashMap<>();
         serverInfo.put("name", "datasheet-cell-mcp");
         serverInfo.put("title", "The Datasheet Cell (" + config.cellId() + ")");
-        serverInfo.put("version", "0.1.0-SNAPSHOT");
+        serverInfo.put("version", EngineVersion.versionString());
 
         String instructions = "Connected to Datasheet Cell '" + config.cellId() + "'. "
                 + "Use `list_datasources` and `get_table_schema` to inspect SQL, REST (rest:<id>), "
@@ -410,9 +413,13 @@ public class McpServerService {
 
     @StandardException
     private static final class InvalidParamsException extends RuntimeException {
+        @Serial
+        private static final long serialVersionUID = 1L;
     }
 
     @StandardException
     private static final class ResourceNotFoundException extends RuntimeException {
+        @Serial
+        private static final long serialVersionUID = 1L;
     }
 }

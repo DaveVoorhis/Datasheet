@@ -2,6 +2,7 @@ package org.reldb.datasheet.cell.engine;
 
 import org.reldb.datasheet.cell.engine.config.CellConfig;
 import org.reldb.datasheet.cell.engine.mcp.McpStdioTransport;
+import org.reldb.datasheet.cell.sdk.SdkVersion;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -30,6 +31,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class CellEngineMain {
 
     public static void main(String[] args) throws Exception {
+        if (hasAnyFlag(args, "--version", "-V")) {
+            System.out.println(formatVersionBanner());
+            return;
+        }
         if (hasAnyFlag(args, "--help", "-h", "-?")) {
             printUsage();
             return;
@@ -182,6 +187,11 @@ public final class CellEngineMain {
         }
     }
 
+    static String formatVersionBanner() {
+        return "Datasheet Cell Engine " + EngineVersion.versionString()
+                + " (SDK " + SdkVersion.versionString() + ")";
+    }
+
     private static void printUsage() {
         System.out.println("""
                 Usage: CellEngineMain [options]
@@ -198,6 +208,7 @@ public final class CellEngineMain {
                   --open                 Force opening the default web browser on startup
                   --daemon               Keep backend running after the frontend closes (env: DATASHEET_DAEMON)
                   --mcp-stdio            Run MCP JSON-RPC 2.0 server over stdin/stdout
+                  --version, -V          Print Datasheet Engine and SDK version and exit
                   -h, --help, -?         Show this help message
                 """);
     }

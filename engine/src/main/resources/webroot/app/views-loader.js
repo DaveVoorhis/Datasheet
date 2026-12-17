@@ -709,16 +709,37 @@ export async function openFormView(formSummary, options = {}) {
     return true;
 }
 
+function resolveSystemTableMeta(dsId, tableName) {
+    const lowerDs = String(dsId || "").toLowerCase();
+    const lowerTbl = String(tableName || "").toLowerCase();
+    for (const sysDs of state.cellInfo?.systemDatasources || []) {
+        if (String(sysDs.id || "").toLowerCase() === lowerDs) {
+            const found = (sysDs.tables || []).find(t => String(t.name || "").toLowerCase() === lowerTbl);
+            if (found) return found;
+        }
+        for (const child of sysDs.children || []) {
+            if (String(child.id || "").toLowerCase() === lowerDs) {
+                const found = (child.tables || []).find(t => String(t.name || "").toLowerCase() === lowerTbl);
+                if (found) return found;
+            }
+        }
+    }
+    const readOnly = (lowerDs === "applications" && lowerTbl === "application_releases")
+        || (lowerDs.startsWith("app:") && lowerTbl === "releases");
+    return { name: tableName, readOnly };
+}
+
 export async function openFormDatasourceTable(dsId, tableName, options = {}) {
     closeAllWorkspacePanels();
     if (typeof closeLookupDropdown === "function") closeLookupDropdown();
     saveCurrentViewState();
     clearBanner();
+    const resolvedMeta = options.tableMeta || resolveSystemTableMeta(dsId, tableName);
     state.activeView = {
         kind: "form-ds",
         id: dsId,
         table: tableName,
-        meta: null,
+        meta: resolvedMeta,
         displayUri: options.displayUri || null
     };
     state.schema = null;
@@ -767,11 +788,12 @@ export async function openAppDatasourceTable(dsId, tableName, options = {}) {
     if (typeof closeLookupDropdown === "function") closeLookupDropdown();
     saveCurrentViewState();
     clearBanner();
+    const resolvedMeta = options.tableMeta || resolveSystemTableMeta(dsId, tableName);
     state.activeView = {
         kind: "app-ds",
         id: dsId,
         table: tableName,
-        meta: null,
+        meta: resolvedMeta,
         displayUri: options.displayUri || null
     };
     state.schema = null;

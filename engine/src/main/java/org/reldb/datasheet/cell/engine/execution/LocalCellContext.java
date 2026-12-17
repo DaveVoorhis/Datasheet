@@ -2,6 +2,7 @@ package org.reldb.datasheet.cell.engine.execution;
 
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
+import org.reldb.datasheet.cell.engine.EngineVersion;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
 import org.reldb.datasheet.cell.engine.peer.PeerCellClient;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
@@ -10,6 +11,7 @@ import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
 import org.reldb.datasheet.cell.sdk.CellResponse;
 import org.reldb.datasheet.cell.sdk.QueryResult;
+import org.reldb.datasheet.cell.sdk.SemanticVersion;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 
 import java.sql.SQLException;
@@ -31,6 +33,11 @@ public class LocalCellContext implements CellContext {
     private final GuardedMutationService mutationService;
     private final PeerCellClient peerClient;
     private volatile String activeTransactionId;
+
+    @Override
+    public Optional<SemanticVersion> getEngineVersion() {
+        return Optional.of(EngineVersion.current());
+    }
 
     @Override
     public QueryResult executeQuery(String sql, Object... params) {

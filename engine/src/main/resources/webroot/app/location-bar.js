@@ -231,9 +231,17 @@ export function renderLocationDatalist(info) {
     }
     if ((info.forms || []).length > 0) {
         addOption(`ds://${cellId}/forms`, "Forms");
+        addOption(`ds://${cellId}/forms/Forms`, "forms / Forms");
+        addOption(`ds://${cellId}/forms/Form_Columns`, "forms / Form_Columns");
+        addOption(`ds://${cellId}/forms/Form_Rows`, "forms / Form_Rows");
+        addOption(`ds://${cellId}/forms/Form_Cells`, "forms / Form_Cells");
     }
     for (const f of info.forms || []) {
         addOption(`ds://${cellId}/forms/${f.id}`, `Form: ${f.title || f.id}`);
+        addOption(`ds://${cellId}/form:${f.id}/Form`, `form:${f.id} / Form`);
+        addOption(`ds://${cellId}/form:${f.id}/Columns`, `form:${f.id} / Columns`);
+        addOption(`ds://${cellId}/form:${f.id}/Rows`, `form:${f.id} / Rows`);
+        addOption(`ds://${cellId}/form:${f.id}/Cells`, `form:${f.id} / Cells`);
     }
     if ((info.applications || []).length > 0) {
         addOption(`ds://${cellId}/applications`, "Applications Catalog");

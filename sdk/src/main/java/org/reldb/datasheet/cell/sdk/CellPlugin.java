@@ -19,6 +19,14 @@ public interface CellPlugin {
     }
 
     /**
+     * Optional minimum Datasheet SDK version required by this plugin (checked via SemVer compatibility).
+     * Returning {@code null} indicates no explicit version constraint.
+     */
+    default SemanticVersion getRequiredSdkVersion() {
+        return null;
+    }
+
+    /**
      * Called when the Cell Engine (or containerized worker) initializes the plugin.
      *
      * @param context membrane API providing access to data sources, metadata,

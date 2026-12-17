@@ -37,14 +37,15 @@ export function isEditableView() {
         const meta = state.activeView.meta;
         return Boolean(meta && meta.materialized && meta.editable && !meta.readOnly);
     }
+    const hasEditableColumns = !state.schema?.columns?.length || state.schema.columns.some(c => c.editable);
     return (
         state.activeView.kind === "rest" ||
         (state.activeView.kind === "ds" && !state.activeView.meta?.readOnly) ||
         (state.activeView.kind === "prog" && !state.activeView.meta?.readOnly) ||
         (state.activeView.kind === "file" && !state.activeView.meta?.readOnly) ||
         state.activeView.kind === "endpoints" ||
-        state.activeView.kind === "form-ds" ||
-        state.activeView.kind === "app-ds" ||
+        (state.activeView.kind === "form-ds" && !state.activeView.meta?.readOnly && hasEditableColumns) ||
+        (state.activeView.kind === "app-ds" && !state.activeView.meta?.readOnly && hasEditableColumns) ||
         (state.activeView.kind === "system" && !state.activeView.meta?.readOnly)
     );
 }

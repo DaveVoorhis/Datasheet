@@ -69,6 +69,15 @@ export function listAllDatasourcesForDerivation(excludeDerivedId = null) {
     if (info.systemDatasource) {
         items.push({ id: info.systemDatasource.id || "cell:system", label: "cell:system (System)", queryable: true });
     }
+    for (const sysDs of info.systemDatasources || []) {
+        if (!sysDs?.id || sysDs.id === "cell:system") continue;
+        items.push({ id: sysDs.id, label: `${sysDs.id} (System)`, queryable: false });
+        for (const child of sysDs.children || []) {
+            if (child?.id) {
+                items.push({ id: child.id, label: `${child.id} (System)`, queryable: false });
+            }
+        }
+    }
     return items;
 }
 

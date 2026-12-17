@@ -16,12 +16,14 @@ import {
 import { updateRowSelectionControls } from "./grid-model.js";
 import { closeLookupDropdown } from "./grid-lookups.js";
 import {
+    openAppDatasourceTable,
     openAppView,
     openDerivedTable,
     openDsTable,
     openEndpointsGrid,
     openExposedResourceView,
     openFileTable,
+    openFormDatasourceTable,
     openFormView,
     openGitTable,
     openProgTable,
@@ -31,6 +33,37 @@ import {
     openSystemTable,
     renderExposedResourceView
 } from "./views-loader.js";
+
+export function renderEngineVersionBadge(info) {
+    if (!els.engineVersionBadge) return;
+    const engineVer = info?.engineVersion || info?.versions?.engine?.version || "";
+    const sdkVer = info?.sdkVersion || info?.versions?.sdk?.version || "";
+    const compatible = info?.versions?.sdkCompatible !== false;
+    if (!engineVer) {
+        els.engineVersionBadge.textContent = "";
+        els.engineVersionBadge.classList.add("hidden");
+        els.engineVersionBadge.classList.remove("is-warn");
+        delete els.engineVersionBadge.dataset.engineVersion;
+        delete els.engineVersionBadge.dataset.sdkVersion;
+        return;
+    }
+    els.engineVersionBadge.textContent = `v${engineVer}`;
+    els.engineVersionBadge.dataset.engineVersion = engineVer;
+    if (sdkVer) {
+        els.engineVersionBadge.dataset.sdkVersion = sdkVer;
+    } else {
+        delete els.engineVersionBadge.dataset.sdkVersion;
+    }
+    els.engineVersionBadge.classList.remove("hidden");
+    els.engineVersionBadge.classList.toggle("is-warn", !compatible);
+    let title = sdkVer
+        ? `Datasheet Engine v${engineVer} · SDK v${sdkVer}`
+        : `Datasheet Engine v${engineVer}`;
+    if (!compatible) {
+        title += " (SDK version mismatch)";
+    }
+    els.engineVersionBadge.title = title;
+}
 
 export function clearWorkspaceGrid(options = {}) {
     const { syncLocation = true } = options;
@@ -93,6 +126,7 @@ export async function loadCellInfo(options = {}) {
     }
     state.cellInfo = data;
     state.datasheetTypes = Array.isArray(data.datasheetTypes) ? data.datasheetTypes : [];
+    renderEngineVersionBadge(data);
     updateCellBadgeConnectionState();
     await renderSidebar(data);
     if (els.sqlSessionPanel && !els.sqlSessionPanel.classList.contains("hidden")) {
@@ -197,12 +231,25 @@ export function treeGroupStorageKey(groupKey) {
     return `${getActiveDatasheetIdForTree()}::${groupKey}`;
 }
 
-export function isTreeGroupCollapsed(groupKey) {
-    return state.collapsedTreeGroups.has(treeGroupStorageKey(groupKey));
+export function isTreeGroupCollapsed(groupKey, defaultCollapsed = false) {
+    const fullKey = treeGroupStorageKey(groupKey);
+    if (defaultCollapsed) {
+        return !state.expandedTreeGroups.has(fullKey);
+    }
+    return state.collapsedTreeGroups.has(fullKey);
 }
 
-export function setTreeGroupCollapsed(groupKey, collapsed) {
+export function setTreeGroupCollapsed(groupKey, collapsed, defaultCollapsed = false) {
     const fullKey = treeGroupStorageKey(groupKey);
+    if (defaultCollapsed) {
+        if (collapsed) {
+            state.expandedTreeGroups.delete(fullKey);
+        } else {
+            state.expandedTreeGroups.add(fullKey);
+        }
+        writeStorageSet("datasheet.expandedTreeGroups", state.expandedTreeGroups);
+        return;
+    }
     if (collapsed) {
         state.collapsedTreeGroups.add(fullKey);
     } else {
@@ -220,10 +267,21 @@ export function applyTreeGroupState(groupEl, toggleBtn, childrenEl, collapsed) {
 /**
  * Renders a collapsible parent node in the sidebar tree for any multi-item source or repo.
  */
-export function buildCollapsibleNavGroup({ groupKey, titleText, titleAttr = null, badges = [], actions = [], children = [] }) {
+export function buildCollapsibleNavGroup({
+    groupKey,
+    titleText,
+    titleAttr = null,
+    badges = [],
+    actions = [],
+    children = [],
+    defaultCollapsed = false
+}) {
     const group = document.createElement("div");
     group.className = "tree-group";
     group.dataset.groupKey = groupKey;
+    if (defaultCollapsed) {
+        group.dataset.defaultCollapsed = "true";
+    }
 
     const header = document.createElement("div");
     header.className = "nav-group-header";
@@ -263,16 +321,75 @@ export function buildCollapsibleNavGroup({ groupKey, titleText, titleAttr = null
     }
     group.appendChild(childrenEl);
 
-    const initialCollapsed = isTreeGroupCollapsed(groupKey);
+    const initialCollapsed = isTreeGroupCollapsed(groupKey, defaultCollapsed);
     applyTreeGroupState(group, toggleBtn, childrenEl, initialCollapsed);
 
     toggleBtn.addEventListener("click", () => {
         const nextCollapsed = !group.classList.contains("is-collapsed");
-        setTreeGroupCollapsed(groupKey, nextCollapsed);
+        setTreeGroupCollapsed(groupKey, nextCollapsed, defaultCollapsed);
         applyTreeGroupState(group, toggleBtn, childrenEl, nextCollapsed);
     });
 
     return group;
+}
+
+function buildSystemDatasourceNavGroup(ds, { defaultCollapsed = false } = {}) {
+    const dsId = ds.id || "cell:system";
+    const kind = String(ds.kind || "SYSTEM").toUpperCase();
+    const badgeLabel = ds.badge || (kind === "FORM" ? "FORM" : (kind === "APPLICATION" ? "APP" : "SYS"));
+    const badgeClass = kind === "FORM"
+        ? "ds-badge form"
+        : (kind === "APPLICATION" ? "ds-badge app" : "ds-badge sys");
+
+    const badgeEl = document.createElement("span");
+    badgeEl.className = badgeClass;
+    badgeEl.textContent = badgeLabel;
+
+    const children = [];
+    for (const tableMeta of ds.tables || []) {
+        const tableName = tableMeta.name;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "nav-item";
+        const badgeText = tableMeta.readOnly ? `${badgeLabel} · RO` : badgeLabel;
+
+        if (kind === "FORM") {
+            btn.dataset.navKey = `form-ds:${dsId}:${tableName}`;
+            btn.innerHTML = `<span>${escapeHtml(tableName)}</span><span class="col-type">${badgeText}</span>`;
+            btn.addEventListener("click", () => void openFormDatasourceTable(dsId, tableName, { tableMeta }));
+        } else if (kind === "APPLICATION") {
+            btn.dataset.navKey = `app-ds:${dsId}:${tableName}`;
+            btn.innerHTML = `<span>${escapeHtml(tableName)}</span><span class="col-type">${badgeText}</span>`;
+            btn.addEventListener("click", () => void openAppDatasourceTable(dsId, tableName, { tableMeta }));
+        } else {
+            const isEndpointsTable = tableName === "Endpoints";
+            btn.dataset.navKey = isEndpointsTable
+                ? "endpoints:cell:system:Endpoints"
+                : `system:cell:system:${tableName}`;
+            btn.innerHTML = `<span>${escapeHtml(tableName)}</span><span class="col-type">${badgeText}</span>`;
+            btn.addEventListener("click", () => {
+                if (isEndpointsTable) {
+                    void openEndpointsGrid();
+                } else {
+                    void openSystemTable(tableName, tableMeta);
+                }
+            });
+        }
+        children.push(btn);
+    }
+
+    for (const childDs of ds.children || []) {
+        children.push(buildSystemDatasourceNavGroup(childDs, { defaultCollapsed: true }));
+    }
+
+    return buildCollapsibleNavGroup({
+        groupKey: `system:${dsId}`,
+        titleText: dsId,
+        titleAttr: ds.description || `${dsId} system datasource`,
+        badges: [badgeEl],
+        children,
+        defaultCollapsed
+    });
 }
 
 export function setTreeSectionCollapsed(sectionKey, collapsed) {
@@ -798,42 +915,14 @@ export async function renderSidebar(info) {
         els.hooksList.appendChild(card);
     }
 
-    // 8. System Datasources (cell:system, toggleable)
+    // 8. System Datasources (cell:system, forms/form:*, applications/app:*, toggleable)
     if (els.systemNav) {
         els.systemNav.innerHTML = "";
-        const sys = info.systemDatasource;
-        if (sys) {
-            const sysBadge = document.createElement("span");
-            sysBadge.className = "ds-badge sys";
-            sysBadge.textContent = "SYS";
-
-            const children = [];
-            for (const tableMeta of sys.tables || []) {
-                const tableName = tableMeta.name;
-                const isEndpointsTable = tableName === "Endpoints";
-                const btn = document.createElement("button");
-                btn.className = "nav-item";
-                btn.dataset.navKey = isEndpointsTable
-                    ? "endpoints:cell:system:Endpoints"
-                    : `system:cell:system:${tableName}`;
-                const badgeText = tableMeta.readOnly ? "SYS · RO" : "SYS";
-                btn.innerHTML = `<span>${escapeHtml(tableName)}</span><span class="col-type">${badgeText}</span>`;
-                btn.addEventListener("click", () => {
-                    if (isEndpointsTable) {
-                        void openEndpointsGrid();
-                    } else {
-                        void openSystemTable(tableName, tableMeta);
-                    }
-                });
-                children.push(btn);
-            }
-            els.systemNav.appendChild(buildCollapsibleNavGroup({
-                groupKey: "system:cell:system",
-                titleText: sys.id || "cell:system",
-                titleAttr: "Internal Cell system structures exposed as a datasource",
-                badges: [sysBadge],
-                children
-            }));
+        const systemSources = (Array.isArray(info.systemDatasources) && info.systemDatasources.length > 0)
+            ? info.systemDatasources
+            : (info.systemDatasource ? [info.systemDatasource] : []);
+        for (const sysDs of systemSources) {
+            els.systemNav.appendChild(buildSystemDatasourceNavGroup(sysDs, { defaultCollapsed: false }));
         }
         syncSystemDatasourcesVisibility();
     }
@@ -878,15 +967,19 @@ export function highlightActiveNav(reveal = false) {
         }
     });
     if (reveal && matchedBtn) {
-        const groupEl = matchedBtn.closest(".tree-group[data-group-key]");
-        if (groupEl && groupEl.classList.contains("is-collapsed")) {
-            const gKey = groupEl.dataset.groupKey;
-            setTreeGroupCollapsed(gKey, false);
-            const gToggle = groupEl.querySelector(".nav-group-toggle");
-            const gChildren = groupEl.querySelector(".nav-group-children");
-            if (gToggle && gChildren) {
-                applyTreeGroupState(groupEl, gToggle, gChildren, false);
+        let groupEl = matchedBtn.closest(".tree-group[data-group-key]");
+        while (groupEl) {
+            if (groupEl.classList.contains("is-collapsed")) {
+                const gKey = groupEl.dataset.groupKey;
+                const defaultCollapsed = groupEl.dataset.defaultCollapsed === "true";
+                setTreeGroupCollapsed(gKey, false, defaultCollapsed);
+                const gToggle = groupEl.querySelector(":scope > .nav-group-header > .nav-group-toggle");
+                const gChildren = groupEl.querySelector(":scope > .nav-group-children");
+                if (gToggle && gChildren) {
+                    applyTreeGroupState(groupEl, gToggle, gChildren, false);
+                }
             }
+            groupEl = groupEl.parentElement?.closest(".tree-group[data-group-key]") || null;
         }
         const sectionEl = matchedBtn.closest(".nav-section[data-section-key]");
         if (sectionEl && sectionEl.classList.contains("is-collapsed")) {

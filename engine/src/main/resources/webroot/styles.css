@@ -173,9 +173,41 @@ body {
     height: 100%;
 }
 
+.brand-info {
+    min-width: 0;
+    flex: 1;
+}
+
+.brand-title-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 4px;
+}
+
 .brand h1 {
     font-size: 16px;
-    margin: 0 0 4px 0;
+    margin: 0;
+}
+
+.version-badge {
+    display: inline-block;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.32);
+    color: var(--accent);
+    white-space: nowrap;
+    line-height: 1.4;
+}
+
+.version-badge.is-warn {
+    background: rgba(245, 158, 11, 0.16);
+    border-color: rgba(245, 158, 11, 0.45);
+    color: #fcd34d;
 }
 
 .badge {
@@ -310,6 +342,10 @@ body {
 
 .tree-group.is-collapsed .nav-group-header {
     margin-bottom: 2px;
+}
+
+#system-nav .tree-children .nav-group-header {
+    margin: 4px 0 2px 0;
 }
 
 .btn-mini {
@@ -2321,6 +2357,18 @@ tr.virtual-spacer td {
     background: rgba(168, 85, 247, 0.15);
     border-color: rgba(168, 85, 247, 0.4);
     color: #d8b4fe;
+}
+
+.ds-badge.form {
+    background: rgba(56, 189, 248, 0.15);
+    border-color: rgba(56, 189, 248, 0.38);
+    color: #7dd3fc;
+}
+
+.ds-badge.app {
+    background: rgba(34, 197, 94, 0.15);
+    border-color: rgba(34, 197, 94, 0.38);
+    color: #86efac;
 }
 
 /* Share & Link Modal Controls */

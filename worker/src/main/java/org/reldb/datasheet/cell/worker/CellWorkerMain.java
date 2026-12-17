@@ -20,6 +20,7 @@ import org.reldb.datasheet.cell.sdk.FormCodeBehindPlugin;
 import org.reldb.datasheet.cell.sdk.FormEventRequest;
 import org.reldb.datasheet.cell.sdk.FormEventResponse;
 import org.reldb.datasheet.cell.sdk.RestEndpointPlugin;
+import org.reldb.datasheet.cell.sdk.SdkVersion;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
 import org.reldb.datasheet.cell.sdk.http.RestCellContext;
 
@@ -32,6 +33,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -99,16 +101,18 @@ public final class CellWorkerMain {
                     formPlugins.add(k);
                 }
             }));
-            byte[] body = mapper.writeValueAsBytes(Map.of(
-                    "status", "UP",
-                    "runtime", "jvm-container",
-                    "cellId", cellId,
-                    "plugins", allPlugins.stream().sorted().toList(),
-                    "restEndpoints", restPlugins.stream().sorted().toList(),
-                    "datasources", dsPlugins.stream().sorted().toList(),
-                    "typePlugins", typePlugins.stream().sorted().toList(),
-                    "formPlugins", formPlugins.stream().sorted().toList(),
-                    "loadedArtifacts", artifactPlugins.keySet().stream().sorted().toList()));
+            Map<String, Object> health = new LinkedHashMap<>();
+            health.put("status", "UP");
+            health.put("runtime", "jvm-container");
+            health.put("sdkVersion", SdkVersion.versionString());
+            health.put("cellId", cellId);
+            health.put("plugins", allPlugins.stream().sorted().toList());
+            health.put("restEndpoints", restPlugins.stream().sorted().toList());
+            health.put("datasources", dsPlugins.stream().sorted().toList());
+            health.put("typePlugins", typePlugins.stream().sorted().toList());
+            health.put("formPlugins", formPlugins.stream().sorted().toList());
+            health.put("loadedArtifacts", artifactPlugins.keySet().stream().sorted().toList());
+            byte[] body = mapper.writeValueAsBytes(health);
             sendJson(exchange, 200, body);
         });
 

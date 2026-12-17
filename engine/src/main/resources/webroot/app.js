@@ -84,7 +84,13 @@ import {
     renderAppDetailView,
     wireApplicationsEvents
 } from "./app/applications-panel.js";
-import { clearWorkspaceGrid, highlightActiveNav, loadCellInfo, wireSidebarEvents } from "./app/sidebar.js";
+import {
+    clearWorkspaceGrid,
+    highlightActiveNav,
+    loadCellInfo,
+    renderEngineVersionBadge,
+    wireSidebarEvents
+} from "./app/sidebar.js";
 import {
     closeLiveStream,
     connectLiveStream,
@@ -704,6 +710,10 @@ async function bootstrapApp() {
     void notifyFrontendOpened();
     const iam = await refreshIamStatus();
     if (iam?.authEnabled && !iam?.authenticated) {
+        const vRes = await apiJson("/api/v1/version", { isMutation: false, skipDisconnectModal: true });
+        if (vRes.ok) {
+            renderEngineVersionBadge(vRes.data);
+        }
         updateCellBadgeConnectionState();
         startAuthKeepaliveLoop();
         openAuthModal("Authentication required. Paste a valid Bearer JWT token to continue.");

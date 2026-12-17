@@ -11,7 +11,7 @@ standalone applications built as datasheets.
   - Launchable desktop applications (`.dmg` / `.app` on macOS, `.linux.tar.gz` on Linux, `.windows.zip` on Windows)
   - Standalone server/CLI/MCP archives in `product/StandAloneServer/`
 - `clearProduct.sh`: Deletes previously generated packages in `product/`.
-- `updateVersion.sh <new-version>`: Updates the Maven project version across all modules.
+- `updateVersion.sh <new-version>`: Validates strict SemVer 2.0.0 syntax and updates the Maven project version across all modules (propagating into Engine & SDK runtime/UI version metadata).
 
 ## Building Default Datasheet Packages
 

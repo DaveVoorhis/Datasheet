@@ -36,10 +36,10 @@ export function canInsertOrDeleteRows() {
     if (state.activeView.kind === "file") {
         return !state.activeView.meta?.readOnly;
     }
-    if (state.activeView.kind === "endpoints" || state.activeView.kind === "form-ds" || state.activeView.kind === "app-ds") {
+    if (state.activeView.kind === "endpoints") {
         return true;
     }
-    if (state.activeView.kind === "system") {
+    if (state.activeView.kind === "form-ds" || state.activeView.kind === "app-ds" || state.activeView.kind === "system") {
         if (state.activeView.meta?.readOnly) return false;
         if (state.schema && Array.isArray(state.schema.columns) && state.schema.columns.length > 0) {
             return state.schema.columns.some(c => c.editable);
@@ -699,6 +699,12 @@ export function updateActiveSubtitle() {
         const directUri = `ds://${state.cellInfo.cellId}/${id}/${table}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
         appendText(`· Form Definition Datasource · ${countText}`);
+        if (meta?.readOnly) {
+            const ro = document.createElement("span");
+            ro.className = "ds-badge ro";
+            ro.textContent = "Read-Only";
+            els.gridSubtitle.appendChild(ro);
+        }
     } else if (kind === "app") {
         const directUri = meta?.uri || `ds://${state.cellInfo.cellId}/apps/${id}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
@@ -713,6 +719,12 @@ export function updateActiveSubtitle() {
         const directUri = `ds://${state.cellInfo.cellId}/${id}/${table}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
         appendText(`· Application Definition Datasource · ${countText}`);
+        if (meta?.readOnly) {
+            const ro = document.createElement("span");
+            ro.className = "ds-badge ro";
+            ro.textContent = "Read-Only";
+            els.gridSubtitle.appendChild(ro);
+        }
     } else if (kind === "exposed") {
         const res = meta || {};
         const uri = res.resourceUri || `ds://${state.cellInfo.cellId}/resources/${id}`;

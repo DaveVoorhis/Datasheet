@@ -20,6 +20,20 @@ public interface CellContext {
     String getCellId();
 
     /**
+     * Semantic version of the Datasheet Cell SDK loaded in this runtime.
+     */
+    default SemanticVersion getSdkVersion() {
+        return SdkVersion.current();
+    }
+
+    /**
+     * Semantic version of the host Datasheet Cell Engine, if available.
+     */
+    default Optional<SemanticVersion> getEngineVersion() {
+        return Optional.empty();
+    }
+
+    /**
      * Executes a parameterized SQL query against the active (triggering) datasource.
      */
     QueryResult executeQuery(String sql, Object... params);

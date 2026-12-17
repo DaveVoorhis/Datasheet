@@ -20,6 +20,8 @@ import org.reldb.datasheet.cell.sdk.FormEventRequest;
 import org.reldb.datasheet.cell.sdk.FormEventResponse;
 import org.reldb.datasheet.cell.sdk.LookupOption;
 import org.reldb.datasheet.cell.sdk.RestEndpointPlugin;
+import org.reldb.datasheet.cell.sdk.SdkVersion;
+import org.reldb.datasheet.cell.sdk.SemanticVersion;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
 
 import java.io.Closeable;
@@ -59,11 +61,20 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
 
     public final void reloadFromServiceLoader() {
         for (CellPlugin plugin : ServiceLoader.load(CellPlugin.class)) {
-            register(plugin);
+            registerPlugin(plugin);
         }
     }
 
     public void register(CellPlugin plugin) {
+        registerPlugin(plugin);
+    }
+
+    private void registerPlugin(CellPlugin plugin) {
+        SemanticVersion requiredSdk = plugin.getRequiredSdkVersion();
+        if (requiredSdk != null && !SdkVersion.isCompatibleWith(requiredSdk)) {
+            log.warn("CellPlugin '{}' ({}) requires SDK v{}, which may be incompatible with loaded SDK v{}",
+                    plugin.getName(), plugin.getClass().getName(), requiredSdk, SdkVersion.versionString());
+        }
         plugins.put(plugin.getName(), plugin);
         log.info("Registered in-process CellPlugin: {} ({})", plugin.getName(), plugin.getClass().getName());
     }

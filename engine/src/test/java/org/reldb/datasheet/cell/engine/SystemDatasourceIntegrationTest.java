@@ -80,18 +80,22 @@ class SystemDatasourceIntegrationTest {
             assertEquals(10, sysSummary.path("tables").size());
 
             JsonNode sysList = infoJson.path("systemDatasources");
-            assertEquals(3, sysList.size(), "Expected cell:system, forms, and applications under systemDatasources");
+            assertEquals(4, sysList.size(), "Expected cell:system, forms, applications, and reports under systemDatasources");
             Map<String, JsonNode> sysById = new java.util.LinkedHashMap<>();
             sysList.forEach(node -> sysById.put(node.path("id").asText(), node));
             assertTrue(sysById.containsKey("cell:system"));
             assertTrue(sysById.containsKey("forms"));
             assertTrue(sysById.containsKey("applications"));
+            assertTrue(sysById.containsKey("reports"));
             assertTrue(sysById.get("forms").path("system").asBoolean());
             assertEquals(4, sysById.get("forms").path("tables").size());
             assertFalse(sysById.get("forms").path("children").isEmpty());
             assertTrue(sysById.get("applications").path("system").asBoolean());
-            assertEquals(3, sysById.get("applications").path("tables").size());
+            assertEquals(4, sysById.get("applications").path("tables").size());
             assertFalse(sysById.get("applications").path("children").isEmpty());
+            assertTrue(sysById.get("reports").path("system").asBoolean());
+            assertEquals(5, sysById.get("reports").path("tables").size());
+            assertFalse(sysById.get("reports").path("children").isEmpty());
 
             // 2. /api/v1/system/tables lists all 10 virtual tables
             HttpResponse<String> tablesRes = sendGet(http, baseA + "/api/v1/system/tables");
@@ -114,6 +118,7 @@ class SystemDatasourceIntegrationTest {
             assertTrue(dsRowsById.get("cell:system").path("system").asBoolean());
             assertTrue(dsRowsById.get("forms").path("system").asBoolean());
             assertTrue(dsRowsById.get("applications").path("system").asBoolean());
+            assertTrue(dsRowsById.get("reports").path("system").asBoolean());
 
             String datasheetsBody = sendGet(http, baseA + "/api/v1/system/tables/Datasheets/rows").body();
             assertTrue(datasheetsBody.contains("\"id\":\"default\""));

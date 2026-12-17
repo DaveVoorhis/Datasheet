@@ -28,8 +28,8 @@
 
         <div class="app-runner-nav-controls">
             <button id="app-home-btn" class="btn-mini" type="button" title="Go to Home form" disabled>Home</button>
-            <button id="app-back-btn" class="btn-mini" type="button" title="Back to previous form" disabled>◀ Back</button>
-            <nav id="app-form-nav" class="app-form-nav hidden" aria-label="Application forms"></nav>
+            <button id="app-back-btn" class="btn-mini" type="button" title="Back to previous view" disabled>◀ Back</button>
+            <nav id="app-form-nav" class="app-form-nav hidden" aria-label="Application navigation"></nav>
         </div>
 
         <div class="app-runner-status-wrap">
@@ -56,6 +56,28 @@
 
     <main class="app-runner-main">
         <section id="form-runtime-view" class="form-runtime-view"></section>
+        <section id="app-report-viewer-view" class="report-viewer-view hidden" aria-label="Summary Report View">
+            <div class="rpt-viewer-controls">
+                <div class="rpt-filter-group">
+                    <input id="app-report-filter-input" class="rpt-filter-input" type="text"
+                           placeholder="Runtime filter expression (e.g. stock > 20 and price >= 50)…"
+                           aria-label="Runtime report filter">
+                    <button id="app-report-filter-apply-btn" class="btn btn-mini btn-primary" type="button">Apply Filter</button>
+                    <button id="app-report-filter-clear-btn" class="btn btn-mini btn-secondary hidden" type="button">Clear</button>
+                    <button id="app-report-params-btn" class="btn btn-mini btn-secondary hidden" type="button">Parameters</button>
+                    <button id="app-report-refresh-btn" class="btn btn-mini btn-secondary" type="button">Refresh</button>
+                </div>
+                <div class="app-report-export-group">
+                    <button id="app-report-export-pdf-btn" class="btn btn-mini btn-secondary" type="button" title="Download PDF">PDF</button>
+                    <button id="app-report-export-docx-btn" class="btn btn-mini btn-secondary" type="button" title="Download Word (.docx)">DOCX</button>
+                    <button id="app-report-export-doc-btn" class="btn btn-mini btn-secondary" type="button" title="Download Legacy Word (.doc)">DOC</button>
+                    <button id="app-report-export-html-btn" class="btn btn-mini btn-secondary" type="button" title="Download Interactive HTML">HTML</button>
+                    <button id="app-report-export-json-btn" class="btn btn-mini btn-secondary" type="button" title="Download Evaluated JSON">JSON</button>
+                </div>
+                <span id="app-report-viewer-meta" class="rpt-viewer-meta"></span>
+            </div>
+            <div id="app-report-viewer-body" class="rpt-viewer-body"></div>
+        </section>
     </main>
 </div>
 

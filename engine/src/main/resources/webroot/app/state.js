@@ -86,6 +86,13 @@ export const state = {
     appUploadFileName: "",
     appEditorIcon: null,
     appEditorIconSeed: 0,
+    reportEditingId: null,
+    reportEditorDraft: null,
+    reportEditorTab: "general",
+    reportRuntimeFilter: "",
+    activeReportEvaluated: null,
+    mountedReportCharts: [],
+    plotlyLoadPromise: null,
     // Active per-view grid state preservation + Schema tabs + Lookup picker state
     viewStates: {}, // Record<fullViewKey, { sortSpecs, colFilters, globalFilter, showFilterRow, currentPageIndex, currentCursor, scrollTop, scrollLeft, activeCell, selectedRowIdx, selectedRowPks }>
     schemaModalTab: "structure",

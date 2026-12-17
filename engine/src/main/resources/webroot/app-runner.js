@@ -8,6 +8,14 @@ import {
     matchesColumnFilter,
     valueToFilterString
 } from "./app/filter-utils.js";
+import {
+    downloadReportExport,
+    isDarkThemeActive,
+    mountChartsIntoContainer,
+    purgeMountedReportCharts,
+    renderEvaluatedReportIntoElement,
+    startReportChartThemeObserver
+} from "./app/report-renderer.js";
 
 const AUTH_STORAGE_KEY = "datasheet.authToken";
 
@@ -27,6 +35,19 @@ const els = {
     themeToggle: document.getElementById("theme-toggle"),
     banner: document.getElementById("app-runner-banner"),
     formRuntimeView: document.getElementById("form-runtime-view"),
+    reportViewerView: document.getElementById("app-report-viewer-view"),
+    reportFilterInput: document.getElementById("app-report-filter-input"),
+    reportFilterApplyBtn: document.getElementById("app-report-filter-apply-btn"),
+    reportFilterClearBtn: document.getElementById("app-report-filter-clear-btn"),
+    reportParamsBtn: document.getElementById("app-report-params-btn"),
+    reportRefreshBtn: document.getElementById("app-report-refresh-btn"),
+    reportExportPdfBtn: document.getElementById("app-report-export-pdf-btn"),
+    reportExportDocxBtn: document.getElementById("app-report-export-docx-btn"),
+    reportExportDocBtn: document.getElementById("app-report-export-doc-btn"),
+    reportExportHtmlBtn: document.getElementById("app-report-export-html-btn"),
+    reportExportJsonBtn: document.getElementById("app-report-export-json-btn"),
+    reportViewerMeta: document.getElementById("app-report-viewer-meta"),
+    reportViewerBody: document.getElementById("app-report-viewer-body"),
     // Connection modal
     connectionModal: document.getElementById("connection-modal"),
     connErrorSummary: document.getElementById("conn-error-summary"),
@@ -134,8 +155,13 @@ let wsConn = null;
 let sseConn = null;
 let resolvedAppId = null;
 let runtimeData = null;
-let activeFormId = null;
-const formHistory = [];
+/** @type {{ kind: "form"|"report", id: string }|null} */
+let activeItem = null;
+/** @type {Array<{ kind: "form"|"report", id: string }>} */
+const navHistory = [];
+let activeReportMeta = null;
+let activeReportFilter = "";
+let activeReportViewParams = {};
 let textCellContext = null;
 let viewParamsCtx = null;
 
@@ -590,6 +616,18 @@ function findRuntimeForm(formId) {
     return (runtimeData.forms || []).find(f => String(f.id).toLowerCase() === target) || null;
 }
 
+function isReportAllowed(reportId) {
+    if (!runtimeData || !reportId) return false;
+    const target = String(reportId).trim().toLowerCase();
+    return (runtimeData.allowedReportIds || []).some(id => String(id).toLowerCase() === target);
+}
+
+function findRuntimeReport(reportId) {
+    if (!runtimeData || !reportId) return null;
+    const target = String(reportId).trim().toLowerCase();
+    return (runtimeData.reports || []).find(r => String(r.id).toLowerCase() === target) || null;
+}
+
 const formsController = new FormsController({
     appMode: true,
     isAppReadOnly: () => Boolean(runtimeData?.application?.readOnly),
@@ -619,17 +657,26 @@ const formsController = new FormsController({
     openFormDatasource: () => {},
     navigateToUri: async (uri) => {
         const parsed = String(uri || "").trim();
-        const match = parsed.match(/^ds:\/\/([^/]+)\/forms\/([^/?#]+)/i);
-        if (!match) {
-            showBanner("error", "Navigation outside application forms is not permitted.");
-            return false;
+        const formMatch = parsed.match(/^ds:\/\/([^/]+)\/forms\/([^/?#]+)/i);
+        if (formMatch) {
+            const targetFormId = decodeURIComponent(formMatch[2]);
+            if (!isFormAllowed(targetFormId)) {
+                showBanner("error", `Form '${targetFormId}' is not part of this application.`);
+                return false;
+            }
+            return openAppForm(targetFormId, { pushHistory: true });
         }
-        const targetFormId = decodeURIComponent(match[2]);
-        if (!isFormAllowed(targetFormId)) {
-            showBanner("error", `Form '${targetFormId}' is not part of this application.`);
-            return false;
+        const reportMatch = parsed.match(/^ds:\/\/([^/]+)\/reports\/([^/?#]+)/i);
+        if (reportMatch) {
+            const targetReportId = decodeURIComponent(reportMatch[2]);
+            if (!isReportAllowed(targetReportId)) {
+                showBanner("error", `Report '${targetReportId}' is not part of this application.`);
+                return false;
+            }
+            return openAppReport(targetReportId, { pushHistory: true });
         }
-        return openAppForm(targetFormId, { pushHistory: true });
+        showBanner("error", "Navigation outside application forms and reports is not permitted.");
+        return false;
     },
     showBanner,
     matchesColumnFilter,
@@ -646,14 +693,16 @@ const formsController = new FormsController({
 function renderNavBar() {
     if (!els.formNav || !runtimeData) return;
     const app = runtimeData.application;
-    const navIds = runtimeData.navigableFormIds || [];
+    const navFormIds = runtimeData.navigableFormIds || [];
+    const navReportIds = runtimeData.navigableReportIds || [];
     els.formNav.innerHTML = "";
 
-    const showNav = app?.showNavigation !== false && navIds.length > 1;
+    const showNav = app?.showNavigation !== false && (navFormIds.length + navReportIds.length) > 1;
     els.formNav.classList.toggle("hidden", !showNav);
     if (!showNav) return;
 
-    for (const formId of navIds) {
+    let renderedForms = 0;
+    for (const formId of navFormIds) {
         const form = findRuntimeForm(formId);
         if (!form) continue;
         const btn = document.createElement("button");
@@ -661,12 +710,41 @@ function renderNavBar() {
         btn.className = "app-form-nav-btn";
         btn.dataset.appFormId = form.id;
         btn.textContent = form.title || form.id;
-        if (activeFormId && form.id.toLowerCase() === activeFormId.toLowerCase()) {
+        if (activeItem?.kind === "form" && form.id.toLowerCase() === activeItem.id.toLowerCase()) {
             btn.classList.add("active");
         }
         btn.addEventListener("click", () => {
             void openAppForm(form.id, { pushHistory: true });
         });
+        els.formNav.appendChild(btn);
+        renderedForms++;
+    }
+
+    const reportButtons = [];
+    for (const reportId of navReportIds) {
+        const report = findRuntimeReport(reportId);
+        if (!report) continue;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "app-form-nav-btn app-report-nav-btn";
+        btn.dataset.appReportId = report.id;
+        btn.textContent = report.title || report.id;
+        if (activeItem?.kind === "report" && report.id.toLowerCase() === activeItem.id.toLowerCase()) {
+            btn.classList.add("active");
+        }
+        btn.addEventListener("click", () => {
+            void openAppReport(report.id, { pushHistory: true });
+        });
+        reportButtons.push(btn);
+    }
+
+    if (renderedForms > 0 && reportButtons.length > 0) {
+        const sep = document.createElement("span");
+        sep.className = "app-nav-sep";
+        sep.setAttribute("aria-hidden", "true");
+        els.formNav.appendChild(sep);
+    }
+    for (const btn of reportButtons) {
         els.formNav.appendChild(btn);
     }
 }
@@ -674,16 +752,30 @@ function renderNavBar() {
 function updateNavControls() {
     if (els.homeBtn) {
         const homeId = runtimeData?.homeFormId || "";
-        els.homeBtn.disabled = !homeId || (activeFormId && activeFormId.toLowerCase() === homeId.toLowerCase());
+        const isOnHome = activeItem?.kind === "form" && homeId && activeItem.id.toLowerCase() === homeId.toLowerCase();
+        els.homeBtn.disabled = !homeId || Boolean(isOnHome);
     }
     if (els.backBtn) {
-        els.backBtn.disabled = formHistory.length <= 1;
+        els.backBtn.disabled = navHistory.length <= 1;
     }
     if (els.formNav) {
-        els.formNav.querySelectorAll(".app-form-nav-btn").forEach(btn => {
+        els.formNav.querySelectorAll("[data-app-form-id]").forEach(btn => {
             const fid = btn.dataset.appFormId || "";
-            btn.classList.toggle("active", Boolean(activeFormId && fid.toLowerCase() === activeFormId.toLowerCase()));
+            const isActive = activeItem?.kind === "form" && fid.toLowerCase() === activeItem.id.toLowerCase();
+            btn.classList.toggle("active", Boolean(isActive));
         });
+        els.formNav.querySelectorAll("[data-app-report-id]").forEach(btn => {
+            const rid = btn.dataset.appReportId || "";
+            const isActive = activeItem?.kind === "report" && rid.toLowerCase() === activeItem.id.toLowerCase();
+            btn.classList.toggle("active", Boolean(isActive));
+        });
+    }
+}
+
+function pushNavEntry(kind, id) {
+    const top = navHistory[navHistory.length - 1];
+    if (!top || top.kind !== kind || top.id.toLowerCase() !== id.toLowerCase()) {
+        navHistory.push({ kind, id });
     }
 }
 
@@ -698,22 +790,137 @@ async function openAppForm(formId, { pushHistory = true, viewParams = null } = {
         showBanner("error", `Form '${formId}' was not found in the application runtime bundle.`);
         return false;
     }
-    if (activeFormId && activeFormId.toLowerCase() !== targetForm.id.toLowerCase()) {
+    if (activeItem?.kind === "form" && activeItem.id.toLowerCase() !== targetForm.id.toLowerCase()) {
         if (!formsController.confirmDiscardDirtyIfNeeded()) {
             return false;
         }
     }
     showBanner(null, "");
-    activeFormId = targetForm.id;
+    if (els.reportViewerBody) {
+        purgeMountedReportCharts(els.reportViewerBody);
+    }
+    els.reportViewerView?.classList.add("hidden");
+    els.formRuntimeView?.classList.remove("hidden");
+    activeItem = { kind: "form", id: targetForm.id };
     if (pushHistory) {
-        const last = formHistory[formHistory.length - 1];
-        if (!last || last.toLowerCase() !== targetForm.id.toLowerCase()) {
-            formHistory.push(targetForm.id);
-        }
+        pushNavEntry("form", targetForm.id);
     }
     updateNavControls();
     await formsController.renderRuntimeView(targetForm, viewParams ? { viewParams } : {});
     return true;
+}
+
+function findRuntimeViewForReport(report) {
+    if (!report || String(report.datasourceId || "").toLowerCase() !== "views") {
+        return null;
+    }
+    const targetView = String(report.tableName || "").trim().toLowerCase();
+    return (runtimeData?.views || []).find(v => String(v.id || "").toLowerCase() === targetView) || null;
+}
+
+async function executeActiveReport() {
+    if (!activeReportMeta || !els.reportViewerBody) return false;
+    startReportChartThemeObserver();
+    purgeMountedReportCharts(els.reportViewerBody);
+    if (els.reportViewerMeta) {
+        els.reportViewerMeta.textContent = "Executing report…";
+    }
+    const res = await apiJson(`/api/v1/reports/${encodeURIComponent(activeReportMeta.id)}/preview`, {
+        method: "POST",
+        body: JSON.stringify({
+            filter: activeReportFilter.trim() || null,
+            viewParams: activeReportViewParams,
+            darkThemeCharts: isDarkThemeActive()
+        }),
+        actionLabel: `Execute report '${activeReportMeta.id}'`
+    });
+    if (!res.ok) {
+        if (res.data?.code === "MISSING_VIEW_PARAMETERS") {
+            const viewMeta = findRuntimeViewForReport(activeReportMeta) || res.data?.view;
+            if (viewMeta) {
+                openViewParamsModal(viewMeta, {
+                    title: `Parameters · ${activeReportMeta.title || activeReportMeta.id}`,
+                    initialValues: activeReportViewParams,
+                    onConfirm: async (vals) => {
+                        activeReportViewParams = vals;
+                        await executeActiveReport();
+                    }
+                });
+                return false;
+            }
+        }
+        if (!res.networkError) {
+            const msg = formatApiErrorMessage(res.data, res.status);
+            els.reportViewerBody.innerHTML = `<div class="inline-status error">${escapeHtml(msg)}</div>`;
+            if (els.reportViewerMeta) {
+                els.reportViewerMeta.textContent = "Execution failed";
+            }
+            showBanner("error", msg);
+        }
+        return false;
+    }
+
+    const evaluated = res.data;
+    if (els.reportViewerMeta) {
+        const src = evaluated.report?.datasourceId
+            ? `${evaluated.report.datasourceId}.${evaluated.report.tableName}`
+            : "Unbound";
+        els.reportViewerMeta.textContent = `${evaluated.totalRowCount ?? 0} rows · ${(evaluated.charts ? Object.keys(evaluated.charts).length : 0)} charts · ${src}`;
+    }
+    const chartCollector = [];
+    renderEvaluatedReportIntoElement(els.reportViewerBody, evaluated, chartCollector);
+    await mountChartsIntoContainer(els.reportViewerBody, chartCollector, activeReportMeta.id);
+    return true;
+}
+
+function escapeHtml(raw) {
+    return String(raw ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+}
+
+async function openAppReport(reportId, { pushHistory = true, filter = null, viewParams = null } = {}) {
+    if (!runtimeData || !reportId) return false;
+    if (!isReportAllowed(reportId)) {
+        showBanner("error", `Report '${reportId}' is not accessible in this application.`);
+        return false;
+    }
+    const targetReport = findRuntimeReport(reportId);
+    if (!targetReport) {
+        showBanner("error", `Report '${reportId}' was not found in the application runtime bundle.`);
+        return false;
+    }
+    if (activeItem?.kind === "form") {
+        if (!formsController.confirmDiscardDirtyIfNeeded()) {
+            return false;
+        }
+    }
+    showBanner(null, "");
+    els.formRuntimeView?.classList.add("hidden");
+    els.reportViewerView?.classList.remove("hidden");
+
+    activeItem = { kind: "report", id: targetReport.id };
+    activeReportMeta = targetReport;
+    activeReportViewParams = viewParams && typeof viewParams === "object"
+        ? { ...viewParams }
+        : { ...(targetReport.viewParameters || {}) };
+    activeReportFilter = filter != null ? String(filter) : "";
+    if (els.reportFilterInput) {
+        els.reportFilterInput.value = activeReportFilter;
+    }
+    els.reportFilterClearBtn?.classList.toggle("hidden", !activeReportFilter.trim());
+
+    const viewMeta = findRuntimeViewForReport(targetReport);
+    const hasParams = Boolean(viewMeta && Array.isArray(viewMeta.parameters) && viewMeta.parameters.length > 0);
+    els.reportParamsBtn?.classList.toggle("hidden", !hasParams);
+
+    if (pushHistory) {
+        pushNavEntry("report", targetReport.id);
+    }
+    updateNavControls();
+    return executeActiveReport();
 }
 
 async function resolveTargetAppId() {
@@ -819,13 +1026,18 @@ async function loadAndBootApplication() {
     renderNavBar();
 
     const search = new URLSearchParams(window.location.search);
+    const requestedReport = search.get("report");
     const requestedForm = search.get("form");
-    const initialFormId = (requestedForm && isFormAllowed(requestedForm))
-        ? requestedForm
-        : runtimeData.homeFormId;
 
-    formHistory.length = 0;
-    await openAppForm(initialFormId, { pushHistory: true });
+    navHistory.length = 0;
+    if (requestedReport && isReportAllowed(requestedReport)) {
+        await openAppReport(requestedReport, { pushHistory: true });
+    } else {
+        const initialFormId = (requestedForm && isFormAllowed(requestedForm))
+            ? requestedForm
+            : runtimeData.homeFormId;
+        await openAppForm(initialFormId, { pushHistory: true });
+    }
 }
 
 function wireEvents() {
@@ -835,19 +1047,79 @@ function wireEvents() {
             void openAppForm(runtimeData.homeFormId, { pushHistory: true });
         }
     });
-    els.backBtn?.addEventListener("click", () => {
-        if (formHistory.length <= 1) return;
-        const current = formHistory[formHistory.length - 1];
-        const prev = formHistory[formHistory.length - 2];
-        if (!prev) return;
-        formHistory.pop();
-        void openAppForm(prev, { pushHistory: false }).then(ok => {
-            if (!ok) {
-                formHistory.push(current);
-                updateNavControls();
+    els.backBtn?.addEventListener("click", async () => {
+        if (navHistory.length <= 1) return;
+        const current = navHistory.pop();
+        const prev = navHistory[navHistory.length - 1];
+        if (!prev) {
+            if (current) navHistory.push(current);
+            updateNavControls();
+            return;
+        }
+        const ok = prev.kind === "report"
+            ? await openAppReport(prev.id, { pushHistory: false })
+            : await openAppForm(prev.id, { pushHistory: false });
+        if (!ok && current) {
+            navHistory.push(current);
+            updateNavControls();
+        }
+    });
+
+    const applyAppReportFilter = () => {
+        if (activeItem?.kind !== "report") return;
+        activeReportFilter = (els.reportFilterInput?.value || "").trim();
+        els.reportFilterClearBtn?.classList.toggle("hidden", !activeReportFilter);
+        void executeActiveReport();
+    };
+    els.reportFilterApplyBtn?.addEventListener("click", applyAppReportFilter);
+    els.reportFilterInput?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            applyAppReportFilter();
+        }
+    });
+    els.reportFilterClearBtn?.addEventListener("click", () => {
+        if (els.reportFilterInput) els.reportFilterInput.value = "";
+        applyAppReportFilter();
+    });
+    els.reportRefreshBtn?.addEventListener("click", () => {
+        if (activeItem?.kind === "report") {
+            void executeActiveReport();
+        }
+    });
+    els.reportParamsBtn?.addEventListener("click", () => {
+        if (activeItem?.kind !== "report" || !activeReportMeta) return;
+        const viewMeta = findRuntimeViewForReport(activeReportMeta);
+        if (!viewMeta) return;
+        openViewParamsModal(viewMeta, {
+            title: `Parameters · ${activeReportMeta.title || activeReportMeta.id}`,
+            initialValues: activeReportViewParams,
+            onConfirm: async (vals) => {
+                activeReportViewParams = vals;
+                await executeActiveReport();
             }
         });
     });
+    for (const [btnEl, fmt] of [
+        [els.reportExportPdfBtn, "pdf"],
+        [els.reportExportDocxBtn, "docx"],
+        [els.reportExportDocBtn, "doc"],
+        [els.reportExportHtmlBtn, "html"],
+        [els.reportExportJsonBtn, "json"]
+    ]) {
+        btnEl?.addEventListener("click", () => {
+            if (activeItem?.kind !== "report" || !activeReportMeta) return;
+            void downloadReportExport({
+                reportId: activeReportMeta.id,
+                format: fmt,
+                filter: (els.reportFilterInput?.value || "").trim(),
+                viewParams: activeReportViewParams,
+                authToken: readToken(),
+                formatApiErrorMessage,
+                showBanner
+            });
+        });
+    }
 
     els.authBtn?.addEventListener("click", () => openAuthModal(""));
     els.authModalClose?.addEventListener("click", closeAuthModal);

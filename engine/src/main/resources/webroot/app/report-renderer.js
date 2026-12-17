@@ -1,0 +1,606 @@
+/**
+ * Standalone, workbench-independent Summary Report DOM renderer and interactive Plotly chart mounter.
+ * Shared between the Workbench report viewer/designer (`reports-panel.js`) and the standalone / deployed
+ * Application Player (`app-runner.js`).
+ */
+
+let mountedReportCharts = [];
+let plotlyLoadPromise = null;
+let themeObserverStarted = false;
+
+export function isDarkThemeActive() {
+    return document.documentElement.dataset.theme === "dark";
+}
+
+export function purgeMountedReportCharts(rootEl) {
+    const remaining = [];
+    for (const entry of mountedReportCharts) {
+        if (!rootEl || rootEl.contains(entry.el) || !entry.el.isConnected) {
+            try {
+                if (window.Plotly && typeof window.Plotly.purge === "function") {
+                    window.Plotly.purge(entry.el);
+                }
+            } catch {
+                // Ignore purge errors on detached nodes
+            }
+        } else {
+            remaining.push(entry);
+        }
+    }
+    mountedReportCharts = remaining;
+}
+
+export async function ensurePlotlyLoaded() {
+    if (window.Plotly) {
+        return window.Plotly;
+    }
+    if (plotlyLoadPromise) {
+        return plotlyLoadPromise;
+    }
+    plotlyLoadPromise = new Promise((resolve, reject) => {
+        const existing = document.querySelector('script[data-plotly-vendor="true"]');
+        if (existing) {
+            existing.addEventListener("load", () => resolve(window.Plotly), { once: true });
+            existing.addEventListener("error", () => reject(new Error("Failed loading /vendor/plotly.min.js")), { once: true });
+            return;
+        }
+        const script = document.createElement("script");
+        script.src = "/vendor/plotly.min.js";
+        script.async = true;
+        script.dataset.plotlyVendor = "true";
+        script.onload = () => resolve(window.Plotly);
+        script.onerror = () => {
+            plotlyLoadPromise = null;
+            reject(new Error("Failed loading /vendor/plotly.min.js"));
+        };
+        document.head.appendChild(script);
+    });
+    return plotlyLoadPromise;
+}
+
+export function buildThemedPlotlyLayout(baseLayout, isDark) {
+    const layout = baseLayout ? structuredClone(baseLayout) : {};
+    const fg = isDark ? "#e2e8f0" : "#1e293b";
+    const grid = isDark ? "rgba(148, 163, 184, 0.2)" : "rgba(15, 23, 42, 0.12)";
+    layout.paper_bgcolor = "rgba(0,0,0,0)";
+    layout.plot_bgcolor = isDark ? "rgba(15, 23, 42, 0.35)" : "rgba(248, 250, 252, 0.7)";
+    layout.font = { ...(layout.font || {}), color: fg };
+    if (layout.xaxis) {
+        layout.xaxis = { ...layout.xaxis, gridcolor: grid, zerolinecolor: grid, color: fg };
+    }
+    if (layout.yaxis) {
+        layout.yaxis = { ...layout.yaxis, gridcolor: grid, zerolinecolor: grid, color: fg };
+    }
+    if (layout.polar) {
+        layout.polar = {
+            ...layout.polar,
+            bgcolor: isDark ? "rgba(15, 23, 42, 0.35)" : "rgba(248, 250, 252, 0.7)",
+            angularaxis: { ...(layout.polar.angularaxis || {}), gridcolor: grid, color: fg },
+            radialaxis: { ...(layout.polar.radialaxis || {}), gridcolor: grid, color: fg }
+        };
+    }
+    if (layout.scene) {
+        layout.scene = {
+            ...layout.scene,
+            bgcolor: isDark ? "rgba(15, 23, 42, 0.35)" : "rgba(248, 250, 252, 0.7)",
+            xaxis: { ...(layout.scene.xaxis || {}), gridcolor: grid, backgroundcolor: "rgba(0,0,0,0)", color: fg },
+            yaxis: { ...(layout.scene.yaxis || {}), gridcolor: grid, backgroundcolor: "rgba(0,0,0,0)", color: fg },
+            zaxis: { ...(layout.scene.zaxis || {}), gridcolor: grid, backgroundcolor: "rgba(0,0,0,0)", color: fg }
+        };
+    }
+    return layout;
+}
+
+export function attachChartPngFallback(hostEl, reportId, chartId, title) {
+    hostEl.innerHTML = "";
+    if (!reportId) {
+        const msg = document.createElement("div");
+        msg.className = "form-hint";
+        msg.textContent = "Interactive chart unavailable in this browser context; save report to view server PNG projection.";
+        hostEl.appendChild(msg);
+        return;
+    }
+    const img = document.createElement("img");
+    img.className = "rpt-chart-fallback-img";
+    img.alt = title || chartId;
+    img.src = `/api/v1/reports/${encodeURIComponent(reportId)}/charts/${encodeURIComponent(chartId)}.png?dark=${isDarkThemeActive()}`;
+    hostEl.appendChild(img);
+}
+
+export async function mountChartsIntoContainer(_containerEl, chartEntries, reportId) {
+    if (!chartEntries || chartEntries.length === 0) {
+        return;
+    }
+    let plotly = null;
+    try {
+        plotly = await ensurePlotlyLoaded();
+    } catch {
+        plotly = null;
+    }
+    const isDark = isDarkThemeActive();
+    for (const item of chartEntries) {
+        const { hostEl, evalChart } = item;
+        const spec = evalChart?.plotlySpec;
+        if (!hostEl.isConnected) continue;
+        if (!plotly || !spec || !Array.isArray(spec.data)) {
+            attachChartPngFallback(hostEl, reportId, evalChart?.chart?.id, evalChart?.resolvedTitle);
+            continue;
+        }
+        try {
+            const themedLayout = buildThemedPlotlyLayout(spec.layout, isDark);
+            await plotly.newPlot(hostEl, spec.data, themedLayout, {
+                responsive: true,
+                displaylogo: false,
+                modeBarButtonsToRemove: ["sendDataToCloud"]
+            });
+            mountedReportCharts.push({
+                el: hostEl,
+                spec,
+                reportId,
+                chartId: evalChart?.chart?.id || ""
+            });
+        } catch {
+            attachChartPngFallback(hostEl, reportId, evalChart?.chart?.id, evalChart?.resolvedTitle);
+        }
+    }
+}
+
+export function startReportChartThemeObserver() {
+    if (themeObserverStarted || typeof MutationObserver === "undefined") {
+        return;
+    }
+    themeObserverStarted = true;
+    const observer = new MutationObserver(() => {
+        const isDark = isDarkThemeActive();
+        for (const entry of mountedReportCharts) {
+            if (!entry.el?.isConnected) continue;
+            if (window.Plotly && entry.spec) {
+                try {
+                    const relayout = buildThemedPlotlyLayout(entry.spec.layout, isDark);
+                    void window.Plotly.relayout(entry.el, relayout);
+                } catch {
+                    // Ignore theme relayout errors on non-Plotly fallbacks
+                }
+            } else if (entry.reportId && entry.chartId) {
+                const img = entry.el.querySelector("img.rpt-chart-fallback-img");
+                if (img) {
+                    img.src = `/api/v1/reports/${encodeURIComponent(entry.reportId)}/charts/${encodeURIComponent(entry.chartId)}.png?dark=${isDark}`;
+                }
+            }
+        }
+    });
+    observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-theme"]
+    });
+}
+
+function formatCellAlignClass(align) {
+    const a = String(align || "LEFT").toUpperCase();
+    if (a === "RIGHT") return "rpt-align-right";
+    if (a === "CENTER") return "rpt-align-center";
+    return "";
+}
+
+function stripPageTokensForHtml(raw) {
+    if (raw == null) return "";
+    const text = String(raw);
+    if (!text.trim()) return "";
+    if (!text.includes("{{page}}") && !text.includes("{{pages}}")) {
+        return text.trim();
+    }
+    return text
+        .replace(/(?:\b(?:page|p\.)\s*)?\{\{page}}(?:\s*(?:of|\/)\s*\{\{pages}})?|(?:\b(?:pages|total\s+pages)\s*:?\s*)?\{\{pages}}/gi, "")
+        .replace(/\s*([·|—–/\-])\s*\1\s*/g, " $1 ")
+        .replace(/^[\s·|—–\-/:,]+|[\s·|—–\-/:,]+$/g, "")
+        .replace(/\s{2,}/g, " ")
+        .trim();
+}
+
+function renderBandDom(band, kindClass) {
+    if (!band || !band.visible) return null;
+    const sides = ["leftText", "centerText", "rightText"].map(k => stripPageTokensForHtml(band[k]));
+    if (sides.every(s => !s)) return null;
+    const el = document.createElement("div");
+    el.className = `rpt-band ${kindClass}`;
+    for (const sideText of sides) {
+        const span = document.createElement("span");
+        span.className = "rpt-band-side";
+        span.textContent = sideText;
+        el.appendChild(span);
+    }
+    return el;
+}
+
+function renderSummaryBarDom(summaryBar) {
+    if (!summaryBar || !summaryBar.enabled) return null;
+    const frag = document.createDocumentFragment();
+    const metrics = Array.isArray(summaryBar.metrics) ? summaryBar.metrics : [];
+    if (metrics.length > 0) {
+        const strip = document.createElement("div");
+        strip.className = "rpt-kpi-strip";
+        for (const m of metrics) {
+            const card = document.createElement("div");
+            card.className = "rpt-kpi-card";
+            if (m.accentColor) {
+                card.style.borderTopColor = m.accentColor;
+            }
+            const lbl = document.createElement("div");
+            lbl.className = "rpt-kpi-label";
+            lbl.textContent = m.label || m.fieldName || "";
+            const val = document.createElement("div");
+            val.className = "rpt-kpi-value";
+            val.textContent = m.formattedValue != null ? String(m.formattedValue) : "";
+            card.append(lbl, val);
+            strip.appendChild(card);
+        }
+        frag.appendChild(strip);
+    }
+
+    const colAggs = summaryBar.formattedColumnAggregates || {};
+    const aggEntries = Object.entries(colAggs);
+    if (aggEntries.length > 0 || summaryBar.showRowCount) {
+        const bar = document.createElement("div");
+        bar.className = "rpt-grand-total-bar";
+        const left = document.createElement("span");
+        left.textContent = summaryBar.showRowCount
+            ? `${summaryBar.label || "Grand Totals"} (${summaryBar.totalRowCount ?? 0} rows)`
+            : (summaryBar.label || "Grand Totals");
+        const right = document.createElement("div");
+        right.className = "rpt-subtotal-metrics";
+        for (const [k, v] of aggEntries) {
+            const item = document.createElement("span");
+            item.textContent = `${k}: ${v}`;
+            right.appendChild(item);
+        }
+        bar.append(left, right);
+        frag.appendChild(bar);
+    }
+    return frag;
+}
+
+function renderRowsTableDom(columns, rows, footerTotals = null, footerLabel = "Totals") {
+    const visibleCols = (columns || []).filter(c => c && c.visible !== false);
+    const wrap = document.createElement("div");
+    wrap.className = "rpt-table-wrap";
+    if (visibleCols.length === 0) {
+        wrap.innerHTML = `<div class="nav-empty">No visible columns configured.</div>`;
+        return wrap;
+    }
+    const table = document.createElement("table");
+    table.className = "rpt-table";
+
+    const thead = document.createElement("thead");
+    const headTr = document.createElement("tr");
+    for (const col of visibleCols) {
+        const th = document.createElement("th");
+        th.className = formatCellAlignClass(col.align);
+        th.textContent = col.label || col.fieldName;
+        headTr.appendChild(th);
+    }
+    thead.appendChild(headTr);
+    table.appendChild(thead);
+
+    const tbody = document.createElement("tbody");
+    const safeRows = Array.isArray(rows) ? rows : [];
+    if (safeRows.length === 0) {
+        const emptyTr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = visibleCols.length;
+        td.className = "nav-empty";
+        td.textContent = "No matching rows.";
+        emptyTr.appendChild(td);
+        tbody.appendChild(emptyTr);
+    } else {
+        for (const r of safeRows) {
+            const tr = document.createElement("tr");
+            const formatted = r._formatted || {};
+            for (const col of visibleCols) {
+                const td = document.createElement("td");
+                td.className = formatCellAlignClass(col.align);
+                td.textContent = formatted[col.fieldName] !== undefined
+                    ? formatted[col.fieldName]
+                    : (r[col.fieldName] != null ? String(r[col.fieldName]) : "");
+                tr.appendChild(td);
+            }
+            tbody.appendChild(tr);
+        }
+    }
+    table.appendChild(tbody);
+
+    if (footerTotals && Object.keys(footerTotals).length > 0) {
+        const tfoot = document.createElement("tfoot");
+        const tr = document.createElement("tr");
+        tr.className = "rpt-subtotal-row";
+        let usedLabel = false;
+        for (const col of visibleCols) {
+            const td = document.createElement("td");
+            td.className = formatCellAlignClass(col.align);
+            if (footerTotals[col.fieldName] !== undefined) {
+                td.textContent = String(footerTotals[col.fieldName]);
+            } else if (!usedLabel) {
+                td.textContent = footerLabel;
+                usedLabel = true;
+            }
+            tr.appendChild(td);
+        }
+        tfoot.appendChild(tr);
+        table.appendChild(tfoot);
+    }
+
+    wrap.appendChild(table);
+    return wrap;
+}
+
+function renderEvaluatedGroupDom(group, columns) {
+    const block = document.createElement("div");
+    block.className = `rpt-group-block level-${group.level || 1}`;
+    const bp = group.breakpoint || {};
+
+    if (bp.showGroupHeader !== false) {
+        const header = document.createElement("div");
+        header.className = "rpt-group-header";
+        if (bp.backgroundColor) {
+            header.style.backgroundColor = bp.backgroundColor;
+        }
+        const left = document.createElement("span");
+        left.textContent = group.headerText || `${bp.label || bp.fieldName}: ${group.displayValue}`;
+        const right = document.createElement("span");
+        right.className = "ds-badge";
+        right.textContent = `${group.rowCount ?? 0} rows`;
+        header.append(left, right);
+        block.appendChild(header);
+    }
+
+    const subgroups = Array.isArray(group.subgroups) ? group.subgroups : [];
+    if (subgroups.length > 0) {
+        for (const sub of subgroups) {
+            block.appendChild(renderEvaluatedGroupDom(sub, columns));
+        }
+    } else if (bp.hideDetailRows !== true) {
+        block.appendChild(renderRowsTableDom(columns, group.rows || []));
+    }
+
+    if (bp.showSubtotalBar !== false) {
+        const subRow = document.createElement("div");
+        subRow.className = "rpt-subtotal-row";
+        const lbl = document.createElement("span");
+        lbl.textContent = group.subtotalLabel || `Subtotal — ${group.displayValue}`;
+        const metricsWrap = document.createElement("div");
+        metricsWrap.className = "rpt-subtotal-metrics";
+        for (const m of group.metrics || []) {
+            const span = document.createElement("span");
+            span.textContent = `${m.label}: ${m.formattedValue}`;
+            metricsWrap.appendChild(span);
+        }
+        if ((group.metrics || []).length === 0) {
+            for (const [k, v] of Object.entries(group.formattedColumnAggregates || {})) {
+                const span = document.createElement("span");
+                span.textContent = `${k}: ${v}`;
+                metricsWrap.appendChild(span);
+            }
+        }
+        subRow.append(lbl, metricsWrap);
+        block.appendChild(subRow);
+    }
+    return block;
+}
+
+export function renderEvaluatedReportIntoElement(targetEl, evaluated, chartCollector) {
+    targetEl.innerHTML = "";
+    const doc = document.createElement("div");
+    doc.className = "rpt-doc";
+
+    const headerBand = renderBandDom(evaluated.resolvedHeader, "rpt-band-header");
+    if (headerBand) doc.appendChild(headerBand);
+
+    const summaryBar = evaluated.summaryBar;
+    const summaryPos = String(summaryBar?.position || "BOTTOM").toUpperCase();
+    if (summaryBar?.enabled && (summaryPos === "TOP" || summaryPos === "BOTH")) {
+        const topDom = renderSummaryBarDom(summaryBar);
+        if (topDom) doc.appendChild(topDom);
+    }
+
+    const columns = evaluated.columns || [];
+    const groups = evaluated.groups || [];
+    const flatRows = evaluated.flatRows || [];
+    const grandTotals = summaryBar?.formattedColumnAggregates || {};
+
+    for (const evalSec of evaluated.sections || []) {
+        const sec = evalSec.section || {};
+        const type = String(sec.sectionType || "RICH_TEXT").toUpperCase();
+
+        if (type === "PAGE_BREAK") {
+            const br = document.createElement("div");
+            br.className = "rpt-page-break";
+            br.textContent = evalSec.resolvedTitle || "Page Break";
+            doc.appendChild(br);
+            continue;
+        }
+        if (type === "DIVIDER") {
+            const hr = document.createElement("hr");
+            hr.className = "rpt-divider";
+            doc.appendChild(hr);
+            continue;
+        }
+        if (type === "TITLE_BANNER") {
+            const banner = document.createElement("div");
+            banner.className = "rpt-title-banner";
+            const accent = evaluated.report?.pageSetup?.accentColor;
+            if (accent) banner.style.borderLeftColor = accent;
+            const h1 = document.createElement("h1");
+            h1.textContent = evalSec.resolvedTitle || evaluated.report?.title || "Report";
+            banner.appendChild(h1);
+            if (evalSec.resolvedSubtitle) {
+                const p = document.createElement("p");
+                p.textContent = evalSec.resolvedSubtitle;
+                banner.appendChild(p);
+            }
+            doc.appendChild(banner);
+            continue;
+        }
+
+        const card = document.createElement("section");
+        card.className = "rpt-section-card";
+        if (evalSec.resolvedTitle || evalSec.resolvedSubtitle) {
+            const head = document.createElement("div");
+            head.className = "rpt-section-header";
+            if (evalSec.resolvedTitle) {
+                const h3 = document.createElement("h3");
+                h3.textContent = evalSec.resolvedTitle;
+                head.appendChild(h3);
+            }
+            if (evalSec.resolvedSubtitle) {
+                const p = document.createElement("p");
+                p.textContent = evalSec.resolvedSubtitle;
+                head.appendChild(p);
+            }
+            card.appendChild(head);
+        }
+
+        if (type === "KPI_SUMMARY_BAR") {
+            const metricsStrip = renderSummaryBarDom({
+                enabled: true,
+                showRowCount: false,
+                metrics: evalSec.metrics || [],
+                formattedColumnAggregates: {}
+            });
+            if (metricsStrip) card.appendChild(metricsStrip);
+        } else if (type === "RICH_TEXT") {
+            const rich = document.createElement("div");
+            rich.className = "rpt-rich-content";
+            rich.innerHTML = evalSec.resolvedContentHtml || "";
+            card.appendChild(rich);
+        } else if (type === "DETAIL_TABLE") {
+            if (groups.length > 0) {
+                for (const g of groups) {
+                    card.appendChild(renderEvaluatedGroupDom(g, columns));
+                }
+            } else {
+                card.appendChild(renderRowsTableDom(columns, flatRows, grandTotals, "Grand Totals"));
+            }
+        } else if (type === "SUB_DATASET_TABLE" || type === "SUMMARY_TABLE") {
+            card.appendChild(renderRowsTableDom(
+                evalSec.columns || [],
+                evalSec.rows || [],
+                evalSec.formattedSummaryTotals || null,
+                "Totals"
+            ));
+        } else if (type === "CHART") {
+            const grid = document.createElement("div");
+            grid.className = "rpt-charts-grid";
+            const charts = evalSec.charts || [];
+            if (charts.length === 0) {
+                const empty = document.createElement("div");
+                empty.className = "nav-empty";
+                empty.textContent = "No charts matched for this section.";
+                grid.appendChild(empty);
+            } else {
+                for (const ch of charts) {
+                    const chCard = document.createElement("div");
+                    chCard.className = "rpt-chart-card";
+                    chCard.dataset.chartId = ch.chart?.id || "";
+
+                    const chHead = document.createElement("div");
+                    chHead.className = "rpt-chart-head";
+                    const titleEl = document.createElement("span");
+                    titleEl.className = "rpt-chart-title";
+                    titleEl.textContent = ch.resolvedTitle || ch.chart?.title || ch.chart?.id;
+                    const badge = document.createElement("span");
+                    badge.className = "ds-badge";
+                    badge.textContent = ch.chart?.chartType || "BAR";
+                    chHead.append(titleEl, badge);
+                    chCard.appendChild(chHead);
+
+                    if (ch.resolvedSubtitle) {
+                        const subEl = document.createElement("div");
+                        subEl.className = "rpt-chart-sub";
+                        subEl.textContent = ch.resolvedSubtitle;
+                        chCard.appendChild(subEl);
+                    }
+
+                    const hostEl = document.createElement("div");
+                    hostEl.className = "rpt-chart-host";
+                    hostEl.id = `rpt-chart-${Math.random().toString(36).slice(2, 9)}`;
+                    chCard.appendChild(hostEl);
+                    grid.appendChild(chCard);
+
+                    chartCollector.push({ hostEl, evalChart: ch });
+                }
+            }
+            card.appendChild(grid);
+        }
+
+        doc.appendChild(card);
+    }
+
+    if (summaryBar?.enabled && (summaryPos === "BOTTOM" || summaryPos === "BOTH")) {
+        const botDom = renderSummaryBarDom(summaryBar);
+        if (botDom) doc.appendChild(botDom);
+    }
+
+    const footerBand = renderBandDom(evaluated.resolvedFooter, "rpt-band-footer");
+    if (footerBand) doc.appendChild(footerBand);
+
+    targetEl.appendChild(doc);
+}
+
+export async function downloadReportExport({
+    reportId,
+    format,
+    filter = "",
+    viewParams = null,
+    authToken = "",
+    formatApiErrorMessage = (_j, fallback) => fallback,
+    showBanner = () => {}
+}) {
+    if (!reportId) return;
+    const params = new URLSearchParams();
+    params.set("format", format);
+    params.set("download", "true");
+    params.set("dark", String(isDarkThemeActive()));
+    const cleanFilter = String(filter || "").trim();
+    if (cleanFilter) params.set("filter", cleanFilter);
+    if (viewParams && typeof viewParams === "object") {
+        for (const [k, v] of Object.entries(viewParams)) {
+            if (k && v != null && String(v).trim() !== "") {
+                params.set(`param.${k}`, String(v));
+            }
+        }
+    }
+
+    const url = `/api/v1/reports/${encodeURIComponent(reportId)}/render?${params.toString()}`;
+    const headers = {};
+    if (authToken) {
+        headers.Authorization = `Bearer ${authToken}`;
+    }
+    try {
+        const resp = await fetch(url, { headers });
+        if (!resp.ok) {
+            let errMsg = `Export failed (${resp.status})`;
+            try {
+                const j = await resp.json();
+                errMsg = formatApiErrorMessage(j, errMsg);
+            } catch {
+                // Non-json error
+            }
+            showBanner("error", errMsg);
+            return;
+        }
+        const blob = await resp.blob();
+        const disp = resp.headers.get("Content-Disposition") || "";
+        const match = /filename="([^"]+)"/i.exec(disp);
+        const filename = match ? match[1] : `${reportId}.${format}`;
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = blobUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+        showBanner("ok", `Exported ${filename} (${String(format).toUpperCase()}).`);
+    } catch (err) {
+        showBanner("error", `Export failed: ${err?.message || err}`);
+    }
+}

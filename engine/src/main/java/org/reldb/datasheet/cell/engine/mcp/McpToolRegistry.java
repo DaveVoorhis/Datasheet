@@ -68,6 +68,12 @@ import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceCatalo
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
 import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
+import org.reldb.datasheet.cell.engine.report.EvaluatedReport;
+import org.reldb.datasheet.cell.engine.report.ReportDefinition;
+import org.reldb.datasheet.cell.engine.report.ReportExportService;
+import org.reldb.datasheet.cell.engine.report.ReportOutputFormat;
+import org.reldb.datasheet.cell.engine.report.ReportSchemas;
+import org.reldb.datasheet.cell.engine.report.ReportService;
 import org.reldb.datasheet.cell.engine.resource.ExposedDatasourceResource;
 import org.reldb.datasheet.cell.engine.resource.ExposedResourceRequest;
 import org.reldb.datasheet.cell.engine.resource.ExposedResourceService;
@@ -98,6 +104,7 @@ import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 
 import java.io.Serial;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -198,6 +205,10 @@ public class McpToolRegistry {
     private volatile ApplicationService applicationService;
     @Setter
     private volatile ApplicationPackageService applicationPackageService;
+    @Setter
+    private volatile ReportService reportService;
+    @Setter
+    private volatile ReportExportService reportExportService;
 
     private final Map<String, ToolSpec> tools = new LinkedHashMap<>();
 
@@ -1174,7 +1185,7 @@ public class McpToolRegistry {
         register(new ToolSpec(
                 "manage_application",
                 "Manage Applications",
-                "List, get, create, update, duplicate, rename, delete, release (with smart SemVer auto-increment & release history), manage application icons (upload or auto-generate), package (.dsapp.zip or standalone ZIP with bundled Cell Engine), or deploy standalone/form-only applications.",
+                "List, get, create, update, duplicate, rename, delete, release (with smart SemVer auto-increment & release history), manage application icons (upload or auto-generate), package (.dsapp.zip or standalone ZIP with bundled Cell Engine), or deploy standalone/form-and-report applications.",
                 schema(Map.ofEntries(
                         Map.entry("action", Map.of("type", "string", "enum", List.of(
                                 "list", "get", "create", "update", "rename", "duplicate", "delete",
@@ -1195,7 +1206,8 @@ public class McpToolRegistry {
                         Map.entry("target", prop("string", "Optional release target identifier")),
                         Map.entry("homeFormId", prop("string", "Required initial home form ID")),
                         Map.entry("formIds", Map.of("type", "array", "items", prop("string", "Form ID"), "description", "Ordered list of navigable form IDs")),
-                        Map.entry("showNavigation", Map.of("type", "boolean", "description", "Show form navigation bar in player (default true)")),
+                        Map.entry("reportIds", Map.of("type", "array", "items", prop("string", "Report ID"), "description", "Ordered list of navigable summary report IDs")),
+                        Map.entry("showNavigation", Map.of("type", "boolean", "description", "Show form/report navigation bar in player (default true)")),
                         Map.entry("readOnly", Map.of("type", "boolean", "description", "Disable data mutations across the application (default false)")),
                         Map.entry("properties", Map.of("type", "object", "description", "Custom application metadata properties")),
                         Map.entry("icon", prop("string", "Application icon as a base64 data:<mime>;base64,... URI (SVG, PNG, JPEG, WebP, GIF, ICO)")),
@@ -1219,6 +1231,7 @@ public class McpToolRegistry {
                         Map.entry("bundleBase64", prop("string", "Base64-encoded .dsapp.zip archive to deploy")),
                         Map.entry("application", Map.of("type", "object", "description", "Inline ApplicationDefinition object for deploy")),
                         Map.entry("forms", Map.of("type", "array", "description", "Optional inline FormDefinition objects to install with inline application")),
+                        Map.entry("reports", Map.of("type", "array", "description", "Optional inline ReportDefinition objects to install with inline application")),
                         Map.entry("mode", Map.of("type", "string", "enum", List.of("MERGE_ACTIVE", "DATASHEET"), "description", "Deployment mode (MERGE_ACTIVE or DATASHEET)")),
                         Map.entry("appId", prop("string", "Optional target application ID override when deploying")),
                         Map.entry("targetDatasheetId", prop("string", "Target Datasheet ID when deploying in DATASHEET mode")),
@@ -1229,6 +1242,37 @@ public class McpToolRegistry {
                 ), List.of("action")),
                 writeHints(false),
                 this::handleManageApplication));
+
+        register(new ToolSpec(
+                "manage_report",
+                "Manage Summary Reports",
+                "Manage and execute summary reports (headers, footers, breakpoints, sections, KPI summary bars, 2D & 3D charts) and export HTML, PDF, DOCX, DOC, or JSON.",
+                schema(Map.ofEntries(
+                        Map.entry("action", Map.of("type", "string", "enum", List.of(
+                                "list", "get", "create", "update", "rename", "duplicate", "delete",
+                                "generate_from_table", "preview", "render"),
+                                "description", "Report operation to perform")),
+                        Map.entry("id", prop("string", "Report ID")),
+                        Map.entry("newId", prop("string", "Target report ID for rename or duplicate")),
+                        Map.entry("title", prop("string", "Report title (for duplicate/generate_from_table)")),
+                        Map.entry("definition", Map.of("type", "object", "description", "Full or partial ReportDefinition JSON object")),
+                        Map.entry("datasourceId", prop("string", "Source datasource/view ID for generate_from_table")),
+                        Map.entry("tableName", prop("string", "Source table/view name for generate_from_table")),
+                        Map.entry("groupByField", prop("string", "Optional field/expression to group rows by for generate_from_table")),
+                        Map.entry("includeCharts", Map.of("type", "boolean", "description", "Generate default 2D/3D charts for generate_from_table (default: true)")),
+                        Map.entry("save", Map.of("type", "boolean", "description", "Save generated report to the catalog (default: true)")),
+                        Map.entry("overwrite", Map.of("type", "boolean", "description", "Overwrite existing report if ID already exists")),
+                        Map.entry("format", Map.of("type", "string", "enum", List.of("html", "pdf", "docx", "doc", "json"), "description", "Output format for render (default: html)")),
+                        Map.entry("filter", prop("string", "Optional runtime filter expression for preview/render")),
+                        Map.entry("viewParams", Map.of("type", "object", "description", "Runtime View parameters map for preview/render")),
+                        Map.entry("darkThemeCharts", Map.of("type", "boolean", "description", "Render charts using dark palette (default: false)")),
+                        Map.entry("interactive", Map.of("type", "boolean", "description", "Include interactive Plotly charts in HTML output (default: true)")),
+                        Map.entry("embedPlotlyScript", Map.of("type", "boolean", "description", "Embed Plotly bundle inline into standalone HTML (default: false)")),
+                        Map.entry("outputPath", prop("string", "Optional file path to write rendered output bytes to disk")),
+                        Map.entry("includeBase64", Map.of("type", "boolean", "description", "Include base64 payload for binary formats when outputPath is set"))
+                ), List.of("action")),
+                writeHints(false),
+                this::handleManageReport));
     }
 
     // ==================== Handlers ====================
@@ -1309,6 +1353,9 @@ public class McpToolRegistry {
         }
         if (applicationService != null) {
             info.put("applications", applicationService.listApplications());
+        }
+        if (reportService != null) {
+            info.put("reports", reportService.listReports());
         }
         if (config.standaloneAppId() != null) {
             info.put("standaloneAppId", config.standaloneAppId());
@@ -1539,6 +1586,40 @@ public class McpToolRegistry {
                     appItem.put("tables", filterReadableTables(fullId, applicationService.listTables(fullId)));
                 }
                 items.add(appItem);
+            }
+        }
+
+        if (reportService != null) {
+            List<ReportDefinition> reports = reportService.listReports();
+            Map<String, Object> reportsItem = new LinkedHashMap<>();
+            reportsItem.put("id", ReportSchemas.REPORTS_DATASOURCE_ID);
+            reportsItem.put("kind", "REPORT");
+            reportsItem.put("system", true);
+            reportsItem.put("readOnly", false);
+            reportsItem.put("supportsQuery", false);
+            reportsItem.put("reportCount", reports.size());
+            reportsItem.put("uri", CellUri.forReports(config.cellId()).toString());
+            if (includeTables) {
+                reportsItem.put("tables", filterReadableTables(
+                        ReportSchemas.REPORTS_DATASOURCE_ID, ReportSchemas.catalogTables()));
+            }
+            items.add(reportsItem);
+
+            for (ReportDefinition r : reports) {
+                String fullId = r.fullDatasourceId();
+                Map<String, Object> rItem = new LinkedHashMap<>();
+                rItem.put("id", fullId);
+                rItem.put("shortId", r.id());
+                rItem.put("title", r.title());
+                rItem.put("kind", "REPORT");
+                rItem.put("system", true);
+                rItem.put("readOnly", false);
+                rItem.put("supportsQuery", false);
+                rItem.put("uri", CellUri.forReport(config.cellId(), r.id()).toString());
+                if (includeTables) {
+                    rItem.put("tables", filterReadableTables(fullId, reportService.listTables(fullId)));
+                }
+                items.add(rItem);
             }
         }
 
@@ -3410,7 +3491,9 @@ public class McpToolRegistry {
                 || FormSchemas.FORMS_DATASOURCE_ID.equalsIgnoreCase(trimmed)
                 || lower.startsWith(FormSchemas.FORM_PREFIX)
                 || ApplicationSchemas.APPLICATIONS_DATASOURCE_ID.equalsIgnoreCase(trimmed)
-                || lower.startsWith(ApplicationSchemas.APP_PREFIX);
+                || lower.startsWith(ApplicationSchemas.APP_PREFIX)
+                || ReportSchemas.REPORTS_DATASOURCE_ID.equalsIgnoreCase(trimmed)
+                || lower.startsWith(ReportSchemas.REPORT_PREFIX);
     }
 
     private Map<String, Object> handleManageApplication(JsonNode args) throws Exception {
@@ -3670,7 +3753,10 @@ public class McpToolRegistry {
                     List<FormDefinition> forms = (args.has("forms") && args.get("forms").isArray())
                             ? JsonSupport.MAPPER.convertValue(args.get("forms"), new TypeReference<>() {})
                             : List.of();
-                    yield applicationPackageService.deployInline(app, forms, options);
+                    List<ReportDefinition> reports = (args.has("reports") && args.get("reports").isArray())
+                            ? JsonSupport.MAPPER.convertValue(args.get("reports"), new TypeReference<>() {})
+                            : List.of();
+                    yield applicationPackageService.deployInline(app, forms, reports, options);
                 }
                 throw new IllegalArgumentException("Provide 'bundleBase64', 'bundlePath', or 'application'");
             }
@@ -3706,6 +3792,187 @@ public class McpToolRegistry {
             }
             default -> throw new IllegalArgumentException("Unknown manage_application action: " + action);
         };
+    }
+
+    private Map<String, Object> handleManageReport(JsonNode args) throws Exception {
+        if (reportService == null) {
+            throw new IllegalStateException("ReportService is not initialized");
+        }
+        String action = requireText(args, "action").trim().toLowerCase();
+        return switch (action) {
+            case "list" -> Map.of("reports", reportService.listReports());
+            case "get" -> {
+                String id = requireText(args, "id");
+                ReportDefinition report = reportService.getReport(id);
+                Map<String, Object> out = new LinkedHashMap<>();
+                out.put("report", report);
+                out.put("uri", CellUri.forReport(config.cellId(), report.id()).toString());
+                out.put("reportDatasourceId", report.fullDatasourceId());
+                yield out;
+            }
+            case "create" -> {
+                requireAdmin();
+                JsonNode defNode = args.has("definition") && args.get("definition").isObject()
+                        ? args.get("definition")
+                        : args;
+                ReportDefinition incoming = JsonSupport.MAPPER.treeToValue(defNode, ReportDefinition.class);
+                boolean overwrite = args.path("overwrite").asBoolean(false);
+                if (reportService.findReport(incoming.id()).isPresent() && !overwrite) {
+                    throw new IllegalArgumentException("Report already exists: " + incoming.id());
+                }
+                ReportDefinition saved = reportService.saveReport(incoming);
+                datasheetManager.persistActive();
+                yield Map.of("status", "created", "report", saved);
+            }
+            case "update" -> {
+                requireAdmin();
+                String id = requireText(args, "id");
+                ReportDefinition existing = reportService.getReport(id);
+                JsonNode patchNode = args.has("definition") && args.get("definition").isObject()
+                        ? args.get("definition")
+                        : args;
+                var merged = (com.fasterxml.jackson.databind.node.ObjectNode) JsonSupport.MAPPER.valueToTree(existing);
+                if (patchNode.isObject()) {
+                    for (Map.Entry<String, JsonNode> entry : patchNode.properties()) {
+                        String key = entry.getKey();
+                        if (!"action".equals(key) && !"newId".equals(key)
+                                && !"definition".equals(key) && !"overwrite".equals(key)) {
+                            merged.set(key, entry.getValue());
+                        }
+                    }
+                }
+                merged.put("id", existing.id());
+                ReportDefinition incoming = JsonSupport.MAPPER.treeToValue(merged, ReportDefinition.class);
+                ReportDefinition saved = reportService.saveReport(incoming);
+                String newId = optText(args, "newId");
+                if (newId != null && !ReportDefinition.normalizeId(newId).equals(saved.id())) {
+                    saved = reportService.renameReport(saved.id(), newId);
+                }
+                datasheetManager.persistActive();
+                yield Map.of("status", "updated", "report", saved);
+            }
+            case "rename" -> {
+                requireAdmin();
+                String id = requireText(args, "id");
+                String newId = requireText(args, "newId");
+                ReportDefinition renamed = reportService.renameReport(id, newId);
+                datasheetManager.persistActive();
+                yield Map.of("status", "renamed", "report", renamed);
+            }
+            case "duplicate" -> {
+                requireAdmin();
+                String id = requireText(args, "id");
+                String newId = requireText(args, "newId");
+                ReportDefinition duplicated = reportService.duplicateReport(id, newId, optText(args, "title"));
+                datasheetManager.persistActive();
+                yield Map.of("status", "created", "report", duplicated);
+            }
+            case "delete" -> {
+                requireAdmin();
+                String id = requireText(args, "id");
+                boolean deleted = reportService.deleteReport(id);
+                if (!deleted) {
+                    throw new IllegalArgumentException("Unknown report: " + id);
+                }
+                datasheetManager.persistActive();
+                yield Map.of("status", "deleted", "id", ReportDefinition.normalizeId(id));
+            }
+            case "generate_from_table" -> {
+                String dsId = requireText(args, "datasourceId");
+                String tableName = requireText(args, "tableName");
+                requireTablePermission(dsId, tableName, "read");
+                boolean save = !args.has("save") || args.path("save").asBoolean(true);
+                boolean includeCharts = !args.has("includeCharts") || args.path("includeCharts").asBoolean(true);
+                boolean overwrite = args.path("overwrite").asBoolean(false);
+                ReportDefinition generated = reportService.generateReportFromTable(
+                        optText(args, "id"),
+                        optText(args, "title"),
+                        dsId,
+                        tableName,
+                        optText(args, "groupByField"),
+                        includeCharts,
+                        false);
+                if (!save) {
+                    yield Map.of("status", "generated", "report", generated);
+                }
+                requireAdmin();
+                if (reportService.findReport(generated.id()).isPresent() && !overwrite) {
+                    throw new IllegalArgumentException("Report already exists: " + generated.id());
+                }
+                ReportDefinition saved = reportService.saveReport(generated);
+                datasheetManager.persistActive();
+                yield Map.of("status", "created", "report", saved);
+            }
+            case "preview" -> {
+                if (reportExportService == null) {
+                    throw new IllegalStateException("ReportExportService is not initialized");
+                }
+                ReportDefinition report = resolveMcpReport(args);
+                EvaluatedReport evaluated = reportExportService.preview(
+                        report,
+                        readStringMap(args, "viewParams"),
+                        optText(args, "filter"),
+                        args.path("darkThemeCharts").asBoolean(false));
+                yield Map.of("reportId", report.id(), "evaluated", evaluated);
+            }
+            case "render" -> {
+                if (reportExportService == null) {
+                    throw new IllegalStateException("ReportExportService is not initialized");
+                }
+                ReportDefinition report = resolveMcpReport(args);
+                String rawFmt = optText(args, "format");
+                ReportOutputFormat format = rawFmt == null ? ReportOutputFormat.HTML : ReportOutputFormat.parse(rawFmt);
+                boolean dark = args.path("darkThemeCharts").asBoolean(false);
+                boolean interactive = !args.has("interactive") || args.path("interactive").asBoolean(true);
+                boolean embedPlotly = args.path("embedPlotlyScript").asBoolean(false);
+                ReportExportService.ExportOptions opts = new ReportExportService.ExportOptions(
+                        interactive, embedPlotly, "/vendor/plotly.min.js", dark);
+                ReportExportService.RenderedReport rendered = reportExportService.executeAndRender(
+                        report,
+                        format,
+                        readStringMap(args, "viewParams"),
+                        optText(args, "filter"),
+                        opts);
+                Map<String, Object> out = new LinkedHashMap<>();
+                out.put("reportId", report.id());
+                out.put("format", format.name());
+                out.put("contentType", rendered.contentType());
+                out.put("filename", rendered.filename());
+                out.put("sizeBytes", rendered.bytes().length);
+                out.put("rowCount", rendered.evaluated().totalRowCount());
+                out.put("chartCount", rendered.evaluated().charts().size());
+
+                String outputPath = optText(args, "outputPath");
+                if (outputPath != null) {
+                    Path outFile = Path.of(outputPath).toAbsolutePath().normalize();
+                    if (outFile.getParent() != null) {
+                        Files.createDirectories(outFile.getParent());
+                    }
+                    Files.write(outFile, rendered.bytes());
+                    out.put("writtenTo", outFile.toString());
+                }
+                if (format == ReportOutputFormat.HTML) {
+                    out.put("html", new String(rendered.bytes(), StandardCharsets.UTF_8));
+                } else if (format == ReportOutputFormat.JSON) {
+                    out.put("evaluated", rendered.evaluated());
+                } else if (outputPath == null || args.path("includeBase64").asBoolean(false)) {
+                    out.put("base64", Base64.getEncoder().encodeToString(rendered.bytes()));
+                }
+                yield out;
+            }
+            default -> throw new IllegalArgumentException("Unknown manage_report action: " + action);
+        };
+    }
+
+    private ReportDefinition resolveMcpReport(JsonNode args) throws Exception {
+        if (args.has("definition") && args.get("definition").isObject()) {
+            return JsonSupport.MAPPER.treeToValue(args.get("definition"), ReportDefinition.class);
+        }
+        if (args.has("report") && args.get("report").isObject()) {
+            return JsonSupport.MAPPER.treeToValue(args.get("report"), ReportDefinition.class);
+        }
+        String id = requireText(args, "id");
+        return reportService.getReport(id);
     }
 
     private static Map<String, Object> readObjectMap(JsonNode node, String field) {

@@ -196,6 +196,28 @@ class CellUriTest {
     }
 
     @Test
+    void parsesReportUris() {
+        CellUri reportsRoot = CellUri.parse("ds://local-cell/reports");
+        assertTrue(reportsRoot.isReportUri());
+        assertNull(reportsRoot.getReportId());
+        assertEquals(reportsRoot, CellUri.forReports("local-cell"));
+
+        CellUri reportUri = CellUri.parse("ds://local-cell/reports/inv-summary?category=Hardware");
+        assertTrue(reportUri.isReportUri());
+        assertEquals("inv-summary", reportUri.getReportId());
+        assertEquals("Hardware", reportUri.getQueryParams().get("category"));
+        assertEquals("ds://local-cell/reports/inv-summary",
+                CellUri.forReport("local-cell", "inv-summary").toString());
+        assertEquals(reportUri, CellUri.forReport("local-cell", "report:inv-summary", Map.of("category", "Hardware")));
+
+        CellUri perReportTable = CellUri.parse("ds://local-cell/report:inv-summary/Charts");
+        assertTrue(perReportTable.isReportUri());
+        assertEquals("inv-summary", perReportTable.getReportId());
+        assertEquals("report:inv-summary", perReportTable.getDatasourceId());
+        assertEquals("Charts", perReportTable.getTableName());
+    }
+
+    @Test
     void rejectsNonDatasheetScheme() {
         assertThrows(IllegalArgumentException.class, () -> CellUri.parse("http://localhost/table"));
     }

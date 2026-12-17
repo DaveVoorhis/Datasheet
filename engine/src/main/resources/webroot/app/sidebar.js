@@ -27,6 +27,8 @@ import {
     openFormView,
     openGitTable,
     openProgTable,
+    openReportDatasourceTable,
+    openReportView,
     openRestOperationsGrid,
     openRestResource,
     openSqlTable,
@@ -159,6 +161,18 @@ export async function loadCellInfo(options = {}) {
             state.activeView.meta = updated;
             state.activeView.table = updated.id;
             appActions.renderAppDetailView?.(updated);
+        } else {
+            clearWorkspaceGrid();
+        }
+    }
+    if (state.activeView && state.activeView.kind === "report") {
+        const updated = (data.reports || []).find(
+            r => String(r.id || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
+        );
+        if (updated) {
+            state.activeView.meta = updated;
+            state.activeView.table = updated.id;
+            void appActions.renderReportViewer?.(updated, { filter: state.reportRuntimeFilter || "" });
         } else {
             clearWorkspaceGrid();
         }
@@ -336,10 +350,14 @@ export function buildCollapsibleNavGroup({
 function buildSystemDatasourceNavGroup(ds, { defaultCollapsed = false } = {}) {
     const dsId = ds.id || "cell:system";
     const kind = String(ds.kind || "SYSTEM").toUpperCase();
-    const badgeLabel = ds.badge || (kind === "FORM" ? "FORM" : (kind === "APPLICATION" ? "APP" : "SYS"));
+    const badgeLabel = ds.badge || (kind === "FORM"
+        ? "FORM"
+        : (kind === "APPLICATION" ? "APP" : (kind === "REPORT" ? "RPT" : "SYS")));
     const badgeClass = kind === "FORM"
         ? "ds-badge form"
-        : (kind === "APPLICATION" ? "ds-badge app" : "ds-badge sys");
+        : (kind === "APPLICATION"
+            ? "ds-badge app"
+            : (kind === "REPORT" ? "ds-badge rpt" : "ds-badge sys"));
 
     const badgeEl = document.createElement("span");
     badgeEl.className = badgeClass;
@@ -361,6 +379,10 @@ function buildSystemDatasourceNavGroup(ds, { defaultCollapsed = false } = {}) {
             btn.dataset.navKey = `app-ds:${dsId}:${tableName}`;
             btn.innerHTML = `<span>${escapeHtml(tableName)}</span><span class="col-type">${badgeText}</span>`;
             btn.addEventListener("click", () => void openAppDatasourceTable(dsId, tableName, { tableMeta }));
+        } else if (kind === "REPORT") {
+            btn.dataset.navKey = `report-ds:${dsId}:${tableName}`;
+            btn.innerHTML = `<span>${escapeHtml(tableName)}</span><span class="col-type">${badgeText}</span>`;
+            btn.addEventListener("click", () => void openReportDatasourceTable(dsId, tableName, { tableMeta }));
         } else {
             const isEndpointsTable = tableName === "Endpoints";
             btn.dataset.navKey = isEndpointsTable
@@ -842,6 +864,37 @@ export async function renderSidebar(info) {
         }
     }
 
+    // 3e. Summary Reports (reports/<id>)
+    if (els.reportsNav) {
+        els.reportsNav.innerHTML = "";
+        const reportsList = info.reports || [];
+        if (reportsList.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "nav-empty";
+            empty.textContent = "No reports — click + Report";
+            els.reportsNav.appendChild(empty);
+        } else {
+            for (const r of reportsList) {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "nav-item";
+                btn.dataset.navKey = `report:${r.id}`;
+                const chartCount = (r.charts || []).length;
+                const srcHint = r.datasourceId ? `${r.datasourceId}.${r.tableName}` : "Custom";
+                btn.title = [
+                    r.title || r.id,
+                    r.description,
+                    `Source: ${srcHint}`,
+                    chartCount > 0 ? `${chartCount} chart(s)` : ""
+                ].filter(Boolean).join(" · ");
+                const displayText = r.title && r.title !== r.id ? r.title : r.id;
+                btn.innerHTML = `<span class="nav-item-text">${escapeHtml(displayText)}</span>`;
+                btn.addEventListener("click", () => void openReportView(r));
+                els.reportsNav.appendChild(btn);
+            }
+        }
+    }
+
     // 4. Shared via ds:// Resources
     if (els.exposedResourcesNav) {
         els.exposedResourcesNav.innerHTML = "";
@@ -956,7 +1009,9 @@ export function highlightActiveNav(reveal = false) {
                 ? `forms:${state.activeView.id}`
                 : (state.activeView.kind === "app"
                     ? `app:${state.activeView.id}`
-                    : `${state.activeView.kind}:${state.activeView.id}:${state.activeView.table}`)))
+                    : (state.activeView.kind === "report"
+                        ? `report:${state.activeView.id}`
+                        : `${state.activeView.kind}:${state.activeView.id}:${state.activeView.table}`))))
         : "";
     let matchedBtn = null;
     document.querySelectorAll(".nav-item").forEach(btn => {

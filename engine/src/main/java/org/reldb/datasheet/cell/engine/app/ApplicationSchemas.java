@@ -23,19 +23,21 @@ public final class ApplicationSchemas {
     // Catalog-level ("applications") table names
     public static final String TABLE_APPLICATIONS = "Applications";
     public static final String TABLE_APPLICATION_FORMS = "Application_Forms";
+    public static final String TABLE_APPLICATION_REPORTS = "Application_Reports";
     public static final String TABLE_APPLICATION_RELEASES = "Application_Releases";
 
     // Per-application ("app:<id>") table names
     public static final String TABLE_APPLICATION = "Application";
     public static final String TABLE_FORMS = "Forms";
+    public static final String TABLE_REPORTS = "Reports";
     public static final String TABLE_RELEASES = "Releases";
 
     public static List<String> catalogTables() {
-        return List.of(TABLE_APPLICATIONS, TABLE_APPLICATION_FORMS, TABLE_APPLICATION_RELEASES);
+        return List.of(TABLE_APPLICATIONS, TABLE_APPLICATION_FORMS, TABLE_APPLICATION_REPORTS, TABLE_APPLICATION_RELEASES);
     }
 
     public static List<String> perAppTables() {
-        return List.of(TABLE_APPLICATION, TABLE_FORMS, TABLE_RELEASES);
+        return List.of(TABLE_APPLICATION, TABLE_FORMS, TABLE_REPORTS, TABLE_RELEASES);
     }
 
     public static String canonicalizeCatalogTable(String tableName) {
@@ -51,6 +53,7 @@ public final class ApplicationSchemas {
         return switch (canonical) {
             case TABLE_APPLICATIONS -> applicationHeaderSchema(APPLICATIONS_DATASOURCE_ID, TABLE_APPLICATIONS, true);
             case TABLE_APPLICATION_FORMS -> applicationFormsCatalogSchema();
+            case TABLE_APPLICATION_REPORTS -> applicationReportsCatalogSchema();
             case TABLE_APPLICATION_RELEASES -> applicationReleasesCatalogSchema();
             default -> throw new IllegalArgumentException("Unknown applications datasource table: " + tableName);
         };
@@ -62,6 +65,7 @@ public final class ApplicationSchemas {
         return switch (canonicalTable) {
             case TABLE_APPLICATION -> applicationHeaderSchema(canonicalDs, TABLE_APPLICATION, false);
             case TABLE_FORMS -> perAppFormsSchema(canonicalDs);
+            case TABLE_REPORTS -> perAppReportsSchema(canonicalDs);
             case TABLE_RELEASES -> perAppReleasesSchema(canonicalDs);
             default -> throw new IllegalArgumentException("Unknown application datasource table: " + tableName);
         };
@@ -86,6 +90,7 @@ public final class ApplicationSchemas {
                         new ColumnMetadata("releaseCount", "INTEGER", DatasheetType.INTEGER, false, false, false, null, "0"),
                         new ColumnMetadata("homeFormId", "STRING", DatasheetType.STRING, false, false, true, 128, null),
                         new ColumnMetadata("formIds", "JSON", DatasheetType.JSON, true, false, true, null, null),
+                        new ColumnMetadata("reportIds", "JSON", DatasheetType.JSON, true, false, true, null, null),
                         new ColumnMetadata("showNavigation", "BOOLEAN", DatasheetType.BOOLEAN, false, false, true, null, "true"),
                         new ColumnMetadata("readOnly", "BOOLEAN", DatasheetType.BOOLEAN, false, false, true, null, "false"),
                         new ColumnMetadata("launchPath", "STRING", DatasheetType.STRING, true, false, false, 255, null),
@@ -125,6 +130,50 @@ public final class ApplicationSchemas {
                 false,
                 fks,
                 List.of());
+    }
+
+    private static TableMetadata applicationReportsCatalogSchema() {
+        List<ColumnMetadata> cols = List.of(
+                new ColumnMetadata("appReportKey", "STRING", DatasheetType.STRING, false, true, false, 260, null),
+                new ColumnMetadata("applicationId", "STRING", DatasheetType.STRING, false, false, true, 128, null),
+                new ColumnMetadata("reportId", "STRING", DatasheetType.STRING, false, false, true, 128, null),
+                new ColumnMetadata("orderIndex", "INTEGER", DatasheetType.INTEGER, false, false, true, null, "0"));
+        List<ForeignKeyMetadata> fks = List.of(
+                new ForeignKeyMetadata(
+                        "fk_app_reports_app",
+                        List.of("applicationId"),
+                        TABLE_APPLICATIONS,
+                        List.of("id"),
+                        "CASCADE",
+                        "CASCADE"));
+        return new TableMetadata(
+                APPLICATIONS_DATASOURCE_ID,
+                TABLE_APPLICATION_REPORTS,
+                "APPLICATION_VIRTUAL",
+                List.of("appReportKey"),
+                cols,
+                List.of(),
+                false,
+                fks,
+                List.of());
+    }
+
+    private static TableMetadata perAppReportsSchema(String datasourceId) {
+        List<ColumnMetadata> cols = List.of(
+                new ColumnMetadata("reportId", "STRING", DatasheetType.STRING, false, true, true, 128, null),
+                new ColumnMetadata("orderIndex", "INTEGER", DatasheetType.INTEGER, false, false, true, null, "0"),
+                new ColumnMetadata("title", "STRING", DatasheetType.STRING, true, false, false, 255, null),
+                new ColumnMetadata("datasourceId", "STRING", DatasheetType.STRING, true, false, false, 128, null),
+                new ColumnMetadata("tableName", "STRING", DatasheetType.STRING, true, false, false, 128, null),
+                new ColumnMetadata("chartCount", "INTEGER", DatasheetType.INTEGER, true, false, false, null, "0"));
+        return new TableMetadata(
+                datasourceId,
+                TABLE_REPORTS,
+                "APPLICATION_VIRTUAL",
+                List.of("reportId"),
+                cols,
+                List.of(),
+                false);
     }
 
     private static TableMetadata perAppFormsSchema(String datasourceId) {

@@ -2,6 +2,7 @@ package org.reldb.datasheet.cell.engine.app;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.engine.CellEngineServer;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
@@ -10,6 +11,8 @@ import org.reldb.datasheet.cell.engine.datasheet.DatasheetManager;
 import org.reldb.datasheet.cell.engine.datasheet.DatasheetManifest;
 import org.reldb.datasheet.cell.engine.form.FormDefinition;
 import org.reldb.datasheet.cell.engine.form.FormService;
+import org.reldb.datasheet.cell.engine.report.ReportDefinition;
+import org.reldb.datasheet.cell.engine.report.ReportService;
 import org.reldb.datasheet.cell.sdk.CellUri;
 
 import java.io.ByteArrayInputStream;
@@ -98,6 +101,8 @@ public class ApplicationPackageService {
     private final ApplicationCatalog applicationCatalog;
     private final ApplicationService applicationService;
     private final FormService formService;
+    @Setter
+    private volatile ReportService reportService;
 
     public BundlePackage exportBundleZip(String appId, boolean redactSecrets) throws IOException {
         return exportBundleZip(appId, redactSecrets, null, null, false);
@@ -134,6 +139,7 @@ public class ApplicationPackageService {
                 activeManifest.name(),
                 redactSecrets,
                 resolved.includedFormIds(),
+                resolved.allowedReportIds(),
                 app);
 
         Path activeDataDir = datasheetManager.getActiveDataDir().toAbsolutePath().normalize();
@@ -261,6 +267,14 @@ public class ApplicationPackageService {
             ApplicationDefinition rawApp,
             List<FormDefinition> forms,
             DeployOptions rawOptions) {
+        return deployInline(rawApp, forms, List.of(), rawOptions);
+    }
+
+    public Map<String, Object> deployInline(
+            ApplicationDefinition rawApp,
+            List<FormDefinition> forms,
+            List<ReportDefinition> reports,
+            DeployOptions rawOptions) {
         if (rawApp == null) {
             throw new IllegalArgumentException("Application definition must not be null");
         }
@@ -276,6 +290,9 @@ public class ApplicationPackageService {
         }
         if (forms != null && !forms.isEmpty()) {
             formService.saveForms(forms);
+        }
+        if (reports != null && !reports.isEmpty() && reportService != null) {
+            reportService.saveReports(reports);
         }
         ApplicationDefinition saved = applicationService.saveApplication(app);
         DatasheetManifest active = datasheetManager.persistActive();
@@ -639,6 +656,9 @@ public class ApplicationPackageService {
     }
 
     private static String buildStandaloneReadme(ApplicationDefinition app, ApplicationBundleManifest manifest) {
+        String bundledReports = manifest.includedReportIds().isEmpty()
+                ? "(none)"
+                : String.join(", ", manifest.includedReportIds());
         return """
                 %s (%s) — Standalone Datasheet Application
                 ======================================================================
@@ -646,10 +666,11 @@ public class ApplicationPackageService {
                 Version:        %s
                 Home Form:      %s
                 Bundled Forms:  %s
+                Bundled Reports:%s
 
                 This package contains a self-contained Datasheet Cell Engine and seeded
-                application data running in form-only standalone mode (no workbench/design
-                edit functionality).
+                application data running in standalone application mode (forms and
+                summary reports with zero workbench/design edit functionality).
 
                 Launch Interactive Desktop/Browser Mode:
                   macOS / Linux:  sh ./run.sh
@@ -666,7 +687,8 @@ public class ApplicationPackageService {
                 app.id(),
                 app.version(),
                 app.homeFormId(),
-                String.join(", ", manifest.includedFormIds()));
+                String.join(", ", manifest.includedFormIds()),
+                " " + bundledReports);
     }
 
     private static String sanitizeSlug(String raw) {

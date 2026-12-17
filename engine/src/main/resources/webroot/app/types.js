@@ -53,6 +53,7 @@
  * @property {any[]} [derivedDatasources]
  * @property {any[]} [forms]
  * @property {any[]} [applications]
+ * @property {any[]} [reports]
  * @property {any[]} [exposedResources]
  * @property {any[]} [hostedEndpoints]
  * @property {any[]} [gitRepositories]
@@ -78,6 +79,8 @@
  *   | {kind: "form-ds", id: string, table: string, meta?: any}
  *   | {kind: "app", id: string, table: string, meta?: any}
  *   | {kind: "app-ds", id: string, table: string, meta?: any}
+ *   | {kind: "report", id: string, table: string, meta?: any}
+ *   | {kind: "report-ds", id: string, table: string, meta?: any}
  * } ActiveView
  */
 

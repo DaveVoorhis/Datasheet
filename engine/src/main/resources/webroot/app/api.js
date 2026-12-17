@@ -147,10 +147,10 @@ export async function fetchTablesForDatasource(datasourceId, retryFn = null) {
         return ["Form", "Columns", "Rows", "Cells"];
     }
     if (lower === "applications") {
-        return ["Applications", "Application_Forms", "Application_Releases"];
+        return ["Applications", "Application_Forms", "Application_Reports", "Application_Releases"];
     }
     if (lower.startsWith("app:")) {
-        return ["Application", "Forms", "Releases"];
+        return ["Application", "Forms", "Reports", "Releases"];
     }
     if (lower === "views") {
         return (state.cellInfo?.derivedDatasources || []).map(d => d.id);

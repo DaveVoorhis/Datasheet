@@ -175,15 +175,21 @@ export function handleIncomingStreamEvent(evt) {
         eventType === "APP_RENAMED" ||
         eventType === "APP_DELETED" ||
         eventType === "APP_DEPLOYED";
+    const isReportEvent =
+        eventType === "REPORT_SAVED" ||
+        eventType === "REPORT_RENAMED" ||
+        eventType === "REPORT_DELETED";
     const shouldRefreshGrid =
         matchesActiveDs ||
         eventType === "TX_COMMITTED" ||
         eventType === "DERIVED_REFRESHED" ||
-        (isAppEvent && (state.activeView?.kind === "app-ds" || state.activeView?.kind === "app"));
+        (isAppEvent && (state.activeView?.kind === "app-ds" || state.activeView?.kind === "app")) ||
+        (isReportEvent && (state.activeView?.kind === "report-ds" || state.activeView?.kind === "report"));
     const shouldRefreshMeta =
         eventType === "ENDPOINTS_UPDATED" ||
         eventType === "GIT_COMMIT" ||
-        isAppEvent;
+        isAppEvent ||
+        isReportEvent;
 
     if (!shouldRefreshGrid && !shouldRefreshMeta) return;
     if (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || state.activeLookupDropdown || isTxtEditorDirty() || controllers.formsController.isRuntimeDirty()) return;
@@ -238,6 +244,9 @@ export function connectSseFallback() {
     es.addEventListener("APP_RENAMED", onMsg);
     es.addEventListener("APP_DELETED", onMsg);
     es.addEventListener("APP_DEPLOYED", onMsg);
+    es.addEventListener("REPORT_SAVED", onMsg);
+    es.addEventListener("REPORT_RENAMED", onMsg);
+    es.addEventListener("REPORT_DELETED", onMsg);
     es.onerror = () => {
         if (state.unloading || connectionState.disconnected) {
             closeLiveStream();

@@ -31,6 +31,8 @@ import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceCatalo
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
 import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
+import org.reldb.datasheet.cell.engine.report.ReportSchemas;
+import org.reldb.datasheet.cell.engine.report.ReportService;
 import org.reldb.datasheet.cell.engine.resource.ExposedResourceService;
 import org.reldb.datasheet.cell.engine.resource.ExternalDsCatalog;
 import org.reldb.datasheet.cell.engine.resource.ExternalDsDataService;
@@ -86,6 +88,8 @@ public class McpResourceProvider {
     private volatile FormService formService;
     @Setter
     private volatile ApplicationService applicationService;
+    @Setter
+    private volatile ReportService reportService;
 
     public List<Map<String, Object>> listResources() {
         String cellId = config.cellId();
@@ -190,6 +194,13 @@ public class McpResourceProvider {
             }
         }
 
+        // Reports virtual tables
+        if (reportService != null) {
+            for (String table : ReportSchemas.catalogTables()) {
+                addTableResources(resources, cellId, ReportSchemas.REPORTS_DATASOURCE_ID, table, "REPORT");
+            }
+        }
+
         // System virtual tables
         try {
             GridDataProvider sysProvider = providerRegistry.resolve(EndpointRegistry.SYSTEM_DATASOURCE_ID);
@@ -278,6 +289,7 @@ public class McpResourceProvider {
             info.put("programmaticDatasources", programmaticCatalog != null ? programmaticCatalog.listSummaries() : List.of());
             info.put("fileDatasources", fileCatalog != null ? fileCatalog.listSummaries() : List.of());
             info.put("applications", applicationService != null ? applicationService.listApplications() : List.of());
+            info.put("reports", reportService != null ? reportService.listReports() : List.of());
             info.put("datasourceRenames", datasheetManager.listDatasourceRenames());
             info.put("endpoints", endpointRegistry.listAll());
             info.put("gitRepos", gitManager.listRepositories());
@@ -340,6 +352,17 @@ public class McpResourceProvider {
             return List.of(jsonContent(rawUri, Map.of(
                     "datasourceId", "views",
                     "views", derivedCatalog.listSummaries())));
+        }
+
+        if (segments.size() == 1 && ReportSchemas.REPORTS_DATASOURCE_ID.equalsIgnoreCase(segments.getFirst())) {
+            return List.of(jsonContent(rawUri, Map.of(
+                    "datasourceId", ReportSchemas.REPORTS_DATASOURCE_ID,
+                    "reports", reportService != null ? reportService.listReports() : List.of())));
+        }
+
+        if (segments.size() == 2 && ReportSchemas.REPORTS_DATASOURCE_ID.equalsIgnoreCase(segments.getFirst())
+                && reportService != null) {
+            return List.of(jsonContent(rawUri, reportService.getReport(segments.get(1))));
         }
 
         // ds://<cellId>/<datasourceId>/<tableName>/(schema|rows)

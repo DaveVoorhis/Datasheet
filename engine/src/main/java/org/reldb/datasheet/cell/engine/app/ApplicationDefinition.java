@@ -6,6 +6,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.reldb.datasheet.cell.engine.form.FormDefinition;
+import org.reldb.datasheet.cell.engine.report.ReportDefinition;
 import org.reldb.datasheet.cell.sdk.CellUri;
 
 import java.time.Instant;
@@ -21,10 +22,10 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * Definition of a standalone or deployable form-only Datasheet application.
+ * Definition of a standalone or deployable Datasheet application.
  *
- * <p>Every application specifies an initial {@code homeFormId} and displays only forms
- * with no design/workbench edit functionality.</p>
+ * <p>Every application specifies an initial {@code homeFormId} and exposes selected forms and
+ * summary reports with no design/workbench edit functionality.</p>
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -35,6 +36,7 @@ public record ApplicationDefinition(
         @JsonProperty("version") String version,
         @JsonProperty("homeFormId") String homeFormId,
         @JsonProperty("formIds") List<String> formIds,
+        @JsonProperty("reportIds") List<String> reportIds,
         @JsonProperty("showNavigation") Boolean showNavigation,
         @JsonProperty("readOnly") Boolean readOnly,
         @JsonProperty("properties") Map<String, Object> properties,
@@ -69,6 +71,7 @@ public record ApplicationDefinition(
         description = (description == null || description.isBlank()) ? null : description.trim();
         version = (version == null || version.isBlank()) ? "1.0.0" : version.trim();
         formIds = normalizeFormIds(formIds);
+        reportIds = normalizeReportIds(reportIds);
         showNavigation = showNavigation == null ? Boolean.TRUE : showNavigation;
         readOnly = readOnly == null ? Boolean.FALSE : readOnly;
         properties = (properties == null || properties.isEmpty())
@@ -97,7 +100,7 @@ public record ApplicationDefinition(
             Boolean showNavigation,
             Boolean readOnly,
             Map<String, Object> properties) {
-        this(id, name, description, version, homeFormId, formIds, showNavigation, readOnly, properties,
+        this(id, name, description, version, homeFormId, formIds, List.of(), showNavigation, readOnly, properties,
                 null, null, null, List.of(), null, null);
     }
 
@@ -113,7 +116,7 @@ public record ApplicationDefinition(
             Map<String, Object> properties,
             String createdAt,
             String updatedAt) {
-        this(id, name, description, version, homeFormId, formIds, showNavigation, readOnly, properties,
+        this(id, name, description, version, homeFormId, formIds, List.of(), showNavigation, readOnly, properties,
                 null, null, null, List.of(), createdAt, updatedAt);
     }
 
@@ -130,8 +133,28 @@ public record ApplicationDefinition(
             String icon,
             String createdAt,
             String updatedAt) {
-        this(id, name, description, version, homeFormId, formIds, showNavigation, readOnly, properties,
+        this(id, name, description, version, homeFormId, formIds, List.of(), showNavigation, readOnly, properties,
                 icon, null, null, List.of(), createdAt, updatedAt);
+    }
+
+    public ApplicationDefinition(
+            String id,
+            String name,
+            String description,
+            String version,
+            String homeFormId,
+            List<String> formIds,
+            Boolean showNavigation,
+            Boolean readOnly,
+            Map<String, Object> properties,
+            String icon,
+            String versionBumpMode,
+            String lastReleasedVersion,
+            List<ApplicationRelease> releases,
+            String createdAt,
+            String updatedAt) {
+        this(id, name, description, version, homeFormId, formIds, List.of(), showNavigation, readOnly, properties,
+                icon, versionBumpMode, lastReleasedVersion, releases, createdAt, updatedAt);
     }
 
     public static String normalizeId(String raw) {
@@ -155,6 +178,24 @@ public record ApplicationDefinition(
                 continue;
             }
             String norm = FormDefinition.normalizeId(item);
+            if (!norm.isEmpty() && seen.add(norm.toLowerCase(Locale.ROOT))) {
+                out.add(norm);
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    private static List<String> normalizeReportIds(List<String> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (String item : raw) {
+            if (item == null || item.isBlank()) {
+                continue;
+            }
+            String norm = ReportDefinition.normalizeId(item);
             if (!norm.isEmpty() && seen.add(norm.toLowerCase(Locale.ROOT))) {
                 out.add(norm);
             }
@@ -205,9 +246,17 @@ public record ApplicationDefinition(
         return Collections.unmodifiableList(combined);
     }
 
+    /**
+     * Returns the ordered list of navigable summary report IDs configured on this application.
+     */
+    @JsonIgnore
+    public List<String> effectiveNavigableReportIds() {
+        return reportIds;
+    }
+
     public ApplicationDefinition withId(String updatedId) {
         return new ApplicationDefinition(
-                updatedId, name, description, version, homeFormId, formIds,
+                updatedId, name, description, version, homeFormId, formIds, reportIds,
                 showNavigation, readOnly, properties, icon,
                 versionBumpMode, lastReleasedVersion, releases,
                 createdAt, Instant.now().toString());
@@ -215,7 +264,7 @@ public record ApplicationDefinition(
 
     public ApplicationDefinition withHomeFormId(String updatedHomeFormId) {
         return new ApplicationDefinition(
-                id, name, description, version, updatedHomeFormId, formIds,
+                id, name, description, version, updatedHomeFormId, formIds, reportIds,
                 showNavigation, readOnly, properties, icon,
                 versionBumpMode, lastReleasedVersion, releases,
                 createdAt, Instant.now().toString());
@@ -223,7 +272,15 @@ public record ApplicationDefinition(
 
     public ApplicationDefinition withFormIds(List<String> updatedFormIds) {
         return new ApplicationDefinition(
-                id, name, description, version, homeFormId, updatedFormIds,
+                id, name, description, version, homeFormId, updatedFormIds, reportIds,
+                showNavigation, readOnly, properties, icon,
+                versionBumpMode, lastReleasedVersion, releases,
+                createdAt, Instant.now().toString());
+    }
+
+    public ApplicationDefinition withReportIds(List<String> updatedReportIds) {
+        return new ApplicationDefinition(
+                id, name, description, version, homeFormId, formIds, updatedReportIds,
                 showNavigation, readOnly, properties, icon,
                 versionBumpMode, lastReleasedVersion, releases,
                 createdAt, Instant.now().toString());
@@ -231,7 +288,7 @@ public record ApplicationDefinition(
 
     public ApplicationDefinition withIcon(String updatedIcon) {
         return new ApplicationDefinition(
-                id, name, description, version, homeFormId, formIds,
+                id, name, description, version, homeFormId, formIds, reportIds,
                 showNavigation, readOnly, properties, updatedIcon,
                 versionBumpMode, lastReleasedVersion, releases,
                 createdAt, Instant.now().toString());
@@ -253,7 +310,7 @@ public record ApplicationDefinition(
         }
         String nextLastRel = release != null ? targetVer : lastReleasedVersion;
         return new ApplicationDefinition(
-                id, name, description, targetVer, homeFormId, formIds,
+                id, name, description, targetVer, homeFormId, formIds, reportIds,
                 showNavigation, readOnly, properties, icon,
                 versionBumpMode, nextLastRel, nextReleases,
                 createdAt, Instant.now().toString());

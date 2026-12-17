@@ -46,6 +46,7 @@ export function isEditableView() {
         state.activeView.kind === "endpoints" ||
         (state.activeView.kind === "form-ds" && !state.activeView.meta?.readOnly && hasEditableColumns) ||
         (state.activeView.kind === "app-ds" && !state.activeView.meta?.readOnly && hasEditableColumns) ||
+        (state.activeView.kind === "report-ds" && !state.activeView.meta?.readOnly && hasEditableColumns) ||
         (state.activeView.kind === "system" && !state.activeView.meta?.readOnly)
     );
 }

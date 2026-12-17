@@ -38,6 +38,8 @@ import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDataService;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
+import org.reldb.datasheet.cell.engine.report.ReportExportService;
+import org.reldb.datasheet.cell.engine.report.ReportService;
 import org.reldb.datasheet.cell.engine.resource.ExposedResourceService;
 import org.reldb.datasheet.cell.engine.resource.ExternalDsCatalog;
 import org.reldb.datasheet.cell.engine.resource.ExternalDsDataService;
@@ -199,6 +201,14 @@ public class McpServerService {
 
     public void setApplicationPackageService(ApplicationPackageService applicationPackageService) {
         this.toolRegistry.setApplicationPackageService(applicationPackageService);
+    }
+
+    public void setReportServices(
+            ReportService reportService,
+            ReportExportService reportExportService) {
+        this.toolRegistry.setReportService(reportService);
+        this.toolRegistry.setReportExportService(reportExportService);
+        this.resourceProvider.setReportService(reportService);
     }
 
     public DispatchResult handleJsonRpc(String rawBody) {

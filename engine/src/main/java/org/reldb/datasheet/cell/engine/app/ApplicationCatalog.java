@@ -24,8 +24,8 @@ public class ApplicationCatalog {
                 .filter(existingKey -> !existingKey.equals(app.id()))
                 .ifPresent(applications::remove);
         applications.put(app.id(), app);
-        log.debug("Registered application '{}' (homeForm='{}', {} explicit forms)",
-                app.id(), app.homeFormId(), app.formIds().size());
+        log.debug("Registered application '{}' (homeForm='{}', {} explicit forms, {} explicit reports)",
+                app.id(), app.homeFormId(), app.formIds().size(), app.reportIds().size());
         return app;
     }
 

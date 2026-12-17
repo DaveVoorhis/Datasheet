@@ -70,6 +70,8 @@ import {
     openAppView,
     openFormDatasourceTable,
     openFormView,
+    openReportDatasourceTable,
+    openReportView,
     openViewParamsModal,
     reloadActiveViewRows,
     wireViewsLoaderEvents
@@ -84,6 +86,11 @@ import {
     renderAppDetailView,
     wireApplicationsEvents
 } from "./app/applications-panel.js";
+import {
+    openReportEditor,
+    renderReportViewer,
+    wireReportsEvents
+} from "./app/reports-panel.js";
 import {
     clearWorkspaceGrid,
     highlightActiveNav,
@@ -752,6 +759,9 @@ registerActions({
     openGitEditor,
     openHostedTryDrawer,
     openJsonCellModal,
+    openReportDatasourceTable,
+    openReportEditor,
+    openReportView,
     openRestProxyTryDrawer,
     openSqlSessionPanel,
     openTextCellModal,
@@ -762,6 +772,7 @@ registerActions({
     renderGrid,
     renderGridBody,
     renderLocationDatalist,
+    renderReportViewer,
     reportConnectionFailure,
     retryConnection,
     saveTxtEditorContent,
@@ -794,6 +805,7 @@ wireDatasheetWorkspaceEvents();
 wireSchemaModalEvents();
 wireLocationBarEvents();
 wireApplicationsEvents();
+wireReportsEvents();
 initThemeController(els.themeToggle);
 
 void bootstrapApp();

@@ -805,6 +805,72 @@ export async function openAppDatasourceTable(dsId, tableName, options = {}) {
     return reloadActiveViewRows({ restoreScroll });
 }
 
+export async function openReportView(reportSummary, options = {}) {
+    if (!reportSummary) return false;
+    closeAllWorkspacePanels();
+    if (typeof closeLookupDropdown === "function") closeLookupDropdown();
+    saveCurrentViewState();
+    clearBanner();
+    state.activeView = {
+        kind: "report",
+        id: reportSummary.id,
+        table: reportSummary.id,
+        meta: reportSummary,
+        displayUri: options.displayUri || null
+    };
+    state.schema = null;
+    state.rows = [];
+    state.pageInfo = null;
+    state.reportRuntimeFilter = options.filter || "";
+    if (els.reportFilterInput) {
+        els.reportFilterInput.value = state.reportRuntimeFilter;
+    }
+    if (els.reportFilterClearBtn) {
+        els.reportFilterClearBtn.classList.toggle("hidden", !state.reportRuntimeFilter);
+    }
+    resetPendingChanges();
+    resetViewGridState();
+    appActions.highlightActiveNav(options.revealNav !== false);
+    updateContextualControls();
+    els.gridBar.classList.add("hidden");
+    els.paginationBar.classList.add("hidden");
+    els.pluginStrip.classList.add("hidden");
+    els.paramsBar.classList.add("hidden");
+    els.gridTitle.textContent = reportSummary.title && reportSummary.title !== reportSummary.id
+        ? `Report: ${reportSummary.title} (${reportSummary.id})`
+        : `Report: ${reportSummary.id}`;
+    if (typeof appActions.renderReportViewer === "function") {
+        await appActions.renderReportViewer(reportSummary, {
+            filter: state.reportRuntimeFilter,
+            viewParams: options.viewParams || null
+        });
+    }
+    updateActiveSubtitle();
+    return true;
+}
+
+export async function openReportDatasourceTable(dsId, tableName, options = {}) {
+    closeAllWorkspacePanels();
+    if (typeof closeLookupDropdown === "function") closeLookupDropdown();
+    saveCurrentViewState();
+    clearBanner();
+    const resolvedMeta = options.tableMeta || resolveSystemTableMeta(dsId, tableName);
+    state.activeView = {
+        kind: "report-ds",
+        id: dsId,
+        table: tableName,
+        meta: resolvedMeta,
+        displayUri: options.displayUri || null
+    };
+    state.schema = null;
+    resetPendingChanges();
+    const restoreScroll = restoreViewStateOrDefault(state.activeView);
+    appActions.highlightActiveNav(options.revealNav !== false);
+    updateContextualControls();
+    els.paramsBar.classList.add("hidden");
+    return reloadActiveViewRows({ restoreScroll });
+}
+
 export async function reloadActiveViewRows(options = {}) {
     if (!state.activeView) return false;
     const { kind, id, table, meta } = state.activeView;
@@ -1283,6 +1349,56 @@ export async function reloadActiveViewRows(options = {}) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
         return true;
+    } else if (kind === "report") {
+        const latest = (state.cellInfo?.reports || []).find(
+            r => String(r.id || "").toLowerCase() === String(id || "").toLowerCase()
+        ) || meta;
+        if (latest) {
+            state.activeView.meta = latest;
+            els.gridTitle.textContent = latest.title && latest.title !== latest.id
+                ? `Report: ${latest.title} (${latest.id})`
+                : `Report: ${latest.id}`;
+            if (typeof appActions.renderReportViewer === "function") {
+                await appActions.renderReportViewer(latest, { filter: state.reportRuntimeFilter || "" });
+            }
+        }
+        updateActiveSubtitle();
+        return true;
+    } else if (kind === "report-ds") {
+        const qs = buildServerRowsQuery(cursor, true);
+        const isCatalog = String(id).toLowerCase() === "reports";
+        const basePath = isCatalog
+            ? `/api/v1/reports/tables/${encodeURIComponent(table)}`
+            : `/api/v1/reports/${encodeURIComponent(String(id).slice(7))}/tables/${encodeURIComponent(table)}`;
+        const rowsPromise = apiJson(`${basePath}/rows${qs}`, reqMeta(`Load ${id} / ${table}`));
+        const schemaPromise = (preserveSchema && state.schema)
+            ? Promise.resolve({ ok: true, data: state.schema })
+            : apiJson(`${basePath}/schema`, reqMeta(`Load schema for ${id} / ${table}`));
+
+        const [schemaRes, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
+        if (reqSeq !== state.fetchSeq || isEditingBlocked()) return false;
+        if (!schemaRes.ok || !rowsRes.ok) {
+            if (!schemaRes.networkError && !rowsRes.networkError) {
+                showBanner("error", `Failed to load report datasource: ${rowsRes.data?.error || schemaRes.data?.error || rowsRes.status}`);
+            }
+            return false;
+        }
+        state.schema = schemaRes.data;
+        state.rows = rowsRes.data.rows || [];
+        registerFileRowKeys(state.rows, rowsRes.data.rowKeys, false);
+        state.pageInfo = rowsRes.data.pageInfo || null;
+        state.loadingMore = false;
+        state.virtualStart = 0;
+        state.virtualEnd = 0;
+        updateContextualControls();
+        els.gridTitle.textContent = `${id} / ${table}`;
+        updateActiveSubtitle();
+        renderPluginStrip(state.schema.attachedPlugins || []);
+        renderAndRestore(preserveFilterFocus);
+        if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
+            window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
+        }
+        return true;
     } else if (kind === "exposed") {
         const latest = (state.cellInfo?.exposedResources || []).find(
             r => String(r.resourceName || "").toLowerCase() === String(id || "").toLowerCase()
@@ -1369,6 +1485,10 @@ export async function loadNextInfiniteChunk() {
             url = String(id).toLowerCase() === "applications"
                 ? `/api/v1/applications/tables/${encodeURIComponent(table)}/rows${qs}`
                 : `/api/v1/applications/${encodeURIComponent(String(id).slice(4))}/tables/${encodeURIComponent(table)}/rows${qs}`;
+        } else if (kind === "report-ds") {
+            url = String(id).toLowerCase() === "reports"
+                ? `/api/v1/reports/tables/${encodeURIComponent(table)}/rows${qs}`
+                : `/api/v1/reports/${encodeURIComponent(String(id).slice(7))}/tables/${encodeURIComponent(table)}/rows${qs}`;
         } else if (kind === "endpoints" || kind === "system") {
             url = `/api/v1/system/tables/${encodeURIComponent(table)}/rows${qs}`;
         } else {

@@ -146,6 +146,19 @@
                 <div id="apps-nav" class="nav-list nav-section-body tree-children"></div>
             </section>
 
+            <section class="nav-section" data-section-key="reports">
+                <div class="nav-section-header">
+                    <h2>
+                        <button type="button" class="nav-section-toggle" data-section-key="reports" aria-expanded="true" aria-controls="reports-nav">
+                            <span class="tree-caret" aria-hidden="true">▾</span>
+                            <span class="nav-section-title">Reports</span>
+                        </button>
+                    </h2>
+                    <button id="new-report-btn" class="btn-mini" type="button" title="Create or generate a new summary report">+ Report</button>
+                </div>
+                <div id="reports-nav" class="nav-list nav-section-body tree-children"></div>
+            </section>
+
             <section class="nav-section" data-section-key="exposed">
                 <div class="nav-section-header">
                     <h2>
@@ -300,6 +313,14 @@
                 <button id="deploy-app-remote-btn" class="btn btn-secondary hidden" type="button" title="Push this application directly to another Cell Engine">Deploy to Cell</button>
                 <button id="open-apps-ds-btn" class="btn btn-secondary hidden" type="button" title="Inspect application metadata as a queryable datasource">Inspect Datasource</button>
                 <button id="delete-app-btn" class="btn btn-danger hidden" type="button" title="Delete this application definition">Delete App</button>
+                <button id="edit-report-btn" class="btn btn-secondary hidden" type="button" title="Edit summary report structure, sections, and 2D/3D charts">Edit Report</button>
+                <button id="refresh-report-btn" class="btn btn-secondary hidden" type="button" title="Re-run summary report query and refresh charts">Refresh Report</button>
+                <button id="export-report-pdf-btn" class="btn btn-secondary hidden" type="button" title="Export formatted summary report as PDF">PDF</button>
+                <button id="export-report-docx-btn" class="btn btn-secondary hidden" type="button" title="Export formatted summary report as Microsoft Word (.docx)">DOCX</button>
+                <button id="export-report-doc-btn" class="btn btn-secondary hidden" type="button" title="Export formatted summary report as Word-compatible (.doc)">DOC</button>
+                <button id="export-report-html-btn" class="btn btn-primary hidden" type="button" title="Download standalone interactive HTML report">HTML</button>
+                <button id="open-report-ds-btn" class="btn btn-secondary hidden" type="button" title="Inspect report definition as a queryable datasource">Inspect Datasource</button>
+                <button id="delete-report-btn" class="btn btn-danger hidden" type="button" title="Delete this summary report definition">Delete Report</button>
                 <button id="edit-git-btn" class="btn btn-secondary hidden" title="Edit or rename Git repository">Edit Git</button>
                 <button id="open-exposed-btn" class="btn btn-primary hidden" title="Open this shared ds:// resource in the grid">Open</button>
                 <button id="edit-exposed-btn" class="btn btn-secondary hidden" title="Edit ds:// resource settings and included tables">Edit</button>
@@ -331,6 +352,7 @@
                 <button id="clear-filters-btn" class="btn-mini hidden" type="button" title="Clear active filters and sorting">Clear</button>
                 <button id="arrange-sort-cols-btn" class="btn-mini" type="button" disabled title="Arrange sorted columns side-by-side on the left in sort precedence order">Arrange sorted</button>
                 <button id="create-form-from-grid-btn" class="btn-mini hidden" type="button" title="Create a new form bound to this table">Create Form</button>
+                <button id="create-report-from-grid-btn" class="btn-mini hidden" type="button" title="Generate a summary report from this table or view">Create Report</button>
                 <div id="row-selection-controls" class="row-selection-controls hidden">
                     <button id="select-all-rows-btn" class="btn-mini" type="button" title="Select all visible rows">Select all</button>
                     <button id="clear-selected-rows-btn" class="btn-mini" type="button" disabled title="Clear selected rows">Clear selected</button>
@@ -467,6 +489,11 @@
                     <div id="app-detail-forms-list" class="app-detail-forms-list"></div>
                 </div>
 
+                <div id="app-detail-reports-field" class="form-field">
+                    <span>Navigable Reports</span>
+                    <div id="app-detail-reports-list" class="app-detail-forms-list"></div>
+                </div>
+
                 <div class="form-field">
                     <span>Release History</span>
                     <div id="app-detail-releases-list" class="app-releases-list"></div>
@@ -480,6 +507,18 @@
         </section>
 
         <section id="form-runtime-view" class="form-runtime-view hidden" aria-label="Form View"></section>
+
+        <section id="report-viewer-view" class="report-viewer-view hidden" aria-label="Summary Report Viewer">
+            <div class="rpt-viewer-controls">
+                <div class="rpt-filter-group">
+                    <input id="report-filter-input" class="rpt-filter-input" type="text" placeholder="Runtime filter expression (e.g. stock > 20 and price >= 50)…" aria-label="Runtime report filter">
+                    <button id="report-filter-apply-btn" class="btn btn-mini btn-primary" type="button">Apply Filter</button>
+                    <button id="report-filter-clear-btn" class="btn btn-mini btn-secondary hidden" type="button">Clear</button>
+                </div>
+                <span id="report-viewer-meta" class="rpt-viewer-meta"></span>
+            </div>
+            <div id="report-viewer-body" class="rpt-viewer-body"></div>
+        </section>
 
         <section id="txt-editor-view" class="txt-editor-view hidden" aria-label="Plain Text File Editor">
             <div class="txt-editor-toolbar">
@@ -2307,10 +2346,14 @@
                 <span>Navigable Forms (home form is always included)</span>
                 <div id="app-editor-forms-list" class="app-forms-checklist"></div>
             </div>
+            <div class="form-field">
+                <span>Navigable Reports (optional summary reports shown in player navigation)</span>
+                <div id="app-editor-reports-list" class="app-forms-checklist"></div>
+            </div>
             <div class="form-grid">
                 <label class="form-check">
                     <input id="app-editor-show-nav" type="checkbox" checked>
-                    <span>Show top form navigation bar in player</span>
+                    <span>Show top navigation bar in player</span>
                 </label>
                 <label class="form-check">
                     <input id="app-editor-readonly" type="checkbox">
@@ -2606,6 +2649,42 @@
             <div class="modal-footer-actions">
                 <button id="app-release-cancel-btn" class="btn btn-secondary" type="button">Cancel</button>
                 <button id="app-release-submit-btn" class="btn btn-primary" type="button">Create Release</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Inline Summary Report Designer Panel -->
+<div id="report-editor-panel" class="workspace-panel hidden">
+    <div class="modal-card modal-card-xl">
+        <div class="modal-header">
+            <div>
+                <h3 id="report-editor-title">Report Designer</h3>
+                <div class="form-hint">Configure datasources, header/footer bands, formatted &amp; computed columns, multi-level breakpoints, sections, and 2D/3D charts.</div>
+            </div>
+            <button id="report-editor-close" class="btn btn-secondary" type="button">Close</button>
+        </div>
+        <div class="rpt-editor-tabs" role="tablist" aria-label="Report designer sections">
+            <button class="mode-btn active" type="button" data-report-tab="general">General &amp; Data</button>
+            <button class="mode-btn" type="button" data-report-tab="bands">Header &amp; Footer</button>
+            <button class="mode-btn" type="button" data-report-tab="columns">Columns &amp; Totals</button>
+            <button class="mode-btn" type="button" data-report-tab="breakpoints">Breakpoints</button>
+            <button class="mode-btn" type="button" data-report-tab="sections">Sections</button>
+            <button class="mode-btn" type="button" data-report-tab="charts">Charts (2D &amp; 3D)</button>
+        </div>
+        <div id="report-editor-tab-body" class="modal-form modal-scroll rpt-editor-tab-body"></div>
+        <div id="report-editor-status" class="inline-status hidden"></div>
+        <div class="modal-footer">
+            <div class="modal-footer-actions">
+                <button id="report-editor-generate-btn" class="btn btn-secondary" type="button" title="Auto-populate columns, breakpoints, summary bar, and charts from selected datasource &amp; table">Auto-Build from Table</button>
+                <button id="report-editor-duplicate-btn" class="btn btn-secondary hidden" type="button">Duplicate</button>
+                <button id="report-editor-open-ds-btn" class="btn btn-secondary hidden" type="button">Inspect Datasource</button>
+                <button id="report-editor-delete-btn" class="btn btn-danger hidden" type="button">Delete</button>
+            </div>
+            <div class="modal-footer-actions">
+                <button id="report-editor-preview-btn" class="btn btn-secondary" type="button">Preview</button>
+                <button id="report-editor-cancel-btn" class="btn btn-secondary" type="button">Cancel</button>
+                <button id="report-editor-save-btn" class="btn btn-primary" type="button">Save Report</button>
             </div>
         </div>
     </div>

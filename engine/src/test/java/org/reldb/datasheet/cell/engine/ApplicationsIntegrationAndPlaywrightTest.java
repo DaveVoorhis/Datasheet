@@ -97,6 +97,11 @@ class ApplicationsIntegrationAndPlaywrightTest {
             assertFalse(seededById.get("quote-calculator").path("showNavigation").asBoolean());
             assertEquals("minor", seededById.get("work-notes-desk").path("versionBumpMode").asText());
             assertEquals(2, seededById.get("work-notes-desk").path("releaseCount").asInt());
+            List<String> opsReports = new ArrayList<>();
+            seededById.get("operations-portal").path("reportIds").forEach(n -> opsReports.add(n.asText()));
+            assertEquals(List.of("inventory-executive-summary", "orders-fulfillment-trends"), opsReports);
+            assertEquals(2, seededById.get("finance-console").path("reportIds").size());
+            assertEquals(2, seededById.get("warehouse-kiosk").path("reportIds").size());
             List<String> dsIds = new ArrayList<>();
             getJson(http, baseUrl + "/api/v1/system/tables/Datasources/rows").path("rows")
                     .forEach(r -> dsIds.add(r.path("id").asText()));
@@ -250,6 +255,8 @@ class ApplicationsIntegrationAndPlaywrightTest {
             assertTrue(appRows.path("rows").size() >= 4);
             JsonNode perAppForms = getJson(http, baseUrl + "/api/v1/applications/warehouse-desk/tables/Forms/rows");
             assertEquals(2, perAppForms.path("rows").size());
+            JsonNode opsReportRows = getJson(http, baseUrl + "/api/v1/applications/operations-portal/tables/Reports/rows");
+            assertEquals(2, opsReportRows.path("rows").size());
 
             // 4. SQL View over applications / Applications + ds:// sharing
             HttpResponse<String> createViewRes = postJson(http, baseUrl + "/api/v1/views", Map.of(
@@ -270,12 +277,16 @@ class ApplicationsIntegrationAndPlaywrightTest {
             JsonNode sharedRows = getJson(http, baseUrl + "/api/v1/resources/shared-apps/tables/Applications/rows");
             assertTrue(sharedRows.path("rows").size() >= 4);
 
-            // Runtime bundle contains resolved subforms + views
+            // Runtime bundle contains resolved subforms + views + reports
             JsonNode rt = getJson(http, baseUrl + "/api/v1/applications/operations-portal/runtime");
             assertEquals("order-entry-master-detail", rt.path("homeFormId").asText());
             List<String> allowedIds = new ArrayList<>();
             rt.path("allowedFormIds").forEach(n -> allowedIds.add(n.asText()));
             assertTrue(allowedIds.contains("orderitems-subform"), "allowedIds=" + allowedIds);
+            List<String> allowedReports = new ArrayList<>();
+            rt.path("allowedReportIds").forEach(n -> allowedReports.add(n.asText()));
+            assertTrue(allowedReports.contains("inventory-executive-summary"), "allowedReports=" + allowedReports);
+            assertEquals(2, rt.path("reports").size());
             assertFalse(rt.path("views").isEmpty());
 
             // Delete renamed app so clean subset remains
@@ -334,6 +345,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
             assertEquals(200, mergeDeploy.statusCode(), mergeDeploy.body());
             JsonNode tgtRt = getJson(http, tgtUrl + "/api/v1/applications/operations-portal/runtime");
             assertEquals("order-entry-master-detail", tgtRt.path("homeFormId").asText());
+            assertEquals(2, tgtRt.path("navigableReportIds").size(), tgtRt.toString());
 
             // 3. Push remotely in DATASHEET mode into isolatedTarget
             HttpResponse<String> remotePush = postJson(http, srcUrl + "/api/v1/applications/operations-portal/deploy-remote", Map.of(
@@ -471,9 +483,12 @@ class ApplicationsIntegrationAndPlaywrightTest {
                     "action", "create",
                     "id", "mcp-created-app",
                     "name", "MCP Created",
-                    "homeFormId", "quick-quote-calculator"));
+                    "homeFormId", "quick-quote-calculator",
+                    "reportIds", List.of("inventory-executive-summary")));
             assertFalse(created.path("isError").asBoolean(), created.toString());
             assertEquals("created", created.path("structuredContent").path("status").asText());
+            assertEquals("inventory-executive-summary",
+                    created.path("structuredContent").path("application").path("reportIds").get(0).asText());
 
             JsonNode rowsRes = callTool(http, mcpUrl, 3, "list_rows", Map.of(
                     "datasourceId", "applications",
@@ -605,8 +620,24 @@ class ApplicationsIntegrationAndPlaywrightTest {
                     .GET().build(), HttpResponse.BodyHandlers.ofString()).statusCode());
             assertEquals(200, http.send(HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/inventory/tables/Orders/rows"))
                     .GET().build(), HttpResponse.BodyHandlers.ofString()).statusCode());
+            assertEquals(200, http.send(HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/reports/inventory-executive-summary"))
+                    .GET().build(), HttpResponse.BodyHandlers.ofString()).statusCode());
+            HttpResponse<String> allowedPreview = postJson(http, baseUrl + "/api/v1/reports/inventory-executive-summary/preview", Map.of());
+            assertEquals(200, allowedPreview.statusCode(), allowedPreview.body());
+            HttpResponse<byte[]> allowedPdf = http.send(
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/reports/inventory-executive-summary/render?format=pdf"))
+                            .GET().build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals(200, allowedPdf.statusCode());
+            assertTrue(allowedPdf.headers().firstValue("Content-Type").orElse("").contains("application/pdf"));
+            HttpResponse<byte[]> allowedChartPng = http.send(
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/reports/inventory-executive-summary/charts/inv-val-bar.png"))
+                            .GET().build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals(200, allowedChartPng.statusCode());
+            assertTrue(allowedChartPng.headers().firstValue("Content-Type").orElse("").contains("image/png"));
 
-            // Blocked design/workbench/MCP/disallowed-form/icon-mutation routes return 403 STANDALONE_APP_MODE
+            // Blocked design/workbench/MCP/disallowed-form/disallowed-report/icon-mutation routes return 403 STANDALONE_APP_MODE
             for (HttpRequest req : List.of(
                     HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/cell/info")).GET().build(),
                     HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications/finance-console/icon")).GET().build(),
@@ -624,6 +655,17 @@ class ApplicationsIntegrationAndPlaywrightTest {
                     HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/forms/order-entry-master-detail"))
                             .header("Content-Type", "application/json")
                             .PUT(HttpRequest.BodyPublishers.ofString("{}")).build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/reports/stock-3d-analytics")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/reports/stock-3d-analytics/preview"))
+                            .header("Content-Type", "application/json")
+                            .POST(HttpRequest.BodyPublishers.ofString("{}")).build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/reports/inventory-executive-summary"))
+                            .header("Content-Type", "application/json")
+                            .PUT(HttpRequest.BodyPublishers.ofString("{}")).build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/reports"))
+                            .header("Content-Type", "application/json")
+                            .POST(HttpRequest.BodyPublishers.ofString("{}")).build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/reports/tables")).GET().build(),
                     HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString("{}")).build(),
@@ -716,6 +758,8 @@ class ApplicationsIntegrationAndPlaywrightTest {
             page.locator("#apps-nav .nav-item[data-nav-key=\"app:operations-portal\"]").click();
             assertThat(page.locator("#app-detail-view")).isVisible();
             assertThat(page.locator("#app-detail-home-form")).hasText("order-entry-master-detail");
+            assertThat(page.locator("#app-detail-badges")).containsText("FORMS & REPORTS");
+            assertThat(page.locator("#app-detail-reports-list")).containsText("inventory-executive-summary");
             assertThat(page.locator("#app-detail-icon")).hasAttribute("src", Pattern.compile("^data:image/svg\\+xml"));
 
             // Edit Application replaces #app-detail-view cleanly below location bar and restores it on close
@@ -732,6 +776,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
             page.locator("#app-editor-id").fill("qa-portal");
             page.locator("#app-editor-name").fill("QA Portal");
             page.locator("#app-editor-home-form").selectOption("order-entry-master-detail");
+            page.locator("#app-editor-reports-list input[type=\"checkbox\"][value=\"inventory-executive-summary\"]").check();
             page.locator("#app-editor-icon-generate-btn").click();
             assertThat(page.locator("#app-editor-icon-meta")).containsText("image/svg+xml");
             String firstGenSrc = page.locator("#app-editor-icon-preview").getAttribute("src");
@@ -744,6 +789,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
             assertThat(page.locator("#app-editor-icon-meta")).containsText("image/png");
             page.locator("#app-editor-submit-btn").click();
             assertThat(page.locator("#app-editor-panel")).not().isVisible();
+            assertThat(page.locator("#app-detail-reports-list")).containsText("inventory-executive-summary");
             assertThat(page.locator("#apps-nav .nav-item[data-nav-key=\"app:qa-portal\"]")).isVisible();
             assertThat(page.locator("#apps-nav .nav-item[data-nav-key=\"app:qa-portal\"] img.app-nav-icon"))
                     .hasAttribute("src", Pattern.compile("^data:image/png"));
@@ -814,15 +860,30 @@ class ApplicationsIntegrationAndPlaywrightTest {
             // Verify ZERO edit/workbench/designer controls
             assertZeroEditControls(playerPage);
 
-            // Navigate between forms using header nav, Back, and Home
+            // Navigate between forms and summary reports using header nav, Back, and Home
             assertThat(playerPage.locator("#app-form-nav .app-form-nav-btn[data-app-form-id=\"quick-quote-calculator\"]")).isVisible();
             playerPage.locator("#app-form-nav .app-form-nav-btn[data-app-form-id=\"quick-quote-calculator\"]").click();
             assertThat(playerPage.locator("#app-back-btn")).isEnabled();
             assertThat(playerPage.locator("#app-home-btn")).isEnabled();
+
+            assertThat(playerPage.locator("#app-form-nav [data-app-report-id=\"inventory-executive-summary\"]")).isVisible();
+            playerPage.locator("#app-form-nav [data-app-report-id=\"inventory-executive-summary\"]").click();
+            assertThat(playerPage.locator("#app-report-viewer-view")).isVisible();
+            assertThat(playerPage.locator("#form-runtime-view")).not().isVisible();
+            assertThat(playerPage.locator("#app-report-viewer-body .rpt-doc")).isVisible();
+            assertThat(playerPage.locator("#app-report-viewer-meta")).containsText("rows");
+            playerPage.locator("#app-report-filter-input").fill("category = 'Hardware'");
+            playerPage.locator("#app-report-filter-apply-btn").click();
+            assertThat(playerPage.locator("#app-report-filter-clear-btn")).isVisible();
+            assertThat(playerPage.locator("#app-report-viewer-body .rpt-doc")).containsText("Hardware");
+            assertThat(playerPage.locator("#edit-report-btn")).hasCount(0);
+            assertThat(playerPage.locator("#report-editor-panel")).hasCount(0);
+
+            playerPage.locator("#app-back-btn").click();
+            assertThat(playerPage.locator("#form-runtime-view")).isVisible();
+            assertThat(playerPage.locator("#app-report-viewer-view")).not().isVisible();
             playerPage.locator("#app-home-btn").click();
             assertThat(playerPage.locator("#form-runtime-card-wrap .form-subform-box").first()).isVisible();
-            playerPage.locator("#app-back-btn").click();
-            assertThat(playerPage.locator("#app-home-btn")).isEnabled();
 
             playerPage.close();
             page.close();
@@ -929,6 +990,8 @@ class ApplicationsIntegrationAndPlaywrightTest {
         assertThat(playerPage.locator("#data-grid")).hasCount(0);
         assertThat(playerPage.locator("#edit-form-btn")).hasCount(0);
         assertThat(playerPage.locator("#form-editor-panel")).hasCount(0);
+        assertThat(playerPage.locator("#edit-report-btn")).hasCount(0);
+        assertThat(playerPage.locator("#report-editor-panel")).hasCount(0);
         assertThat(playerPage.locator(".form-track-resizer-col")).hasCount(0);
         assertThat(playerPage.locator(".form-track-resizer-row")).hasCount(0);
     }

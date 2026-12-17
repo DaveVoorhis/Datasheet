@@ -39,12 +39,14 @@ public final class CellUri {
     public static final String FORMS_SEGMENT = "forms";
     public static final String APPS_SEGMENT = "apps";
     public static final String APPLICATIONS_SEGMENT = "applications";
+    public static final String REPORTS_SEGMENT = "reports";
     public static final String TYPES_SEGMENT = "types";
     public static final String REST_PREFIX = "rest:";
     public static final String PROG_PREFIX = "prog:";
     public static final String FILE_PREFIX = "file:";
     public static final String FORM_PREFIX = "form:";
     public static final String APP_PREFIX = "app:";
+    public static final String REPORT_PREFIX = "report:";
 
     private final String cellId;
     private final List<String> segments;
@@ -256,6 +258,28 @@ public final class CellUri {
         return new CellUri(cellId, List.of(APPS_SEGMENT, trimmed), queryParams);
     }
 
+    public static CellUri forReports(String cellId) {
+        return new CellUri(cellId, List.of(REPORTS_SEGMENT), Collections.emptyMap());
+    }
+
+    public static CellUri forReport(String cellId, String reportId) {
+        return forReport(cellId, reportId, Collections.emptyMap());
+    }
+
+    public static CellUri forReport(String cellId, String reportId, Map<String, String> queryParams) {
+        if (reportId == null || reportId.isBlank()) {
+            throw new IllegalArgumentException("Report ID must not be blank");
+        }
+        String trimmed = reportId.trim();
+        if (trimmed.toLowerCase().startsWith(REPORT_PREFIX)) {
+            trimmed = trimmed.substring(REPORT_PREFIX.length()).trim();
+        }
+        if (trimmed.isBlank()) {
+            throw new IllegalArgumentException("Report ID must not be blank");
+        }
+        return new CellUri(cellId, List.of(REPORTS_SEGMENT, trimmed), queryParams);
+    }
+
     public boolean isEndpointUri() {
         return !segments.isEmpty() && ENDPOINTS_SEGMENT.equalsIgnoreCase(segments.getFirst());
     }
@@ -301,6 +325,30 @@ public final class CellUri {
         }
         if ((APPS_SEGMENT.equalsIgnoreCase(first) || APPLICATIONS_SEGMENT.equalsIgnoreCase(first))
                 && segments.size() >= 2) {
+            return segments.get(1);
+        }
+        return null;
+    }
+
+    public boolean isReportUri() {
+        if (segments.isEmpty()) {
+            return false;
+        }
+        String first = segments.getFirst();
+        return REPORTS_SEGMENT.equalsIgnoreCase(first)
+                || first.toLowerCase().startsWith(REPORT_PREFIX);
+    }
+
+    public String getReportId() {
+        if (segments.isEmpty()) {
+            return null;
+        }
+        String first = segments.getFirst();
+        if (first.toLowerCase().startsWith(REPORT_PREFIX)) {
+            String stripped = first.substring(REPORT_PREFIX.length()).trim();
+            return stripped.isEmpty() ? null : stripped;
+        }
+        if (REPORTS_SEGMENT.equalsIgnoreCase(first) && segments.size() >= 2) {
             return segments.get(1);
         }
         return null;

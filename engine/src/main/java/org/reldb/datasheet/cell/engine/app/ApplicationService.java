@@ -2,6 +2,7 @@ package org.reldb.datasheet.cell.engine.app;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.catalog.PageCursor;
 import org.reldb.datasheet.cell.engine.form.FormCatalog;
@@ -10,6 +11,9 @@ import org.reldb.datasheet.cell.engine.form.FormCellContentKind;
 import org.reldb.datasheet.cell.engine.form.FormDefinition;
 import org.reldb.datasheet.cell.engine.form.FormWidget;
 import org.reldb.datasheet.cell.engine.form.FormWidgetType;
+import org.reldb.datasheet.cell.engine.report.ReportCatalog;
+import org.reldb.datasheet.cell.engine.report.ReportDefinition;
+import org.reldb.datasheet.cell.engine.report.ReportSection;
 import org.reldb.datasheet.cell.sdk.CellUri;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.QueryResult;
@@ -30,8 +34,8 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * Core service managing {@link ApplicationDefinition} lifecycles, form referential integrity,
- * runtime form resolution, and the virtual {@code applications} / {@code app:<id>} grid datasources.
+ * Core service managing {@link ApplicationDefinition} lifecycles, form &amp; report referential integrity,
+ * runtime resolution, and the virtual {@code applications} / {@code app:<id>} grid datasources.
  */
 @RequiredArgsConstructor
 public class ApplicationService {
@@ -39,16 +43,44 @@ public class ApplicationService {
     private final String cellId;
     private final ApplicationCatalog catalog;
     private final FormCatalog formCatalog;
+    @Setter
+    private volatile ReportCatalog reportCatalog;
+
+    public ApplicationService(
+            String cellId,
+            ApplicationCatalog catalog,
+            FormCatalog formCatalog,
+            ReportCatalog reportCatalog) {
+        this(cellId, catalog, formCatalog);
+        this.reportCatalog = reportCatalog;
+    }
+
+    public boolean hasReport(String reportId) {
+        return reportCatalog != null && reportId != null && reportCatalog.contains(reportId);
+    }
 
     /**
-     * Resolved forms and view dependencies for launching an application.
+     * Resolved forms, reports, and view dependencies for launching an application.
      */
     public record ResolvedApplicationForms(
             List<String> navigableFormIds,
             List<String> includedFormIds,
             List<String> allowedFormIds,
             List<FormDefinition> forms,
-            Set<String> referencedViewNames) {
+            Set<String> referencedViewNames,
+            List<String> navigableReportIds,
+            List<String> allowedReportIds,
+            List<ReportDefinition> reports) {
+
+        public ResolvedApplicationForms(
+                List<String> navigableFormIds,
+                List<String> includedFormIds,
+                List<String> allowedFormIds,
+                List<FormDefinition> forms,
+                Set<String> referencedViewNames) {
+            this(navigableFormIds, includedFormIds, allowedFormIds, forms, referencedViewNames,
+                    List.of(), List.of(), List.of());
+        }
     }
 
     /**
@@ -84,6 +116,7 @@ public class ApplicationService {
                 validated.version(),
                 validated.homeFormId(),
                 validated.formIds(),
+                validated.reportIds(),
                 validated.showNavigation(),
                 validated.readOnly(),
                 validated.properties(),
@@ -255,6 +288,7 @@ public class ApplicationService {
                 existing.version(),
                 existing.homeFormId(),
                 existing.formIds(),
+                existing.reportIds(),
                 existing.showNavigation(),
                 existing.readOnly(),
                 existing.properties(),
@@ -285,6 +319,7 @@ public class ApplicationService {
 
         List<String> includedIds = new ArrayList<>();
         Set<String> includedSeen = new LinkedHashSet<>();
+        List<String> referencedReportIds = new ArrayList<>();
         Queue<String> queue = new ArrayDeque<>(navigableIds);
         while (!queue.isEmpty()) {
             String candidate = queue.poll();
@@ -307,15 +342,28 @@ public class ApplicationService {
                 if (w.type() == FormWidgetType.BUTTON) {
                     Object actionObj = w.properties().get("action");
                     String action = actionObj == null ? "" : String.valueOf(actionObj).trim().toUpperCase(Locale.ROOT);
-                    if ("OPEN_FORM".equals(action)) {
-                        Object targetObj = w.properties().get("targetFormId");
-                        if (targetObj != null && !String.valueOf(targetObj).isBlank()) {
-                            queue.add(FormDefinition.normalizeId(String.valueOf(targetObj)));
+                    switch (action) {
+                        case "OPEN_FORM" -> {
+                            Object targetObj = w.properties().get("targetFormId");
+                            if (targetObj != null && !String.valueOf(targetObj).isBlank()) {
+                                queue.add(FormDefinition.normalizeId(String.valueOf(targetObj)));
+                            }
                         }
-                    } else if ("OPEN_URI".equals(action)) {
-                        Object uriObj = w.properties().get("targetUri");
-                        if (uriObj != null) {
-                            extractFormIdFromUri(String.valueOf(uriObj)).ifPresent(queue::add);
+                        case "OPEN_REPORT" -> {
+                            Object targetObj = w.properties().get("targetReportId");
+                            if (targetObj != null && !String.valueOf(targetObj).isBlank()) {
+                                referencedReportIds.add(ReportDefinition.normalizeId(String.valueOf(targetObj)));
+                            }
+                        }
+                        case "OPEN_URI" -> {
+                            Object uriObj = w.properties().get("targetUri");
+                            if (uriObj != null) {
+                                String rawUri = String.valueOf(uriObj);
+                                extractFormIdFromUri(rawUri).ifPresent(queue::add);
+                                extractReportIdFromUri(rawUri).ifPresent(referencedReportIds::add);
+                            }
+                        }
+                        default -> {
                         }
                     }
                 }
@@ -355,12 +403,56 @@ public class ApplicationService {
             });
         }
 
+        List<String> navigableReportIds = new ArrayList<>();
+        Set<String> navReportSeen = new LinkedHashSet<>();
+        if (reportCatalog != null) {
+            for (String rid : app.effectiveNavigableReportIds()) {
+                reportCatalog.find(rid).ifPresent(r -> {
+                    if (navReportSeen.add(r.id().toLowerCase(Locale.ROOT))) {
+                        navigableReportIds.add(r.id());
+                    }
+                });
+            }
+        }
+
+        List<String> allowedReportIds = new ArrayList<>(navigableReportIds);
+        Set<String> allowedReportSeen = new LinkedHashSet<>(navReportSeen);
+        if (reportCatalog != null) {
+            for (String rid : referencedReportIds) {
+                reportCatalog.find(rid).ifPresent(r -> {
+                    if (allowedReportSeen.add(r.id().toLowerCase(Locale.ROOT))) {
+                        allowedReportIds.add(r.id());
+                    }
+                });
+            }
+        }
+
+        List<ReportDefinition> resolvedReports = new ArrayList<>(allowedReportIds.size());
+        if (reportCatalog != null) {
+            for (String rid : allowedReportIds) {
+                reportCatalog.find(rid).ifPresent(report -> {
+                    resolvedReports.add(report);
+                    if ("views".equalsIgnoreCase(report.datasourceId()) && report.tableName() != null) {
+                        viewNames.add(report.tableName());
+                    }
+                    for (ReportSection sec : report.sections()) {
+                        if ("views".equalsIgnoreCase(sec.datasourceId()) && sec.tableName() != null) {
+                            viewNames.add(sec.tableName());
+                        }
+                    }
+                });
+            }
+        }
+
         return new ResolvedApplicationForms(
                 List.copyOf(navigableIds),
                 List.copyOf(includedIds),
                 List.copyOf(allowedIds),
                 List.copyOf(resolvedForms),
-                Set.copyOf(viewNames));
+                Set.copyOf(viewNames),
+                List.copyOf(navigableReportIds),
+                List.copyOf(allowedReportIds),
+                List.copyOf(resolvedReports));
     }
 
     public synchronized void renameFormReferences(String oldFormId, String newFormId) {
@@ -421,6 +513,45 @@ public class ApplicationService {
             } else {
                 catalog.register(app.withFormIds(remaining));
             }
+        }
+    }
+
+    public synchronized void renameReportReferences(String oldReportId, String newReportId) {
+        if (oldReportId == null || oldReportId.isBlank() || newReportId == null || newReportId.isBlank()) {
+            return;
+        }
+        String oldTrim = ReportDefinition.normalizeId(oldReportId);
+        String newTrim = ReportDefinition.normalizeId(newReportId);
+        for (ApplicationDefinition app : catalog.listApplications()) {
+            boolean changed = false;
+            List<String> nextReportIds = new ArrayList<>(app.reportIds().size());
+            for (String rid : app.reportIds()) {
+                if (rid.equalsIgnoreCase(oldTrim)) {
+                    nextReportIds.add(newTrim);
+                    changed = true;
+                } else {
+                    nextReportIds.add(rid);
+                }
+            }
+            if (changed) {
+                catalog.register(app.withReportIds(nextReportIds));
+            }
+        }
+    }
+
+    public synchronized void handleReportDeletion(String reportId) {
+        if (reportId == null || reportId.isBlank()) {
+            return;
+        }
+        String normReport = ReportDefinition.normalizeId(reportId);
+        for (ApplicationDefinition app : catalog.listApplications()) {
+            if (app.reportIds().stream().noneMatch(r -> r.equalsIgnoreCase(normReport))) {
+                continue;
+            }
+            List<String> remaining = app.reportIds().stream()
+                    .filter(r -> !r.equalsIgnoreCase(normReport))
+                    .toList();
+            catalog.register(app.withReportIds(remaining));
         }
     }
 
@@ -495,6 +626,7 @@ public class ApplicationService {
                         .map(this::toApplicationHeaderRow)
                         .toList();
                 case ApplicationSchemas.TABLE_APPLICATION_FORMS -> loadAllApplicationFormRows();
+                case ApplicationSchemas.TABLE_APPLICATION_REPORTS -> loadAllApplicationReportRows();
                 case ApplicationSchemas.TABLE_APPLICATION_RELEASES -> loadAllApplicationReleaseRows();
                 default -> throw new IllegalArgumentException("Unknown applications datasource table: " + tableName);
             };
@@ -504,6 +636,7 @@ public class ApplicationService {
             allRows = switch (canonicalTable) {
                 case ApplicationSchemas.TABLE_APPLICATION -> List.of(toApplicationHeaderRow(app));
                 case ApplicationSchemas.TABLE_FORMS -> toPerAppFormRows(app);
+                case ApplicationSchemas.TABLE_REPORTS -> toPerAppReportRows(app);
                 case ApplicationSchemas.TABLE_RELEASES -> toPerAppReleaseRows(app);
                 default -> throw new IllegalArgumentException("Unknown application datasource table: " + tableName);
             };
@@ -534,6 +667,10 @@ public class ApplicationService {
                     String appId = requireString(safeValues, "applicationId");
                     yield insertAppFormRow(appId, safeValues, true);
                 }
+                case ApplicationSchemas.TABLE_APPLICATION_REPORTS -> {
+                    String appId = requireString(safeValues, "applicationId");
+                    yield insertAppReportRow(appId, safeValues, true);
+                }
                 case ApplicationSchemas.TABLE_APPLICATION_RELEASES -> throw readOnlyReleasesException();
                 default -> throw new IllegalArgumentException("Unknown applications datasource table: " + tableName);
             };
@@ -545,6 +682,7 @@ public class ApplicationService {
                     "Cannot insert into single-application table 'Application' for '" + app.fullDatasourceId()
                             + "'; insert into 'applications / Applications' to create a new application");
             case ApplicationSchemas.TABLE_FORMS -> insertAppFormRow(app.id(), safeValues, false);
+            case ApplicationSchemas.TABLE_REPORTS -> insertAppReportRow(app.id(), safeValues, false);
             case ApplicationSchemas.TABLE_RELEASES -> throw readOnlyReleasesException();
             default -> throw new IllegalArgumentException("Unknown application datasource table: " + tableName);
         };
@@ -567,8 +705,12 @@ public class ApplicationService {
                     yield 1;
                 }
                 case ApplicationSchemas.TABLE_APPLICATION_FORMS -> {
-                    AppFormKey key = parseAppFormKey(primaryKey);
-                    yield updateAppFormRow(key.appId(), key.formId(), safeUpdates);
+                    AppChildKey key = parseAppChildKey(primaryKey, "appFormKey", "formId");
+                    yield updateAppFormRow(key.appId(), key.childId(), safeUpdates);
+                }
+                case ApplicationSchemas.TABLE_APPLICATION_REPORTS -> {
+                    AppChildKey key = parseAppChildKey(primaryKey, "appReportKey", "reportId");
+                    yield updateAppReportRow(key.appId(), key.childId(), safeUpdates);
                 }
                 case ApplicationSchemas.TABLE_APPLICATION_RELEASES -> throw readOnlyReleasesException();
                 default -> throw new IllegalArgumentException("Unknown applications datasource table: " + tableName);
@@ -586,6 +728,7 @@ public class ApplicationService {
                 yield 1;
             }
             case ApplicationSchemas.TABLE_FORMS -> updateAppFormRow(app.id(), primaryKey.trim(), safeUpdates);
+            case ApplicationSchemas.TABLE_REPORTS -> updateAppReportRow(app.id(), primaryKey.trim(), safeUpdates);
             case ApplicationSchemas.TABLE_RELEASES -> throw readOnlyReleasesException();
             default -> throw new IllegalArgumentException("Unknown application datasource table: " + tableName);
         };
@@ -600,8 +743,12 @@ public class ApplicationService {
             return switch (canonicalTable) {
                 case ApplicationSchemas.TABLE_APPLICATIONS -> deleteApplication(primaryKey.trim()) ? 1 : 0;
                 case ApplicationSchemas.TABLE_APPLICATION_FORMS -> {
-                    AppFormKey key = parseAppFormKey(primaryKey);
-                    yield deleteAppFormRow(key.appId(), key.formId());
+                    AppChildKey key = parseAppChildKey(primaryKey, "appFormKey", "formId");
+                    yield deleteAppFormRow(key.appId(), key.childId());
+                }
+                case ApplicationSchemas.TABLE_APPLICATION_REPORTS -> {
+                    AppChildKey key = parseAppChildKey(primaryKey, "appReportKey", "reportId");
+                    yield deleteAppReportRow(key.appId(), key.childId());
                 }
                 case ApplicationSchemas.TABLE_APPLICATION_RELEASES -> throw readOnlyReleasesException();
                 default -> throw new IllegalArgumentException("Unknown applications datasource table: " + tableName);
@@ -617,6 +764,7 @@ public class ApplicationService {
                 yield deleteApplication(app.id()) ? 1 : 0;
             }
             case ApplicationSchemas.TABLE_FORMS -> deleteAppFormRow(app.id(), primaryKey.trim());
+            case ApplicationSchemas.TABLE_REPORTS -> deleteAppReportRow(app.id(), primaryKey.trim());
             case ApplicationSchemas.TABLE_RELEASES -> throw readOnlyReleasesException();
             default -> throw new IllegalArgumentException("Unknown application datasource table: " + tableName);
         };
@@ -640,6 +788,17 @@ public class ApplicationService {
                             "Application '" + app.id() + "' references unknown form '" + fid + "'"));
             canonicalFormIds.add(resolved.id());
         }
+        List<String> canonicalReportIds = new ArrayList<>(app.reportIds().size());
+        if (reportCatalog != null) {
+            for (String rid : app.reportIds()) {
+                ReportDefinition resolved = reportCatalog.find(rid)
+                        .orElseThrow(() -> new IllegalArgumentException(
+                                "Application '" + app.id() + "' references unknown report '" + rid + "'"));
+                canonicalReportIds.add(resolved.id());
+            }
+        } else {
+            canonicalReportIds.addAll(app.reportIds());
+        }
         return new ApplicationDefinition(
                 app.id(),
                 app.name(),
@@ -647,6 +806,7 @@ public class ApplicationService {
                 app.version(),
                 homeForm.id(),
                 canonicalFormIds,
+                canonicalReportIds,
                 app.showNavigation(),
                 app.readOnly(),
                 app.properties(),
@@ -673,12 +833,13 @@ public class ApplicationService {
             String version = optString(values, "version");
             String versionBumpMode = optString(values, "versionBumpMode");
             List<String> formIds = parseStringList(values.get("formIds"));
+            List<String> reportIds = parseStringList(values.get("reportIds"));
             Boolean showNavigation = optBoolean(values, "showNavigation");
             Boolean readOnly = optBoolean(values, "readOnly");
             Map<String, Object> properties = parseJsonMap(values.get("properties"));
             String icon = optString(values, "icon");
             created = new ApplicationDefinition(
-                    id, name, description, version, homeFormId, formIds, showNavigation, readOnly,
+                    id, name, description, version, homeFormId, formIds, reportIds, showNavigation, readOnly,
                     properties, icon, versionBumpMode, null, List.of(), null, null);
         }
         return toApplicationHeaderRow(saveApplication(created));
@@ -703,6 +864,7 @@ public class ApplicationService {
                 : existing.versionBumpMode();
         String homeFormId = updates.containsKey("homeFormId") ? requireString(updates, "homeFormId") : existing.homeFormId();
         List<String> formIds = updates.containsKey("formIds") ? parseStringList(updates.get("formIds")) : existing.formIds();
+        List<String> reportIds = updates.containsKey("reportIds") ? parseStringList(updates.get("reportIds")) : existing.reportIds();
         Boolean showNavigation = updates.containsKey("showNavigation")
                 ? optBoolean(updates, "showNavigation")
                 : existing.showNavigation();
@@ -723,6 +885,7 @@ public class ApplicationService {
                 version,
                 homeFormId,
                 formIds,
+                reportIds,
                 showNavigation,
                 readOnly,
                 properties,
@@ -817,6 +980,72 @@ public class ApplicationService {
         return 1;
     }
 
+    private Map<String, Object> insertAppReportRow(String appId, Map<String, Object> values, boolean includeAppId) {
+        ApplicationDefinition app = catalog.get(appId);
+        String rawReportId = requireString(values, "reportId");
+        ReportDefinition resolvedReport = reportCatalog == null
+                ? null
+                : reportCatalog.find(rawReportId)
+                        .orElseThrow(() -> new IllegalArgumentException("Unknown report: " + rawReportId));
+        String canonicalId = resolvedReport != null ? resolvedReport.id() : ReportDefinition.normalizeId(rawReportId);
+
+        List<String> mutable = new ArrayList<>(app.effectiveNavigableReportIds());
+        boolean alreadyPresent = mutable.stream().anyMatch(r -> r.equalsIgnoreCase(canonicalId));
+        if (alreadyPresent) {
+            throw new IllegalArgumentException(
+                    "Report '" + canonicalId + "' is already in application '" + app.id() + "'");
+        }
+
+        Integer orderIndex = optOrderIndex(values);
+        int targetIdx = orderIndex == null ? mutable.size() : Math.clamp(orderIndex, 0, mutable.size());
+        mutable.add(targetIdx, canonicalId);
+
+        ApplicationDefinition saved = saveApplication(app.withReportIds(mutable));
+        return buildAppReportRow(saved, resolvedReport, canonicalId, targetIdx, includeAppId);
+    }
+
+    private int updateAppReportRow(String appId, String reportId, Map<String, Object> updates) {
+        ApplicationDefinition app = catalog.get(appId);
+        List<String> current = new ArrayList<>(app.effectiveNavigableReportIds());
+        int currentIdx = -1;
+        String matchedReportId = null;
+        for (int i = 0; i < current.size(); i++) {
+            if (current.get(i).equalsIgnoreCase(reportId)) {
+                currentIdx = i;
+                matchedReportId = current.get(i);
+                break;
+            }
+        }
+        if (currentIdx < 0) {
+            throw new IllegalArgumentException(
+                    "Report '" + reportId + "' is not configured in application '" + app.id() + "'");
+        }
+
+        if (updates.containsKey("orderIndex")) {
+            Integer requested = optOrderIndex(updates);
+            if (requested != null) {
+                current.remove(currentIdx);
+                int clamped = Math.clamp(requested, 0, current.size());
+                current.add(clamped, matchedReportId);
+            }
+        }
+
+        saveApplication(app.withReportIds(current));
+        return 1;
+    }
+
+    private int deleteAppReportRow(String appId, String reportId) {
+        ApplicationDefinition app = catalog.get(appId);
+        List<String> remaining = app.effectiveNavigableReportIds().stream()
+                .filter(r -> !r.equalsIgnoreCase(reportId))
+                .toList();
+        if (remaining.size() == app.effectiveNavigableReportIds().size()) {
+            return 0;
+        }
+        saveApplication(app.withReportIds(remaining));
+        return 1;
+    }
+
     // ==================== Row Mappers ====================
 
     private Map<String, Object> toApplicationHeaderRow(ApplicationDefinition app) {
@@ -830,6 +1059,7 @@ public class ApplicationService {
         row.put("releaseCount", app.releases().size());
         row.put("homeFormId", app.homeFormId());
         row.put("formIds", app.formIds());
+        row.put("reportIds", app.reportIds());
         row.put("showNavigation", app.isShowNavigation());
         row.put("readOnly", app.isReadOnly());
         row.put("launchPath", "/apps/" + app.id());
@@ -893,6 +1123,53 @@ public class ApplicationService {
         return row;
     }
 
+    private List<Map<String, Object>> loadAllApplicationReportRows() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (ApplicationDefinition app : catalog.listApplications()) {
+            List<String> navIds = app.effectiveNavigableReportIds();
+            for (int i = 0; i < navIds.size(); i++) {
+                String rid = navIds.get(i);
+                ReportDefinition report = reportCatalog == null ? null : reportCatalog.find(rid).orElse(null);
+                out.add(buildAppReportRow(app, report, rid, i, true));
+            }
+        }
+        return out;
+    }
+
+    private List<Map<String, Object>> toPerAppReportRows(ApplicationDefinition app) {
+        List<String> navIds = app.effectiveNavigableReportIds();
+        List<Map<String, Object>> out = new ArrayList<>(navIds.size());
+        for (int i = 0; i < navIds.size(); i++) {
+            String rid = navIds.get(i);
+            ReportDefinition report = reportCatalog == null ? null : reportCatalog.find(rid).orElse(null);
+            out.add(buildAppReportRow(app, report, rid, i, false));
+        }
+        return out;
+    }
+
+    private static Map<String, Object> buildAppReportRow(
+            ApplicationDefinition app,
+            ReportDefinition report,
+            String fallbackId,
+            int orderIndex,
+            boolean includeAppId) {
+        String reportId = report != null ? report.id() : fallbackId;
+        Map<String, Object> row = new LinkedHashMap<>();
+        if (includeAppId) {
+            row.put("appReportKey", app.id() + ":" + reportId);
+            row.put("applicationId", app.id());
+        }
+        row.put("reportId", reportId);
+        row.put("orderIndex", orderIndex);
+        if (!includeAppId) {
+            row.put("title", report != null ? report.title() : null);
+            row.put("datasourceId", report != null ? report.datasourceId() : null);
+            row.put("tableName", report != null ? report.tableName() : null);
+            row.put("chartCount", report != null ? report.charts().size() : 0);
+        }
+        return row;
+    }
+
     private List<Map<String, Object>> loadAllApplicationReleaseRows() {
         List<Map<String, Object>> out = new ArrayList<>();
         for (ApplicationDefinition app : catalog.listApplications()) {
@@ -948,6 +1225,20 @@ public class ApplicationService {
         return Optional.empty();
     }
 
+    private static Optional<String> extractReportIdFromUri(String rawUri) {
+        if (rawUri == null || rawUri.isBlank() || rawUri.contains("{{")) {
+            return Optional.empty();
+        }
+        try {
+            CellUri parsed = CellUri.parse(rawUri);
+            if (parsed.isReportUri() && parsed.getReportId() != null) {
+                return Optional.of(ReportDefinition.normalizeId(parsed.getReportId()));
+            }
+        } catch (Exception ignored) {
+        }
+        return Optional.empty();
+    }
+
     private static boolean isCatalogDatasource(String datasourceId) {
         return datasourceId != null
                 && ApplicationSchemas.APPLICATIONS_DATASOURCE_ID.equalsIgnoreCase(datasourceId.trim());
@@ -964,18 +1255,18 @@ public class ApplicationService {
         return appId;
     }
 
-    private record AppFormKey(String appId, String formId) {
+    private record AppChildKey(String appId, String childId) {
     }
 
-    private static AppFormKey parseAppFormKey(String rawKey) {
+    private static AppChildKey parseAppChildKey(String rawKey, String keyName, String childLabel) {
         int sep = rawKey.lastIndexOf(':');
         if (sep <= 0 || sep >= rawKey.length() - 1) {
             throw new IllegalArgumentException(
-                    "Invalid appFormKey '" + rawKey + "' (expected <applicationId>:<formId>)");
+                    "Invalid " + keyName + " '" + rawKey + "' (expected <applicationId>:<" + childLabel + ">)");
         }
         String appId = rawKey.substring(0, sep).trim();
-        String formId = rawKey.substring(sep + 1).trim();
-        return new AppFormKey(appId, formId);
+        String childId = rawKey.substring(sep + 1).trim();
+        return new AppChildKey(appId, childId);
     }
 
     // ==================== Pagination, Filter & Sort ====================

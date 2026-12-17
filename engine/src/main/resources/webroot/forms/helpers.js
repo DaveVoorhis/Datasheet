@@ -286,7 +286,7 @@ export function getAllDatasourceEntries(cellInfo) {
         out.push({
             id: "applications",
             label: "applications (Applications Catalog)",
-            tables: ["Applications", "Application_Forms", "Application_Releases"]
+            tables: ["Applications", "Application_Forms", "Application_Reports", "Application_Releases"]
         });
     }
     return out;

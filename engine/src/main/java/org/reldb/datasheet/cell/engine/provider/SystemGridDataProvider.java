@@ -32,6 +32,9 @@ import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDataService;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceConfig;
+import org.reldb.datasheet.cell.engine.report.ReportCatalog;
+import org.reldb.datasheet.cell.engine.report.ReportDefinition;
+import org.reldb.datasheet.cell.engine.report.ReportSchemas;
 import org.reldb.datasheet.cell.engine.resource.ExposedResourceRequest;
 import org.reldb.datasheet.cell.engine.resource.ExposedResourceService;
 import org.reldb.datasheet.cell.engine.resource.ExternalDsCatalog;
@@ -92,6 +95,8 @@ public class SystemGridDataProvider implements GridDataProvider {
     private volatile FormCatalog formCatalog;
     @Setter
     private volatile ApplicationCatalog applicationCatalog;
+    @Setter
+    private volatile ReportCatalog reportCatalog;
 
     @Override
     public boolean supportsDatasource(String datasourceId) {
@@ -620,6 +625,28 @@ public class SystemGridDataProvider implements GridDataProvider {
             }
         }
 
+        if (reportCatalog != null) {
+            List<ReportDefinition> reports = reportCatalog.listReports();
+            rows.add(datasourceRow(
+                    ReportSchemas.REPORTS_DATASOURCE_ID,
+                    "REPORT",
+                    true,
+                    false,
+                    false,
+                    "Report definitions (" + reports.size() + ")",
+                    ReportSchemas.catalogTables()));
+            for (ReportDefinition rpt : reports) {
+                rows.add(datasourceRow(
+                        rpt.fullDatasourceId(),
+                        "REPORT",
+                        true,
+                        false,
+                        false,
+                        "Report '" + rpt.title() + "' (" + rpt.datasourceId() + "/" + rpt.tableName() + ")",
+                        ReportSchemas.perReportTables()));
+            }
+        }
+
         rows.add(datasourceRow(
                 SystemSchemas.SYSTEM_DATASOURCE_ID,
                 "SYSTEM",
@@ -668,6 +695,7 @@ public class SystemGridDataProvider implements GridDataProvider {
             row.put("fileCount", s.get("fileCount"));
             row.put("formCount", s.get("formCount"));
             row.put("applicationCount", s.get("applicationCount"));
+            row.put("reportCount", s.get("reportCount"));
             row.put("gitCount", s.get("gitCount"));
             row.put("hookCount", s.get("hookCount"));
             row.put("endpointCount", s.get("endpointCount"));

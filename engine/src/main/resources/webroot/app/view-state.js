@@ -39,7 +39,7 @@ export function canInsertOrDeleteRows() {
     if (state.activeView.kind === "endpoints") {
         return true;
     }
-    if (state.activeView.kind === "form-ds" || state.activeView.kind === "app-ds" || state.activeView.kind === "system") {
+    if (state.activeView.kind === "form-ds" || state.activeView.kind === "app-ds" || state.activeView.kind === "report-ds" || state.activeView.kind === "system") {
         if (state.activeView.meta?.readOnly) return false;
         if (state.schema && Array.isArray(state.schema.columns) && state.schema.columns.length > 0) {
             return state.schema.columns.some(c => c.editable);
@@ -112,9 +112,10 @@ export function updateContextualControls() {
     const isDerived = Boolean(state.activeView && state.activeView.kind === "derived");
     const isForm = Boolean(state.activeView && state.activeView.kind === "form");
     const isApp = Boolean(state.activeView && state.activeView.kind === "app");
+    const isReport = Boolean(state.activeView && state.activeView.kind === "report");
     const isGit = Boolean(state.activeView && state.activeView.kind === "git");
     const isExposed = Boolean(state.activeView && state.activeView.kind === "exposed");
-    const hidesGrid = isExposed || isTxtEditor || isForm || isApp;
+    const hidesGrid = isExposed || isTxtEditor || isForm || isApp || isReport;
     if (els.editRestBtn) {
         els.editRestBtn.classList.toggle("hidden", !(isRest || isRestOps));
     }
@@ -158,6 +159,14 @@ export function updateContextualControls() {
     if (els.deployAppRemoteBtn) els.deployAppRemoteBtn.classList.toggle("hidden", !isApp);
     if (els.openAppsDsBtn) els.openAppsDsBtn.classList.toggle("hidden", !isApp);
     if (els.deleteAppBtn) els.deleteAppBtn.classList.toggle("hidden", !isApp);
+    if (els.editReportBtn) els.editReportBtn.classList.toggle("hidden", !isReport);
+    if (els.refreshReportBtn) els.refreshReportBtn.classList.toggle("hidden", !isReport);
+    if (els.exportReportPdfBtn) els.exportReportPdfBtn.classList.toggle("hidden", !isReport);
+    if (els.exportReportDocxBtn) els.exportReportDocxBtn.classList.toggle("hidden", !isReport);
+    if (els.exportReportDocBtn) els.exportReportDocBtn.classList.toggle("hidden", !isReport);
+    if (els.exportReportHtmlBtn) els.exportReportHtmlBtn.classList.toggle("hidden", !isReport);
+    if (els.openReportDsBtn) els.openReportDsBtn.classList.toggle("hidden", !isReport);
+    if (els.deleteReportBtn) els.deleteReportBtn.classList.toggle("hidden", !isReport);
     if (els.editGitBtn) {
         els.editGitBtn.classList.toggle("hidden", !isGit);
     }
@@ -187,6 +196,9 @@ export function updateContextualControls() {
     if (els.formRuntimeView) {
         els.formRuntimeView.classList.toggle("hidden", !isForm);
     }
+    if (els.reportViewerView) {
+        els.reportViewerView.classList.toggle("hidden", !isReport);
+    }
     if (els.txtEditorView) {
         els.txtEditorView.classList.toggle("hidden", !isTxtEditor);
     }
@@ -200,14 +212,18 @@ export function updateContextualControls() {
         const bindable = getActiveBindableTarget();
         els.createFormFromGridBtn.classList.toggle("hidden", !bindable || isTxtEditor);
     }
+    if (els.createReportFromGridBtn) {
+        const bindable = getActiveBindableTarget();
+        els.createReportFromGridBtn.classList.toggle("hidden", !bindable || isTxtEditor);
+    }
     if (els.paginationBar && hidesGrid) {
         els.paginationBar.classList.add("hidden");
     }
     if (els.refreshBtn) {
-        els.refreshBtn.classList.toggle("hidden", isExposed || isForm || isApp);
+        els.refreshBtn.classList.toggle("hidden", isExposed || isForm || isApp || isReport);
     }
     if (els.commitBtn) {
-        els.commitBtn.classList.toggle("hidden", isExposed || isForm || isApp);
+        els.commitBtn.classList.toggle("hidden", isExposed || isForm || isApp || isReport);
     }
     const isSql = Boolean(state.activeView && state.activeView.kind === "sql");
     if (els.manageSchemaBtn) {
@@ -321,6 +337,7 @@ export function isServerPaginatedView() {
         state.activeView.kind === "file" ||
         state.activeView.kind === "form-ds" ||
         state.activeView.kind === "app-ds" ||
+        state.activeView.kind === "report-ds" ||
         state.activeView.kind === "endpoints" ||
         state.activeView.kind === "system"
     ));
@@ -719,6 +736,21 @@ export function updateActiveSubtitle() {
         const directUri = `ds://${state.cellInfo.cellId}/${id}/${table}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
         appendText(`· Application Definition Datasource · ${countText}`);
+        if (meta?.readOnly) {
+            const ro = document.createElement("span");
+            ro.className = "ds-badge ro";
+            ro.textContent = "Read-Only";
+            els.gridSubtitle.appendChild(ro);
+        }
+    } else if (kind === "report") {
+        const directUri = meta?.uri || `ds://${state.cellInfo.cellId}/reports/${id}`;
+        els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
+        const srcText = meta?.datasourceId ? `${meta.datasourceId}.${meta.tableName}` : "Custom/Unbound";
+        appendText(`· Summary Report · Source: ${srcText} · Charts: ${(meta?.charts || []).length}`);
+    } else if (kind === "report-ds") {
+        const directUri = `ds://${state.cellInfo.cellId}/${id}/${table}`;
+        els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
+        appendText(`· Report Definition Datasource · ${countText}`);
         if (meta?.readOnly) {
             const ro = document.createElement("span");
             ro.className = "ds-badge ro";

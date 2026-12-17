@@ -16,6 +16,9 @@ import org.reldb.datasheet.cell.engine.form.FormWidget;
 import org.reldb.datasheet.cell.engine.form.FormWidgetType;
 import org.reldb.datasheet.cell.engine.form.SubformRef;
 import org.reldb.datasheet.cell.engine.provider.ApplicationGridDataProvider;
+import org.reldb.datasheet.cell.engine.report.ReportCatalog;
+import org.reldb.datasheet.cell.engine.report.ReportDefinition;
+import org.reldb.datasheet.cell.engine.report.ReportService;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
@@ -69,6 +72,27 @@ class ApplicationModelAndDatasourceTest {
         assertTrue(app.isShowNavigation());
         assertFalse(app.isReadOnly());
         assertEquals(List.of("order-home", "reports-view", "quotes-form"), app.effectiveNavigableFormIds());
+        assertTrue(app.effectiveNavigableReportIds().isEmpty());
+
+        ApplicationDefinition appWithReports = new ApplicationDefinition(
+                "ops-with-reports",
+                "Ops With Reports",
+                null,
+                "1.0.0",
+                "order-home",
+                List.of("order-home"),
+                List.of("report:exec-summary", "budget-rpt", "EXEC-SUMMARY"),
+                true,
+                false,
+                Map.of(),
+                null,
+                null,
+                null,
+                List.of(),
+                null,
+                null);
+        assertEquals(List.of("exec-summary", "budget-rpt"), appWithReports.reportIds());
+        assertEquals(List.of("exec-summary", "budget-rpt"), appWithReports.effectiveNavigableReportIds());
     }
 
     @Test
@@ -76,10 +100,14 @@ class ApplicationModelAndDatasourceTest {
         FormCatalog formCatalog = new FormCatalog();
         FormService formService = new FormService(formCatalog);
         ApplicationCatalog appCatalog = new ApplicationCatalog();
-        ApplicationService appService = new ApplicationService("test-cell", appCatalog, formCatalog);
+        ReportCatalog reportCatalog = new ReportCatalog();
+        ReportService reportService = new ReportService("test-cell", reportCatalog);
+        ApplicationService appService = new ApplicationService("test-cell", appCatalog, formCatalog, reportCatalog);
 
         formService.setOnFormRenamed(appService::renameFormReferences);
         formService.setBeforeFormDelete(appService::handleFormDeletion);
+        reportService.setOnReportRenamed(appService::renameReportReferences);
+        reportService.setOnReportDeleted(appService::handleReportDeletion);
 
         // Leaf subform + button-navigable target + unbound form outside nav list
         formService.saveForm(new FormDefinition(
@@ -102,8 +130,20 @@ class ApplicationModelAndDatasourceTest {
                                 Map.of("action", "OPEN_FORM", "targetFormId", "customer-popup"), null)),
                         FormCell.widget(1, 0, new FormWidget(FormWidgetType.BUTTON, null, "Direct URI", null, null, null,
                                 false, false, false, true, null, List.of(), null, null,
-                                Map.of("action", "OPEN_URI", "targetUri", "ds://test-cell/forms/extra-audit"), null))
+                                Map.of("action", "OPEN_URI", "targetUri", "ds://test-cell/forms/extra-audit"), null)),
+                        FormCell.widget(1, 1, new FormWidget(FormWidgetType.BUTTON, null, "Open Summary Report", null, null, null,
+                                false, false, false, true, null, List.of(), null, null,
+                                Map.of("action", "OPEN_URI", "targetUri", "ds://test-cell/reports/linked-summary"), null))
                 ), Map.of()));
+
+        reportService.saveReport(new ReportDefinition(
+                "exec-summary", "Exec Summary", null, null, "views", "ExecSummaryView",
+                null, null, null, null, null,
+                List.of(), List.of(), List.of(), List.of(), null, Map.of(), null, null));
+        reportService.saveReport(new ReportDefinition(
+                "linked-summary", "Linked Summary", null, null, "inv", "Orders",
+                null, null, null, null, null,
+                List.of(), List.of(), List.of(), List.of(), null, Map.of(), null, null));
 
         formService.saveForm(new FormDefinition(
                 "extra-audit", "Audit", null, null, null, true,
@@ -117,19 +157,32 @@ class ApplicationModelAndDatasourceTest {
 
         ApplicationDefinition saved = appService.saveApplication(new ApplicationDefinition(
                 "ops-app", "Operations", "Ops portal", "2.0.0",
-                "order-home", List.of("order-home", "settings-form"), true, false, Map.of("theme", "slate")));
+                "order-home", List.of("order-home", "settings-form"), List.of("exec-summary"),
+                true, false, Map.of("theme", "slate"), null, null, null, List.of(), null, null));
 
-        // Transitive resolution finds home + nav + subform + OPEN_FORM + OPEN_URI + referencing view
+        // Transitive resolution finds home + nav + subform + OPEN_FORM + OPEN_URI (form & report) + referencing views
         ApplicationService.ResolvedApplicationForms resolved = appService.resolveApplicationForms(saved);
         assertEquals(List.of("order-home", "settings-form"), resolved.navigableFormIds());
         assertEquals(
                 List.of("order-home", "settings-form", "order-lines", "customer-popup", "extra-audit"),
                 resolved.includedFormIds());
+        assertEquals(List.of("exec-summary"), resolved.navigableReportIds());
+        assertEquals(List.of("exec-summary", "linked-summary"), resolved.allowedReportIds());
         assertTrue(resolved.referencedViewNames().contains("CustomerSummary"));
+        assertTrue(resolved.referencedViewNames().contains("ExecSummaryView"));
 
-        // Unknown home/nav forms are rejected
+        // Unknown home/nav forms and unknown reports are rejected
         assertThrows(IllegalArgumentException.class, () -> appService.saveApplication(new ApplicationDefinition(
                 "bad-app", "Bad", null, "1.0.0", "missing-form", List.of(), true, false, Map.of())));
+        assertThrows(IllegalArgumentException.class, () -> appService.saveApplication(new ApplicationDefinition(
+                "bad-rpt-app", "BadRpt", null, "1.0.0", "order-home", List.of(), List.of("missing-report"),
+                true, false, Map.of(), null, null, null, List.of(), null, null)));
+
+        // Renaming & deleting report cascades onto application.reportIds()
+        reportService.renameReport("exec-summary", "exec-summary-v2");
+        assertEquals(List.of("exec-summary-v2"), appService.getApplication("ops-app").reportIds());
+        assertTrue(reportService.deleteReport("exec-summary-v2"));
+        assertTrue(appService.getApplication("ops-app").reportIds().isEmpty());
 
         // Deleting a form that is homeFormId of an app is blocked unless force=true
         assertThrows(IllegalStateException.class, () -> formService.deleteForm("order-home"));
@@ -164,8 +217,19 @@ class ApplicationModelAndDatasourceTest {
                 "f-gamma", "Gamma", null, null, null, false,
                 List.of(FormColumn.fr(1)), List.of(FormRow.auto()), List.of(), Map.of()));
 
+        ReportCatalog reportCatalog = new ReportCatalog();
+        ReportService reportService = new ReportService("ds-cell", reportCatalog);
+        reportService.saveReport(new ReportDefinition(
+                "r-one", "Report One", null, null, "db", "Orders",
+                null, null, null, null, null,
+                List.of(), List.of(), List.of(), List.of(), null, Map.of(), null, null));
+        reportService.saveReport(new ReportDefinition(
+                "r-two", "Report Two", null, null, "db", "Orders",
+                null, null, null, null, null,
+                List.of(), List.of(), List.of(), List.of(), null, Map.of(), null, null));
+
         ApplicationCatalog catalog = new ApplicationCatalog();
-        ApplicationService service = new ApplicationService("ds-cell", catalog, formCatalog);
+        ApplicationService service = new ApplicationService("ds-cell", catalog, formCatalog, reportCatalog);
         ApplicationGridDataProvider provider = new ApplicationGridDataProvider(service);
 
         assertEquals("APPLICATION", provider.sourceKind());
@@ -178,6 +242,7 @@ class ApplicationModelAndDatasourceTest {
                 "version", "1.2.0",
                 "homeFormId", "f-alpha",
                 "formIds", List.of("f-alpha", "f-beta"),
+                "reportIds", List.of("r-one"),
                 "showNavigation", true,
                 "readOnly", false), null);
         assertEquals("app-alpha", insertedA.get("id"));
@@ -190,12 +255,14 @@ class ApplicationModelAndDatasourceTest {
                 "readOnly", true), null);
 
         assertTrue(provider.supportsDatasource("app:app-alpha"));
-        assertEquals(List.of("Applications", "Application_Forms", "Application_Releases"), provider.listTables("applications"));
-        assertEquals(List.of("Application", "Forms", "Releases"), provider.listTables("app:app-alpha"));
+        assertEquals(List.of("Applications", "Application_Forms", "Application_Reports", "Application_Releases"),
+                provider.listTables("applications"));
+        assertEquals(List.of("Application", "Forms", "Reports", "Releases"), provider.listTables("app:app-alpha"));
 
         TableMetadata appSchema = provider.inspectTable("applications", "Applications");
         assertEquals(List.of("id"), appSchema.primaryKeyColumns());
         List<String> appColumns = appSchema.columns().stream().map(ColumnMetadata::name).toList();
+        assertTrue(appColumns.contains("reportIds"));
         assertTrue(appColumns.contains("icon"));
         assertTrue(appColumns.contains("iconUrl"));
         assertTrue(appColumns.contains("versionBumpMode"));
@@ -250,6 +317,17 @@ class ApplicationModelAndDatasourceTest {
         // Delete form entry via applications / Application_Forms
         provider.deleteRow("applications", "Application_Forms", "app-alpha:f-beta", null);
         assertFalse(service.getApplication("app-alpha").effectiveNavigableFormIds().contains("f-beta"));
+
+        // Insert, reorder, list, and delete report entries via app:<id>/Reports and applications/Application_Reports
+        provider.insertRow("app:app-alpha", "Reports", Map.of("reportId", "r-two"), null);
+        assertEquals(List.of("r-one", "r-two"), service.getApplication("app-alpha").reportIds());
+        provider.updateRow("applications", "Application_Reports", "app-alpha:r-two", Map.of("orderIndex", 0), null, null);
+        assertEquals(List.of("r-two", "r-one"), service.getApplication("app-alpha").reportIds());
+        assertEquals(2, provider.listRows("app:app-alpha", "Reports", Map.of(), 50, 0, null, null, null, null, null, true).getRows().size());
+        provider.deleteRow("app:app-alpha", "Reports", "r-two", null);
+        assertEquals(List.of("r-one"), service.getApplication("app-alpha").reportIds());
+        provider.deleteRow("applications", "Application_Reports", "app-alpha:r-one", null);
+        assertTrue(service.getApplication("app-alpha").reportIds().isEmpty());
 
         // Delete application via Applications table
         assertEquals(1, provider.deleteRow("applications", "Applications", "app-zeta", null));

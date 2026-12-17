@@ -715,19 +715,27 @@ class WebUiPlaywrightTest {
         Locator cellSysGroup = systemNav.locator("> .tree-group[data-group-key=\"system:cell:system\"]");
         Locator formsSysGroup = systemNav.locator("> .tree-group[data-group-key=\"system:forms\"]");
         Locator appsSysGroup = systemNav.locator("> .tree-group[data-group-key=\"system:applications\"]");
+        Locator reportsSysGroup = systemNav.locator("> .tree-group[data-group-key=\"system:reports\"]");
         assertThat(cellSysGroup).isVisible();
         assertThat(formsSysGroup).isVisible();
         assertThat(appsSysGroup).isVisible();
+        assertThat(reportsSysGroup).isVisible();
         assertThat(cellSysGroup.locator("> .nav-group-header .nav-group-title")).hasText("cell:system");
         assertThat(cellSysGroup.locator("> .nav-group-children > .nav-item")).hasCount(10);
         assertThat(formsSysGroup.locator("> .nav-group-children > .nav-item")).hasCount(4);
-        assertThat(appsSysGroup.locator("> .nav-group-children > .nav-item")).hasCount(3);
+        assertThat(appsSysGroup.locator("> .nav-group-children > .nav-item")).hasCount(4);
+        assertThat(reportsSysGroup.locator("> .nav-group-children > .nav-item")).hasCount(5);
 
-        // Nested per-form and per-app groups start collapsed by default
+        // Nested per-form, per-app, and per-report groups start collapsed by default
         Locator nestedOrderFormGroup = formsSysGroup.locator(
                 ".tree-group[data-group-key=\"system:form:order-entry-master-detail\"]");
         assertThat(nestedOrderFormGroup).isVisible();
         assertThat(nestedOrderFormGroup.locator("> .nav-group-header > .nav-group-toggle"))
+                .hasAttribute("aria-expanded", "false");
+        Locator nestedInvReportGroup = reportsSysGroup.locator(
+                ".tree-group[data-group-key=\"system:report:inventory-executive-summary\"]");
+        assertThat(nestedInvReportGroup).isVisible();
+        assertThat(nestedInvReportGroup.locator("> .nav-group-header > .nav-group-toggle"))
                 .hasAttribute("aria-expanded", "false");
 
         page.reload();
@@ -739,7 +747,9 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#system-nav > .tree-group[data-group-key=\"system:forms\"] > .nav-group-children > .nav-item"))
                 .hasCount(4);
         assertThat(page.locator("#system-nav > .tree-group[data-group-key=\"system:applications\"] > .nav-group-children > .nav-item"))
-                .hasCount(3);
+                .hasCount(4);
+        assertThat(page.locator("#system-nav > .tree-group[data-group-key=\"system:reports\"] > .nav-group-children > .nav-item"))
+                .hasCount(5);
 
         // 2b. Access forms, form:<id>, applications, and read-only Application_Releases under System Datasources
         page.locator("#system-nav .nav-item[data-nav-key=\"form-ds:forms:Forms\"]").click();

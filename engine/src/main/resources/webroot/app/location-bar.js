@@ -14,6 +14,8 @@ import {
     openFormView,
     openGitTable,
     openProgTable,
+    openReportDatasourceTable,
+    openReportView,
     openRestOperationsGrid,
     openRestResource,
     openSqlTable,
@@ -148,6 +150,12 @@ export function getCurrentResourceUri() {
     if (kind === "app-ds") {
         return `ds://${cellId}/${id}/${table}`;
     }
+    if (kind === "report") {
+        return `ds://${cellId}/reports/${id}`;
+    }
+    if (kind === "report-ds") {
+        return `ds://${cellId}/${id}/${table}`;
+    }
     if (kind === "exposed") {
         return meta?.resourceUri || `ds://${cellId}/resources/${id}`;
     }
@@ -247,13 +255,31 @@ export function renderLocationDatalist(info) {
         addOption(`ds://${cellId}/applications`, "Applications Catalog");
         addOption(`ds://${cellId}/applications/Applications`, "applications / Applications");
         addOption(`ds://${cellId}/applications/Application_Forms`, "applications / Application_Forms");
+        addOption(`ds://${cellId}/applications/Application_Reports`, "applications / Application_Reports");
         addOption(`ds://${cellId}/applications/Application_Releases`, "applications / Application_Releases");
     }
     for (const a of info.applications || []) {
         addOption(`ds://${cellId}/apps/${a.id}`, `Application: ${a.name || a.id}`);
         addOption(`ds://${cellId}/app:${a.id}/Application`, `app:${a.id} / Application`);
         addOption(`ds://${cellId}/app:${a.id}/Forms`, `app:${a.id} / Forms`);
+        addOption(`ds://${cellId}/app:${a.id}/Reports`, `app:${a.id} / Reports`);
         addOption(`ds://${cellId}/app:${a.id}/Releases`, `app:${a.id} / Releases`);
+    }
+    if ((info.reports || []).length > 0) {
+        addOption(`ds://${cellId}/reports`, "Reports Catalog");
+        addOption(`ds://${cellId}/reports/Reports`, "reports / Reports");
+        addOption(`ds://${cellId}/reports/Report_Columns`, "reports / Report_Columns");
+        addOption(`ds://${cellId}/reports/Report_Breakpoints`, "reports / Report_Breakpoints");
+        addOption(`ds://${cellId}/reports/Report_Sections`, "reports / Report_Sections");
+        addOption(`ds://${cellId}/reports/Report_Charts`, "reports / Report_Charts");
+    }
+    for (const r of info.reports || []) {
+        addOption(`ds://${cellId}/reports/${r.id}`, `Report: ${r.title || r.id}`);
+        addOption(`ds://${cellId}/report:${r.id}/Report`, `report:${r.id} / Report`);
+        addOption(`ds://${cellId}/report:${r.id}/Columns`, `report:${r.id} / Columns`);
+        addOption(`ds://${cellId}/report:${r.id}/Breakpoints`, `report:${r.id} / Breakpoints`);
+        addOption(`ds://${cellId}/report:${r.id}/Sections`, `report:${r.id} / Sections`);
+        addOption(`ds://${cellId}/report:${r.id}/Charts`, `report:${r.id} / Charts`);
     }
     for (const rs of info.restDatasources || []) {
         for (const res of rs.resources || []) {
@@ -407,7 +433,7 @@ export async function openDatasourceTarget(dsIdArg, tableArg = null, options = {
     }
 
     if (dsLower === "applications") {
-        const catalogTables = ["Applications", "Application_Forms", "Application_Releases"];
+        const catalogTables = ["Applications", "Application_Forms", "Application_Reports", "Application_Releases"];
         const matchedTable = table
             ? catalogTables.find(t => t.toLowerCase() === table.toLowerCase())
             : "Applications";
@@ -424,7 +450,7 @@ export async function openDatasourceTarget(dsIdArg, tableArg = null, options = {
         if (!matchedApp) {
             return { ok: false, error: `Application '${appArg}' was not found in this Datasheet.` };
         }
-        const tables = ["Application", "Forms", "Releases"];
+        const tables = ["Application", "Forms", "Reports", "Releases"];
         const matchedTable = table
             ? tables.find(t => t.toLowerCase() === table.toLowerCase())
             : "Forms";
@@ -432,6 +458,46 @@ export async function openDatasourceTarget(dsIdArg, tableArg = null, options = {
             return { ok: false, error: `Table '${table}' not found in app:${matchedApp.id}.` };
         }
         const loaded = await openAppDatasourceTable(`app:${matchedApp.id}`, matchedTable, { displayUri });
+        return { ok: Boolean(loaded) };
+    }
+
+    if (dsLower === "reports") {
+        const catalogTables = ["Reports", "Report_Columns", "Report_Breakpoints", "Report_Sections", "Report_Charts"];
+        if (table && catalogTables.some(t => t.toLowerCase() === table.toLowerCase())) {
+            const matched = catalogTables.find(t => t.toLowerCase() === table.toLowerCase());
+            const loaded = await openReportDatasourceTable("reports", matched, { displayUri });
+            return { ok: Boolean(loaded) };
+        }
+        const reportsList = info.reports || [];
+        if (!table) {
+            if (reportsList.length === 0) {
+                return { ok: false, error: "No reports are defined in this Datasheet yet." };
+            }
+            const loaded = await openReportView(reportsList[0], { displayUri, filter: queryParams?.filter || "" });
+            return { ok: Boolean(loaded) };
+        }
+        const matchedReport = reportsList.find(r => String(r.id).toLowerCase() === table.toLowerCase());
+        if (!matchedReport) {
+            return { ok: false, error: `Report '${table}' was not found in this Datasheet.` };
+        }
+        const loaded = await openReportView(matchedReport, { displayUri, filter: queryParams?.filter || "" });
+        return { ok: Boolean(loaded) };
+    }
+
+    if (dsLower.startsWith("report:")) {
+        const reportArg = dsId.slice("report:".length);
+        const matchedReport = (info.reports || []).find(r => String(r.id).toLowerCase() === reportArg.toLowerCase());
+        if (!matchedReport) {
+            return { ok: false, error: `Report '${reportArg}' was not found in this Datasheet.` };
+        }
+        const tables = ["Report", "Columns", "Breakpoints", "Sections", "Charts"];
+        const matchedTable = table
+            ? tables.find(t => t.toLowerCase() === table.toLowerCase())
+            : "Report";
+        if (!matchedTable) {
+            return { ok: false, error: `Table '${table}' not found in report:${matchedReport.id}.` };
+        }
+        const loaded = await openReportDatasourceTable(`report:${matchedReport.id}`, matchedTable, { displayUri });
         return { ok: Boolean(loaded) };
     }
 
@@ -684,6 +750,14 @@ export async function resolveLocalResourceSegments(selfCellId, rawSegments, quer
         const optTable = segments[1] || "Applications";
         return openDatasourceTarget("applications", optTable, {
             displayUri: buildScopedDisplayUri(["applications", optTable])
+        });
+    }
+
+    if (firstLower === "reports") {
+        const optReport = segments[1] || null;
+        return openDatasourceTarget("reports", optReport, {
+            displayUri: optReport ? buildScopedDisplayUri(["reports", optReport]) : null,
+            queryParams
         });
     }
 

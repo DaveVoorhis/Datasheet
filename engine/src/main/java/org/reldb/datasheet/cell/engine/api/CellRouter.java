@@ -92,6 +92,14 @@ import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceCatalo
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
 import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
+import org.reldb.datasheet.cell.engine.report.EvaluatedReport;
+import org.reldb.datasheet.cell.engine.report.ReportCatalog;
+import org.reldb.datasheet.cell.engine.report.ReportDefinition;
+import org.reldb.datasheet.cell.engine.report.ReportExportService;
+import org.reldb.datasheet.cell.engine.report.ReportHtmlExporter;
+import org.reldb.datasheet.cell.engine.report.ReportOutputFormat;
+import org.reldb.datasheet.cell.engine.report.ReportSchemas;
+import org.reldb.datasheet.cell.engine.report.ReportService;
 import org.reldb.datasheet.cell.engine.resource.ExposedDatasourceResource;
 import org.reldb.datasheet.cell.engine.resource.ExposedResourceRequest;
 import org.reldb.datasheet.cell.engine.resource.ExposedResourceService;
@@ -130,6 +138,8 @@ import org.reldb.datasheet.cell.sdk.SdkVersion;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -214,6 +224,13 @@ public class CellRouter {
     private volatile ApplicationService applicationService;
     @Setter
     private volatile ApplicationPackageService applicationPackageService;
+    @Setter
+    private volatile ReportCatalog reportCatalog;
+    @Setter
+    private volatile ReportService reportService;
+    @Setter
+    private volatile ReportExportService reportExportService;
+    private volatile byte[] cachedPlotlyJs;
     @Setter
     private volatile FormCodeBehindService formCodeBehindService;
     @Setter
@@ -546,6 +563,37 @@ public class CellRouter {
         router.put("/api/v1/applications/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdatePerAppRow), false);
         router.delete("/api/v1/applications/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleDeletePerAppRow), false);
 
+        // --- Reports & Report Datasources Surface ---
+        router.get("/api/v1/reports").blockingHandler(blocking(this::handleListReports), false);
+        router.post("/api/v1/reports").blockingHandler(blocking(this::handleCreateReport), false);
+        router.post("/api/v1/reports/generate").blockingHandler(blocking(this::handleGenerateReport), false);
+        router.post("/api/v1/reports/preview").blockingHandler(blocking(this::handlePreviewAdHocReport), false);
+        router.post("/api/v1/reports/render").blockingHandler(blocking(this::handleRenderAdHocReport), false);
+        router.get("/api/v1/reports/tables").blockingHandler(blocking(this::handleListReportCatalogTables), false);
+        router.get("/api/v1/reports/tables/:table/schema").blockingHandler(blocking(this::handleReportCatalogSchema), false);
+        router.get("/api/v1/reports/tables/:table/rows").blockingHandler(blocking(this::handleListReportCatalogRows), false);
+        router.post("/api/v1/reports/tables/:table/rows").blockingHandler(blocking(this::handleInsertReportCatalogRow), false);
+        router.patch("/api/v1/reports/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdateReportCatalogRow), false);
+        router.put("/api/v1/reports/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdateReportCatalogRow), false);
+        router.delete("/api/v1/reports/tables/:table/rows/:pk").blockingHandler(blocking(this::handleDeleteReportCatalogRow), false);
+        router.get("/api/v1/reports/:id").blockingHandler(blocking(this::handleGetReport), false);
+        router.put("/api/v1/reports/:id").blockingHandler(blocking(this::handleUpdateReport), false);
+        router.patch("/api/v1/reports/:id").blockingHandler(blocking(this::handleUpdateReport), false);
+        router.delete("/api/v1/reports/:id").blockingHandler(blocking(this::handleDeleteReport), false);
+        router.post("/api/v1/reports/:id/rename").blockingHandler(blocking(this::handleRenameReport), false);
+        router.post("/api/v1/reports/:id/duplicate").blockingHandler(blocking(this::handleDuplicateReport), false);
+        router.post("/api/v1/reports/:id/preview").blockingHandler(blocking(this::handlePreviewReport), false);
+        router.get("/api/v1/reports/:id/render").blockingHandler(blocking(this::handleRenderReport), false);
+        router.post("/api/v1/reports/:id/render").blockingHandler(blocking(this::handleRenderReport), false);
+        router.get("/api/v1/reports/:id/charts/:chartId.png").blockingHandler(blocking(this::handleRenderReportChartPng), false);
+        router.get("/api/v1/reports/:id/tables").blockingHandler(blocking(this::handleListPerReportTables), false);
+        router.get("/api/v1/reports/:id/tables/:table/schema").blockingHandler(blocking(this::handlePerReportSchema), false);
+        router.get("/api/v1/reports/:id/tables/:table/rows").blockingHandler(blocking(this::handleListPerReportRows), false);
+        router.post("/api/v1/reports/:id/tables/:table/rows").blockingHandler(blocking(this::handleInsertPerReportRow), false);
+        router.patch("/api/v1/reports/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdatePerReportRow), false);
+        router.put("/api/v1/reports/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleUpdatePerReportRow), false);
+        router.delete("/api/v1/reports/:id/tables/:table/rows/:pk").blockingHandler(blocking(this::handleDeletePerReportRow), false);
+
         // --- System Datasource (cell:system) Surface ---
         router.get("/api/v1/system/tables").blockingHandler(blocking(this::handleListSystemTables), false);
         router.get("/api/v1/system/tables/:table/schema").blockingHandler(blocking(this::handleSystemTableSchema), false);
@@ -652,6 +700,7 @@ public class CellRouter {
             router.get("/apps/:appId").handler(serveAppShell);
             router.get("/apps/:appId/").handler(serveAppShell);
         }
+        router.get("/vendor/plotly.min.js").blockingHandler(blocking(this::handleServePlotlyJs), false);
         router.route("/*").handler(StaticHandler.create("webroot").setCachingEnabled(false));
 
         router.errorHandler(500, ctx -> {
@@ -833,6 +882,7 @@ public class CellRouter {
         info.put("fileDatasources", buildFileSummaries());
         info.put("forms", formCatalog != null ? formCatalog.listForms() : List.of());
         info.put("applications", buildApplicationSummaries());
+        info.put("reports", buildReportSummaries());
         if (config.standaloneAppId() != null) {
             info.put("standaloneAppId", config.standaloneAppId());
         }
@@ -948,6 +998,39 @@ public class CellRouter {
             }
             appsSys.put("children", appChildren);
             list.add(appsSys);
+        }
+
+        if (reportCatalog != null) {
+            Map<String, Object> reportsSys = new LinkedHashMap<>();
+            reportsSys.put("id", ReportSchemas.REPORTS_DATASOURCE_ID);
+            reportsSys.put("kind", "REPORT");
+            reportsSys.put("badge", "RPT");
+            reportsSys.put("system", true);
+            reportsSys.put("uri", CellUri.forReports(config.cellId()).toString());
+            reportsSys.put("description", "Summary report definitions virtual datasource");
+            reportsSys.put("tables", ReportSchemas.catalogTables().stream()
+                    .map(t -> systemTableEntry(t, false))
+                    .toList());
+            List<Map<String, Object>> reportChildren = new ArrayList<>();
+            List<Map<String, Object>> perReportTables = ReportSchemas.perReportTables().stream()
+                    .map(t -> systemTableEntry(t, false))
+                    .toList();
+            for (ReportDefinition r : reportCatalog.listReports()) {
+                Map<String, Object> child = new LinkedHashMap<>();
+                child.put("id", r.fullDatasourceId());
+                child.put("shortId", r.id());
+                child.put("name", r.title());
+                child.put("kind", "REPORT");
+                child.put("badge", "RPT");
+                child.put("system", true);
+                child.put("uri", CellUri.forReport(config.cellId(), r.id()).toString());
+                String srcLabel = r.datasourceId() != null ? r.datasourceId() + "." + r.tableName() : "unbound";
+                child.put("description", "Report '" + r.title() + "' (" + srcLabel + ")");
+                child.put("tables", perReportTables);
+                reportChildren.add(child);
+            }
+            reportsSys.put("children", reportChildren);
+            list.add(reportsSys);
         }
 
         return list;
@@ -5517,9 +5600,14 @@ public class CellRouter {
             return false;
         }
         String trimmed = datasourceId.trim();
+        String lower = trimmed.toLowerCase();
         return SystemSchemas.SYSTEM_DATASOURCE_ID.equalsIgnoreCase(trimmed)
                 || FormSchemas.FORMS_DATASOURCE_ID.equalsIgnoreCase(trimmed)
-                || trimmed.toLowerCase().startsWith(FormSchemas.FORM_PREFIX);
+                || lower.startsWith(FormSchemas.FORM_PREFIX)
+                || ApplicationSchemas.APPLICATIONS_DATASOURCE_ID.equalsIgnoreCase(trimmed)
+                || lower.startsWith(ApplicationSchemas.APP_PREFIX)
+                || ReportSchemas.REPORTS_DATASOURCE_ID.equalsIgnoreCase(trimmed)
+                || lower.startsWith(ReportSchemas.REPORT_PREFIX);
     }
 
     private void handleListForms(RoutingContext ctx) {
@@ -6287,6 +6375,31 @@ public class CellRouter {
                 }
                 yield false;
             }
+            case "reports" -> {
+                if (segs.length < 4) {
+                    yield false;
+                }
+                String reportIdSeg = urlDecode(segs[3]);
+                if ("tables".equalsIgnoreCase(reportIdSeg)
+                        || "generate".equalsIgnoreCase(reportIdSeg)
+                        || "preview".equalsIgnoreCase(reportIdSeg)
+                        || "render".equalsIgnoreCase(reportIdSeg)) {
+                    yield false;
+                }
+                if (!isReportAllowedInStandalone(standaloneAppId, reportIdSeg)) {
+                    yield false;
+                }
+                if (segs.length == 4) {
+                    yield isGet;
+                }
+                if (segs.length == 5) {
+                    if (isPost && "preview".equalsIgnoreCase(segs[4])) {
+                        yield true;
+                    }
+                    yield (isGet || isPost) && "render".equalsIgnoreCase(segs[4]);
+                }
+                yield segs.length == 6 && isGet && "charts".equalsIgnoreCase(segs[4]);
+            }
             case "lookups" -> segs.length == 4 && "options".equalsIgnoreCase(segs[3]) && (isGet || isPost);
             case "types" -> segs.length == 5 && isPost
                     && ("validate".equalsIgnoreCase(segs[4]) || "format".equalsIgnoreCase(segs[4]));
@@ -6349,6 +6462,19 @@ public class CellRouter {
         String norm = FormDefinition.normalizeId(requestedFormId);
         ApplicationService.ResolvedApplicationForms resolved = applicationService.resolveApplicationForms(appOpt.get());
         return resolved.allowedFormIds().stream().anyMatch(f -> f.equalsIgnoreCase(norm));
+    }
+
+    private boolean isReportAllowedInStandalone(String appId, String requestedReportId) {
+        if (applicationService == null || applicationCatalog == null) {
+            return false;
+        }
+        Optional<ApplicationDefinition> appOpt = applicationCatalog.find(appId);
+        if (appOpt.isEmpty()) {
+            return false;
+        }
+        String norm = ReportDefinition.normalizeId(requestedReportId);
+        ApplicationService.ResolvedApplicationForms resolved = applicationService.resolveApplicationForms(appOpt.get());
+        return resolved.allowedReportIds().stream().anyMatch(r -> r.equalsIgnoreCase(norm));
     }
 
     private static String urlDecode(String value) {
@@ -6819,6 +6945,9 @@ public class CellRouter {
             out.put("navigableFormIds", resolved.navigableFormIds());
             out.put("allowedFormIds", resolved.allowedFormIds());
             out.put("forms", resolved.forms());
+            out.put("navigableReportIds", resolved.navigableReportIds());
+            out.put("allowedReportIds", resolved.allowedReportIds());
+            out.put("reports", resolved.reports().stream().map(this::toReportSummary).toList());
             out.put("views", views);
             out.put("types", types);
             out.put("datasheetTypes", types);
@@ -7040,7 +7169,10 @@ public class CellRouter {
                     List<FormDefinition> forms = (body.has("forms") && body.get("forms").isArray())
                             ? JsonSupport.MAPPER.convertValue(body.get("forms"), new TypeReference<>() {})
                             : List.of();
-                    result = applicationPackageService.deployInline(app, forms, options);
+                    List<ReportDefinition> reports = (body.has("reports") && body.get("reports").isArray())
+                            ? JsonSupport.MAPPER.convertValue(body.get("reports"), new TypeReference<>() {})
+                            : List.of();
+                    result = applicationPackageService.deployInline(app, forms, reports, options);
                 } else {
                     JsonSupport.sendError(ctx, 400,
                             "Expected application/zip body or JSON containing bundleBase64, bundlePath, or application");
@@ -7212,5 +7344,556 @@ public class CellRouter {
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
+    }
+
+    // ==================== Reports & Report Datasources ====================
+
+    private void handleServePlotlyJs(RoutingContext ctx) {
+        try {
+            byte[] bytes = loadPlotlyJsBytes();
+            if (bytes == null) {
+                JsonSupport.sendError(ctx, 404, "Plotly bundle not found");
+                return;
+            }
+            ctx.response()
+                    .setStatusCode(200)
+                    .putHeader("Content-Type", "application/javascript; charset=utf-8")
+                    .putHeader("Cache-Control", "public, max-age=86400")
+                    .end(Buffer.buffer(bytes));
+        } catch (IOException e) {
+            JsonSupport.sendError(ctx, 500, "Failed serving plotly bundle: " + e.getMessage());
+        }
+    }
+
+    private byte[] loadPlotlyJsBytes() throws IOException {
+        byte[] current = cachedPlotlyJs;
+        if (current != null) {
+            return current;
+        }
+        try (InputStream is = CellRouter.class.getClassLoader().getResourceAsStream(ReportHtmlExporter.PLOTLY_WEBJAR_RESOURCE)) {
+            if (is == null) {
+                return null;
+            }
+            byte[] loaded = is.readAllBytes();
+            cachedPlotlyJs = loaded;
+            return loaded;
+        }
+    }
+
+    private List<Map<String, Object>> buildReportSummaries() {
+        if (reportService == null) {
+            return List.of();
+        }
+        return reportService.listReports().stream()
+                .map(this::toReportSummary)
+                .toList();
+    }
+
+    private Map<String, Object> toReportSummary(ReportDefinition report) {
+        Map<String, Object> item = JsonSupport.MAPPER.convertValue(report, new TypeReference<>() {});
+        item.put("uri", CellUri.forReport(config.cellId(), report.id()).toString());
+        item.put("reportDatasourceId", report.fullDatasourceId());
+        item.put("columnCount", report.columns().size());
+        item.put("breakpointCount", report.breakpoints().size());
+        item.put("sectionCount", report.sections().size());
+        item.put("chartCount", report.charts().size());
+        return item;
+    }
+
+    private void handleListReports(RoutingContext ctx) {
+        if (reportService == null) {
+            JsonSupport.sendError(ctx, 503, "ReportService unavailable");
+            return;
+        }
+        JsonSupport.sendJson(ctx, 200, Map.of("reports", buildReportSummaries()));
+    }
+
+    private void handleGetReport(RoutingContext ctx) {
+        if (reportService == null) {
+            JsonSupport.sendError(ctx, 503, "ReportService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        reportService.findReport(id).ifPresentOrElse(
+                report -> JsonSupport.sendJson(ctx, 200, toReportSummary(report)),
+                () -> JsonSupport.sendError(ctx, 404, "Report not found: " + id));
+    }
+
+    private void handleCreateReport(RoutingContext ctx) {
+        if (reportService == null) {
+            JsonSupport.sendError(ctx, 503, "ReportService unavailable");
+            return;
+        }
+        try {
+            iamService.requireAdmin();
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            boolean overwrite = body.path("overwrite").asBoolean(false);
+            ReportDefinition incoming = JsonSupport.MAPPER.treeToValue(body, ReportDefinition.class);
+            if (reportService.findReport(incoming.id()).isPresent() && !overwrite) {
+                JsonSupport.sendError(ctx, 400, "Report already exists: " + incoming.id());
+                return;
+            }
+            ReportDefinition saved = reportService.saveReport(incoming);
+            datasheetManager.persistActive();
+            if (eventBus != null) {
+                eventBus.publish("REPORT_SAVED", ReportSchemas.REPORTS_DATASOURCE_ID, saved.id());
+            }
+            JsonSupport.sendJson(ctx, 201, Map.of("status", "created", "report", toReportSummary(saved)));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleUpdateReport(RoutingContext ctx) {
+        if (reportService == null) {
+            JsonSupport.sendError(ctx, 503, "ReportService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            iamService.requireAdmin();
+            ReportDefinition existing = reportService.getReport(id);
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            ObjectNode merged = JsonSupport.MAPPER.valueToTree(existing);
+            if (body.isObject()) {
+                for (Map.Entry<String, JsonNode> entry : body.properties()) {
+                    if (!"newId".equals(entry.getKey())
+                            && !"uri".equals(entry.getKey())
+                            && !"reportDatasourceId".equals(entry.getKey())) {
+                        merged.set(entry.getKey(), entry.getValue());
+                    }
+                }
+            }
+            merged.put("id", existing.id());
+            ReportDefinition incoming = JsonSupport.MAPPER.treeToValue(merged, ReportDefinition.class);
+            ReportDefinition saved = reportService.saveReport(incoming);
+            String newId = firstText(body, "newId");
+            if (newId != null && !ReportDefinition.normalizeId(newId).equals(saved.id())) {
+                saved = reportService.renameReport(saved.id(), newId);
+            }
+            datasheetManager.persistActive();
+            if (eventBus != null) {
+                eventBus.publish("REPORT_SAVED", ReportSchemas.REPORTS_DATASOURCE_ID, saved.id());
+            }
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "updated", "report", toReportSummary(saved)));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown report") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleDeleteReport(RoutingContext ctx) {
+        if (reportService == null) {
+            JsonSupport.sendError(ctx, 503, "ReportService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            iamService.requireAdmin();
+            if (!reportService.deleteReport(id)) {
+                JsonSupport.sendError(ctx, 404, "Report not found: " + id);
+                return;
+            }
+            datasheetManager.persistActive();
+            if (eventBus != null) {
+                eventBus.publish("REPORT_DELETED", ReportSchemas.REPORTS_DATASOURCE_ID, ReportDefinition.normalizeId(id));
+            }
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "deleted", "id", ReportDefinition.normalizeId(id)));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        }
+    }
+
+    private void handleRenameReport(RoutingContext ctx) {
+        if (reportService == null) {
+            JsonSupport.sendError(ctx, 503, "ReportService unavailable");
+            return;
+        }
+        String oldId = ctx.pathParam("id");
+        try {
+            iamService.requireAdmin();
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String newId = firstText(body, "newId", "newName", "id");
+            if (newId == null || newId.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Missing required 'newId'");
+                return;
+            }
+            ReportDefinition renamed = reportService.renameReport(oldId, newId);
+            datasheetManager.persistActive();
+            if (eventBus != null) {
+                eventBus.publish("REPORT_RENAMED", ReportSchemas.REPORTS_DATASOURCE_ID, renamed.id());
+            }
+            JsonSupport.sendJson(ctx, 200, Map.of(
+                    "status", "renamed",
+                    "oldId", ReportDefinition.normalizeId(oldId),
+                    "newId", renamed.id(),
+                    "report", toReportSummary(renamed)));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown report") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleDuplicateReport(RoutingContext ctx) {
+        if (reportService == null) {
+            JsonSupport.sendError(ctx, 503, "ReportService unavailable");
+            return;
+        }
+        String sourceId = ctx.pathParam("id");
+        try {
+            iamService.requireAdmin();
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String newId = firstText(body, "newId", "id");
+            if (newId == null || newId.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Missing required 'newId'");
+                return;
+            }
+            String title = firstText(body, "title", "newTitle");
+            ReportDefinition duplicated = reportService.duplicateReport(sourceId, newId, title);
+            datasheetManager.persistActive();
+            if (eventBus != null) {
+                eventBus.publish("REPORT_SAVED", ReportSchemas.REPORTS_DATASOURCE_ID, duplicated.id());
+            }
+            JsonSupport.sendJson(ctx, 201, Map.of("status", "created", "report", toReportSummary(duplicated)));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown report") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleGenerateReport(RoutingContext ctx) {
+        if (reportService == null) {
+            JsonSupport.sendError(ctx, 503, "ReportService unavailable");
+            return;
+        }
+        try {
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String dsId = textOrNull(body, "datasourceId");
+            String tableName = textOrNull(body, "tableName");
+            if (dsId == null || dsId.isBlank() || tableName == null || tableName.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Both 'datasourceId' and 'tableName' are required");
+                return;
+            }
+            iamService.requireTablePermission(dsId, tableName, "read");
+            String reportId = textOrNull(body, "id");
+            String title = textOrNull(body, "title");
+            String groupBy = firstText(body, "groupByField", "groupBy", "breakpointField");
+            boolean includeCharts = !body.has("includeCharts") || body.get("includeCharts").asBoolean(true);
+            boolean save = body.path("save").asBoolean(false);
+            boolean overwrite = body.path("overwrite").asBoolean(false);
+
+            ReportDefinition generated = reportService.generateReportFromTable(
+                    reportId, title, dsId, tableName, groupBy, includeCharts, false);
+            if (!save) {
+                JsonSupport.sendJson(ctx, 200, Map.of("status", "generated", "report", toReportSummary(generated)));
+                return;
+            }
+            iamService.requireAdmin();
+            if (reportService.findReport(generated.id()).isPresent() && !overwrite) {
+                JsonSupport.sendError(ctx, 400, "Report already exists: " + generated.id());
+                return;
+            }
+            ReportDefinition saved = reportService.saveReport(generated);
+            datasheetManager.persistActive();
+            if (eventBus != null) {
+                eventBus.publish("REPORT_SAVED", ReportSchemas.REPORTS_DATASOURCE_ID, saved.id());
+            }
+            JsonSupport.sendJson(ctx, 201, Map.of("status", "created", "report", toReportSummary(saved)));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handlePreviewReport(RoutingContext ctx) {
+        if (reportService == null || reportExportService == null) {
+            JsonSupport.sendError(ctx, 503, "ReportExportService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            ReportDefinition report = reportService.getReport(id);
+            JsonNode body = readOptionalBodyTree(ctx);
+            Map<String, String> viewParams = collectReportViewParams(ctx, body);
+            String filter = firstNonBlank(ctx.queryParams().get("filter"), textOrNull(body, "filter"));
+            boolean dark = parseDarkFlag(ctx, body);
+            EvaluatedReport evaluated = reportExportService.preview(report, viewParams, filter, dark);
+            JsonSupport.sendJson(ctx, 200, evaluated);
+        } catch (MissingViewParametersException e) {
+            sendMissingViewParametersError(ctx, e);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown report") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handlePreviewAdHocReport(RoutingContext ctx) {
+        if (reportExportService == null) {
+            JsonSupport.sendError(ctx, 503, "ReportExportService unavailable");
+            return;
+        }
+        try {
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            ReportDefinition report = extractReportFromBody(body);
+            Map<String, String> viewParams = collectReportViewParams(ctx, body);
+            String filter = firstNonBlank(ctx.queryParams().get("filter"), textOrNull(body, "filter"));
+            boolean dark = parseDarkFlag(ctx, body);
+            EvaluatedReport evaluated = reportExportService.preview(report, viewParams, filter, dark);
+            JsonSupport.sendJson(ctx, 200, evaluated);
+        } catch (MissingViewParametersException e) {
+            sendMissingViewParametersError(ctx, e);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleRenderReport(RoutingContext ctx) {
+        if (reportService == null || reportExportService == null) {
+            JsonSupport.sendError(ctx, 503, "ReportExportService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            ReportDefinition report = reportService.getReport(id);
+            JsonNode body = readOptionalBodyTree(ctx);
+            sendRenderedReportResponse(ctx, report, body);
+        } catch (MissingViewParametersException e) {
+            sendMissingViewParametersError(ctx, e);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown report") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleRenderAdHocReport(RoutingContext ctx) {
+        if (reportExportService == null) {
+            JsonSupport.sendError(ctx, 503, "ReportExportService unavailable");
+            return;
+        }
+        try {
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            ReportDefinition report = extractReportFromBody(body);
+            sendRenderedReportResponse(ctx, report, body);
+        } catch (MissingViewParametersException e) {
+            sendMissingViewParametersError(ctx, e);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void sendRenderedReportResponse(RoutingContext ctx, ReportDefinition report, JsonNode body) throws Exception {
+        String rawFormat = firstNonBlank(ctx.queryParams().get("format"), textOrNull(body, "format"));
+        ReportOutputFormat format = rawFormat == null ? ReportOutputFormat.HTML : ReportOutputFormat.parse(rawFormat);
+        Map<String, String> viewParams = collectReportViewParams(ctx, body);
+        String filter = firstNonBlank(ctx.queryParams().get("filter"), textOrNull(body, "filter"));
+        boolean dark = parseDarkFlag(ctx, body);
+        boolean download = "true".equalsIgnoreCase(ctx.queryParams().get("download"))
+                || body.path("download").asBoolean(false);
+        boolean interactive = body.has("interactive")
+                ? body.path("interactive").asBoolean(true)
+                : !"false".equalsIgnoreCase(ctx.queryParams().get("interactive"));
+        boolean embedPlotly = body.has("embedPlotlyScript")
+                ? body.path("embedPlotlyScript").asBoolean(download)
+                : (ctx.queryParams().get("embedPlotlyScript") != null
+                        ? "true".equalsIgnoreCase(ctx.queryParams().get("embedPlotlyScript"))
+                        : download);
+
+        ReportExportService.ExportOptions options = new ReportExportService.ExportOptions(
+                interactive, embedPlotly, "/vendor/plotly.min.js", dark);
+        ReportExportService.RenderedReport rendered = reportExportService.executeAndRender(
+                report, format, viewParams, filter, options);
+
+        if (format == ReportOutputFormat.JSON && !download) {
+            JsonSupport.sendJson(ctx, 200, rendered.evaluated());
+            return;
+        }
+        String dispositionType = (download || format != ReportOutputFormat.HTML) ? "attachment" : "inline";
+        ctx.response()
+                .setStatusCode(200)
+                .putHeader("Content-Type", rendered.contentType())
+                .putHeader("Content-Disposition", dispositionType + "; filename=\"" + rendered.filename() + "\"")
+                .putHeader("Access-Control-Expose-Headers", "Content-Disposition")
+                .end(Buffer.buffer(rendered.bytes()));
+    }
+
+    private void handleRenderReportChartPng(RoutingContext ctx) {
+        if (reportService == null || reportExportService == null) {
+            JsonSupport.sendError(ctx, 503, "ReportExportService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        String chartId = ctx.pathParam("chartId");
+        try {
+            ReportDefinition report = reportService.getReport(id);
+            Map<String, String> viewParams = collectReportViewParams(ctx, null);
+            String filter = ctx.queryParams().get("filter");
+            boolean dark = parseDarkFlag(ctx, null);
+            byte[] png = reportExportService.renderChartPng(report, chartId, viewParams, filter, dark);
+            ctx.response()
+                    .setStatusCode(200)
+                    .putHeader("Content-Type", "image/png")
+                    .end(Buffer.buffer(png));
+        } catch (MissingViewParametersException e) {
+            sendMissingViewParametersError(ctx, e);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleListReportCatalogTables(RoutingContext ctx) {
+        JsonSupport.sendJson(ctx, 200, Map.of("tables", ReportSchemas.catalogTables()));
+    }
+
+    private void handleReportCatalogSchema(RoutingContext ctx) {
+        handleVirtualSchema(ctx, ReportSchemas.REPORTS_DATASOURCE_ID, ctx.pathParam("table"));
+    }
+
+    private void handleListReportCatalogRows(RoutingContext ctx) {
+        handleVirtualRows(ctx, ReportSchemas.REPORTS_DATASOURCE_ID, ctx.pathParam("table"));
+    }
+
+    private void handleInsertReportCatalogRow(RoutingContext ctx) {
+        executeGuardedInsert(ctx, ReportSchemas.REPORTS_DATASOURCE_ID, ctx.pathParam("table"));
+    }
+
+    private void handleUpdateReportCatalogRow(RoutingContext ctx) {
+        String override = HttpMethod.PUT.equals(ctx.request().method()) ? "PUT" : null;
+        executeGuardedUpdate(ctx, ReportSchemas.REPORTS_DATASOURCE_ID, ctx.pathParam("table"), ctx.pathParam("pk"), override);
+    }
+
+    private void handleDeleteReportCatalogRow(RoutingContext ctx) {
+        executeGuardedDelete(ctx, ReportSchemas.REPORTS_DATASOURCE_ID, ctx.pathParam("table"), ctx.pathParam("pk"));
+    }
+
+    private void handleListPerReportTables(RoutingContext ctx) {
+        if (reportService == null) {
+            JsonSupport.sendError(ctx, 503, "ReportService unavailable");
+            return;
+        }
+        String dsId = ReportSchemas.REPORT_PREFIX + ReportDefinition.normalizeId(ctx.pathParam("id"));
+        try {
+            JsonSupport.sendJson(ctx, 200, Map.of("tables", reportService.listTables(dsId)));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        }
+    }
+
+    private void handlePerReportSchema(RoutingContext ctx) {
+        String dsId = ReportSchemas.REPORT_PREFIX + ReportDefinition.normalizeId(ctx.pathParam("id"));
+        handleVirtualSchema(ctx, dsId, ctx.pathParam("table"));
+    }
+
+    private void handleListPerReportRows(RoutingContext ctx) {
+        String dsId = ReportSchemas.REPORT_PREFIX + ReportDefinition.normalizeId(ctx.pathParam("id"));
+        handleVirtualRows(ctx, dsId, ctx.pathParam("table"));
+    }
+
+    private void handleInsertPerReportRow(RoutingContext ctx) {
+        String dsId = ReportSchemas.REPORT_PREFIX + ReportDefinition.normalizeId(ctx.pathParam("id"));
+        executeGuardedInsert(ctx, dsId, ctx.pathParam("table"));
+    }
+
+    private void handleUpdatePerReportRow(RoutingContext ctx) {
+        String dsId = ReportSchemas.REPORT_PREFIX + ReportDefinition.normalizeId(ctx.pathParam("id"));
+        String override = HttpMethod.PUT.equals(ctx.request().method()) ? "PUT" : null;
+        executeGuardedUpdate(ctx, dsId, ctx.pathParam("table"), ctx.pathParam("pk"), override);
+    }
+
+    private void handleDeletePerReportRow(RoutingContext ctx) {
+        String dsId = ReportSchemas.REPORT_PREFIX + ReportDefinition.normalizeId(ctx.pathParam("id"));
+        executeGuardedDelete(ctx, dsId, ctx.pathParam("table"), ctx.pathParam("pk"));
+    }
+
+    private static ReportDefinition extractReportFromBody(JsonNode body) throws Exception {
+        if (body != null && body.has("report") && body.get("report").isObject()) {
+            return JsonSupport.MAPPER.treeToValue(body.get("report"), ReportDefinition.class);
+        }
+        return JsonSupport.MAPPER.treeToValue(body, ReportDefinition.class);
+    }
+
+    private static JsonNode readOptionalBodyTree(RoutingContext ctx) throws Exception {
+        if (ctx.body() == null || ctx.body().isEmpty()) {
+            return JsonSupport.MAPPER.createObjectNode();
+        }
+        String raw = ctx.body().asString();
+        if (raw == null || raw.isBlank()) {
+            return JsonSupport.MAPPER.createObjectNode();
+        }
+        return JsonSupport.readBodyTree(ctx);
+    }
+
+    private static Map<String, String> collectReportViewParams(RoutingContext ctx, JsonNode body) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (body != null && body.isObject()) {
+            for (String key : List.of("viewParams", "params", "viewParameters")) {
+                JsonNode node = body.get(key);
+                if (node != null && node.isObject()) {
+                    for (Map.Entry<String, JsonNode> e : node.properties()) {
+                        out.put(e.getKey(), e.getValue().isNull() ? "" : e.getValue().asText(""));
+                    }
+                }
+            }
+        }
+        if (ctx.queryParams() != null) {
+            for (Map.Entry<String, String> entry : ctx.queryParams().entries()) {
+                String k = entry.getKey();
+                if (k != null && k.startsWith("param.") && k.length() > "param.".length()) {
+                    out.put(k.substring("param.".length()), entry.getValue() == null ? "" : entry.getValue());
+                }
+            }
+        }
+        return out;
+    }
+
+    private static boolean parseDarkFlag(RoutingContext ctx, JsonNode body) {
+        String qDark = ctx.queryParams().get("dark");
+        if (qDark != null) {
+            return "true".equalsIgnoreCase(qDark);
+        }
+        return body != null && body.path("darkThemeCharts").asBoolean(false);
+    }
+
+    private static String firstNonBlank(String a, String b) {
+        if (a != null && !a.isBlank()) {
+            return a;
+        }
+        return (b != null && !b.isBlank()) ? b : null;
     }
 }

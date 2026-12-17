@@ -52,8 +52,13 @@ import org.reldb.datasheet.cell.engine.provider.FormGridDataProvider;
 import org.reldb.datasheet.cell.engine.provider.GitGridDataProvider;
 import org.reldb.datasheet.cell.engine.provider.JdbcGridDataProvider;
 import org.reldb.datasheet.cell.engine.provider.ProgrammaticGridDataProvider;
+import org.reldb.datasheet.cell.engine.provider.ReportGridDataProvider;
 import org.reldb.datasheet.cell.engine.provider.RestGridDataProvider;
 import org.reldb.datasheet.cell.engine.provider.SystemGridDataProvider;
+import org.reldb.datasheet.cell.engine.report.ReportCatalog;
+import org.reldb.datasheet.cell.engine.report.ReportExecutionEngine;
+import org.reldb.datasheet.cell.engine.report.ReportExportService;
+import org.reldb.datasheet.cell.engine.report.ReportService;
 import org.reldb.datasheet.cell.engine.resource.ExposedResourceService;
 import org.reldb.datasheet.cell.engine.resource.ExternalDsCatalog;
 import org.reldb.datasheet.cell.engine.resource.ExternalDsDataService;
@@ -106,6 +111,8 @@ public class CellEngineServer implements AutoCloseable {
     @Getter
     private final ApplicationCatalog applicationCatalog;
     @Getter
+    private final ReportCatalog reportCatalog;
+    @Getter
     private final HookRegistry hookRegistry;
     @Getter
     private final LookupRegistry lookupRegistry;
@@ -132,6 +139,12 @@ public class CellEngineServer implements AutoCloseable {
     private final ApplicationService applicationService;
     @Getter
     private final ApplicationPackageService applicationPackageService;
+    @Getter
+    private final ReportService reportService;
+    @Getter
+    private final ReportExecutionEngine reportExecutionEngine;
+    @Getter
+    private final ReportExportService reportExportService;
     @Getter
     private final FormCodeBehindService formCodeBehindService;
     @Getter
@@ -205,8 +218,13 @@ public class CellEngineServer implements AutoCloseable {
         this.formService = new FormService(formCatalog);
         this.applicationCatalog = new ApplicationCatalog();
         this.applicationService = new ApplicationService(config.cellId(), applicationCatalog, formCatalog);
+        this.reportCatalog = new ReportCatalog();
+        this.reportService = new ReportService(config.cellId(), reportCatalog);
+        this.applicationService.setReportCatalog(reportCatalog);
         this.formService.setOnFormRenamed(applicationService::renameFormReferences);
         this.formService.setBeforeFormDelete(applicationService::handleFormDeletion);
+        this.reportService.setOnReportRenamed(applicationService::renameReportReferences);
+        this.reportService.setOnReportDeleted(applicationService::handleReportDeletion);
         this.hookRegistry = new HookRegistry();
         this.lookupRegistry = new LookupRegistry();
         this.introspector = new SchemaIntrospector(catalog, hookRegistry);
@@ -253,6 +271,11 @@ public class CellEngineServer implements AutoCloseable {
         providerRegistry.register(new FileGridDataProvider(fileCatalog, fileDataService));
         providerRegistry.register(new FormGridDataProvider(formService));
         providerRegistry.register(new ApplicationGridDataProvider(applicationService));
+        this.reportService.setProviderRegistry(providerRegistry);
+        providerRegistry.register(new ReportGridDataProvider(reportService));
+        this.reportExecutionEngine = new ReportExecutionEngine(providerRegistry, derivedCatalog, derivedDataService);
+        this.reportExecutionEngine.setIamService(iamService);
+        this.reportExportService = new ReportExportService(reportExecutionEngine);
         this.peerClient = new PeerCellClient(cellRegistry, config.cellId(), restDataService);
         this.mutationService = new GuardedMutationService(
                 config.cellId(), providerRegistry, dataService, hookRegistry, logicExecutor, peerClient, externalDsDataService);
@@ -302,9 +325,12 @@ public class CellEngineServer implements AutoCloseable {
         this.datasheetManager.setFormService(formService);
         this.datasheetManager.setApplicationCatalog(applicationCatalog);
         this.datasheetManager.setApplicationService(applicationService);
+        this.datasheetManager.setReportCatalog(reportCatalog);
+        this.datasheetManager.setReportService(reportService);
         this.datasheetManager.setTypeService(typeService);
         this.applicationPackageService = new ApplicationPackageService(
                 config, datasheetManager, applicationCatalog, applicationService, formService);
+        this.applicationPackageService.setReportService(reportService);
         SystemGridDataProvider sysProvider = new SystemGridDataProvider(
                 config, catalog, restCatalog, externalDsCatalog, derivedCatalog, introspector,
                 restDataService, exposedResourceService, gitManager, hookRegistry,
@@ -315,6 +341,7 @@ public class CellEngineServer implements AutoCloseable {
         sysProvider.setFileDataService(fileDataService);
         sysProvider.setFormCatalog(formCatalog);
         sysProvider.setApplicationCatalog(applicationCatalog);
+        sysProvider.setReportCatalog(reportCatalog);
         sysProvider.setTypeService(typeService);
         this.providerRegistry.register(sysProvider);
         this.mcpService = new McpServerService(
@@ -335,6 +362,7 @@ public class CellEngineServer implements AutoCloseable {
         this.mcpService.setFormService(formService);
         this.mcpService.setApplicationService(applicationService);
         this.mcpService.setApplicationPackageService(applicationPackageService);
+        this.mcpService.setReportServices(reportService, reportExportService);
         this.mcpService.setFormCodeBehindService(formCodeBehindService);
         this.mcpService.setFormViewWriteService(formViewWriteService);
         this.mcpService.setSubformQueryService(subformQueryService);
@@ -379,6 +407,9 @@ public class CellEngineServer implements AutoCloseable {
         cellRouter.setApplicationCatalog(applicationCatalog);
         cellRouter.setApplicationService(applicationService);
         cellRouter.setApplicationPackageService(applicationPackageService);
+        cellRouter.setReportCatalog(reportCatalog);
+        cellRouter.setReportService(reportService);
+        cellRouter.setReportExportService(reportExportService);
         cellRouter.setFormCodeBehindService(formCodeBehindService);
         cellRouter.setFormViewWriteService(formViewWriteService);
         cellRouter.setSubformQueryService(subformQueryService);

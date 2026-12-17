@@ -35,6 +35,21 @@ import org.reldb.datasheet.cell.engine.form.SubformRef;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceConfig;
+import org.reldb.datasheet.cell.engine.report.ReportAggregateType;
+import org.reldb.datasheet.cell.engine.report.ReportBand;
+import org.reldb.datasheet.cell.engine.report.ReportBreakpoint;
+import org.reldb.datasheet.cell.engine.report.ReportChart;
+import org.reldb.datasheet.cell.engine.report.ReportChartType;
+import org.reldb.datasheet.cell.engine.report.ReportColumn;
+import org.reldb.datasheet.cell.engine.report.ReportDefinition;
+import org.reldb.datasheet.cell.engine.report.ReportPageSetup;
+import org.reldb.datasheet.cell.engine.report.ReportSection;
+import org.reldb.datasheet.cell.engine.report.ReportSectionPlacement;
+import org.reldb.datasheet.cell.engine.report.ReportSectionType;
+import org.reldb.datasheet.cell.engine.report.ReportService;
+import org.reldb.datasheet.cell.engine.report.ReportSummaryBar;
+import org.reldb.datasheet.cell.engine.report.ReportSummaryMetric;
+import org.reldb.datasheet.cell.engine.report.ReportValueFormat;
 import org.reldb.datasheet.cell.engine.resource.ExposedResourceRequest;
 import org.reldb.datasheet.cell.engine.resource.ExposedResourceService;
 import org.reldb.datasheet.cell.engine.resource.ExternalDsCatalog;
@@ -44,6 +59,7 @@ import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceConfig;
 import org.reldb.datasheet.cell.engine.rest.RestQueryParamSpec;
 import org.reldb.datasheet.cell.engine.rest.RestResourceMapping;
+import org.reldb.datasheet.cell.engine.system.SystemSchemas;
 import org.reldb.datasheet.cell.engine.type.CustomDatasheetTypeConfig;
 import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
 import org.reldb.datasheet.cell.sdk.CellUri;
@@ -1491,7 +1507,7 @@ public final class DemoBootstrapper {
                 demoApplication(
                         "operations-portal",
                         "Operations Portal",
-                        "Form-only operational console for Orders, Inventory, Stock Search, Work Notes, and Quick Quotes",
+                        "Operational console for Orders, Inventory, Stock Search, Work Notes, Quick Quotes, and Summary Reports",
                         "1.0.0",
                         "manual",
                         List.of(new ApplicationRelease(
@@ -1504,13 +1520,16 @@ public final class DemoBootstrapper {
                                 "stock-search-view-form",
                                 "work-notes-form",
                                 "quick-quote-calculator"),
+                        existingReports(applicationService,
+                                "inventory-executive-summary",
+                                "orders-fulfillment-trends"),
                         true,
                         false,
                         new ApplicationIconSupport.IconSpec("badge", "rounded", "boxes", "OP", "#2563EB", "#06B6D4", null)),
                 demoApplication(
                         "finance-console",
                         "Finance Console",
-                        "Form-only console for Cost Center Budgets and Order Predicate Review",
+                        "Console for Cost Center Budgets, Order Predicate Review, and Financial Reports",
                         "1.0.0",
                         "manual",
                         List.of(new ApplicationRelease(
@@ -1520,13 +1539,16 @@ public final class DemoBootstrapper {
                         List.of(
                                 "cost-center-budgets",
                                 "order-predicate-review"),
+                        existingReports(applicationService,
+                                "finance-budget-analysis",
+                                "fx-currency-exposure"),
                         true,
                         false,
                         new ApplicationIconSupport.IconSpec("badge", "rounded", "chart", "FC", "#059669", "#14B8A6", null)),
                 demoApplication(
                         "warehouse-kiosk",
                         "Warehouse Stock Kiosk",
-                        "Read-only floor kiosk for parametric stock lookup, inventory metrics, and warehouse hub cards",
+                        "Read-only floor kiosk for parametric stock lookup, inventory metrics, warehouse hub cards, and stock reports",
                         "1.2.0",
                         "patch",
                         List.of(
@@ -1541,6 +1563,9 @@ public final class DemoBootstrapper {
                                 "stock-search-view-form",
                                 "inventory-manager-cb",
                                 "location-detail-subform"),
+                        existingReports(applicationService,
+                                "warehouse-stock-heatmap",
+                                "pricing-distribution-stats"),
                         true,
                         true,
                         new ApplicationIconSupport.IconSpec("glyph", "circle", "gauge", "WK", "#0284C7", "#38BDF8", null)),
@@ -1559,6 +1584,7 @@ public final class DemoBootstrapper {
                                         "Refined live /endpoints/quotes server calculation integration", "standalone", null)),
                         "quick-quote-calculator",
                         List.of("quick-quote-calculator"),
+                        List.of(),
                         false,
                         false,
                         new ApplicationIconSupport.IconSpec("glyph", "rounded", "calculator", "QQ", "#7C3AED", "#EC4899", null)),
@@ -1579,6 +1605,7 @@ public final class DemoBootstrapper {
                         List.of(
                                 "work-notes-form",
                                 "order-entry-master-detail"),
+                        List.of(),
                         true,
                         false,
                         new ApplicationIconSupport.IconSpec("monogram", "square", "clipboard", "WN", "#D97706", "#F59E0B", null)));
@@ -1592,6 +1619,12 @@ public final class DemoBootstrapper {
         return added;
     }
 
+    private static List<String> existingReports(ApplicationService applicationService, String... ids) {
+        return java.util.Arrays.stream(ids)
+                .filter(applicationService::hasReport)
+                .toList();
+    }
+
     private static ApplicationDefinition demoApplication(
             String id,
             String name,
@@ -1601,6 +1634,7 @@ public final class DemoBootstrapper {
             List<ApplicationRelease> releases,
             String homeFormId,
             List<String> formIds,
+            List<String> reportIds,
             boolean showNavigation,
             boolean readOnly,
             ApplicationIconSupport.IconSpec iconSpec) {
@@ -1612,6 +1646,7 @@ public final class DemoBootstrapper {
                 version,
                 homeFormId,
                 formIds,
+                reportIds,
                 showNavigation,
                 readOnly,
                 Map.of(),
@@ -1726,5 +1761,1252 @@ public final class DemoBootstrapper {
                 true,
                 null,
                 null));
+    }
+
+    /**
+     * Seeds eight rich demonstration summary reports covering SQL, View (SQL/Graph/QBE/Cross-Source/Parameterized),
+     * Programmatic, Git, and System datasources, multi-level &amp; summary-only breakpoints, custom header/footer bands,
+     * KPI summary bars, interpolated Markdown narratives, secondary dataset tables, all four themes/three fonts,
+     * and all 22 2D and 3D chart types. Idempotent: skips reports that already exist by ID.
+     */
+    public static int seedDemoReports(ReportService reportService) {
+        if (reportService == null) {
+            return 0;
+        }
+        String now = "2026-04-10T09:00:00Z";
+        List<ReportDefinition> demoReports = List.of(
+                buildInventoryExecutiveSummaryReport(now),
+                buildFinanceBudgetAnalysisReport(now),
+                buildStock3DAnalyticsReport(now),
+                buildWarehouseStockHeatmapReport(now),
+                buildOrdersFulfillmentTrendsReport(now),
+                buildFxCurrencyExposureReport(now),
+                buildPricingDistributionStatsReport(now),
+                buildSystemGovernanceCatalogReport(now));
+
+        int added = 0;
+        for (ReportDefinition r : demoReports) {
+            if (reportService.findReport(r.id()).isEmpty()) {
+                reportService.saveReport(r);
+                added++;
+            }
+        }
+        return added;
+    }
+
+    private static ReportDefinition buildInventoryExecutiveSummaryReport(String ts) {
+        List<ReportColumn> cols = List.of(
+                new ReportColumn("sku", "SKU", null, ReportValueFormat.TEXT, "$", null, "LEFT", 12.0, true, "NONE", null, ReportAggregateType.COUNT),
+                new ReportColumn("name", "Item Name", null, ReportValueFormat.TEXT, "$", null, "LEFT", 26.0, true, "ASC", 1, ReportAggregateType.NONE),
+                new ReportColumn("category", "Category", null, ReportValueFormat.TEXT, "$", null, "LEFT", 14.0, true, "NONE", null, ReportAggregateType.NONE),
+                new ReportColumn("status", "Status", null, ReportValueFormat.TEXT, "$", null, "CENTER", 12.0, true, "NONE", null, ReportAggregateType.NONE),
+                new ReportColumn("price", "Unit Price", null, ReportValueFormat.CURRENCY, "$", 2, "RIGHT", 12.0, true, "NONE", null, ReportAggregateType.AVG),
+                new ReportColumn("stock", "In Stock", null, ReportValueFormat.INTEGER, "$", 0, "RIGHT", 10.0, true, "NONE", null, ReportAggregateType.SUM),
+                new ReportColumn("lineValue", "Stock Value", "price * stock", ReportValueFormat.CURRENCY, "$", 2, "RIGHT", 14.0, true, "NONE", null, ReportAggregateType.SUM));
+
+        List<ReportBreakpoint> breakpoints = List.of(
+                new ReportBreakpoint(
+                        "bp-category",
+                        "category",
+                        "Category",
+                        "ASC",
+                        true,
+                        "{{label}}: {{value}} ({{count}} SKUs)",
+                        true,
+                        "Category Total — {{value}}",
+                        false,
+                        false,
+                        true,
+                        false,
+                        List.of(
+                                new ReportSummaryMetric("m-bp-stock", "Units", "stock", ReportAggregateType.SUM, ReportValueFormat.INTEGER, "$", 0, null, null, null),
+                                new ReportSummaryMetric("m-bp-val", "Category Value", "lineValue", ReportAggregateType.SUM, ReportValueFormat.CURRENCY, "$", 2, null, null, "#1d4ed8")),
+                        null),
+                new ReportBreakpoint(
+                        "bp-status",
+                        "status",
+                        "Availability",
+                        "ASC",
+                        true,
+                        "{{label}}: {{value}} ({{count}})",
+                        false,
+                        "Subtotal — {{value}}",
+                        false,
+                        false,
+                        true,
+                        false,
+                        List.of(),
+                        null));
+
+        List<ReportChart> charts = List.of(
+                new ReportChart(
+                        "inv-val-bar",
+                        "Inventory Valuation by Category",
+                        "Total stock value (price * stock)",
+                        ReportChartType.BAR,
+                        null, null, null,
+                        "category", null, List.of("lineValue"), null,
+                        ReportAggregateType.SUM,
+                        "Category", "Stock Value ($)", null,
+                        680, 340, false, true, List.of("#1d4ed8", "#0284c7", "#0f766e", "#7c3aed"),
+                        null, null, Map.of()),
+                new ReportChart(
+                        "inv-share-pie3d",
+                        "3D Unit Share by Category",
+                        "Stock units distribution across product lines",
+                        ReportChartType.PIE_3D,
+                        null, null, null,
+                        "category", null, List.of("stock"), null,
+                        ReportAggregateType.SUM,
+                        null, null, null,
+                        680, 360, true, true, List.of("#2563eb", "#0891b2", "#059669", "#d97706"),
+                        32.0, 42.0, Map.of()));
+
+        List<ReportSection> sections = List.of(
+                new ReportSection(
+                        "sec-inv-banner",
+                        ReportSectionType.TITLE_BANNER,
+                        ReportSectionPlacement.REPORT_HEADER,
+                        "{{report.title}}",
+                        "{{report.subtitle}}",
+                        null, null, null, null, null,
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-exec-narrative",
+                        ReportSectionType.RICH_TEXT,
+                        ReportSectionPlacement.REPORT_HEADER,
+                        "Executive Narrative",
+                        "Automated inventory valuation briefing",
+                        """
+                        This summary covers **{{rowCount}}** active SKU lines totaling **{{agg:SUM(stock)}}** units \
+                        with a combined inventory valuation of **{{agg:SUM(lineValue)}}** across all warehouses.
+
+                        - Grouped cleanly by **Category** and **Availability Status** with rolling subtotals
+                        - Includes interactive 2D bar valuation and 3D stock share visualizations
+                        """,
+                        null, null, null, null,
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-inv-detail",
+                        ReportSectionType.DETAIL_TABLE,
+                        ReportSectionPlacement.BODY,
+                        "Inventory Breakdown by Category & Status",
+                        null,
+                        null, null, null, null, null,
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-inv-charts",
+                        ReportSectionType.CHART,
+                        ReportSectionPlacement.BODY,
+                        "Visual Valuation Breakdown",
+                        "2D and 3D category analytics",
+                        null, null, null, null, null,
+                        List.of("inv-val-bar", "inv-share-pie3d"),
+                        List.of(), List.of(),
+                        false, false, true, Map.of("columns", 2)),
+                new ReportSection(
+                        "sec-suppliers-break",
+                        ReportSectionType.PAGE_BREAK,
+                        ReportSectionPlacement.BODY,
+                        "Suppliers Appendix",
+                        null, null, null, null, null, null,
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-suppliers-table",
+                        ReportSectionType.SUB_DATASET_TABLE,
+                        ReportSectionPlacement.REPORT_FOOTER,
+                        "Approved Suppliers Directory",
+                        "Cross-referenced vendor lead times",
+                        null,
+                        DEMO_DATASOURCE_ID,
+                        "Suppliers",
+                        null, null, List.of(), List.of(),
+                        List.of(
+                                new ReportColumn("code", "Code", null, ReportValueFormat.TEXT, "$", null, "LEFT", 16.0, true, "ASC", 1, ReportAggregateType.COUNT),
+                                new ReportColumn("name", "Supplier", null, ReportValueFormat.TEXT, "$", null, "LEFT", 36.0, true, "NONE", null, ReportAggregateType.NONE),
+                                new ReportColumn("country", "Country", null, ReportValueFormat.TEXT, "$", null, "CENTER", 14.0, true, "NONE", null, ReportAggregateType.NONE),
+                                new ReportColumn("lead_time_days", "Lead Days", null, ReportValueFormat.INTEGER, "$", 0, "RIGHT", 18.0, true, "NONE", null, ReportAggregateType.AVG),
+                                new ReportColumn("active", "Active", null, ReportValueFormat.BOOLEAN, "$", null, "CENTER", 16.0, true, "NONE", null, ReportAggregateType.NONE)),
+                        false, false, true, Map.of()));
+
+        ReportSummaryBar summaryBar = new ReportSummaryBar(
+                true,
+                "Inventory Grand Totals",
+                "BOTH",
+                true,
+                List.of(
+                        new ReportSummaryMetric("kpi-skus", "Total SKUs", "sku", ReportAggregateType.COUNT, ReportValueFormat.INTEGER, "$", 0, null, null, "#1d4ed8"),
+                        new ReportSummaryMetric("kpi-units", "Total Units", "stock", ReportAggregateType.SUM, ReportValueFormat.INTEGER, "$", 0, null, " units", "#0f766e"),
+                        new ReportSummaryMetric("kpi-avg-price", "Avg Unit Price", "price", ReportAggregateType.AVG, ReportValueFormat.CURRENCY, "$", 2, null, null, "#7c3aed"),
+                        new ReportSummaryMetric("kpi-total-val", "Total Stock Value", "lineValue", ReportAggregateType.SUM, ReportValueFormat.CURRENCY, "$", 2, null, null, "#059669")),
+                null);
+
+        return new ReportDefinition(
+                "inventory-executive-summary",
+                "Inventory Executive Summary",
+                "Multi-level grouped stock valuation with supplier appendix",
+                "Executive report grouping SKUs by Category and Status with subtotals, narrative summary, supplier appendix, and 2D/3D charts.",
+                DEMO_DATASOURCE_ID,
+                DEMO_TABLE_NAME,
+                Map.of(),
+                null,
+                ReportPageSetup.defaults(),
+                ReportBand.defaultHeader(),
+                ReportBand.defaultFooter(),
+                cols,
+                breakpoints,
+                sections,
+                charts,
+                summaryBar,
+                Map.of("category", "Operations"),
+                ts,
+                ts);
+    }
+
+    private static ReportDefinition buildFinanceBudgetAnalysisReport(String ts) {
+        List<ReportColumn> cols = List.of(
+                new ReportColumn("cost_center_id", "Cost Center", null, ReportValueFormat.INTEGER, "$", 0, "CENTER", 14.0, true, "ASC", 1, ReportAggregateType.COUNT),
+                new ReportColumn("fiscal_quarter", "Quarter", null, ReportValueFormat.TEXT, "$", null, "LEFT", 18.0, true, "NONE", null, ReportAggregateType.NONE),
+                new ReportColumn("allocated_usd", "Allocated", null, ReportValueFormat.CURRENCY, "$", 2, "RIGHT", 18.0, true, "NONE", null, ReportAggregateType.SUM),
+                new ReportColumn("spent_usd", "Spent", null, ReportValueFormat.CURRENCY, "$", 2, "RIGHT", 18.0, true, "NONE", null, ReportAggregateType.SUM),
+                new ReportColumn("variance", "Remaining Variance", "allocated_usd - spent_usd", ReportValueFormat.CURRENCY, "$", 2, "RIGHT", 18.0, true, "NONE", null, ReportAggregateType.SUM),
+                new ReportColumn("utilizationPct", "Utilization", "(spent_usd / allocated_usd) * 100", ReportValueFormat.PERCENT, "$", 1, "RIGHT", 14.0, true, "NONE", null, ReportAggregateType.AVG));
+
+        List<ReportBreakpoint> breakpoints = List.of(
+                new ReportBreakpoint(
+                        "bp-quarter",
+                        "fiscal_quarter",
+                        "Fiscal Quarter",
+                        "ASC",
+                        true,
+                        "{{label}}: {{value}} ({{count}} Budgets)",
+                        true,
+                        "Quarter Subtotal — {{value}}",
+                        false,
+                        false,
+                        true,
+                        false,
+                        List.of(
+                                new ReportSummaryMetric("q-alloc", "Allocated", "allocated_usd", ReportAggregateType.SUM, ReportValueFormat.CURRENCY, "$", 2, null, null, null),
+                                new ReportSummaryMetric("q-spent", "Spent", "spent_usd", ReportAggregateType.SUM, ReportValueFormat.CURRENCY, "$", 2, null, null, null),
+                                new ReportSummaryMetric("q-var", "Variance", "variance", ReportAggregateType.SUM, ReportValueFormat.CURRENCY, "$", 2, null, null, "#059669")),
+                        null));
+
+        List<ReportChart> charts = List.of(
+                new ReportChart(
+                        "fin-stacked",
+                        "Allocated vs. Spent by Quarter",
+                        "Stacked quarterly allocation comparison",
+                        ReportChartType.STACKED_BAR,
+                        null, null, null,
+                        "fiscal_quarter", null, List.of("allocated_usd", "spent_usd"), null,
+                        ReportAggregateType.SUM,
+                        "Fiscal Quarter", "USD ($)", null,
+                        680, 340, true, true, List.of("#2563eb", "#f59e0b"),
+                        null, null, Map.of()),
+                new ReportChart(
+                        "fin-waterfall",
+                        "Budget Variance Waterfall",
+                        "Unspent variance contribution per quarter",
+                        ReportChartType.WATERFALL,
+                        null, null, null,
+                        "fiscal_quarter", null, List.of("variance"), null,
+                        ReportAggregateType.SUM,
+                        "Fiscal Quarter", "Variance ($)", null,
+                        680, 340, false, true, List.of("#10b981", "#2563eb"),
+                        null, null, Map.of()),
+                new ReportChart(
+                        "fin-gauge",
+                        "Overall Budget Utilization",
+                        "Average spend-to-allocation ratio",
+                        ReportChartType.GAUGE,
+                        null, null, null,
+                        "fiscal_quarter", null, List.of("utilizationPct"), null,
+                        ReportAggregateType.AVG,
+                        null, "Utilization (%)", null,
+                        560, 320, false, true, List.of("#0f766e", "#f59e0b", "#ef4444"),
+                        null, null, Map.of("min", 0, "max", 100)),
+                new ReportChart(
+                        "fin-bar3d",
+                        "3D Quarterly Spend vs Allocation",
+                        "Perspective comparison across budget series",
+                        ReportChartType.BAR_3D,
+                        null, null, null,
+                        "fiscal_quarter", null, List.of("spent_usd", "allocated_usd"), null,
+                        ReportAggregateType.SUM,
+                        "Quarter", "USD ($)", "Series",
+                        680, 360, true, false, List.of("#0284c7", "#7c3aed"),
+                        26.0, 38.0, Map.of()));
+
+        List<ReportSection> sections = List.of(
+                new ReportSection(
+                        "sec-fin-banner",
+                        ReportSectionType.TITLE_BANNER,
+                        ReportSectionPlacement.REPORT_HEADER,
+                        "{{report.title}}",
+                        "{{report.subtitle}}",
+                        null, null, null, null, null,
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-fin-detail",
+                        ReportSectionType.DETAIL_TABLE,
+                        ReportSectionPlacement.BODY,
+                        "Quarterly Cost Center Budget Schedule",
+                        null,
+                        null, null, null, null, null,
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-fin-charts",
+                        ReportSectionType.CHART,
+                        ReportSectionPlacement.BODY,
+                        "Financial Performance Visuals",
+                        "2D Stacked Bar, Waterfall, Utilization Gauge & 3D Spend Bars",
+                        null, null, null, null, null,
+                        List.of("fin-stacked", "fin-waterfall", "fin-gauge", "fin-bar3d"),
+                        List.of(), List.of(),
+                        false, false, true, Map.of("columns", 2)),
+                new ReportSection(
+                        "sec-fin-invoices",
+                        ReportSectionType.SUB_DATASET_TABLE,
+                        ReportSectionPlacement.REPORT_FOOTER,
+                        "Supporting Invoices Ledger",
+                        "Line-item invoices posted against quarterly budgets",
+                        null,
+                        DEMO_FINANCE_DATASOURCE_ID,
+                        "Invoices",
+                        null, null, List.of(), List.of(),
+                        List.of(
+                                new ReportColumn("invoice_number", "Invoice #", null, ReportValueFormat.TEXT, "$", null, "LEFT", 20.0, true, "ASC", 1, ReportAggregateType.COUNT),
+                                new ReportColumn("supplier_code", "Supplier", null, ReportValueFormat.TEXT, "$", null, "LEFT", 18.0, true, "NONE", null, ReportAggregateType.NONE),
+                                new ReportColumn("order_number", "Order Ref", null, ReportValueFormat.TEXT, "$", null, "LEFT", 18.0, true, "NONE", null, ReportAggregateType.NONE),
+                                new ReportColumn("amount_usd", "Amount (USD)", null, ReportValueFormat.CURRENCY, "$", 2, "RIGHT", 20.0, true, "NONE", null, ReportAggregateType.SUM),
+                                new ReportColumn("currency", "Currency", null, ReportValueFormat.TEXT, "$", null, "CENTER", 12.0, true, "NONE", null, ReportAggregateType.NONE),
+                                new ReportColumn("paid", "Paid", null, ReportValueFormat.BOOLEAN, "$", null, "CENTER", 12.0, true, "NONE", null, ReportAggregateType.NONE)),
+                        false, false, true, Map.of()));
+
+        ReportSummaryBar summaryBar = new ReportSummaryBar(
+                true,
+                "Finance Summary Totals",
+                "BOTH",
+                true,
+                List.of(
+                        new ReportSummaryMetric("fin-kpi-alloc", "Total Allocated", "allocated_usd", ReportAggregateType.SUM, ReportValueFormat.CURRENCY, "$", 2, null, null, "#1d4ed8"),
+                        new ReportSummaryMetric("fin-kpi-spent", "Total Spent", "spent_usd", ReportAggregateType.SUM, ReportValueFormat.CURRENCY, "$", 2, null, null, "#d97706"),
+                        new ReportSummaryMetric("fin-kpi-var", "Net Variance", "variance", ReportAggregateType.SUM, ReportValueFormat.CURRENCY, "$", 2, null, null, "#059669"),
+                        new ReportSummaryMetric("fin-kpi-util", "Avg Utilization", "utilizationPct", ReportAggregateType.AVG, ReportValueFormat.PERCENT, "$", 1, null, null, "#7c3aed")),
+                null);
+
+        return new ReportDefinition(
+                "finance-budget-analysis",
+                "Finance Budget & Variance Analysis",
+                "Quarterly cost-center budget execution and invoice reconciliation",
+                "Comprehensive finance report with computed variance & utilization columns, quarterly breakpoints, stacked/waterfall/gauge/3D charts, and supporting Invoices table.",
+                DEMO_FINANCE_DATASOURCE_ID,
+                "Budgets",
+                Map.of(),
+                null,
+                new ReportPageSetup("A4", "LANDSCAPE", 14.0, 14.0, 14.0, 14.0, "MODERN", "#0f766e", "SANS"),
+                ReportBand.defaultHeader(),
+                ReportBand.defaultFooter(),
+                cols,
+                breakpoints,
+                sections,
+                charts,
+                summaryBar,
+                Map.of("category", "Finance"),
+                ts,
+                ts);
+    }
+
+    private static ReportDefinition buildStock3DAnalyticsReport(String ts) {
+        List<ReportColumn> cols = List.of(
+                new ReportColumn("sku", "SKU", null, ReportValueFormat.TEXT, "$", null, "LEFT", 14.0, true, "NONE", null, ReportAggregateType.COUNT),
+                new ReportColumn("name", "Product", null, ReportValueFormat.TEXT, "$", null, "LEFT", 28.0, true, "ASC", 1, ReportAggregateType.NONE),
+                new ReportColumn("category", "Category", null, ReportValueFormat.TEXT, "$", null, "LEFT", 16.0, true, "NONE", null, ReportAggregateType.NONE),
+                new ReportColumn("price", "Unit Price", null, ReportValueFormat.CURRENCY, "$", 2, "RIGHT", 14.0, true, "NONE", null, ReportAggregateType.AVG),
+                new ReportColumn("stock", "Stock Qty", null, ReportValueFormat.INTEGER, "$", 0, "RIGHT", 12.0, true, "NONE", null, ReportAggregateType.SUM),
+                new ReportColumn("lineValue", "Stock Value", "price * stock", ReportValueFormat.CURRENCY, "$", 2, "RIGHT", 16.0, true, "NONE", null, ReportAggregateType.SUM));
+
+        List<ReportChart> charts = List.of(
+                new ReportChart(
+                        "stock-scatter3d",
+                        "3D Price vs Stock vs Valuation",
+                        "Interactive WebGL 3D scatter point cloud & perspective projection",
+                        ReportChartType.SCATTER_3D,
+                        null, null, null,
+                        "price", "category", List.of("stock"), "lineValue",
+                        ReportAggregateType.NONE,
+                        "Unit Price ($)", "Stock Units", "Stock Value ($)",
+                        680, 380, true, false, List.of("#2563eb", "#059669", "#d97706", "#7c3aed"),
+                        28.0, 45.0, Map.of()),
+                new ReportChart(
+                        "stock-surface3d",
+                        "3D Valuation Surface by Category & Status",
+                        "Height-mapped surface across inventory dimensions",
+                        ReportChartType.SURFACE_3D,
+                        null, null, null,
+                        "category", "status", List.of("lineValue"), null,
+                        ReportAggregateType.SUM,
+                        "Category", "Status", "Stock Value ($)",
+                        680, 380, true, false, List.of("#0ea5e9", "#6366f1", "#10b981"),
+                        34.0, 42.0, Map.of()),
+                new ReportChart(
+                        "stock-radar2d",
+                        "Multi-Metric Category Radar Profile",
+                        "Normalized average unit price vs stock volume per category",
+                        ReportChartType.RADAR,
+                        null, null, null,
+                        "category", null, List.of("price", "stock"), null,
+                        ReportAggregateType.AVG,
+                        null, null, null,
+                        680, 360, true, false, List.of("#2563eb", "#14b8a6"),
+                        null, null, Map.of()));
+
+        List<ReportSection> sections = List.of(
+                new ReportSection(
+                        "sec-3d-banner",
+                        ReportSectionType.TITLE_BANNER,
+                        ReportSectionPlacement.REPORT_HEADER,
+                        "{{report.title}}",
+                        "{{report.subtitle}}",
+                        null, null, null, null, null,
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-3d-charts",
+                        ReportSectionType.CHART,
+                        ReportSectionPlacement.BODY,
+                        "Interactive 3D & Multivariate Analytics",
+                        "Rotate, zoom, and inspect 3D scatter and surface plots in HTML or export static vector-crisp projections to PDF/DOCX",
+                        null, null, null, null, null,
+                        List.of("stock-scatter3d", "stock-surface3d", "stock-radar2d"),
+                        List.of(), List.of(),
+                        false, false, true, Map.of("columns", 2)),
+                new ReportSection(
+                        "sec-3d-detail",
+                        ReportSectionType.DETAIL_TABLE,
+                        ReportSectionPlacement.BODY,
+                        "Underlying Inventory Valuation Schedule",
+                        null,
+                        null, null, null, null, null,
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()));
+
+        ReportSummaryBar summaryBar = new ReportSummaryBar(
+                true,
+                "3D Analytics Summary",
+                "BOTTOM",
+                true,
+                List.of(
+                        new ReportSummaryMetric("s3d-count", "Items Analyzed", "sku", ReportAggregateType.COUNT, ReportValueFormat.INTEGER, "$", 0, null, null, "#0284c7"),
+                        new ReportSummaryMetric("s3d-total", "Combined Stock Value", "lineValue", ReportAggregateType.SUM, ReportValueFormat.CURRENCY, "$", 2, null, null, "#059669")),
+                null);
+
+        return new ReportDefinition(
+                "stock-3d-analytics",
+                "3D Inventory Multivariate Analytics",
+                "3D scatter cloud, surface topography, and category radar profile",
+                "Showcases interactive 3D WebGL charts and 2D radar comparisons alongside computed inventory valuations.",
+                DEMO_DATASOURCE_ID,
+                DEMO_TABLE_NAME,
+                Map.of(),
+                null,
+                new ReportPageSetup("A4", "LANDSCAPE", 14.0, 14.0, 14.0, 14.0, "CORPORATE", "#0284c7", "SANS"),
+                ReportBand.defaultHeader(),
+                ReportBand.defaultFooter(),
+                cols,
+                List.of(),
+                sections,
+                charts,
+                summaryBar,
+                Map.of("category", "Analytics"),
+                ts,
+                ts);
+    }
+
+    private static ReportDefinition buildWarehouseStockHeatmapReport(String ts) {
+        List<ReportColumn> cols = List.of(
+                new ReportColumn("sku", "SKU", null, ReportValueFormat.TEXT, "$", null, "LEFT", 14.0, true, "NONE", null, ReportAggregateType.COUNT),
+                new ReportColumn("name", "Item Name", null, ReportValueFormat.TEXT, "$", null, "LEFT", 24.0, true, "ASC", 1, ReportAggregateType.NONE),
+                new ReportColumn("location_code", "Warehouse", null, ReportValueFormat.TEXT, "$", null, "CENTER", 12.0, true, "NONE", null, ReportAggregateType.NONE),
+                new ReportColumn("bin_code", "Bin", null, ReportValueFormat.TEXT, "$", null, "CENTER", 10.0, true, "NONE", null, ReportAggregateType.NONE),
+                new ReportColumn("quantity", "Qty On Hand", null, ReportValueFormat.INTEGER, "$", 0, "RIGHT", 10.0, true, "NONE", null, ReportAggregateType.SUM),
+                new ReportColumn("reorder_point", "Reorder Pt", null, ReportValueFormat.INTEGER, "$", 0, "RIGHT", 10.0, true, "NONE", null, ReportAggregateType.SUM),
+                new ReportColumn("surplus", "Buffer Units", "quantity - reorder_point", ReportValueFormat.INTEGER, "$", 0, "RIGHT", 10.0, true, "NONE", null, ReportAggregateType.SUM),
+                new ReportColumn("coverageRatio", "Coverage (x)", "quantity / reorder_point", ReportValueFormat.DECIMAL, "$", 2, "RIGHT", 10.0, true, "NONE", null, ReportAggregateType.AVG));
+
+        List<ReportBreakpoint> breakpoints = List.of(
+                new ReportBreakpoint(
+                        "bp-wh-loc",
+                        "location_code",
+                        "Warehouse Location",
+                        "ASC",
+                        true,
+                        "{{label}}: {{value}} ({{count}} bins)",
+                        true,
+                        "Location Subtotal — {{value}}",
+                        false,
+                        false,
+                        true,
+                        false,
+                        List.of(
+                                new ReportSummaryMetric("wh-m-qty", "Qty", "quantity", ReportAggregateType.SUM, ReportValueFormat.INTEGER, "$", 0, null, null, null),
+                                new ReportSummaryMetric("wh-m-surp", "Buffer", "surplus", ReportAggregateType.SUM, ReportValueFormat.INTEGER, "$", 0, null, null, "#0f766e")),
+                        null));
+
+        List<ReportChart> charts = List.of(
+                new ReportChart(
+                        "wh-heatmap",
+                        "Stock Intensity Heatmap (Location × SKU)",
+                        "Quantity distribution matrix across warehouse bays",
+                        ReportChartType.HEATMAP,
+                        null, null, null,
+                        "location_code", "sku", List.of("quantity"), null,
+                        ReportAggregateType.SUM,
+                        "Location", "SKU", null,
+                        680, 340, true, true, List.of("#0f766e", "#0284c7", "#f59e0b"),
+                        null, null, Map.of()),
+                new ReportChart(
+                        "wh-hbar",
+                        "Stock vs Reorder Threshold by SKU",
+                        "Horizontal bar comparison against reorder floor",
+                        ReportChartType.HORIZONTAL_BAR,
+                        null, null, null,
+                        "sku", null, List.of("quantity", "reorder_point"), null,
+                        ReportAggregateType.SUM,
+                        "Units", "SKU", null,
+                        680, 340, true, true, List.of("#059669", "#dc2626"),
+                        null, null, Map.of()),
+                new ReportChart(
+                        "wh-stacked3d",
+                        "3D Warehouse Quantity vs Reorder Floor",
+                        "Stacked 3D bars by location",
+                        ReportChartType.STACKED_BAR_3D,
+                        null, null, null,
+                        "location_code", null, List.of("quantity", "reorder_point"), null,
+                        ReportAggregateType.SUM,
+                        "Location", "Units", "Metric",
+                        680, 360, true, false, List.of("#0284c7", "#f59e0b"),
+                        26.0, 38.0, Map.of()));
+
+        List<ReportSection> sections = List.of(
+                new ReportSection(
+                        "sec-wh-banner",
+                        ReportSectionType.TITLE_BANNER,
+                        ReportSectionPlacement.REPORT_HEADER,
+                        "{{report.title}}",
+                        "{{report.subtitle}}",
+                        null, null, null, null, null,
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-wh-rollup",
+                        ReportSectionType.SUMMARY_TABLE,
+                        ReportSectionPlacement.REPORT_HEADER,
+                        "Warehouse Stock Rollup by Location",
+                        "Aggregated inventory buffer directly over materialized View 'low-stock-alerts'",
+                        null, null, null, null, "location_code",
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-wh-div",
+                        ReportSectionType.DIVIDER,
+                        ReportSectionPlacement.BODY,
+                        null, null, null, null, null, null, null,
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-wh-detail",
+                        ReportSectionType.DETAIL_TABLE,
+                        ReportSectionPlacement.BODY,
+                        "Bin-Level Stock Schedule",
+                        null, null, null, null, null, null,
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-wh-charts",
+                        ReportSectionType.CHART,
+                        ReportSectionPlacement.BODY,
+                        "Heatmap & Threshold Visuals",
+                        "2D Heatmap, Horizontal Bar & 3D Stacked Bar",
+                        null, null, null, null, null,
+                        List.of("wh-heatmap", "wh-hbar", "wh-stacked3d"),
+                        List.of(), List.of(),
+                        false, false, true, Map.of("columns", 2)));
+
+        ReportSummaryBar summaryBar = new ReportSummaryBar(
+                true,
+                "Warehouse Totals",
+                "BOTH",
+                true,
+                List.of(
+                        new ReportSummaryMetric("wh-kpi-bins", "Active Alert Bins", "sku", ReportAggregateType.COUNT, ReportValueFormat.INTEGER, "$", 0, null, null, "#0f766e"),
+                        new ReportSummaryMetric("wh-kpi-qty", "Total Units", "quantity", ReportAggregateType.SUM, ReportValueFormat.INTEGER, "$", 0, null, null, "#0284c7"),
+                        new ReportSummaryMetric("wh-kpi-surp", "Net Buffer", "surplus", ReportAggregateType.SUM, ReportValueFormat.INTEGER, "$", 0, "+", " units", "#059669"),
+                        new ReportSummaryMetric("wh-kpi-cov", "Avg Coverage", "coverageRatio", ReportAggregateType.AVG, ReportValueFormat.DECIMAL, "$", 2, null, "x", "#7c3aed")),
+                null);
+
+        return new ReportDefinition(
+                "warehouse-stock-heatmap",
+                "Warehouse Stock & Reorder Heatmap",
+                "Materialized SQL View analysis with location rollups and 2D/3D threshold charts",
+                "Analyzes the materialized 'low-stock-alerts' Cross-Source View across locations and bins with summary rollup, heatmap, horizontal bar, and 3D stacked bar charts.",
+                DerivedDatasourceConfig.DATASOURCE_ID,
+                "low-stock-alerts",
+                Map.of(),
+                null,
+                new ReportPageSetup("A4", "PORTRAIT", 15.0, 14.0, 15.0, 14.0, "CORPORATE", "#0f766e", "SANS"),
+                ReportBand.defaultHeader(),
+                ReportBand.defaultFooter(),
+                cols,
+                breakpoints,
+                sections,
+                charts,
+                summaryBar,
+                Map.of("category", "Logistics"),
+                ts,
+                ts);
+    }
+
+    private static ReportDefinition buildOrdersFulfillmentTrendsReport(String ts) {
+        List<ReportColumn> cols = List.of(
+                new ReportColumn("id", "Line ID", null, ReportValueFormat.INTEGER, "$", 0, "CENTER", 10.0, true, "ASC", 1, ReportAggregateType.COUNT),
+                new ReportColumn("order_id", "Order ID", null, ReportValueFormat.INTEGER, "$", 0, "CENTER", 12.0, true, "NONE", null, ReportAggregateType.NONE),
+                new ReportColumn("inventory_id", "Item ID", null, ReportValueFormat.INTEGER, "$", 0, "CENTER", 12.0, true, "NONE", null, ReportAggregateType.NONE),
+                new ReportColumn("quantity", "Quantity", null, ReportValueFormat.INTEGER, "$", 0, "RIGHT", 18.0, true, "NONE", null, ReportAggregateType.SUM),
+                new ReportColumn("unit_price", "Unit Price", null, ReportValueFormat.CURRENCY, "$", 2, "RIGHT", 22.0, true, "NONE", null, ReportAggregateType.AVG),
+                new ReportColumn("extPrice", "Extended Value", "quantity * unit_price", ReportValueFormat.CURRENCY, "$", 2, "RIGHT", 26.0, true, "NONE", null, ReportAggregateType.SUM));
+
+        List<ReportBreakpoint> breakpoints = List.of(
+                new ReportBreakpoint(
+                        "bp-order-id",
+                        "order_id",
+                        "Purchase Order #",
+                        "ASC",
+                        true,
+                        "{{label}} {{value}} ({{count}} lines)",
+                        true,
+                        "Order {{value}} Total",
+                        false,
+                        false,
+                        true,
+                        false,
+                        List.of(
+                                new ReportSummaryMetric("ord-m-qty", "Units", "quantity", ReportAggregateType.SUM, ReportValueFormat.INTEGER, "$", 0, null, null, null),
+                                new ReportSummaryMetric("ord-m-val", "Order Value", "extPrice", ReportAggregateType.SUM, ReportValueFormat.CURRENCY, "$", 2, null, null, "#2563eb")),
+                        null));
+
+        List<ReportChart> charts = List.of(
+                new ReportChart(
+                        "ord-line",
+                        "Line Item Quantities Trajectory",
+                        "Order line volume progression",
+                        ReportChartType.LINE,
+                        null, null, null,
+                        "id", null, List.of("quantity"), null,
+                        ReportAggregateType.SUM,
+                        "Line #", "Units", null,
+                        680, 320, false, true, List.of("#2563eb"),
+                        null, null, Map.of()),
+                new ReportChart(
+                        "ord-area",
+                        "Cumulative Line Spend Curve",
+                        "Extended value area trend",
+                        ReportChartType.AREA,
+                        null, null, null,
+                        "id", null, List.of("extPrice"), null,
+                        ReportAggregateType.SUM,
+                        "Line #", "Value ($)", null,
+                        680, 320, false, false, List.of("#0891b2"),
+                        null, null, Map.of()),
+                new ReportChart(
+                        "ord-stacked-area",
+                        "Stacked Quantity & Unit Price by Order",
+                        "Combined profile across orders",
+                        ReportChartType.STACKED_AREA,
+                        null, null, null,
+                        "order_id", null, List.of("quantity", "unit_price"), null,
+                        ReportAggregateType.SUM,
+                        "Order ID", "Value", null,
+                        680, 320, true, false, List.of("#14b8a6", "#7c3aed"),
+                        null, null, Map.of()),
+                new ReportChart(
+                        "ord-donut",
+                        "Order Value Share (Donut)",
+                        "Spend breakdown by Order ID",
+                        ReportChartType.DONUT,
+                        null, null, null,
+                        "order_id", null, List.of("extPrice"), null,
+                        ReportAggregateType.SUM,
+                        null, null, null,
+                        620, 320, true, true, List.of("#2563eb", "#059669", "#d97706", "#7c3aed"),
+                        null, null, Map.of()),
+                new ReportChart(
+                        "ord-line3d",
+                        "3D Order Fulfillment Curve",
+                        "Order ID × Quantity × Extended Value",
+                        ReportChartType.LINE_3D,
+                        null, null, null,
+                        "order_id", null, List.of("quantity"), "extPrice",
+                        ReportAggregateType.NONE,
+                        "Order ID", "Quantity", "Value ($)",
+                        680, 360, false, false, List.of("#4f46e5"),
+                        28.0, 42.0, Map.of()));
+
+        List<ReportSection> sections = List.of(
+                new ReportSection(
+                        "sec-ord-banner",
+                        ReportSectionType.TITLE_BANNER,
+                        ReportSectionPlacement.REPORT_HEADER,
+                        "{{report.title}}",
+                        "{{report.subtitle}}",
+                        null, null, null, null, null,
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-ord-hdr-kpi",
+                        ReportSectionType.KPI_SUMMARY_BAR,
+                        ReportSectionPlacement.REPORT_HEADER,
+                        "Order Header Snapshot",
+                        "Evaluated live against inventory.Orders",
+                        null,
+                        DEMO_DATASOURCE_ID,
+                        "Orders",
+                        null, null,
+                        List.of(),
+                        List.of(new ReportSummaryMetric("ord-hdr-cnt", "Total Orders", "order_number", ReportAggregateType.COUNT, ReportValueFormat.INTEGER, "$", 0, null, " POs", "#2563eb")),
+                        List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-ord-div",
+                        ReportSectionType.DIVIDER,
+                        ReportSectionPlacement.BODY,
+                        null, null, null, null, null, null, null,
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-ord-charts",
+                        ReportSectionType.CHART,
+                        ReportSectionPlacement.BODY,
+                        "Order Trend & Distribution Charts",
+                        "Line, Area, Stacked Area, Donut & 3D Line",
+                        null, null, null, null, null,
+                        List.of("ord-line", "ord-area", "ord-stacked-area", "ord-donut", "ord-line3d"),
+                        List.of(), List.of(),
+                        false, false, true, Map.of("columns", 2)),
+                new ReportSection(
+                        "sec-ord-detail",
+                        ReportSectionType.DETAIL_TABLE,
+                        ReportSectionPlacement.BODY,
+                        "Order Line Items by Purchase Order",
+                        null, null, null, null, null, null,
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-ord-pipeline",
+                        ReportSectionType.SUB_DATASET_TABLE,
+                        ReportSectionPlacement.REPORT_FOOTER,
+                        "Orders Pipeline (Live Relational Graph View)",
+                        "Cross-referenced from live View 'orders-pipeline'",
+                        null,
+                        DerivedDatasourceConfig.DATASOURCE_ID,
+                        "orders-pipeline",
+                        null, null, List.of(), List.of(),
+                        List.of(
+                                new ReportColumn("order_number", "Order #", null, ReportValueFormat.TEXT, "$", null, "LEFT", 20.0, true, "ASC", 1, ReportAggregateType.COUNT),
+                                new ReportColumn("order_type", "Type", null, ReportValueFormat.TEXT, "$", null, "CENTER", 20.0, true, "NONE", null, ReportAggregateType.NONE),
+                                new ReportColumn("name", "Destination", null, ReportValueFormat.TEXT, "$", null, "LEFT", 28.0, true, "NONE", null, ReportAggregateType.NONE),
+                                new ReportColumn("status", "Status", null, ReportValueFormat.TEXT, "$", null, "CENTER", 14.0, true, "NONE", null, ReportAggregateType.NONE),
+                                new ReportColumn("order_date", "Order Date", null, ReportValueFormat.DATE, "$", null, "CENTER", 18.0, true, "NONE", null, ReportAggregateType.NONE)),
+                        false, false, true, Map.of()));
+
+        ReportSummaryBar summaryBar = new ReportSummaryBar(
+                true,
+                "Order Fulfillment Totals",
+                "BOTTOM",
+                true,
+                List.of(
+                        new ReportSummaryMetric("ord-kpi-lines", "Order Lines", "id", ReportAggregateType.COUNT, ReportValueFormat.INTEGER, "$", 0, null, null, "#2563eb"),
+                        new ReportSummaryMetric("ord-kpi-qty", "Total Units Ordered", "quantity", ReportAggregateType.SUM, ReportValueFormat.INTEGER, "$", 0, null, null, "#059669"),
+                        new ReportSummaryMetric("ord-kpi-val", "Total Spend", "extPrice", ReportAggregateType.SUM, ReportValueFormat.CURRENCY, "$", 2, null, null, "#7c3aed")),
+                null);
+
+        return new ReportDefinition(
+                "orders-fulfillment-trends",
+                "Orders & Fulfillment Trends",
+                "Line-item breakdown joined with the Relational Graph 'orders-pipeline' View",
+                "Demonstrates KPI_SUMMARY_BAR over secondary table, Line, Area, Stacked Area, Donut, and 3D Line visualizations.",
+                DEMO_DATASOURCE_ID,
+                "OrderItems",
+                Map.of(),
+                null,
+                new ReportPageSetup("A4", "LANDSCAPE", 14.0, 14.0, 14.0, 14.0, "MODERN", "#2563eb", "SANS"),
+                ReportBand.defaultHeader(),
+                ReportBand.defaultFooter(),
+                cols,
+                breakpoints,
+                sections,
+                charts,
+                summaryBar,
+                Map.of("category", "Procurement"),
+                ts,
+                ts);
+    }
+
+    private static ReportDefinition buildFxCurrencyExposureReport(String ts) {
+        List<ReportColumn> cols = List.of(
+                new ReportColumn("pair", "Currency Pair", null, ReportValueFormat.TEXT, "$", null, "LEFT", 24.0, true, "ASC", 1, ReportAggregateType.COUNT),
+                new ReportColumn("base_currency", "Base", null, ReportValueFormat.TEXT, "$", null, "CENTER", 14.0, true, "NONE", null, ReportAggregateType.NONE),
+                new ReportColumn("quote_currency", "Quote", null, ReportValueFormat.TEXT, "$", null, "CENTER", 14.0, true, "NONE", null, ReportAggregateType.NONE),
+                new ReportColumn("rate", "Spot Rate", null, ReportValueFormat.DECIMAL, "$", 4, "RIGHT", 24.0, true, "NONE", null, ReportAggregateType.AVG),
+                new ReportColumn("inverse_rate", "Inverse Rate", null, ReportValueFormat.DECIMAL, "$", 4, "RIGHT", 24.0, true, "NONE", null, ReportAggregateType.AVG));
+
+        ReportBand customHeader = new ReportBand(
+                true,
+                "{{report.title}}",
+                "{{report.subtitle}}",
+                "FX Treasury · {{datasource}}",
+                "CONFIDENTIAL — TREASURY BRIEF",
+                "As of {{date}}",
+                null, true, false, false, true, "#1e293b", "#f8fafc");
+        ReportBand customFooter = new ReportBand(
+                true,
+                null, null,
+                "Source: Programmatic Plugin ({{table}})",
+                "{{rowCount}} FX pairs evaluated",
+                "Page {{page}} of {{pages}}",
+                null, true, true, true, false, null, null);
+
+        List<ReportChart> charts = List.of(
+                new ReportChart(
+                        "fx-pie",
+                        "Inverse Rate Weighting by Currency",
+                        "Relative USD-per-unit weight",
+                        ReportChartType.PIE,
+                        null, null, null,
+                        "quote_currency", null, List.of("inverse_rate"), null,
+                        ReportAggregateType.SUM,
+                        null, null, null,
+                        640, 320, true, true, List.of("#1d4ed8", "#059669", "#d97706", "#7c3aed", "#0891b2", "#be123c"),
+                        null, null, Map.of()),
+                new ReportChart(
+                        "fx-scatter",
+                        "Spot vs Inverse Rate Dispersion",
+                        "Pair distribution curve",
+                        ReportChartType.SCATTER,
+                        null, null, null,
+                        "rate", null, List.of("inverse_rate"), null,
+                        ReportAggregateType.NONE,
+                        "Spot Rate", "Inverse Rate", null,
+                        640, 320, false, false, List.of("#2563eb"),
+                        null, null, Map.of()),
+                new ReportChart(
+                        "fx-bubble",
+                        "USD vs EUR Catalog Pricing (Stock Bubble Size)",
+                        "Evaluated from Cross-Source View 'inventory-eur-rates'",
+                        ReportChartType.BUBBLE,
+                        DerivedDatasourceConfig.DATASOURCE_ID,
+                        "inventory-eur-rates",
+                        null,
+                        "price_usd", null, List.of("price_eur", "stock"), null,
+                        ReportAggregateType.NONE,
+                        "USD Price", "EUR Price", "Stock",
+                        640, 340, false, false, List.of("#0f766e"),
+                        null, null, Map.of()));
+
+        List<ReportSection> sections = List.of(
+                new ReportSection(
+                        "sec-fx-banner",
+                        ReportSectionType.TITLE_BANNER,
+                        ReportSectionPlacement.REPORT_HEADER,
+                        "{{report.title}}",
+                        "{{report.subtitle}}",
+                        null, null, null, null, null,
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-fx-narrative",
+                        ReportSectionType.RICH_TEXT,
+                        ReportSectionPlacement.REPORT_HEADER,
+                        "Treasury Commentary",
+                        "Programmatic FX feed blended with EUR SKU pricing",
+                        """
+                        Reporting across **{{rowCount}}** quoted currency pairs from `FxRatesDatasourcePlugin` \
+                        (spot range **{{agg:MIN(rate)}}** to **{{agg:MAX(rate)}}** per USD).
+                        """,
+                        null, null, null, null,
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-fx-detail",
+                        ReportSectionType.DETAIL_TABLE,
+                        ReportSectionPlacement.BODY,
+                        "Reference Spot & Inverse Exchange Rates",
+                        null, null, null, null, null, null,
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-fx-charts",
+                        ReportSectionType.CHART,
+                        ReportSectionPlacement.BODY,
+                        "Currency & Dual-Currency Pricing Visuals",
+                        "Pie, XY Scatter & Multi-Metric Bubble",
+                        null, null, null, null, null,
+                        List.of("fx-pie", "fx-scatter", "fx-bubble"),
+                        List.of(), List.of(),
+                        false, false, true, Map.of("columns", 2)),
+                new ReportSection(
+                        "sec-fx-eur-items",
+                        ReportSectionType.SUB_DATASET_TABLE,
+                        ReportSectionPlacement.REPORT_FOOTER,
+                        "Inventory Catalog Converted to EUR (Cross-Source View)",
+                        "Joined via SQL + Programmatic ExchangeRates",
+                        null,
+                        DerivedDatasourceConfig.DATASOURCE_ID,
+                        "inventory-eur-rates",
+                        null, null, List.of(), List.of(),
+                        List.of(
+                                new ReportColumn("sku", "SKU", null, ReportValueFormat.TEXT, "$", null, "LEFT", 16.0, true, "ASC", 1, ReportAggregateType.COUNT),
+                                new ReportColumn("name", "Product", null, ReportValueFormat.TEXT, "$", null, "LEFT", 32.0, true, "NONE", null, ReportAggregateType.NONE),
+                                new ReportColumn("price_usd", "USD Price", null, ReportValueFormat.CURRENCY, "$", 2, "RIGHT", 16.0, true, "NONE", null, ReportAggregateType.AVG),
+                                new ReportColumn("price_eur", "EUR Price", null, ReportValueFormat.CURRENCY, "€", 2, "RIGHT", 16.0, true, "NONE", null, ReportAggregateType.AVG),
+                                new ReportColumn("stock", "Stock", null, ReportValueFormat.INTEGER, "$", 0, "RIGHT", 10.0, true, "NONE", null, ReportAggregateType.SUM),
+                                new ReportColumn("status", "Status", null, ReportValueFormat.TEXT, "$", null, "CENTER", 10.0, true, "NONE", null, ReportAggregateType.NONE)),
+                        false, false, true, Map.of()));
+
+        ReportSummaryBar summaryBar = new ReportSummaryBar(
+                true,
+                "FX Feed Bounds",
+                "BOTTOM",
+                true,
+                List.of(
+                        new ReportSummaryMetric("fx-kpi-cnt", "Quoted Pairs", "pair", ReportAggregateType.COUNT, ReportValueFormat.INTEGER, "$", 0, null, null, "#334155"),
+                        new ReportSummaryMetric("fx-kpi-min", "Min Rate", "rate", ReportAggregateType.MIN, ReportValueFormat.DECIMAL, "$", 4, null, null, "#059669"),
+                        new ReportSummaryMetric("fx-kpi-max", "Max Rate", "rate", ReportAggregateType.MAX, ReportValueFormat.DECIMAL, "$", 4, null, null, "#be123c")),
+                null);
+
+        return new ReportDefinition(
+                "fx-currency-exposure",
+                "Treasury FX & Dual-Currency Pricing",
+                "Programmatic FxRates plugin paired with EUR cross-source catalog conversion",
+                "Editorial serif MINIMAL-theme report backed by programmatic datasource 'prog:fx-rates', custom styled header/footer bands, Pie/Scatter/Bubble charts, and EUR View appendix.",
+                "prog:fx-rates",
+                "ExchangeRates",
+                Map.of(),
+                null,
+                new ReportPageSetup("LETTER", "PORTRAIT", 18.0, 16.0, 18.0, 16.0, "MINIMAL", "#334155", "SERIF"),
+                customHeader,
+                customFooter,
+                cols,
+                List.of(),
+                sections,
+                charts,
+                summaryBar,
+                Map.of("category", "Treasury"),
+                ts,
+                ts);
+    }
+
+    private static ReportDefinition buildPricingDistributionStatsReport(String ts) {
+        List<ReportColumn> cols = List.of(
+                new ReportColumn("sku", "SKU", null, ReportValueFormat.TEXT, "$", null, "LEFT", 14.0, true, "NONE", null, ReportAggregateType.COUNT),
+                new ReportColumn("name", "Product", null, ReportValueFormat.TEXT, "$", null, "LEFT", 28.0, true, "ASC", 1, ReportAggregateType.NONE),
+                new ReportColumn("category", "Category", null, ReportValueFormat.TEXT, "$", null, "LEFT", 16.0, true, "NONE", null, ReportAggregateType.NONE),
+                new ReportColumn("status", "Status", null, ReportValueFormat.TEXT, "$", null, "CENTER", 12.0, true, "NONE", null, ReportAggregateType.NONE),
+                new ReportColumn("price", "Unit Price", null, ReportValueFormat.CURRENCY, "$", 2, "RIGHT", 14.0, true, "NONE", null, ReportAggregateType.AVG),
+                new ReportColumn("stock", "Stock", null, ReportValueFormat.INTEGER, "$", 0, "RIGHT", 10.0, true, "NONE", null, ReportAggregateType.SUM),
+                new ReportColumn("lineValue", "Stock Value", "price * stock", ReportValueFormat.CURRENCY, "$", 2, "RIGHT", 16.0, true, "NONE", null, ReportAggregateType.SUM));
+
+        List<ReportBreakpoint> breakpoints = List.of(
+                new ReportBreakpoint(
+                        "bp-cat-summary-only",
+                        "category",
+                        "Category Summary",
+                        "ASC",
+                        true,
+                        "{{label}}: {{value}} ({{count}} qualifying SKUs)",
+                        true,
+                        "Summary — {{value}}",
+                        false,
+                        false,
+                        true,
+                        true,
+                        List.of(
+                                new ReportSummaryMetric("p-m-avg", "Avg Price", "price", ReportAggregateType.AVG, ReportValueFormat.CURRENCY, "$", 2, null, null, null),
+                                new ReportSummaryMetric("p-m-stk", "Units", "stock", ReportAggregateType.SUM, ReportValueFormat.INTEGER, "$", 0, null, null, null),
+                                new ReportSummaryMetric("p-m-val", "Total Value", "lineValue", ReportAggregateType.SUM, ReportValueFormat.CURRENCY, "$", 2, null, null, "#7c3aed")),
+                        null));
+
+        List<ReportChart> charts = List.of(
+                new ReportChart(
+                        "price-hist",
+                        "Unit Price Distribution Histogram",
+                        "Frequency across qualifying stock tiers",
+                        ReportChartType.HISTOGRAM,
+                        null, null, null,
+                        "sku", null, List.of("price"), null,
+                        ReportAggregateType.NONE,
+                        "Price Range ($)", "SKU Count", null,
+                        660, 340, false, false, List.of("#7c3aed"),
+                        null, null, Map.of()),
+                new ReportChart(
+                        "price-box",
+                        "Price Quartile Box Plot by Category",
+                        "Spread, median, and range comparison",
+                        ReportChartType.BOX,
+                        null, null, null,
+                        "category", null, List.of("price"), null,
+                        ReportAggregateType.NONE,
+                        "Category", "Unit Price ($)", null,
+                        660, 340, true, false, List.of("#2563eb", "#059669"),
+                        null, null, Map.of()));
+
+        List<ReportSection> sections = List.of(
+                new ReportSection(
+                        "sec-stat-banner",
+                        ReportSectionType.TITLE_BANNER,
+                        ReportSectionPlacement.REPORT_HEADER,
+                        "{{report.title}}",
+                        "{{report.subtitle}}",
+                        null, null, null, null, null,
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-stat-note",
+                        ReportSectionType.RICH_TEXT,
+                        ReportSectionPlacement.REPORT_HEADER,
+                        "Parameterized Statistical Digest (min_stock >= {{param.min_stock}})",
+                        "Demonstrates DISTINCT_COUNT, MIN, MAX, AVG & hideDetailRows summary mode",
+                        """
+                        Evaluated **{{rowCount}}** SKUs across **{{agg:DISTINCT_COUNT(category)}}** categories matching \
+                        `min_stock >= {{param.min_stock}}` (price range **{{agg:MIN(price)}}** to **{{agg:MAX(price)}}**, \
+                        average **{{agg:AVG(price)}}**).
+                        """,
+                        null, null, null, null,
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-stat-groups",
+                        ReportSectionType.DETAIL_TABLE,
+                        ReportSectionPlacement.BODY,
+                        "Category Summary Rollups (Detail Rows Hidden)",
+                        null, null, null, null, null, null,
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-stat-status-tbl",
+                        ReportSectionType.SUMMARY_TABLE,
+                        ReportSectionPlacement.BODY,
+                        "Stock Rollup by Status",
+                        null, null, null, null, null, "status",
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-stat-charts",
+                        ReportSectionType.CHART,
+                        ReportSectionPlacement.BODY,
+                        "Price Distribution Analytics",
+                        "Histogram & Box Plot",
+                        null, null, null, null, null,
+                        List.of("price-hist", "price-box"),
+                        List.of(), List.of(),
+                        false, false, true, Map.of("columns", 2)));
+
+        ReportSummaryBar summaryBar = new ReportSummaryBar(
+                true,
+                "Statistical Key Figures",
+                "TOP",
+                true,
+                List.of(
+                        new ReportSummaryMetric("st-cnt", "Matching SKUs", "sku", ReportAggregateType.COUNT, ReportValueFormat.INTEGER, "$", 0, null, null, "#7c3aed"),
+                        new ReportSummaryMetric("st-cats", "Categories", "category", ReportAggregateType.DISTINCT_COUNT, ReportValueFormat.INTEGER, "$", 0, null, null, "#2563eb"),
+                        new ReportSummaryMetric("st-min", "Min Price", "price", ReportAggregateType.MIN, ReportValueFormat.CURRENCY, "$", 2, null, null, "#059669"),
+                        new ReportSummaryMetric("st-max", "Max Price", "price", ReportAggregateType.MAX, ReportValueFormat.CURRENCY, "$", 2, null, null, "#dc2626")),
+                null);
+
+        return new ReportDefinition(
+                "pricing-distribution-stats",
+                "Pricing Statistical Digest (Parametric)",
+                "Parameterized View report with summary-only breakpoints, Histogram & Box Plot",
+                "Queries parameterized View 'inventory-stock-search' (default :min_stock=10), suppresses raw detail rows in favor of category rollups, and renders Histogram + Box Plot charts.",
+                DerivedDatasourceConfig.DATASOURCE_ID,
+                "inventory-stock-search",
+                Map.of("min_stock", "10"),
+                null,
+                new ReportPageSetup("A4", "LANDSCAPE", 14.0, 14.0, 14.0, 14.0, "EXECUTIVE", "#7c3aed", "SANS"),
+                ReportBand.defaultHeader(),
+                ReportBand.defaultFooter(),
+                cols,
+                breakpoints,
+                sections,
+                charts,
+                summaryBar,
+                Map.of("category", "Statistics"),
+                ts,
+                ts);
+    }
+
+    private static ReportDefinition buildSystemGovernanceCatalogReport(String ts) {
+        List<ReportColumn> cols = List.of(
+                new ReportColumn("id", "Datasource ID", null, ReportValueFormat.TEXT, "$", null, "LEFT", 24.0, true, "ASC", 1, ReportAggregateType.COUNT),
+                new ReportColumn("kind", "Provider Kind", null, ReportValueFormat.TEXT, "$", null, "CENTER", 16.0, true, "NONE", null, ReportAggregateType.NONE),
+                new ReportColumn("system", "System", null, ReportValueFormat.BOOLEAN, "$", null, "CENTER", 10.0, true, "NONE", null, ReportAggregateType.NONE),
+                new ReportColumn("readOnly", "Read-Only", null, ReportValueFormat.BOOLEAN, "$", null, "CENTER", 12.0, true, "NONE", null, ReportAggregateType.NONE),
+                new ReportColumn("supportsQuery", "SQL Query", null, ReportValueFormat.BOOLEAN, "$", null, "CENTER", 12.0, true, "NONE", null, ReportAggregateType.NONE),
+                new ReportColumn("details", "Details", null, ReportValueFormat.TEXT, "$", null, "LEFT", 26.0, true, "NONE", null, ReportAggregateType.NONE));
+
+        List<ReportBreakpoint> breakpoints = List.of(
+                new ReportBreakpoint(
+                        "bp-sys-kind",
+                        "kind",
+                        "Provider Kind",
+                        "ASC",
+                        true,
+                        "{{label}}: {{value}} ({{count}} registered)",
+                        true,
+                        "Count — {{value}}",
+                        false,
+                        false,
+                        true,
+                        false,
+                        List.of(new ReportSummaryMetric("sys-m-cnt", "Registered", "id", ReportAggregateType.COUNT, ReportValueFormat.INTEGER, "$", 0, null, null, "#475569")),
+                        null));
+
+        List<ReportChart> charts = List.of(
+                new ReportChart(
+                        "gov-donut",
+                        "Datasources by Provider Kind",
+                        "Active Cell registry composition",
+                        ReportChartType.DONUT,
+                        null, null, null,
+                        "kind", null, List.of("id"), null,
+                        ReportAggregateType.COUNT,
+                        null, null, null,
+                        640, 320, true, true, List.of("#1d4ed8", "#0f766e", "#7c3aed", "#d97706", "#be123c", "#0891b2"),
+                        null, null, Map.of()),
+                new ReportChart(
+                        "gov-hbar",
+                        "Provider Footprint Comparison",
+                        "Datasource count per engine provider",
+                        ReportChartType.HORIZONTAL_BAR,
+                        null, null, null,
+                        "kind", null, List.of("id"), null,
+                        ReportAggregateType.COUNT,
+                        "Datasources", "Kind", null,
+                        640, 320, false, true, List.of("#475569"),
+                        null, null, Map.of()));
+
+        List<ReportSection> sections = List.of(
+                new ReportSection(
+                        "sec-gov-banner",
+                        ReportSectionType.TITLE_BANNER,
+                        ReportSectionPlacement.REPORT_HEADER,
+                        "{{report.title}}",
+                        "{{report.subtitle}}",
+                        null, null, null, null, null,
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-gov-summary",
+                        ReportSectionType.SUMMARY_TABLE,
+                        ReportSectionPlacement.REPORT_HEADER,
+                        "Provider Kind Rollup",
+                        null, null, null, null, null, "kind",
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-gov-charts",
+                        ReportSectionType.CHART,
+                        ReportSectionPlacement.BODY,
+                        "Registry Composition Charts",
+                        null, null, null, null, null, null,
+                        List.of("gov-donut", "gov-hbar"),
+                        List.of(), List.of(),
+                        false, false, true, Map.of("columns", 2)),
+                new ReportSection(
+                        "sec-gov-detail",
+                        ReportSectionType.DETAIL_TABLE,
+                        ReportSectionPlacement.BODY,
+                        "Registered Datasources Inventory",
+                        null, null, null, null, null, null,
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-gov-break",
+                        ReportSectionType.PAGE_BREAK,
+                        ReportSectionPlacement.BODY,
+                        "Operational Work Notes & Git Commits",
+                        null, null, null, null, null, null,
+                        List.of(), List.of(), List.of(),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-gov-notes",
+                        ReportSectionType.SUB_DATASET_TABLE,
+                        ReportSectionPlacement.REPORT_FOOTER,
+                        "Operational Work Notes (prog:work-notes)",
+                        "Update-able programmatic datasource",
+                        null,
+                        "prog:work-notes",
+                        "WorkNotes",
+                        null, null, List.of(), List.of(),
+                        List.of(
+                                new ReportColumn("title", "Task Title", null, ReportValueFormat.TEXT, "$", null, "LEFT", 44.0, true, "NONE", null, ReportAggregateType.COUNT),
+                                new ReportColumn("owner", "Owner", null, ReportValueFormat.TEXT, "$", null, "CENTER", 18.0, true, "NONE", null, ReportAggregateType.NONE),
+                                new ReportColumn("priority", "Priority", null, ReportValueFormat.TEXT, "$", null, "CENTER", 18.0, true, "NONE", null, ReportAggregateType.NONE),
+                                new ReportColumn("completed", "Done", null, ReportValueFormat.BOOLEAN, "$", null, "CENTER", 20.0, true, "NONE", null, ReportAggregateType.NONE)),
+                        false, false, true, Map.of()),
+                new ReportSection(
+                        "sec-gov-git",
+                        ReportSectionType.SUB_DATASET_TABLE,
+                        ReportSectionPlacement.REPORT_FOOTER,
+                        "Cell Logic Git History (git:cell-logic)",
+                        "Version-controlled plugins & REST endpoints",
+                        null,
+                        "git:" + DEMO_REPO_NAME,
+                        "Commits",
+                        null, null, List.of(), List.of(),
+                        List.of(
+                                new ReportColumn("short_hash", "Commit", null, ReportValueFormat.TEXT, "$", null, "CENTER", 16.0, true, "NONE", null, ReportAggregateType.COUNT),
+                                new ReportColumn("author", "Author", null, ReportValueFormat.TEXT, "$", null, "LEFT", 22.0, true, "NONE", null, ReportAggregateType.NONE),
+                                new ReportColumn("timestamp", "Committed At", null, ReportValueFormat.TIMESTAMP, "$", null, "CENTER", 22.0, true, "NONE", null, ReportAggregateType.NONE),
+                                new ReportColumn("message", "Message", null, ReportValueFormat.TEXT, "$", null, "LEFT", 40.0, true, "NONE", null, ReportAggregateType.NONE)),
+                        false, false, true, Map.of()));
+
+        ReportSummaryBar summaryBar = new ReportSummaryBar(
+                true,
+                "Cell Governance Totals",
+                "BOTH",
+                true,
+                List.of(
+                        new ReportSummaryMetric("gov-kpi-ds", "Total Datasources", "id", ReportAggregateType.COUNT, ReportValueFormat.INTEGER, "$", 0, null, null, "#0f172a"),
+                        new ReportSummaryMetric("gov-kpi-kinds", "Provider Kinds", "kind", ReportAggregateType.DISTINCT_COUNT, ReportValueFormat.INTEGER, "$", 0, null, null, "#0284c7")),
+                null);
+
+        return new ReportDefinition(
+                "system-governance-catalog",
+                "Cell Governance & Audit Report",
+                "System registry inventory combined with programmatic Work Notes and Git commit log",
+                "Monospace CORPORATE-theme governance report inspecting cell:system/Datasources alongside prog:work-notes and git:cell-logic/Commits.",
+                SystemSchemas.SYSTEM_DATASOURCE_ID,
+                SystemSchemas.TABLE_DATASOURCES,
+                Map.of(),
+                null,
+                new ReportPageSetup("A4", "PORTRAIT", 15.0, 14.0, 15.0, 14.0, "CORPORATE", "#475569", "MONO"),
+                ReportBand.defaultHeader(),
+                ReportBand.defaultFooter(),
+                cols,
+                breakpoints,
+                sections,
+                charts,
+                summaryBar,
+                Map.of("category", "Governance"),
+                ts,
+                ts);
     }
 }

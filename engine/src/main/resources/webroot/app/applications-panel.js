@@ -18,6 +18,10 @@ function getFormList() {
     return state.cellInfo?.forms || [];
 }
 
+function getReportList() {
+    return state.cellInfo?.reports || [];
+}
+
 function setAppEditorError(msg) {
     if (!els.appEditorError) return;
     els.appEditorError.textContent = msg || "";
@@ -256,9 +260,10 @@ export function renderAppDetailView(appSummary) {
     }
     if (els.appDetailBadges) {
         els.appDetailBadges.innerHTML = "";
+        const hasReports = Array.isArray(appSummary.reportIds) && appSummary.reportIds.length > 0;
         const formOnlyBadge = document.createElement("span");
         formOnlyBadge.className = "ds-badge ok";
-        formOnlyBadge.textContent = "FORM-ONLY";
+        formOnlyBadge.textContent = hasReports ? "FORMS & REPORTS" : "FORM-ONLY";
         els.appDetailBadges.appendChild(formOnlyBadge);
 
         const roBadge = document.createElement("span");
@@ -310,6 +315,32 @@ export function renderAppDetailView(appSummary) {
         }
     }
 
+    if (els.appDetailReportsList) {
+        els.appDetailReportsList.innerHTML = "";
+        const reportIds = Array.isArray(appSummary.reportIds) ? appSummary.reportIds : [];
+        if (reportIds.length === 0) {
+            const none = document.createElement("span");
+            none.className = "form-hint";
+            none.textContent = "None included.";
+            els.appDetailReportsList.appendChild(none);
+        } else {
+            for (const rid of reportIds) {
+                const chip = document.createElement("button");
+                chip.type = "button";
+                chip.className = "table-chip";
+                const target = getReportList().find(r => String(r.id).toLowerCase() === String(rid).toLowerCase());
+                chip.textContent = target?.title && target.title !== rid ? `${target.title} (${rid})` : rid;
+                chip.title = `Open summary report '${rid}'`;
+                chip.addEventListener("click", () => {
+                    if (target && typeof appActions.openReportView === "function") {
+                        void appActions.openReportView(target);
+                    }
+                });
+                els.appDetailReportsList.appendChild(chip);
+            }
+        }
+    }
+
     renderReleaseHistoryList(els.appDetailReleasesList, appSummary.releases || []);
 
     if (els.appDetailDsLinks) {
@@ -317,9 +348,11 @@ export function renderAppDetailView(appSummary) {
         const entries = [
             { label: "applications / Applications", dsId: "applications", table: "Applications" },
             { label: "applications / Application_Forms", dsId: "applications", table: "Application_Forms" },
+            { label: "applications / Application_Reports", dsId: "applications", table: "Application_Reports" },
             { label: "applications / Application_Releases", dsId: "applications", table: "Application_Releases" },
             { label: `app:${appSummary.id} / Application`, dsId: `app:${appSummary.id}`, table: "Application" },
             { label: `app:${appSummary.id} / Forms`, dsId: `app:${appSummary.id}`, table: "Forms" },
+            { label: `app:${appSummary.id} / Reports`, dsId: `app:${appSummary.id}`, table: "Reports" },
             { label: `app:${appSummary.id} / Releases`, dsId: `app:${appSummary.id}`, table: "Releases" }
         ];
         for (const e of entries) {
@@ -409,6 +442,33 @@ export function openAppEditor(existingApp = null) {
             els.appEditorFormsList.appendChild(row);
         }
     }
+    if (els.appEditorReportsList) {
+        els.appEditorReportsList.innerHTML = "";
+        const reports = getReportList();
+        const selectedReports = new Set(
+            (isEdit && Array.isArray(existingApp.reportIds) ? existingApp.reportIds : [])
+                .map(s => String(s).toLowerCase())
+        );
+        if (reports.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "form-hint";
+            empty.textContent = "No summary reports exist in this Datasheet yet.";
+            els.appEditorReportsList.appendChild(empty);
+        } else {
+            for (const r of reports) {
+                const row = document.createElement("label");
+                row.className = "app-forms-check-item";
+                const cb = document.createElement("input");
+                cb.type = "checkbox";
+                cb.value = r.id;
+                cb.checked = selectedReports.has(String(r.id).toLowerCase());
+                const span = document.createElement("span");
+                span.textContent = r.title && r.title !== r.id ? `${r.title} (${r.id})` : r.id;
+                row.append(cb, span);
+                els.appEditorReportsList.appendChild(row);
+            }
+        }
+    }
     if (els.appEditorShowNav) {
         els.appEditorShowNav.checked = isEdit ? existingApp.showNavigation !== false : true;
     }
@@ -472,6 +532,8 @@ async function submitAppEditor() {
     if (!checkedForms.some(f => f.toLowerCase() === homeFormId.toLowerCase())) {
         checkedForms.unshift(homeFormId);
     }
+    const checkedReports = Array.from(els.appEditorReportsList?.querySelectorAll("input[type='checkbox']:checked") || [])
+        .map(cb => cb.value);
     const payload = {
         id: state.appEditingId || id,
         name: String(els.appEditorName?.value || "").trim() || (state.appEditingId || id),
@@ -480,6 +542,7 @@ async function submitAppEditor() {
         versionBumpMode: els.appEditorVersionBumpMode?.value || "manual",
         homeFormId,
         formIds: checkedForms,
+        reportIds: checkedReports,
         showNavigation: Boolean(els.appEditorShowNav?.checked),
         readOnly: Boolean(els.appEditorReadonly?.checked),
         properties: props,

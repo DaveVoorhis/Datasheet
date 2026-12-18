@@ -3,7 +3,11 @@ import { state } from "./state.js";
 import { confirmDestructiveAction, escapeHtml, parseCommaList, showBanner } from "./utils.js";
 import { apiJson } from "./api.js";
 import { canAddColumns, fullViewStateKey } from "./view-state.js";
-import { findColumnLookup } from "./grid-model.js";
+import {
+    findColumnLookup,
+    migrateGridPreferencesForTableRename,
+    renameColumnInGridPreferences
+} from "./grid-model.js";
 import { fetchLookupOptions } from "./grid-lookups.js";
 import { openSqlTable, reloadActiveViewRows } from "./views-loader.js";
 import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
@@ -969,6 +973,7 @@ export async function submitRenameTable() {
             return;
         }
         const finalName = res.data.tableName || newTableName;
+        migrateGridPreferencesForTableRename(id, table, finalName);
         if (oldViewKey && state.viewStates[oldViewKey]) {
             const wsId = state.cellInfo?.activeDatasheet?.id || "default";
             const newViewKey = `${wsId}::sql:${id}:${finalName}`;
@@ -1007,6 +1012,7 @@ export async function submitRenameColumn(oldName, newNameRaw) {
             setSchemaError(res.data?.error || `Rename column failed (${res.status})`);
             return;
         }
+        renameColumnInGridPreferences(oldName, newName);
         await reloadActiveViewRows();
         renderSchemaColumnsEditor();
         renderSchemaForeignKeys();

@@ -1,4 +1,22 @@
-import { readStorage, readStorageSet } from "./storage.js";
+import { readStorage, readStorageJson, readStorageSet } from "./storage.js";
+
+function loadPersistedColOrders() {
+    const raw = readStorageJson("datasheet.colOrders", {});
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        return {};
+    }
+    /** @type {Record<string, string[]>} */
+    const cleaned = {};
+    for (const [key, val] of Object.entries(raw)) {
+        const k = String(key ?? "").trim();
+        if (!k || !Array.isArray(val)) continue;
+        const uniqueCols = Array.from(new Set(val.map(v => String(v ?? "").trim()).filter(Boolean)));
+        if (uniqueCols.length > 0) {
+            cleaned[k] = uniqueCols;
+        }
+    }
+    return cleaned;
+}
 
 /** @type {import('./types.js').AppState} */
 export const state = {
@@ -24,7 +42,7 @@ export const state = {
     globalFilter: "",
     showFilterRow: true,
     colWidths: {}, // Record<viewKey, Record<colName, number>>
-    colOrders: {}, // Record<viewKey, string[]>
+    colOrders: loadPersistedColOrders(), // Record<viewKey, string[]>
     activeCell: null, // { rowIdx: number, colName: string, isNew?: boolean }
     selectedRowIdx: null,
     selectedRowPks: new Map(), // String(pk) -> pkVal

@@ -24,25 +24,40 @@ import {
     getRowKey,
     hasActiveFiltersOrSort,
     hasRowIdentity,
+    isColumnResizeActive,
     isEditableView,
     isNumericType,
     pruneSelectedRowPks,
     setActiveCell,
     setColWidth,
+    setColumnOrder,
     startColumnResize,
     toggleColumnSort,
     updateFilterBarControls,
     updateGridStats,
     updateRowSelectionControls
 } from "./grid-model.js";
+import { createColumnDragController, createColumnDragHandle } from "./grid-col-dnd.js";
 import {
     appendCellInputWithOptionalLookup,
     applyStringValueToCellInput,
     attachCellTextPopupButton,
     attachDatalistForLookup,
+    closeLookupDropdown,
     isStringAttributeColumn
 } from "./grid-lookups.js";
 import { commitDirtyEdits, deleteRow, renderPendingInsertRow, updateCommitButton } from "./grid-mutations.js";
+
+const mainGridColDnd = createColumnDragController({
+    getOrderedColNames: () => getOrderedColumns(state.schema).map(c => c.name),
+    getScrollContainer: () => els.gridContainer,
+    getLeftStickyWidth: () => parseInt(els.dataGrid?.style.getPropertyValue("--row-gutter-width") || "84", 10) || 84,
+    isResizeActive: isColumnResizeActive,
+    onDragStart: () => closeLookupDropdown(),
+    onReorder: (nextOrder) => {
+        setColumnOrder(nextOrder);
+    }
+});
 
 export function renderGrid() {
     const schema = state.schema;
@@ -85,10 +100,12 @@ export function renderGrid() {
         colElements.set(col.name, c);
     }
 
-    // 2. Table Header Row (with sort + column resizers)
+    // 2. Table Header Row (with sort + column resizers + drag-and-drop reorder)
+    mainGridColDnd.reset();
     els.gridHead.innerHTML = "";
     const trHead = document.createElement("tr");
     trHead.className = "header-row";
+    const canReorderCols = orderedColumns.length > 1;
 
     const thGutter = document.createElement("th");
     thGutter.className = "row-gutter-th";
@@ -141,7 +158,7 @@ export function renderGrid() {
         const nameSpan = document.createElement("span");
         nameSpan.className = "th-name";
         nameSpan.textContent = `${col.name}${col.primaryKey ? " (PK)" : ""}`;
-        nameSpan.title = `${col.name} (${displayType})${customDef?.description ? ` — ${customDef.description}` : ""} — Click to cycle sort (asc → desc → off); multiple columns stay active`;
+        nameSpan.title = `${col.name} (${displayType})${customDef?.description ? ` — ${customDef.description}` : ""} — Click to cycle sort (asc → desc → off); multiple columns stay active${canReorderCols ? "; drag header to reorder" : ""}`;
 
         const sortSpan = document.createElement("span");
         sortSpan.className = "sort-indicator";
@@ -161,7 +178,11 @@ export function renderGrid() {
             sortSpan.textContent = "⇅";
         }
 
-        titleRow.append(nameSpan, sortSpan);
+        if (canReorderCols) {
+            titleRow.append(createColumnDragHandle(col.name), nameSpan, sortSpan);
+        } else {
+            titleRow.append(nameSpan, sortSpan);
+        }
 
         const typeSpan = document.createElement("span");
         typeSpan.className = col.customType ? "col-type col-type-custom" : "col-type";
@@ -172,8 +193,19 @@ export function renderGrid() {
 
         const resizer = document.createElement("div");
         resizer.className = "col-resizer";
+        resizer.draggable = false;
         resizer.title = "Drag to resize column (double-click to reset)";
-        resizer.addEventListener("mousedown", (e) => startColumnResize(e, col.name, colElements.get(col.name), th));
+        resizer.addEventListener("dragstart", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+        });
+        resizer.addEventListener("mousedown", (e) => startColumnResize(
+            e,
+            col.name,
+            colElements.get(col.name),
+            th,
+            () => mainGridColDnd.suppressClickBriefly(150)
+        ));
         resizer.addEventListener("click", (e) => e.stopPropagation());
         resizer.addEventListener("dblclick", (e) => {
             e.stopPropagation();
@@ -183,7 +215,12 @@ export function renderGrid() {
         });
 
         th.append(titleRow, typeSpan, resizer);
-        th.addEventListener("click", () => toggleColumnSort(col.name));
+        mainGridColDnd.attachHeaderCell(th, col.name, { canReorder: canReorderCols });
+        th.addEventListener("click", (e) => {
+            if (e.target.closest(".col-resizer, .col-drag-handle")) return;
+            if (mainGridColDnd.shouldSuppressClick()) return;
+            toggleColumnSort(col.name);
+        });
         trHead.appendChild(th);
     }
 
@@ -287,6 +324,7 @@ export function renderGrid() {
                 thF.appendChild(fInput);
             }
             trFilter.appendChild(thF);
+            mainGridColDnd.attachFilterCell(thF, col.name, { canReorder: canReorderCols });
         }
 
         els.gridHead.appendChild(trFilter);

@@ -32,3 +32,22 @@ export function writeStorageSet(key, setVal) {
         // Ignore storage errors in restricted contexts
     }
 }
+
+export function readStorageJson(key, fallback) {
+    try {
+        const raw = window.localStorage.getItem(key);
+        if (!raw) return fallback;
+        const parsed = JSON.parse(raw);
+        return parsed === undefined ? fallback : parsed;
+    } catch {
+        return fallback;
+    }
+}
+
+export function writeStorageJson(key, value) {
+    try {
+        window.localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+        // Ignore storage errors in restricted contexts
+    }
+}

@@ -8,6 +8,7 @@ import {
     valueToFilterString
 } from "./filter-utils.js";
 import { state } from "./state.js";
+import { writeStorageJson } from "./storage.js";
 import {
     canInsertOrDeleteRows,
     formatCount,
@@ -51,9 +52,18 @@ export function isEditableView() {
     );
 }
 
+const COL_ORDERS_STORAGE_KEY = "datasheet.colOrders";
+const MAX_STORED_COL_ORDERS = 200;
+
+export function viewKeyFor(view = state.activeView, cellInfo = state.cellInfo) {
+    if (!view) return "";
+    const cellKey = cellInfo?.cellDataDir || cellInfo?.cellId || "local";
+    const wsId = cellInfo?.activeDatasheet?.id || "default";
+    return `${cellKey}::${wsId}::${view.kind}:${view.id}:${view.table}`;
+}
+
 export function activeViewKey() {
-    if (!state.activeView) return "";
-    return `${state.activeView.kind}:${state.activeView.id}:${state.activeView.table}`;
+    return viewKeyFor(state.activeView, state.cellInfo);
 }
 
 export {
@@ -117,12 +127,115 @@ export function getOrderedColumns(schema = state.schema) {
     return ordered;
 }
 
+export function persistColOrders() {
+    const keys = Object.keys(state.colOrders);
+    if (keys.length > MAX_STORED_COL_ORDERS) {
+        for (const k of keys.slice(0, keys.length - MAX_STORED_COL_ORDERS)) {
+            delete state.colOrders[k];
+        }
+    }
+    writeStorageJson(COL_ORDERS_STORAGE_KEY, state.colOrders);
+}
+
+export function isDefaultColumnOrder(names, schema = state.schema) {
+    const schemaCols = Array.isArray(schema?.columns) ? schema.columns.map(c => c.name) : [];
+    if (!Array.isArray(names) || names.length !== schemaCols.length) {
+        return false;
+    }
+    return names.every((n, i) => n === schemaCols[i]);
+}
+
+export function hasCustomColumnOrder(schema = state.schema) {
+    const ordered = getOrderedColumns(schema).map(c => c.name);
+    return ordered.length > 1 && !isDefaultColumnOrder(ordered, schema);
+}
+
+export function setColumnOrder(nextNames, { scrollToStart = false } = {}) {
+    const key = activeViewKey();
+    const schemaCols = Array.isArray(state.schema?.columns) ? state.schema.columns : [];
+    if (!key || schemaCols.length === 0) return false;
+
+    const validSet = new Set(schemaCols.map(c => c.name));
+    const normalized = [];
+    const seen = new Set();
+    if (Array.isArray(nextNames)) {
+        for (const name of nextNames) {
+            if (validSet.has(name) && !seen.has(name)) {
+                normalized.push(name);
+                seen.add(name);
+            }
+        }
+    }
+    for (const col of schemaCols) {
+        if (!seen.has(col.name)) {
+            normalized.push(col.name);
+            seen.add(col.name);
+        }
+    }
+
+    delete state.colOrders[key];
+    if (!isDefaultColumnOrder(normalized, state.schema)) {
+        state.colOrders[key] = normalized;
+    }
+    persistColOrders();
+
+    const prevScrollTop = els.gridContainer ? els.gridContainer.scrollTop : 0;
+    const prevScrollLeft = els.gridContainer ? els.gridContainer.scrollLeft : 0;
+    appActions.renderGrid();
+    if (els.gridContainer) {
+        els.gridContainer.scrollTop = prevScrollTop;
+        els.gridContainer.scrollLeft = scrollToStart ? 0 : prevScrollLeft;
+    }
+    return true;
+}
+
+export function resetColumnOrder() {
+    const key = activeViewKey();
+    if (!key) return;
+    delete state.colOrders[key];
+    persistColOrders();
+    const prevScrollTop = els.gridContainer ? els.gridContainer.scrollTop : 0;
+    appActions.renderGrid();
+    if (els.gridContainer) {
+        els.gridContainer.scrollTop = prevScrollTop;
+        els.gridContainer.scrollLeft = 0;
+    }
+}
+
+export function renameColumnInGridPreferences(oldColName, newColName) {
+    const key = activeViewKey();
+    if (!key || !oldColName || !newColName || oldColName === newColName) return;
+    if (Array.isArray(state.colOrders[key])) {
+        state.colOrders[key] = state.colOrders[key].map(n => (n === oldColName ? newColName : n));
+        persistColOrders();
+    }
+    if (state.colWidths[key] && Object.prototype.hasOwnProperty.call(state.colWidths[key], oldColName)) {
+        state.colWidths[key][newColName] = state.colWidths[key][oldColName];
+        delete state.colWidths[key][oldColName];
+    }
+}
+
+export function migrateGridPreferencesForTableRename(datasourceId, oldTable, newTable) {
+    const oldKey = viewKeyFor({ kind: "sql", id: datasourceId, table: oldTable });
+    const newKey = viewKeyFor({ kind: "sql", id: datasourceId, table: newTable });
+    if (!oldKey || !newKey || oldKey === newKey) return;
+    if (Array.isArray(state.colOrders[oldKey])) {
+        delete state.colOrders[newKey];
+        state.colOrders[newKey] = state.colOrders[oldKey];
+        delete state.colOrders[oldKey];
+        persistColOrders();
+    }
+    if (state.colWidths[oldKey]) {
+        state.colWidths[newKey] = state.colWidths[oldKey];
+        delete state.colWidths[oldKey];
+    }
+}
+
 export function arrangeColumnsBySortPrecedence() {
     if (!state.schema || !Array.isArray(state.schema.columns) || state.sortSpecs.length <= 1) {
         return;
     }
-    const key = activeViewKey();
-    if (!key) return;
+    if (!activeViewKey()) return;
     const currentOrdered = getOrderedColumns(state.schema);
     const currentNames = new Set(currentOrdered.map(c => c.name));
     const sortedNames = state.sortSpecs
@@ -132,11 +245,7 @@ export function arrangeColumnsBySortPrecedence() {
     const remainingNames = currentOrdered
         .filter(c => !sortedSet.has(c.name))
         .map(c => c.name);
-    state.colOrders[key] = [...sortedNames, ...remainingNames];
-    appActions.renderGrid();
-    if (els.gridContainer) {
-        els.gridContainer.scrollLeft = 0;
-    }
+    setColumnOrder([...sortedNames, ...remainingNames], { scrollToStart: true });
 }
 
 export function registerFileRowKeys(rows, rowKeys, append = false) {
@@ -265,6 +374,9 @@ export function updateFilterBarControls() {
     if (els.arrangeSortColsBtn) {
         const canArrange = state.sortSpecs.length > 1 && (state.schema?.columns?.length || 0) > 1;
         els.arrangeSortColsBtn.disabled = !canArrange;
+    }
+    if (els.resetColOrderBtn) {
+        els.resetColOrderBtn.classList.toggle("hidden", !hasCustomColumnOrder());
     }
 }
 
@@ -450,11 +562,22 @@ export function focusGridCell(rowIdx, colName) {
     }
 }
 
-export function startColumnResize(e, colName, colEl, thEl) {
+let columnResizeActive = false;
+
+export function isColumnResizeActive() {
+    return columnResizeActive;
+}
+
+export function startColumnResize(e, colName, colEl, thEl, onResizeEnd = null) {
     e.preventDefault();
     e.stopPropagation();
     const resizer = e.currentTarget;
     resizer.classList.add("resizing");
+    columnResizeActive = true;
+    const prevDraggable = Boolean(thEl?.draggable);
+    if (thEl) {
+        thEl.draggable = false;
+    }
     const startX = e.clientX;
     const startWidth = thEl.getBoundingClientRect().width;
 
@@ -464,14 +587,23 @@ export function startColumnResize(e, colName, colEl, thEl) {
         setColWidth(colName, nextWidth);
     };
 
-    const onUp = () => {
-        resizer.classList.remove("resizing");
+    const finish = () => {
         document.removeEventListener("mousemove", onMove);
-        document.removeEventListener("mouseup", onUp);
+        document.removeEventListener("mouseup", finish);
+        window.removeEventListener("blur", finish);
+        columnResizeActive = false;
+        if (thEl) {
+            thEl.draggable = prevDraggable;
+        }
+        resizer.classList.remove("resizing");
+        if (typeof onResizeEnd === "function") {
+            onResizeEnd();
+        }
     };
 
     document.addEventListener("mousemove", onMove);
-    document.addEventListener("mouseup", onUp);
+    document.addEventListener("mouseup", finish);
+    window.addEventListener("blur", finish);
 }
 
 export function findColumnLookup(colName) {

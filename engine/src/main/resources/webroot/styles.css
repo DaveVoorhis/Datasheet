@@ -983,9 +983,76 @@ body {
 }
 
 .th-name {
+    flex: 1;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.col-drag-handle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: var(--muted);
+    opacity: 0.35;
+    cursor: grab;
+    margin-left: -2px;
+    padding: 2px 1px;
+    transition: opacity 0.12s ease, color 0.12s ease;
+}
+
+.data-grid th.draggable-col:hover .col-drag-handle,
+.sql-result-grid thead th.draggable-col:hover .col-drag-handle {
+    opacity: 0.85;
+    color: var(--text-secondary);
+}
+
+.col-drag-handle:active {
+    cursor: grabbing;
+}
+
+.data-grid th.is-col-dragging,
+.sql-result-grid thead th.is-col-dragging {
+    opacity: 0.45;
+    background: rgba(var(--accent-rgb), 0.12);
+}
+
+.data-grid th.col-drop-before,
+.data-grid th.col-drop-after,
+.sql-result-grid thead th.col-drop-before,
+.sql-result-grid thead th.col-drop-after {
+    background: rgba(var(--accent-rgb), 0.14);
+}
+
+.data-grid th.col-drop-before::after,
+.data-grid th.col-drop-after::after,
+.sql-result-grid thead th.col-drop-before::after,
+.sql-result-grid thead th.col-drop-after::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 3px;
+    background: var(--accent);
+    pointer-events: none;
+    z-index: 5;
+}
+
+.data-grid th.col-drop-before::after,
+.sql-result-grid thead th.col-drop-before::after {
+    left: 0;
+}
+
+.data-grid th.col-drop-after::after,
+.sql-result-grid thead th.col-drop-after::after {
+    right: 0;
+}
+
+.data-grid tr.filter-row th.col-drop-before::after,
+.data-grid tr.filter-row th.col-drop-after::after {
+    opacity: 0.65;
 }
 
 .sort-indicator {
@@ -4811,6 +4878,16 @@ tr.virtual-spacer td {
 
 .sql-result-grid thead th.sql-res-sortable:hover {
     background: rgba(var(--accent-rgb), 0.1);
+}
+
+.sql-res-th-inner {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.sql-res-col-name {
+    white-space: nowrap;
 }
 
 .sql-result-grid thead th.row-num-col {

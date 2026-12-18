@@ -52,6 +52,7 @@ import {
     compareGridValues,
     isEditableView,
     matchesColumnFilter,
+    resetColumnOrder,
     selectAllVisibleRows,
     updateFilterBarControls,
     valueToFilterString
@@ -629,6 +630,9 @@ function wireGridBarEvents() {
     els.clearFiltersBtn.addEventListener("click", clearAllFilters);
     if (els.arrangeSortColsBtn) {
         els.arrangeSortColsBtn.addEventListener("click", arrangeColumnsBySortPrecedence);
+    }
+    if (els.resetColOrderBtn) {
+        els.resetColOrderBtn.addEventListener("click", resetColumnOrder);
     }
     if (els.selectAllRowsBtn) {
         els.selectAllRowsBtn.addEventListener("click", selectAllVisibleRows);

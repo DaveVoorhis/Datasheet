@@ -3763,6 +3763,215 @@ class WebUiPlaywrightTest {
         assertTrue(uiErrors.isEmpty(), "Unexpected browser errors: " + uiErrors);
     }
 
+    @Test
+    void reordersDatasheetColumnsByDragAndDropAndPersistsAcrossReload() {
+        Locator resetColsBtn = page.locator("#reset-col-order-btn");
+        assertThat(resetColsBtn).isHidden();
+
+        List<String> defaultHeaders = List.of("id (PK)", "sku", "name", "category", "price", "stock", "status");
+        assertEquals(defaultHeaders,
+                page.locator("#grid-head tr.header-row th.sortable-col .th-name").allInnerTexts());
+
+        // 1. Resize 'price' wider first so we can verify widths follow column across reorder
+        Locator priceHeader = page.locator("#grid-head tr.header-row th.sortable-col[data-col-name=\"price\"]");
+        Locator priceResizer = priceHeader.locator(".col-resizer");
+        BoundingBox resizerBox = requireBoundingBox(priceResizer);
+        double priceBeforeWidth = requireBoundingBox(priceHeader).width;
+        page.mouse().move(resizerBox.x + resizerBox.width / 2.0, resizerBox.y + resizerBox.height / 2.0);
+        page.mouse().down();
+        page.mouse().move(resizerBox.x + 70, resizerBox.y + resizerBox.height / 2.0);
+        page.mouse().up();
+        double priceResizedWidth = requireBoundingBox(priceHeader).width;
+        assertTrue(priceResizedWidth > priceBeforeWidth + 40,
+                "Expected price width to grow from " + priceBeforeWidth + " to > " + (priceBeforeWidth + 40) + ", got " + priceResizedWidth);
+
+        // 2. Stage an unsaved cell edit to ensure dirty edits survive column drag-and-drop
+        Locator firstStockInput = page.locator("#grid-body tr:not(.new-row)").first().locator("input[data-col-name=\"stock\"]");
+        String originalStock = firstStockInput.inputValue();
+        firstStockInput.fill("999");
+        assertThat(page.locator("#commit-btn")).hasText("Commit Changes (1)");
+
+        // 3. Drag 'price' before 'sku' (target left half)
+        Locator skuHeader = page.locator("#grid-head tr.header-row th.sortable-col[data-col-name=\"sku\"]");
+        BoundingBox priceBox = requireBoundingBox(priceHeader);
+        BoundingBox skuBox = requireBoundingBox(skuHeader);
+        priceHeader.dragTo(skuHeader, new Locator.DragToOptions()
+                .setSourcePosition(priceBox.width / 2.0, priceBox.height / 2.0)
+                .setTargetPosition(Math.max(8.0, skuBox.width * 0.2), skuBox.height / 2.0));
+
+        assertEquals(
+                List.of("id (PK)", "price", "sku", "name", "category", "stock", "status"),
+                page.locator("#grid-head tr.header-row th.sortable-col .th-name").allInnerTexts());
+        assertEquals(
+                List.of("Filter id", "Filter price", "Filter sku", "Filter name", "Filter category", "Filter stock", "Filter status"),
+                page.locator("#grid-head tr.filter-row input.col-filter-input").evaluateAll(
+                        "els => els.map(e => e.getAttribute('aria-label'))"));
+        assertEquals(
+                List.of("price", "sku", "name", "category", "stock", "status"),
+                page.locator("#grid-body tr:not(.new-row)").first().locator("input[data-col-name]").evaluateAll(
+                        "els => els.map(e => e.dataset.colName)"));
+        assertEquals(
+                List.of("id", "price", "sku", "name", "category", "stock", "status"),
+                page.locator("#grid-body tr.new-row").first().locator("input[data-col-name]").evaluateAll(
+                        "els => els.map(e => e.dataset.colName)"));
+
+        // Verify dirty edit survived and no accidental sort was triggered by the drag
+        // td indices: 0=gutter, 1=id(PK), 2=price, 3=sku, 4=name, 5=category, 6=stock, 7=status
+        Locator stockTdAfterMove = page.locator("#grid-body tr:not(.new-row)").first().locator("td").nth(6);
+        assertThat(stockTdAfterMove).hasClass(Pattern.compile(".*\\bdirty\\b.*"));
+        assertThat(stockTdAfterMove.locator("input[data-col-name=\"stock\"]")).hasValue("999");
+        assertThat(page.locator("#commit-btn")).hasText("Commit Changes (1)");
+        assertThat(page.locator("#grid-head tr.header-row th.is-sorted")).hasCount(0);
+
+        // Verify 'price' retained its resized width at its new position
+        double movedPriceWidth = requireBoundingBox(
+                page.locator("#grid-head tr.header-row th.sortable-col[data-col-name=\"price\"]")).width;
+        assertEquals(priceResizedWidth, movedPriceWidth, 2.0);
+        assertThat(resetColsBtn).isVisible();
+
+        // 4. Drag adjacent column 'sku' onto 'name' (center-to-center dragTo)
+        page.locator("#grid-head tr.header-row th.sortable-col[data-col-name=\"sku\"]")
+                .dragTo(page.locator("#grid-head tr.header-row th.sortable-col[data-col-name=\"name\"]"));
+        assertEquals(
+                List.of("id (PK)", "price", "name", "sku", "category", "stock", "status"),
+                page.locator("#grid-head tr.header-row th.sortable-col .th-name").allInnerTexts());
+
+        // 5. Drag 'id' onto right half of 'status' -> moves to the rightmost position
+        Locator idHeader = page.locator("#grid-head tr.header-row th.sortable-col[data-col-name=\"id\"]");
+        Locator statusHeader = page.locator("#grid-head tr.header-row th.sortable-col[data-col-name=\"status\"]");
+        BoundingBox idBox = requireBoundingBox(idHeader);
+        BoundingBox statusBox = requireBoundingBox(statusHeader);
+        idHeader.dragTo(statusHeader, new Locator.DragToOptions()
+                .setSourcePosition(idBox.width / 2.0, idBox.height / 2.0)
+                .setTargetPosition(statusBox.width - 8.0, statusBox.height / 2.0));
+
+        List<String> finalCustomHeaders = List.of("price", "name", "sku", "category", "stock", "status", "id (PK)");
+        assertEquals(finalCustomHeaders,
+                page.locator("#grid-head tr.header-row th.sortable-col .th-name").allInnerTexts());
+
+        // Discard pending edit cleanly
+        page.locator("#discard-btn").click();
+        assertThat(page.locator("#commit-btn")).hasText("Commit Changes (0)");
+        assertThat(page.locator("#grid-body tr:not(.new-row)").first().locator("input[data-col-name=\"stock\"]"))
+                .hasValue(originalStock);
+
+        // 6. Switch to another table (independent order) and back, then reload page -> order persists
+        page.locator(".nav-section-toggle[data-section-key=\"system\"]").click();
+        assertThat(page.locator("#system-nav")).isVisible();
+        page.locator("#system-nav .nav-item[data-nav-key=\"system:cell:system:Datasources\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("cell:system / Datasources");
+        assertThat(resetColsBtn).isHidden();
+
+        Response backResp = page.waitForResponse(
+                r -> r.url().contains("/last-view") && "PUT".equals(r.request().method()),
+                () -> page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Inventory\"]").click());
+        assertEquals(200, backResp.status());
+        assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
+        assertEquals(finalCustomHeaders,
+                page.locator("#grid-head tr.header-row th.sortable-col .th-name").allInnerTexts());
+        assertThat(resetColsBtn).isVisible();
+
+        page.reload();
+        assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
+        assertEquals(finalCustomHeaders,
+                page.locator("#grid-head tr.header-row th.sortable-col .th-name").allInnerTexts());
+        assertThat(resetColsBtn).isVisible();
+
+        // 7. Reset columns restores default order and persists across reload
+        resetColsBtn.click();
+        assertEquals(defaultHeaders,
+                page.locator("#grid-head tr.header-row th.sortable-col .th-name").allInnerTexts());
+        assertThat(resetColsBtn).isHidden();
+
+        page.reload();
+        assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
+        assertEquals(defaultHeaders,
+                page.locator("#grid-head tr.header-row th.sortable-col .th-name").allInnerTexts());
+        assertThat(resetColsBtn).isHidden();
+
+        // 8. Column resizer drag still resizes without reordering
+        Locator nameHeader = page.locator("#grid-head tr.header-row th.sortable-col[data-col-name=\"name\"]");
+        double nameBeforeWidth = requireBoundingBox(nameHeader).width;
+        BoundingBox nameResizerBox = requireBoundingBox(nameHeader.locator(".col-resizer"));
+        page.mouse().move(nameResizerBox.x + nameResizerBox.width / 2.0, nameResizerBox.y + nameResizerBox.height / 2.0);
+        page.mouse().down();
+        page.mouse().move(nameResizerBox.x + 60, nameResizerBox.y + nameResizerBox.height / 2.0);
+        page.mouse().up();
+        assertTrue(requireBoundingBox(nameHeader).width > nameBeforeWidth + 35);
+        assertEquals(defaultHeaders,
+                page.locator("#grid-head tr.header-row th.sortable-col .th-name").allInnerTexts());
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void reordersColumnsOnGridWithPinnedTryColumnAndSqlSessionResultGrid() {
+        // 1. Open Hosted Endpoints grid (has pinned '#' and 'Try' columns on the left)
+        page.locator("#endpoints-nav .nav-item").click();
+        assertThat(page.locator("#grid-title")).hasText("cell:system / Endpoints");
+        List<String> initialEndpointHeaders = page.locator("#grid-head tr.header-row th.sortable-col .th-name").allInnerTexts();
+        assertTrue(initialEndpointHeaders.size() >= 3);
+        List<String> initialEndpointCols = page.locator("#grid-head tr.header-row th.sortable-col")
+                .all().stream().map(el -> el.getAttribute("data-col-name")).toList();
+
+        String col0 = initialEndpointCols.get(0);
+        String col2 = initialEndpointCols.get(2);
+        Locator srcTh = page.locator("#grid-head tr.header-row th.sortable-col[data-col-name=\"" + col2 + "\"]");
+        Locator tgtTh = page.locator("#grid-head tr.header-row th.sortable-col[data-col-name=\"" + col0 + "\"]");
+        BoundingBox srcBox = requireBoundingBox(srcTh);
+        BoundingBox tgtBox = requireBoundingBox(tgtTh);
+        srcTh.dragTo(tgtTh, new Locator.DragToOptions()
+                .setSourcePosition(srcBox.width / 2.0, srcBox.height / 2.0)
+                .setTargetPosition(Math.max(8.0, tgtBox.width * 0.2), tgtBox.height / 2.0));
+
+        // '#' and 'Try' remain pinned at indices 0 and 1
+        assertThat(page.locator("#grid-head tr.header-row th").nth(0)).containsText("#");
+        assertThat(page.locator("#grid-head tr.header-row th").nth(1)).containsText("Try");
+        assertThat(page.locator("#grid-body tr:not(.new-row)").first().locator("td").nth(1).locator("button"))
+                .hasText("Try");
+
+        List<String> expectedEndpointCols = new ArrayList<>(initialEndpointCols);
+        expectedEndpointCols.remove(col2);
+        expectedEndpointCols.addFirst(col2);
+        assertEquals(expectedEndpointCols,
+                page.locator("#grid-head tr.header-row th.sortable-col")
+                        .all().stream().map(el -> el.getAttribute("data-col-name")).toList());
+        assertThat(page.locator("#reset-col-order-btn")).isVisible();
+        page.locator("#reset-col-order-btn").click();
+        assertThat(page.locator("#reset-col-order-btn")).isHidden();
+
+        // 2. Open SQL Session and reorder result grid columns by drag-and-drop
+        page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] button.sql-session-open-btn").click();
+        assertThat(page.locator("#sql-session-panel")).isVisible();
+        page.locator("#sql-session-editor").fill("SELECT sku, name, price FROM Inventory ORDER BY id");
+        page.locator("#sql-session-run-btn").click();
+
+        assertThat(page.locator("#sql-session-result-head th")).hasCount(4);
+        assertThat(page.locator("#sql-session-result-body tr")).hasCount(4);
+
+        Locator firstSqlRowTds = page.locator("#sql-session-result-body tr").first().locator("td");
+        String firstSku = firstSqlRowTds.nth(1).innerText();
+        String firstName = firstSqlRowTds.nth(2).innerText();
+        String firstPrice = firstSqlRowTds.nth(3).innerText();
+
+        Locator sqlPriceTh = page.locator("#sql-session-result-head th[data-col-name=\"price\"]");
+        Locator sqlSkuTh = page.locator("#sql-session-result-head th[data-col-name=\"sku\"]");
+        BoundingBox sqlPriceBox = requireBoundingBox(sqlPriceTh);
+        BoundingBox sqlSkuBox = requireBoundingBox(sqlSkuTh);
+        sqlPriceTh.dragTo(sqlSkuTh, new Locator.DragToOptions()
+                .setSourcePosition(sqlPriceBox.width / 2.0, sqlPriceBox.height / 2.0)
+                .setTargetPosition(Math.max(8.0, sqlSkuBox.width * 0.2), sqlSkuBox.height / 2.0));
+
+        assertEquals(
+                List.of("price", "sku", "name"),
+                page.locator("#sql-session-result-head th .sql-res-col-name").allInnerTexts());
+        assertThat(page.locator("#sql-session-result-body tr").first().locator("td").nth(1)).hasText(firstPrice);
+        assertThat(page.locator("#sql-session-result-body tr").first().locator("td").nth(2)).hasText(firstSku);
+        assertThat(page.locator("#sql-session-result-body tr").first().locator("td").nth(3)).hasText(firstName);
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
     private static BoundingBox requireBoundingBox(Locator locator) {
         BoundingBox box = locator.boundingBox();
         assertNotNull(box);

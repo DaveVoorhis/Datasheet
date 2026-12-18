@@ -199,6 +199,7 @@ export const els = {
     toggleFiltersBtn: document.getElementById("toggle-filters-btn"),
     clearFiltersBtn: document.getElementById("clear-filters-btn"),
     arrangeSortColsBtn: document.getElementById("arrange-sort-cols-btn"),
+    resetColOrderBtn: document.getElementById("reset-col-order-btn"),
     createFormFromGridBtn: document.getElementById("create-form-from-grid-btn"),
     createReportFromGridBtn: document.getElementById("create-report-from-grid-btn"),
     rowSelectionControls: document.getElementById("row-selection-controls"),

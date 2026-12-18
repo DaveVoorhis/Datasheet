@@ -4,10 +4,10 @@ import { state } from "./state.js";
 import {
     confirmDestructiveAction,
     copyText,
-    escapeHtml,
     formatApiErrorMessage,
     showBanner
 } from "./utils.js";
+import { createColumnDragController, createColumnDragHandle } from "./grid-col-dnd.js";
 import { apiJson } from "./api.js";
 import { reloadActiveViewRows } from "./views-loader.js";
 import { loadCellInfo } from "./sidebar.js";
@@ -26,6 +26,8 @@ export const sqlSessionState = {
     sortCol: null,
     /** @type {"asc"|"desc"|null} */
     sortDir: null,
+    /** @type {string[]|null} */
+    colOrder: null,
     filterText: "",
     executing: false,
     dataChangedSinceOpen: false
@@ -37,6 +39,7 @@ export function resetSqlSessionCache() {
     sqlSessionState.selectedStmtIdx = 0;
     sqlSessionState.sortCol = null;
     sqlSessionState.sortDir = null;
+    sqlSessionState.colOrder = null;
     sqlSessionState.filterText = "";
     sqlSessionState.dataChangedSinceOpen = false;
     if (els.sqlSessionPanel && !els.sqlSessionPanel.classList.contains("hidden")) {
@@ -221,7 +224,55 @@ export function getActiveSqlStatementResult() {
     return resp.results[idx];
 }
 
+export function getOrderedSqlResultColumns(stmt) {
+    const cols = Array.isArray(stmt?.columns) ? stmt.columns : [];
+    const colTypes = Array.isArray(stmt?.columnTypes) ? stmt.columnTypes : [];
+    const descriptors = cols.map((name, idx) => ({
+        name,
+        type: colTypes[idx] || ""
+    }));
+    const savedOrder = sqlSessionState.colOrder;
+    if (!Array.isArray(savedOrder) || savedOrder.length === 0 || new Set(cols).size !== cols.length) {
+        return descriptors;
+    }
+    const byName = new Map(descriptors.map(d => [d.name, d]));
+    const ordered = [];
+    const seen = new Set();
+    for (const name of savedOrder) {
+        const item = byName.get(name);
+        if (item && !seen.has(name)) {
+            ordered.push(item);
+            seen.add(name);
+        }
+    }
+    for (const item of descriptors) {
+        if (!seen.has(item.name)) {
+            ordered.push(item);
+            seen.add(item.name);
+        }
+    }
+    return ordered;
+}
+
+const sqlResultColDnd = createColumnDragController({
+    getOrderedColNames: () => getOrderedSqlResultColumns(getActiveSqlStatementResult()).map(c => c.name),
+    getScrollContainer: () => els.sqlSessionGridContainer,
+    getLeftStickyWidth: () => 54,
+    onReorder: (nextOrder) => {
+        const container = els.sqlSessionGridContainer;
+        const prevLeft = container ? container.scrollLeft : 0;
+        const prevTop = container ? container.scrollTop : 0;
+        sqlSessionState.colOrder = nextOrder;
+        renderActiveSqlStatementResult();
+        if (container) {
+            container.scrollLeft = prevLeft;
+            container.scrollTop = prevTop;
+        }
+    }
+});
+
 export function renderActiveSqlStatementResult() {
+    sqlResultColDnd.reset();
     const stmt = getActiveSqlStatementResult();
     if (!stmt) {
         if (els.sqlSessionStmtTabs) els.sqlSessionStmtTabs.classList.add("hidden");
@@ -247,6 +298,7 @@ export function renderActiveSqlStatementResult() {
                     sqlSessionState.selectedStmtIdx = idx;
                     sqlSessionState.sortCol = null;
                     sqlSessionState.sortDir = null;
+                    sqlSessionState.colOrder = null;
                     renderActiveSqlStatementResult();
                 });
                 els.sqlSessionStmtTabs.appendChild(tab);
@@ -273,6 +325,8 @@ export function renderActiveSqlStatementResult() {
 
     const cols = stmt.columns || [];
     const colTypes = stmt.columnTypes || [];
+    const orderedCols = getOrderedSqlResultColumns(stmt);
+    const canReorder = orderedCols.length > 1 && new Set(cols).size === cols.length;
     const rawRows = stmt.rows || [];
     const needle = sqlSessionState.filterText.trim().toLowerCase();
 
@@ -307,15 +361,34 @@ export function renderActiveSqlStatementResult() {
         numTh.textContent = "#";
         tr.appendChild(numTh);
 
-        cols.forEach((col, i) => {
+        orderedCols.forEach((colDesc) => {
+            const col = colDesc.name;
+            const cType = colDesc.type;
             const th = document.createElement("th");
             th.className = "sql-res-sortable";
+            const inner = document.createElement("div");
+            inner.className = "sql-res-th-inner";
+            if (canReorder) {
+                inner.appendChild(createColumnDragHandle(col));
+            }
+            const nameSpan = document.createElement("span");
+            nameSpan.className = "sql-res-col-name";
             const sortGlyph = sqlSessionState.sortCol === col
                 ? (sqlSessionState.sortDir === "desc" ? " ▼" : " ▲")
                 : "";
-            const cType = colTypes[i] || "";
-            th.innerHTML = `<span>${escapeHtml(col)}${escapeHtml(sortGlyph)}</span>${cType ? ` <span class="col-type">${escapeHtml(cType)}</span>` : ""}`;
-            th.addEventListener("click", () => {
+            nameSpan.textContent = `${col}${sortGlyph}`;
+            inner.appendChild(nameSpan);
+            th.appendChild(inner);
+            if (cType) {
+                const typeSpan = document.createElement("span");
+                typeSpan.className = "col-type";
+                typeSpan.textContent = cType;
+                th.appendChild(typeSpan);
+            }
+            sqlResultColDnd.attachHeaderCell(th, col, { canReorder });
+            th.addEventListener("click", (e) => {
+                if (e.target.closest(".col-drag-handle")) return;
+                if (sqlResultColDnd.shouldSuppressClick()) return;
                 if (sqlSessionState.sortCol !== col) {
                     sqlSessionState.sortCol = col;
                     sqlSessionState.sortDir = "asc";
@@ -350,7 +423,7 @@ export function renderActiveSqlStatementResult() {
             numTd.className = "row-num-cell";
             numTd.textContent = String(rIdx + 1);
             tr.appendChild(numTd);
-            for (const col of cols) {
+            for (const { name: col } of orderedCols) {
                 const td = document.createElement("td");
                 const val = row[col];
                 if (val === null || val === undefined) {
@@ -479,6 +552,7 @@ export async function executeSqlSessionQuery({ selectionOnly = false } = {}) {
         sqlSessionState.lastResponse = data;
         sqlSessionState.sortCol = null;
         sqlSessionState.sortDir = null;
+        sqlSessionState.colOrder = null;
         const results = data.results || [];
         let defaultIdx = results.length - 1;
         for (let i = results.length - 1; i >= 0; i--) {
@@ -590,6 +664,7 @@ export function wireSqlSessionsEvents() {
             sqlSessionState.lastResponse = null;
             sqlSessionState.sortCol = null;
             sqlSessionState.sortDir = null;
+            sqlSessionState.colOrder = null;
             renderSqlSessionTablesStrip(nextDb);
             renderSqlSessionHistorySelect(nextDb);
             setSqlSessionStatus("", "");
@@ -620,7 +695,7 @@ export function wireSqlSessionsEvents() {
         els.sqlSessionCopyCsvBtn.addEventListener("click", async () => {
             const stmt = getActiveSqlStatementResult();
             if (!stmt || stmt.kind !== "RESULT_SET") return;
-            const cols = stmt.columns || [];
+            const cols = getOrderedSqlResultColumns(stmt).map(c => c.name);
             const rows = stmt.rows || [];
             const escCsv = (v) => {
                 const s = formatSqlResultCellValue(v);

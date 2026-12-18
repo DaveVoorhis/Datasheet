@@ -64,6 +64,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -134,7 +135,8 @@ public class DatasheetManager {
     private volatile String activeCreatedAt = Instant.now().toString();
     private final List<DatasourceRenameRecord> activeRenames = new ArrayList<>();
 
-    public synchronized void initializeOnStartup(String runtimeMode) throws Exception {
+    public synchronized void initializeOnStartup(String runtimeMode, Consumer<String> progressReporter) throws Exception {
+        reportProgress(progressReporter, "Preparing workspace directory…");
         Path dsRoot = datasheetsRoot();
         Files.createDirectories(dsRoot);
         migrateLegacyFlatManifests();
@@ -147,6 +149,7 @@ public class DatasheetManager {
                         ? DEFAULT_DATASHEET_ID
                         : existingIds.getFirst();
             }
+            reportProgress(progressReporter, "Opening workspace '" + targetId + "'…");
             DatasheetManifest manifest = readManifestFile(targetId);
             hydrateManifest(manifest);
             if (config.bootstrapDemo()
@@ -154,6 +157,7 @@ public class DatasheetManager {
                     && "Inventory & Finance Demo".equals(manifest.name())) {
                 boolean changed = false;
                 if (reportService != null && reportService.listReports().isEmpty()) {
+                    reportProgress(progressReporter, "Seeding demo reports…");
                     int seededReports = DemoBootstrapper.seedDemoReports(reportService);
                     if (seededReports > 0) {
                         changed = true;
@@ -165,6 +169,7 @@ public class DatasheetManager {
                         && applicationService.listApplications().isEmpty()
                         && formCatalog != null
                         && !formCatalog.listForms().isEmpty()) {
+                    reportProgress(progressReporter, "Seeding demo applications…");
                     int seeded = DemoBootstrapper.seedDemoApplications(applicationService);
                     if (seeded > 0) {
                         changed = true;
@@ -186,6 +191,7 @@ public class DatasheetManager {
         applyDatasheetPaths(defaultDir);
 
         if (config.bootstrapDemo()) {
+            reportProgress(progressReporter, "Creating demo databases and repositories…");
             DemoBootstrapper.bootstrap(new DemoBootstrapper.BootstrapContext(
                     defaultDir,
                     config.cellId(),
@@ -201,8 +207,10 @@ public class DatasheetManager {
                     hookRegistry,
                     manifestLoader,
                     runtimeMode));
+            reportProgress(progressReporter, "Creating demo types and forms…");
             DemoBootstrapper.seedDemoTypes(typeService);
             DemoBootstrapper.seedDemoForms(formService, runtimeMode);
+            reportProgress(progressReporter, "Creating demo reports and applications…");
             DemoBootstrapper.seedDemoReports(reportService);
             DemoBootstrapper.seedDemoApplications(applicationService);
             this.activeId = DEFAULT_DATASHEET_ID;
@@ -213,6 +221,7 @@ public class DatasheetManager {
             persistActive();
             writeActiveIdPointer(DEFAULT_DATASHEET_ID);
         } else {
+            reportProgress(progressReporter, "Initializing empty workspace…");
             this.activeId = DEFAULT_DATASHEET_ID;
             this.activeName = "Default Datasheet";
             this.activeDescription = "Blank workspace datasheet";
@@ -221,6 +230,12 @@ public class DatasheetManager {
             manifestLoader.loadAllRepos();
             persistActive();
             writeActiveIdPointer(DEFAULT_DATASHEET_ID);
+        }
+    }
+
+    private static void reportProgress(Consumer<String> reporter, String message) {
+        if (reporter != null && message != null && !message.isBlank()) {
+            reporter.accept(message);
         }
     }
 

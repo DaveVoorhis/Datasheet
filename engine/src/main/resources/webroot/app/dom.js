@@ -131,6 +131,8 @@ export const els = {
     appEditorPwaThemeColor: document.getElementById("app-editor-pwa-theme-color"),
     appEditorPwaBgAuto: document.getElementById("app-editor-pwa-bg-auto"),
     appEditorPwaBgColor: document.getElementById("app-editor-pwa-bg-color"),
+    appEditorSplashEnabled: document.getElementById("app-editor-splash-enabled"),
+    appEditorSplashMessage: document.getElementById("app-editor-splash-message"),
     appEditorProps: document.getElementById("app-editor-props"),
     appEditorError: document.getElementById("app-editor-error"),
     appEditorDeleteBtn: document.getElementById("app-editor-delete-btn"),

@@ -1065,76 +1065,109 @@ function applyAppIconBranding(app) {
     }
 }
 
+let appBootSplashDismissed = false;
+
+function updateAppBootSplash(text) {
+    const el = document.getElementById("app-boot-splash-subtitle");
+    if (el && text) {
+        el.textContent = text;
+    }
+}
+
+function dismissAppBootSplash() {
+    if (appBootSplashDismissed) return;
+    appBootSplashDismissed = true;
+    const splash = document.getElementById("app-boot-splash");
+    if (!splash) return;
+    splash.style.pointerEvents = "none";
+    splash.dataset.fading = "true";
+    splash.setAttribute("aria-hidden", "true");
+    window.setTimeout(() => {
+        splash.classList.add("hidden");
+    }, 170);
+}
+
+window.addEventListener("error", () => dismissAppBootSplash(), { once: true });
+window.addEventListener("unhandledrejection", () => dismissAppBootSplash(), { once: true });
+
 async function loadAndBootApplication() {
-    const iamRes = await apiJson("/api/v1/iam/status", {
-        actionLabel: "Check IAM status",
-        skipDisconnectModal: true,
-        skipAuthPrompt: true
-    });
-    if (iamRes.ok && iamRes.data) {
-        if (els.authBtn) {
-            els.authBtn.classList.toggle("hidden", !iamRes.data.authEnabled);
-            els.authBtn.textContent = iamRes.data.authenticated ? iamRes.data.subject || "Signed In" : "Sign In";
+    try {
+        updateAppBootSplash("Connecting to application server…");
+        const iamRes = await apiJson("/api/v1/iam/status", {
+            actionLabel: "Check IAM status",
+            skipDisconnectModal: true,
+            skipAuthPrompt: true
+        });
+        if (iamRes.ok && iamRes.data) {
+            if (els.authBtn) {
+                els.authBtn.classList.toggle("hidden", !iamRes.data.authEnabled);
+                els.authBtn.textContent = iamRes.data.authenticated ? iamRes.data.subject || "Signed In" : "Sign In";
+            }
+            if (iamRes.data.authEnabled && !iamRes.data.authenticated) {
+                dismissAppBootSplash();
+                openAuthModal("Please provide a valid Bearer JWT token to open this application.");
+                return;
+            }
         }
-        if (iamRes.data.authEnabled && !iamRes.data.authenticated) {
-            openAuthModal("Please provide a valid Bearer JWT token to open this application.");
+
+        resolvedAppId = await resolveTargetAppId();
+        if (!resolvedAppId) {
+            if (els.title) els.title.textContent = "Application Not Specified";
+            showBanner("error", "No application ID was provided in the URL (/apps/<appId>) and standalone mode is not active.");
             return;
         }
-    }
 
-    resolvedAppId = await resolveTargetAppId();
-    if (!resolvedAppId) {
-        if (els.title) els.title.textContent = "Application Not Specified";
-        showBanner("error", "No application ID was provided in the URL (/apps/<appId>) and standalone mode is not active.");
-        return;
-    }
-
-    const res = await apiJson(`/api/v1/applications/${encodeURIComponent(resolvedAppId)}/runtime`, {
-        actionLabel: `Load application ${resolvedAppId}`
-    });
-    if (!res.ok) {
-        if (!res.networkError) {
-            if (els.title) els.title.textContent = "Failed to Load Application";
-            showBanner("error", formatApiErrorMessage(res.data, res.status));
+        updateAppBootSplash("Loading application definition…");
+        const res = await apiJson(`/api/v1/applications/${encodeURIComponent(resolvedAppId)}/runtime`, {
+            actionLabel: `Load application ${resolvedAppId}`
+        });
+        if (!res.ok) {
+            if (!res.networkError) {
+                if (els.title) els.title.textContent = "Failed to Load Application";
+                showBanner("error", formatApiErrorMessage(res.data, res.status));
+            }
+            return;
         }
-        return;
-    }
 
-    runtimeData = res.data;
-    const app = runtimeData.application;
-    document.title = app?.name || app?.id || "Datasheet Application";
-    applyAppIconBranding(app);
-    pwaController?.setAppName(app?.name || app?.id || resolvedAppId);
-    if (pwaController && !(document.documentElement?.dataset?.pwaSwUrl)) {
-        const useRootScope = isRootScopeMode();
-        const encodedId = encodeURIComponent(app?.id || resolvedAppId);
-        const swUrl = useRootScope ? "/sw.js" : `/apps/${encodedId}/sw.js`;
-        const swScope = useRootScope ? "/" : `/apps/${encodedId}`;
-        void pwaController.registerServiceWorker(swUrl, swScope);
-    }
-    if (els.title) els.title.textContent = app?.name || app?.id || resolvedAppId;
-    if (els.version) {
-        els.version.textContent = app?.version ? `v${app.version}` : "";
-        els.version.classList.toggle("hidden", !app?.version);
-    }
-    if (els.readOnlyBadge) {
-        els.readOnlyBadge.classList.toggle("hidden", !app?.readOnly);
-    }
-    if (els.subtitle) {
-        els.subtitle.textContent = app?.description || "";
-        els.subtitle.classList.toggle("hidden", !app?.description);
-    }
+        runtimeData = res.data;
+        const app = runtimeData.application;
+        document.title = app?.name || app?.id || "Datasheet Application";
+        applyAppIconBranding(app);
+        pwaController?.setAppName(app?.name || app?.id || resolvedAppId);
+        if (pwaController && !(document.documentElement?.dataset?.pwaSwUrl)) {
+            const useRootScope = isRootScopeMode();
+            const encodedId = encodeURIComponent(app?.id || resolvedAppId);
+            const swUrl = useRootScope ? "/sw.js" : `/apps/${encodedId}/sw.js`;
+            const swScope = useRootScope ? "/" : `/apps/${encodedId}`;
+            void pwaController.registerServiceWorker(swUrl, swScope);
+        }
+        if (els.title) els.title.textContent = app?.name || app?.id || resolvedAppId;
+        if (els.version) {
+            els.version.textContent = app?.version ? `v${app.version}` : "";
+            els.version.classList.toggle("hidden", !app?.version);
+        }
+        if (els.readOnlyBadge) {
+            els.readOnlyBadge.classList.toggle("hidden", !app?.readOnly);
+        }
+        if (els.subtitle) {
+            els.subtitle.textContent = app?.description || "";
+            els.subtitle.classList.toggle("hidden", !app?.description);
+        }
 
-    renderNavBar();
+        renderNavBar();
+        updateAppBootSplash("Opening initial view…");
 
-    const initialTarget = parseRouteTargetFromLocation();
-    navHistory.length = 0;
-    if (initialTarget?.kind === "report" && isReportAllowed(initialTarget.id)) {
-        await openAppReport(initialTarget.id, { pushHistory: true, replaceUrl: true });
-    } else if (initialTarget?.kind === "form" && isFormAllowed(initialTarget.id)) {
-        await openAppForm(initialTarget.id, { pushHistory: true, replaceUrl: true });
-    } else {
-        await openAppForm(runtimeData.homeFormId, { pushHistory: true, replaceUrl: true });
+        const initialTarget = parseRouteTargetFromLocation();
+        navHistory.length = 0;
+        if (initialTarget?.kind === "report" && isReportAllowed(initialTarget.id)) {
+            await openAppReport(initialTarget.id, { pushHistory: true, replaceUrl: true });
+        } else if (initialTarget?.kind === "form" && isFormAllowed(initialTarget.id)) {
+            await openAppForm(initialTarget.id, { pushHistory: true, replaceUrl: true });
+        } else {
+            await openAppForm(runtimeData.homeFormId, { pushHistory: true, replaceUrl: true });
+        }
+    } finally {
+        dismissAppBootSplash();
     }
 }
 

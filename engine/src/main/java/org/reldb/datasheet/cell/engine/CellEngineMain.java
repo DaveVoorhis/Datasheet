@@ -1,5 +1,6 @@
 package org.reldb.datasheet.cell.engine;
 
+import org.reldb.datasheet.cell.engine.app.SplashSupport;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
 import org.reldb.datasheet.cell.engine.mcp.McpStdioTransport;
 import org.reldb.datasheet.cell.sdk.SdkVersion;
@@ -12,9 +13,11 @@ import java.awt.desktop.AppReopenedListener;
 import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -52,6 +55,7 @@ public final class CellEngineMain {
         boolean stdioMode = isStdioMode(args, env);
         boolean daemonMode = isDaemonMode(args, env);
         boolean openBrowser = !stdioMode && shouldOpenBrowser(args, env);
+        boolean splashEnabled = isSplashEnabled(args, env, sysProps);
 
         InputStream protocolIn = System.in;
         PrintStream protocolOut = System.out;
@@ -68,12 +72,12 @@ public final class CellEngineMain {
         }
 
         Path seedDir = CellConfig.resolveSeedDir(args, env, sysProps);
-        if (seedDir != null) {
-            SeedDataInitializer.seedIfNeeded(config.dataDir(), seedDir);
-        }
         Path deployAppPath = CellConfig.resolveDeployAppPath(args, env, sysProps);
 
         if (stdioMode) {
+            if (seedDir != null) {
+                SeedDataInitializer.seedIfNeeded(config.dataDir(), seedDir);
+            }
             try (CellEngineServer server = new CellEngineServer(config)) {
                 server.setStartupDeployAppPath(deployAppPath);
                 server.start();
@@ -82,29 +86,33 @@ public final class CellEngineMain {
             return false;
         }
 
+        if (!splashEnabled) {
+            if (seedDir != null) {
+                SeedDataInitializer.seedIfNeeded(config.dataDir(), seedDir);
+            }
+            return runDirect(config, deployAppPath, daemonMode, openBrowser, log);
+        }
+
+        return runWithSplash(config, seedDir, deployAppPath, daemonMode, openBrowser, sysProps, log);
+    }
+
+    private static boolean runDirect(
+            CellConfig config,
+            Path deployAppPath,
+            boolean daemonMode,
+            boolean openBrowser,
+            Logger log) throws Exception {
         CountDownLatch shutdownLatch = new CountDownLatch(1);
         CountDownLatch closedLatch = new CountDownLatch(1);
         AtomicBoolean shutdownInitiatedByHook = new AtomicBoolean(false);
         try (CellEngineServer server = new CellEngineServer(config)) {
             server.setStartupDeployAppPath(deployAppPath);
-            CellConfig finalConfig = config;
-            Thread shutdownHook = new Thread(() -> {
-                shutdownInitiatedByHook.set(true);
-                log.info("Shutting down Datasheet Cell Engine '{}'...", finalConfig.cellId());
-                shutdownLatch.countDown();
-                try {
-                    if (!closedLatch.await(15, java.util.concurrent.TimeUnit.SECONDS)) {
-                        log.warn("Timed out waiting for Datasheet Cell Engine '{}' to finish shutting down", finalConfig.cellId());
-                    }
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-            }, "cell-engine-shutdown");
+            Thread shutdownHook = createShutdownHook(config, shutdownLatch, closedLatch, shutdownInitiatedByHook, log);
             Runtime.getRuntime().addShutdownHook(shutdownHook);
 
             if (!daemonMode) {
                 server.setOnAllFrontendsClosed(() -> {
-                    log.info("Frontend closed; shutting down Datasheet Cell Engine '{}'...", finalConfig.cellId());
+                    log.info("Frontend closed; shutting down Datasheet Cell Engine '{}'...", config.cellId());
                     shutdownLatch.countDown();
                 });
             }
@@ -117,16 +125,145 @@ public final class CellEngineMain {
                 }
                 shutdownLatch.await();
             } finally {
-                try {
-                    Runtime.getRuntime().removeShutdownHook(shutdownHook);
-                } catch (IllegalStateException ignored) {
-                    // JVM shutdown already in progress.
-                }
+                removeShutdownHookQuietly(shutdownHook);
             }
         } finally {
             closedLatch.countDown();
         }
         return shutdownInitiatedByHook.get();
+    }
+
+    private static boolean runWithSplash(
+            CellConfig config,
+            Path seedDir,
+            Path deployAppPath,
+            boolean daemonMode,
+            boolean openBrowser,
+            Properties sysProps,
+            Logger log) throws Exception {
+        SplashSupport.SplashConfig branding = SplashSupport.resolvePreStartup(config, seedDir, sysProps);
+        boolean firstLaunch = StartupProgress.detectFirstLaunch(config.dataDir());
+        StartupProgress progress = new StartupProgress(firstLaunch, branding.message());
+
+        CountDownLatch shutdownLatch = new CountDownLatch(1);
+        CountDownLatch closedLatch = new CountDownLatch(1);
+        AtomicBoolean shutdownInitiatedByHook = new AtomicBoolean(false);
+        Thread shutdownHook = createShutdownHook(config, shutdownLatch, closedLatch, shutdownInitiatedByHook, log);
+        Runtime.getRuntime().addShutdownHook(shutdownHook);
+
+        CellEngineServer server = null;
+        try (DesktopSplashController desktopSplash = DesktopSplashController.attach(
+                branding, progress, openBrowser && branding.enabled());
+             EarlyStartupHttpHost earlyHost = new EarlyStartupHttpHost(
+                     branding, progress, desktopSplash::markBrowserConnected)) {
+            try {
+                earlyHost.start(config.host(), config.port());
+            } catch (Exception bindErr) {
+                progress.markFailed(bindErr.getMessage());
+                desktopSplash.showStartupError(
+                        branding.title() + " — Startup Error",
+                        "Unable to start local server on port " + config.port() + ": " + bindErr.getMessage(),
+                        openBrowser);
+                throw bindErr;
+            }
+
+            if (openBrowser) {
+                progress.update(StartupProgress.Phase.OPENING_BROWSER, "Opening browser…", 12);
+                BrowserLauncher.openAsync(earlyHost.getSelfUrl());
+                desktopSplash.scheduleAutoDismiss(Duration.ofSeconds(6));
+            }
+
+            try {
+                if (seedDir != null) {
+                    progress.update(
+                            StartupProgress.Phase.SEEDING,
+                            firstLaunch ? "Installing initial application data (first launch)…" : "Checking workspace data…");
+                    SeedDataInitializer.seedIfNeeded(config.dataDir(), seedDir);
+                }
+
+                server = new CellEngineServer(config, earlyHost, progress);
+                server.setStartupDeployAppPath(deployAppPath);
+                if (!daemonMode) {
+                    server.setOnAllFrontendsClosed(() -> {
+                        log.info("Frontend closed; shutting down Datasheet Cell Engine '{}'...", config.cellId());
+                        shutdownLatch.countDown();
+                    });
+                }
+                if (openBrowser) {
+                    registerDesktopLifecycleHandlers(server, shutdownLatch);
+                    server.getFrontendSessionTracker().setOnFirstFrontendActivity(desktopSplash::markBrowserConnected);
+                }
+                server.start();
+            } catch (Exception startErr) {
+                progress.markFailed(startErr.getMessage());
+                if (openBrowser) {
+                    desktopSplash.showStartupError(
+                            branding.title() + " — Startup Error",
+                            "Failed to initialize application: " + startErr.getMessage(),
+                            true);
+                }
+                throw startErr;
+            }
+
+            shutdownLatch.await();
+        } finally {
+            if (server != null) {
+                try {
+                    server.close();
+                } catch (Throwable e) {
+                    log.warn("Error closing Datasheet Cell Engine '{}'", config.cellId(), e);
+                }
+            }
+            removeShutdownHookQuietly(shutdownHook);
+            closedLatch.countDown();
+        }
+        return shutdownInitiatedByHook.get();
+    }
+
+    private static Thread createShutdownHook(
+            CellConfig config,
+            CountDownLatch shutdownLatch,
+            CountDownLatch closedLatch,
+            AtomicBoolean shutdownInitiatedByHook,
+            Logger log) {
+        return new Thread(() -> {
+            shutdownInitiatedByHook.set(true);
+            log.info("Shutting down Datasheet Cell Engine '{}'...", config.cellId());
+            shutdownLatch.countDown();
+            try {
+                if (!closedLatch.await(15, TimeUnit.SECONDS)) {
+                    log.warn("Timed out waiting for Datasheet Cell Engine '{}' to finish shutting down", config.cellId());
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, "cell-engine-shutdown");
+    }
+
+    private static void removeShutdownHookQuietly(Thread shutdownHook) {
+        try {
+            Runtime.getRuntime().removeShutdownHook(shutdownHook);
+        } catch (IllegalStateException ignored) {
+            // JVM shutdown already in progress.
+        }
+    }
+
+    static boolean isSplashEnabled(String[] args, Map<String, String> env, Properties sysProps) {
+        if (isStdioMode(args, env)) {
+            return false;
+        }
+        if (hasAnyFlag(args, "--no-splash", "--nosplash")) {
+            return false;
+        }
+        String envVal = env != null ? env.get("DATASHEET_SPLASH") : null;
+        if (envVal != null && !envVal.isBlank()) {
+            return Boolean.parseBoolean(envVal.trim());
+        }
+        String propVal = sysProps != null ? sysProps.getProperty("datasheet.splash") : null;
+        if (propVal != null && !propVal.isBlank()) {
+            return Boolean.parseBoolean(propVal.trim());
+        }
+        return true;
     }
 
     static boolean isStdioMode(String[] args, Map<String, String> env) {
@@ -205,6 +342,7 @@ public final class CellEngineMain {
                   --bootstrap            Seed demo Inventory datasheet when empty (default: true)
                   --no-bootstrap         Do not seed demo Inventory datasheet when empty
                   --noopen, --no-open    Start without opening the default web browser
+                  --no-splash            Disable native JVM splash screen and early startup page (env: DATASHEET_SPLASH=false)
                   --open                 Force opening the default web browser on startup
                   --daemon               Keep backend running after the frontend closes (env: DATASHEET_DAEMON)
                   --mcp-stdio            Run MCP JSON-RPC 2.0 server over stdin/stdout

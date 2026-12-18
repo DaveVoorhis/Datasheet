@@ -10,6 +10,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
 /**
@@ -53,6 +54,9 @@ public final class FrontendSessionTracker implements AutoCloseable {
 
     @Setter
     private volatile Runnable onAllFrontendsClosed;
+    @Setter
+    private volatile Runnable onFirstFrontendActivity;
+    private final AtomicBoolean firstActivityFired = new AtomicBoolean(false);
     private boolean hasSeenFrontend;
     private Instant pageLoadGraceUntil = Instant.EPOCH;
     private Instant emptySince;
@@ -107,6 +111,7 @@ public final class FrontendSessionTracker implements AutoCloseable {
      * auto-shutdown, while genuine browser refreshes receive extra grace time to re-register.
      */
     public void notePageLoad() {
+        fireFirstActivityOnce();
         synchronized (lock) {
             if (closed || shutdownTriggered) {
                 return;
@@ -123,6 +128,7 @@ public final class FrontendSessionTracker implements AutoCloseable {
         if (clientId == null) {
             return;
         }
+        fireFirstActivityOnce();
         synchronized (lock) {
             if (closed || shutdownTriggered) {
                 return;
@@ -318,6 +324,16 @@ public final class FrontendSessionTracker implements AutoCloseable {
 
     private void pruneRecentlyClosed(Instant now) {
         recentlyClosedClients.entrySet().removeIf(entry -> now.isAfter(entry.getValue()));
+    }
+
+    private void fireFirstActivityOnce() {
+        Runnable cb = onFirstFrontendActivity;
+        if (cb != null && firstActivityFired.compareAndSet(false, true)) {
+            try {
+                cb.run();
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     private static String normalizeClientId(String rawClientId) {

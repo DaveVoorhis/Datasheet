@@ -216,6 +216,59 @@ class PwaSupportTest {
         assertTrue(appSwHosted.contains("\"/apps/field-ops\""));
         assertTrue(appSwStandalone.contains("\"/\""));
         assertTrue(appSwStandalone.contains("\"/manifest.webmanifest\""));
+        assertTrue(wbSw.contains("/api/v1/startup-status"));
+
+        // Full template with Layer 2 splash markup receives branded title, subtitle, colors, icon & hidden toggle
+        String splashTemplate = """
+                <!DOCTYPE html>
+                <html lang="en">
+                <head>
+                    <title>Datasheet Application</title>
+                </head>
+                <body>
+                    <div id="app-boot-splash" class="boot-splash" role="status" aria-live="polite" aria-label="Loading application">
+                        <div class="boot-splash-card">
+                            <div class="boot-splash-logo"><img id="app-boot-splash-icon" src="logo.svg" alt="Application icon"></div>
+                            <div id="app-boot-splash-title" class="boot-splash-title">Datasheet Application</div>
+                            <div id="app-boot-splash-subtitle" class="boot-splash-subtitle">Loading application…</div>
+                        </div>
+                    </div>
+                </body>
+                </html>
+                """;
+        ApplicationDefinition splashApp = new ApplicationDefinition(
+                "brand-app",
+                "Brand & Co",
+                "Branded desc",
+                "1.0.0",
+                "home-orders",
+                List.of("home-orders"),
+                true,
+                false,
+                Map.of(
+                        SplashSupport.PROP_SPLASH_MESSAGE, "Opening Brand & Co…",
+                        SplashSupport.PROP_SPLASH_BACKGROUND_COLOR, "#0b1120",
+                        SplashSupport.PROP_SPLASH_ACCENT_COLOR, "#22c55e"
+                ));
+        String injectedSplash = PwaSupport.injectAppShellMetadata(splashTemplate, splashApp, false);
+        assertTrue(injectedSplash.contains("--splash-bg:#0b1120;"));
+        assertTrue(injectedSplash.contains("--splash-accent:#22c55e;"));
+        assertTrue(injectedSplash.contains("<div id=\"app-boot-splash-title\" class=\"boot-splash-title\">Brand &amp; Co</div>"));
+        assertTrue(injectedSplash.contains("Opening Brand &amp; Co…"));
+        assertTrue(injectedSplash.contains("src=\"/logo.svg\""));
+
+        ApplicationDefinition disabledSplashApp = new ApplicationDefinition(
+                "nosplash-app",
+                "No Splash",
+                null,
+                "1.0.0",
+                "home-orders",
+                List.of("home-orders"),
+                true,
+                false,
+                Map.of(SplashSupport.PROP_SPLASH_ENABLED, false));
+        String injectedHidden = PwaSupport.injectAppShellMetadata(splashTemplate, disabledSplashApp, true);
+        assertTrue(injectedHidden.contains("class=\"boot-splash hidden\""));
     }
 
     private static byte[] wrapSinglePngIco(byte[] pngBytes) {

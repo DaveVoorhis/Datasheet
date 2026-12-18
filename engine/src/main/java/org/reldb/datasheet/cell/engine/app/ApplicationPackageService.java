@@ -168,6 +168,13 @@ public class ApplicationPackageService {
                     }
                 }
             }
+            SplashSupport.SplashConfig splashCfg = SplashSupport.resolveForApplication(app);
+            if (splashCfg.enabled()) {
+                writeZipBytes(zos, "splash.png", SplashSupport.renderSplashPng(
+                        splashCfg, SplashSupport.DEFAULT_WIDTH, SplashSupport.DEFAULT_HEIGHT));
+                writeZipBytes(zos, "splash@2x.png", SplashSupport.renderSplashPng(
+                        splashCfg, SplashSupport.RETINA_WIDTH, SplashSupport.RETINA_HEIGHT));
+            }
             copyDirectoryIntoZip(activeDataDir, zos);
         }
 
@@ -205,15 +212,20 @@ public class ApplicationPackageService {
             writeZipFile(zos, rootPrefix + "lib/datasheet-engine.jar", engineJar);
             writeZipString(zos, rootPrefix + "lib/seed-data/application.json", bundleJson);
 
-            // Re-use the datasheet and icon entries from the generated bundle under lib/seed-data/
+            // Re-use the datasheet, icon, and splash entries from the generated bundle under lib/seed-data/
+            // and place splash PNGs directly under lib/ for fast native JVM -splash: startup.
             try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(bundle.zipBytes()), StandardCharsets.UTF_8)) {
                 ZipEntry entry;
                 while ((entry = zis.getNextEntry()) != null) {
+                    String name = entry.getName();
                     if (!entry.isDirectory()
-                            && (entry.getName().startsWith("datasheet/") || entry.getName().startsWith("icon."))) {
-                        zos.putNextEntry(new ZipEntry(rootPrefix + "lib/seed-data/" + entry.getName()));
-                        zis.transferTo(zos);
-                        zos.closeEntry();
+                            && (name.startsWith("datasheet/") || name.startsWith("icon.")
+                            || "splash.png".equals(name) || "splash@2x.png".equals(name))) {
+                        byte[] entryBytes = zis.readAllBytes();
+                        writeZipBytes(zos, rootPrefix + "lib/seed-data/" + name, entryBytes);
+                        if ("splash.png".equals(name) || "splash@2x.png".equals(name)) {
+                            writeZipBytes(zos, rootPrefix + "lib/" + name, entryBytes);
+                        }
                     }
                     zis.closeEntry();
                 }
@@ -626,32 +638,94 @@ public class ApplicationPackageService {
     private static String buildUnixLauncher(ApplicationDefinition app, boolean serverMode) {
         String safeName = sanitizeShellDisplay(app.name());
         String safeAppId = sanitizeShellToken(app.id());
-        String extraFlags = serverMode ? " --noopen --daemon" : "";
+        if (serverMode) {
+            return """
+                    #!/bin/sh
+                    DIR="$(cd "$(dirname "$0")" && pwd)"
+                    cd "$DIR" || exit 1
+                    exec java --enable-native-access=ALL-UNNAMED -Dio.netty.noUnsafe=true -Dvertx.disableDnsResolver=true \\
+                      -Ddatasheet.packaged=true -Ddatasheet.app.name="%s" \\
+                      -Ddatasheet.seed.dir="$DIR/lib/seed-data" -Ddatasheet.bootstrap.demo=false \\
+                      -Ddatasheet.standalone.app="%s" \\
+                      -jar "$DIR/lib/datasheet-engine.jar" --app "%s" --noopen --daemon "$@"
+                    """.formatted(safeName, safeAppId, safeAppId);
+        }
         return """
                 #!/bin/sh
                 DIR="$(cd "$(dirname "$0")" && pwd)"
                 cd "$DIR" || exit 1
+                SUPPRESS_SPLASH=false
+                case "$(printf '%%s' "${DATASHEET_OPEN_BROWSER:-}" | tr '[:upper:]' '[:lower:]')" in
+                  false) SUPPRESS_SPLASH=true ;;
+                esac
+                case "$(printf '%%s' "${DATASHEET_MCP_STDIO:-}" | tr '[:upper:]' '[:lower:]')" in
+                  true) SUPPRESS_SPLASH=true ;;
+                esac
+                case "$(printf '%%s' "${DATASHEET_SPLASH:-}" | tr '[:upper:]' '[:lower:]')" in
+                  false) SUPPRESS_SPLASH=true ;;
+                esac
+                for arg in "$@"; do
+                  case "$(printf '%%s' "$arg" | tr '[:upper:]' '[:lower:]')" in
+                    --noopen|--no-open|--no-splash|--nosplash|--mcp-stdio|--version|-v|--help|-h|-?) SUPPRESS_SPLASH=true ;;
+                  esac
+                done
+                if [ "$SUPPRESS_SPLASH" = "false" ] && [ -f "$DIR/lib/splash.png" ]; then
+                  exec java -splash:"$DIR/lib/splash.png" --enable-native-access=ALL-UNNAMED -Dio.netty.noUnsafe=true -Dvertx.disableDnsResolver=true \\
+                    -Ddatasheet.packaged=true -Ddatasheet.app.name="%s" \\
+                    -Ddatasheet.seed.dir="$DIR/lib/seed-data" -Ddatasheet.bootstrap.demo=false \\
+                    -Ddatasheet.standalone.app="%s" \\
+                    -jar "$DIR/lib/datasheet-engine.jar" --app "%s" "$@"
+                fi
                 exec java --enable-native-access=ALL-UNNAMED -Dio.netty.noUnsafe=true -Dvertx.disableDnsResolver=true \\
                   -Ddatasheet.packaged=true -Ddatasheet.app.name="%s" \\
                   -Ddatasheet.seed.dir="$DIR/lib/seed-data" -Ddatasheet.bootstrap.demo=false \\
                   -Ddatasheet.standalone.app="%s" \\
-                  -jar "$DIR/lib/datasheet-engine.jar" --app "%s"%s "$@"
-                """.formatted(safeName, safeAppId, safeAppId, extraFlags);
+                  -jar "$DIR/lib/datasheet-engine.jar" --app "%s" "$@"
+                """.formatted(safeName, safeAppId, safeAppId, safeName, safeAppId, safeAppId);
     }
 
     private static String buildWindowsLauncher(ApplicationDefinition app, boolean serverMode) {
         String safeName = sanitizeBatchToken(app.name());
         String safeAppId = sanitizeShellToken(app.id());
-        String extraFlags = serverMode ? " --noopen --daemon" : "";
+        if (serverMode) {
+            return String.join("\r\n",
+                    "@echo off",
+                    "setlocal",
+                    "cd /d \"%~dp0\"",
+                    "java --enable-native-access=ALL-UNNAMED -Dio.netty.noUnsafe=true -Dvertx.disableDnsResolver=true "
+                            + "-Ddatasheet.packaged=true -Ddatasheet.app.name=\"" + safeName + "\" "
+                            + "-Ddatasheet.seed.dir=\"%~dp0lib\\seed-data\" -Ddatasheet.bootstrap.demo=false "
+                            + "-Ddatasheet.standalone.app=\"" + safeAppId + "\" "
+                            + "-jar \"%~dp0lib\\datasheet-engine.jar\" --app \"" + safeAppId + "\" --noopen --daemon %*",
+                    "endlocal",
+                    "");
+        }
         return String.join("\r\n",
                 "@echo off",
                 "setlocal",
                 "cd /d \"%~dp0\"",
-                "java --enable-native-access=ALL-UNNAMED -Dio.netty.noUnsafe=true -Dvertx.disableDnsResolver=true "
+                "set \"SPLASH_OPT=\"",
+                "if exist \"%~dp0lib\\splash.png\" set \"SPLASH_OPT=-splash:lib\\splash.png\"",
+                "if /i \"%DATASHEET_OPEN_BROWSER%\"==\"false\" set \"SPLASH_OPT=\"",
+                "if /i \"%DATASHEET_MCP_STDIO%\"==\"true\" set \"SPLASH_OPT=\"",
+                "if /i \"%DATASHEET_SPLASH%\"==\"false\" set \"SPLASH_OPT=\"",
+                "for %%A in (%*) do (",
+                "  if /i \"%%~A\"==\"--noopen\" set \"SPLASH_OPT=\"",
+                "  if /i \"%%~A\"==\"--no-open\" set \"SPLASH_OPT=\"",
+                "  if /i \"%%~A\"==\"--no-splash\" set \"SPLASH_OPT=\"",
+                "  if /i \"%%~A\"==\"--nosplash\" set \"SPLASH_OPT=\"",
+                "  if /i \"%%~A\"==\"--mcp-stdio\" set \"SPLASH_OPT=\"",
+                "  if /i \"%%~A\"==\"--version\" set \"SPLASH_OPT=\"",
+                "  if /i \"%%~A\"==\"-V\" set \"SPLASH_OPT=\"",
+                "  if /i \"%%~A\"==\"--help\" set \"SPLASH_OPT=\"",
+                "  if /i \"%%~A\"==\"-h\" set \"SPLASH_OPT=\"",
+                "  if /i \"%%~A\"==\"-?\" set \"SPLASH_OPT=\"",
+                ")",
+                "java %SPLASH_OPT% --enable-native-access=ALL-UNNAMED -Dio.netty.noUnsafe=true -Dvertx.disableDnsResolver=true "
                         + "-Ddatasheet.packaged=true -Ddatasheet.app.name=\"" + safeName + "\" "
                         + "-Ddatasheet.seed.dir=\"%~dp0lib\\seed-data\" -Ddatasheet.bootstrap.demo=false "
                         + "-Ddatasheet.standalone.app=\"" + safeAppId + "\" "
-                        + "-jar \"%~dp0lib\\datasheet-engine.jar\" --app \"" + safeAppId + "\"" + extraFlags + " %*",
+                        + "-jar \"%~dp0lib\\datasheet-engine.jar\" --app \"" + safeAppId + "\" %*",
                 "endlocal",
                 "");
     }

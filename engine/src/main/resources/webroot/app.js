@@ -719,33 +719,66 @@ function wireGlobalShortcuts({ txtEditor, textCellEditor }) {
     });
 }
 
-async function bootstrapApp() {
-    void notifyFrontendOpened();
-    const iam = await refreshIamStatus();
-    if (iam?.authEnabled && !iam?.authenticated) {
-        const vRes = await apiJson("/api/v1/version", { isMutation: false, skipDisconnectModal: true });
-        if (vRes.ok) {
-            renderEngineVersionBadge(vRes.data);
-        }
-        updateCellBadgeConnectionState();
-        startAuthKeepaliveLoop();
-        openAuthModal("Authentication required. Paste a valid Bearer JWT token to continue.");
-        return;
+let bootSplashDismissed = false;
+
+function updateBootSplashStatus(text) {
+    const el = document.getElementById("boot-splash-status");
+    if (el && text) {
+        el.textContent = text;
     }
-    stopAuthKeepaliveLoop();
-    const rawSearchUri = new URLSearchParams(window.location.search).get("uri");
-    const initialUri = rawSearchUri ? rawSearchUri.trim() : "";
-    const loaded = await loadCellInfo({ autoOpenDefault: !initialUri });
-    if (loaded) {
-        connectLiveStream();
-        startHeartbeatLoop();
-        if (initialUri) {
-            const normalizedUri = initialUri.replace(/^web\+ds:\/\//i, "ds://");
-            await navigateToDsUri(normalizedUri);
-            if (window.location.search && window.history?.replaceState) {
-                window.history.replaceState(null, "", "/");
+}
+
+function dismissBootSplash() {
+    if (bootSplashDismissed) return;
+    bootSplashDismissed = true;
+    const splash = document.getElementById("boot-splash");
+    if (!splash) return;
+    splash.style.pointerEvents = "none";
+    splash.dataset.fading = "true";
+    splash.setAttribute("aria-hidden", "true");
+    window.setTimeout(() => {
+        splash.classList.add("hidden");
+    }, 170);
+}
+
+window.addEventListener("error", () => dismissBootSplash(), { once: true });
+window.addEventListener("unhandledrejection", () => dismissBootSplash(), { once: true });
+
+async function bootstrapApp() {
+    try {
+        updateBootSplashStatus("Connecting to Cell Engine…");
+        void notifyFrontendOpened();
+        const iam = await refreshIamStatus();
+        if (iam?.authEnabled && !iam?.authenticated) {
+            const vRes = await apiJson("/api/v1/version", { isMutation: false, skipDisconnectModal: true });
+            if (vRes.ok) {
+                renderEngineVersionBadge(vRes.data);
+            }
+            updateCellBadgeConnectionState();
+            startAuthKeepaliveLoop();
+            dismissBootSplash();
+            openAuthModal("Authentication required. Paste a valid Bearer JWT token to continue.");
+            return;
+        }
+        stopAuthKeepaliveLoop();
+        updateBootSplashStatus("Loading workspace metadata…");
+        const rawSearchUri = new URLSearchParams(window.location.search).get("uri");
+        const initialUri = rawSearchUri ? rawSearchUri.trim() : "";
+        const loaded = await loadCellInfo({ autoOpenDefault: !initialUri });
+        if (loaded) {
+            connectLiveStream();
+            startHeartbeatLoop();
+            if (initialUri) {
+                updateBootSplashStatus("Opening requested resource…");
+                const normalizedUri = initialUri.replace(/^web\+ds:\/\//i, "ds://");
+                await navigateToDsUri(normalizedUri);
+                if (window.location.search && window.history?.replaceState) {
+                    window.history.replaceState(null, "", "/");
+                }
             }
         }
+    } finally {
+        dismissBootSplash();
     }
 }
 

@@ -1,5 +1,7 @@
 // Datasheet native launcher for Linux.
 
+#include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -10,6 +12,41 @@
 #include <string>
 #include <unistd.h>
 #include <vector>
+
+static std::string toLowerCopy(const std::string &s) {
+    std::string out(s);
+    for (char &c : out) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return out;
+}
+
+static bool envEqualsIgnoreCase(const char *name, const char *expected) {
+    const char *val = std::getenv(name);
+    if (val == nullptr) {
+        return false;
+    }
+    return toLowerCopy(val) == expected;
+}
+
+static bool shouldSuppressSplash(int argc, char **argv) {
+    if (envEqualsIgnoreCase("DATASHEET_OPEN_BROWSER", "false")
+            || envEqualsIgnoreCase("DATASHEET_MCP_STDIO", "true")
+            || envEqualsIgnoreCase("DATASHEET_SPLASH", "false")) {
+        return true;
+    }
+    for (int i = 1; i < argc; i++) {
+        std::string arg = toLowerCopy(argv[i]);
+        if (arg == "--noopen" || arg == "--no-open"
+                || arg == "--no-splash" || arg == "--nosplash"
+                || arg == "--mcp-stdio"
+                || arg == "--version" || arg == "-v"
+                || arg == "--help" || arg == "-h" || arg == "-?") {
+            return true;
+        }
+    }
+    return false;
+}
 
 static std::vector<std::string> parseCommandLine(const std::string &cmdLine) {
     std::vector<std::string> tokens;
@@ -93,6 +130,15 @@ int main(int argc, char **argv) {
     if (tokens.empty()) {
         std::cerr << "Missing or damaged .ini file: unable to read " << iniFileName << std::endl;
         return 10;
+    }
+
+    if (shouldSuppressSplash(argc, argv)) {
+        tokens.erase(
+                std::remove_if(tokens.begin(), tokens.end(), [](const std::string &tok) {
+                    std::string lower = toLowerCopy(tok);
+                    return lower.rfind("-splash:", 0) == 0;
+                }),
+                tokens.end());
     }
 
     for (int i = 1; i < argc; i++) {

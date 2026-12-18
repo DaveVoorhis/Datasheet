@@ -9,7 +9,78 @@
 #include <fstream>
 #include <streambuf>
 #include <vector>
+#include <cwctype>
 #include "resource.h"
+
+static std::wstring toLowerWide(const std::wstring& s) {
+	std::wstring out(s);
+	for (wchar_t& c : out) {
+		c = static_cast<wchar_t>(towlower(c));
+	}
+	return out;
+}
+
+static bool envEqualsIgnoreCaseW(const wchar_t* name, const wchar_t* expected) {
+	wchar_t* val = NULL;
+	_wdupenv_s(&val, NULL, name);
+	if (val == NULL) {
+		return false;
+	}
+	bool match = toLowerWide(std::wstring(val)) == expected;
+	free(val);
+	return match;
+}
+
+static bool shouldSuppressSplash(LPWSTR* argv, int argc) {
+	if (envEqualsIgnoreCaseW(L"DATASHEET_OPEN_BROWSER", L"false")
+		|| envEqualsIgnoreCaseW(L"DATASHEET_MCP_STDIO", L"true")
+		|| envEqualsIgnoreCaseW(L"DATASHEET_SPLASH", L"false")) {
+		return true;
+	}
+	for (int i = 1; i < argc; i++) {
+		std::wstring arg = toLowerWide(std::wstring(argv[i]));
+		if (arg == L"--noopen" || arg == L"--no-open"
+			|| arg == L"--no-splash" || arg == L"--nosplash"
+			|| arg == L"--mcp-stdio"
+			|| arg == L"--version" || arg == L"-v"
+			|| arg == L"--help" || arg == L"-h" || arg == L"-?") {
+			return true;
+		}
+	}
+	return false;
+}
+
+static std::wstring stripSplashTokens(const std::wstring& cmdLine) {
+	std::wstring result;
+	size_t i = 0;
+	const size_t n = cmdLine.size();
+	while (i < n) {
+		while (i < n && (cmdLine[i] == L' ' || cmdLine[i] == L'\t')) {
+			i++;
+		}
+		if (i >= n) {
+			break;
+		}
+		size_t start = i;
+		bool inQuotes = false;
+		while (i < n && (inQuotes || (cmdLine[i] != L' ' && cmdLine[i] != L'\t'))) {
+			if (cmdLine[i] == L'"') {
+				inQuotes = !inQuotes;
+			}
+			i++;
+		}
+		std::wstring token = cmdLine.substr(start, i - start);
+		std::wstring lower = toLowerWide(token);
+		if (lower.rfind(L"-splash:", 0) == 0 || lower.rfind(L"\"-splash:", 0) == 0) {
+			continue;
+		}
+		if (!result.empty()) {
+			result.push_back(L' ');
+		}
+		result += token;
+	}
+	return result;
+}
 
 static HANDLE gChildProcess = NULL;
 
@@ -159,6 +230,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance
 		LocalFree(szArgList);
 		if (hLog != INVALID_HANDLE_VALUE) CloseHandle(hLog);
 		return 10;
+	}
+
+	if (shouldSuppressSplash(szArgList, argCount)) {
+		cmd = stripSplashTokens(cmd);
 	}
 
 	std::wstring args;

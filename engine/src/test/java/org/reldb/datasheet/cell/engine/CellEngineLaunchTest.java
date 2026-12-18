@@ -130,4 +130,16 @@ class CellEngineLaunchTest {
                 new String[]{"--no-daemon", "--daemon"},
                 Map.of()));
     }
+
+    @Test
+    void splashEnabledHonorsFlagsEnvSysPropAndStdio() {
+        assertTrue(CellEngineMain.isSplashEnabled(new String[0], Map.of(), new Properties()));
+        assertFalse(CellEngineMain.isSplashEnabled(new String[]{"--no-splash"}, Map.of(), new Properties()));
+        assertFalse(CellEngineMain.isSplashEnabled(new String[]{"--NOSPLASH"}, Map.of(), new Properties()));
+        assertFalse(CellEngineMain.isSplashEnabled(new String[]{"--mcp-stdio"}, Map.of(), new Properties()));
+        assertFalse(CellEngineMain.isSplashEnabled(new String[0], Map.of("DATASHEET_SPLASH", "false"), new Properties()));
+        Properties sys = new Properties();
+        sys.setProperty("datasheet.splash", "false");
+        assertFalse(CellEngineMain.isSplashEnabled(new String[0], Map.of(), sys));
+    }
 }

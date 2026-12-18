@@ -105,6 +105,10 @@ public final class PwaSupport {
     private static final Pattern META_APPLE_TITLE_PATTERN = Pattern.compile("<meta\\s+id=\"app-runner-meta-apple-title\"[^>]*>", Pattern.CASE_INSENSITIVE);
     private static final Pattern LINK_MANIFEST_PATTERN = Pattern.compile("<link\\s+id=\"app-runner-manifest\"[^>]*>", Pattern.CASE_INSENSITIVE);
     private static final Pattern LINK_APPLE_ICON_PATTERN = Pattern.compile("<link\\s+id=\"app-runner-apple-touch-icon\"[^>]*>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SPLASH_CONTAINER_PATTERN = Pattern.compile("<div\\s+id=\"app-boot-splash\"[^>]*>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SPLASH_ICON_PATTERN = Pattern.compile("<img\\s+id=\"app-boot-splash-icon\"[^>]*>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SPLASH_TITLE_PATTERN = Pattern.compile("<div\\s+id=\"app-boot-splash-title\"[^>]*>.*?</div>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern SPLASH_SUBTITLE_PATTERN = Pattern.compile("<div\\s+id=\"app-boot-splash-subtitle\"[^>]*>.*?</div>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     private PwaSupport() {
     }
@@ -462,6 +466,20 @@ public final class PwaSupport {
                     <p>The Datasheet Cell Engine is currently unreachable or offline. Cached shell assets are unavailable for this route right now.</p>
                     <button type="button" onclick="window.location.reload()">Retry Connection</button>
                   </main>
+                  <script>
+                    (function () {
+                      var timer = setInterval(function () {
+                        fetch("/api/v1/startup-status", { cache: "no-store" })
+                          .then(function (r) {
+                            if (r && (r.ok || r.status === 503)) {
+                              clearInterval(timer);
+                              window.location.reload();
+                            }
+                          })
+                          .catch(function () {});
+                      }, 1500);
+                    })();
+                  </script>
                 </body>
                 </html>`;
                 }
@@ -617,6 +635,28 @@ public final class PwaSupport {
                 "<link id=\"app-runner-manifest\" rel=\"manifest\" href=\"" + escapeHtml(manifestUrl) + "\">");
         out = replaceFirst(out, LINK_APPLE_ICON_PATTERN,
                 "<link id=\"app-runner-apple-touch-icon\" rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"" + escapeHtml(appleIconUrl) + "\">");
+
+        SplashSupport.SplashConfig splash = SplashSupport.resolveForApplication(app);
+        String splashClasses = splash.enabled() ? "boot-splash" : "boot-splash hidden";
+        StringBuilder splashStyle = new StringBuilder();
+        if (splash.customBackgroundColor()) {
+            splashStyle.append("--splash-bg:").append(escapeHtml(splash.backgroundColor())).append(';');
+        }
+        if (splash.customAccentColor()) {
+            splashStyle.append("--splash-accent:").append(escapeHtml(splash.accentColor())).append(';');
+        }
+        String splashStyleAttr = splashStyle.isEmpty() ? "" : (" style=\"" + splashStyle + "\"");
+        out = replaceFirst(out, SPLASH_CONTAINER_PATTERN,
+                "<div id=\"app-boot-splash\" class=\"" + splashClasses + "\""
+                        + splashStyleAttr
+                        + " role=\"status\" aria-live=\"polite\" aria-label=\"Loading " + escapeHtml(app.name()) + "\">");
+        out = replaceFirst(out, SPLASH_ICON_PATTERN,
+                "<img id=\"app-boot-splash-icon\" src=\"" + escapeHtml(splash.iconDataUri())
+                        + "\" alt=\"" + escapeHtml(app.name()) + " icon\">");
+        out = replaceFirst(out, SPLASH_TITLE_PATTERN,
+                "<div id=\"app-boot-splash-title\" class=\"boot-splash-title\">" + escapeHtml(app.name()) + "</div>");
+        out = replaceFirst(out, SPLASH_SUBTITLE_PATTERN,
+                "<div id=\"app-boot-splash-subtitle\" class=\"boot-splash-subtitle\">" + escapeHtml(splash.message()) + "</div>");
         return out;
     }
 

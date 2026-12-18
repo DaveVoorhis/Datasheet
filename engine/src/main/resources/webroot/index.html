@@ -16,9 +16,123 @@
     <link rel="apple-touch-icon" sizes="180x180" href="icons/datasheet-icon-180.png">
     <link rel="icon" href="favicon.ico" sizes="any">
     <script src="theme-init.js"></script>
+    <style id="boot-splash-style">
+        :root {
+            --splash-bg: #0f172a;
+            --splash-accent: #38bdf8;
+        }
+        :root[data-theme="light"] {
+            --splash-bg: #f8fafc;
+            --splash-accent: #0284c7;
+        }
+        .boot-splash {
+            position: fixed;
+            inset: 0;
+            z-index: 99999;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 24px;
+            background: var(--splash-bg);
+            color: #e2e8f0;
+            font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            opacity: 1;
+            transition: opacity 0.16s ease-out;
+        }
+        :root[data-theme="light"] .boot-splash {
+            background: var(--splash-bg);
+            color: #0f172a;
+        }
+        .boot-splash[data-fading="true"] {
+            opacity: 0;
+            pointer-events: none;
+        }
+        .boot-splash[class~="hidden"] {
+            display: none !important;
+            pointer-events: none !important;
+        }
+        .boot-splash-card {
+            width: min(380px, 100%);
+            padding: 28px 26px 24px;
+            border-radius: 16px;
+            background: rgba(30, 41, 59, 0.72);
+            border: 1px solid rgba(148, 163, 184, 0.22);
+            box-shadow: 0 24px 60px rgba(2, 6, 23, 0.55);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            text-align: center;
+            gap: 10px;
+            backdrop-filter: blur(8px);
+        }
+        :root[data-theme="light"] .boot-splash-card {
+            background: rgba(255, 255, 255, 0.92);
+            border-color: rgba(15, 23, 42, 0.12);
+            box-shadow: 0 18px 48px rgba(15, 23, 42, 0.12);
+        }
+        .boot-splash-logo {
+            width: 60px;
+            height: 60px;
+            border-radius: 14px;
+            overflow: hidden;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-bottom: 4px;
+        }
+        .boot-splash-logo img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            display: block;
+        }
+        .boot-splash-title {
+            font-size: 19px;
+            font-weight: 700;
+            letter-spacing: -0.01em;
+            line-height: 1.25;
+        }
+        .boot-splash-subtitle {
+            font-size: 13px;
+            color: #94a3b8;
+            line-height: 1.4;
+            min-height: 18px;
+        }
+        :root[data-theme="light"] .boot-splash-subtitle {
+            color: #475569;
+        }
+        .boot-splash-track {
+            width: 100%;
+            height: 4px;
+            margin-top: 8px;
+            border-radius: 999px;
+            background: rgba(148, 163, 184, 0.25);
+            overflow: hidden;
+        }
+        .boot-splash-bar {
+            width: 42%;
+            height: 100%;
+            border-radius: 999px;
+            background: var(--splash-accent, #38bdf8);
+            animation: boot-splash-slide 1.2s ease-in-out infinite;
+        }
+        @keyframes boot-splash-slide {
+            0% { transform: translateX(-105%); }
+            50% { transform: translateX(120%); }
+            100% { transform: translateX(250%); }
+        }
+    </style>
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+<div id="boot-splash" class="boot-splash" role="status" aria-live="polite" aria-label="Loading The Datasheet">
+    <div class="boot-splash-card">
+        <div class="boot-splash-logo"><img src="logo.svg" alt="The Datasheet logo"></div>
+        <div class="boot-splash-title">The Datasheet</div>
+        <div id="boot-splash-status" class="boot-splash-subtitle">Loading workspace…</div>
+        <div class="boot-splash-track" aria-hidden="true"><div class="boot-splash-bar"></div></div>
+    </div>
+</div>
 <div id="app-shell" class="app-shell">
     <aside id="sidebar" class="sidebar">
         <div class="brand">
@@ -2536,6 +2650,16 @@
                             <input id="app-editor-pwa-bg-color" type="color" value="#0f172a" title="PWA Splash Background Color">
                         </div>
                     </div>
+                </div>
+                <div class="form-grid-2" style="margin-top:8px;">
+                    <label class="form-check" style="align-self:end;margin:0 0 6px 0;">
+                        <input id="app-editor-splash-enabled" type="checkbox" checked>
+                        <span>Show startup splash screen</span>
+                    </label>
+                    <label class="form-field">
+                        <span>Startup Loading Message</span>
+                        <input id="app-editor-splash-message" type="text" maxlength="120" placeholder="Loading application…">
+                    </label>
                 </div>
             </div>
             <label class="form-field">

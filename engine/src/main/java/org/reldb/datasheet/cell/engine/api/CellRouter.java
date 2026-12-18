@@ -262,9 +262,11 @@ public class CellRouter {
                 .exposedHeader("Mcp-Session-Id"));
         router.route().handler(BodyHandler.create());
 
-        // --- Public Health, Version, Heartbeat & IAM Discovery (optional Bearer parsing on /iam/status) ---
+        // --- Public Health, Version, Heartbeat, Startup Status & IAM Discovery (optional Bearer parsing on /iam/status) ---
         router.get("/api/v1/health").handler(this::handleHealth);
         router.head("/api/v1/health").handler(this::handleHeartbeat);
+        router.get("/api/v1/startup-status").handler(this::handleStartupStatus);
+        router.get("/api/v1/startup-events").handler(this::handleStartupEventsReady);
         router.get("/api/v1/version").handler(this::handleVersion);
         router.head("/api/v1/version").handler(this::handleHeartbeat);
         router.get("/api/v1/heartbeat").handler(this::handleHeartbeat);
@@ -809,6 +811,25 @@ public class CellRouter {
         body.put("version", EngineVersion.versionString());
         body.put("sdkVersion", SdkVersion.versionString());
         JsonSupport.sendJson(ctx, 200, body);
+    }
+
+    private void handleStartupStatus(RoutingContext ctx) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ready", true);
+        body.put("failed", false);
+        body.put("phase", "READY");
+        body.put("message", "Ready");
+        body.put("progress", 100);
+        ctx.response().putHeader("Cache-Control", "no-store");
+        JsonSupport.sendJson(ctx, 200, body);
+    }
+
+    private void handleStartupEventsReady(RoutingContext ctx) {
+        ctx.response()
+                .setStatusCode(200)
+                .putHeader("Content-Type", "text/event-stream; charset=utf-8")
+                .putHeader("Cache-Control", "no-cache, no-store")
+                .end("data: {\"ready\":true,\"failed\":false,\"phase\":\"READY\",\"message\":\"Ready\",\"progress\":100}\n\n");
     }
 
     private void handleVersion(RoutingContext ctx) {

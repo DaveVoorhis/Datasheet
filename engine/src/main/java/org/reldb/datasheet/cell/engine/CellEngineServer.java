@@ -192,6 +192,8 @@ public class CellEngineServer implements AutoCloseable {
     @lombok.Setter
     private volatile Path startupDeployAppPath;
 
+    private final EarlyStartupHttpHost earlyHost;
+    private final StartupProgress startupProgress;
     private HttpServer httpServer;
     @Getter
     private int actualPort;
@@ -199,12 +201,26 @@ public class CellEngineServer implements AutoCloseable {
     private String selfUrl;
 
     public CellEngineServer(CellConfig config) {
+        this(config, null, null);
+    }
+
+    CellEngineServer(CellConfig config, EarlyStartupHttpHost earlyHost, StartupProgress startupProgress) {
         this.config = config;
+        this.earlyHost = earlyHost;
+        this.startupProgress = startupProgress;
         String runtimeMode = (config.workerBaseUrl() == null || config.workerBaseUrl().isBlank())
                 ? "jvm-inprocess"
                 : "jvm-container";
 
-        this.vertx = Vertx.vertx();
+        if (earlyHost != null) {
+            this.vertx = earlyHost.getVertx();
+            this.httpServer = earlyHost.getHttpServer();
+            this.actualPort = earlyHost.getActualPort();
+            this.selfUrl = earlyHost.getSelfUrl();
+            earlyHost.markOwnershipTransferred();
+        } else {
+            this.vertx = Vertx.vertx();
+        }
         this.frontendSessionTracker = new FrontendSessionTracker(vertx);
         this.eventBus = new GridEventBus(config.cellId());
         this.iamService = new IamService(config);
@@ -374,8 +390,18 @@ public class CellEngineServer implements AutoCloseable {
 
     public void start() throws Exception {
         String runtimeMode = config.workerBaseUrl() == null ? "jvm-inprocess" : "jvm-container";
-        datasheetManager.initializeOnStartup(runtimeMode);
+        if (startupProgress != null) {
+            startupProgress.update(StartupProgress.Phase.LOADING_WORKSPACE, "Loading datasheet workspace…");
+        }
+        datasheetManager.initializeOnStartup(
+                runtimeMode,
+                startupProgress != null
+                        ? msg -> startupProgress.update(StartupProgress.Phase.LOADING_WORKSPACE, msg)
+                        : null);
         if (startupDeployAppPath != null) {
+            if (startupProgress != null) {
+                startupProgress.update(StartupProgress.Phase.DEPLOYING_APP, "Deploying application bundle…");
+            }
             applicationPackageService.deployBundleFile(
                     startupDeployAppPath,
                     new ApplicationPackageService.DeployOptions(
@@ -386,7 +412,9 @@ public class CellEngineServer implements AutoCloseable {
                     "Standalone application '" + config.standaloneAppId()
                             + "' was not found in active datasheet '" + datasheetManager.getActiveId() + "'");
         }
-        frontendSessionTracker.start();
+        if (startupProgress != null) {
+            startupProgress.update(StartupProgress.Phase.STARTING_HTTP, "Starting API and web interface…");
+        }
 
         CellRouter cellRouter = new CellRouter(
                 config, catalog, restCatalog, externalDsCatalog, derivedCatalog, introspector,
@@ -417,24 +445,40 @@ public class CellEngineServer implements AutoCloseable {
         cellRouter.setSqlSessionManager(sqlSessionManager);
         cellRouter.setFrontendTracker(frontendSessionTracker);
 
-        CompletableFuture<HttpServer> started = new CompletableFuture<>();
-        vertx.createHttpServer()
-                .requestHandler(cellRouter.build(vertx))
-                .listen(config.port(), config.host())
-                .onSuccess(started::complete)
-                .onFailure(started::completeExceptionally);
+        io.vertx.ext.web.Router fullRouter = cellRouter.build(vertx);
+        if (earlyHost != null) {
+            cellRegistry.register(config.cellId(), selfUrl);
+            restDataService.setSelfBaseUrl(selfUrl);
+            if (logicExecutor instanceof CompositeLogicExecutor composite) {
+                composite.setCellApiBaseUrl(selfUrl);
+            }
+            // Start session tracking only after handoff so startup-page reloads cannot trigger shutdown.
+            frontendSessionTracker.start();
+            earlyHost.handoffTo(fullRouter);
+        } else {
+            frontendSessionTracker.start();
+            CompletableFuture<HttpServer> started = new CompletableFuture<>();
+            vertx.createHttpServer()
+                    .requestHandler(fullRouter)
+                    .listen(config.port(), config.host())
+                    .onSuccess(started::complete)
+                    .onFailure(started::completeExceptionally);
 
-        this.httpServer = started.get(15, TimeUnit.SECONDS);
-        this.actualPort = httpServer.actualPort();
+            this.httpServer = started.get(15, TimeUnit.SECONDS);
+            this.actualPort = httpServer.actualPort();
 
-        String displayHost = "0.0.0.0".equals(config.host()) ? "localhost" : config.host();
-        this.selfUrl = "http://" + displayHost + ":" + actualPort;
-        cellRegistry.register(config.cellId(), selfUrl);
-        restDataService.setSelfBaseUrl(selfUrl);
-        if (logicExecutor instanceof CompositeLogicExecutor composite) {
-            composite.setCellApiBaseUrl(selfUrl);
+            String displayHost = "0.0.0.0".equals(config.host()) ? "localhost" : config.host();
+            this.selfUrl = "http://" + displayHost + ":" + actualPort;
+            cellRegistry.register(config.cellId(), selfUrl);
+            restDataService.setSelfBaseUrl(selfUrl);
+            if (logicExecutor instanceof CompositeLogicExecutor composite) {
+                composite.setCellApiBaseUrl(selfUrl);
+            }
         }
-        preloadShutdownClasses();
+        Thread.ofPlatform()
+                .daemon(true)
+                .name("cell-shutdown-preload")
+                .start(CellEngineServer::preloadShutdownClasses);
 
         if (config.standaloneAppId() != null) {
             log.info("Datasheet Cell Engine v{} (sdk={}) '{}' listening on {} in STANDALONE APP mode (app='{}', runtime={}, datasheet='{}', auth={})",

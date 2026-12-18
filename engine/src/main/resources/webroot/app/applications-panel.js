@@ -513,6 +513,12 @@ export function openAppEditor(existingApp = null) {
     if (els.appEditorPwaBgColor) {
         els.appEditorPwaBgColor.value = customPwaBg ? appProps.pwaBackgroundColor.trim().toLowerCase() : "#0f172a";
     }
+    if (els.appEditorSplashEnabled) {
+        els.appEditorSplashEnabled.checked = appProps.splashEnabled !== false;
+    }
+    if (els.appEditorSplashMessage) {
+        els.appEditorSplashMessage.value = appProps.splashMessage ? String(appProps.splashMessage) : "";
+    }
     state.appEditorIconSeed = 0;
     state.appEditorIcon = isEdit ? (existingApp?.icon || null) : null;
     if (els.appEditorIconFile) els.appEditorIconFile.value = "";
@@ -583,6 +589,17 @@ async function submitAppEditor() {
         props.pwaBackgroundColor = els.appEditorPwaBgColor.value.toLowerCase();
     } else {
         delete props.pwaBackgroundColor;
+    }
+    if (els.appEditorSplashEnabled && !els.appEditorSplashEnabled.checked) {
+        props.splashEnabled = false;
+    } else {
+        delete props.splashEnabled;
+    }
+    const splashMsg = String(els.appEditorSplashMessage?.value || "").trim();
+    if (splashMsg) {
+        props.splashMessage = splashMsg;
+    } else {
+        delete props.splashMessage;
     }
     const checkedForms = Array.from(els.appEditorFormsList?.querySelectorAll("input[type='checkbox']:checked") || [])
         .map(cb => cb.value);

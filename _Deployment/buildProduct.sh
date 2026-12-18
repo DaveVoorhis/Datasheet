@@ -64,6 +64,8 @@ BUNDLE_ID="${BUNDLE_ID:-}"
 SEED_DIR="${SEED_DIR:-}"
 ICON_ICNS="${ICON_ICNS:-}"
 ICON_ICO="${ICON_ICO:-}"
+SPLASH_PNG="${SPLASH_PNG:-}"
+SPLASH_PNG_2X="${SPLASH_PNG_2X:-}"
 JVM_OPTS="${JVM_OPTS:-}"
 APP_ARGS="${APP_ARGS:-}"
 PROD_DIR="${PROD_DIR:-$SCRIPT_DIR/product}"
@@ -74,10 +76,14 @@ SKIP_BUILD="${SKIP_BUILD:-false}"
 WITH_TESTS="${WITH_TESTS:-false}"
 NO_DMG="${NO_DMG:-false}"
 TEMP_BUNDLE_DIR=""
+TEMP_SPLASH_DIR=""
 
 cleanup_temp_bundle() {
     if [ -n "${TEMP_BUNDLE_DIR:-}" ] && [ -d "$TEMP_BUNDLE_DIR" ]; then
         rm -rf "$TEMP_BUNDLE_DIR"
+    fi
+    if [ -n "${TEMP_SPLASH_DIR:-}" ] && [ -d "$TEMP_SPLASH_DIR" ]; then
+        rm -rf "$TEMP_SPLASH_DIR"
     fi
 }
 trap cleanup_temp_bundle EXIT
@@ -95,6 +101,7 @@ Options:
   --seed-dir <path>       Datasheet directory, app bundle dir, or .datasheet-data dir to bundle
   --icon-icns <path>      Custom macOS .icns icon file
   --icon-ico <path>       Custom Windows .ico icon file
+  --splash-png <path>     Custom splash screen PNG (auto-uses sibling @2x PNG if present)
   --jvm-opts <opts>       Additional JVM options to include in .ini files
   --app-args <args>       Additional CellEngineMain CLI arguments
   --product-dir <path>    Output directory (default: _Deployment/product)
@@ -127,6 +134,7 @@ while [ $# -gt 0 ]; do
         --seed-dir) SEED_DIR="$2"; shift 2 ;;
         --icon-icns) ICON_ICNS="$2"; shift 2 ;;
         --icon-ico) ICON_ICO="$2"; shift 2 ;;
+        --splash-png) SPLASH_PNG="$2"; shift 2 ;;
         --jvm-opts) JVM_OPTS="$2"; shift 2 ;;
         --app-args) APP_ARGS="$2"; shift 2 ;;
         --product-dir) PROD_DIR="$2"; shift 2 ;;
@@ -228,6 +236,27 @@ if [ -n "$SEED_DIR" ]; then
 
     if [ -z "$ICON_ICO" ] && [ -f "$SEED_DIR/icon.ico" ]; then
         ICON_ICO="$SEED_DIR/icon.ico"
+    fi
+
+    if [ -z "$SPLASH_PNG" ] && [ -f "$SEED_DIR/splash.png" ]; then
+        SPLASH_PNG="$SEED_DIR/splash.png"
+        if [ -f "$SEED_DIR/splash@2x.png" ]; then
+            SPLASH_PNG_2X="$SEED_DIR/splash@2x.png"
+        fi
+    fi
+fi
+
+if [ -n "$SPLASH_PNG" ]; then
+    if [ ! -f "$SPLASH_PNG" ]; then
+        echo "Error: --splash-png file does not exist: $SPLASH_PNG" >&2
+        exit 1
+    fi
+    if [ -z "$SPLASH_PNG_2X" ]; then
+        SPLASH_DIR="$(dirname "$SPLASH_PNG")"
+        SPLASH_BASE="$(basename "$SPLASH_PNG" .png)"
+        if [ -f "$SPLASH_DIR/${SPLASH_BASE}@2x.png" ]; then
+            SPLASH_PNG_2X="$SPLASH_DIR/${SPLASH_BASE}@2x.png"
+        fi
     fi
 fi
 
@@ -815,6 +844,27 @@ if [ ! -f "$ENGINE_JAR" ]; then
 fi
 ENGINE_JAR_NAME="$(basename "$ENGINE_JAR")"
 
+# Generate splash PNGs (1x and @2x) if none were supplied or bundled in SEED_DIR
+if [ -z "$SPLASH_PNG" ]; then
+    TEMP_SPLASH_DIR="$(mktemp -d)"
+    echo "Generating splash screen assets..."
+    SPLASH_GEN_ARGS=(--out-dir "$TEMP_SPLASH_DIR" --app-name "$APP_NAME" --version "$APP_VERSION")
+    if [ -n "$SEED_DIR" ]; then
+        SPLASH_GEN_ARGS+=(--seed-dir "$SEED_DIR")
+    fi
+    if [ -n "$APP_ID" ]; then
+        SPLASH_GEN_ARGS+=(--app-id "$APP_ID")
+    fi
+    "$HOST_JDK/bin/java" -Djava.awt.headless=true -cp "$ENGINE_JAR" \
+        org.reldb.datasheet.cell.engine.app.SplashSupport "${SPLASH_GEN_ARGS[@]}"
+    if [ -f "$TEMP_SPLASH_DIR/splash.png" ]; then
+        SPLASH_PNG="$TEMP_SPLASH_DIR/splash.png"
+    fi
+    if [ -f "$TEMP_SPLASH_DIR/splash@2x.png" ]; then
+        SPLASH_PNG_2X="$TEMP_SPLASH_DIR/splash@2x.png"
+    fi
+fi
+
 # Build JREs with jlink
 pushd MakeJRE
 MODULES="makejre.datasheet"
@@ -846,6 +896,17 @@ populate_lib_dir() {
     mkdir -p "$lib_dir"
     cp "$ENGINE_JAR" "$lib_dir/$ENGINE_JAR_NAME"
 
+    local splash_opt_unix=""
+    local splash_opt_win=""
+    if [ -n "$SPLASH_PNG" ] && [ -f "$SPLASH_PNG" ]; then
+        cp "$SPLASH_PNG" "$lib_dir/splash.png"
+        if [ -n "$SPLASH_PNG_2X" ] && [ -f "$SPLASH_PNG_2X" ]; then
+            cp "$SPLASH_PNG_2X" "$lib_dir/splash@2x.png"
+        fi
+        splash_opt_unix=" -splash:lib/splash.png"
+        splash_opt_win=" -splash:lib\\splash.png"
+    fi
+
     local seed_props=""
     if [ -n "$SEED_DIR" ]; then
         mkdir -p "$lib_dir/seed-data"
@@ -869,16 +930,16 @@ populate_lib_dir() {
 
     case "$platform" in
         linux)
-            printf 'jre/bin/java --enable-native-access=ALL-UNNAMED -Ddatasheet.packaged=true -Ddatasheet.app.name="%s"%s%s%s -cp "lib/*" org.reldb.datasheet.cell.engine.CellEngineMain%s\n' \
-                "$APP_NAME" "$seed_props" "$app_props" "$extra_jvm" "$extra_args" > "$lib_dir/$ini_name"
+            printf 'jre/bin/java%s --enable-native-access=ALL-UNNAMED -Ddatasheet.packaged=true -Ddatasheet.app.name="%s"%s%s%s -cp "lib/*" org.reldb.datasheet.cell.engine.CellEngineMain%s\n' \
+                "$splash_opt_unix" "$APP_NAME" "$seed_props" "$app_props" "$extra_jvm" "$extra_args" > "$lib_dir/$ini_name"
             ;;
         macos)
-            printf 'jre/bin/java --enable-native-access=ALL-UNNAMED -Ddatasheet.packaged=true -Ddatasheet.app.name="%s" -Dapple.awt.UIElement=false -Xdock:name="%s" -Xdock:icon=../Resources/DatasheetAppIcon.icns%s%s%s -cp "lib/*" org.reldb.datasheet.cell.engine.CellEngineMain%s\n' \
-                "$APP_NAME" "$APP_NAME" "$seed_props" "$app_props" "$extra_jvm" "$extra_args" > "$lib_dir/$ini_name"
+            printf 'jre/bin/java%s --enable-native-access=ALL-UNNAMED -Ddatasheet.packaged=true -Ddatasheet.app.name="%s" -Dapple.awt.UIElement=false -Xdock:name="%s" -Xdock:icon=../Resources/DatasheetAppIcon.icns%s%s%s -cp "lib/*" org.reldb.datasheet.cell.engine.CellEngineMain%s\n' \
+                "$splash_opt_unix" "$APP_NAME" "$APP_NAME" "$seed_props" "$app_props" "$extra_jvm" "$extra_args" > "$lib_dir/$ini_name"
             ;;
         windows)
-            printf 'jre\\bin\\java --enable-native-access=ALL-UNNAMED -Ddatasheet.packaged=true -Ddatasheet.app.name="%s" -Dfile.encoding=UTF-8%s%s%s -cp "lib\\*" org.reldb.datasheet.cell.engine.CellEngineMain%s' \
-                "$APP_NAME" "$seed_props" "$app_props" "$extra_jvm" "$extra_args" > "$lib_dir/$ini_name"
+            printf 'jre\\bin\\java%s --enable-native-access=ALL-UNNAMED -Ddatasheet.packaged=true -Ddatasheet.app.name="%s" -Dfile.encoding=UTF-8%s%s%s -cp "lib\\*" org.reldb.datasheet.cell.engine.CellEngineMain%s' \
+                "$splash_opt_win" "$APP_NAME" "$seed_props" "$app_props" "$extra_jvm" "$extra_args" > "$lib_dir/$ini_name"
             ;;
     esac
 }
@@ -917,6 +978,18 @@ package_desktop_macos() {
 DIR="\$(cd "\$(dirname "\$0")/../app" && pwd)"
 cd "\$DIR" || exit 1
 CMDLINE="\$(cat "lib/${APP_NAME}.ini")"
+SUPPRESS_SPLASH=false
+case "\$(printf '%s' "\${DATASHEET_OPEN_BROWSER:-}" | tr '[:upper:]' '[:lower:]')" in false) SUPPRESS_SPLASH=true ;; esac
+case "\$(printf '%s' "\${DATASHEET_MCP_STDIO:-}" | tr '[:upper:]' '[:lower:]')" in true) SUPPRESS_SPLASH=true ;; esac
+case "\$(printf '%s' "\${DATASHEET_SPLASH:-}" | tr '[:upper:]' '[:lower:]')" in false) SUPPRESS_SPLASH=true ;; esac
+for arg in "\$@"; do
+  case "\$(printf '%s' "\$arg" | tr '[:upper:]' '[:lower:]')" in
+    --noopen|--no-open|--no-splash|--nosplash|--mcp-stdio|--version|-v|--help|-h|-?) SUPPRESS_SPLASH=true ;;
+  esac
+done
+if [ "\$SUPPRESS_SPLASH" = "true" ]; then
+  CMDLINE="\$(printf '%s' "\$CMDLINE" | sed 's/ -splash:[^ ]*//g')"
+fi
 eval "exec \$CMDLINE \"\$@\""
 EOF
         chmod +x "$binDir/$APP_NAME"
@@ -1015,6 +1088,18 @@ package_desktop_linux() {
 DIR="\$(cd "\$(dirname "\$0")" && pwd)"
 cd "\$DIR" || exit 1
 CMDLINE="\$(cat "lib/${SAFE_APP_SLUG}.ini")"
+SUPPRESS_SPLASH=false
+case "\$(printf '%s' "\${DATASHEET_OPEN_BROWSER:-}" | tr '[:upper:]' '[:lower:]')" in false) SUPPRESS_SPLASH=true ;; esac
+case "\$(printf '%s' "\${DATASHEET_MCP_STDIO:-}" | tr '[:upper:]' '[:lower:]')" in true) SUPPRESS_SPLASH=true ;; esac
+case "\$(printf '%s' "\${DATASHEET_SPLASH:-}" | tr '[:upper:]' '[:lower:]')" in false) SUPPRESS_SPLASH=true ;; esac
+for arg in "\$@"; do
+  case "\$(printf '%s' "\$arg" | tr '[:upper:]' '[:lower:]')" in
+    --noopen|--no-open|--no-splash|--nosplash|--mcp-stdio|--version|-v|--help|-h|-?) SUPPRESS_SPLASH=true ;;
+  esac
+done
+if [ "\$SUPPRESS_SPLASH" = "true" ]; then
+  CMDLINE="\$(printf '%s' "\$CMDLINE" | sed 's/ -splash:[^ ]*//g')"
+fi
 eval "exec \$CMDLINE \"\$@\""
 EOF
         chmod +x "$pkgDir/$SAFE_APP_SLUG"
@@ -1094,6 +1179,23 @@ package_desktop_windows() {
 @echo off
 cd /d "%~dp0"
 set /p CMDLINE=<"lib\\${SAFE_APP_SLUG}.ini"
+set "SUPPRESS_SPLASH=0"
+if /i "%DATASHEET_OPEN_BROWSER%"=="false" set "SUPPRESS_SPLASH=1"
+if /i "%DATASHEET_MCP_STDIO%"=="true" set "SUPPRESS_SPLASH=1"
+if /i "%DATASHEET_SPLASH%"=="false" set "SUPPRESS_SPLASH=1"
+for %%A in (%*) do (
+  if /i "%%~A"=="--noopen" set "SUPPRESS_SPLASH=1"
+  if /i "%%~A"=="--no-open" set "SUPPRESS_SPLASH=1"
+  if /i "%%~A"=="--no-splash" set "SUPPRESS_SPLASH=1"
+  if /i "%%~A"=="--nosplash" set "SUPPRESS_SPLASH=1"
+  if /i "%%~A"=="--mcp-stdio" set "SUPPRESS_SPLASH=1"
+  if /i "%%~A"=="--version" set "SUPPRESS_SPLASH=1"
+  if /i "%%~A"=="-V" set "SUPPRESS_SPLASH=1"
+  if /i "%%~A"=="--help" set "SUPPRESS_SPLASH=1"
+  if /i "%%~A"=="-h" set "SUPPRESS_SPLASH=1"
+  if /i "%%~A"=="-?" set "SUPPRESS_SPLASH=1"
+)
+if "%SUPPRESS_SPLASH%"=="1" set "CMDLINE=%CMDLINE: -splash:lib\splash.png=%"
 %CMDLINE% %*
 EOF
     fi

@@ -6,12 +6,38 @@ standalone applications built as datasheets.
 
 ## Scripts
 
+- `fetchJDKs.sh`: Downloads and SHA-256 verifies Eclipse Temurin JDK 21 binaries from the Adoptium v3 API into `~/Documents/OpenJDKs/<os>-<arch>/` in one command.
 - `buildProduct.sh`: Builds the shaded engine JAR, generates stripped custom JREs
-  via `MakeJRE` (`jlink`), compiles/bundles native launchers, and packages:
-  - Launchable desktop applications (`.dmg` / `.app` on macOS, `.linux.tar.gz` on Linux, `.windows.zip` on Windows)
-  - Standalone server/CLI/MCP archives in `product/StandAloneServer/`
+  via `MakeJRE` (`jlink`), compiles/bundles native launchers, and packages per-target
+  `<os>-<arch>` distributions:
+  - Launchable desktop applications:
+    - macOS: `<AppName>-<version>-macos-{aarch64,x64}.dmg` (or `.tar.gz` with `--no-dmg`)
+    - Linux: `<AppName>-<version>-linux-{x64,aarch64}.tar.gz` (and optional `linux-musl-{x64,aarch64}`)
+    - Windows: `<AppName>-<version>-windows-{x64,aarch64}.zip`
+  - Standalone server/CLI/MCP archives in `product/StandAloneServer/`:
+    - Unix: `<AppName>-<version>-<target>-server.tar.gz`
+    - Windows: `<AppName>-<version>-<target>-server.zip`
 - `clearProduct.sh`: Deletes previously generated packages in `product/`.
 - `updateVersion.sh <new-version>`: Validates strict SemVer 2.0.0 syntax and updates the Maven project version across all modules (propagating into Engine & SDK runtime/UI version metadata).
+
+## Fetching JDK 21 Targets (`fetchJDKs.sh`)
+
+To populate `~/Documents/OpenJDKs/<os>-<arch>/` with matching Eclipse Temurin JDK 21 builds for all 6 core targets (`macos-aarch64`, `macos-x64`, `linux-x64`, `linux-aarch64`, `windows-x64`, `windows-aarch64`):
+
+```bash
+cd _Deployment
+./fetchJDKs.sh
+```
+
+Useful options:
+- `./fetchJDKs.sh --jmods-only` — Keeps only `jmods/` and `release` for non-host targets to reduce disk usage (the host target always keeps the full JDK so `javac`/`jlink` are available).
+- `./fetchJDKs.sh --targets all` — Includes optional Alpine/musl targets (`linux-musl-x64`, `linux-musl-aarch64`).
+- `./fetchJDKs.sh --targets host` or `--targets macos-aarch64,linux-x64` — Fetches a subset (accepts aliases such as `osx-arm64`, `win-x64`, `linux-amd64`, `alpine-x64`).
+- `./fetchJDKs.sh --list` — Shows latest Adoptium release names, sizes, modes, and local status without downloading.
+- `./fetchJDKs.sh --force` — Re-downloads even when local targets are already up to date.
+- `./fetchJDKs.sh --openjdks-dir <path>` — Uses a custom JDK cache directory.
+
+Subsequent runs skip targets whose installed release name, SHA-256 checksum, and mode already match.
 
 ## Building Default Datasheet Packages
 
@@ -20,9 +46,9 @@ cd _Deployment
 ./buildProduct.sh
 ```
 
-By default, `buildProduct.sh` builds packages for every platform JDK found under
-`~/Documents/OpenJDKs/{linux,osx,windows}`, automatically falling back to the host
-JDK for the current OS so it works out of the box without extra JDK downloads.
+By default (`--targets auto`), `buildProduct.sh` builds packages for every `<os>-<arch>` JDK found under `~/Documents/OpenJDKs/<os>-<arch>/`, automatically falling back to the host JDK for the running platform so it works out of the box without extra JDK downloads. Use `--targets` to select specific targets (`host`, `default`, `all`, or a comma-separated list such as `--targets macos-aarch64,linux-x64`).
+
+Deprecated legacy folders (`~/Documents/OpenJDKs/{linux,osx,windows}`) are still recognized when their `release` file confirms the exact target OS and architecture.
 
 ## Deploying a Standalone Application Built as a Datasheet
 

@@ -32,7 +32,27 @@ read_pom_version() {
     ' "$REPO_ROOT/pom.xml"
 }
 
+read_pom_java_release() {
+    if [ -f "$REPO_ROOT/pom.xml" ]; then
+        awk '
+            /<maven\.compiler\.release>/ {
+                gsub(/.*<maven\.compiler\.release>|<\/maven\.compiler\.release>.*/, "")
+                gsub(/^[ \t]+|[ \t]+$/, "")
+                print
+                exit
+            }
+        ' "$REPO_ROOT/pom.xml"
+    fi
+}
+
 POM_VERSION="$(read_pom_version)"
+TARGET_JAVA_MAJOR="$(read_pom_java_release)"
+if [ -z "$TARGET_JAVA_MAJOR" ]; then
+    TARGET_JAVA_MAJOR="21"
+fi
+
+DEFAULT_TARGETS="macos-aarch64 macos-x64 linux-x64 linux-aarch64 windows-x64 windows-aarch64"
+ALL_TARGETS="macos-aarch64 macos-x64 linux-x64 linux-aarch64 windows-x64 windows-aarch64 linux-musl-x64 linux-musl-aarch64"
 
 APP_NAME="${APP_NAME:-Datasheet}"
 APP_VERSION="${APP_VERSION:-$POM_VERSION}"
@@ -49,6 +69,7 @@ APP_ARGS="${APP_ARGS:-}"
 PROD_DIR="${PROD_DIR:-$SCRIPT_DIR/product}"
 JRE_DIR="${JRE_DIR:-$HOME/Documents/OpenJDKs}"
 JAVA_VERSION="${JAVA_VERSION:-}"
+TARGETS="${TARGETS:-}"
 SKIP_BUILD="${SKIP_BUILD:-false}"
 WITH_TESTS="${WITH_TESTS:-false}"
 NO_DMG="${NO_DMG:-false}"
@@ -77,12 +98,22 @@ Options:
   --jvm-opts <opts>       Additional JVM options to include in .ini files
   --app-args <args>       Additional CellEngineMain CLI arguments
   --product-dir <path>    Output directory (default: _Deployment/product)
-  --openjdks-dir <path>   Directory with linux/, osx/, windows/ JDKs for cross-platform jlink
-  --java-version <dir>    Specific JDK folder name inside OpenJDKs (optional)
+  --openjdks-dir <path>   Directory with <os>-<arch>/ JDKs for cross-platform jlink
+                          (populate with ./fetchJDKs.sh; default: ~/Documents/OpenJDKs)
+  --java-version <dir>    Specific JDK folder name inside <openjdks-dir>/<target>/ (optional)
+  --targets <list>        Targets to build: auto (all available JDKs + host fallback),
+                          host, default (6 core targets), all (core 6 + linux-musl-*),
+                          or comma-separated <os>-<arch> targets/aliases
   --skip-build            Skip Maven build step (reuse existing shaded engine JAR)
   --with-tests            Run full Maven test suite during build (default skips tests)
-  --no-dmg                Produce .macos.tar.gz instead of .dmg on macOS
+  --no-dmg                Produce .tar.gz instead of .dmg on macOS
   -h, --help              Show this help message
+
+Core targets:
+  macos-aarch64, macos-x64, linux-x64, linux-aarch64, windows-x64, windows-aarch64
+
+Optional targets:
+  linux-musl-x64, linux-musl-aarch64
 EOF
 }
 
@@ -101,6 +132,7 @@ while [ $# -gt 0 ]; do
         --product-dir) PROD_DIR="$2"; shift 2 ;;
         --openjdks-dir) JRE_DIR="$2"; shift 2 ;;
         --java-version) JAVA_VERSION="$2"; shift 2 ;;
+        --targets) TARGETS="$2"; shift 2 ;;
         --skip-build) SKIP_BUILD="true"; shift ;;
         --with-tests) WITH_TESTS="true"; shift ;;
         --no-dmg) NO_DMG="true"; shift ;;
@@ -199,33 +231,263 @@ if [ -n "$SEED_DIR" ]; then
     fi
 fi
 
-# Locate host JDK (prefer Java 21 if available, else JAVA_HOME, else javac on PATH)
+# Detect host OS, arch, and canonical target
+HOST_OS="$(uname -s)"
+HOST_RAW_ARCH="$(uname -m)"
+
+case "$HOST_OS" in
+    Darwin)
+        HOST_OS_NORM="macos"
+        ;;
+    Linux)
+        if command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi musl; then
+            HOST_OS_NORM="linux-musl"
+        elif ls /lib/ld-musl-*.so* >/dev/null 2>&1; then
+            HOST_OS_NORM="linux-musl"
+        else
+            HOST_OS_NORM="linux"
+        fi
+        ;;
+    MINGW*|MSYS*|CYGWIN*)
+        HOST_OS_NORM="windows"
+        ;;
+    *)
+        HOST_OS_NORM="$(printf '%s' "$HOST_OS" | tr '[:upper:]' '[:lower:]')"
+        ;;
+esac
+
+case "$HOST_RAW_ARCH" in
+    arm64|aarch64) HOST_ARCH_NORM="aarch64" ;;
+    x86_64|amd64|x64) HOST_ARCH_NORM="x64" ;;
+    *) HOST_ARCH_NORM="$(printf '%s' "$HOST_RAW_ARCH" | tr '[:upper:]' '[:lower:]')" ;;
+esac
+
+HOST_TARGET="${HOST_OS_NORM}-${HOST_ARCH_NORM}"
+
+normalize_target() {
+    local raw="$1"
+    local t
+    t="$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+    if [ "$t" = "host" ]; then
+        printf '%s\n' "$HOST_TARGET"
+        return 0
+    fi
+
+    case "$t" in
+        osx-*) t="macos-${t#osx-}" ;;
+        darwin-*) t="macos-${t#darwin-}" ;;
+        win-*) t="windows-${t#win-}" ;;
+        alpine-linux-*) t="linux-musl-${t#alpine-linux-}" ;;
+        alpine-*) t="linux-musl-${t#alpine-}" ;;
+    esac
+
+    case "$t" in
+        *-arm64) t="${t%-arm64}-aarch64" ;;
+        *-x86_64) t="${t%-x86_64}-x64" ;;
+        *-amd64) t="${t%-amd64}-x64" ;;
+    esac
+
+    case "$t" in
+        macos-aarch64|macos-x64|linux-x64|linux-aarch64|windows-x64|windows-aarch64|linux-musl-x64|linux-musl-aarch64)
+            printf '%s\n' "$t"
+            return 0
+            ;;
+        *)
+            echo "Error: Unknown target '$raw' (normalized: '$t'). Valid targets: $ALL_TARGETS" >&2
+            return 1
+            ;;
+    esac
+}
+
+target_os_family() {
+    case "$1" in
+        macos-*) echo "macos" ;;
+        linux-musl-*|linux-*) echo "linux" ;;
+        windows-*) echo "windows" ;;
+        *) echo "unknown" ;;
+    esac
+}
+
+target_arch() {
+    case "$1" in
+        *-aarch64) echo "aarch64" ;;
+        *-x64) echo "x64" ;;
+        *) echo "unknown" ;;
+    esac
+}
+
+jdk_major_version() {
+    local jdk_home="$1"
+    if [ -f "$jdk_home/release" ]; then
+        local ver
+        ver="$(sed -n 's/^JAVA_VERSION="\([^"]*\)".*/\1/p' "$jdk_home/release" | head -n 1 || true)"
+        if [ -n "$ver" ]; then
+            local lead
+            lead="$(printf '%s' "$ver" | sed -E 's/^([0-9]+).*/\1/')"
+            if [ "$lead" = "1" ]; then
+                printf '%s\n' "$ver" | sed -E 's/^1\.([0-9]+).*/\1/'
+            else
+                printf '%s\n' "$lead"
+            fi
+            return 0
+        fi
+    fi
+    if [ -x "$jdk_home/bin/javac" ]; then
+        local out
+        out="$("$jdk_home/bin/javac" -version 2>&1 | head -n 1 || true)"
+        printf '%s\n' "$out" | sed -E 's/^javac ([0-9]+).*/\1/'
+        return 0
+    fi
+    echo ""
+}
+
+has_full_jdk() {
+    local jdk_home="$1"
+    [ -n "$jdk_home" ] && [ -x "$jdk_home/bin/javac" ] && [ -x "$jdk_home/bin/jlink" ]
+}
+
+find_jdk_home_in_dir() {
+    local base_dir="$1"
+    local desired_major="${2:-}"
+    if [ ! -d "$base_dir" ]; then
+        echo ""
+        return 0
+    fi
+    python3 - "$base_dir" "$desired_major" "$JAVA_VERSION" <<'PY'
+import os, re, sys
+
+base = sys.argv[1]
+desired_major = sys.argv[2]
+java_version_dir = sys.argv[3]
+
+
+def parse_version_tuple(text):
+    nums = [int(n) for n in re.findall(r"\d+", text)]
+    return tuple(nums) if nums else (0,)
+
+
+def read_release_version(jdk_home):
+    rel = os.path.join(jdk_home, "release")
+    if not os.path.isfile(rel):
+        return "", ""
+    ver = ""
+    try:
+        with open(rel, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                if line.startswith("JAVA_VERSION="):
+                    ver = line.split("=", 1)[1].strip().strip('"')
+                    break
+    except OSError:
+        return "", ""
+    if not ver:
+        return "", ""
+    m = re.match(r"^(\d+)", ver)
+    major = m.group(1) if m else ""
+    if major == "1":
+        m2 = re.match(r"^1\.(\d+)", ver)
+        if m2:
+            major = m2.group(1)
+    return ver, major
+
+
+def is_full_jdk(home):
+    for jname, l_name in (("javac", "jlink"), ("javac.exe", "jlink.exe")):
+        jc = os.path.join(home, "bin", jname)
+        jl = os.path.join(home, "bin", l_name)
+        if os.path.isfile(jc) and os.path.isfile(jl):
+            if jname.endswith(".exe") or (os.access(jc, os.X_OK) and os.access(jl, os.X_OK)):
+                return True
+    return False
+
+
+candidates = []
+if java_version_dir:
+    for rel_cand in (
+        java_version_dir,
+        f"{java_version_dir}.jdk/Contents/Home",
+        f"{java_version_dir}/Contents/Home",
+    ):
+        cand = os.path.join(base, rel_cand)
+        if os.path.isdir(cand) and is_full_jdk(cand):
+            ver, major = read_release_version(cand)
+            if not desired_major or major == desired_major:
+                candidates.append((parse_version_tuple(ver or cand), cand))
+else:
+    for root, dirs, _files in os.walk(base):
+        if "bin" in dirs and is_full_jdk(root):
+            ver, major = read_release_version(root)
+            if not desired_major or major == desired_major:
+                candidates.append((parse_version_tuple(ver or root), root))
+        rel = os.path.relpath(root, base)
+        depth = 0 if rel == "." else rel.count(os.sep) + 1
+        if depth >= 4:
+            dirs[:] = []
+
+if candidates:
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    print(candidates[0][1])
+PY
+}
+
+# Locate host JDK (preferring TARGET_JAVA_MAJOR, and preferring fetched OpenJDKs/<host> for jlink parity)
 detect_host_jdk() {
-    if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/javac" ] && [ -x "$JAVA_HOME/bin/jlink" ]; then
-        echo "$JAVA_HOME"
-        return
+    local cand=""
+    if [ -n "${JAVA_HOME:-}" ] && has_full_jdk "$JAVA_HOME"; then
+        if [ "$(jdk_major_version "$JAVA_HOME")" = "$TARGET_JAVA_MAJOR" ]; then
+            echo "$JAVA_HOME"
+            return 0
+        fi
     fi
+
+    cand="$(find_jdk_home_in_dir "$JRE_DIR/$HOST_TARGET" "$TARGET_JAVA_MAJOR")"
+    if [ -n "$cand" ] && has_full_jdk "$cand"; then
+        echo "$cand"
+        return 0
+    fi
+
     if [ -x /usr/libexec/java_home ]; then
-        local j21
-        j21=$(/usr/libexec/java_home -v 21 2>/dev/null || true)
-        if [ -n "$j21" ] && [ -x "$j21/bin/javac" ] && [ -x "$j21/bin/jlink" ]; then
-            echo "$j21"
-            return
-        fi
-        local jany
-        jany=$(/usr/libexec/java_home 2>/dev/null || true)
-        if [ -n "$jany" ] && [ -x "$jany/bin/javac" ] && [ -x "$jany/bin/jlink" ]; then
-            echo "$jany"
-            return
+        cand="$(/usr/libexec/java_home -v "$TARGET_JAVA_MAJOR" 2>/dev/null || true)"
+        if [ -n "$cand" ] && has_full_jdk "$cand" && [ "$(jdk_major_version "$cand")" = "$TARGET_JAVA_MAJOR" ]; then
+            echo "$cand"
+            return 0
         fi
     fi
+
+    if [ -n "${JAVA_HOME:-}" ] && has_full_jdk "$JAVA_HOME"; then
+        local jh_major
+        jh_major="$(jdk_major_version "$JAVA_HOME")"
+        if [ "$jh_major" != "$TARGET_JAVA_MAJOR" ]; then
+            echo "Warning: No JDK $TARGET_JAVA_MAJOR found; falling back to JAVA_HOME (JDK ${jh_major:-unknown}): $JAVA_HOME" >&2
+        fi
+        echo "$JAVA_HOME"
+        return 0
+    fi
+
+    if [ -x /usr/libexec/java_home ]; then
+        cand="$(/usr/libexec/java_home 2>/dev/null || true)"
+        if [ -n "$cand" ] && has_full_jdk "$cand"; then
+            local jany_major
+            jany_major="$(jdk_major_version "$cand")"
+            if [ "$jany_major" != "$TARGET_JAVA_MAJOR" ]; then
+                echo "Warning: No JDK $TARGET_JAVA_MAJOR found; falling back to JDK ${jany_major:-unknown}: $cand" >&2
+            fi
+            echo "$cand"
+            return 0
+        fi
+    fi
+
     if command -v javac >/dev/null 2>&1; then
         local jc
         jc="$(command -v javac)"
         jc="$(cd "$(dirname "$jc")/.." && pwd)"
-        if [ -x "$jc/bin/jlink" ]; then
+        if has_full_jdk "$jc"; then
+            local jc_major
+            jc_major="$(jdk_major_version "$jc")"
+            if [ "$jc_major" != "$TARGET_JAVA_MAJOR" ]; then
+                echo "Warning: No JDK $TARGET_JAVA_MAJOR found; falling back to PATH javac (JDK ${jc_major:-unknown}): $jc" >&2
+            fi
             echo "$jc"
-            return
+            return 0
         fi
     fi
     echo ""
@@ -233,52 +495,302 @@ detect_host_jdk() {
 
 HOST_JDK="$(detect_host_jdk)"
 if [ -z "$HOST_JDK" ]; then
-    echo "Error: No JDK with javac and jlink found. Set JAVA_HOME." >&2
+    echo "Error: No JDK with javac and jlink found. Set JAVA_HOME or run ./fetchJDKs.sh --targets host." >&2
     exit 1
 fi
+HOST_JDK_MAJOR="$(jdk_major_version "$HOST_JDK")"
 JAVAC="$HOST_JDK/bin/javac"
 JLINK="$HOST_JDK/bin/jlink"
-HOST_OS="$(uname -s)"
+
+inspect_release_target() {
+    local jmods_dir="$1"
+    python3 - "$jmods_dir" <<'PY'
+import os, re, sys
+
+jmods_dir = sys.argv[1]
+release_path = os.path.join(os.path.dirname(jmods_dir), "release")
+if not os.path.isfile(release_path):
+    sys.exit(0)
+
+props = {}
+with open(release_path, "r", encoding="utf-8", errors="ignore") as f:
+    for line in f:
+        line = line.strip()
+        if "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        props[k.strip()] = v.strip().strip('"')
+
+raw_os = props.get("OS_NAME", "").lower()
+raw_arch = props.get("OS_ARCH", "").lower()
+raw_libc = props.get("LIBC", "").lower()
+raw_ver = props.get("JAVA_VERSION", "")
+
+if raw_os in ("darwin", "mac os x", "macos"):
+    os_name = "macos"
+elif raw_os == "linux":
+    os_name = "linux-musl" if raw_libc == "musl" else "linux"
+elif raw_os == "windows":
+    os_name = "windows"
+else:
+    os_name = raw_os
+
+if raw_arch in ("aarch64", "arm64"):
+    arch = "aarch64"
+elif raw_arch in ("x86_64", "amd64", "x64"):
+    arch = "x64"
+else:
+    arch = raw_arch
+
+major = ""
+m = re.match(r"^(\d+)", raw_ver)
+if m:
+    major = m.group(1)
+    if major == "1":
+        m2 = re.match(r"^1\.(\d+)", raw_ver)
+        if m2:
+            major = m2.group(1)
+
+if os_name and arch:
+    print(f"{os_name}-{arch} {major}")
+PY
+}
+
+list_jmods_candidates() {
+    local base="$1"
+    if [ ! -d "$base" ]; then
+        return 0
+    fi
+    python3 - "$base" "$JAVA_VERSION" <<'PY'
+import os, re, sys
+
+base = sys.argv[1]
+java_version_dir = sys.argv[2]
+
+
+def parse_version_tuple(text):
+    nums = [int(n) for n in re.findall(r"\d+", text)]
+    return tuple(nums) if nums else (0,)
+
+
+def read_ver(jmods_path):
+    rel = os.path.join(os.path.dirname(jmods_path), "release")
+    if os.path.isfile(rel):
+        try:
+            with open(rel, "r", encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    if line.startswith("JAVA_VERSION="):
+                        return line.split("=", 1)[1].strip().strip('"')
+        except OSError:
+            pass
+    return ""
+
+
+cands = []
+if java_version_dir:
+    for rel_cand in (
+        os.path.join(java_version_dir, "jmods"),
+        os.path.join(f"{java_version_dir}.jdk", "Contents", "Home", "jmods"),
+        os.path.join(java_version_dir, "Contents", "Home", "jmods"),
+    ):
+        cand = os.path.join(base, rel_cand)
+        if os.path.isdir(cand) and os.path.isfile(os.path.join(cand, "java.base.jmod")):
+            cands.append((parse_version_tuple(read_ver(cand) or cand), cand))
+else:
+    for root, dirs, _files in os.walk(base):
+        if "jmods" in dirs:
+            cand = os.path.join(root, "jmods")
+            if os.path.isfile(os.path.join(cand, "java.base.jmod")):
+                cands.append((parse_version_tuple(read_ver(cand) or cand), cand))
+        rel = os.path.relpath(root, base)
+        depth = 0 if rel == "." else rel.count(os.sep) + 1
+        if depth >= 4:
+            dirs[:] = []
+
+cands.sort(key=lambda item: (item[0], item[1]), reverse=True)
+for _ver, path in cands:
+    print(path)
+PY
+}
+
+legacy_dir_for_target() {
+    case "$1" in
+        macos-*) echo "osx" ;;
+        linux-*) echo "linux" ;;
+        windows-*) echo "windows" ;;
+        *) echo "" ;;
+    esac
+}
 
 find_jmods_dir() {
-    local platform_dir="$1"
-    local base="$JRE_DIR/$platform_dir"
+    local target="$1"
+    local base="$JRE_DIR/$target"
+    local found=""
+
     if [ -d "$base" ]; then
-        if [ -n "$JAVA_VERSION" ]; then
-            for candidate in \
-                "$base/$JAVA_VERSION/jmods" \
-                "$base/$JAVA_VERSION.jdk/Contents/Home/jmods" \
-                "$base/$JAVA_VERSION/Contents/Home/jmods"; do
-                if [ -d "$candidate" ]; then
-                    echo "$candidate"
-                    return
-                fi
-            done
-        else
-            local found
-            found=$(find "$base" -maxdepth 4 -type d -name "jmods" 2>/dev/null | sort | head -n 1 || true)
-            if [ -n "$found" ]; then
-                echo "$found"
-                return
-            fi
+        found="$(list_jmods_candidates "$base" | head -n 1 || true)"
+        if [ -n "$found" ]; then
+            echo "$found"
+            return 0
         fi
     fi
+
+    # Deprecated legacy layout fallback (only accepted when release file confirms exact target)
+    local legacy_sub
+    legacy_sub="$(legacy_dir_for_target "$target")"
+    if [ -n "$legacy_sub" ] && [ -d "$JRE_DIR/$legacy_sub" ]; then
+        local cand
+        while IFS= read -r cand; do
+            [ -n "$cand" ] || continue
+            local info det_target
+            info="$(inspect_release_target "$cand")"
+            det_target="${info%% *}"
+            if [ -n "$det_target" ] && [ "$det_target" = "$target" ]; then
+                echo "Warning: Using deprecated OpenJDKs layout '$JRE_DIR/$legacy_sub' for $target. Move it to '$JRE_DIR/$target' or run ./fetchJDKs.sh." >&2
+                echo "$cand"
+                return 0
+            fi
+        done <<EOF
+$(list_jmods_candidates "$JRE_DIR/$legacy_sub")
+EOF
+    fi
+
+    # Host JDK fallback when target matches the running host
+    if [ "$target" = "$HOST_TARGET" ] && [ -d "$HOST_JDK/jmods" ]; then
+        local host_info host_det
+        host_info="$(inspect_release_target "$HOST_JDK/jmods")"
+        host_det="${host_info%% *}"
+        if [ -z "$host_det" ] || [ "$host_det" = "$HOST_TARGET" ]; then
+            echo "$HOST_JDK/jmods"
+            return 0
+        fi
+    fi
+
     echo ""
 }
 
-MODS_MACOS="$(find_jmods_dir osx)"
-MODS_LINUX="$(find_jmods_dir linux)"
-MODS_WINDOWS="$(find_jmods_dir windows)"
+validate_jmods_target() {
+    local target="$1"
+    local jmods_dir="$2"
+    local info
+    info="$(inspect_release_target "$jmods_dir")"
+    if [ -z "$info" ]; then
+        return 0
+    fi
+    local det_target det_major
+    det_target="$(printf '%s' "$info" | awk '{print $1}')"
+    det_major="$(printf '%s' "$info" | awk '{print $2}')"
 
-if [ -z "$MODS_MACOS" ] && [ "$HOST_OS" = "Darwin" ] && [ -d "$HOST_JDK/jmods" ]; then
-    MODS_MACOS="$HOST_JDK/jmods"
+    if [ -n "$det_target" ] && [ "$det_target" != "$target" ]; then
+        echo "Error: jmods for target '$target' actually belong to '$det_target' ($jmods_dir)." >&2
+        exit 1
+    fi
+    if [ -n "$det_major" ] && [ -n "$HOST_JDK_MAJOR" ] && [ "$det_major" != "$HOST_JDK_MAJOR" ]; then
+        echo "Error: jlink major version mismatch for '$target': host jlink is JDK $HOST_JDK_MAJOR ($HOST_JDK), target jmods is JDK $det_major ($jmods_dir)." >&2
+        echo "       Run ./fetchJDKs.sh or set JAVA_HOME to a JDK $det_major installation." >&2
+        exit 1
+    fi
+}
+
+# Resolve active target list and corresponding jmods directories
+ACTIVE_TARGETS=()
+ACTIVE_MODS=()
+
+add_active_target() {
+    local cand_target="$1"
+    local cand_mods="$2"
+    if [ "${#ACTIVE_TARGETS[@]}" -gt 0 ]; then
+        local existing
+        for existing in "${ACTIVE_TARGETS[@]}"; do
+            if [ "$existing" = "$cand_target" ]; then
+                return 0
+            fi
+        done
+    fi
+    ACTIVE_TARGETS+=("$cand_target")
+    ACTIVE_MODS+=("$cand_mods")
+}
+
+if [ -z "$TARGETS" ] || [ "$(printf '%s' "$TARGETS" | tr '[:upper:]' '[:lower:]')" = "auto" ]; then
+    for t in $ALL_TARGETS; do
+        mods="$(find_jmods_dir "$t")"
+        if [ -n "$mods" ]; then
+            add_active_target "$t" "$mods"
+        fi
+    done
+else
+    EXPANDED_TARGETS=""
+    OLD_IFS="$IFS"
+    IFS=','
+    set -f
+    for raw_item in $TARGETS; do
+        set +f
+        IFS="$OLD_IFS"
+        low_item="$(printf '%s' "$raw_item" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+        [ -n "$low_item" ] || continue
+        case "$low_item" in
+            default) EXPANDED_TARGETS="$EXPANDED_TARGETS $DEFAULT_TARGETS" ;;
+            all) EXPANDED_TARGETS="$EXPANDED_TARGETS $ALL_TARGETS" ;;
+            *)
+                norm_t="$(normalize_target "$low_item")"
+                EXPANDED_TARGETS="$EXPANDED_TARGETS $norm_t"
+                ;;
+        esac
+        IFS=','
+        set -f
+    done
+    set +f
+    IFS="$OLD_IFS"
+
+    MISSING_REQUESTED=""
+    for t in $EXPANDED_TARGETS; do
+        already="false"
+        if [ "${#ACTIVE_TARGETS[@]}" -gt 0 ]; then
+            for existing in "${ACTIVE_TARGETS[@]}"; do
+                if [ "$existing" = "$t" ]; then
+                    already="true"
+                    break
+                fi
+            done
+        fi
+        [ "$already" = "true" ] && continue
+
+        mods="$(find_jmods_dir "$t")"
+        if [ -z "$mods" ]; then
+            if [ -n "$MISSING_REQUESTED" ]; then
+                MISSING_REQUESTED="${MISSING_REQUESTED},$t"
+            else
+                MISSING_REQUESTED="$t"
+            fi
+        else
+            add_active_target "$t" "$mods"
+        fi
+    done
+
+    if [ -n "$MISSING_REQUESTED" ]; then
+        echo "Error: No JDK jmods found in '$JRE_DIR' for requested target(s): $MISSING_REQUESTED" >&2
+        echo "       Run ./fetchJDKs.sh --targets $MISSING_REQUESTED" >&2
+        exit 1
+    fi
 fi
-if [ -z "$MODS_LINUX" ] && [ "$HOST_OS" = "Linux" ] && [ -d "$HOST_JDK/jmods" ]; then
-    MODS_LINUX="$HOST_JDK/jmods"
+
+if [ "${#ACTIVE_TARGETS[@]}" -eq 0 ]; then
+    echo "Error: No target JDKs found in '$JRE_DIR' and no matching host jmods available." >&2
+    echo "       Run ./fetchJDKs.sh to populate $JRE_DIR." >&2
+    exit 1
 fi
 
 echo "Building $APP_NAME version $APP_VERSION (engine POM $POM_VERSION)"
-echo "Using host JDK: $HOST_JDK"
+echo "Host platform: $HOST_TARGET"
+echo "Using host JDK $HOST_JDK_MAJOR: $HOST_JDK"
+echo "Target platforms: ${ACTIVE_TARGETS[*]}"
+
+# Validate every target jmods directory up front before clearing artifacts / running Maven
+idx=0
+while [ "$idx" -lt "${#ACTIVE_TARGETS[@]}" ]; do
+    validate_jmods_target "${ACTIVE_TARGETS[$idx]}" "${ACTIVE_MODS[$idx]}"
+    idx=$((idx + 1))
+done
 
 # Clear previous product artifacts
 mkdir -p "$PROD_DIR"
@@ -307,40 +819,23 @@ ENGINE_JAR_NAME="$(basename "$ENGINE_JAR")"
 pushd MakeJRE
 MODULES="makejre.datasheet"
 JLINK_OPTIONS="--strip-debug --compress=zip-6 --no-header-files --no-man-pages"
-echo "Obtaining JREs..."
-rm -rf out Linux Windows MacOS
+echo "Building custom JREs with jlink..."
+rm -rf out stage Linux Windows MacOS
 "$JAVAC" -d out src/module-info.java
 "$JAVAC" -d out --module-path out src/org/reldb/datasheet/makejre/*.java
 
-build_jre() {
-    local label="$1"
-    local mods="$2"
-    local out_dir="$3"
-    if [ -z "$mods" ] || [ ! -d "$mods" ]; then
-        echo "  Skipping $label JRE (no JDK jmods found)."
-        return 1
-    fi
-    echo "  Building JRE for $label from $mods..."
-    mkdir -p "$out_dir"
-    "$JLINK" --module-path "$mods:out" --add-modules "$MODULES" $JLINK_OPTIONS --output "$out_dir/jre"
-    return 0
-}
-
-HAVE_LINUX_JRE=false
-HAVE_MACOS_JRE=false
-HAVE_WINDOWS_JRE=false
-
-if build_jre "Linux" "$MODS_LINUX" "Linux"; then HAVE_LINUX_JRE=true; fi
-if build_jre "macOS" "$MODS_MACOS" "MacOS"; then HAVE_MACOS_JRE=true; fi
-if build_jre "Windows" "$MODS_WINDOWS" "Windows"; then HAVE_WINDOWS_JRE=true; fi
+idx=0
+while [ "$idx" -lt "${#ACTIVE_TARGETS[@]}" ]; do
+    t="${ACTIVE_TARGETS[$idx]}"
+    mods="${ACTIVE_MODS[$idx]}"
+    echo "  Building JRE for $t from $mods..."
+    mkdir -p "stage/$t"
+    "$JLINK" --module-path "$mods:out" --add-modules "$MODULES" $JLINK_OPTIONS --output "stage/$t/jre"
+    idx=$((idx + 1))
+done
 
 rm -rf out
 popd
-
-if [ "$HAVE_LINUX_JRE" != "true" ] && [ "$HAVE_MACOS_JRE" != "true" ] && [ "$HAVE_WINDOWS_JRE" != "true" ]; then
-    echo "Error: No target JREs could be built." >&2
-    exit 1
-fi
 
 # Helper to populate lib/ with shaded JAR, optional seed-data, and generated .ini
 populate_lib_dir() {
@@ -392,69 +887,48 @@ populate_lib_dir() {
 # Desktop / Launchable Application Packages
 #
 
-if [ "$HAVE_LINUX_JRE" = "true" ]; then
-    echo "---------------------- Datasheet package (Linux) ----------------------"
-    targetBase="$PROD_DIR/linux"
-    target="$targetBase/$SAFE_APP_SLUG"
-    mkdir -p "$target/doc"
-    cp -R MakeJRE/Linux/jre "$target/jre"
-    chmod +x "$target/jre/bin/"*
+MACOS_BIN_BUILT="false"
 
-    linuxBin="nativeLaunchers/binaries/Linux/Datasheet"
-    if [ "$HOST_OS" = "Linux" ] && command -v g++ >/dev/null 2>&1; then
-        make -C nativeLaunchers/binaries/Linux
-    fi
-    if [ -f "$linuxBin" ]; then
-        cp "$linuxBin" "$target/$SAFE_APP_SLUG"
-        chmod +x "$target/$SAFE_APP_SLUG"
-    else
-        echo "  Prebuilt Linux launcher binary not found; creating shell launcher fallback."
-        cat > "$target/$SAFE_APP_SLUG" <<EOF
-#!/bin/sh
-DIR="\$(cd "\$(dirname "\$0")" && pwd)"
-cd "\$DIR" || exit 1
-eval set -- \$(cat "lib/${SAFE_APP_SLUG}.ini") "\$@"
-exec "\$@"
-EOF
-        chmod +x "$target/$SAFE_APP_SLUG"
-    fi
-
-    cp doc/* "$target/doc/"
-    cp doc/LICENSE.txt "$target/"
-    populate_lib_dir "$target/lib" "linux" "${SAFE_APP_SLUG}.ini"
-    pushd "$targetBase"
-    tar cfz "$PROD_DIR/${SAFE_APP_SLUG}-${APP_VERSION}.linux.tar.gz" "$SAFE_APP_SLUG"
-    popd
-fi
-
-if [ "$HAVE_MACOS_JRE" = "true" ]; then
-    echo "---------------------- Datasheet package (macOS) ----------------------"
-    targetBase="$PROD_DIR/macos"
-    appBundle="$targetBase/${APP_NAME}.app"
-    binDir="$appBundle/Contents/MacOS"
-    target="$appBundle/Contents/app"
+package_desktop_macos() {
+    local target="$1"
+    echo "---------------------- Datasheet package ($target) ----------------------"
+    local targetBase="$PROD_DIR/stage/$target"
+    local appBundle="$targetBase/${APP_NAME}.app"
+    local binDir="$appBundle/Contents/MacOS"
+    local appContents="$appBundle/Contents/app"
+    rm -rf "$targetBase"
     mkdir -p "$targetBase"
     cp -R nativeLaunchers/binaries/MacOS/Datasheet.app "$appBundle"
-    rm -f "$binDir/README.txt"
-    mkdir -p "$target"
+    rm -f "$binDir/README.md"
+    mkdir -p "$appContents"
 
-    if [ "$HOST_OS" = "Darwin" ]; then
+    if [ "$HOST_OS" = "Darwin" ] && [ "$MACOS_BIN_BUILT" != "true" ]; then
         make -C nativeLaunchers/binaries/MacOS/launchBinSrc
+        MACOS_BIN_BUILT="true"
     fi
-    macBin="nativeLaunchers/binaries/MacOS/launchBinSrc/Datasheet"
-    if [ ! -f "$macBin" ]; then
-        echo "Error: macOS native launcher binary not found at $macBin" >&2
-        exit 1
+    local macBin="nativeLaunchers/binaries/MacOS/launchBinSrc/Datasheet"
+    if [ -f "$macBin" ]; then
+        cp "$macBin" "$binDir/$APP_NAME"
+        chmod +x "$binDir/$APP_NAME"
+    else
+        echo "  Warning: macOS native launcher binary not found at $macBin; creating shell launcher fallback."
+        cat > "$binDir/$APP_NAME" <<EOF
+#!/bin/sh
+DIR="\$(cd "\$(dirname "\$0")/../app" && pwd)"
+cd "\$DIR" || exit 1
+CMDLINE="\$(cat "lib/${APP_NAME}.ini")"
+eval "exec \$CMDLINE \"\$@\""
+EOF
+        chmod +x "$binDir/$APP_NAME"
     fi
-    cp "$macBin" "$binDir/$APP_NAME"
-    chmod +x "$binDir/$APP_NAME"
 
     if [ -n "$ICON_ICNS" ] && [ -f "$ICON_ICNS" ]; then
         cp "$ICON_ICNS" "$appBundle/Contents/Resources/DatasheetAppIcon.icns"
     fi
 
-    PLIST_SHORT_VER="$(printf '%s' "$APP_VERSION" | sed 's/-SNAPSHOT//')"
-    python3 - "$appBundle/Contents/Info.plist" "$APP_NAME" "$BUNDLE_ID" "$PLIST_SHORT_VER" "$APP_VERSION" <<'PY'
+    local plist_short_ver
+    plist_short_ver="$(printf '%s' "$APP_VERSION" | sed 's/-SNAPSHOT//')"
+    python3 - "$appBundle/Contents/Info.plist" "$APP_NAME" "$BUNDLE_ID" "$plist_short_ver" "$APP_VERSION" <<'PY'
 import plistlib, sys
 
 plist_path, app_name, bundle_id, short_ver, full_ver = sys.argv[1:6]
@@ -470,12 +944,12 @@ with open(plist_path, "wb") as f:
     plistlib.dump(data, f)
 PY
 
-    mkdir -p "$target/doc"
-    cp doc/* "$target/doc/"
-    cp doc/LICENSE.txt "$target/"
-    cp -R MakeJRE/MacOS/jre "$target/jre"
-    chmod +x "$target/jre/bin/"*
-    populate_lib_dir "$target/lib" "macos" "${APP_NAME}.ini"
+    mkdir -p "$appContents/doc"
+    cp doc/* "$appContents/doc/"
+    cp doc/LICENSE "$appContents/"
+    cp -R "MakeJRE/stage/$target/jre" "$appContents/jre"
+    chmod +x "$appContents/jre/bin/"*
+    populate_lib_dir "$appContents/lib" "macos" "${APP_NAME}.ini"
 
     if command -v codesign >/dev/null 2>&1; then
         codesign --force --deep --sign - "$appBundle"
@@ -484,66 +958,171 @@ PY
     if [ "$NO_DMG" != "true" ] && [ -x /usr/bin/hdiutil ]; then
         cp OSXPackager/Background.png OSXPackager/Package.command "$targetBase/"
         pushd "$targetBase"
-        ./Package.command "$APP_VERSION" "$APP_NAME"
+        ./Package.command "$APP_VERSION" "$APP_NAME" "$target"
         mv ./*.dmg "$PROD_DIR/"
         rm -f Background.png Package.command
         popd
     else
         pushd "$targetBase"
-        tar cfz "$PROD_DIR/${SAFE_APP_SLUG}-${APP_VERSION}.macos.tar.gz" "${APP_NAME}.app"
+        tar cfz "$PROD_DIR/${SAFE_APP_SLUG}-${APP_VERSION}-${target}.tar.gz" "${APP_NAME}.app"
         popd
     fi
-fi
+}
 
-if [ "$HAVE_WINDOWS_JRE" = "true" ]; then
-    echo "---------------------- Datasheet package (Windows) ----------------------"
-    targetBase="$PROD_DIR/windows"
-    target="$targetBase/$SAFE_APP_SLUG"
-    mkdir -p "$target/doc"
-    cp -R MakeJRE/Windows/jre "$target/jre"
+package_desktop_linux() {
+    local target="$1"
+    local arch
+    arch="$(target_arch "$target")"
+    echo "---------------------- Datasheet package ($target) ----------------------"
+    local targetBase="$PROD_DIR/stage/$target"
+    local pkgDir="$targetBase/$SAFE_APP_SLUG"
+    rm -rf "$targetBase"
+    mkdir -p "$pkgDir/doc"
+    cp -R "MakeJRE/stage/$target/jre" "$pkgDir/jre"
+    chmod +x "$pkgDir/jre/bin/"*
 
-    winExe="nativeLaunchers/binaries/Windows/x64/Release/Datasheet.exe"
+    local linuxBin=""
+    case "$target" in
+        linux-musl-*)
+            echo "  Using POSIX shell launcher for musl target $target."
+            ;;
+        linux-*)
+            local candidate="nativeLaunchers/binaries/Linux/${arch}/Datasheet"
+            if [ "$HOST_TARGET" = "$target" ] && command -v g++ >/dev/null 2>&1; then
+                make -C nativeLaunchers/binaries/Linux "ARCH=$arch"
+            elif [ "$HOST_OS" = "Linux" ]; then
+                if [ "$arch" = "aarch64" ] && command -v aarch64-linux-gnu-g++ >/dev/null 2>&1; then
+                    make -C nativeLaunchers/binaries/Linux "ARCH=$arch"
+                elif [ "$arch" = "x64" ] && command -v x86_64-linux-gnu-g++ >/dev/null 2>&1; then
+                    make -C nativeLaunchers/binaries/Linux "ARCH=$arch"
+                fi
+            fi
+            if [ -f "$candidate" ]; then
+                linuxBin="$candidate"
+            fi
+            ;;
+    esac
+
+    if [ -n "$linuxBin" ] && [ -f "$linuxBin" ]; then
+        cp "$linuxBin" "$pkgDir/$SAFE_APP_SLUG"
+        chmod +x "$pkgDir/$SAFE_APP_SLUG"
+    else
+        if [ "${target#linux-musl-}" = "$target" ]; then
+            echo "  Prebuilt Linux launcher binary for $arch not found; creating shell launcher fallback."
+        fi
+        cat > "$pkgDir/$SAFE_APP_SLUG" <<EOF
+#!/bin/sh
+DIR="\$(cd "\$(dirname "\$0")" && pwd)"
+cd "\$DIR" || exit 1
+CMDLINE="\$(cat "lib/${SAFE_APP_SLUG}.ini")"
+eval "exec \$CMDLINE \"\$@\""
+EOF
+        chmod +x "$pkgDir/$SAFE_APP_SLUG"
+    fi
+
+    cp doc/* "$pkgDir/doc/"
+    cp doc/LICENSE "$pkgDir/"
+    populate_lib_dir "$pkgDir/lib" "linux" "${SAFE_APP_SLUG}.ini"
+    pushd "$targetBase"
+    tar cfz "$PROD_DIR/${SAFE_APP_SLUG}-${APP_VERSION}-${target}.tar.gz" "$SAFE_APP_SLUG"
+    popd
+}
+
+package_desktop_windows() {
+    local target="$1"
+    local arch
+    arch="$(target_arch "$target")"
+    local win_arch="x64"
+    local mingw_cxx="x86_64-w64-mingw32-g++"
+    if [ "$arch" = "aarch64" ]; then
+        win_arch="arm64"
+        mingw_cxx="aarch64-w64-mingw32-g++"
+    fi
+
+    echo "---------------------- Datasheet package ($target) ----------------------"
+    local targetBase="$PROD_DIR/stage/$target"
+    local pkgDir="$targetBase/$SAFE_APP_SLUG"
+    rm -rf "$targetBase"
+    mkdir -p "$pkgDir/doc"
+    cp -R "MakeJRE/stage/$target/jre" "$pkgDir/jre"
+
+    local winExe=""
+    local winBuildDir=""
+    local nativeCandidate="nativeLaunchers/binaries/Windows/${win_arch}/Release/Datasheet.exe"
+
     if [ -n "$ICON_ICO" ] && [ -f "$ICON_ICO" ]; then
-        cp "$ICON_ICO" "$target/DatasheetAppIcon.ico"
-        if command -v x86_64-w64-mingw32-g++ >/dev/null 2>&1; then
+        cp "$ICON_ICO" "$pkgDir/DatasheetAppIcon.ico"
+        if command -v "$mingw_cxx" >/dev/null 2>&1; then
             winBuildDir="$(mktemp -d)"
             cp -R nativeLaunchers/binaries/Windows/. "$winBuildDir/"
             cp "$ICON_ICO" "$winBuildDir/Datasheet/DatasheetAppIcon.ico"
-            make -C "$winBuildDir" -f Makefile.mingw
-            winExe="$winBuildDir/x64/Release/Datasheet.exe"
+            make -C "$winBuildDir" -f Makefile.mingw "ARCH=$win_arch"
+            winExe="$winBuildDir/${win_arch}/Release/Datasheet.exe"
         fi
-    elif [ ! -f "$winExe" ] && command -v x86_64-w64-mingw32-g++ >/dev/null 2>&1; then
-        make -C nativeLaunchers/binaries/Windows -f Makefile.mingw
+    elif [ -f "$nativeCandidate" ]; then
+        winExe="$nativeCandidate"
+    elif command -v "$mingw_cxx" >/dev/null 2>&1; then
+        make -C nativeLaunchers/binaries/Windows -f Makefile.mingw "ARCH=$win_arch"
+        winExe="$nativeCandidate"
     fi
-    if [ -f "$winExe" ]; then
-        cp "$winExe" "$target/${SAFE_APP_SLUG}.exe"
+
+    # On windows-aarch64, fall back to the x64 stub if no native arm64 binary/toolchain is available
+    if [ -z "$winExe" ] && [ "$target" = "windows-aarch64" ]; then
+        local x64Candidate="nativeLaunchers/binaries/Windows/x64/Release/Datasheet.exe"
+        if [ -n "$ICON_ICO" ] && [ -f "$ICON_ICO" ] && command -v x86_64-w64-mingw32-g++ >/dev/null 2>&1; then
+            winBuildDir="$(mktemp -d)"
+            cp -R nativeLaunchers/binaries/Windows/. "$winBuildDir/"
+            cp "$ICON_ICO" "$winBuildDir/Datasheet/DatasheetAppIcon.ico"
+            make -C "$winBuildDir" -f Makefile.mingw "ARCH=x64"
+            winExe="$winBuildDir/x64/Release/Datasheet.exe"
+        elif [ -f "$x64Candidate" ]; then
+            winExe="$x64Candidate"
+        elif command -v x86_64-w64-mingw32-g++ >/dev/null 2>&1; then
+            make -C nativeLaunchers/binaries/Windows -f Makefile.mingw "ARCH=x64"
+            winExe="$x64Candidate"
+        fi
+        if [ -n "$winExe" ] && [ -f "$winExe" ]; then
+            echo "  Info: No native Windows arm64 launcher found; using x64 stub (emulated on Windows 11 ARM64, spawns native aarch64 JRE)."
+        fi
+    fi
+
+    if [ -n "$winExe" ] && [ -f "$winExe" ]; then
+        cp "$winExe" "$pkgDir/${SAFE_APP_SLUG}.exe"
     else
-        echo "  Prebuilt Windows Datasheet.exe not found; creating .cmd launcher fallback."
-        cat > "$target/${SAFE_APP_SLUG}.cmd" <<EOF
+        echo "  Prebuilt Windows launcher .exe not found for $target; creating .cmd launcher fallback."
+        cat > "$pkgDir/${SAFE_APP_SLUG}.cmd" <<EOF
 @echo off
 cd /d "%~dp0"
 set /p CMDLINE=<"lib\\${SAFE_APP_SLUG}.ini"
 %CMDLINE% %*
 EOF
     fi
-    if [ -n "${winBuildDir:-}" ] && [ -d "${winBuildDir:-}" ]; then
+    if [ -n "$winBuildDir" ] && [ -d "$winBuildDir" ]; then
         rm -rf "$winBuildDir"
     fi
 
-    cp doc/* "$target/doc/"
-    cp doc/LICENSE.txt "$target/"
-    populate_lib_dir "$target/lib" "windows" "${SAFE_APP_SLUG}.ini"
+    cp doc/* "$pkgDir/doc/"
+    cp doc/LICENSE "$pkgDir/"
+    populate_lib_dir "$pkgDir/lib" "windows" "${SAFE_APP_SLUG}.ini"
     pushd "$targetBase"
-    zip -q9r "$PROD_DIR/${SAFE_APP_SLUG}-${APP_VERSION}.windows.zip" "$SAFE_APP_SLUG"
+    zip -q9r "$PROD_DIR/${SAFE_APP_SLUG}-${APP_VERSION}-${target}.zip" "$SAFE_APP_SLUG"
     popd
-fi
+}
+
+for t in "${ACTIVE_TARGETS[@]}"; do
+    case "$(target_os_family "$t")" in
+        macos) package_desktop_macos "$t" ;;
+        linux) package_desktop_linux "$t" ;;
+        windows) package_desktop_windows "$t" ;;
+    esac
+done
 
 #
 # Standalone Server / CLI Packages
 #
 
 echo "Preparing libraries for standalone server packaging..."
-SERVER_STAGE="$PROD_DIR/server_stage"
+SERVER_STAGE="$PROD_DIR/stage/server_common"
 mkdir -p "$SERVER_STAGE/lib"
 cp "$ENGINE_JAR" "$SERVER_STAGE/lib/$ENGINE_JAR_NAME"
 if [ -n "$SEED_DIR" ]; then
@@ -555,20 +1134,18 @@ SERVER_DIR="$PROD_DIR/StandAloneServer"
 mkdir -p "$SERVER_DIR"
 
 package_server_unix() {
-    local label="$1"
+    local target="$1"
     local launcher_subdir="$2"
-    local jre_subdir="$3"
-    local suffix="$4"
-    local stage="$PROD_DIR/server_pkg_${suffix}"
+    local stage="$PROD_DIR/stage/server_${target}"
 
-    echo "---------------------- Standalone Server package ($label) ----------------------"
+    echo "---------------------- Standalone Server package ($target) ----------------------"
     rm -rf "$stage"
     mkdir -p "$stage/doc"
     cp -R "$SERVER_STAGE/lib" "$stage/lib"
-    cp -R "MakeJRE/$jre_subdir/jre" "$stage/jre"
+    cp -R "MakeJRE/stage/$target/jre" "$stage/jre"
     chmod +x "$stage/jre/bin/"*
     cp doc/* "$stage/doc/"
-    cp doc/LICENSE.txt "$stage/"
+    cp doc/LICENSE "$stage/"
     cp "nativeLaunchers/DatasheetServer/$launcher_subdir/"*.sh "$stage/"
     chmod +x "$stage/"*.sh
 
@@ -587,31 +1164,25 @@ package_server_unix() {
     fi
 
     pushd "$stage"
-    tar cfz "$SERVER_DIR/${SAFE_APP_SLUG}-${APP_VERSION}.${suffix}.tar.gz" ./*
+    tar cfz "$SERVER_DIR/${SAFE_APP_SLUG}-${APP_VERSION}-${target}-server.tar.gz" ./*
     popd
     rm -rf "$stage"
 }
 
-if [ "$HAVE_LINUX_JRE" = "true" ]; then
-    package_server_unix "Linux" "Linux" "Linux" "linuxServer"
-fi
+package_server_windows() {
+    local target="$1"
+    local stage="$PROD_DIR/stage/server_${target}"
 
-if [ "$HAVE_MACOS_JRE" = "true" ]; then
-    package_server_unix "macOS" "MacOS" "MacOS" "macosServer"
-fi
-
-if [ "$HAVE_WINDOWS_JRE" = "true" ]; then
-    echo "---------------------- Standalone Server package (Windows) ----------------------"
-    stage="$PROD_DIR/server_pkg_windowsServer"
+    echo "---------------------- Standalone Server package ($target) ----------------------"
     rm -rf "$stage"
     mkdir -p "$stage/doc"
     cp -R "$SERVER_STAGE/lib" "$stage/lib"
-    cp -R "MakeJRE/Windows/jre" "$stage/jre"
+    cp -R "MakeJRE/stage/$target/jre" "$stage/jre"
     cp doc/* "$stage/doc/"
-    cp doc/LICENSE.txt "$stage/"
+    cp doc/LICENSE "$stage/"
     cp nativeLaunchers/DatasheetServer/Windows/*.cmd "$stage/"
 
-    win_server_args=""
+    local win_server_args=""
     if [ -n "$SEED_DIR" ]; then
         win_server_args="${win_server_args} --seed-dir lib\\seed-data --no-bootstrap"
     fi
@@ -626,18 +1197,27 @@ if [ "$HAVE_WINDOWS_JRE" = "true" ]; then
     fi
 
     pushd "$stage"
-    zip -q9r "$SERVER_DIR/${SAFE_APP_SLUG}-${APP_VERSION}.windowsServer.zip" ./*
+    zip -q9r "$SERVER_DIR/${SAFE_APP_SLUG}-${APP_VERSION}-${target}-server.zip" ./*
     popd
     rm -rf "$stage"
-fi
+}
+
+for t in "${ACTIVE_TARGETS[@]}"; do
+    case "$(target_os_family "$t")" in
+        macos) package_server_unix "$t" "MacOS" ;;
+        linux) package_server_unix "$t" "Linux" ;;
+        windows) package_server_windows "$t" ;;
+    esac
+done
 
 # Ancillary docs
-cp doc/LICENSE.txt doc/README.txt "$PROD_DIR/"
+cp doc/LICENSE doc/README.md "$PROD_DIR/"
 
 # Cleanup temporary staging directories
 echo "Cleanup..."
-rm -rf "$SERVER_STAGE" "$PROD_DIR/linux" "$PROD_DIR/macos" "$PROD_DIR/windows" \
-       MakeJRE/Linux MakeJRE/MacOS MakeJRE/Windows
+rm -rf "$PROD_DIR/stage" MakeJRE/stage MakeJRE/out
 
 echo "*** Done. Output in $PROD_DIR ***"
 ls -lh "$PROD_DIR"
+echo "*** StandAloneServer artifacts ***"
+ls -lh "$SERVER_DIR"

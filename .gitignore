@@ -30,3 +30,5 @@ skills/
 _Deployment/product/
 _Deployment/nativeLaunchers/binaries/MacOS/launchBinSrc/Datasheet
 _Deployment/nativeLaunchers/binaries/Linux/Datasheet
+_Deployment/nativeLaunchers/binaries/Linux/*/Datasheet
+_Deployment/nativeLaunchers/binaries/Windows/*/Release/

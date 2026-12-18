@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Adapted from Rel's OSXPackager/Package.command (originally by Andy Maloney)
-# Usage: ./Package.command <version> [app_name]
+# Usage: ./Package.command <version> [app_name] [target_suffix]
 
 set -euo pipefail
 
@@ -20,11 +20,16 @@ fi
 
 VERSION="${1:?Version argument is required}"
 APP_NAME="${2:-Datasheet}"
+TARGET_SUFFIX="${3:-}"
 DMG_BACKGROUND_IMG="Background.png"
 
 APP_EXE="${APP_NAME}.app/Contents/MacOS/${APP_NAME}"
 
-VOL_NAME="${APP_NAME}-${VERSION}"
+if [ -n "${TARGET_SUFFIX}" ]; then
+  VOL_NAME="${APP_NAME}-${VERSION}-${TARGET_SUFFIX}"
+else
+  VOL_NAME="${APP_NAME}-${VERSION}"
+fi
 DMG_TMP="${VOL_NAME}-temp.dmg"
 DMG_FINAL="${VOL_NAME}.dmg"
 STAGING_DIR="./Install"

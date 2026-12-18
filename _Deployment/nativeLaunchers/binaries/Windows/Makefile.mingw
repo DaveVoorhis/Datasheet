@@ -1,11 +1,31 @@
-CXX ?= x86_64-w64-mingw32-g++
-WINDRES ?= x86_64-w64-mingw32-windres
+ARCH ?= x64
+
+ifeq ($(ARCH),x64)
+  TOOLCHAIN_PREFIX := x86_64-w64-mingw32
+else ifeq ($(ARCH),arm64)
+  TOOLCHAIN_PREFIX := aarch64-w64-mingw32
+else ifeq ($(ARCH),aarch64)
+  override ARCH := arm64
+  TOOLCHAIN_PREFIX := aarch64-w64-mingw32
+else
+  $(error Unsupported Windows ARCH: $(ARCH))
+endif
+
+ifneq ($(filter undefined default,$(origin CXX)),)
+  CXX := $(TOOLCHAIN_PREFIX)-g++
+endif
+WINDRES ?= $(TOOLCHAIN_PREFIX)-windres
 CXXFLAGS ?= -std=c++17 -O2 -Wall -DUNICODE -D_UNICODE
 
-x64/Release/Datasheet.exe: Datasheet/Datasheet.cpp Datasheet/DatasheetAppIcon.ico
-	mkdir -p x64/Release
-	printf '101 ICON "DatasheetAppIcon.ico"\n' > Datasheet/mingw_icon.rc
-	$(WINDRES) -I Datasheet Datasheet/mingw_icon.rc -O coff -o Datasheet.res.o
-	rm -f Datasheet/mingw_icon.rc
-	$(CXX) $(CXXFLAGS) -mwindows -municode -IDatasheet Datasheet/Datasheet.cpp Datasheet.res.o -o x64/Release/Datasheet.exe
-	rm -f Datasheet.res.o
+OUT_DIR := $(ARCH)/Release
+TARGET := $(OUT_DIR)/Datasheet.exe
+RC_TMP := Datasheet/mingw_icon.$(ARCH).rc
+RES_OBJ := Datasheet.$(ARCH).res.o
+
+$(TARGET): Datasheet/Datasheet.cpp Datasheet/DatasheetAppIcon.ico
+	mkdir -p $(OUT_DIR)
+	printf '101 ICON "DatasheetAppIcon.ico"\n' > $(RC_TMP)
+	$(WINDRES) -I Datasheet $(RC_TMP) -O coff -o $(RES_OBJ)
+	rm -f $(RC_TMP)
+	$(CXX) $(CXXFLAGS) -mwindows -municode -IDatasheet Datasheet/Datasheet.cpp $(RES_OBJ) -o $(TARGET)
+	rm -f $(RES_OBJ)

@@ -4,9 +4,13 @@ The Datasheet -- Distributed, database-agnostic, editable grid and polyglot logi
 
 1. Download or extract the package for your platform:
 
-   Datasheet-<version>.dmg             macOS application disk image
-   Datasheet-<version>.linux.tar.gz    Linux archive
-   Datasheet-<version>.windows.zip     Windows archive
+   Datasheet-<version>-macos-aarch64.dmg        macOS Apple Silicon disk image
+   Datasheet-<version>-macos-x64.dmg            macOS Intel disk image
+   Datasheet-<version>-linux-x64.tar.gz         Linux x86_64 archive
+   Datasheet-<version>-linux-aarch64.tar.gz     Linux ARM64 archive
+   Datasheet-<version>-windows-x64.zip          Windows x86_64 archive
+   Datasheet-<version>-windows-aarch64.zip      Windows ARM64 archive
+   Datasheet-<version>-linux-musl-*.tar.gz      Optional Alpine/musl Linux archive
 
 2. Launch the application:
 

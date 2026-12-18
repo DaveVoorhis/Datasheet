@@ -27,7 +27,7 @@ Datasheet/
 ├── worker/         # Containerized JVM runtime worker (ds-runtime-jvm + Dockerfile, /artifacts/load, /invoke, /endpoint, /datasource, /type, /form)
 ├── worker-python/  # Containerized Python 3 worker (ds-runtime-python + worker.py + RestCellContext, incl. PythonSemverTypePlugin & PythonInventoryFormCodeBehindPlugin)
 ├── worker-js/      # Containerized Node.js worker (ds-runtime-js + worker.js + RestCellContext, incl. JsHexColorTypePlugin & JsInventoryFormCodeBehindPlugin)
-├── _Deployment/    # Cross-platform standalone distribution builders, SemVer updateVersion.sh, & native launchers (Linux, macOS, Windows), incl. --app-bundle & --app-id packaging
+├── _Deployment/    # Multi-arch <os>-<arch> distribution builders, fetchJDKs.sh, SemVer updateVersion.sh, & native launchers (Linux, macOS, Windows), incl. --app-bundle & --app-id packaging
 ├── engine/         # Vert.x Cell Engine (EngineVersion), 11 GridDataProviders, LiquibaseMigrationService, LookupService, DatasheetTypeService,
 │                   # ProgrammaticDataService, FileDataService, FormService, SubformQueryService, FormPredicateEvaluator, FormCodeBehindService, FormViewWriteService,
 │                   # ApplicationService, ApplicationPackageService, ReportService/Execution/Exporters (OpenHTMLToPDF/PDFBox, POI DOCX/DOC, JFreeChart, Plotly),

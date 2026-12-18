@@ -25,6 +25,7 @@ import org.reldb.datasheet.cell.engine.app.ApplicationPackageService;
 import org.reldb.datasheet.cell.engine.app.ApplicationSchemas;
 import org.reldb.datasheet.cell.engine.app.ApplicationService;
 import org.reldb.datasheet.cell.engine.app.ApplicationVersionSupport;
+import org.reldb.datasheet.cell.engine.app.PwaSupport;
 import org.reldb.datasheet.cell.engine.catalog.AddColumnRequest;
 import org.reldb.datasheet.cell.engine.catalog.CreateTableRequest;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
@@ -142,6 +143,7 @@ import org.reldb.datasheet.cell.sdk.TriggerEvent;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URLDecoder;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.sql.SQLException;
@@ -671,7 +673,9 @@ public class CellRouter {
 
         // --- Dynamic Grid UI & Form-Only Application Player ---
         Handler<RoutingContext> pageLoadNotifier = ctx -> {
-            if (frontendTracker != null) {
+            if (frontendTracker != null
+                    && !"1".equals(ctx.request().getHeader("X-Datasheet-SW-Precache"))
+                    && !isStaticWebrootAsset(ctx.normalizedPath())) {
                 frontendTracker.notePageLoad();
             }
             ctx.next();
@@ -679,11 +683,30 @@ public class CellRouter {
         router.get("/").handler(pageLoadNotifier);
         router.get("/index.html").handler(pageLoadNotifier);
         router.get("/app.html").handler(pageLoadNotifier);
+        router.get("/forms/:formId").handler(pageLoadNotifier);
+        router.get("/reports/:reportId").handler(pageLoadNotifier);
         router.get("/apps/:appId").handler(pageLoadNotifier);
         router.get("/apps/:appId/").handler(pageLoadNotifier);
+        router.get("/apps/:appId/forms/:formId").handler(pageLoadNotifier);
+        router.get("/apps/:appId/reports/:reportId").handler(pageLoadNotifier);
+
+        // --- Public PWA Manifests, Scoped Service Workers & Public App Icons ---
+        router.get("/manifest.webmanifest").blockingHandler(blocking(this::handleRootWebAppManifest), false);
+        router.get("/sw.js").blockingHandler(blocking(this::handleRootServiceWorker), false);
+        router.get("/apps/:appId/manifest.webmanifest").blockingHandler(blocking(this::handleAppWebAppManifest), false);
+        router.get("/apps/:appId/sw.js").blockingHandler(blocking(this::handleAppServiceWorker), false);
+        router.get("/apps/:appId/icon.svg").blockingHandler(blocking(this::handleGetPublicAppSvgIcon), false);
+        router.get("/apps/:appId/icons/:fileName").blockingHandler(blocking(this::handleGetPublicAppPwaIcon), false);
 
         if (config.standaloneAppId() != null) {
             Handler<RoutingContext> serveStandaloneShell = this::serveAppPlayerHtml;
+            Handler<RoutingContext> serveStandaloneSpaSubroute = ctx -> {
+                if (isStaticWebrootAsset(ctx.normalizedPath())) {
+                    ctx.next();
+                    return;
+                }
+                serveAppPlayerHtml(ctx);
+            };
             Handler<RoutingContext> serveMatchingStandaloneApp = ctx -> {
                 String requested = ctx.pathParam("appId");
                 if (requested != null && ApplicationDefinition.normalizeId(requested).equalsIgnoreCase(config.standaloneAppId())) {
@@ -695,13 +718,19 @@ public class CellRouter {
             router.get("/").handler(serveStandaloneShell);
             router.get("/index.html").handler(serveStandaloneShell);
             router.get("/app.html").handler(serveStandaloneShell);
+            router.get("/forms/:formId").handler(serveStandaloneSpaSubroute);
+            router.get("/reports/:reportId").handler(serveStandaloneSpaSubroute);
             router.get("/apps/:appId").handler(serveMatchingStandaloneApp);
             router.get("/apps/:appId/").handler(serveMatchingStandaloneApp);
+            router.get("/apps/:appId/forms/:formId").handler(serveMatchingStandaloneApp);
+            router.get("/apps/:appId/reports/:reportId").handler(serveMatchingStandaloneApp);
         } else {
             Handler<RoutingContext> serveAppShell = this::serveAppPlayerHtml;
             router.get("/app.html").handler(serveAppShell);
             router.get("/apps/:appId").handler(serveAppShell);
             router.get("/apps/:appId/").handler(serveAppShell);
+            router.get("/apps/:appId/forms/:formId").handler(serveAppShell);
+            router.get("/apps/:appId/reports/:reportId").handler(serveAppShell);
         }
         router.get("/vendor/plotly.min.js").blockingHandler(blocking(this::handleServePlotlyJs), false);
         router.route("/*").handler(StaticHandler.create("webroot").setCachingEnabled(false));
@@ -6316,14 +6345,278 @@ public class CellRouter {
                 JsonSupport.sendError(ctx, 404, "Web resource not found: " + resourcePath);
                 return;
             }
-            byte[] bytes = in.readAllBytes();
+            String html = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            boolean rootScope = config.standaloneAppId() != null;
+            String targetAppId = rootScope ? config.standaloneAppId() : ctx.pathParam("appId");
+            if (!rootScope && (targetAppId == null || targetAppId.isBlank())) {
+                targetAppId = ctx.queryParams().get("app");
+            }
+            if (applicationService != null && targetAppId != null && !targetAppId.isBlank()) {
+                Optional<ApplicationDefinition> appOpt = applicationService.findApplication(targetAppId);
+                if (appOpt.isPresent()) {
+                    html = PwaSupport.injectAppShellMetadata(html, appOpt.get(), rootScope);
+                }
+            }
             ctx.response()
                     .setStatusCode(200)
                     .putHeader("Content-Type", "text/html; charset=utf-8")
                     .putHeader("Cache-Control", "no-cache, no-store, must-revalidate")
-                    .end(Buffer.buffer(bytes));
+                    .end(Buffer.buffer(html.getBytes(StandardCharsets.UTF_8)));
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, "Failed serving web resource: " + e.getMessage());
+        }
+    }
+
+    // ==================== PWA Manifests, Service Workers & Public Icons ====================
+
+    private void handleRootWebAppManifest(RoutingContext ctx) {
+        try {
+            if (config.standaloneAppId() != null) {
+                Optional<ApplicationDefinition> appOpt = resolvePublicApp(ctx, config.standaloneAppId());
+                if (appOpt.isEmpty()) {
+                    return;
+                }
+                ApplicationDefinition app = appOpt.get();
+                ApplicationService.ResolvedApplicationForms resolved = applicationService.resolveApplicationForms(app);
+                boolean includeShortcuts = isOptionallyAuthenticatedForManifest(ctx);
+                sendManifestJson(ctx, PwaSupport.buildApplicationManifest(app, resolved, true, includeShortcuts));
+                return;
+            }
+            sendManifestJson(ctx, PwaSupport.buildDatasheetManifest());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, "Failed generating web app manifest: " + e.getMessage());
+        }
+    }
+
+    private void handleRootServiceWorker(RoutingContext ctx) {
+        try {
+            String script;
+            if (config.standaloneAppId() != null) {
+                Optional<ApplicationDefinition> appOpt = resolvePublicApp(ctx, config.standaloneAppId());
+                if (appOpt.isEmpty()) {
+                    return;
+                }
+                script = PwaSupport.buildApplicationServiceWorker(appOpt.get(), true, EngineVersion.versionString());
+            } else {
+                script = PwaSupport.buildWorkbenchServiceWorker(EngineVersion.versionString());
+            }
+            sendServiceWorkerJs(ctx, script, "/");
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, "Failed generating service worker: " + e.getMessage());
+        }
+    }
+
+    private void handleAppWebAppManifest(RoutingContext ctx) {
+        try {
+            String appId = ctx.pathParam("appId");
+            Optional<ApplicationDefinition> appOpt = resolvePublicApp(ctx, appId);
+            if (appOpt.isEmpty()) {
+                return;
+            }
+            ApplicationDefinition app = appOpt.get();
+            boolean rootScope = config.standaloneAppId() != null;
+            ApplicationService.ResolvedApplicationForms resolved = applicationService.resolveApplicationForms(app);
+            boolean includeShortcuts = isOptionallyAuthenticatedForManifest(ctx);
+            sendManifestJson(ctx, PwaSupport.buildApplicationManifest(app, resolved, rootScope, includeShortcuts));
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, "Failed generating application manifest: " + e.getMessage());
+        }
+    }
+
+    private void handleAppServiceWorker(RoutingContext ctx) {
+        try {
+            String appId = ctx.pathParam("appId");
+            Optional<ApplicationDefinition> appOpt = resolvePublicApp(ctx, appId);
+            if (appOpt.isEmpty()) {
+                return;
+            }
+            ApplicationDefinition app = appOpt.get();
+            boolean rootScope = config.standaloneAppId() != null;
+            String scope = rootScope
+                    ? "/"
+                    : "/apps/" + URLEncoder.encode(app.id(), StandardCharsets.UTF_8).replace("+", "%20");
+            String script = PwaSupport.buildApplicationServiceWorker(app, rootScope, EngineVersion.versionString());
+            sendServiceWorkerJs(ctx, script, scope);
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, "Failed generating application service worker: " + e.getMessage());
+        }
+    }
+
+    private void handleGetPublicAppSvgIcon(RoutingContext ctx) {
+        String appId = ctx.pathParam("appId");
+        Optional<ApplicationDefinition> appOpt = resolvePublicApp(ctx, appId);
+        if (appOpt.isEmpty()) {
+            return;
+        }
+        ApplicationDefinition app = appOpt.get();
+        byte[] svgBytes = null;
+        String etag = "\"" + PwaSupport.iconVersionToken(app) + "-svg\"";
+        if (app.hasIcon()) {
+            try {
+                ApplicationIconSupport.ParsedIcon parsed = ApplicationIconSupport.parseDataUri(app.icon());
+                if (ApplicationIconSupport.MIME_SVG.equalsIgnoreCase(parsed.mimeType())) {
+                    svgBytes = parsed.bytes();
+                }
+            } catch (IllegalArgumentException ignored) {
+                // Fall back to default Datasheet SVG logo
+            }
+        }
+        if (svgBytes == null) {
+            svgBytes = loadWebResourceBytes("webroot/logo.svg");
+        }
+        if (svgBytes == null || svgBytes.length == 0) {
+            JsonSupport.sendError(ctx, 404, "SVG logo resource not found");
+            return;
+        }
+        ctx.response()
+                .setStatusCode(200)
+                .putHeader("Content-Type", ApplicationIconSupport.MIME_SVG)
+                .putHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+                .putHeader("X-Content-Type-Options", "nosniff")
+                .putHeader("Cache-Control", "no-cache")
+                .putHeader("ETag", etag)
+                .end(Buffer.buffer(svgBytes));
+    }
+
+    private void handleGetPublicAppPwaIcon(RoutingContext ctx) {
+        String appId = ctx.pathParam("appId");
+        String fileName = Optional.ofNullable(ctx.pathParam("fileName")).orElse("").trim();
+        int size;
+        boolean maskable;
+        String fallbackResource;
+        switch (fileName) {
+            case "icon-180.png" -> {
+                size = 180;
+                maskable = false;
+                fallbackResource = "webroot/icons/datasheet-icon-180.png";
+            }
+            case "icon-192.png" -> {
+                size = 192;
+                maskable = false;
+                fallbackResource = "webroot/icons/datasheet-icon-192.png";
+            }
+            case "icon-512.png" -> {
+                size = 512;
+                maskable = false;
+                fallbackResource = "webroot/icons/datasheet-icon-512.png";
+            }
+            case "icon-maskable-192.png" -> {
+                size = 192;
+                maskable = true;
+                fallbackResource = "webroot/icons/datasheet-icon-maskable-192.png";
+            }
+            case "icon-maskable-512.png" -> {
+                size = 512;
+                maskable = true;
+                fallbackResource = "webroot/icons/datasheet-icon-maskable-512.png";
+            }
+            default -> {
+                JsonSupport.sendError(ctx, 404, "Unknown PWA icon asset: " + fileName);
+                return;
+            }
+        }
+        Optional<ApplicationDefinition> appOpt = resolvePublicApp(ctx, appId);
+        if (appOpt.isEmpty()) {
+            return;
+        }
+        ApplicationDefinition app = appOpt.get();
+        byte[] defaultBytes = loadWebResourceBytes(fallbackResource);
+        byte[] pngBytes = ApplicationIconSupport.rasterizeAppIconForPwa(app, size, maskable, defaultBytes);
+        String etag = "\"" + PwaSupport.iconVersionToken(app) + "-" + fileName + "\"";
+        ctx.response()
+                .setStatusCode(200)
+                .putHeader("Content-Type", ApplicationIconSupport.MIME_PNG)
+                .putHeader("X-Content-Type-Options", "nosniff")
+                .putHeader("Cache-Control", "no-cache")
+                .putHeader("ETag", etag)
+                .end(Buffer.buffer(pngBytes));
+    }
+
+    private Optional<ApplicationDefinition> resolvePublicApp(RoutingContext ctx, String requestedAppId) {
+        if (applicationService == null) {
+            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
+            return Optional.empty();
+        }
+        String standaloneAppId = config.standaloneAppId();
+        if (standaloneAppId != null) {
+            if (requestedAppId == null
+                    || !ApplicationDefinition.normalizeId(requestedAppId).equalsIgnoreCase(standaloneAppId)) {
+                JsonSupport.sendError(ctx, 404, "Application not found in standalone mode: " + requestedAppId);
+                return Optional.empty();
+            }
+            Optional<ApplicationDefinition> found = applicationService.findApplication(standaloneAppId);
+            if (found.isEmpty()) {
+                JsonSupport.sendError(ctx, 404, "Standalone application not found: " + standaloneAppId);
+            }
+            return found;
+        }
+        Optional<ApplicationDefinition> found = applicationService.findApplication(requestedAppId);
+        if (found.isEmpty()) {
+            JsonSupport.sendError(ctx, 404, "Application not found: " + requestedAppId);
+        }
+        return found;
+    }
+
+    private boolean isOptionallyAuthenticatedForManifest(RoutingContext ctx) {
+        if (iamService == null || !iamService.isAuthEnabled()) {
+            return true;
+        }
+        String token = extractBearerToken(ctx);
+        if (token == null || token.isBlank()) {
+            return false;
+        }
+        try {
+            iamService.authenticate(token);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static void sendManifestJson(RoutingContext ctx, Map<String, Object> manifest) throws IOException {
+        byte[] bytes = JsonSupport.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsBytes(manifest);
+        ctx.response()
+                .setStatusCode(200)
+                .putHeader("Content-Type", "application/manifest+json; charset=utf-8")
+                .putHeader("Cache-Control", "no-cache")
+                .end(Buffer.buffer(bytes));
+    }
+
+    private static void sendServiceWorkerJs(RoutingContext ctx, String script, String scope) {
+        ctx.response()
+                .setStatusCode(200)
+                .putHeader("Content-Type", "application/javascript; charset=utf-8")
+                .putHeader("Cache-Control", "no-cache, no-store, must-revalidate")
+                .putHeader("Service-Worker-Allowed", scope)
+                .end(script);
+    }
+
+    private static boolean isStaticWebrootAsset(String normalizedPath) {
+        if (normalizedPath == null || normalizedPath.isBlank() || normalizedPath.contains("..")) {
+            return false;
+        }
+        String path = normalizedPath.startsWith("/") ? normalizedPath : "/" + normalizedPath;
+        if ("/".equals(path) || "/index.html".equalsIgnoreCase(path) || "/app.html".equalsIgnoreCase(path)) {
+            return false;
+        }
+        String lower = path.toLowerCase(java.util.Locale.ROOT);
+        for (String ext : List.of(
+                ".js", ".mjs", ".css", ".map", ".svg", ".png", ".ico",
+                ".jpg", ".jpeg", ".webp", ".gif", ".woff", ".woff2")) {
+            if (lower.endsWith(ext)) {
+                return true;
+            }
+        }
+        int lastSlash = path.lastIndexOf('/');
+        int lastDot = path.lastIndexOf('.');
+        return lastDot > lastSlash && CellRouter.class.getClassLoader().getResource("webroot" + path) != null;
+    }
+
+    private static byte[] loadWebResourceBytes(String resourcePath) {
+        try (InputStream in = CellRouter.class.getClassLoader().getResourceAsStream(resourcePath)) {
+            return in != null ? in.readAllBytes() : null;
+        } catch (IOException ignored) {
+            return null;
         }
     }
 
@@ -6541,6 +6834,8 @@ public class CellRouter {
     private Map<String, Object> toApplicationSummary(ApplicationDefinition app) {
         Map<String, Object> item = JsonSupport.MAPPER.convertValue(app, new TypeReference<>() {});
         item.put("launchPath", "/apps/" + app.id());
+        item.put("manifestPath", "/apps/" + app.id() + "/manifest.webmanifest");
+        item.put("serviceWorkerPath", "/apps/" + app.id() + "/sw.js");
         item.put("uri", CellUri.forApp(config.cellId(), app.id()).toString());
         item.put("hasIcon", app.hasIcon());
         item.put("iconUrl", app.hasIcon()

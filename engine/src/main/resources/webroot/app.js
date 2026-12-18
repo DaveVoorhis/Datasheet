@@ -152,6 +152,7 @@ import { wireTypesModalEvents } from "./app/types-modal.js";
 import { wireDatasheetWorkspaceEvents } from "./app/datasheet-workspace.js";
 import { openSchemaModal, wireSchemaModalEvents } from "./app/schema-modal.js";
 import { initThemeController } from "./app/theme.js";
+import { initPwaController } from "./app/pwa.js";
 import {
     navigateHistoryBy,
     navigateToDsUri,
@@ -732,10 +733,19 @@ async function bootstrapApp() {
         return;
     }
     stopAuthKeepaliveLoop();
-    const loaded = await loadCellInfo();
+    const rawSearchUri = new URLSearchParams(window.location.search).get("uri");
+    const initialUri = rawSearchUri ? rawSearchUri.trim() : "";
+    const loaded = await loadCellInfo({ autoOpenDefault: !initialUri });
     if (loaded) {
         connectLiveStream();
         startHeartbeatLoop();
+        if (initialUri) {
+            const normalizedUri = initialUri.replace(/^web\+ds:\/\//i, "ds://");
+            await navigateToDsUri(normalizedUri);
+            if (window.location.search && window.history?.replaceState) {
+                window.history.replaceState(null, "", "/");
+            }
+        }
     }
 }
 
@@ -811,5 +821,12 @@ wireLocationBarEvents();
 wireApplicationsEvents();
 wireReportsEvents();
 initThemeController(els.themeToggle);
+initPwaController({
+    swUrl: "/sw.js",
+    swScope: "/",
+    installBtn: els.pwaInstallBtn,
+    appName: "The Datasheet",
+    onInstalled: () => showBanner("ok", "The Datasheet has been installed as a browser app.")
+});
 
 void bootstrapApp();

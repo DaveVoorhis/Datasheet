@@ -240,6 +240,8 @@ export function renderAppDetailView(appSummary) {
     const cellId = state.cellInfo?.cellId || "cell";
     const launchPath = appSummary.launchPath || `/apps/${appSummary.id}`;
     const launchUrl = `${window.location.origin}${launchPath}`;
+    const manifestPath = appSummary.manifestPath || `/apps/${appSummary.id}/manifest.webmanifest`;
+    const manifestUrl = `${window.location.origin}${manifestPath}`;
     const dsUri = appSummary.uri || `ds://${cellId}/apps/${appSummary.id}`;
 
     if (els.appDetailName) {
@@ -273,6 +275,7 @@ export function renderAppDetailView(appSummary) {
     }
     if (els.appDetailLaunchUrl) els.appDetailLaunchUrl.textContent = launchUrl;
     if (els.appDetailUri) els.appDetailUri.textContent = dsUri;
+    if (els.appDetailManifestUrl) els.appDetailManifestUrl.textContent = manifestUrl;
     if (els.appDetailHomeForm) els.appDetailHomeForm.textContent = appSummary.homeFormId || "-";
     if (els.appDetailVersion) els.appDetailVersion.textContent = appSummary.version || "1.0.0";
     if (els.appDetailLastReleased) {
@@ -288,6 +291,14 @@ export function renderAppDetailView(appSummary) {
     }
     if (els.appDetailNavMode) {
         els.appDetailNavMode.textContent = appSummary.showNavigation !== false ? "Visible" : "Hidden (Home-driven)";
+    }
+    if (els.appDetailPwaSummary) {
+        const props = appSummary.properties || {};
+        const pwaDisplay = String(props.pwaDisplay || "standalone");
+        const parts = [`${pwaDisplay} · Installable SPA`];
+        if (props.pwaShortName) parts.push(`Short: ${props.pwaShortName}`);
+        if (props.pwaThemeColor) parts.push(`Theme: ${props.pwaThemeColor}`);
+        els.appDetailPwaSummary.textContent = parts.join(" · ");
     }
 
     if (els.appDetailFormsList) {
@@ -478,6 +489,30 @@ export function openAppEditor(existingApp = null) {
     if (els.appEditorProps) {
         els.appEditorProps.value = JSON.stringify(existingApp?.properties || {}, null, 2);
     }
+    const appProps = existingApp?.properties || {};
+    if (els.appEditorPwaShortName) {
+        els.appEditorPwaShortName.value = appProps.pwaShortName ? String(appProps.pwaShortName) : "";
+    }
+    if (els.appEditorPwaDisplay) {
+        const disp = String(appProps.pwaDisplay || "standalone").toLowerCase();
+        els.appEditorPwaDisplay.value = ["standalone", "minimal-ui", "fullscreen", "browser"].includes(disp)
+            ? disp
+            : "standalone";
+    }
+    const customPwaTheme = typeof appProps.pwaThemeColor === "string" && /^#[0-9a-f]{6}$/i.test(appProps.pwaThemeColor.trim());
+    if (els.appEditorPwaThemeAuto) {
+        els.appEditorPwaThemeAuto.checked = !customPwaTheme;
+    }
+    if (els.appEditorPwaThemeColor) {
+        els.appEditorPwaThemeColor.value = customPwaTheme ? appProps.pwaThemeColor.trim().toLowerCase() : "#0f172a";
+    }
+    const customPwaBg = typeof appProps.pwaBackgroundColor === "string" && /^#[0-9a-f]{6}$/i.test(appProps.pwaBackgroundColor.trim());
+    if (els.appEditorPwaBgAuto) {
+        els.appEditorPwaBgAuto.checked = !customPwaBg;
+    }
+    if (els.appEditorPwaBgColor) {
+        els.appEditorPwaBgColor.value = customPwaBg ? appProps.pwaBackgroundColor.trim().toLowerCase() : "#0f172a";
+    }
     state.appEditorIconSeed = 0;
     state.appEditorIcon = isEdit ? (existingApp?.icon || null) : null;
     if (els.appEditorIconFile) els.appEditorIconFile.value = "";
@@ -521,11 +556,33 @@ async function submitAppEditor() {
                 setAppEditorError("Properties must be a JSON object.");
                 return;
             }
-            props = parsed;
+            props = { ...parsed };
         } catch (err) {
             setAppEditorError(`Invalid properties JSON: ${err.message}`);
             return;
         }
+    }
+    const pwaShort = String(els.appEditorPwaShortName?.value || "").trim();
+    if (pwaShort) {
+        props.pwaShortName = pwaShort;
+    } else {
+        delete props.pwaShortName;
+    }
+    const pwaDisplay = String(els.appEditorPwaDisplay?.value || "standalone").trim().toLowerCase();
+    if (pwaDisplay && pwaDisplay !== "standalone") {
+        props.pwaDisplay = pwaDisplay;
+    } else {
+        delete props.pwaDisplay;
+    }
+    if (els.appEditorPwaThemeAuto && !els.appEditorPwaThemeAuto.checked && els.appEditorPwaThemeColor?.value) {
+        props.pwaThemeColor = els.appEditorPwaThemeColor.value.toLowerCase();
+    } else {
+        delete props.pwaThemeColor;
+    }
+    if (els.appEditorPwaBgAuto && !els.appEditorPwaBgAuto.checked && els.appEditorPwaBgColor?.value) {
+        props.pwaBackgroundColor = els.appEditorPwaBgColor.value.toLowerCase();
+    } else {
+        delete props.pwaBackgroundColor;
     }
     const checkedForms = Array.from(els.appEditorFormsList?.querySelectorAll("input[type='checkbox']:checked") || [])
         .map(cb => cb.value);
@@ -1043,6 +1100,12 @@ export function wireApplicationsEvents() {
     els.appEditorIconColor2?.addEventListener("input", () => {
         if (els.appEditorIconAutoColors) els.appEditorIconAutoColors.checked = false;
     });
+    els.appEditorPwaThemeColor?.addEventListener("input", () => {
+        if (els.appEditorPwaThemeAuto) els.appEditorPwaThemeAuto.checked = false;
+    });
+    els.appEditorPwaBgColor?.addEventListener("input", () => {
+        if (els.appEditorPwaBgAuto) els.appEditorPwaBgAuto.checked = false;
+    });
 
     els.appDeployClose?.addEventListener("click", () => closeWorkspacePanel(els.appDeployPanel));
     els.appDeployTabLocalBtn?.addEventListener("click", () => switchDeployTab("local"));
@@ -1101,6 +1164,12 @@ export function wireApplicationsEvents() {
         if (!uri) return;
         await copyText(uri);
         showBanner("ok", `Copied ${uri}`);
+    });
+    els.appDetailCopyManifestBtn?.addEventListener("click", async () => {
+        const url = els.appDetailManifestUrl?.textContent || "";
+        if (!url) return;
+        await copyText(url);
+        showBanner("ok", `Copied ${url}`);
     });
     els.appDetailLaunchBtn?.addEventListener("click", () => {
         if (state.activeView?.kind !== "app") return;

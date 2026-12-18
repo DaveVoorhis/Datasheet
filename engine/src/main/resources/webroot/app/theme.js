@@ -67,6 +67,10 @@ export function applyTheme(mode) {
         root.dataset.themeMode = normalized;
         root.dataset.theme = resolved;
     }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme && metaTheme.dataset?.themeColorAuto === "true" && !metaTheme.dataset?.themeColorCustom) {
+        metaTheme.setAttribute("content", resolved === "light" ? "#f8fafc" : "#0f172a");
+    }
     return { mode: normalized, resolved, system };
 }
 

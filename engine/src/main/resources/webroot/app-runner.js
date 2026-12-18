@@ -2,6 +2,7 @@ import { FormsController } from "./forms-ui.js";
 import { TxtEditorController } from "./txt-editor-tools.js";
 import { TEXT_POPUP_ICON_SVG } from "./app/constants.js";
 import { initThemeController } from "./app/theme.js";
+import { initPwaController } from "./app/pwa.js";
 import {
     compareGridValues,
     isSimpleServerFilterExpr,
@@ -21,6 +22,7 @@ const AUTH_STORAGE_KEY = "datasheet.authToken";
 
 const els = {
     favicon: document.getElementById("app-runner-favicon"),
+    appleTouchIcon: document.getElementById("app-runner-apple-touch-icon"),
     logoWrap: document.getElementById("app-runner-logo-wrap"),
     logo: document.getElementById("app-runner-logo"),
     title: document.getElementById("app-runner-title"),
@@ -31,6 +33,7 @@ const els = {
     backBtn: document.getElementById("app-back-btn"),
     formNav: document.getElementById("app-form-nav"),
     streamPill: document.getElementById("app-stream-pill"),
+    installBtn: document.getElementById("app-install-btn"),
     authBtn: document.getElementById("app-auth-btn"),
     themeToggle: document.getElementById("theme-toggle"),
     banner: document.getElementById("app-runner-banner"),
@@ -164,6 +167,8 @@ let activeReportFilter = "";
 let activeReportViewParams = {};
 let textCellContext = null;
 let viewParamsCtx = null;
+let pwaController = null;
+let isHandlingPopState = false;
 
 function showBanner(type, text) {
     if (!els.banner) return;
@@ -779,7 +784,80 @@ function pushNavEntry(kind, id) {
     }
 }
 
-async function openAppForm(formId, { pushHistory = true, viewParams = null } = {}) {
+function isRootScopeMode() {
+    return Boolean(runtimeData?.standaloneMode) && !/^\/apps\//i.test(window.location.pathname || "/");
+}
+
+function isDirectAppHtmlMode() {
+    return /^\/app\.html$/i.test(window.location.pathname || "/");
+}
+
+function parseRouteTargetFromLocation() {
+    const path = window.location.pathname || "/";
+    const hostedMatch = path.match(/^\/apps\/[^/]+\/(forms|reports)\/([^/?#]+)\/?$/i);
+    if (hostedMatch) {
+        return {
+            kind: hostedMatch[1].toLowerCase() === "reports" ? "report" : "form",
+            id: decodeURIComponent(hostedMatch[2])
+        };
+    }
+    const rootMatch = path.match(/^\/(forms|reports)\/([^/?#]+)\/?$/i);
+    if (rootMatch) {
+        return {
+            kind: rootMatch[1].toLowerCase() === "reports" ? "report" : "form",
+            id: decodeURIComponent(rootMatch[2])
+        };
+    }
+    const search = new URLSearchParams(window.location.search);
+    const requestedReport = search.get("report");
+    if (requestedReport && requestedReport.trim()) {
+        return { kind: "report", id: requestedReport.trim() };
+    }
+    const requestedForm = search.get("form");
+    if (requestedForm && requestedForm.trim()) {
+        return { kind: "form", id: requestedForm.trim() };
+    }
+    return null;
+}
+
+function buildSpaUrl(kind, id) {
+    if (!resolvedAppId || !id) return null;
+    if (isDirectAppHtmlMode()) {
+        const qs = new URLSearchParams();
+        qs.set("app", resolvedAppId);
+        const homeId = runtimeData?.homeFormId || "";
+        if (!(kind === "form" && homeId && id.toLowerCase() === String(homeId).toLowerCase())) {
+            qs.set(kind === "report" ? "report" : "form", id);
+        }
+        return `/app.html?${qs.toString()}`;
+    }
+    const basePath = isRootScopeMode() ? "" : `/apps/${encodeURIComponent(resolvedAppId)}`;
+    const homeId = runtimeData?.homeFormId || "";
+    if (kind === "form" && homeId && id.toLowerCase() === String(homeId).toLowerCase()) {
+        return basePath || "/";
+    }
+    const segment = kind === "report" ? "reports" : "forms";
+    return `${basePath}/${segment}/${encodeURIComponent(id)}`;
+}
+
+function syncSpaHistory(kind, id, { mode = "push" } = {}) {
+    if (isHandlingPopState || mode === "none" || !window.history) return;
+    const nextUrl = buildSpaUrl(kind, id);
+    if (!nextUrl) return;
+    const currentUrl = `${window.location.pathname}${window.location.search}`;
+    const stateObj = { datasheetAppId: resolvedAppId, kind, id };
+    if (mode === "replace") {
+        if (currentUrl !== nextUrl || !window.history.state || window.history.state.id !== id || window.history.state.kind !== kind) {
+            window.history.replaceState(stateObj, "", nextUrl);
+        }
+    } else if (mode === "push") {
+        if (currentUrl !== nextUrl) {
+            window.history.pushState(stateObj, "", nextUrl);
+        }
+    }
+}
+
+async function openAppForm(formId, { pushHistory = true, updateUrl = true, replaceUrl = false, viewParams = null } = {}) {
     if (!runtimeData || !formId) return false;
     if (!isFormAllowed(formId)) {
         showBanner("error", `Form '${formId}' is not accessible in this application.`);
@@ -806,6 +884,11 @@ async function openAppForm(formId, { pushHistory = true, viewParams = null } = {
         pushNavEntry("form", targetForm.id);
     }
     updateNavControls();
+    if (updateUrl) {
+        syncSpaHistory("form", targetForm.id, {
+            mode: replaceUrl ? "replace" : (pushHistory ? "push" : "none")
+        });
+    }
     await formsController.renderRuntimeView(targetForm, viewParams ? { viewParams } : {});
     return true;
 }
@@ -881,7 +964,7 @@ function escapeHtml(raw) {
         .replace(/"/g, "&quot;");
 }
 
-async function openAppReport(reportId, { pushHistory = true, filter = null, viewParams = null } = {}) {
+async function openAppReport(reportId, { pushHistory = true, updateUrl = true, replaceUrl = false, filter = null, viewParams = null } = {}) {
     if (!runtimeData || !reportId) return false;
     if (!isReportAllowed(reportId)) {
         showBanner("error", `Report '${reportId}' is not accessible in this application.`);
@@ -920,12 +1003,17 @@ async function openAppReport(reportId, { pushHistory = true, filter = null, view
         pushNavEntry("report", targetReport.id);
     }
     updateNavControls();
+    if (updateUrl) {
+        syncSpaHistory("report", targetReport.id, {
+            mode: replaceUrl ? "replace" : (pushHistory ? "push" : "none")
+        });
+    }
     return executeActiveReport();
 }
 
 async function resolveTargetAppId() {
     const path = window.location.pathname || "/";
-    const pathMatch = path.match(/^\/apps\/([^/]+)\/?$/i);
+    const pathMatch = path.match(/^\/apps\/([^/]+)(?:\/|$)/i);
     if (pathMatch && pathMatch[1]) {
         return decodeURIComponent(pathMatch[1]);
     }
@@ -969,6 +1057,12 @@ function applyAppIconBranding(app) {
             els.favicon.href = "/favicon.ico";
         }
     }
+    if (els.appleTouchIcon && app?.id) {
+        const curHref = els.appleTouchIcon.getAttribute("href") || "";
+        if (!curHref.includes(`/apps/${encodeURIComponent(app.id)}/icons/icon-180.png`)) {
+            els.appleTouchIcon.href = `/apps/${encodeURIComponent(app.id)}/icons/icon-180.png`;
+        }
+    }
 }
 
 async function loadAndBootApplication() {
@@ -1010,6 +1104,14 @@ async function loadAndBootApplication() {
     const app = runtimeData.application;
     document.title = app?.name || app?.id || "Datasheet Application";
     applyAppIconBranding(app);
+    pwaController?.setAppName(app?.name || app?.id || resolvedAppId);
+    if (pwaController && !(document.documentElement?.dataset?.pwaSwUrl)) {
+        const useRootScope = isRootScopeMode();
+        const encodedId = encodeURIComponent(app?.id || resolvedAppId);
+        const swUrl = useRootScope ? "/sw.js" : `/apps/${encodedId}/sw.js`;
+        const swScope = useRootScope ? "/" : `/apps/${encodedId}`;
+        void pwaController.registerServiceWorker(swUrl, swScope);
+    }
     if (els.title) els.title.textContent = app?.name || app?.id || resolvedAppId;
     if (els.version) {
         els.version.textContent = app?.version ? `v${app.version}` : "";
@@ -1025,18 +1127,14 @@ async function loadAndBootApplication() {
 
     renderNavBar();
 
-    const search = new URLSearchParams(window.location.search);
-    const requestedReport = search.get("report");
-    const requestedForm = search.get("form");
-
+    const initialTarget = parseRouteTargetFromLocation();
     navHistory.length = 0;
-    if (requestedReport && isReportAllowed(requestedReport)) {
-        await openAppReport(requestedReport, { pushHistory: true });
+    if (initialTarget?.kind === "report" && isReportAllowed(initialTarget.id)) {
+        await openAppReport(initialTarget.id, { pushHistory: true, replaceUrl: true });
+    } else if (initialTarget?.kind === "form" && isFormAllowed(initialTarget.id)) {
+        await openAppForm(initialTarget.id, { pushHistory: true, replaceUrl: true });
     } else {
-        const initialFormId = (requestedForm && isFormAllowed(requestedForm))
-            ? requestedForm
-            : runtimeData.homeFormId;
-        await openAppForm(initialFormId, { pushHistory: true });
+        await openAppForm(runtimeData.homeFormId, { pushHistory: true, replaceUrl: true });
     }
 }
 
@@ -1057,12 +1155,49 @@ function wireEvents() {
             return;
         }
         const ok = prev.kind === "report"
-            ? await openAppReport(prev.id, { pushHistory: false })
-            : await openAppForm(prev.id, { pushHistory: false });
+            ? await openAppReport(prev.id, { pushHistory: false, updateUrl: true, replaceUrl: true })
+            : await openAppForm(prev.id, { pushHistory: false, updateUrl: true, replaceUrl: true });
         if (!ok && current) {
             navHistory.push(current);
             updateNavControls();
         }
+    });
+
+    window.addEventListener("popstate", (event) => {
+        if (!runtimeData) return;
+        const target = (event.state && event.state.kind && event.state.id)
+            ? { kind: event.state.kind, id: event.state.id }
+            : (parseRouteTargetFromLocation() || { kind: "form", id: runtimeData.homeFormId });
+        const prevInHistory = navHistory.length >= 2 ? navHistory[navHistory.length - 2] : null;
+        const matchesBack = Boolean(
+            prevInHistory
+            && prevInHistory.kind === target.kind
+            && prevInHistory.id.toLowerCase() === String(target.id || "").toLowerCase()
+        );
+        isHandlingPopState = true;
+        void (async () => {
+            try {
+                if (matchesBack) {
+                    const popped = navHistory.pop();
+                    const ok = target.kind === "report"
+                        ? await openAppReport(target.id, { pushHistory: false, updateUrl: false })
+                        : await openAppForm(target.id, { pushHistory: false, updateUrl: false });
+                    if (!ok && popped) {
+                        navHistory.push(popped);
+                        updateNavControls();
+                    }
+                } else {
+                    const ok = target.kind === "report"
+                        ? await openAppReport(target.id, { pushHistory: true, updateUrl: false })
+                        : await openAppForm(target.id, { pushHistory: true, updateUrl: false });
+                    if (!ok && activeItem) {
+                        syncSpaHistory(activeItem.kind, activeItem.id, { mode: "replace" });
+                    }
+                }
+            } finally {
+                isHandlingPopState = false;
+            }
+        })();
     });
 
     const applyAppReportFilter = () => {
@@ -1175,6 +1310,14 @@ function wireEvents() {
 
 async function bootstrap() {
     wireEvents();
+    const rootDataset = document.documentElement?.dataset || {};
+    pwaController = initPwaController({
+        swUrl: rootDataset.pwaSwUrl || null,
+        swScope: rootDataset.pwaSwScope || "/",
+        installBtn: els.installBtn,
+        appName: document.title || "Datasheet Application",
+        onInstalled: (installedName) => showBanner("ok", `${installedName || "Application"} has been installed as a browser app.`)
+    });
     await notifyFrontendOpened();
     startHeartbeat();
     connectLiveStream();

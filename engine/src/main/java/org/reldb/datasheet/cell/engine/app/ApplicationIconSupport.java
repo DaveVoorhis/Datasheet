@@ -477,8 +477,12 @@ public final class ApplicationIconSupport {
         return h;
     }
 
+    public static boolean isValidHexColor(String value) {
+        return value != null && HEX_COLOR_PATTERN.matcher(value.trim()).matches();
+    }
+
     private static String normalizeHexColor(String candidate, String fallback) {
-        if (candidate != null && HEX_COLOR_PATTERN.matcher(candidate.trim()).matches()) {
+        if (isValidHexColor(candidate)) {
             return candidate.trim().toUpperCase(Locale.ROOT);
         }
         return fallback;
@@ -787,6 +791,10 @@ public final class ApplicationIconSupport {
     // ==================== Headless Pure-Java Rasterization & ICO Export ====================
 
     public static Optional<byte[]> rasterizeToPng(String iconDataUri, int requestedSize) {
+        return rasterizeToPng(iconDataUri, requestedSize, false);
+    }
+
+    public static Optional<byte[]> rasterizeToPng(String iconDataUri, int requestedSize, boolean maskable) {
         if (iconDataUri == null || iconDataUri.isBlank()) {
             return Optional.empty();
         }
@@ -795,41 +803,140 @@ public final class ApplicationIconSupport {
 
         if (MIME_SVG.equals(parsed.mimeType())) {
             return extractGeneratedSpec(parsed.bytes())
-                    .map(spec -> renderGeneratedSpecPng(spec, size));
+                    .map(spec -> renderGeneratedSpecPng(spec, size, maskable));
         }
         if (MIME_PNG.equals(parsed.mimeType())
                 || MIME_JPEG.equals(parsed.mimeType())
                 || MIME_GIF.equals(parsed.mimeType())) {
-            try {
-                BufferedImage src = ImageIO.read(new ByteArrayInputStream(parsed.bytes()));
-                if (src == null) {
-                    return Optional.empty();
-                }
-                BufferedImage dst = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
-                Graphics2D g = dst.createGraphics();
-                try {
-                    g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-                    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                    g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
-                    int srcW = Math.max(1, src.getWidth());
-                    int srcH = Math.max(1, src.getHeight());
-                    double scale = Math.min((double) size / srcW, (double) size / srcH);
-                    int drawW = Math.max(1, (int) Math.round(srcW * scale));
-                    int drawH = Math.max(1, (int) Math.round(srcH * scale));
-                    int dx = (size - drawW) / 2;
-                    int dy = (size - drawH) / 2;
-                    g.drawImage(src, dx, dy, drawW, drawH, null);
-                } finally {
-                    g.dispose();
-                }
-                ByteArrayOutputStream out = new ByteArrayOutputStream(8192);
-                ImageIO.write(dst, "png", out);
-                return Optional.of(out.toByteArray());
-            } catch (IOException e) {
-                return Optional.empty();
-            }
+            return readAndRenderRasterPng(parsed.bytes(), size, maskable);
+        }
+        if (MIME_ICO.equals(parsed.mimeType())) {
+            return extractLargestPngFromIco(parsed.bytes())
+                    .flatMap(frame -> readAndRenderRasterPng(frame, size, maskable));
         }
         return Optional.empty();
+    }
+
+    /**
+     * Produces a guaranteed PNG icon for PWA manifests and Apple touch icons.
+     *
+     * <p>When the application has no custom icon, returns {@code defaultDatasheetIconBytes}
+     * (or falls back to an auto-generated icon if none is supplied). When the application has a
+     * custom icon that cannot be rasterized directly in pure Java (such as a third-party SVG or
+     * WebP/BMP ICO), falls back to a deterministic generated icon derived from the app identity.</p>
+     */
+    public static byte[] rasterizeAppIconForPwa(
+            ApplicationDefinition app,
+            int requestedSize,
+            boolean maskable,
+            byte[] defaultDatasheetIconBytes) {
+        int size = Math.clamp(requestedSize <= 0 ? DEFAULT_PNG_SIZE : requestedSize, 16, 1024);
+        if (app == null || !app.hasIcon()) {
+            if (defaultDatasheetIconBytes != null && defaultDatasheetIconBytes.length > 0) {
+                return defaultDatasheetIconBytes;
+            }
+            GeneratedIcon fallback = generateIcon(
+                    app != null ? app.id() : "datasheet",
+                    app != null ? app.name() : "The Datasheet",
+                    app != null ? app.description() : null,
+                    null);
+            return rasterizeToPng(fallback.dataUri(), size, maskable)
+                    .orElseThrow(() -> new IllegalStateException("Failed rasterizing generated fallback icon"));
+        }
+        Optional<byte[]> direct = rasterizeToPng(app.icon(), size, maskable);
+        if (direct.isPresent()) {
+            return direct.get();
+        }
+        GeneratedIcon fallback = generateIcon(app.id(), app.name(), app.description(), null);
+        return rasterizeToPng(fallback.dataUri(), size, maskable)
+                .orElseThrow(() -> new IllegalStateException("Failed rasterizing generated fallback icon"));
+    }
+
+    private static Optional<byte[]> readAndRenderRasterPng(byte[] imageBytes, int size, boolean maskable) {
+        try {
+            BufferedImage src = ImageIO.read(new ByteArrayInputStream(imageBytes));
+            if (src == null) {
+                return Optional.empty();
+            }
+            BufferedImage dst = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+            Graphics2D g = dst.createGraphics();
+            try {
+                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+                if (maskable) {
+                    int cornerArgb = src.getRGB(0, 0);
+                    int alpha = (cornerArgb >>> 24) & 0xFF;
+                    Color backdrop = alpha >= 240
+                            ? new Color((cornerArgb >> 16) & 0xFF, (cornerArgb >> 8) & 0xFF, cornerArgb & 0xFF)
+                            : new Color(0x0F, 0x17, 0x2A);
+                    g.setColor(backdrop);
+                    g.fillRect(0, 0, size, size);
+                }
+                int srcW = Math.max(1, src.getWidth());
+                int srcH = Math.max(1, src.getHeight());
+                int maxDim = maskable ? Math.max(1, (int) Math.round(size * 0.80)) : size;
+                double scale = Math.min((double) maxDim / srcW, (double) maxDim / srcH);
+                int drawW = Math.max(1, (int) Math.round(srcW * scale));
+                int drawH = Math.max(1, (int) Math.round(srcH * scale));
+                int dx = (size - drawW) / 2;
+                int dy = (size - drawH) / 2;
+                g.drawImage(src, dx, dy, drawW, drawH, null);
+            } finally {
+                g.dispose();
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream(8192);
+            ImageIO.write(dst, "png", out);
+            return Optional.of(out.toByteArray());
+        } catch (IOException e) {
+            return Optional.empty();
+        }
+    }
+
+    private static Optional<byte[]> extractLargestPngFromIco(byte[] icoBytes) {
+        if (!isIco(icoBytes)) {
+            return Optional.empty();
+        }
+        ByteBuffer buf = ByteBuffer.wrap(icoBytes).order(ByteOrder.LITTLE_ENDIAN);
+        int count = Short.toUnsignedInt(buf.getShort(4));
+        int dirEnd = 6 + count * 16;
+        if (count <= 0 || dirEnd > icoBytes.length) {
+            return Optional.empty();
+        }
+        byte[] best = null;
+        int bestDim = -1;
+        int bestLen = -1;
+        for (int i = 0; i < count; i++) {
+            int entryPos = 6 + i * 16;
+            int w = icoBytes[entryPos] & 0xFF;
+            int h = icoBytes[entryPos + 1] & 0xFF;
+            int dim = Math.max(w == 0 ? 256 : w, h == 0 ? 256 : h);
+            long len = Integer.toUnsignedLong(buf.getInt(entryPos + 8));
+            long offset = Integer.toUnsignedLong(buf.getInt(entryPos + 12));
+            if (len < 8 || offset < dirEnd || offset + len > icoBytes.length || len > Integer.MAX_VALUE) {
+                continue;
+            }
+            int off = (int) offset;
+            int byteLen = (int) len;
+            boolean pngMagic = (icoBytes[off] & 0xFF) == 0x89
+                    && icoBytes[off + 1] == 0x50
+                    && icoBytes[off + 2] == 0x4E
+                    && icoBytes[off + 3] == 0x47
+                    && icoBytes[off + 4] == 0x0D
+                    && icoBytes[off + 5] == 0x0A
+                    && icoBytes[off + 6] == 0x1A
+                    && icoBytes[off + 7] == 0x0A;
+            if (!pngMagic) {
+                continue;
+            }
+            if (dim > bestDim || (dim == bestDim && byteLen > bestLen)) {
+                bestDim = dim;
+                bestLen = byteLen;
+                best = new byte[byteLen];
+                System.arraycopy(icoBytes, off, best, 0, byteLen);
+            }
+        }
+        return Optional.ofNullable(best);
     }
 
     public static Optional<byte[]> rasterizeToIco(String iconDataUri) {
@@ -913,7 +1020,7 @@ public final class ApplicationIconSupport {
                 .replace("&amp;", "&");
     }
 
-    private static byte[] renderGeneratedSpecPng(IconSpec spec, int size) {
+    private static byte[] renderGeneratedSpecPng(IconSpec spec, int size, boolean maskable) {
         BufferedImage img = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = img.createGraphics();
         double scale = size / 128.0;
@@ -925,17 +1032,25 @@ public final class ApplicationIconSupport {
             Color c1 = Color.decode(normalizeHexColor(spec.primaryColor(), GRADIENT_PALETTE[0][0]));
             Color c2 = Color.decode(normalizeHexColor(spec.secondaryColor(), GRADIENT_PALETTE[0][1]));
 
-            Shape bgShape = switch (resolveShape(spec.shape())) {
-                case "circle" -> new Ellipse2D.Double(4 * scale, 4 * scale, 120 * scale, 120 * scale);
-                case "square" -> new RoundRectangle2D.Double(4 * scale, 4 * scale, 120 * scale, 120 * scale, 20 * scale, 20 * scale);
-                default -> new RoundRectangle2D.Double(4 * scale, 4 * scale, 120 * scale, 120 * scale, 56 * scale, 56 * scale);
-            };
-            g.setPaint(new GradientPaint(0f, 0f, c1, size, size, c2));
-            g.fill(bgShape);
-
             Shape prevClip = g.getClip();
-            g.setClip(bgShape);
-            g.scale(scale, scale);
+            if (maskable) {
+                g.setPaint(new GradientPaint(0f, 0f, c1, size, size, c2));
+                g.fillRect(0, 0, size, size);
+                double offset = size * 0.10;
+                double innerScale = (size * 0.80) / 128.0;
+                g.translate(offset, offset);
+                g.scale(innerScale, innerScale);
+            } else {
+                Shape bgShape = switch (resolveShape(spec.shape())) {
+                    case "circle" -> new Ellipse2D.Double(4 * scale, 4 * scale, 120 * scale, 120 * scale);
+                    case "square" -> new RoundRectangle2D.Double(4 * scale, 4 * scale, 120 * scale, 120 * scale, 20 * scale, 20 * scale);
+                    default -> new RoundRectangle2D.Double(4 * scale, 4 * scale, 120 * scale, 120 * scale, 56 * scale, 56 * scale);
+                };
+                g.setPaint(new GradientPaint(0f, 0f, c1, size, size, c2));
+                g.fill(bgShape);
+                g.setClip(bgShape);
+                g.scale(scale, scale);
+            }
 
             String style = spec.style() == null ? "monogram" : spec.style();
             if ("geometric".equals(style)) {
@@ -977,16 +1092,18 @@ public final class ApplicationIconSupport {
                 }
             }
 
-            g.scale(1.0 / scale, 1.0 / scale);
-            g.setClip(prevClip);
-            g.setColor(new Color(255, 255, 255, 62));
-            g.setStroke(new BasicStroke((float) Math.max(1.0, 2.0 * scale)));
-            Shape borderShape = switch (resolveShape(spec.shape())) {
-                case "circle" -> new Ellipse2D.Double(5.5 * scale, 5.5 * scale, 117 * scale, 117 * scale);
-                case "square" -> new RoundRectangle2D.Double(5.5 * scale, 5.5 * scale, 117 * scale, 117 * scale, 17 * scale, 17 * scale);
-                default -> new RoundRectangle2D.Double(5.5 * scale, 5.5 * scale, 117 * scale, 117 * scale, 53 * scale, 53 * scale);
-            };
-            g.draw(borderShape);
+            if (!maskable) {
+                g.scale(1.0 / scale, 1.0 / scale);
+                g.setClip(prevClip);
+                g.setColor(new Color(255, 255, 255, 62));
+                g.setStroke(new BasicStroke((float) Math.max(1.0, 2.0 * scale)));
+                Shape borderShape = switch (resolveShape(spec.shape())) {
+                    case "circle" -> new Ellipse2D.Double(5.5 * scale, 5.5 * scale, 117 * scale, 117 * scale);
+                    case "square" -> new RoundRectangle2D.Double(5.5 * scale, 5.5 * scale, 117 * scale, 117 * scale, 17 * scale, 17 * scale);
+                    default -> new RoundRectangle2D.Double(5.5 * scale, 5.5 * scale, 117 * scale, 117 * scale, 53 * scale, 53 * scale);
+                };
+                g.draw(borderShape);
+            }
         } finally {
             g.dispose();
         }

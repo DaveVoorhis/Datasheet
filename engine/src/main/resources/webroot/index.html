@@ -3,7 +3,17 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <base href="/">
     <title>The Datasheet — Uniform Cell Workbench</title>
+    <meta name="description" content="Uniform Cell Workbench — editable grid, views, forms, reports, and deployable applications.">
+    <meta name="application-name" content="The Datasheet">
+    <meta name="theme-color" content="#0f172a" data-theme-color-auto="true">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Datasheet">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="apple-touch-icon" sizes="180x180" href="icons/datasheet-icon-180.png">
     <link rel="icon" href="favicon.ico" sizes="any">
     <script src="theme-init.js"></script>
     <link rel="stylesheet" href="styles.css">
@@ -294,6 +304,7 @@
                 <button id="ds-location-copy-btn" class="btn-mini location-copy-btn" type="button" title="Copy current ds:// URI">Copy</button>
                 <button id="ds-location-go-btn" class="btn-mini location-go-btn" type="submit" title="Navigate to ds:// URI">Go</button>
             </form>
+            <button id="pwa-install-btn" class="btn-mini pwa-install-btn hidden" type="button" title="Install The Datasheet as a standalone browser app">Install App</button>
             <div id="theme-toggle" class="theme-toggle" role="group" aria-label="Color theme">
                 <button id="theme-mode-auto-btn" class="theme-toggle-btn" type="button" data-theme-choice="system" aria-pressed="false" title="Follow browser theme">Auto</button>
                 <button id="theme-mode-light-btn" class="theme-toggle-btn" type="button" data-theme-choice="light" aria-pressed="false" aria-label="Light mode" title="Switch to Light mode">
@@ -500,6 +511,14 @@
                     </div>
                 </div>
 
+                <div class="form-field">
+                    <span>Web App Manifest (Installable SPA)</span>
+                    <div class="uri-preview-bar">
+                        <code id="app-detail-manifest-url" class="uri-preview-code"></code>
+                        <button type="button" id="app-detail-copy-manifest-btn" class="btn-mini" title="Copy Web App Manifest URL">Copy</button>
+                    </div>
+                </div>
+
                 <div class="exposed-meta-grid">
                     <div class="exposed-meta-item">
                         <span class="exposed-meta-label">Home Form</span>
@@ -524,6 +543,10 @@
                     <div class="exposed-meta-item">
                         <span class="exposed-meta-label">Navigation Bar</span>
                         <span id="app-detail-nav-mode" class="exposed-meta-value"></span>
+                    </div>
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Browser Install (PWA)</span>
+                        <span id="app-detail-pwa-summary" class="exposed-meta-value"></span>
                     </div>
                 </div>
 
@@ -2473,6 +2496,44 @@
                                 <input id="app-editor-icon-color-1" type="color" value="#2563EB" title="Gradient Start Color">
                                 <input id="app-editor-icon-color-2" type="color" value="#06B6D4" title="Gradient End Color">
                             </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="form-field">
+                <span>Browser Install (PWA)</span>
+                <div class="app-pwa-options-grid">
+                    <label class="form-field">
+                        <span>Short Name</span>
+                        <input id="app-editor-pwa-short-name" type="text" maxlength="24" placeholder="Auto">
+                    </label>
+                    <label class="form-field">
+                        <span>Display Mode</span>
+                        <select id="app-editor-pwa-display">
+                            <option value="standalone">Standalone Window</option>
+                            <option value="minimal-ui">Minimal UI</option>
+                            <option value="fullscreen">Fullscreen</option>
+                            <option value="browser">Browser Tab</option>
+                        </select>
+                    </label>
+                    <div class="form-field">
+                        <span>Theme Color</span>
+                        <div class="app-icon-colors-row">
+                            <label class="form-check" style="margin:0;">
+                                <input id="app-editor-pwa-theme-auto" type="checkbox" checked>
+                                <span>Auto</span>
+                            </label>
+                            <input id="app-editor-pwa-theme-color" type="color" value="#0f172a" title="PWA Theme Color">
+                        </div>
+                    </div>
+                    <div class="form-field">
+                        <span>Background Color</span>
+                        <div class="app-icon-colors-row">
+                            <label class="form-check" style="margin:0;">
+                                <input id="app-editor-pwa-bg-auto" type="checkbox" checked>
+                                <span>Auto</span>
+                            </label>
+                            <input id="app-editor-pwa-bg-color" type="color" value="#0f172a" title="PWA Splash Background Color">
                         </div>
                     </div>
                 </div>

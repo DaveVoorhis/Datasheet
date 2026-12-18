@@ -19,4 +19,8 @@
         root.dataset.themeMode = mode;
         root.dataset.theme = resolved;
     }
+    var metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme && metaTheme.dataset && metaTheme.dataset.themeColorAuto === "true" && !metaTheme.dataset.themeColorCustom) {
+        metaTheme.setAttribute("content", resolved === "light" ? "#f8fafc" : "#0f172a");
+    }
 })();

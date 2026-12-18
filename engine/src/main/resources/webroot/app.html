@@ -5,6 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <base href="/">
     <title>Datasheet Application</title>
+    <meta id="app-runner-meta-description" name="description" content="Datasheet standalone form and report application.">
+    <meta id="app-runner-meta-app-name" name="application-name" content="Datasheet Application">
+    <meta id="app-runner-meta-theme-color" name="theme-color" content="#0f172a" data-theme-color-auto="true">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta id="app-runner-meta-apple-title" name="apple-mobile-web-app-title" content="Datasheet">
+    <link id="app-runner-manifest" rel="manifest" href="manifest.webmanifest">
+    <link id="app-runner-apple-touch-icon" rel="apple-touch-icon" sizes="180x180" href="icons/datasheet-icon-180.png">
     <link id="app-runner-favicon" rel="icon" href="favicon.ico" sizes="any">
     <script src="theme-init.js"></script>
     <link rel="stylesheet" href="styles.css">
@@ -34,6 +43,7 @@
 
         <div class="app-runner-status-wrap">
             <span id="app-stream-pill" class="stream-pill" title="Live connection status">Connecting</span>
+            <button id="app-install-btn" class="btn-mini pwa-install-btn hidden" type="button" title="Install this application in your browser">Install App</button>
             <button id="app-auth-btn" class="btn-mini hidden" type="button" title="Sign in with a Bearer JWT token">Sign In</button>
             <div id="theme-toggle" class="theme-toggle" role="group" aria-label="Color theme">
                 <button id="theme-mode-auto-btn" class="theme-toggle-btn" type="button" data-theme-choice="system" aria-pressed="false" title="Follow browser theme">Auto</button>

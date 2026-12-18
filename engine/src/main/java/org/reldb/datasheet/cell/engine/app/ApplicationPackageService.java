@@ -681,6 +681,11 @@ public class ApplicationPackageService {
                   macOS / Linux:  sh ./run-server.sh --port 8080
                   Windows:        run-server.cmd --port 8080
 
+                Installable Browser SPA (PWA):
+                  Open the application URL in a modern browser to install it as a
+                  standalone desktop/mobile web app via /manifest.webmanifest and /sw.js
+                  (requires HTTPS or localhost).
+
                 Requires Java 21 or newer on PATH.
                 """.formatted(
                 app.name(),

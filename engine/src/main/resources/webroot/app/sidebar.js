@@ -33,6 +33,7 @@ import {
     openFormDatasourceTable,
     openFormView,
     openGitTable,
+    openHookView,
     openProgTable,
     openReportDatasourceTable,
     openReportView,
@@ -40,8 +41,17 @@ import {
     openRestResource,
     openSqlTable,
     openSystemTable,
-    renderExposedResourceView
+    renderExposedResourceView,
+    renderHookDetailView
 } from "./views-loader.js";
+
+function formatHookRuntimeTag(runtime) {
+    const norm = String(runtime || "").trim().toLowerCase();
+    if (norm.startsWith("jvm")) return "JVM";
+    if (norm === "python" || norm === "py") return "PY";
+    if (norm === "js" || norm === "javascript" || norm === "node") return "JS";
+    return String(runtime || "HOOK").trim().toUpperCase() || "HOOK";
+}
 
 export function renderEngineVersionBadge(info) {
     if (!els.engineVersionBadge) return;
@@ -202,6 +212,11 @@ async function restoreLastDisplayedView(data, candidate) {
         if (!res) return false;
         return Boolean(await openExposedResourceView(res, { revealNav: false }));
     }
+    if (kind === "hook") {
+        const hook = (data.hooks || []).find(h => String(h.hookId || "").toLowerCase() === idLower);
+        if (!hook) return false;
+        return Boolean(await openHookView(hook, { revealNav: false }));
+    }
     if (kind === "endpoints") {
         return Boolean(await openEndpointsGrid({ revealNav: false, suppressErrorBanner: true }));
     }
@@ -351,6 +366,18 @@ export async function loadCellInfo(options = {}) {
             state.activeView.meta = updated;
             state.activeView.table = updated.resourceName;
             renderExposedResourceView(updated);
+        } else {
+            clearWorkspaceGrid({ clearLastDisplayed: true });
+        }
+    }
+    if (state.activeView && state.activeView.kind === "hook") {
+        const updated = (data.hooks || []).find(
+            h => String(h.hookId || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
+        );
+        if (updated) {
+            state.activeView.meta = updated;
+            state.activeView.table = updated.pluginName || updated.hookId;
+            renderHookDetailView(updated);
         } else {
             clearWorkspaceGrid({ clearLastDisplayed: true });
         }
@@ -1113,17 +1140,47 @@ export async function renderSidebar(info) {
 
     // 7. Active Cell Logic Hooks
     els.hooksList.innerHTML = "";
-    for (const hook of info.hooks || []) {
-        const card = document.createElement("div");
-        card.className = "hook-card";
-        const shortHash = hook.gitCommitHash ? hook.gitCommitHash.slice(0, 8) : "HEAD";
-        const runtimeLabel = hook.runtime || info.runtimeMode || "jvm-inprocess";
-        card.innerHTML = `
-            <div><strong>${escapeHtml(hook.pluginName)}</strong> <span class="ds-badge">${escapeHtml(runtimeLabel)}</span></div>
-            <div>Target: <code>${escapeHtml(hook.datasourceId)}.${escapeHtml(hook.tableName)}${hook.columnName ? "." + escapeHtml(hook.columnName) : ""}</code></div>
-            <div>Git: <code>${escapeHtml(hook.gitRepo || "-")}@${escapeHtml(shortHash)}</code></div>
-        `;
-        els.hooksList.appendChild(card);
+    const sortedHooks = [...(info.hooks || [])].sort((a, b) => {
+        const cmp = (x, y) => String(x || "").localeCompare(String(y || ""), undefined, { sensitivity: "base" });
+        return cmp(a.pluginName, b.pluginName)
+            || cmp(a.datasourceId, b.datasourceId)
+            || cmp(a.tableName, b.tableName)
+            || cmp(a.columnName, b.columnName)
+            || cmp(a.hookId, b.hookId);
+    });
+    if (sortedHooks.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "nav-empty";
+        empty.textContent = "No active logic hooks";
+        els.hooksList.appendChild(empty);
+    } else {
+        const pluginCounts = new Map();
+        for (const hook of sortedHooks) {
+            const pKey = String(hook.pluginName || "").toLowerCase();
+            pluginCounts.set(pKey, (pluginCounts.get(pKey) || 0) + 1);
+        }
+        for (const hook of sortedHooks) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "nav-item";
+            btn.dataset.navKey = `hook:${hook.hookId}`;
+            btn.dataset.hookId = hook.hookId;
+            btn.dataset.pluginName = hook.pluginName || "";
+
+            const shortHash = hook.gitCommitHash ? hook.gitCommitHash.slice(0, 8) : "HEAD";
+            const runtimeLabel = hook.runtime || info.runtimeMode || "jvm-inprocess";
+            const targetText = `${hook.datasourceId || ""}.${hook.tableName || ""}${hook.columnName ? "." + hook.columnName : ""}`;
+            const pKey = String(hook.pluginName || "").toLowerCase();
+            const isDuplicate = (pluginCounts.get(pKey) || 0) > 1;
+            const displayText = isDuplicate && hook.pluginName
+                ? `${hook.pluginName} (${hook.tableName}${hook.columnName ? "." + hook.columnName : ""})`
+                : (hook.pluginName || hook.hookId);
+
+            btn.title = `${hook.pluginName || hook.hookId} · Target: ${targetText} · Git: ${hook.gitRepo || "-"}@${shortHash} · Runtime: ${runtimeLabel}`;
+            btn.innerHTML = `<span class="nav-item-text">${escapeHtml(displayText)}</span><span class="nav-item-badges"><span class="col-type">${escapeHtml(formatHookRuntimeTag(runtimeLabel))}</span></span>`;
+            btn.addEventListener("click", () => void openHookView(hook));
+            els.hooksList.appendChild(btn);
+        }
     }
 
     // 8. System Datasources (cell:system, forms/form:*, applications/app:*, toggleable)
@@ -1169,7 +1226,9 @@ export function highlightActiveNav(reveal = false) {
                     ? `app:${state.activeView.id}`
                     : (state.activeView.kind === "report"
                         ? `report:${state.activeView.id}`
-                        : `${state.activeView.kind}:${state.activeView.id}:${state.activeView.table}`))))
+                        : (state.activeView.kind === "hook"
+                            ? `hook:${state.activeView.id}`
+                            : `${state.activeView.kind}:${state.activeView.id}:${state.activeView.table}`)))))
         : "";
     let matchedBtn = null;
     document.querySelectorAll(".nav-item").forEach(btn => {

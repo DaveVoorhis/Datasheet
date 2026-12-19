@@ -486,10 +486,6 @@ body {
     padding-left: 7px;
 }
 
-.hooks-list.tree-children {
-    gap: 8px;
-}
-
 .nav-group-toggle {
     display: inline-flex;
     align-items: center;
@@ -582,6 +578,7 @@ body {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 8px;
     width: 100%;
     background: transparent;
     border: 1px solid transparent;
@@ -620,25 +617,6 @@ body {
     white-space: nowrap;
 }
 
-.hooks-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-
-.hook-card {
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 8px 10px;
-    font-size: 12px;
-}
-
-.hook-card code {
-    color: var(--accent);
-    font-size: 11px;
-}
-
 .workspace {
     min-width: 0;
     display: flex;
@@ -653,6 +631,7 @@ body {
 .workspace.has-workspace-panel #grid-container,
 .workspace.has-workspace-panel #workspace-empty-view,
 .workspace.has-workspace-panel #exposed-resource-view,
+.workspace.has-workspace-panel #hook-detail-view,
 .workspace.has-workspace-panel #app-detail-view,
 .workspace.has-workspace-panel #form-runtime-view,
 .workspace.has-workspace-panel #report-viewer-view,
@@ -2567,6 +2546,7 @@ tr.virtual-spacer td {
     display: flex;
     flex-direction: column;
     gap: 4px;
+    min-width: 0;
 }
 
 .exposed-meta-label {
@@ -2580,6 +2560,13 @@ tr.virtual-spacer td {
     font-size: 13px;
     font-weight: 500;
     color: var(--text);
+    overflow-wrap: anywhere;
+}
+
+.exposed-meta-value.is-code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    color: var(--accent);
 }
 
 .ds-badge {

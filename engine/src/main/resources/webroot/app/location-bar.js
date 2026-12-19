@@ -13,6 +13,7 @@ import {
     openFormDatasourceTable,
     openFormView,
     openGitTable,
+    openHookView,
     openProgTable,
     openReportDatasourceTable,
     openReportView,
@@ -158,6 +159,9 @@ export function getCurrentResourceUri() {
     }
     if (kind === "exposed") {
         return meta?.resourceUri || `ds://${cellId}/resources/${id}`;
+    }
+    if (kind === "hook") {
+        return `ds://${cellId}/logic/${id}`;
     }
     return `ds://${cellId}/datasheets/${state.cellInfo.activeDatasheet?.id || "default"}`;
 }
@@ -331,6 +335,11 @@ export function renderLocationDatalist(info) {
     addOption(`ds://${cellId}/endpoints`, "Hosted REST Endpoints (alias)");
     for (const t of info.systemDatasource?.tables || []) {
         addOption(`ds://${cellId}/cell:system/${t.name}`, `System: ${t.name}`);
+    }
+    for (const h of info.hooks || []) {
+        if (!h || !h.hookId) continue;
+        const target = `${h.datasourceId || ""}.${h.tableName || ""}${h.columnName ? "." + h.columnName : ""}`;
+        addOption(`ds://${cellId}/logic/${h.hookId}`, `Logic: ${h.pluginName || h.hookId} (${target})`);
     }
 
     els.dsLocationDatalist.innerHTML = "";
@@ -769,6 +778,37 @@ export async function resolveLocalResourceSegments(selfCellId, rawSegments, quer
         return { ok: Boolean(loaded) };
     }
 
+    if (firstLower === "logic") {
+        const hooksList = info.hooks || [];
+        const optHook = segments[1] || null;
+        if (!optHook) {
+            if (hooksList.length > 0) {
+                const loaded = await openHookView(hooksList[0], {
+                    displayUri: buildScopedDisplayUri(["logic", hooksList[0].hookId]) || `ds://${selfCellId}/logic/${hooksList[0].hookId}`
+                });
+                return { ok: Boolean(loaded) };
+            }
+            const hasHooksTable = (info.systemDatasource?.tables || []).some(t => t.name === "Hooks");
+            if (hasHooksTable) {
+                const loaded = await openSystemTable("Hooks", null, {
+                    displayUri: buildScopedDisplayUri(["logic"])
+                });
+                return { ok: Boolean(loaded) };
+            }
+            return { ok: false, error: "No active logic hooks in this Datasheet." };
+        }
+        const optLower = optHook.toLowerCase();
+        const matched = hooksList.find(h => String(h.hookId || "").toLowerCase() === optLower)
+            || hooksList.find(h => String(h.pluginName || "").toLowerCase() === optLower);
+        if (!matched) {
+            return { ok: false, error: `Logic hook '${optHook}' was not found in this Datasheet.` };
+        }
+        const loaded = await openHookView(matched, {
+            displayUri: buildScopedDisplayUri(["logic", matched.hookId]) || `ds://${selfCellId}/logic/${matched.hookId}`
+        });
+        return { ok: Boolean(loaded) };
+    }
+
     if (firstLower === "resources") {
         if (segments.length < 2) {
             const hasExposed = (info.systemDatasource?.tables || []).some(t => t.name === "Exposed_Resources");
@@ -836,6 +876,19 @@ export async function resolveLocalResourceSegments(selfCellId, rawSegments, quer
                 queryParams,
                 scopedDatasheetId
             );
+        }
+        if (segments.length === 1) {
+            const dcLower = dsCandidate.toLowerCase();
+            const matchedHook = (info.hooks || []).find(
+                h => String(h.pluginName || "").toLowerCase() === dcLower
+                    || String(h.hookId || "").toLowerCase() === dcLower
+            );
+            if (matchedHook) {
+                const loaded = await openHookView(matchedHook, {
+                    displayUri: buildScopedDisplayUri(["logic", matchedHook.hookId]) || `ds://${selfCellId}/logic/${matchedHook.hookId}`
+                });
+                return { ok: Boolean(loaded) };
+            }
         }
     }
 

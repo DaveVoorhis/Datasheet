@@ -677,6 +677,149 @@ export async function openExposedResourceView(resourceSummary, options = {}) {
     return true;
 }
 
+export function renderHookDetailView(hook) {
+    if (!hook) return;
+    const displayName = hook.pluginName || hook.hookId || "Logic Hook";
+    const runtimeLabel = hook.runtime || state.cellInfo?.runtimeMode || "jvm-inprocess";
+    const hasColumn = Boolean(hook.columnName && String(hook.columnName).trim());
+    const targetLabel = `${hook.datasourceId || ""}.${hook.tableName || ""}${hasColumn ? "." + hook.columnName : ""}`;
+    const cellId = state.cellInfo?.cellId || "";
+    const hookUri = `ds://${cellId}/logic/${hook.hookId}`;
+    const pluginLower = String(hook.pluginName || "").toLowerCase();
+    const isLoaded = Boolean(pluginLower && (
+        (state.cellInfo?.plugins || []).some(p => String(p || "").toLowerCase() === pluginLower)
+        || (state.cellInfo?.pluginDescriptors || []).some(d => String(d?.pluginName || "").toLowerCase() === pluginLower)
+    ));
+
+    els.gridTitle.textContent = `Logic · ${displayName}`;
+    if (els.hookDetailDot) {
+        els.hookDetailDot.className = `status-dot ${isLoaded ? "on" : "off"}`;
+    }
+    if (els.hookDetailName) {
+        els.hookDetailName.textContent = displayName;
+    }
+    if (els.hookDetailDesc) {
+        els.hookDetailDesc.textContent = `${hasColumn ? "Column" : "Table"} validation & logic hook bound to ${targetLabel}`;
+    }
+    if (els.hookDetailBadges) {
+        els.hookDetailBadges.innerHTML = "";
+        const runtimeBadge = document.createElement("span");
+        runtimeBadge.className = "ds-badge";
+        runtimeBadge.textContent = runtimeLabel;
+        els.hookDetailBadges.appendChild(runtimeBadge);
+
+        const scopeBadge = document.createElement("span");
+        scopeBadge.className = "ds-badge";
+        scopeBadge.textContent = hasColumn ? "Column" : "Table";
+        els.hookDetailBadges.appendChild(scopeBadge);
+
+        const statusBadge = document.createElement("span");
+        statusBadge.className = `ds-badge ${isLoaded ? "ok" : "ro"}`;
+        statusBadge.textContent = isLoaded ? "Loaded" : "Unloaded";
+        els.hookDetailBadges.appendChild(statusBadge);
+    }
+    if (els.hookDetailUri) {
+        els.hookDetailUri.textContent = hookUri;
+    }
+    if (els.hookDetailId) {
+        els.hookDetailId.textContent = hook.hookId || "-";
+    }
+    if (els.hookDetailRuntime) {
+        els.hookDetailRuntime.textContent = runtimeLabel;
+    }
+    if (els.hookDetailDatasource) {
+        els.hookDetailDatasource.textContent = hook.datasourceId || "-";
+    }
+    if (els.hookDetailTable) {
+        els.hookDetailTable.textContent = hook.tableName || "-";
+    }
+    if (els.hookDetailColumn) {
+        if (hasColumn) {
+            els.hookDetailColumn.textContent = hook.columnName;
+            els.hookDetailColumn.classList.add("is-code");
+        } else {
+            els.hookDetailColumn.textContent = "All columns (table-level)";
+            els.hookDetailColumn.classList.remove("is-code");
+        }
+    }
+    if (els.hookDetailClass) {
+        els.hookDetailClass.textContent = hook.className || "-";
+    }
+    if (els.hookDetailGitRepo) {
+        els.hookDetailGitRepo.textContent = hook.gitRepo ? `git:${hook.gitRepo}` : "-";
+    }
+    if (els.hookDetailGitCommit) {
+        els.hookDetailGitCommit.textContent = hook.gitCommitHash ? hook.gitCommitHash : "HEAD";
+    }
+    if (els.hookDetailLinks) {
+        els.hookDetailLinks.innerHTML = "";
+        const addLinkChip = (label, title, onClick) => {
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "table-chip";
+            chip.textContent = label;
+            chip.title = title;
+            chip.addEventListener("click", onClick);
+            els.hookDetailLinks.appendChild(chip);
+        };
+
+        if (hook.datasourceId && hook.tableName) {
+            const targetUri = `ds://${cellId}/${hook.datasourceId}/${hook.tableName}`;
+            addLinkChip(`${hook.datasourceId} / ${hook.tableName}`, `Open ${targetUri}`, () => {
+                if (typeof appActions.navigateToDsUri === "function") {
+                    void appActions.navigateToDsUri(targetUri);
+                }
+            });
+        }
+        if (hook.gitRepo) {
+            addLinkChip(`git:${hook.gitRepo} / Source_Files`, `Browse source files in git:${hook.gitRepo}`, () => {
+                void openGitTable(hook.gitRepo, "Source_Files");
+            });
+            addLinkChip(`git:${hook.gitRepo} / Commits`, `Browse commit history in git:${hook.gitRepo}`, () => {
+                void openGitTable(hook.gitRepo, "Commits");
+            });
+        }
+        addLinkChip("cell:system / Hooks", "Inspect all registered hooks", () => {
+            void openSystemTable("Hooks");
+        });
+        addLinkChip("cell:system / Plugins", "Inspect available plugins", () => {
+            void openSystemTable("Plugins");
+        });
+        addLinkChip("Runtimes & Artifacts", "Open Cell Logic runtimes, workers, and Git artifact builder", () => {
+            appActions.openLogicModal?.();
+        });
+    }
+}
+
+export async function openHookView(hookSummary, options = {}) {
+    if (!hookSummary) return false;
+    closeAllWorkspacePanels();
+    if (typeof closeLookupDropdown === "function") closeLookupDropdown();
+    saveCurrentViewState();
+    clearBanner();
+    state.activeView = {
+        kind: "hook",
+        id: hookSummary.hookId,
+        table: hookSummary.pluginName || hookSummary.hookId,
+        meta: hookSummary,
+        displayUri: options.displayUri || null
+    };
+    state.schema = null;
+    state.rows = [];
+    state.pageInfo = null;
+    resetPendingChanges();
+    resetViewGridState();
+    appActions.highlightActiveNav(options.revealNav !== false);
+    updateContextualControls();
+    els.gridBar.classList.add("hidden");
+    els.paginationBar.classList.add("hidden");
+    els.pluginStrip.classList.add("hidden");
+    els.paramsBar.classList.add("hidden");
+    renderHookDetailView(hookSummary);
+    updateActiveSubtitle();
+    return true;
+}
+
 export async function openFormView(formSummary, options = {}) {
     if (!formSummary) return false;
     closeAllWorkspacePanels();
@@ -1412,6 +1555,17 @@ export async function reloadActiveViewRows(options = {}) {
         if (latest) {
             state.activeView.meta = latest;
             renderExposedResourceView(latest);
+        }
+        updateActiveSubtitle();
+        return true;
+    } else if (kind === "hook") {
+        const latest = (state.cellInfo?.hooks || []).find(
+            h => String(h.hookId || "").toLowerCase() === String(id || "").toLowerCase()
+        ) || meta;
+        if (latest) {
+            state.activeView.meta = latest;
+            state.activeView.table = latest.pluginName || latest.hookId;
+            renderHookDetailView(latest);
         }
         updateActiveSubtitle();
         return true;

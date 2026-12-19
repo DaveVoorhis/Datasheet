@@ -369,7 +369,7 @@
                         <button id="logic-runtime-btn" class="btn-mini" type="button" title="Inspect polyglot workers and build/load Git plugin artifacts">Runtimes</button>
                     </div>
                 </div>
-                <div id="hooks-list" class="hooks-list nav-section-body tree-children"></div>
+                <div id="hooks-list" class="nav-list nav-section-body tree-children"></div>
             </section>
         </div>
     </aside>
@@ -475,6 +475,10 @@
                 <button id="edit-exposed-btn" class="btn btn-secondary hidden" title="Edit ds:// resource settings and included tables">Edit</button>
                 <button id="toggle-exposed-btn" class="btn btn-secondary hidden" title="Enable or disable ds:// resource">Disable</button>
                 <button id="delete-exposed-btn" class="btn btn-danger hidden" title="Unshare / delete this ds:// resource">Unshare</button>
+                <button id="open-hook-target-btn" class="btn btn-primary hidden" type="button" title="Open the target table in the grid">Open Target</button>
+                <button id="open-hook-git-btn" class="btn btn-secondary hidden" type="button" title="Browse pinned Git repository source files">Browse Git</button>
+                <button id="open-hooks-ds-btn" class="btn btn-secondary hidden" type="button" title="Inspect all hooks in cell:system / Hooks">Inspect Hooks</button>
+                <button id="delete-hook-btn" class="btn btn-danger hidden" type="button" title="Remove this logic hook">Remove Hook</button>
                 <button id="manage-schema-btn" class="btn btn-secondary hidden" title="Rename/drop table or rename/drop columns">Schema</button>
                 <button id="sql-session-btn" class="btn btn-secondary hidden" title="Open an interactive SQL session for ad-hoc queries">SQL Session</button>
                 <button id="add-column-btn" class="btn btn-secondary hidden" title="Add a new column">+ Add Column</button>
@@ -589,6 +593,69 @@
                 <div class="form-field">
                     <span id="exposed-detail-tables-label">Included Tables</span>
                     <div id="exposed-detail-tables" class="table-chips"></div>
+                </div>
+            </div>
+        </section>
+
+        <section id="hook-detail-view" class="exposed-detail-view hidden" aria-label="Cell Logic Hook Details">
+            <div class="exposed-detail-card">
+                <div class="exposed-detail-header">
+                    <div class="exposed-detail-identity">
+                        <span id="hook-detail-dot" class="status-dot on"></span>
+                        <div>
+                            <h3 id="hook-detail-name" class="exposed-detail-title"></h3>
+                            <p id="hook-detail-desc" class="exposed-detail-desc"></p>
+                        </div>
+                    </div>
+                    <div id="hook-detail-badges" class="exposed-detail-badges"></div>
+                </div>
+
+                <div class="form-field">
+                    <span>Logic ds:// URI</span>
+                    <div class="uri-preview-bar">
+                        <code id="hook-detail-uri" class="uri-preview-code"></code>
+                        <button type="button" id="hook-detail-copy-btn" class="btn-mini" title="Copy ds:// URI">Copy</button>
+                    </div>
+                </div>
+
+                <div class="exposed-meta-grid">
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Hook ID</span>
+                        <span id="hook-detail-id" class="exposed-meta-value is-code"></span>
+                    </div>
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Runtime</span>
+                        <span id="hook-detail-runtime" class="exposed-meta-value"></span>
+                    </div>
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Target Datasource</span>
+                        <span id="hook-detail-datasource" class="exposed-meta-value is-code"></span>
+                    </div>
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Target Table</span>
+                        <span id="hook-detail-table" class="exposed-meta-value is-code"></span>
+                    </div>
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Target Column</span>
+                        <span id="hook-detail-column" class="exposed-meta-value"></span>
+                    </div>
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Plugin Class</span>
+                        <span id="hook-detail-class" class="exposed-meta-value is-code"></span>
+                    </div>
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Git Repository</span>
+                        <span id="hook-detail-git-repo" class="exposed-meta-value is-code"></span>
+                    </div>
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Pinned Commit</span>
+                        <span id="hook-detail-git-commit" class="exposed-meta-value is-code"></span>
+                    </div>
+                </div>
+
+                <div class="form-field">
+                    <span>Related Resources</span>
+                    <div id="hook-detail-links" class="table-chips"></div>
                 </div>
             </div>
         </section>

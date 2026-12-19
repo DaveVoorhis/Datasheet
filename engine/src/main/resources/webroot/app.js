@@ -71,8 +71,10 @@ import {
     openAppView,
     openFormDatasourceTable,
     openFormView,
+    openGitTable,
     openReportDatasourceTable,
     openReportView,
+    openSystemTable,
     openViewParamsModal,
     reloadActiveViewRows,
     wireViewsLoaderEvents
@@ -103,7 +105,9 @@ import {
     closeLiveStream,
     connectLiveStream,
     openAuthModal,
+    openLogicModal,
     refreshIamStatus,
+    removeLogicHook,
     wireIamStreamLogicEvents
 } from "./app/iam-stream-logic.js";
 import {
@@ -452,6 +456,54 @@ function wireWorkspaceToolbarEvents(formsController) {
             window.setTimeout(() => {
                 if (els.exposedDetailCopyBtn) {
                     els.exposedDetailCopyBtn.textContent = "Copy";
+                }
+            }, 1200);
+            showBanner("ok", `Copied ${uri}`);
+        });
+    }
+    if (els.openHookTargetBtn) {
+        els.openHookTargetBtn.addEventListener("click", () => {
+            if (state.activeView?.kind !== "hook") return;
+            const hook = (state.cellInfo?.hooks || []).find(
+                h => String(h.hookId || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
+            ) || state.activeView.meta;
+            if (hook?.datasourceId && hook?.tableName && state.cellInfo?.cellId) {
+                void navigateToDsUri(`ds://${state.cellInfo.cellId}/${hook.datasourceId}/${hook.tableName}`);
+            }
+        });
+    }
+    if (els.openHookGitBtn) {
+        els.openHookGitBtn.addEventListener("click", () => {
+            if (state.activeView?.kind !== "hook") return;
+            const hook = (state.cellInfo?.hooks || []).find(
+                h => String(h.hookId || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
+            ) || state.activeView.meta;
+            if (hook?.gitRepo) {
+                void openGitTable(hook.gitRepo, "Source_Files");
+            }
+        });
+    }
+    if (els.openHooksDsBtn) {
+        els.openHooksDsBtn.addEventListener("click", () => {
+            void openSystemTable("Hooks");
+        });
+    }
+    if (els.deleteHookBtn) {
+        els.deleteHookBtn.addEventListener("click", () => {
+            if (state.activeView?.kind === "hook") {
+                void removeLogicHook(state.activeView.id);
+            }
+        });
+    }
+    if (els.hookDetailCopyBtn) {
+        els.hookDetailCopyBtn.addEventListener("click", async () => {
+            const uri = els.hookDetailUri?.textContent || "";
+            if (!uri) return;
+            await copyText(uri);
+            els.hookDetailCopyBtn.textContent = "Copied";
+            window.setTimeout(() => {
+                if (els.hookDetailCopyBtn) {
+                    els.hookDetailCopyBtn.textContent = "Copy";
                 }
             }, 1200);
             showBanner("ok", `Copied ${uri}`);
@@ -847,6 +899,7 @@ registerActions({
     openGitEditor,
     openHostedTryDrawer,
     openJsonCellModal,
+    openLogicModal,
     openReportDatasourceTable,
     openReportEditor,
     openReportView,

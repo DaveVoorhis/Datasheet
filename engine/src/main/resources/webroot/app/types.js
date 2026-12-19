@@ -75,6 +75,7 @@
  *   | {kind: "file", id: string, table: string, meta?: any}
  *   | {kind: "derived", id: string, table: string, meta?: any}
  *   | {kind: "exposed", id: string, table: string, meta?: any}
+ *   | {kind: "hook", id: string, table: string, meta?: any}
  *   | {kind: "form", id: string, table: string, meta?: any}
  *   | {kind: "form-ds", id: string, table: string, meta?: any}
  *   | {kind: "app", id: string, table: string, meta?: any}
@@ -231,6 +232,7 @@
  * @property {(...args: any[]) => any} openGitEditor
  * @property {(...args: any[]) => any} openHostedTryDrawer
  * @property {(...args: any[]) => any} openJsonCellModal
+ * @property {(...args: any[]) => any} openLogicModal
  * @property {(...args: any[]) => any} openRestProxyTryDrawer
  * @property {(...args: any[]) => any} openSqlSessionPanel
  * @property {(...args: any[]) => any} openTextCellModal

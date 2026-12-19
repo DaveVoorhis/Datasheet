@@ -8,7 +8,7 @@ const MAX_VIEW_PARAMS = 64;
 export const ALLOWED_LAST_VIEW_KINDS = new Set([
     "sql", "derived", "rest", "rest-ops", "ds", "prog", "file", "git",
     "exposed", "endpoints", "system", "form", "form-ds", "app", "app-ds",
-    "report", "report-ds"
+    "report", "report-ds", "hook"
 ]);
 
 /** @type {Map<string, string>} */

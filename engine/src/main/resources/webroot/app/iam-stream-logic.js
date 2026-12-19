@@ -3,7 +3,7 @@ import { WS_CLOSE_PROBE_DELAY_MS } from "./constants.js";
 import { writeStorage } from "./storage.js";
 import { closeWorkspacePanel, els, openWorkspacePanel } from "./dom.js";
 import { connectionState, heartbeatState, state } from "./state.js";
-import { confirmDestructiveAction, escapeHtml, getActiveDatasourceId } from "./utils.js";
+import { confirmDestructiveAction, escapeHtml, formatApiErrorMessage, getActiveDatasourceId, showBanner } from "./utils.js";
 import { apiJson } from "./api.js";
 import {
     clearPendingWsPong,
@@ -17,7 +17,7 @@ import {
 } from "./connection.js";
 import { getDirtyPendingInserts, isTxtEditorDirty } from "./view-state.js";
 import { reloadActiveViewRows } from "./views-loader.js";
-import { loadCellInfo } from "./sidebar.js";
+import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
 
 export function updateAuthUi(iam) {
     if (iam) state.iamStatus = iam;
@@ -483,6 +483,40 @@ export async function buildArtifactFromUi() {
     }
     await refreshLogicModalData();
     await loadCellInfo();
+}
+
+export async function removeLogicHook(hookId) {
+    if (!hookId) return false;
+    const hook = (state.cellInfo?.hooks || []).find(
+        h => String(h.hookId || "").toLowerCase() === String(hookId).toLowerCase()
+    ) || (state.activeView?.kind === "hook" && String(state.activeView.id || "").toLowerCase() === String(hookId).toLowerCase()
+        ? state.activeView.meta
+        : null);
+    const label = hook?.pluginName || hookId;
+    const target = hook
+        ? `${hook.datasourceId || ""}.${hook.tableName || ""}${hook.columnName ? "." + hook.columnName : ""}`
+        : "";
+    const prompt = target
+        ? `Remove logic hook '${label}' (${hookId}) from ${target}?`
+        : `Remove logic hook '${label}' (${hookId})?`;
+    if (!confirmDestructiveAction(prompt)) {
+        return false;
+    }
+    const res = await apiJson(`/api/v1/logic/hooks/${encodeURIComponent(hookId)}`, {
+        method: "DELETE",
+        actionLabel: `Remove logic hook ${label}`,
+        isMutation: true
+    });
+    if (!res.ok) {
+        showBanner("error", formatApiErrorMessage(res.data, res.status));
+        return false;
+    }
+    if (state.activeView?.kind === "hook" && String(state.activeView.id || "").toLowerCase() === String(hookId).toLowerCase()) {
+        clearWorkspaceGrid({ clearLastDisplayed: true });
+    }
+    await loadCellInfo({ autoOpenDefault: false });
+    showBanner("ok", `Removed logic hook '${label}' (${hookId}).`);
+    return true;
 }
 
 export function wireIamStreamLogicEvents() {

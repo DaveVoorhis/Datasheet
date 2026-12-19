@@ -116,8 +116,9 @@ export function updateContextualControls() {
     const isReport = Boolean(state.activeView && state.activeView.kind === "report");
     const isGit = Boolean(state.activeView && state.activeView.kind === "git");
     const isExposed = Boolean(state.activeView && state.activeView.kind === "exposed");
+    const isHook = Boolean(state.activeView && state.activeView.kind === "hook");
     const hasNoView = !state.activeView;
-    const hidesGrid = hasNoView || isExposed || isTxtEditor || isForm || isApp || isReport;
+    const hidesGrid = hasNoView || isExposed || isHook || isTxtEditor || isForm || isApp || isReport;
     if (els.editRestBtn) {
         els.editRestBtn.classList.toggle("hidden", !(isRest || isRestOps));
     }
@@ -189,8 +190,23 @@ export function updateContextualControls() {
     if (els.deleteExposedBtn) {
         els.deleteExposedBtn.classList.toggle("hidden", !isExposed);
     }
+    if (els.openHookTargetBtn) {
+        els.openHookTargetBtn.classList.toggle("hidden", !isHook);
+    }
+    if (els.openHookGitBtn) {
+        els.openHookGitBtn.classList.toggle("hidden", !(isHook && Boolean(state.activeView?.meta?.gitRepo)));
+    }
+    if (els.openHooksDsBtn) {
+        els.openHooksDsBtn.classList.toggle("hidden", !isHook);
+    }
+    if (els.deleteHookBtn) {
+        els.deleteHookBtn.classList.toggle("hidden", !isHook);
+    }
     if (els.exposedResourceView) {
         els.exposedResourceView.classList.toggle("hidden", !isExposed);
+    }
+    if (els.hookDetailView) {
+        els.hookDetailView.classList.toggle("hidden", !isHook);
     }
     if (els.appDetailView) {
         els.appDetailView.classList.toggle("hidden", !isApp);
@@ -225,10 +241,10 @@ export function updateContextualControls() {
         els.paginationBar.classList.add("hidden");
     }
     if (els.refreshBtn) {
-        els.refreshBtn.classList.toggle("hidden", hasNoView || isExposed || isForm || isApp || isReport);
+        els.refreshBtn.classList.toggle("hidden", hasNoView || isExposed || isHook || isForm || isApp || isReport);
     }
     if (els.commitBtn) {
-        els.commitBtn.classList.toggle("hidden", hasNoView || isExposed || isForm || isApp || isReport);
+        els.commitBtn.classList.toggle("hidden", hasNoView || isExposed || isHook || isForm || isApp || isReport);
     }
     const isSql = Boolean(state.activeView && state.activeView.kind === "sql");
     if (els.manageSchemaBtn) {
@@ -771,6 +787,17 @@ export function updateActiveSubtitle() {
         statusBadge.className = `ds-badge ${res.enabled ? "ok" : "ro"}`;
         statusBadge.textContent = res.enabled ? "Active" : "Disabled";
         els.gridSubtitle.appendChild(statusBadge);
+    } else if (kind === "hook") {
+        const hook = meta || {};
+        const uri = `ds://${state.cellInfo.cellId}/logic/${id}`;
+        els.gridSubtitle.appendChild(createSubtitleUriChip(uri));
+        const target = `${hook.datasourceId || ""}.${hook.tableName || ""}${hook.columnName ? "." + hook.columnName : ""}`;
+        appendText(`· ${target}`);
+        const runtimeLabel = hook.runtime || state.cellInfo.runtimeMode || "jvm-inprocess";
+        const runtimeBadge = document.createElement("span");
+        runtimeBadge.className = "ds-badge";
+        runtimeBadge.textContent = runtimeLabel;
+        els.gridSubtitle.appendChild(runtimeBadge);
     }
     if (typeof appActions.syncLocationBar === "function") {
         appActions.syncLocationBar({ force: false });

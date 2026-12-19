@@ -26,7 +26,7 @@ public record DatasheetUiState(
     public static final Set<String> ALLOWED_KINDS = Set.of(
             "sql", "derived", "rest", "rest-ops", "ds", "prog", "file", "git",
             "exposed", "endpoints", "system", "form", "form-ds", "app", "app-ds",
-            "report", "report-ds");
+            "report", "report-ds", "hook");
 
     @JsonCreator
     public DatasheetUiState {

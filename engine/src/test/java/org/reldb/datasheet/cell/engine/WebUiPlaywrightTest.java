@@ -3972,6 +3972,136 @@ class WebUiPlaywrightTest {
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
     }
 
+    @Test
+    void logicSidebarItemsMatchNavStyleAndOpenHookDetailScreen() throws Exception {
+        // 1. Sidebar renders PriceGuardPlugin as a standard .nav-item without hook-card chips or inline details
+        Locator hooksList = page.locator("#hooks-list");
+        Locator priceGuardItem = hooksList.locator(".nav-item[data-hook-id=\"hook-price-guard\"]");
+        assertThat(priceGuardItem).isVisible();
+        assertThat(priceGuardItem).containsText("PriceGuardPlugin");
+        assertThat(priceGuardItem).containsText("JVM");
+        assertThat(hooksList.locator(".hook-card")).hasCount(0);
+        assertThat(hooksList.locator(".ds-badge")).hasCount(0);
+        assertThat(hooksList.locator("code")).hasCount(0);
+        String sidebarText = priceGuardItem.innerText();
+        assertFalse(sidebarText.contains("Target:"), "Sidebar item should not show inline target detail: " + sidebarText);
+        assertFalse(sidebarText.contains("Git:"), "Sidebar item should not show inline git detail: " + sidebarText);
+
+        // 2. Clicking the sidebar item activates it and shows all details on #hook-detail-view
+        Response lastViewResp = page.waitForResponse(
+                r -> r.url().contains("/last-view") && "PUT".equals(r.request().method()),
+                priceGuardItem::click);
+        assertEquals(200, lastViewResp.status());
+
+        assertThat(priceGuardItem).hasClass(Pattern.compile(".*\\bactive\\b.*"));
+        assertThat(page.locator("#hook-detail-view")).isVisible();
+        assertThat(page.locator("#grid-container")).not().isVisible();
+        assertThat(page.locator("#grid-title")).hasText("Logic · PriceGuardPlugin");
+        assertThat(page.locator("#ds-location-input")).hasValue("ds://ui-test-cell/logic/hook-price-guard");
+
+        assertThat(page.locator("#hook-detail-name")).hasText("PriceGuardPlugin");
+        assertThat(page.locator("#hook-detail-id")).hasText("hook-price-guard");
+        assertThat(page.locator("#hook-detail-runtime")).hasText("jvm-inprocess");
+        assertThat(page.locator("#hook-detail-datasource")).hasText("inventory");
+        assertThat(page.locator("#hook-detail-table")).hasText("Inventory");
+        assertThat(page.locator("#hook-detail-column")).hasText("price");
+        assertThat(page.locator("#hook-detail-class")).hasText("org.reldb.datasheet.plugins.PriceGuardPlugin");
+        assertThat(page.locator("#hook-detail-git-repo")).hasText("git:cell-logic");
+        assertThat(page.locator("#hook-detail-git-commit")).not().hasText("");
+        assertThat(page.locator("#hook-detail-uri")).hasText("ds://ui-test-cell/logic/hook-price-guard");
+        assertThat(page.locator("#hook-detail-badges")).containsText("jvm-inprocess");
+        assertThat(page.locator("#hook-detail-badges")).containsText("Column");
+        assertThat(page.locator("#hook-detail-badges")).containsText("Loaded");
+
+        // 3. Opening Runtimes workspace panel hides #hook-detail-view; closing restores it
+        page.locator("#logic-runtime-btn").click();
+        assertThat(page.locator("#logic-modal")).isVisible();
+        assertThat(page.locator("#hook-detail-view")).not().isVisible();
+        page.locator("#logic-modal-close").click();
+        assertThat(page.locator("#logic-modal")).not().isVisible();
+        assertThat(page.locator("#hook-detail-view")).isVisible();
+
+        // 4. Open Target opens inventory / Inventory; Back returns to #hook-detail-view
+        page.locator("#open-hook-target-btn").click();
+        assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
+        assertThat(page.locator("#hook-detail-view")).not().isVisible();
+        page.locator("#loc-back-btn").click();
+        assertThat(page.locator("#hook-detail-view")).isVisible();
+        assertThat(page.locator("#grid-title")).hasText("Logic · PriceGuardPlugin");
+
+        // 5. Browse Git opens Source_Files; collapsing Logic and navigating via location bar expands it
+        page.locator("#open-hook-git-btn").click();
+        assertThat(page.locator("#grid-title")).hasText("git:cell-logic / Source_Files");
+        Locator logicSectionToggle = page.locator(".nav-section-toggle[data-section-key=\"hooks\"]");
+        logicSectionToggle.click();
+        assertThat(logicSectionToggle).hasAttribute("aria-expanded", "false");
+        assertThat(hooksList).not().isVisible();
+
+        Response navLastViewResp = page.waitForResponse(
+                r -> r.url().contains("/last-view") && "PUT".equals(r.request().method()),
+                () -> {
+                    page.locator("#ds-location-input").fill("ds://ui-test-cell/logic/hook-price-guard");
+                    page.locator("#ds-location-go-btn").click();
+                });
+        assertEquals(200, navLastViewResp.status());
+        assertThat(logicSectionToggle).hasAttribute("aria-expanded", "true");
+        assertThat(hooksList).isVisible();
+        assertThat(page.locator("#hook-detail-view")).isVisible();
+        assertThat(page.locator("#grid-title")).hasText("Logic · PriceGuardPlugin");
+
+        // 6. Reload restores #hook-detail-view via /last-view persistence
+        page.reload();
+        assertThat(page.locator("#hook-detail-view")).isVisible();
+        assertThat(page.locator("#grid-title")).hasText("Logic · PriceGuardPlugin");
+        assertThat(page.locator("#hook-detail-name")).hasText("PriceGuardPlugin");
+        assertThat(hooksList.locator(".nav-item[data-hook-id=\"hook-price-guard\"]"))
+                .hasClass(Pattern.compile(".*\\bactive\\b.*"));
+
+        // 7. Register temporary hook, confirm dismiss keeps it, confirm accept removes it and clears view
+        String baseUrl = "http://127.0.0.1:" + server.getActualPort();
+        String hookPayload = JsonSupport.MAPPER.writeValueAsString(Map.of(
+                "hookId", "hook-temp-quote",
+                "datasourceId", "inventory",
+                "tableName", "Orders",
+                "pluginName", "InventoryQuotePlugin",
+                "className", "org.reldb.datasheet.plugins.InventoryQuotePlugin",
+                "runtime", "jvm-inprocess"
+        ));
+        try (HttpClient http = HttpClient.newHttpClient()) {
+            HttpResponse<String> regResp = http.send(
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/logic/hooks"))
+                            .header("Content-Type", "application/json")
+                            .POST(HttpRequest.BodyPublishers.ofString(hookPayload))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(201, regResp.statusCode(), regResp.body());
+        }
+
+        page.reload();
+        Locator tempHookItem = hooksList.locator(".nav-item[data-hook-id=\"hook-temp-quote\"]");
+        assertThat(tempHookItem).isVisible();
+        assertThat(tempHookItem).containsText("InventoryQuotePlugin");
+        tempHookItem.click();
+        assertThat(page.locator("#hook-detail-view")).isVisible();
+        assertThat(page.locator("#hook-detail-id")).hasText("hook-temp-quote");
+        assertThat(page.locator("#hook-detail-column")).hasText("All columns (table-level)");
+        assertThat(page.locator("#open-hook-git-btn")).not().isVisible();
+
+        page.onceDialog(Dialog::dismiss);
+        page.locator("#delete-hook-btn").click();
+        assertThat(tempHookItem).hasCount(1);
+        assertThat(page.locator("#hook-detail-view")).isVisible();
+
+        page.onceDialog(Dialog::accept);
+        page.locator("#delete-hook-btn").click();
+        assertThat(page.locator("#banner")).containsText("Removed logic hook 'InventoryQuotePlugin'");
+        assertThat(tempHookItem).hasCount(0);
+        assertThat(page.locator("#hook-detail-view")).not().isVisible();
+        assertThat(page.locator("#workspace-empty-view")).isVisible();
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
     private static BoundingBox requireBoundingBox(Locator locator) {
         BoundingBox box = locator.boundingBox();
         assertNotNull(box);

@@ -1244,15 +1244,21 @@ export function renderCodeSection(info) {
     for (const comp of sorted) {
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "nav-item";
+        const hasPath = Boolean(comp.relativePath);
+        btn.className = `nav-item${hasPath ? "" : " is-disabled"}`;
         btn.dataset.navKey = `code:${comp.pluginName || comp.relativePath}`;
         btn.dataset.codePath = comp.relativePath || "";
         const langTag = comp.language === "python" ? "PY" : (comp.language === "js" ? "JS" : "JAVA");
-        btn.title = `${comp.kind || "CODE"} · ${comp.relativePath || ""}`;
         btn.innerHTML = `<span class="nav-item-text">${escapeHtml(comp.pluginName || comp.relativePath)}</span><span class="nav-item-badges"><span class="col-type">${escapeHtml(langTag)}</span></span>`;
-        btn.addEventListener("click", () => {
-            appActions.openCodeWorkbench?.({ filePath: comp.relativePath || null, pluginName: comp.pluginName || null });
-        });
+        if (!hasPath) {
+            btn.disabled = true;
+            btn.title = `${comp.kind || "CODE"} · ${comp.pluginName || "Component"} — No editable source file in code/`;
+        } else {
+            btn.title = `${comp.kind || "CODE"} · ${comp.relativePath}`;
+            btn.addEventListener("click", () => {
+                appActions.openCodeWorkbench?.({ filePath: comp.relativePath, pluginName: comp.pluginName || null });
+            });
+        }
         els.codeNav.appendChild(btn);
     }
 }

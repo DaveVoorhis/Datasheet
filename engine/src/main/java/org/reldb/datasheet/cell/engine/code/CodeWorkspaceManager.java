@@ -38,10 +38,12 @@ import javax.tools.JavaCompiler;
 import javax.tools.JavaFileObject;
 import javax.tools.StandardJavaFileManager;
 import javax.tools.ToolProvider;
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.lang.reflect.Modifier;
 import java.net.URL;
 import java.net.URLClassLoader;
@@ -64,12 +66,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
 import java.util.jar.JarOutputStream;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -367,10 +369,15 @@ public class CodeWorkspaceManager implements AutoCloseable {
             Optional<Path> existingJar = findLatestBuiltJavaJar(builtDir);
             if (existingJar.isPresent() && isJarNewerThanSources(existingJar.get(), sources)) {
                 try {
+                    long rev = javaRev.incrementAndGet();
+                    Path activeJarCopy = builtDir.resolve("java-workspace-r" + rev + ".jar");
+                    Files.copy(existingJar.get(), activeJarCopy, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                     List<Path> extraDepJars = collectExtraJavaDependencyJars(javaDir);
-                    Map<String, CellPlugin> loaded = loadJavaJarIntoScope(existingJar.get(), extraDepJars);
+                    Map<String, CellPlugin> loaded = loadJavaJarIntoScope(activeJarCopy, extraDepJars);
+                    cleanupOldRevisionJars(builtDir, activeJarCopy);
+                    rebuildJavaComponentDescriptors(root, userSources, loaded, Map.of());
                     projectStatuses.put("java", new CodeProjectStatus(
-                            "java", "java", "prebuilt", "OK", javaRev.incrementAndGet(),
+                            "java", "java", "prebuilt", "OK", rev,
                             Instant.now().toString(),
                             loaded.keySet().stream().sorted(String::compareToIgnoreCase).toList(),
                             List.of(),
@@ -541,7 +548,8 @@ public class CodeWorkspaceManager implements AutoCloseable {
             List<CodeDiagnostic> diagnosticsOut) throws Exception {
         String mvnExe = findMavenExecutable();
         if (mvnExe == null) {
-            throw new IllegalStateException("Maven ('mvn') executable not found on PATH");
+            throw new IllegalStateException(
+                    "Maven ('mvn') executable not found on PATH or standard install locations (set MAVEN_HOME or DATASHEET_MVN)");
         }
         ProcessBuilder pb = new ProcessBuilder(
                 mvnExe, "-B", "-q", "compile",
@@ -550,6 +558,19 @@ public class CodeWorkspaceManager implements AutoCloseable {
                 "-DoutputDirectory=target/deps");
         pb.directory(javaDir.toFile());
         pb.redirectErrorStream(true);
+        Map<String, String> env = pb.environment();
+        Path mvnBinDir = Path.of(mvnExe).toAbsolutePath().normalize().getParent();
+        String effectivePath = ToolPathResolver.buildEffectivePath(mvnBinDir);
+        if (!effectivePath.isBlank()) {
+            env.put("PATH", effectivePath);
+        }
+        String existingJavaHome = env.get("JAVA_HOME");
+        if (existingJavaHome == null || existingJavaHome.isBlank()) {
+            String resolvedJavaHome = ToolPathResolver.resolveJavaHomeForSubprocess();
+            if (resolvedJavaHome != null) {
+                env.put("JAVA_HOME", resolvedJavaHome);
+            }
+        }
         Process p = pb.start();
         ByteArrayOutputStream buf = new ByteArrayOutputStream();
         try (InputStream in = p.getInputStream()) {
@@ -602,7 +623,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
         for (Path jar : classpathJars) {
             urls.add(jar.toUri().toURL());
         }
-        try (URLClassLoader loader = new URLClassLoader(urls.toArray(URL[]::new), CellPlugin.class.getClassLoader());
+        try (URLClassLoader loader = new WorkspacePluginClassLoader(urls.toArray(URL[]::new), CellPlugin.class.getClassLoader());
              Stream<Path> walk = Files.walk(classesDir)) {
             List<Path> classFiles = walk
                     .filter(Files::isRegularFile)
@@ -671,12 +692,18 @@ public class CodeWorkspaceManager implements AutoCloseable {
         for (Path dep : extraDepJars) {
             urls.add(dep.toUri().toURL());
         }
-        URLClassLoader nextLoader = new URLClassLoader(urls.toArray(URL[]::new), CellPlugin.class.getClassLoader());
+        List<String> serviceClasses = readWorkspaceServiceClasses(jarPath);
+        URLClassLoader nextLoader = new WorkspacePluginClassLoader(urls.toArray(URL[]::new), CellPlugin.class.getClassLoader());
         Map<String, CellPlugin> nextPlugins = new ConcurrentHashMap<>();
         try {
-            ServiceLoader<CellPlugin> sl = ServiceLoader.load(CellPlugin.class, nextLoader);
-            for (CellPlugin plugin : sl) {
-                nextPlugins.put(plugin.getName(), plugin);
+            for (String fqcn : serviceClasses) {
+                Class<?> cls = Class.forName(fqcn, true, nextLoader);
+                if (CellPlugin.class.isAssignableFrom(cls)
+                        && !cls.isInterface()
+                        && !Modifier.isAbstract(cls.getModifiers())) {
+                    CellPlugin plugin = (CellPlugin) cls.getDeclaredConstructor().newInstance();
+                    nextPlugins.put(plugin.getName(), plugin);
+                }
             }
         } catch (Throwable t) {
             try {
@@ -701,6 +728,83 @@ public class CodeWorkspaceManager implements AutoCloseable {
         return nextPlugins;
     }
 
+    private static List<String> readWorkspaceServiceClasses(Path jarPath) throws IOException {
+        String entryName = "META-INF/services/" + CellPlugin.class.getName();
+        List<String> classes = new ArrayList<>();
+        try (JarFile jf = new JarFile(jarPath.toFile())) {
+            JarEntry entry = jf.getJarEntry(entryName);
+            if (entry == null) {
+                return classes;
+            }
+            try (BufferedReader br = new BufferedReader(
+                    new InputStreamReader(jf.getInputStream(entry), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    int commentIdx = line.indexOf('#');
+                    String cleaned = (commentIdx >= 0 ? line.substring(0, commentIdx) : line).trim();
+                    if (!cleaned.isEmpty()) {
+                        classes.add(cleaned);
+                    }
+                }
+            }
+        }
+        return classes;
+    }
+
+    /**
+     * Child-first classloader for {@code code/java} workspace plugins so workspace classes take
+     * precedence over identically named classes on the engine classpath while sharing SDK and
+     * common runtime APIs parent-first.
+     */
+    private static final class WorkspacePluginClassLoader extends URLClassLoader {
+        private static final List<String> PARENT_FIRST_PREFIXES = List.of(
+                "java.",
+                "javax.",
+                "jdk.",
+                "sun.",
+                "org.reldb.datasheet.cell.sdk.",
+                "org.slf4j.",
+                "com.fasterxml.jackson.");
+
+        WorkspacePluginClassLoader(URL[] urls, ClassLoader parent) {
+            super(urls, parent);
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            synchronized (getClassLoadingLock(name)) {
+                Class<?> loaded = findLoadedClass(name);
+                if (loaded != null) {
+                    if (resolve) {
+                        resolveClass(loaded);
+                    }
+                    return loaded;
+                }
+                if (shouldLoadParentFirst(name)) {
+                    return super.loadClass(name, resolve);
+                }
+                try {
+                    Class<?> childClass = findClass(name);
+                    if (resolve) {
+                        resolveClass(childClass);
+                    }
+                    return childClass;
+                } catch (ClassNotFoundException ignored) {
+                    return super.loadClass(name, resolve);
+                }
+            }
+        }
+
+        private static boolean shouldLoadParentFirst(String name) {
+            for (String prefix : PARENT_FIRST_PREFIXES) {
+                if (name.startsWith(prefix)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
     private void rebuildJavaComponentDescriptors(
             Path codeRoot,
             List<Path> userSources,
@@ -711,12 +815,23 @@ public class CodeWorkspaceManager implements AutoCloseable {
         Pattern clsPat = Pattern.compile("\\bclass\\s+([A-Za-z_][A-Za-z0-9_]*)\\b");
         for (Path srcFile : userSources) {
             try {
-                String src = Files.readString(srcFile, StandardCharsets.UTF_8);
-                Matcher cls = clsPat.matcher(src);
-                if (cls.find()) {
-                    Matcher pkg = pkgPat.matcher(src);
-                    String fqcn = pkg.find() ? pkg.group(1) + "." + cls.group(1) : cls.group(1);
-                    classToRelPath.put(fqcn, codeRoot.relativize(srcFile).toString().replace('\\', '/'));
+                String rawSrc = Files.readString(srcFile, StandardCharsets.UTF_8);
+                String stripped = stripJavaComments(rawSrc);
+                String relPath = codeRoot.relativize(srcFile).toString().replace('\\', '/');
+                Matcher pkg = pkgPat.matcher(stripped);
+                String pkgName = pkg.find() ? pkg.group(1) : null;
+
+                Matcher cls = clsPat.matcher(stripped);
+                while (cls.find()) {
+                    String fqcn = pkgName != null ? pkgName + "." + cls.group(1) : cls.group(1);
+                    classToRelPath.putIfAbsent(fqcn, relPath);
+                }
+
+                String fileName = srcFile.getFileName().toString();
+                if (fileName.endsWith(".java") && fileName.length() > ".java".length()) {
+                    String stem = fileName.substring(0, fileName.length() - ".java".length());
+                    String fallbackFqcn = pkgName != null ? pkgName + "." + stem : stem;
+                    classToRelPath.putIfAbsent(fallbackFqcn, relPath);
                 }
             } catch (IOException ignored) {
             }
@@ -1975,21 +2090,84 @@ public class CodeWorkspaceManager implements AutoCloseable {
         }
     }
 
-    private static String findMavenExecutable() {
-        String pathEnv = System.getenv("PATH");
-        if (pathEnv == null || pathEnv.isBlank()) return null;
-        boolean isWin = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
-        String[] exts = isWin ? new String[]{".cmd", ".bat", ".exe", ""} : new String[]{""};
-        for (String dir : pathEnv.split(File.pathSeparator)) {
-            if (dir.isBlank()) continue;
-            for (String ext : exts) {
-                Path candidate = Path.of(dir.trim()).resolve("mvn" + ext);
-                if (Files.isRegularFile(candidate) && (isWin || Files.isExecutable(candidate))) {
-                    return candidate.toAbsolutePath().normalize().toString();
+    private static String stripJavaComments(String src) {
+        StringBuilder out = new StringBuilder(src.length());
+        int n = src.length();
+        int i = 0;
+        while (i < n) {
+            char c = src.charAt(i);
+            char next = (i + 1 < n) ? src.charAt(i + 1) : '\0';
+            if (c == '/' && next == '/') {
+                out.append("  ");
+                i += 2;
+                while (i < n && src.charAt(i) != '\n' && src.charAt(i) != '\r') {
+                    out.append(' ');
+                    i++;
                 }
+                continue;
             }
+            if (c == '/' && next == '*') {
+                out.append("  ");
+                i += 2;
+                while (i < n) {
+                    char bc = src.charAt(i);
+                    char bn = (i + 1 < n) ? src.charAt(i + 1) : '\0';
+                    if (bc == '*' && bn == '/') {
+                        out.append("  ");
+                        i += 2;
+                        break;
+                    }
+                    out.append((bc == '\n' || bc == '\r') ? bc : ' ');
+                    i++;
+                }
+                continue;
+            }
+            if (c == '"' && next == '"' && i + 2 < n && src.charAt(i + 2) == '"') {
+                out.append("\"\"\"");
+                i += 3;
+                while (i < n) {
+                    char tc = src.charAt(i);
+                    if (tc == '\\' && i + 1 < n) {
+                        out.append(tc).append(src.charAt(i + 1));
+                        i += 2;
+                        continue;
+                    }
+                    if (tc == '"' && i + 2 < n && src.charAt(i + 1) == '"' && src.charAt(i + 2) == '"') {
+                        out.append("\"\"\"");
+                        i += 3;
+                        break;
+                    }
+                    out.append(tc);
+                    i++;
+                }
+                continue;
+            }
+            if (c == '"' || c == '\'') {
+                out.append(c);
+                i++;
+                while (i < n) {
+                    char sc = src.charAt(i);
+                    out.append(sc);
+                    i++;
+                    if (sc == '\\' && i < n) {
+                        out.append(src.charAt(i));
+                        i++;
+                        continue;
+                    }
+                    if (sc == c) {
+                        break;
+                    }
+                }
+                continue;
+            }
+            out.append(c);
+            i++;
         }
-        return null;
+        return out.toString();
+    }
+
+    private static String findMavenExecutable() {
+        return ToolPathResolver.findMavenExecutable();
     }
 
     private static String detectLanguageFromPath(String relPath) {

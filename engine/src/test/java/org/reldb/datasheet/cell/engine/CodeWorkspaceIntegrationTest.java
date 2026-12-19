@@ -136,6 +136,131 @@ class CodeWorkspaceIntegrationTest {
     }
 
     @Test
+    void isolatesWorkspaceComponentsFromBuiltinPluginsPersistsAcrossRestartAndSupportsJavadocAndMaven() throws Exception {
+        Path dataDir = tempDir.resolve("isolation-cell");
+        CellConfig cfg = new CellConfig("code-isolation-cell", "127.0.0.1", 0, dataDir, true, null);
+        HttpClient http = HttpClient.newHttpClient();
+
+        Set<String> builtinOnlyPlugins = Set.of(
+                "InventoryQuotePlugin",
+                "FxRatesDatasourcePlugin",
+                "WorkNotesDatasourcePlugin",
+                "EmailTypePlugin",
+                "CurrencyTypePlugin",
+                "PriceGuardPlugin");
+
+        try (CellEngineServer server = new CellEngineServer(cfg)) {
+            server.start();
+            String base = "http://127.0.0.1:" + server.getActualPort();
+
+            JsonNode ws = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/code/workspace", null).body());
+            Path codeDir = server.getCodeWorkspaceManager().getActiveCodeDir();
+            assertWorkspaceComponentsOnlyLocal(ws, codeDir, builtinOnlyPlugins,
+                    Set.of("InventoryFormCodeBehindPlugin", "PromoDiscountGuard", "SkuBadgeRule"));
+
+            // Built-in PriceGuardPlugin still executes through InProcessLogicExecutor even though excluded from codeWorkspace
+            HttpResponse<String> builtinInvoke = sendJson(http, "POST", base + "/api/v1/logic/invoke/PriceGuardPlugin", Map.of(
+                    "eventType", "INSERT",
+                    "datasourceId", "inventory",
+                    "tableName", "Inventory",
+                    "newValues", Map.of("price", 42.0)
+            ), null);
+            assertEquals(200, builtinInvoke.statusCode(), builtinInvoke.body());
+
+            // Add Java plugin whose Javadoc mentions "class Something" before the actual class declaration
+            String docRelPath = "java/src/main/java/org/reldb/datasheet/workspace/hooks/DocCommentHook.java";
+            String docSource = """
+                    package org.reldb.datasheet.workspace.hooks;
+
+                    import org.reldb.datasheet.cell.sdk.ActionResponse;
+                    import org.reldb.datasheet.cell.sdk.CellContext;
+                    import org.reldb.datasheet.cell.sdk.CellPlugin;
+                    import org.reldb.datasheet.cell.sdk.TriggerEvent;
+
+                    /**
+                     * Example helper class MentionedInJavadoc that should not confuse source mapping.
+                     */
+                    public class DocCommentHook implements CellPlugin {
+                        @Override
+                        public String getName() {
+                            return "DocCommentHook";
+                        }
+
+                        @Override
+                        public void onAttach(CellContext context) {
+                        }
+
+                        @Override
+                        public ActionResponse handleTrigger(TriggerEvent event) {
+                            return ActionResponse.approve();
+                        }
+                    }
+                    """;
+            HttpResponse<String> putDoc = sendJson(http, "PUT", base + "/api/v1/code/files/" + docRelPath, Map.of(
+                    "content", docSource,
+                    "autoBuild", true
+            ), null);
+            assertEquals(200, putDoc.statusCode(), putDoc.body());
+
+            JsonNode afterDoc = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/code/workspace", null).body());
+            assertEquals("OK", afterDoc.path("status").asText(), afterDoc.toPrettyString());
+            String mappedDocPath = null;
+            for (JsonNode comp : afterDoc.path("components")) {
+                if ("DocCommentHook".equals(comp.path("pluginName").asText())) {
+                    mappedDocPath = comp.path("relativePath").asText(null);
+                }
+            }
+            assertEquals(docRelPath, mappedDocPath, "Javadoc 'class' text must not break relativePath mapping");
+
+            // Exercise Maven build endpoint when mvn is available
+            if (isToolAvailable("mvn", "-v")) {
+                HttpResponse<String> mvnBuild = sendJson(http, "POST", base + "/api/v1/code/build", Map.of(
+                        "language", "java",
+                        "useMaven", true
+                ), null);
+                assertEquals(200, mvnBuild.statusCode(), mvnBuild.body());
+                JsonNode mvnJson = JsonSupport.MAPPER.readTree(mvnBuild.body());
+                assertEquals("OK", mvnJson.path("status").asText(), mvnBuild.body());
+            }
+        }
+
+        // Restart against same dataDir (reusing .built/java-workspace.jar) and confirm components remain populated
+        try (CellEngineServer restarted = new CellEngineServer(cfg)) {
+            restarted.start();
+            String base = "http://127.0.0.1:" + restarted.getActualPort();
+            JsonNode ws = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/code/workspace", null).body());
+            Path codeDir = restarted.getCodeWorkspaceManager().getActiveCodeDir();
+            assertWorkspaceComponentsOnlyLocal(ws, codeDir, builtinOnlyPlugins,
+                    Set.of("InventoryFormCodeBehindPlugin", "DocCommentHook", "PromoDiscountGuard", "SkuBadgeRule"));
+        }
+    }
+
+    private static void assertWorkspaceComponentsOnlyLocal(
+            JsonNode ws,
+            Path codeDir,
+            Set<String> excludedBuiltins,
+            Set<String> expectedPresent) {
+        Set<String> foundNames = new LinkedHashSet<>();
+        for (JsonNode comp : ws.path("components")) {
+            String name = comp.path("pluginName").asText();
+            String relPath = comp.path("relativePath").asText("");
+            foundNames.add(name);
+            assertFalse(excludedBuiltins.contains(name),
+                    "Built-in sample plugin leaked into codeWorkspace.components: " + name);
+            assertFalse(relPath.isBlank(),
+                    "Expected non-blank relativePath for workspace component: " + name);
+            assertTrue(Files.isRegularFile(codeDir.resolve(relPath)),
+                    "Component relativePath must exist under code/: " + relPath);
+        }
+        for (String expected : expectedPresent) {
+            assertTrue(foundNames.contains(expected),
+                    "Expected workspace component '" + expected + "' in " + foundNames);
+        }
+        assertEquals(expectedPresent.size(), foundNames.size(),
+                "Unexpected extra components in codeWorkspace.components: " + foundNames);
+    }
+
+    @Test
     void scaffoldsExecutesLiveHotReloadsAndRetainsLastKnownGood() throws Exception {
         Path dataDir = tempDir.resolve("hot-reload-cell");
         CellConfig cfg = new CellConfig("code-hot-cell", "127.0.0.1", 0, dataDir, true, null);
@@ -458,6 +583,76 @@ class CodeWorkspaceIntegrationTest {
         assertEquals("/opt/my-ide", cmd.get(0));
         assertEquals(fakeDir.toAbsolutePath().normalize().toString(), cmd.get(1));
         assertTrue(captured.isEmpty(), "Real runner should not execute while datasheet.disable.ide.launch=true");
+    }
+
+    @Test
+    void localIdeLauncherHandlesMacRevealForegroundAndIntelliJArgsAndFailures() {
+        String prev = System.getProperty("datasheet.disable.ide.launch");
+        System.clearProperty("datasheet.disable.ide.launch");
+        try {
+            List<List<String>> executed = new ArrayList<>();
+            Path fakeDir = tempDir.resolve("mac-code");
+            Path regularFile = fakeDir.resolve("java/Foo.java");
+            Path hiddenFile = fakeDir.resolve(".gitignore");
+            Path ideaApp = Path.of("/Applications/IntelliJ IDEA.app");
+
+            LocalIdeLauncher macLauncher = new LocalIdeLauncher(
+                    () -> "Mac OS X",
+                    name -> null,
+                    path -> path.equals(Path.of("/usr/bin/open"))
+                            || path.equals(fakeDir)
+                            || path.equals(regularFile)
+                            || path.equals(hiddenFile)
+                            || path.equals(Path.of("/Applications"))
+                            || path.equals(ideaApp),
+                    cmd -> {
+                        executed.add(cmd);
+                        return true;
+                    });
+
+            // 1. Regular file reveal uses open -R <file> followed by Finder activation
+            Map<String, Object> revealFile = macLauncher.open(fakeDir, "reveal", "java/Foo.java", null, null);
+            assertEquals(Boolean.TRUE, revealFile.get("launched"));
+            assertEquals(List.of("/usr/bin/open", "-R", regularFile.toString()), executed.get(0));
+            assertEquals(List.of("/usr/bin/open", "-a", "Finder"), executed.get(1));
+
+            // 2. Directory reveal uses open -a Finder <dir>
+            executed.clear();
+            Map<String, Object> revealDir = macLauncher.open(fakeDir, "reveal", null, null, null);
+            assertEquals(Boolean.TRUE, revealDir.get("launched"));
+            assertEquals(List.of(List.of("/usr/bin/open", "-a", "Finder", fakeDir.toString())), executed);
+
+            // 3. Hidden dot-file reveal opens its parent directory in Finder
+            executed.clear();
+            Map<String, Object> revealHidden = macLauncher.open(fakeDir, "reveal", ".gitignore", null, null);
+            assertEquals(Boolean.TRUE, revealHidden.get("launched"));
+            assertEquals(List.of(List.of("/usr/bin/open", "-a", "Finder", fakeDir.toString())), executed);
+
+            // 4. IntelliJ IDEA .app launch uses official open -na <app> --args <dir> --line <N> <file>
+            executed.clear();
+            Map<String, Object> ideaRes = macLauncher.open(fakeDir, "intellij", "java/Foo.java", 42, null);
+            assertEquals(Boolean.TRUE, ideaRes.get("launched"));
+            assertEquals(List.of(List.of(
+                    "/usr/bin/open", "-na", ideaApp.toString(), "--args",
+                    fakeDir.toString(), "--line", "42", regularFile.toString())), executed);
+
+            // 5. Non-zero exit populates launched=false and non-blank error
+            LocalIdeLauncher failingLauncher = new LocalIdeLauncher(
+                    () -> "Mac OS X",
+                    name -> "idea".equals(name) ? "/usr/local/bin/idea" : null,
+                    path -> path.equals(fakeDir) || path.equals(regularFile),
+                    cmd -> false);
+            Map<String, Object> failRes = failingLauncher.open(fakeDir, "intellij", "java/Foo.java", null, null);
+            assertEquals(Boolean.FALSE, failRes.get("launched"));
+            String err = String.valueOf(failRes.getOrDefault("error", ""));
+            assertFalse(err.isBlank(), "Expected non-blank error message when launch fails");
+        } finally {
+            if (prev == null) {
+                System.clearProperty("datasheet.disable.ide.launch");
+            } else {
+                System.setProperty("datasheet.disable.ide.launch", prev);
+            }
+        }
     }
 
     @Test

@@ -492,14 +492,20 @@ function renderLeftList() {
             for (const c of items) {
                 const btn = document.createElement("button");
                 btn.type = "button";
-                btn.className = `code-wb-item${wbState.currentPath === c.relativePath ? " active" : ""}`;
+                const hasPath = Boolean(c.relativePath);
+                btn.className = `code-wb-item${wbState.currentPath === c.relativePath ? " active" : ""}${hasPath ? "" : " is-disabled"}`;
                 btn.dataset.path = c.relativePath || "";
                 const langTag = c.language === "python" ? "PY" : (c.language === "js" ? "JS" : "JAVA");
                 btn.innerHTML = `<span class="code-wb-item-name">${escapeHtml(c.pluginName || c.relativePath)}</span><span class="col-type">${escapeHtml(langTag)}</span>`;
-                btn.title = `${c.relativePath || ""}${c.description ? ` — ${c.description}` : ""}`;
-                btn.addEventListener("click", () => {
-                    if (c.relativePath) void openFileInWorkbench(c.relativePath);
-                });
+                if (!hasPath) {
+                    btn.disabled = true;
+                    btn.title = `${c.pluginName || "Component"} — No editable source file in code/`;
+                } else {
+                    btn.title = `${c.relativePath}${c.description ? ` — ${c.description}` : ""}`;
+                    btn.addEventListener("click", () => {
+                        void openFileInWorkbench(c.relativePath);
+                    });
+                }
                 els.codeWbList.appendChild(btn);
             }
         }
@@ -871,7 +877,15 @@ export async function openIdeForWorkspace(target = "reveal", { filePath = null, 
         showBanner("error", formatApiErrorMessage(res.data, res.status));
         return false;
     }
-    showBanner("ok", target === "reveal" ? "Opened code folder." : `Launched ${target} for code workspace.`);
+    if (res.data?.disabled) {
+        showBanner("warn", "IDE and file-manager launching is disabled by configuration.");
+        return false;
+    }
+    if (res.data && res.data.launched === false) {
+        showBanner("error", res.data.error || `Could not launch ${target} for code workspace.`);
+        return false;
+    }
+    showBanner("ok", target === "reveal" ? "Opened code folder in file manager." : `Launched ${target} for code workspace.`);
     return true;
 }
 

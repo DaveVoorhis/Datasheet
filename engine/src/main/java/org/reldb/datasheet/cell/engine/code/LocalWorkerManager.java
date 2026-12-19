@@ -117,6 +117,10 @@ public class LocalWorkerManager implements AutoCloseable {
                 pb.directory(workerDir.toFile());
                 pb.redirectErrorStream(true);
                 Map<String, String> env = pb.environment();
+                String effectivePath = ToolPathResolver.buildEffectivePath(Path.of(exe).toAbsolutePath().normalize().getParent());
+                if (!effectivePath.isBlank()) {
+                    env.put("PATH", effectivePath);
+                }
                 env.put("DATASHEET_WORKER_HOST", "127.0.0.1");
                 env.put("DATASHEET_WORKER_PORT", "0");
                 env.put("DATASHEET_CELL_ID", cellId == null ? "local-cell" : cellId);
@@ -227,24 +231,7 @@ public class LocalWorkerManager implements AutoCloseable {
     }
 
     private static String findOnPath(String executable) {
-        String pathEnv = System.getenv("PATH");
-        if (pathEnv == null || pathEnv.isBlank()) {
-            return null;
-        }
-        boolean isWin = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
-        String[] exts = isWin ? new String[]{".exe", ".cmd", ".bat", ""} : new String[]{""};
-        for (String dir : pathEnv.split(java.io.File.pathSeparator)) {
-            if (dir.isBlank()) {
-                continue;
-            }
-            for (String ext : exts) {
-                Path candidate = Path.of(dir.trim()).resolve(executable + ext);
-                if (Files.isRegularFile(candidate) && (isWin || Files.isExecutable(candidate))) {
-                    return candidate.toAbsolutePath().normalize().toString();
-                }
-            }
-        }
-        return null;
+        return ToolPathResolver.findExecutable(executable);
     }
 
     private static String normalizeScriptRuntime(String runtime) {

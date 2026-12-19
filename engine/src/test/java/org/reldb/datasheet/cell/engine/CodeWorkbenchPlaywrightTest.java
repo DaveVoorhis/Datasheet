@@ -20,6 +20,7 @@ import java.util.List;
 
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -77,6 +78,11 @@ class CodeWorkbenchPlaywrightTest {
                 pageErrors.add("console.error: " + msg.text());
             }
         });
+        page.onResponse(resp -> {
+            if (resp.status() >= 500) {
+                pageErrors.add("http." + resp.status() + ": " + resp.url());
+            }
+        });
         page.navigate(baseUrl + "/");
         assertThat(page.locator("#code-status-pill")).isVisible();
     }
@@ -93,9 +99,56 @@ class CodeWorkbenchPlaywrightTest {
 
     @Test
     void opensCodeMirrorWorkbenchShowsDiagnosticsSwitchesThemeScaffoldsAndCommits() {
-        // 1. Sidebar Code section & seeded components
+        // 1. Sidebar Code section & seeded components (no built-in sample plugins leaked)
         assertThat(page.locator("#code-status-pill")).hasText("OK");
         assertThat(page.locator("#code-nav")).containsText("InventoryFormCodeBehindPlugin");
+        assertThat(page.locator("#code-nav")).containsText("PromoDiscountGuard");
+        assertThat(page.locator("#code-nav")).containsText("SkuBadgeRule");
+        Locator sidebarCodeBtns = page.locator("#code-nav .nav-item");
+        int sidebarCount = sidebarCodeBtns.count();
+        assertEquals(3, sidebarCount, "Expected only live workspace components in Sidebar -> Code");
+        for (int i = 0; i < sidebarCount; i++) {
+            Locator btn = sidebarCodeBtns.nth(i);
+            assertTrue(btn.isEnabled(), "Sidebar code item should be enabled: " + btn.innerText());
+            String codePath = btn.getAttribute("data-code-path");
+            assertNotNull(codePath);
+            assertFalse(codePath.isBlank(), "Sidebar code item missing data-code-path: " + btn.innerText());
+        }
+
+        // Click every sidebar Code item and confirm its file opens in the Code Workbench
+        for (int i = 0; i < sidebarCount; i++) {
+            Locator btn = sidebarCodeBtns.nth(i);
+            String expectedPath = btn.getAttribute("data-code-path");
+            assertNotNull(expectedPath);
+            btn.click();
+            assertThat(page.locator("#code-workbench-panel")).isVisible();
+            assertThat(page.locator("#code-wb-file-path")).hasText(expectedPath);
+        }
+
+        // Verify every Code Workbench -> Components item is enabled and opens its file
+        page.locator("#code-wb-tab-components").click();
+        Locator wbCompBtns = page.locator("#code-wb-list .code-wb-item");
+        int wbCompCount = wbCompBtns.count();
+        assertEquals(3, wbCompCount, "Expected only live workspace components in Code Workbench -> Components");
+        for (int i = 0; i < wbCompCount; i++) {
+            Locator btn = wbCompBtns.nth(i);
+            assertTrue(btn.isEnabled(), "Workbench component item should be enabled: " + btn.innerText());
+            String expectedPath = btn.getAttribute("data-path");
+            assertNotNull(expectedPath);
+            assertFalse(expectedPath.isBlank(), "Workbench component missing data-path: " + btn.innerText());
+            btn.click();
+            assertThat(page.locator("#code-wb-file-path")).hasText(expectedPath);
+        }
+
+        // Reveal and Open in IDE show warning banner (not false green OK) when launching is disabled
+        page.locator("#code-wb-reveal-btn").click();
+        assertThat(page.locator("#banner")).hasClass(java.util.regex.Pattern.compile("\\bwarn\\b"));
+        assertThat(page.locator("#banner")).containsText("disabled");
+        page.locator("#code-wb-open-ide-btn").click();
+        assertThat(page.locator("#banner")).hasClass(java.util.regex.Pattern.compile("\\bwarn\\b"));
+        assertThat(page.locator("#banner")).containsText("disabled");
+
+        page.locator("#code-wb-close-btn").click();
 
         // 2. Open inventory-manager-cb form -> click </> Code button
         page.locator("#forms-nav .nav-item[data-nav-key=\"forms:inventory-manager-cb\"]").click();

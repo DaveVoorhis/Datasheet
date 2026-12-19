@@ -2,6 +2,11 @@ package org.reldb.datasheet.cell.engine.code;
 
 import lombok.extern.slf4j.Slf4j;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -27,20 +32,30 @@ public class LocalIdeLauncher {
         boolean run(List<String> command) throws Exception;
     }
 
+    record CommandResult(boolean ok, int exitCode, String errorOutput) {
+    }
+
+    @FunctionalInterface
+    interface DetailedCommandRunner {
+        CommandResult run(List<String> command) throws Exception;
+    }
+
     public record IdeInfo(String id, String label, boolean available, String command) {
     }
+
+    private static final int MAX_CAPTURED_OUTPUT_BYTES = 4096;
 
     private final Supplier<String> osNameSupplier;
     private final Function<String, String> pathLookup;
     private final Predicate<Path> existsCheck;
-    private final CommandRunner commandRunner;
+    private final DetailedCommandRunner detailedRunner;
 
     public LocalIdeLauncher() {
         this(
+                LocalIdeLauncher::defaultRunCommandWithResult,
                 () -> System.getProperty("os.name", ""),
-                LocalIdeLauncher::findOnPath,
-                Files::exists,
-                LocalIdeLauncher::defaultRunCommand);
+                ToolPathResolver::findExecutable,
+                Files::exists);
     }
 
     public LocalIdeLauncher(
@@ -48,10 +63,25 @@ public class LocalIdeLauncher {
             Function<String, String> pathLookup,
             Predicate<Path> existsCheck,
             CommandRunner commandRunner) {
+        this(
+                cmd -> {
+                    boolean ok = commandRunner.run(cmd);
+                    return new CommandResult(ok, ok ? 0 : 1, ok ? "" : "Launcher command exited unsuccessfully");
+                },
+                osNameSupplier,
+                pathLookup,
+                existsCheck);
+    }
+
+    LocalIdeLauncher(
+            DetailedCommandRunner detailedRunner,
+            Supplier<String> osNameSupplier,
+            Function<String, String> pathLookup,
+            Predicate<Path> existsCheck) {
         this.osNameSupplier = osNameSupplier;
         this.pathLookup = pathLookup;
         this.existsCheck = existsCheck;
-        this.commandRunner = commandRunner;
+        this.detailedRunner = detailedRunner;
     }
 
     public static boolean isLaunchDisabled() {
@@ -88,6 +118,9 @@ public class LocalIdeLauncher {
             throw new IllegalArgumentException("Code directory must not be null");
         }
         Path normDir = codeDir.toAbsolutePath().normalize();
+        if (!existsCheck.test(normDir)) {
+            throw new IllegalArgumentException("Code directory does not exist: " + normDir);
+        }
         Path fileTarget = null;
         if (relativeFile != null && !relativeFile.isBlank()) {
             Path resolved = normDir.resolve(relativeFile.trim()).normalize();
@@ -99,13 +132,14 @@ public class LocalIdeLauncher {
             }
         }
 
-        List<String> command = buildCommand(normDir, target, fileTarget, line, customCommand);
+        String normTarget = (target == null || target.isBlank()) ? "reveal" : target.trim().toLowerCase(Locale.ROOT);
+        List<String> command = buildCommand(normDir, normTarget, fileTarget, line, customCommand);
         if (command.isEmpty()) {
             throw new IllegalArgumentException("IDE/launcher not available for target: " + target);
         }
 
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("target", target == null || target.isBlank() ? "reveal" : target.trim().toLowerCase(Locale.ROOT));
+        result.put("target", normTarget);
         result.put("command", command);
         result.put("codeDir", normDir.toString());
         if (fileTarget != null) {
@@ -119,16 +153,44 @@ public class LocalIdeLauncher {
         }
 
         try {
-            boolean ok = commandRunner.run(command);
-            result.put("launched", ok);
-            if (!ok) {
-                log.warn("IDE launch command exited unsuccessfully: {}", command);
+            CommandResult cmdRes = detailedRunner.run(command);
+            String os = safeOs();
+            boolean isMacRevealFlag = isMac(os)
+                    && isRevealTarget(normTarget)
+                    && command.size() == 3
+                    && "-R".equals(command.get(1));
+            if (isMacRevealFlag) {
+                String openBin = resolveMacOpenBinary();
+                if (cmdRes.ok()) {
+                    try {
+                        detailedRunner.run(List.of(openBin, "-a", "Finder"));
+                    } catch (Exception ignored) {
+                        // Best-effort foreground activation
+                    }
+                } else {
+                    Path fallbackDir = (fileTarget != null && fileTarget.getParent() != null)
+                            ? fileTarget.getParent()
+                            : normDir;
+                    List<String> fallbackCmd = List.of(openBin, "-a", "Finder", fallbackDir.toString());
+                    CommandResult fallbackRes = detailedRunner.run(fallbackCmd);
+                    result.put("command", fallbackCmd);
+                    cmdRes = fallbackRes;
+                }
+            }
+
+            result.put("launched", cmdRes.ok());
+            if (!cmdRes.ok()) {
+                String errMsg = (cmdRes.errorOutput() != null && !cmdRes.errorOutput().isBlank())
+                        ? cmdRes.errorOutput()
+                        : "Command exited with code " + cmdRes.exitCode();
+                result.put("error", errMsg);
+                log.warn("IDE launch command exited unsuccessfully: {} ({})", result.get("command"), errMsg);
             }
             return result;
         } catch (Exception e) {
             log.warn("Failed launching IDE command {}: {}", command, e.getMessage());
             result.put("launched", false);
-            result.put("error", e.getMessage());
+            result.put("error", e.getMessage() == null || e.getMessage().isBlank() ? e.toString() : e.getMessage());
             return result;
         }
     }
@@ -147,11 +209,15 @@ public class LocalIdeLauncher {
 
         return switch (target) {
             case "reveal", "finder", "explorer", "folder" -> {
-                if (os.contains("mac") || os.contains("darwin")) {
-                    if (fileTarget != null) {
-                        yield List.of("open", "-R", fileTarget.toString());
+                if (isMac(os)) {
+                    String openBin = resolveMacOpenBinary();
+                    if (fileTarget != null && !isHiddenFile(fileTarget)) {
+                        yield List.of(openBin, "-R", fileTarget.toString());
                     }
-                    yield List.of("open", normDir.toString());
+                    Path dirToOpen = (fileTarget != null && fileTarget.getParent() != null)
+                            ? fileTarget.getParent()
+                            : normDir;
+                    yield List.of(openBin, "-a", "Finder", dirToOpen.toString());
                 }
                 if (os.contains("win")) {
                     if (fileTarget != null) {
@@ -169,11 +235,16 @@ public class LocalIdeLauncher {
                 if (cmd.startsWith("app:")) {
                     String appPath = cmd.substring("app:".length());
                     List<String> list = new ArrayList<>();
-                    list.add("open");
-                    list.add("-a");
+                    list.add(resolveMacOpenBinary());
+                    list.add("-na");
                     list.add(appPath);
+                    list.add("--args");
                     list.add(normDir.toString());
                     if (fileTarget != null) {
+                        if (safeLine > 0) {
+                            list.add("--line");
+                            list.add(String.valueOf(safeLine));
+                        }
                         list.add(fileTarget.toString());
                     }
                     yield list;
@@ -200,7 +271,7 @@ public class LocalIdeLauncher {
                 if (cmd.startsWith("app:")) {
                     String appPath = cmd.substring("app:".length());
                     List<String> list = new ArrayList<>();
-                    list.add("open");
+                    list.add(resolveMacOpenBinary());
                     list.add("-a");
                     list.add(appPath);
                     list.add(openTarget.toString());
@@ -227,7 +298,7 @@ public class LocalIdeLauncher {
                 Path openTarget = existsCheck.test(javaDir) ? javaDir : normDir;
                 if (cmd.startsWith("app:")) {
                     String appPath = cmd.substring("app:".length());
-                    yield List.of("open", "-a", appPath, openTarget.toString());
+                    yield List.of(resolveMacOpenBinary(), "-a", appPath, openTarget.toString());
                 }
                 yield List.of(cmd, openTarget.toString());
             }
@@ -258,14 +329,8 @@ public class LocalIdeLauncher {
         if (onPath != null) {
             return onPath;
         }
-        if (os.contains("mac") || os.contains("darwin")) {
-            Path app = findMacApp("/Applications", "IntelliJ IDEA");
-            if (app == null) {
-                String home = System.getProperty("user.home", "");
-                if (!home.isBlank()) {
-                    app = findMacApp(home + "/Applications", "IntelliJ IDEA");
-                }
-            }
+        if (isMac(os)) {
+            Path app = findMacAppInStandardLocations("IntelliJ IDEA", true);
             if (app != null) {
                 return "app:" + app;
             }
@@ -278,8 +343,8 @@ public class LocalIdeLauncher {
         if (onPath != null) {
             return onPath;
         }
-        if (os.contains("mac") || os.contains("darwin")) {
-            Path app = findMacApp("/Applications", "Visual Studio Code");
+        if (isMac(os)) {
+            Path app = findMacAppInStandardLocations("Visual Studio Code", false);
             if (app != null) {
                 Path bundledCli = app.resolve("Contents/Resources/app/bin/code");
                 return existsCheck.test(bundledCli) ? bundledCli.toString() : "app:" + app;
@@ -293,13 +358,52 @@ public class LocalIdeLauncher {
         if (onPath != null) {
             return onPath;
         }
-        if (os.contains("mac") || os.contains("darwin")) {
-            Path app = findMacApp("/Applications", "Eclipse");
+        if (isMac(os)) {
+            Path app = findMacAppInStandardLocations("Eclipse", false);
             if (app != null) {
                 return "app:" + app;
             }
         }
         return null;
+    }
+
+    private Path findMacAppInStandardLocations(String prefix, boolean includeJetBrainsToolbox) {
+        List<String> parents = new ArrayList<>();
+        parents.add("/Applications");
+        String home = System.getProperty("user.home", "");
+        if (!home.isBlank()) {
+            parents.add(home + "/Applications");
+            if (includeJetBrainsToolbox) {
+                parents.add(home + "/Applications/JetBrains Toolbox");
+            }
+        }
+        for (String parent : parents) {
+            Path app = findMacApp(parent, prefix);
+            if (app != null) {
+                return app;
+            }
+        }
+        return null;
+    }
+
+    private String resolveMacOpenBinary() {
+        return existsCheck.test(Path.of("/usr/bin/open")) ? "/usr/bin/open" : "open";
+    }
+
+    private static boolean isMac(String os) {
+        return os.contains("mac") || os.contains("darwin");
+    }
+
+    private static boolean isRevealTarget(String normTarget) {
+        return "reveal".equals(normTarget)
+                || "finder".equals(normTarget)
+                || "explorer".equals(normTarget)
+                || "folder".equals(normTarget);
+    }
+
+    private static boolean isHiddenFile(Path path) {
+        Path name = path.getFileName();
+        return name != null && name.toString().startsWith(".");
     }
 
     private Path findMacApp(String parentDir, String prefix) {
@@ -326,39 +430,71 @@ public class LocalIdeLauncher {
         return raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
     }
 
-    private static String findOnPath(String executable) {
-        String pathEnv = System.getenv("PATH");
-        if (pathEnv == null || pathEnv.isBlank()) {
-            return null;
-        }
+    static CommandResult defaultRunCommandWithResult(List<String> command) throws Exception {
         boolean isWin = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
-        String[] exts = isWin ? new String[]{".exe", ".cmd", ".bat", ""} : new String[]{""};
-        for (String dir : pathEnv.split(java.io.File.pathSeparator)) {
-            if (dir.isBlank()) {
-                continue;
-            }
-            for (String ext : exts) {
-                Path candidate = Path.of(dir.trim()).resolve(executable + ext);
-                if (Files.isRegularFile(candidate) && (isWin || Files.isExecutable(candidate))) {
-                    return candidate.toAbsolutePath().normalize().toString();
-                }
-            }
+        ProcessBuilder pb = new ProcessBuilder(command)
+                .redirectInput(ProcessBuilder.Redirect.from(new File(isWin ? "NUL" : "/dev/null")))
+                .redirectErrorStream(true);
+        String effectivePath = ToolPathResolver.buildEffectivePath();
+        if (!effectivePath.isBlank()) {
+            pb.environment().put("PATH", effectivePath);
         }
-        return null;
-    }
-
-    private static boolean defaultRunCommand(List<String> command) throws Exception {
-        Process process = new ProcessBuilder(command)
-                .redirectInput(ProcessBuilder.Redirect.DISCARD)
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                .redirectError(ProcessBuilder.Redirect.DISCARD)
-                .start();
+        Process process = pb.start();
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        InputStream in = process.getInputStream();
+        Thread drainer = Thread.ofPlatform()
+                .daemon(true)
+                .name("ide-launcher-io")
+                .start(() -> {
+                    byte[] buf = new byte[512];
+                    try {
+                        int n;
+                        while ((n = in.read(buf)) >= 0) {
+                            int remaining = MAX_CAPTURED_OUTPUT_BYTES - output.size();
+                            if (remaining > 0) {
+                                output.write(buf, 0, Math.min(n, remaining));
+                            }
+                        }
+                    } catch (IOException ignored) {
+                    }
+                });
         try {
             boolean exited = process.waitFor(5, TimeUnit.SECONDS);
-            return !exited || process.exitValue() == 0;
+            if (!exited) {
+                return new CommandResult(true, 0, "");
+            }
+            drainer.join(500L);
+            String errText = output.toString(StandardCharsets.UTF_8).trim();
+            int exitCode = process.exitValue();
+            if (exitCode == 0) {
+                return new CommandResult(true, 0, "");
+            }
+            if (isWindowsExplorerSuccess(command, exitCode, errText)) {
+                return new CommandResult(true, exitCode, "");
+            }
+            return new CommandResult(
+                    false,
+                    exitCode,
+                    errText.isBlank() ? "Command exited with code " + exitCode : errText);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            return new CommandResult(false, -1, "Interrupted while launching command");
+        }
+    }
+
+    private static boolean isWindowsExplorerSuccess(List<String> command, int exitCode, String errText) {
+        if (exitCode != 1 || !errText.isBlank() || command.isEmpty()) {
             return false;
         }
+        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        if (!os.contains("win")) {
+            return false;
+        }
+        Path exe = Path.of(command.getFirst()).getFileName();
+        if (exe == null) {
+            return false;
+        }
+        String lower = exe.toString().toLowerCase(Locale.ROOT);
+        return "explorer".equals(lower) || "explorer.exe".equals(lower);
     }
 }

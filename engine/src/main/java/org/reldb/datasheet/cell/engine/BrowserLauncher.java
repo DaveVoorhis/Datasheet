@@ -6,6 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.awt.Desktop;
 import java.awt.GraphicsEnvironment;
+import java.io.File;
 import java.net.URI;
 import java.util.List;
 import java.util.Locale;
@@ -150,9 +151,10 @@ public final class BrowserLauncher {
         return true;
     }
 
-    private static boolean defaultRunCommand(List<String> command) throws Exception {
+    static boolean defaultRunCommand(List<String> command) throws Exception {
+        boolean isWin = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
         Process process = new ProcessBuilder(command)
-                .redirectInput(ProcessBuilder.Redirect.DISCARD)
+                .redirectInput(ProcessBuilder.Redirect.from(new File(isWin ? "NUL" : "/dev/null")))
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                 .redirectError(ProcessBuilder.Redirect.DISCARD)
                 .start();

@@ -288,11 +288,24 @@ public class CodeWorkspaceRoutes implements RouteModule {
 
     private static boolean isLoopbackRequest(RoutingContext ctx) {
         var remote = ctx.request().remoteAddress();
-        if (remote == null || remote.hostAddress() == null) {
+        if (remote == null) {
             return false;
         }
-        String addr = remote.hostAddress().trim();
-        if ("127.0.0.1".equals(addr) || "::1".equals(addr) || "0:0:0:0:0:0:0:1".equals(addr)) {
+        String raw = (remote.hostAddress() != null && !remote.hostAddress().isBlank())
+                ? remote.hostAddress()
+                : remote.host();
+        if (raw == null || raw.isBlank()) {
+            return false;
+        }
+        String addr = raw.trim();
+        int zoneIdx = addr.indexOf('%');
+        if (zoneIdx > 0) {
+            addr = addr.substring(0, zoneIdx);
+        }
+        if ("127.0.0.1".equals(addr)
+                || "::1".equals(addr)
+                || "0:0:0:0:0:0:0:1".equals(addr)
+                || "localhost".equalsIgnoreCase(addr)) {
             return true;
         }
         try {

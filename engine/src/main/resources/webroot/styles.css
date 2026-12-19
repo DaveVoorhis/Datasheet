@@ -608,6 +608,11 @@ body {
     opacity: 0.65;
 }
 
+.nav-item:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
 .nav-item-label {
     display: inline-flex;
     align-items: center;
@@ -8787,6 +8792,17 @@ a:focus-visible,
 
 .code-wb-item:hover {
     background: rgba(var(--accent-rgb), 0.08);
+}
+
+.code-wb-item:disabled,
+.code-wb-item.is-disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.code-wb-item:disabled:hover,
+.code-wb-item.is-disabled:hover {
+    background: transparent;
 }
 
 .code-wb-item.active {

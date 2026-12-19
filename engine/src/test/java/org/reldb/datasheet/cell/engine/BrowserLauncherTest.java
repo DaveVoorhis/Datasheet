@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import java.net.URI;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -165,5 +166,15 @@ class BrowserLauncherTest {
         assertFalse(CellEngineMain.shouldOpenBrowser(new String[]{"--mcp-stdio"}, Map.of()));
         assertFalse(CellEngineMain.shouldOpenBrowser(
                 new String[0], Map.of("DATASHEET_MCP_STDIO", "true", "DATASHEET_OPEN_BROWSER", "true")));
+    }
+
+    @Test
+    void defaultRunCommandHandlesNullStdinWithoutRedirectException() throws Exception {
+        boolean isWin = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+        List<String> succeed = isWin ? List.of("cmd", "/c", "exit", "0") : List.of("/bin/sh", "-c", "exit 0");
+        List<String> fail = isWin ? List.of("cmd", "/c", "exit", "1") : List.of("/bin/sh", "-c", "exit 1");
+
+        assertTrue(BrowserLauncher.defaultRunCommand(succeed));
+        assertFalse(BrowserLauncher.defaultRunCommand(fail));
     }
 }

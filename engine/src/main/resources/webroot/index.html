@@ -2052,6 +2052,7 @@
                 <button id="form-editor-close" class="btn btn-secondary" type="button">Close</button>
             </div>
         </div>
+        <div class="form-editor-body-wrap">
         <div class="modal-form modal-scroll">
             <div id="form-editor-rename-wrap" class="subpanel hidden">
                 <span class="ds-section-label">Rename Form</span>
@@ -2245,6 +2246,7 @@
                             <button id="form-editor-redo-btn" class="btn-mini" type="button" disabled title="Redo (Ctrl/Cmd+Shift+Z)">↷ Redo</button>
                             <span class="form-toolbar-sep" aria-hidden="true"></span>
                             <span id="form-editor-sel-badge" class="form-sheet-sel-badge" title="Active spreadsheet cell or range">A1</span>
+                            <button id="form-editor-properties-btn" class="btn-mini form-editor-props-btn" type="button" title="Edit selected cell properties (Double-click cell or press Enter)" aria-expanded="false" aria-controls="form-editor-inspector-drawer">Properties</button>
                             <button id="form-editor-merge-btn" class="btn-mini" type="button" disabled title="Merge selected cells (drag across cells or Shift+Click a range)">Merge</button>
                             <button id="form-editor-unmerge-btn" class="btn-mini" type="button" disabled title="Unmerge selected merged cell">Unmerge</button>
                             <span class="form-toolbar-sep" aria-hidden="true"></span>
@@ -2260,7 +2262,6 @@
                         <div class="form-editor-canvas-pane">
                             <div id="form-editor-grid-canvas" class="form-editor-grid-canvas form-sheet-grid"></div>
                         </div>
-                        <div id="form-editor-cell-inspector" class="form-editor-cell-inspector"></div>
                     </div>
                 </div>
             </div>
@@ -2281,6 +2282,16 @@
             </div>
 
             <div id="form-editor-error" class="inline-status error hidden"></div>
+        </div>
+        <button id="form-editor-inspector-edge-tab" class="form-inspector-edge-tab" type="button" title="Edit selected cell properties" aria-label="Open cell properties" aria-controls="form-editor-inspector-drawer">
+            <span class="form-inspector-edge-chevron" aria-hidden="true">‹</span>
+            <span class="form-inspector-edge-label">Properties</span>
+            <span id="form-editor-inspector-edge-cell" class="form-inspector-edge-cell">A1</span>
+        </button>
+        <div id="form-editor-inspector-backdrop" class="form-inspector-backdrop" aria-hidden="true"></div>
+        <div id="form-editor-inspector-drawer" class="form-inspector-drawer" role="dialog" aria-label="Cell Properties" aria-hidden="true" tabindex="-1" inert>
+            <div id="form-editor-cell-inspector" class="form-editor-cell-inspector"></div>
+        </div>
         </div>
         <div class="modal-footer">
             <div class="modal-footer-actions">

@@ -84,6 +84,7 @@ export class FormDesignerCanvas {
         this.renderGridCanvas();
         this.updateSelectionToolbar();
         this.ctrl.inspector.renderCellInspector();
+        this.ctrl.inspector.syncInspectorDrawerState();
         this.ctrl.designerEditor.renderCodeBehindFieldCheckboxes();
     }
 
@@ -342,6 +343,12 @@ export class FormDesignerCanvas {
                 ? `${startRef}:${endRef} (${rSpan}×${cSpan})`
                 : startRef;
         }
+        if (e.formEditorInspectorEdgeCell) {
+            e.formEditorInspectorEdgeCell.textContent = startRef;
+        }
+        if (e.formEditorPropertiesBtn) {
+            e.formEditorPropertiesBtn.title = `Edit cell ${startRef} properties (Double-click cell or press Enter)`;
+        }
         if (e.formEditorMergeBtn) {
             e.formEditorMergeBtn.disabled = !isMulti;
         }
@@ -557,7 +564,7 @@ export class FormDesignerCanvas {
         if (!active) {
             const hint = document.createElement("span");
             hint.className = "form-hint";
-            hint.textContent = "Click a column/row header to configure units or insert/delete · Drag header borders to resize · Drag cells by ⋮⋮ to move/swap · Shift+Click or drag across cells to Merge.";
+            hint.textContent = "Double-click a cell (or click ✎ / Properties) to edit properties · Click a column/row header to configure units or insert/delete · Drag header borders to resize · Drag cells by ⋮⋮ to move/swap · Shift+Click or drag across cells to Merge.";
             bar.appendChild(hint);
             return;
         }
@@ -887,10 +894,32 @@ export class FormDesignerCanvas {
                     badges = `<span class="form-design-cell-badges">${escapeHtmlLocal(`${sf.displayMode || "SINGLE"} · ${formatSubformRestrictionBadge(sf)}`)}</span>`;
                 }
 
+                const editBtnHtml = `<span class="form-cell-edit-btn" role="button" tabindex="-1" title="Edit cell properties" aria-label="Edit cell ${escapeHtmlLocal(refStart)} properties">✎</span>`;
                 const dragHtml = cell.contentKind !== "EMPTY"
                     ? `<span class="form-cell-drag-handle" draggable="true" title="Drag to move or swap cell">⋮⋮</span>`
                     : "";
-                btn.innerHTML = `<div class="form-design-cell-top"><span class="form-design-cell-kind">${escapeHtmlLocal(kindLabel)}</span>${dragHtml}</div><span class="form-design-cell-summary">${escapeHtmlLocal(summary)}</span>${badges}`;
+                btn.innerHTML = `<div class="form-design-cell-top"><span class="form-design-cell-kind">${escapeHtmlLocal(kindLabel)}</span><span class="form-design-cell-actions">${editBtnHtml}${dragHtml}</span></div><span class="form-design-cell-summary">${escapeHtmlLocal(summary)}</span>${badges}`;
+
+                const editBtn = btn.querySelector(".form-cell-edit-btn");
+                if (editBtn) {
+                    editBtn.addEventListener("mousedown", (e) => e.stopPropagation());
+                    editBtn.addEventListener("click", (e) => {
+                        e.stopPropagation();
+                        this.setSingleSelection(r, c);
+                        this.updateSelectionHighlightsInPlace(canvas);
+                        this.updateSelectionToolbar();
+                        this.ctrl.inspector.openInspector();
+                    });
+                }
+
+                btn.addEventListener("dblclick", (e) => {
+                    if (e.target instanceof Element && e.target.closest(".form-cell-drag-handle")) return;
+                    e.preventDefault();
+                    this.setSingleSelection(r, c);
+                    this.updateSelectionHighlightsInPlace(canvas);
+                    this.updateSelectionToolbar();
+                    this.ctrl.inspector.openInspector();
+                });
 
                 const dragHandle = btn.querySelector(".form-cell-drag-handle");
                 if (dragHandle) {
@@ -935,7 +964,10 @@ export class FormDesignerCanvas {
                         const nextNorm = this.getNormalizedSelection();
                         this.ctrl.editorState.selectedRow = nextNorm.minRow;
                         this.ctrl.editorState.selectedCol = nextNorm.minCol;
-                        this.renderDesigner();
+                        this.updateSelectionHighlightsInPlace(canvas);
+                        this.updateSelectionToolbar();
+                        this.ctrl.inspector.renderCellInspector();
+                        this.ctrl.inspector.syncInspectorDrawerState();
                         return;
                     }
                     this.ctrl.editorState.selection = { anchorRow: r, anchorCol: c, focusRow: r, focusCol: c };
@@ -962,7 +994,10 @@ export class FormDesignerCanvas {
                         const finalNorm = this.getNormalizedSelection();
                         this.ctrl.editorState.selectedRow = finalNorm.minRow;
                         this.ctrl.editorState.selectedCol = finalNorm.minCol;
-                        this.renderDesigner();
+                        this.updateSelectionHighlightsInPlace(canvas);
+                        this.updateSelectionToolbar();
+                        this.ctrl.inspector.renderCellInspector();
+                        this.ctrl.inspector.syncInspectorDrawerState();
                     };
                     document.addEventListener("mousemove", onMove);
                     document.addEventListener("mouseup", onUp);

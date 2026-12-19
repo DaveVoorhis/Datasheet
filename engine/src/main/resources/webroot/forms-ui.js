@@ -69,6 +69,7 @@ export class FormsController {
             undoStack: [],
             redoStack: [],
             clipboardCell: null,
+            inspectorOpen: false,
             previewValues: null,
             previewSubformData: {},
             previewRowSample: null

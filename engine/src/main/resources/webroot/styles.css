@@ -72,12 +72,14 @@
     --find-mark-current-bg: rgba(56, 189, 248, 0.45);
     --modal-backdrop: rgba(2, 6, 23, 0.75);
     --modal-conn-backdrop: rgba(2, 6, 23, 0.82);
+    --drawer-backdrop: rgba(2, 6, 23, 0.42);
     --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.55);
     --shadow-gutter: 3px 0 8px rgba(2, 6, 23, 0.35);
     --shadow-node: 0 4px 12px rgba(0, 0, 0, 0.35);
     --shadow-node-active: 0 6px 16px rgba(0, 0, 0, 0.45);
     --shadow-popover: 0 12px 28px rgba(0, 0, 0, 0.45);
     --shadow-dropdown: 0 14px 36px rgba(2, 6, 23, 0.78);
+    --shadow-drawer: -12px 0 36px rgba(2, 6, 23, 0.58);
     --shadow-modal-conn: 0 24px 60px rgba(0, 0, 0, 0.65);
 }
 
@@ -153,12 +155,14 @@
     --find-mark-current-bg: rgba(2, 132, 199, 0.28);
     --modal-backdrop: rgba(15, 23, 42, 0.45);
     --modal-conn-backdrop: rgba(15, 23, 42, 0.55);
+    --drawer-backdrop: rgba(15, 23, 42, 0.22);
     --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.12);
     --shadow-gutter: 3px 0 8px rgba(15, 23, 42, 0.08);
     --shadow-node: 0 4px 12px rgba(15, 23, 42, 0.1);
     --shadow-node-active: 0 6px 16px rgba(15, 23, 42, 0.16);
     --shadow-popover: 0 12px 28px rgba(15, 23, 42, 0.16);
     --shadow-dropdown: 0 14px 36px rgba(15, 23, 42, 0.18);
+    --shadow-drawer: -12px 0 36px rgba(15, 23, 42, 0.18);
     --shadow-modal-conn: 0 24px 60px rgba(15, 23, 42, 0.22);
 }
 
@@ -5821,16 +5825,7 @@ td.cell-readonly-string {
 }
 
 .form-editor-designer-split {
-    display: grid;
-    grid-template-columns: minmax(0, 1.4fr) minmax(300px, 1fr);
-    gap: 14px;
-    align-items: start;
-}
-
-@media (max-width: 1050px) {
-    .form-editor-designer-split {
-        grid-template-columns: 1fr;
-    }
+    display: block;
 }
 
 .form-editor-canvas-pane {
@@ -6050,14 +6045,222 @@ td.cell-readonly-string {
     white-space: nowrap;
 }
 
+.form-editor-props-btn.active {
+    border-color: var(--accent);
+    background: rgba(var(--accent-rgb), 0.16);
+    color: var(--accent-text-soft);
+}
+
+.form-inspector-edge-tab {
+    position: absolute;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 15;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    writing-mode: vertical-rl;
+    text-orientation: mixed;
+    padding: 12px 5px;
+    background: var(--panel-alt);
+    border: 1px solid var(--border-strong);
+    border-right: none;
+    border-radius: 8px 0 0 8px;
+    color: var(--text);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: -4px 0 14px rgba(0, 0, 0, 0.18);
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.form-inspector-edge-tab:hover {
+    border-color: var(--accent);
+    background: rgba(var(--accent-rgb), 0.12);
+    color: var(--accent-text-soft);
+}
+
+.form-inspector-edge-chevron {
+    writing-mode: horizontal-tb;
+    font-size: 14px;
+    line-height: 1;
+    color: var(--accent);
+}
+
+.form-inspector-edge-cell {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10px;
+    color: var(--accent);
+}
+
+.form-inspector-backdrop {
+    position: absolute;
+    inset: 0;
+    background: var(--drawer-backdrop);
+    z-index: 20;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 0.22s ease, visibility 0s linear 0.22s;
+}
+
+.form-inspector-backdrop.is-open {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition: opacity 0.22s ease, visibility 0s linear 0s;
+}
+
+.form-inspector-drawer {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(720px, calc(100% - 56px));
+    max-width: 100%;
+    background: var(--panel);
+    border-left: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-drawer);
+    z-index: 25;
+    display: flex;
+    flex-direction: column;
+    outline: none;
+    transform: translateX(100%);
+    visibility: hidden;
+    pointer-events: none;
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.24s;
+}
+
+.form-inspector-drawer.is-open {
+    transform: translateX(0);
+    visibility: visible;
+    pointer-events: auto;
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .form-inspector-drawer,
+    .form-inspector-backdrop {
+        transition-duration: 0.01ms;
+    }
+}
+
 .form-editor-cell-inspector {
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 12px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    background: var(--panel);
+    gap: 0;
+    min-height: 0;
+}
+
+.form-insp-drawer-header {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 16px;
+    background: var(--panel-alt);
+    border-bottom: 1px solid var(--border);
+}
+
+.form-insp-drawer-title-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.form-insp-kind-pill {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(var(--accent-rgb), 0.14);
+    border: 1px solid rgba(var(--accent-rgb), 0.35);
+    color: var(--accent);
+    white-space: nowrap;
+}
+
+.form-insp-drawer-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.form-insp-section-stack {
     display: flex;
     flex-direction: column;
     gap: 10px;
+}
+
+.form-insp-drawer-error {
+    flex-shrink: 0;
+    margin: 0 16px 8px;
+}
+
+.form-insp-drawer-footer {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 16px;
+    background: var(--panel-alt);
+    border-top: 1px solid var(--border);
+}
+
+.form-insp-close-btn {
+    padding: 2px 7px;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.2;
+}
+
+.form-insp-close-btn:hover {
+    color: var(--text);
+}
+
+.form-insp-summary-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    margin-left: 6px;
+    vertical-align: middle;
+}
+
+.form-editor-cell-inspector .form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.form-editor-cell-inspector .form-grid-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.form-editor-cell-inspector .form-field {
+    min-width: 0;
+}
+
+.form-editor-cell-inspector .form-field input,
+.form-editor-cell-inspector .form-field select,
+.form-editor-cell-inspector .form-field textarea {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
 }
 
 /* ==================== Enhanced Forms Designer & Runtime Styles ==================== */
@@ -6148,6 +6351,36 @@ td.cell-readonly-string {
     justify-content: space-between;
     gap: 6px;
     width: 100%;
+}
+
+.form-design-cell-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+}
+
+.form-cell-edit-btn {
+    cursor: pointer;
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1;
+    padding: 1px 4px;
+    border-radius: 3px;
+    user-select: none;
+    opacity: 0.45;
+    transition: opacity 0.12s, background 0.12s, color 0.12s;
+}
+
+.form-design-cell:hover .form-cell-edit-btn,
+.form-design-cell.is-selected .form-cell-edit-btn,
+.form-design-cell:focus-visible .form-cell-edit-btn {
+    opacity: 1;
+}
+
+.form-cell-edit-btn:hover {
+    background: rgba(var(--accent-rgb), 0.18);
+    color: var(--accent);
 }
 
 .form-cell-drag-handle {
@@ -6887,8 +7120,19 @@ td.cell-readonly-string {
     background: var(--surface-subtle);
 }
 
+.form-editor-body-wrap {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
 #form-editor-panel .modal-form {
     gap: 10px;
+    min-height: 0;
+    padding-right: 36px;
 }
 
 .form-editor-mode-pane {
@@ -7942,5 +8186,18 @@ a:focus-visible,
     .modal-card-sm {
         width: 96vw;
         max-height: 92vh;
+    }
+    .form-inspector-drawer {
+        width: 100%;
+    }
+    #form-editor-panel .modal-form {
+        padding-right: 32px;
+    }
+}
+
+@media (max-width: 640px) {
+    .form-editor-cell-inspector .form-grid,
+    .form-editor-cell-inspector .form-grid-3 {
+        grid-template-columns: 1fr;
     }
 }

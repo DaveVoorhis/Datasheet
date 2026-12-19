@@ -120,6 +120,9 @@ export class FormDesignerEditor {
 
         e.formEditorMergeBtn?.addEventListener("click", () => this.ctrl.designerCanvas.mergeSelectedCells());
         e.formEditorUnmergeBtn?.addEventListener("click", () => this.ctrl.designerCanvas.unmergeSelectedCell());
+        e.formEditorPropertiesBtn?.addEventListener("click", () => this.ctrl.inspector.toggleInspector());
+        e.formEditorInspectorEdgeTab?.addEventListener("click", () => this.ctrl.inspector.openInspector());
+        e.formEditorInspectorBackdrop?.addEventListener("click", () => this.ctrl.inspector.closeInspector({ restoreFocus: true }));
 
         e.formEditorAddRowBtn?.addEventListener("click", () => {
             this.pushUndoSnapshot();
@@ -169,9 +172,36 @@ export class FormDesignerEditor {
         // Keyboard shortcuts while visual designer is open (not editing text inputs)
         document.addEventListener("keydown", (evt) => {
             if (e.formEditorPanel.classList.contains("hidden") || this.ctrl.editorState.mode !== "VISUAL") return;
+            if (this.ctrl.inspector?.isInspectorOpen()) {
+                if (evt.key === "Escape") {
+                    const higherModalOpen = [
+                        "connection-modal",
+                        "text-cell-modal",
+                        "view-params-modal",
+                        "file-browser-modal",
+                        "auth-modal",
+                        "add-col-modal"
+                    ].some(id => {
+                        const modalEl = document.getElementById(id);
+                        return modalEl && !modalEl.classList.contains("hidden");
+                    });
+                    if (!higherModalOpen) {
+                        evt.preventDefault();
+                        evt.stopPropagation();
+                        this.ctrl.inspector.closeInspector({ restoreFocus: true });
+                    }
+                }
+                return;
+            }
             const active = document.activeElement;
             const tag = active?.tagName || "";
             if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || active?.isContentEditable) return;
+
+            if (evt.key === "Enter" && (!active || active === document.body || active.classList.contains("form-design-cell"))) {
+                evt.preventDefault();
+                this.ctrl.inspector.openInspector();
+                return;
+            }
 
             const mod = evt.metaKey || evt.ctrlKey;
             if (mod && evt.key.toLowerCase() === "z") {
@@ -697,6 +727,7 @@ export class FormDesignerEditor {
 
         this.setEditorError(null);
         this.ctrl.editorState.mode = "VISUAL";
+        this.ctrl.editorState.inspectorOpen = false;
         this.ctrl.editorState.undoStack = [];
         this.ctrl.editorState.redoStack = [];
         this.ctrl.editorState.previewValues = null;
@@ -764,6 +795,7 @@ export class FormDesignerEditor {
     }
 
     closeEditor() {
+        this.ctrl.inspector?.closeInspector();
         const e = this.ctrl.getEls();
         if (e.formEditorPanel) {
             this.ctrl.deps.closeWorkspacePanel(e.formEditorPanel);
@@ -808,6 +840,14 @@ export class FormDesignerEditor {
                 return;
             }
         } else if (this.ctrl.editorState.mode === "VISUAL") {
+            if (this.ctrl.inspector?.isInspectorOpen()) {
+                this.ctrl.inspector.applyInspectorToDraft(
+                    this.ctrl.editorState.selectedRow,
+                    this.ctrl.editorState.selectedCol,
+                    { silent: true, rerenderInspector: false }
+                );
+                this.ctrl.inspector.closeInspector();
+            }
             this.syncDraftMetadataFromInputs();
         }
 
@@ -815,11 +855,13 @@ export class FormDesignerEditor {
             e.formEditorJsonTextarea.value = JSON.stringify(this.ctrl.editorState.draft, null, 2);
             this.ctrl.editorState.mode = "JSON";
             this.updateEditorModeButtons("JSON");
+            this.ctrl.inspector?.syncInspectorDrawerState();
             return;
         }
         if (nextMode === "PREVIEW") {
             this.ctrl.editorState.mode = "PREVIEW";
             this.updateEditorModeButtons("PREVIEW");
+            this.ctrl.inspector?.syncInspectorDrawerState();
             await this.renderEditorPreview();
             return;
         }
@@ -1302,6 +1344,15 @@ export class FormDesignerEditor {
                 return;
             }
         } else {
+            if (this.ctrl.editorState.mode === "VISUAL" && this.ctrl.inspector?.isInspectorOpen()) {
+                const ok = this.ctrl.inspector.applyInspectorToDraft(
+                    this.ctrl.editorState.selectedRow,
+                    this.ctrl.editorState.selectedCol,
+                    { silent: false, rerenderInspector: false }
+                );
+                if (!ok) return;
+                this.ctrl.inspector.closeInspector();
+            }
             this.syncDraftMetadataFromInputs();
             payload = cloneFormDef(this.ctrl.editorState.draft);
         }

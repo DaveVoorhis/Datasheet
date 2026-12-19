@@ -29,6 +29,82 @@ export class FormInspector {
         this.ctrl = ctrl;
     }
 
+    isInspectorOpen() {
+        return Boolean(this.ctrl.editorState.inspectorOpen);
+    }
+
+    syncInspectorDrawerState() {
+        const e = this.ctrl.getEls();
+        const isVisual = this.ctrl.editorState.mode === "VISUAL";
+        const open = Boolean(this.ctrl.editorState.inspectorOpen && isVisual);
+        if (e.formEditorInspectorDrawer) {
+            e.formEditorInspectorDrawer.classList.toggle("is-open", open);
+            e.formEditorInspectorDrawer.setAttribute("aria-hidden", open ? "false" : "true");
+            e.formEditorInspectorDrawer.inert = !open;
+        }
+        if (e.formEditorInspectorBackdrop) {
+            e.formEditorInspectorBackdrop.classList.toggle("is-open", open);
+            e.formEditorInspectorBackdrop.setAttribute("aria-hidden", open ? "false" : "true");
+        }
+        if (e.formEditorInspectorEdgeTab) {
+            e.formEditorInspectorEdgeTab.classList.toggle("hidden", !isVisual || open);
+        }
+        if (e.formEditorInspectorEdgeCell) {
+            e.formEditorInspectorEdgeCell.textContent = formatCellRef(
+                this.ctrl.editorState.selectedRow,
+                this.ctrl.editorState.selectedCol
+            );
+        }
+        if (e.formEditorPropertiesBtn) {
+            e.formEditorPropertiesBtn.classList.toggle("active", open);
+            e.formEditorPropertiesBtn.setAttribute("aria-expanded", open ? "true" : "false");
+        }
+    }
+
+    openInspector({ focus = true } = {}) {
+        if (this.ctrl.editorState.mode !== "VISUAL") return;
+        this.ctrl.editorState.inspectorOpen = true;
+        this.renderCellInspector();
+        this.syncInspectorDrawerState();
+        if (focus) {
+            this.ctrl.getEls().formEditorInspectorDrawer?.focus({ preventScroll: true });
+        }
+    }
+
+    closeInspector({ restoreFocus = false } = {}) {
+        this.ctrl.editorState.inspectorOpen = false;
+        this.syncInspectorDrawerState();
+        if (restoreFocus) {
+            const r = this.ctrl.editorState.selectedRow;
+            const c = this.ctrl.editorState.selectedCol;
+            const canvas = this.ctrl.getEls().formEditorGridCanvas;
+            const cellEl = canvas?.querySelector(`.form-design-cell[data-row="${r}"][data-col="${c}"]`);
+            cellEl?.focus({ preventScroll: true });
+        }
+    }
+
+    toggleInspector() {
+        if (this.isInspectorOpen()) {
+            this.closeInspector({ restoreFocus: true });
+        } else {
+            this.openInspector();
+        }
+    }
+
+    setInspectorError(msg) {
+        const el = document.getElementById("cell-insp-error");
+        if (el) {
+            if (!msg) {
+                el.classList.add("hidden");
+                el.textContent = "";
+            } else {
+                el.textContent = msg;
+                el.classList.remove("hidden");
+            }
+        }
+        this.ctrl.designerEditor.setEditorError(msg);
+    }
+
     renderCellInspector() {
         const inspector = this.ctrl.getEls().formEditorCellInspector;
         const d = this.ctrl.editorState.draft;
@@ -91,16 +167,35 @@ export class FormInspector {
         const autoLookupSummary = schemaLkpInfo
             ? `Inherited datasource lookup: ${schemaLkpInfo.targetDatasourceId || "self"} / ${schemaLkpInfo.targetTable || "?"} (${schemaLkpInfo.valueColumn || "id"})`
             : "No datasource lookup defined on this column.";
+        const kindPillText = kind === "WIDGET" ? wType : kind;
+        const hasLookupConfigured = lkpMode !== "AUTO" || lkpAllowCustom;
+        const hasValidationConfigured = [
+            wv.minLength, wv.maxLength, wv.min, wv.max, wv.step, wv.pattern, wv.customType, wv.message
+        ].some(x => x != null && x !== "");
+        const hasConditionalConfigured = Boolean(wp.visibleWhen || wp.readOnlyWhen || wp.requiredWhen);
+        const hasAdvancedConfigured = Boolean(
+            w.tooltip
+            || w.widgetId
+            || w.visible === false
+            || wp.hideLabel
+            || (wa.horizontal && wa.horizontal !== "STRETCH")
+            || (wa.vertical && wa.vertical !== "MIDDLE")
+        );
 
         inspector.innerHTML = `
-            <div class="subpanel-header-row" style="margin-bottom:0;">
-                <span class="ds-section-label">Cell ${formatCellRef(r, c)} (${r}, ${c})</span>
+            <div class="form-insp-drawer-header">
+                <div class="form-insp-drawer-title-group">
+                    <span class="ds-section-label">Cell ${formatCellRef(r, c)} (${r}, ${c})</span>
+                    <span id="cell-insp-kind-pill" class="form-insp-kind-pill">${escapeHtmlLocal(kindPillText)}</span>
+                </div>
                 <div class="form-grid-toolbar">
                     <button id="cell-insp-copy-btn" type="button" class="btn-mini" title="Copy cell">Copy</button>
                     <button id="cell-insp-paste-btn" type="button" class="btn-mini" title="Paste copied cell"${this.ctrl.editorState.clipboardCell ? "" : " disabled"}>Paste</button>
                     <button id="cell-insp-clear-btn" type="button" class="btn-mini">Clear</button>
+                    <button id="cell-insp-close-btn" type="button" class="btn-mini form-insp-close-btn" title="Done (Escape)" aria-label="Close cell properties">✕</button>
                 </div>
             </div>
+            <div class="form-insp-drawer-body">
             <div class="form-grid-3">
                 <label class="form-field">
                     <span>Content</span>
@@ -119,7 +214,7 @@ export class FormInspector {
                     <input id="cell-insp-colspan" type="number" min="1" max="${Math.max(1, d.columns.length - c)}" value="${defaultColSpan}">
                 </label>
             </div>
-            <div id="cell-insp-widget-fields" class="${kind === "WIDGET" ? "" : "hidden"}">
+            <div id="cell-insp-widget-fields" class="form-insp-section-stack${kind === "WIDGET" ? "" : " hidden"}">
                 <div class="form-grid">
                     <label class="form-field">
                         <span>Widget Type</span>
@@ -186,9 +281,10 @@ export class FormInspector {
                         </div>
                     </div>
 
-                    <details id="cell-insp-lookup-details" class="form-inspector-details form-insp-ctx${isFieldWidgetBindable(wType) ? "" : " hidden"}" data-ctx-types="TEXT_INPUT TEXT_AREA NUMBER_INPUT SELECT LOOKUP RADIO_GROUP UUID_INPUT DATE_PICKER DATETIME_PICKER CHECKBOX TOGGLE SLIDER RATING"${(wType === "LOOKUP" || lkpMode !== "AUTO" || lkpAllowCustom) ? " open" : ""}>
-                        <summary>Field Lookup</summary>
-                        <div class="form-grid" style="margin-top:6px;">
+                    <details id="cell-insp-lookup-details" class="form-inspector-details form-insp-ctx${isFieldWidgetBindable(wType) ? "" : " hidden"}" data-ctx-types="TEXT_INPUT TEXT_AREA NUMBER_INPUT SELECT LOOKUP RADIO_GROUP UUID_INPUT DATE_PICKER DATETIME_PICKER CHECKBOX TOGGLE SLIDER RATING"${(wType === "LOOKUP" || hasLookupConfigured) ? " open" : ""}>
+                        <summary>Field Lookup${hasLookupConfigured ? `<span class="form-insp-summary-dot" title="Configured"></span>` : ""}</summary>
+                        <div class="form-details-body">
+                        <div class="form-grid">
                             <label class="form-field">
                                 <span>Lookup Source</span>
                                 <select id="cell-insp-lookup-mode">
@@ -204,14 +300,14 @@ export class FormInspector {
                                 <span>Allow custom values</span>
                             </label>
                         </div>
-                        <div id="cell-insp-lookup-auto-hint" class="form-hint${lkpMode === "AUTO" ? "" : " hidden"}" data-lkp-panel="AUTO" style="margin-top:4px;">${escapeHtmlLocal(autoLookupSummary)}</div>
-                        <div class="${lkpMode === "STATIC" ? "" : "hidden"}" data-lkp-panel="STATIC" style="margin-top:6px;">
+                        <div id="cell-insp-lookup-auto-hint" class="form-hint${lkpMode === "AUTO" ? "" : " hidden"}" data-lkp-panel="AUTO">${escapeHtmlLocal(autoLookupSummary)}</div>
+                        <div class="${lkpMode === "STATIC" ? "" : "hidden"}" data-lkp-panel="STATIC">
                             <label class="form-field">
                                 <span>Static Lookup Options (<code>value:Label</code> per line)</span>
                                 <textarea id="cell-insp-lookup-static" rows="3" placeholder="OPT1:Option One&#10;OPT2:Option Two">${escapeHtmlLocal(lkpStaticText)}</textarea>
                             </label>
                         </div>
-                        <div class="${lkpMode === "TABLE" ? "" : "hidden"}" data-lkp-panel="TABLE" style="margin-top:6px;">
+                        <div class="${lkpMode === "TABLE" ? "" : "hidden"}" data-lkp-panel="TABLE">
                             <div class="form-grid">
                                 <label class="form-field">
                                     <span>Target Datasource</span>
@@ -236,7 +332,7 @@ export class FormInspector {
                                 </label>
                             </div>
                         </div>
-                        <div class="${lkpMode === "CODE" ? "" : "hidden"}" data-lkp-panel="CODE" style="margin-top:6px;">
+                        <div class="${lkpMode === "CODE" ? "" : "hidden"}" data-lkp-panel="CODE">
                             <div class="form-grid">
                                 <label class="form-field">
                                     <span>Lookup Plugin Name</span>
@@ -264,9 +360,10 @@ export class FormInspector {
                                 </label>
                             </div>
                         </div>
-                        <div class="form-grid-toolbar" style="margin-top:6px;">
+                        <div class="form-grid-toolbar">
                             <button id="cell-insp-lookup-test-btn" type="button" class="btn-mini">Test Lookup</button>
                             <span id="cell-insp-lookup-preview" class="form-hint"></span>
+                        </div>
                         </div>
                     </details>
 
@@ -361,75 +458,79 @@ export class FormInspector {
                     </div>
                 </div>
 
-                <details class="form-inspector-details">
-                    <summary>Validation Constraints</summary>
-                    <div class="form-grid-3" style="margin-top:6px;">
-                        <label class="form-field"><span>Min Length</span><input id="cell-insp-val-minlen" type="number" min="0" value="${wv.minLength ?? ""}"></label>
-                        <label class="form-field"><span>Max Length</span><input id="cell-insp-val-maxlen" type="number" min="0" value="${wv.maxLength ?? ""}"></label>
-                        <label class="form-field"><span>Custom Type</span>
-                            <select id="cell-insp-val-customtype">
-                                <option value="">— None —</option>
-                                ${customTypes.map(t => `<option value="${escapeHtmlLocal(t.name)}"${String(wv.customType || "").toUpperCase() === String(t.name).toUpperCase() ? " selected" : ""}>${escapeHtmlLocal(t.name)}</option>`).join("")}
-                            </select>
-                        </label>
-                    </div>
-                    <div class="form-grid-3">
-                        <label class="form-field"><span>Min Value</span><input id="cell-insp-val-min" type="number" step="any" value="${wv.min ?? ""}"></label>
-                        <label class="form-field"><span>Max Value</span><input id="cell-insp-val-max" type="number" step="any" value="${wv.max ?? ""}"></label>
-                        <label class="form-field"><span>Step</span><input id="cell-insp-val-step" type="number" step="any" min="0.0001" value="${wv.step ?? ""}"></label>
-                    </div>
-                    <div class="form-grid">
-                        <label class="form-field"><span>Regex Pattern</span><input id="cell-insp-val-pattern" type="text" value="${escapeHtmlLocal(wv.pattern || "")}"></label>
-                        <label class="form-field"><span>Error Message</span><input id="cell-insp-val-msg" type="text" value="${escapeHtmlLocal(wv.message || "")}"></label>
+                <details id="cell-insp-validation-details" class="form-inspector-details">
+                    <summary>Validation Constraints${hasValidationConfigured ? `<span class="form-insp-summary-dot" title="Configured"></span>` : ""}</summary>
+                    <div class="form-details-body">
+                        <div class="form-grid-3">
+                            <label class="form-field"><span>Min Length</span><input id="cell-insp-val-minlen" type="number" min="0" value="${wv.minLength ?? ""}"></label>
+                            <label class="form-field"><span>Max Length</span><input id="cell-insp-val-maxlen" type="number" min="0" value="${wv.maxLength ?? ""}"></label>
+                            <label class="form-field"><span>Custom Type</span>
+                                <select id="cell-insp-val-customtype">
+                                    <option value="">— None —</option>
+                                    ${customTypes.map(t => `<option value="${escapeHtmlLocal(t.name)}"${String(wv.customType || "").toUpperCase() === String(t.name).toUpperCase() ? " selected" : ""}>${escapeHtmlLocal(t.name)}</option>`).join("")}
+                                </select>
+                            </label>
+                        </div>
+                        <div class="form-grid-3">
+                            <label class="form-field"><span>Min Value</span><input id="cell-insp-val-min" type="number" step="any" value="${wv.min ?? ""}"></label>
+                            <label class="form-field"><span>Max Value</span><input id="cell-insp-val-max" type="number" step="any" value="${wv.max ?? ""}"></label>
+                            <label class="form-field"><span>Step</span><input id="cell-insp-val-step" type="number" step="any" min="0.0001" value="${wv.step ?? ""}"></label>
+                        </div>
+                        <div class="form-grid">
+                            <label class="form-field"><span>Regex Pattern</span><input id="cell-insp-val-pattern" type="text" value="${escapeHtmlLocal(wv.pattern || "")}"></label>
+                            <label class="form-field"><span>Error Message</span><input id="cell-insp-val-msg" type="text" value="${escapeHtmlLocal(wv.message || "")}"></label>
+                        </div>
                     </div>
                 </details>
 
-                <details class="form-inspector-details">
-                    <summary>Conditional Rules</summary>
-                    <div class="form-grid-3" style="margin-top:6px;">
+                <details id="cell-insp-conditional-details" class="form-inspector-details">
+                    <summary>Conditional Rules${hasConditionalConfigured ? `<span class="form-insp-summary-dot" title="Configured"></span>` : ""}</summary>
+                    <div class="form-details-body">
                         <label class="form-field"><span>Visible When</span><input id="cell-insp-cond-visible" type="text" value="${escapeHtmlLocal(wp.visibleWhen || "")}" placeholder="status != 'CLOSED'"></label>
                         <label class="form-field"><span>Read-Only When</span><input id="cell-insp-cond-ro" type="text" value="${escapeHtmlLocal(wp.readOnlyWhen || "")}" placeholder="!$isNew"></label>
                         <label class="form-field"><span>Required When</span><input id="cell-insp-cond-req" type="text" value="${escapeHtmlLocal(wp.requiredWhen || "")}" placeholder="order_type == 'RESTOCK'"></label>
                     </div>
                 </details>
 
-                <details class="form-inspector-details">
-                    <summary>Layout, Tooltip &amp; Advanced</summary>
-                    <div class="form-grid" style="margin-top:6px;">
+                <details id="cell-insp-advanced-details" class="form-inspector-details">
+                    <summary>Layout, Tooltip &amp; Advanced${hasAdvancedConfigured ? `<span class="form-insp-summary-dot" title="Configured"></span>` : ""}</summary>
+                    <div class="form-details-body">
+                        <div class="form-grid">
+                            <label class="form-field">
+                                <span>Horizontal Align</span>
+                                <select id="cell-insp-align-h">
+                                    <option value="STRETCH"${(wa.horizontal || "STRETCH") === "STRETCH" ? " selected" : ""}>STRETCH</option>
+                                    <option value="LEFT"${wa.horizontal === "LEFT" ? " selected" : ""}>LEFT</option>
+                                    <option value="CENTER"${wa.horizontal === "CENTER" ? " selected" : ""}>CENTER</option>
+                                    <option value="RIGHT"${wa.horizontal === "RIGHT" ? " selected" : ""}>RIGHT</option>
+                                </select>
+                            </label>
+                            <label class="form-field">
+                                <span>Vertical Align</span>
+                                <select id="cell-insp-align-v">
+                                    <option value="MIDDLE"${(wa.vertical || "MIDDLE") === "MIDDLE" ? " selected" : ""}>MIDDLE</option>
+                                    <option value="TOP"${wa.vertical === "TOP" ? " selected" : ""}>TOP</option>
+                                    <option value="BOTTOM"${wa.vertical === "BOTTOM" ? " selected" : ""}>BOTTOM</option>
+                                    <option value="STRETCH"${wa.vertical === "STRETCH" ? " selected" : ""}>STRETCH</option>
+                                </select>
+                            </label>
+                        </div>
+                        <div class="form-grid">
+                            <label class="form-field"><span>Tooltip</span><input id="cell-insp-widget-tooltip" type="text" value="${escapeHtmlLocal(w.tooltip || "")}"></label>
+                            <label class="form-field"><span>Widget ID</span><input id="cell-insp-widget-id" type="text" value="${escapeHtmlLocal(w.widgetId || "")}"></label>
+                        </div>
+                        <div class="form-grid">
+                            <label class="form-check"><input id="cell-insp-widget-vis" type="checkbox"${w.visible !== false ? " checked" : ""}><span>Visible</span></label>
+                            <label class="form-check"><input id="cell-insp-widget-hidelbl" type="checkbox"${wp.hideLabel ? " checked" : ""}><span>Hide inner label</span></label>
+                        </div>
                         <label class="form-field">
-                            <span>Horizontal Align</span>
-                            <select id="cell-insp-align-h">
-                                <option value="STRETCH"${(wa.horizontal || "STRETCH") === "STRETCH" ? " selected" : ""}>STRETCH</option>
-                                <option value="LEFT"${wa.horizontal === "LEFT" ? " selected" : ""}>LEFT</option>
-                                <option value="CENTER"${wa.horizontal === "CENTER" ? " selected" : ""}>CENTER</option>
-                                <option value="RIGHT"${wa.horizontal === "RIGHT" ? " selected" : ""}>RIGHT</option>
-                            </select>
-                        </label>
-                        <label class="form-field">
-                            <span>Vertical Align</span>
-                            <select id="cell-insp-align-v">
-                                <option value="MIDDLE"${(wa.vertical || "MIDDLE") === "MIDDLE" ? " selected" : ""}>MIDDLE</option>
-                                <option value="TOP"${wa.vertical === "TOP" ? " selected" : ""}>TOP</option>
-                                <option value="BOTTOM"${wa.vertical === "BOTTOM" ? " selected" : ""}>BOTTOM</option>
-                                <option value="STRETCH"${wa.vertical === "STRETCH" ? " selected" : ""}>STRETCH</option>
-                            </select>
+                            <span>Properties JSON</span>
+                            <textarea id="cell-insp-widget-props" class="spec-textarea" rows="3" spellcheck="false">${escapeHtmlLocal(JSON.stringify(wp))}</textarea>
                         </label>
                     </div>
-                    <div class="form-grid">
-                        <label class="form-field"><span>Tooltip</span><input id="cell-insp-widget-tooltip" type="text" value="${escapeHtmlLocal(w.tooltip || "")}"></label>
-                        <label class="form-field"><span>Widget ID</span><input id="cell-insp-widget-id" type="text" value="${escapeHtmlLocal(w.widgetId || "")}"></label>
-                    </div>
-                    <div class="form-grid">
-                        <label class="form-check"><input id="cell-insp-widget-vis" type="checkbox"${w.visible !== false ? " checked" : ""}><span>Visible</span></label>
-                        <label class="form-check"><input id="cell-insp-widget-hidelbl" type="checkbox"${wp.hideLabel ? " checked" : ""}><span>Hide inner label</span></label>
-                    </div>
-                    <label class="form-field">
-                        <span>Properties JSON</span>
-                        <textarea id="cell-insp-widget-props" class="spec-textarea" rows="2" spellcheck="false">${escapeHtmlLocal(JSON.stringify(wp))}</textarea>
-                    </label>
                 </details>
             </div>
-            <div id="cell-insp-subform-fields" class="${kind === "SUBFORM" ? "" : "hidden"}">
+            <div id="cell-insp-subform-fields" class="form-insp-section-stack${kind === "SUBFORM" ? "" : " hidden"}">
                 <div class="form-grid">
                     <label class="form-field">
                         <span>Predefined Subform</span>
@@ -523,10 +624,12 @@ export class FormInspector {
 
                     <details id="cell-insp-subform-extra-pred-details" class="form-inspector-details${(sfLinkMode === "FOREIGN_KEY" || sfLinkMode === "FIELD_MAPPING") ? "" : " hidden"}"${sfLinkMode !== "PREDICATE" && sf.predicate ? " open" : ""}>
                         <summary>Optional Additional Predicate Filter</summary>
-                        <label class="form-field" style="margin-top:6px;">
-                            <span>Extra Filter Predicate</span>
-                            <textarea id="cell-insp-subform-extra-predicate" class="spec-textarea" rows="2" spellcheck="false" placeholder="Optional extra filter, e.g. quantity > 1 && price <= $parent.budget">${escapeHtmlLocal(sfLinkMode !== "PREDICATE" ? (sf.predicate || "") : "")}</textarea>
-                        </label>
+                        <div class="form-details-body">
+                            <label class="form-field">
+                                <span>Extra Filter Predicate</span>
+                                <textarea id="cell-insp-subform-extra-predicate" class="spec-textarea" rows="2" spellcheck="false" placeholder="Optional extra filter, e.g. quantity > 1 && price <= $parent.budget">${escapeHtmlLocal(sfLinkMode !== "PREDICATE" ? (sf.predicate || "") : "")}</textarea>
+                            </label>
+                        </div>
                     </details>
 
                     <div class="form-subform-test-row">
@@ -535,8 +638,11 @@ export class FormInspector {
                     </div>
                 </div>
             </div>
-            <div class="modal-inline-actions">
-                <button id="cell-insp-apply-btn" type="button" class="btn btn-secondary">Apply Cell</button>
+            </div>
+            <div id="cell-insp-error" class="inline-status error form-insp-drawer-error hidden"></div>
+            <div class="form-insp-drawer-footer">
+                <span class="form-hint">Changes auto-apply while editing · Esc to close</span>
+                <button id="cell-insp-apply-btn" type="button" class="btn btn-primary">Apply &amp; Done</button>
             </div>
         `;
 
@@ -747,9 +853,19 @@ export class FormInspector {
             });
         };
 
+        const updateKindPill = () => {
+            const pill = document.getElementById("cell-insp-kind-pill");
+            if (!pill) return;
+            const curKind = kindSel?.value || "EMPTY";
+            pill.textContent = curKind === "WIDGET"
+                ? String(widgetTypeSel?.value || "TEXT_INPUT").toUpperCase()
+                : curKind;
+        };
+
         kindSel?.addEventListener("change", () => {
             setElementClass(document.getElementById("cell-insp-widget-fields"), "hidden", kindSel.value !== "WIDGET");
             setElementClass(document.getElementById("cell-insp-subform-fields"), "hidden", kindSel.value !== "SUBFORM");
+            updateKindPill();
             if (kindSel.value === "SUBFORM") {
                 void refreshSubformMetadata();
             } else if (kindSel.value === "EMPTY") {
@@ -810,7 +926,12 @@ export class FormInspector {
 
         widgetTypeSel?.addEventListener("change", () => {
             updateContextualSections();
+            updateKindPill();
             this.applyInspectorToDraft(r, c, { silent: true, rerenderInspector: false });
+        });
+
+        document.getElementById("cell-insp-close-btn")?.addEventListener("click", () => {
+            this.closeInspector({ restoreFocus: true });
         });
 
         document.getElementById("cell-insp-copy-btn")?.addEventListener("click", () => {
@@ -871,7 +992,10 @@ export class FormInspector {
         });
 
         document.getElementById("cell-insp-apply-btn")?.addEventListener("click", () => {
-            this.applyInspectorToDraft(r, c, { silent: false, rerenderInspector: true });
+            const ok = this.applyInspectorToDraft(r, c, { silent: false, rerenderInspector: false });
+            if (ok) {
+                this.closeInspector({ restoreFocus: true });
+            }
         });
     }
 
@@ -976,7 +1100,7 @@ export class FormInspector {
     buildSubformSpecFromInspector({ silent = true } = {}) {
         const subformId = (document.getElementById("cell-insp-subform-id")?.value || "").trim();
         if (!subformId) {
-            if (!silent) this.ctrl.designerEditor.setEditorError("Select a predefined form for the subform cell.");
+            if (!silent) this.setInspectorError("Select a predefined form for the subform cell.");
             return null;
         }
         const linkMode = String(document.getElementById("cell-insp-subform-link-mode")?.value || "NONE").trim().toUpperCase();
@@ -1020,7 +1144,7 @@ export class FormInspector {
         } else if (linkMode === "PREDICATE") {
             predicate = (document.getElementById("cell-insp-subform-predicate")?.value || "").trim() || null;
             if (!silent && !predicate) {
-                this.ctrl.designerEditor.setEditorError("Enter a restricting predicate expression.");
+                this.setInspectorError("Enter a restricting predicate expression.");
                 return null;
             }
         }
@@ -1107,15 +1231,15 @@ export class FormInspector {
     }
 
     applyInspectorToDraft(r, c, { silent = false, rerenderInspector = true } = {}) {
-        if (!silent) this.ctrl.designerEditor.setEditorError(null);
+        if (!silent) this.setInspectorError(null);
         const kind = document.getElementById("cell-insp-kind")?.value || "EMPTY";
         const rowSpan = Math.max(1, Number(document.getElementById("cell-insp-rowspan")?.value || 1));
         const colSpan = Math.max(1, Number(document.getElementById("cell-insp-colspan")?.value || 1));
         const d = this.ctrl.editorState.draft;
 
         if (r + rowSpan > d.rows.length || c + colSpan > d.columns.length) {
-            if (!silent) this.ctrl.designerEditor.setEditorError("Cell span exceeds current grid dimensions.");
-            return;
+            if (!silent) this.setInspectorError("Cell span exceeds current grid dimensions.");
+            return false;
         }
         for (const other of d.cells || []) {
             if (other.row === r && other.column === c) continue;
@@ -1124,8 +1248,8 @@ export class FormInspector {
             const overlapR = r < other.row + ors && r + rowSpan > other.row;
             const overlapC = c < other.column + ocs && c + colSpan > other.column;
             if (overlapR && overlapC) {
-                if (!silent) this.ctrl.designerEditor.setEditorError(`Cell span overlaps existing cell at (${other.row}, ${other.column}).`);
-                return;
+                if (!silent) this.setInspectorError(`Cell span overlaps existing cell at (${other.row}, ${other.column}).`);
+                return false;
             }
         }
 
@@ -1140,7 +1264,7 @@ export class FormInspector {
                 this.ctrl.designerCanvas.renderGridCanvas();
                 this.ctrl.designerCanvas.updateSelectionToolbar();
             }
-            return;
+            return true;
         }
 
         if (kind === "WIDGET") {
@@ -1157,8 +1281,8 @@ export class FormInspector {
                 const rawProps = (document.getElementById("cell-insp-widget-props")?.value || "").trim();
                 properties = rawProps ? JSON.parse(rawProps) : {};
             } catch (err) {
-                if (!silent) this.ctrl.designerEditor.setEditorError(`Invalid widget properties JSON: ${err.message}`);
-                return;
+                if (!silent) this.setInspectorError(`Invalid widget properties JSON: ${err.message}`);
+                return false;
             }
 
             // Merge structured contextual properties cleanly
@@ -1342,12 +1466,12 @@ export class FormInspector {
                 this.ctrl.designerCanvas.renderGridCanvas();
                 this.ctrl.designerCanvas.updateSelectionToolbar();
             }
-            return;
+            return true;
         }
 
         const subformSpec = this.buildSubformSpecFromInspector({ silent });
         if (!subformSpec) {
-            return;
+            return false;
         }
         if (!silent) this.ctrl.designerEditor.pushUndoSnapshot();
         const cell = {
@@ -1365,5 +1489,6 @@ export class FormInspector {
             this.ctrl.designerCanvas.renderGridCanvas();
             this.ctrl.designerCanvas.updateSelectionToolbar();
         }
+        return true;
     }
 }

@@ -176,11 +176,14 @@ class FormsIntegrationAndPlaywrightTest {
             page.locator("#form-editor-title-input").fill("Contact Card");
             page.locator("#form-editor-rem-row-btn").click();
             page.locator("#form-editor-rem-col-btn").click();
+            page.locator("#form-editor-properties-btn").click();
+            assertThat(page.locator("#form-editor-inspector-drawer")).isVisible();
             page.locator("#cell-insp-kind").selectOption("WIDGET");
             page.locator("#cell-insp-widget-type").selectOption("TEXT_INPUT");
             page.locator("#cell-insp-widget-label").fill("Owner Email");
             page.locator("#cell-insp-widget-field").fill("ownerEmail");
             page.locator("#cell-insp-apply-btn").click();
+            assertThat(page.locator("#form-editor-inspector-drawer")).not().isVisible();
             page.locator("#form-editor-submit-btn").click();
 
             assertThat(page.locator("#form-editor-panel")).not().isVisible();
@@ -242,9 +245,12 @@ class FormsIntegrationAndPlaywrightTest {
             cellLast0.click();
             cellLast1.click(new Locator.ClickOptions().setModifiers(List.of(KeyboardModifier.SHIFT)));
             page.locator("#form-editor-merge-btn").click();
+            page.locator("#form-editor-properties-btn").click();
+            assertThat(page.locator("#form-editor-inspector-drawer")).isVisible();
             page.locator("#cell-insp-kind").selectOption("SUBFORM");
             page.locator("#cell-insp-subform-id").selectOption("contact-card");
             page.locator("#cell-insp-apply-btn").click();
+            assertThat(page.locator("#form-editor-inspector-drawer")).not().isVisible();
             page.locator("#form-editor-submit-btn").click();
 
             Locator invCardNav = page.locator("#forms-nav .nav-item[data-nav-key=\"forms:inventory-card\"]");
@@ -451,10 +457,13 @@ class FormsIntegrationAndPlaywrightTest {
             int formulaRow = rowCountBefore - 1;
             page.locator("#form-editor-grid-canvas .form-design-cell[data-row=\"" + formulaRow + "\"][data-col=\"0\"]").click();
             page.locator("#form-editor-palette button[data-palette-widget=\"COMPUTED\"]").click();
+            page.locator("#form-editor-grid-canvas .form-design-cell[data-row=\"" + formulaRow + "\"][data-col=\"0\"]").dblclick();
+            assertThat(page.locator("#form-editor-inspector-drawer")).isVisible();
             page.locator("#cell-insp-widget-label").fill("Total Line Qty");
             page.locator("#cell-insp-formula").fill("SUBFORM_SUM('orderitems-subform', 'quantity')");
             page.locator("#cell-insp-fmt").selectOption("number");
             page.locator("#cell-insp-apply-btn").click();
+            assertThat(page.locator("#form-editor-inspector-drawer")).not().isVisible();
 
             // Place a BADGE in adjacent cell, then verify Undo removes it and Redo restores it
             page.locator("#form-editor-grid-canvas .form-design-cell[data-row=\"" + formulaRow + "\"][data-col=\"1\"]").click();
@@ -701,13 +710,15 @@ class FormsIntegrationAndPlaywrightTest {
             // Configure custom STATIC lookup on cell (1,0) via Designer Cell Inspector & Test Lookup
             page.locator("header.toolbar #edit-form-btn").click();
             assertThat(page.locator("#form-editor-panel")).isVisible();
-            page.locator("#form-editor-grid-canvas .form-design-cell[data-row=\"1\"][data-col=\"0\"]").click();
+            page.locator("#form-editor-grid-canvas .form-design-cell[data-row=\"1\"][data-col=\"0\"] .form-cell-edit-btn").click();
+            assertThat(page.locator("#form-editor-inspector-drawer")).isVisible();
             page.locator("#cell-insp-lookup-details > summary").click();
             page.locator("#cell-insp-lookup-mode").selectOption("STATIC");
             page.locator("#cell-insp-lookup-static").fill("Active:Active Stock\nReview:Needs Review");
             page.locator("#cell-insp-lookup-test-btn").click();
             assertThat(page.locator("#cell-insp-lookup-preview")).containsText("2 option(s)");
             page.locator("#cell-insp-apply-btn").click();
+            assertThat(page.locator("#form-editor-inspector-drawer")).not().isVisible();
             page.locator("#form-editor-submit-btn").click();
             assertThat(page.locator("#form-editor-panel")).not().isVisible();
 
@@ -1012,8 +1023,10 @@ class FormsIntegrationAndPlaywrightTest {
             assertThat(page.locator("#form-editor-palette button[data-related-table=\"OrderItems\"]")).isVisible();
             assertThat(page.locator("#form-editor-palette button[data-referenced-table=\"Locations\"]")).isVisible();
 
-            // Embed OrderItems (FK mode), verify inspector controls, switch to FIELD_MAPPING, then PREDICATE + Test
+            // Embed OrderItems (FK mode), open inspector via edge tab, switch to FIELD_MAPPING, then PREDICATE + Test
             page.locator("#form-editor-palette button[data-related-table=\"OrderItems\"]").click();
+            page.locator("#form-editor-inspector-edge-tab").click();
+            assertThat(page.locator("#form-editor-inspector-drawer")).isVisible();
             assertThat(page.locator("#cell-insp-subform-link-mode")).hasValue("FOREIGN_KEY");
             assertThat(page.locator("#cell-insp-subform-fk-summary")).containsText("OrderItems");
 
@@ -1027,6 +1040,7 @@ class FormsIntegrationAndPlaywrightTest {
             assertThat(page.locator("#cell-insp-subform-test-result")).containsText("Matched 1 row(s)");
 
             page.locator("#cell-insp-apply-btn").click();
+            assertThat(page.locator("#form-editor-inspector-drawer")).not().isVisible();
             page.locator("#form-editor-submit-btn").click();
             assertThat(page.locator("#form-editor-panel")).not().isVisible();
             assertThat(page.locator("#form-runtime-view .form-subform-link-badge")).containsText("Where:");
@@ -1144,6 +1158,153 @@ class FormsIntegrationAndPlaywrightTest {
             page.locator("#form-runtime-view button:has-text(\"Fetch Server Quote\")").click();
             assertThat(page.locator("#form-action-result")).isVisible();
             assertThat(page.locator("#form-action-result")).containsText("SKU-1001");
+
+            assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+        }
+    }
+
+    @Test
+    void cellInspectorSlideOverDrawerLayoutAndNonCutoff(@TempDir Path tempDir) throws Exception {
+        CellConfig config = new CellConfig("drawer-layout-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (CellEngineServer server = new CellEngineServer(config);
+             BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1280, 860))) {
+            server.start();
+            String baseUrl = "http://127.0.0.1:" + server.getActualPort();
+
+            Page page = context.newPage();
+            List<String> pageErrors = new ArrayList<>();
+            page.onPageError(err -> pageErrors.add("pageerror: " + err));
+            page.onConsoleMessage(msg -> {
+                if ("error".equals(msg.type())) {
+                    pageErrors.add("console.error: " + msg.text());
+                }
+            });
+
+            page.navigate(baseUrl + "/");
+            page.locator("#forms-nav .nav-item[data-nav-key=\"forms:inventory-manager-cb\"]").click();
+            assertThat(page.locator("#form-runtime-view")).isVisible();
+            page.locator("header.toolbar #edit-form-btn").click();
+            assertThat(page.locator("#form-editor-panel")).isVisible();
+
+            // Drawer starts closed; edge tab visible; canvas spans full subpanel width
+            Locator drawer = page.locator("#form-editor-inspector-drawer");
+            Locator edgeTab = page.locator("#form-editor-inspector-edge-tab");
+            assertThat(drawer).not().isVisible();
+            assertThat(edgeTab).isVisible();
+
+            BoundingBox subpanelBox = page.locator("#form-editor-visual-pane > .subpanel").nth(1).boundingBox();
+            BoundingBox canvasPaneBox = page.locator(".form-editor-canvas-pane").boundingBox();
+            assertNotNull(subpanelBox);
+            assertNotNull(canvasPaneBox);
+            assertTrue(canvasPaneBox.width > subpanelBox.width * 0.90,
+                    "Expected full-width canvas pane (>90% of subpanel), got " + canvasPaneBox.width + " / " + subpanelBox.width);
+
+            // Single-click updates selection & edge tab cell badge without opening drawer
+            Locator targetWidgetCell = page.locator("#form-editor-grid-canvas .form-design-cell.is-widget").nth(1);
+            String rowAttr = targetWidgetCell.getAttribute("data-row");
+            String colAttr = targetWidgetCell.getAttribute("data-col");
+            assertNotNull(rowAttr);
+            assertNotNull(colAttr);
+            targetWidgetCell.click();
+            String expectedRef = page.locator("#form-editor-sel-badge").innerText().split(":")[0].trim();
+            assertThat(page.locator("#form-editor-inspector-edge-cell")).hasText(expectedRef);
+            assertThat(drawer).not().isVisible();
+
+            // Double-click widget cell slides drawer in from the right
+            targetWidgetCell.dblclick();
+            assertThat(drawer).isVisible();
+            assertThat(drawer).hasClass(java.util.regex.Pattern.compile(".*\\bis-open\\b.*"));
+            assertThat(edgeTab).not().isVisible();
+
+            page.waitForFunction("() => {"
+                    + "const d = document.getElementById('form-editor-inspector-drawer');"
+                    + "const w = document.querySelector('.form-editor-body-wrap');"
+                    + "if (!d || !w || !d.classList.contains('is-open')) return false;"
+                    + "return Math.abs(d.getBoundingClientRect().right - w.getBoundingClientRect().right) < 2;"
+                    + "}");
+
+            BoundingBox wrapBox = page.locator(".form-editor-body-wrap").boundingBox();
+            BoundingBox drawerBox = drawer.boundingBox();
+            assertNotNull(wrapBox);
+            assertNotNull(drawerBox);
+            assertTrue(Math.abs((drawerBox.x + drawerBox.width) - (wrapBox.x + wrapBox.width)) < 2.0,
+                    "Expected drawer flush with right edge of body wrap");
+            assertTrue(drawerBox.width >= 540.0, "Expected generous drawer width >= 540px, got " + drawerBox.width);
+
+            // Expand Validation Constraints and Conditional Rules -> verify no clipping or horizontal overflow
+            page.locator("#cell-insp-validation-details > summary").click();
+            page.locator("#cell-insp-conditional-details > summary").click();
+
+            List<String> valControlIds = List.of(
+                    "cell-insp-val-minlen", "cell-insp-val-maxlen", "cell-insp-val-customtype",
+                    "cell-insp-val-min", "cell-insp-val-max", "cell-insp-val-step",
+                    "cell-insp-val-pattern", "cell-insp-val-msg"
+            );
+            for (String id : valControlIds) {
+                BoundingBox box = page.locator("#" + id).boundingBox();
+                assertNotNull(box, "Missing bounding box for #" + id);
+                assertTrue(box.x >= drawerBox.x && (box.x + box.width) <= (drawerBox.x + drawerBox.width + 0.5),
+                        "Control #" + id + " clips outside drawer: " + box.x + ".." + (box.x + box.width)
+                                + " vs drawer " + drawerBox.x + ".." + (drawerBox.x + drawerBox.width));
+                if (!id.equals("cell-insp-val-pattern") && !id.equals("cell-insp-val-msg")) {
+                    assertTrue(box.width >= 140.0, "Expected 3-col validation control #" + id + " width >= 140px, got " + box.width);
+                }
+            }
+
+            List<String> condControlIds = List.of("cell-insp-cond-visible", "cell-insp-cond-ro", "cell-insp-cond-req");
+            for (String id : condControlIds) {
+                BoundingBox box = page.locator("#" + id).boundingBox();
+                assertNotNull(box, "Missing bounding box for #" + id);
+                assertTrue(box.x >= drawerBox.x && (box.x + box.width) <= (drawerBox.x + drawerBox.width + 0.5),
+                        "Control #" + id + " clips outside drawer");
+                assertTrue(box.width >= 400.0, "Expected full-width conditional rule #" + id + " width >= 400px, got " + box.width);
+            }
+
+            Object hasOverflow = page.evaluate("() => {"
+                    + "const body = document.querySelector('.form-insp-drawer-body');"
+                    + "const val = document.getElementById('cell-insp-validation-details');"
+                    + "const cond = document.getElementById('cell-insp-conditional-details');"
+                    + "return (body.scrollWidth > body.clientWidth)"
+                    + " || (val.scrollWidth > val.clientWidth)"
+                    + " || (cond.scrollWidth > cond.clientWidth);"
+                    + "}");
+            assertEquals(Boolean.FALSE, hasOverflow, "Expected zero horizontal overflow in drawer body and property sections");
+
+            // Fill validation + conditional rule and click Apply & Done -> drawer closes, canvas shows ⚡ badge
+            page.locator("#cell-insp-val-min").fill("1");
+            page.locator("#cell-insp-cond-visible").fill("stock > 0");
+            page.locator("#cell-insp-apply-btn").click();
+            assertThat(drawer).not().isVisible();
+            assertThat(edgeTab).isVisible();
+            assertThat(page.locator("#form-editor-grid-canvas .form-design-cell[data-row=\"" + rowAttr + "\"][data-col=\"" + colAttr + "\"]"))
+                    .containsText("⚡");
+
+            // Escape with focus inside input closes drawer while keeping form editor open
+            page.locator("#form-editor-properties-btn").click();
+            assertThat(drawer).isVisible();
+            page.locator("#cell-insp-widget-label").focus();
+            page.keyboard().press("Escape");
+            assertThat(drawer).not().isVisible();
+            assertThat(page.locator("#form-editor-panel")).isVisible();
+
+            // Header close button (✕) closes drawer
+            page.locator("#form-editor-properties-btn").click();
+            assertThat(drawer).isVisible();
+            page.locator("#cell-insp-close-btn").click();
+            assertThat(drawer).not().isVisible();
+
+            // Clicking exposed left side of backdrop closes drawer
+            page.locator("#form-editor-properties-btn").click();
+            assertThat(drawer).isVisible();
+            page.locator("#form-editor-inspector-backdrop").click(new Locator.ClickOptions().setPosition(16, 100));
+            assertThat(drawer).not().isVisible();
+
+            // Switching to Live Preview closes drawer and hides edge tab
+            page.locator("#form-editor-properties-btn").click();
+            assertThat(drawer).isVisible();
+            page.locator("#form-editor-mode-preview-btn").click();
+            assertThat(drawer).not().isVisible();
+            assertThat(edgeTab).not().isVisible();
 
             assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
         }

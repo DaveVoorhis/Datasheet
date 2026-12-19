@@ -30,7 +30,11 @@ public record FormRow(
                 validatePositiveFinite("Row height", height);
             }
         } else if (height == null) {
-            height = unit == FormSizeUnit.FR ? 1.0 : 36.0;
+            height = switch (unit) {
+                case FR -> 1.0;
+                case PERCENT -> 10.0;
+                default -> 36.0;
+            };
         } else {
             validatePositiveFinite("Row height", height);
         }

@@ -22,9 +22,11 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 /**
  * Projects Git repositories as virtual relational tables ("Git-as-a-Database") using JGit.
@@ -34,6 +36,9 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 @Slf4j
 public class GitRepositoryManager implements AutoCloseable {
+
+    private static final Pattern SAFE_REPO_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
+    private static final int MAX_TEXT_PREVIEW_BYTES = 2 * 1024 * 1024;
 
     private final Map<String, Path> repoPaths = new ConcurrentHashMap<>();
 
@@ -55,6 +60,9 @@ public class GitRepositoryManager implements AutoCloseable {
         if (cleanOld.isBlank() || cleanNew.isBlank()) {
             throw new IllegalArgumentException("Git repository name must not be blank");
         }
+        if (!SAFE_REPO_NAME.matcher(cleanNew).matches() || cleanNew.contains("..")) {
+            throw new IllegalArgumentException("Invalid Git repository name: " + newName);
+        }
         String actualOld = repoPaths.keySet().stream()
                 .filter(k -> k.equalsIgnoreCase(cleanOld))
                 .findFirst()
@@ -72,6 +80,9 @@ public class GitRepositoryManager implements AutoCloseable {
             Path managedRoot = managedReposDir.toAbsolutePath().normalize();
             if (currentPath.startsWith(managedRoot)) {
                 Path candidate = managedRoot.resolve(cleanNew).normalize();
+                if (!candidate.startsWith(managedRoot)) {
+                    throw new IllegalArgumentException("Invalid target Git repository path: " + newName);
+                }
                 if (!candidate.equals(currentPath)) {
                     if (Files.exists(candidate)) {
                         throw new IllegalArgumentException("Target Git repository directory already exists: " + candidate);
@@ -92,7 +103,7 @@ public class GitRepositoryManager implements AutoCloseable {
             return "";
         }
         String trimmed = name.trim();
-        return trimmed.toLowerCase().startsWith("git:")
+        return trimmed.toLowerCase(Locale.ROOT).startsWith("git:")
                 ? trimmed.substring("git:".length()).trim()
                 : trimmed;
     }
@@ -109,14 +120,14 @@ public class GitRepositoryManager implements AutoCloseable {
         repoPaths.clear();
     }
 
-    public Optional<String> getHeadCommitHash(String repoName) throws IOException {
+    public synchronized Optional<String> getHeadCommitHash(String repoName) throws IOException {
         try (Git git = openGit(repoName)) {
             ObjectId head = git.getRepository().resolve(Constants.HEAD);
             return head == null ? Optional.empty() : Optional.of(head.getName());
         }
     }
 
-    public Optional<String> resolveCommitHash(String repoName, String refOrHash) throws IOException {
+    public synchronized Optional<String> resolveCommitHash(String repoName, String refOrHash) throws IOException {
         try (Git git = openGit(repoName)) {
             Repository repo = git.getRepository();
             String target = (refOrHash == null || refOrHash.isBlank()) ? Constants.HEAD : refOrHash.trim();
@@ -130,7 +141,7 @@ public class GitRepositoryManager implements AutoCloseable {
         }
     }
 
-    public QueryResult listCommits(String repoName, int limit) throws IOException, GitAPIException {
+    public synchronized QueryResult listCommits(String repoName, int limit) throws IOException, GitAPIException {
         List<String> columns = List.of("commit_hash", "short_hash", "author", "timestamp", "message");
         List<Map<String, Object>> rows = new ArrayList<>();
 
@@ -154,7 +165,7 @@ public class GitRepositoryManager implements AutoCloseable {
         return new QueryResult(columns, rows);
     }
 
-    public QueryResult listBranches(String repoName) throws IOException, GitAPIException {
+    public synchronized QueryResult listBranches(String repoName) throws IOException, GitAPIException {
         List<String> columns = List.of("branch", "commit_hash");
         List<Map<String, Object>> rows = new ArrayList<>();
 
@@ -170,7 +181,7 @@ public class GitRepositoryManager implements AutoCloseable {
         return new QueryResult(columns, rows);
     }
 
-    public QueryResult listFiles(String repoName, String refOrHash) throws IOException {
+    public synchronized QueryResult listFiles(String repoName, String refOrHash) throws IOException {
         List<String> columns = List.of("path", "commit_hash", "size_bytes", "content");
         List<Map<String, Object>> rows = new ArrayList<>();
 
@@ -192,12 +203,21 @@ public class GitRepositoryManager implements AutoCloseable {
                         String path = treeWalk.getPathString();
                         ObjectId blobId = treeWalk.getObjectId(0);
                         ObjectLoader loader = repo.open(blobId);
-                        byte[] bytes = loader.getBytes();
+                        long size = loader.getSize();
                         Map<String, Object> row = new LinkedHashMap<>();
                         row.put("path", path);
                         row.put("commit_hash", commit.getName());
-                        row.put("size_bytes", bytes.length);
-                        row.put("content", new String(bytes, StandardCharsets.UTF_8));
+                        row.put("size_bytes", size);
+                        if (size > MAX_TEXT_PREVIEW_BYTES) {
+                            row.put("content", "[binary or large file omitted: " + size + " bytes]");
+                        } else {
+                            byte[] bytes = loader.getBytes();
+                            if (looksBinary(bytes)) {
+                                row.put("content", "[binary file omitted: " + bytes.length + " bytes]");
+                            } else {
+                                row.put("content", new String(bytes, StandardCharsets.UTF_8));
+                            }
+                        }
                         rows.add(row);
                     }
                 }
@@ -206,11 +226,21 @@ public class GitRepositoryManager implements AutoCloseable {
         return new QueryResult(columns, rows);
     }
 
+    private static boolean looksBinary(byte[] bytes) {
+        int probe = Math.min(bytes.length, 4096);
+        for (int i = 0; i < probe; i++) {
+            if (bytes[i] == 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * Returns raw file contents for every blob at {@code refOrHash} (or {@code HEAD} if null/blank),
      * preserving exact binary payloads such as pre-built {@code .jar} artifacts.
      */
-    public Map<String, byte[]> listFileEntries(String repoName, String refOrHash) throws IOException {
+    public synchronized Map<String, byte[]> listFileEntries(String repoName, String refOrHash) throws IOException {
         Map<String, byte[]> entries = new LinkedHashMap<>();
         try (Git git = openGit(repoName)) {
             Repository repo = git.getRepository();
@@ -238,7 +268,7 @@ public class GitRepositoryManager implements AutoCloseable {
     /**
      * Reads raw bytes of a file at a given branch/ref/commit hash.
      */
-    public Optional<byte[]> readFileBytes(String repoName, String refOrHash, String relativePath) throws IOException {
+    public synchronized Optional<byte[]> readFileBytes(String repoName, String refOrHash, String relativePath) throws IOException {
         String sanitized = normalizeRelativePath(relativePath);
         try (Git git = openGit(repoName)) {
             Repository repo = git.getRepository();
@@ -302,39 +332,77 @@ public class GitRepositoryManager implements AutoCloseable {
         if (files == null || files.isEmpty()) {
             throw new IllegalArgumentException("At least one file must be provided");
         }
-        Path repoDir = requireRepoPath(repoName);
+        Path repoDir = requireRepoPath(repoName).toAbsolutePath().normalize();
         List<String> sanitizedPaths = new ArrayList<>();
-        for (Map.Entry<String, String> entry : files.entrySet()) {
-            String sanitized = normalizeRelativePath(entry.getKey());
-            Path targetFile = repoDir.resolve(sanitized).normalize();
-            if (!targetFile.startsWith(repoDir.normalize())) {
-                throw new IllegalArgumentException("Path traversal rejected: " + entry.getKey());
+        Map<String, byte[]> previousContents = new LinkedHashMap<>();
+        try {
+            for (Map.Entry<String, String> entry : files.entrySet()) {
+                String sanitized = normalizeRelativePath(entry.getKey());
+                Path targetFile = repoDir.resolve(sanitized).normalize();
+                if (!targetFile.startsWith(repoDir)) {
+                    throw new IllegalArgumentException("Path traversal rejected: " + entry.getKey());
+                }
+                if (Files.exists(targetFile)) {
+                    previousContents.put(sanitized, Files.readAllBytes(targetFile));
+                } else {
+                    previousContents.put(sanitized, null);
+                }
+                if (targetFile.getParent() != null) {
+                    Files.createDirectories(targetFile.getParent());
+                }
+                Files.writeString(targetFile, entry.getValue() == null ? "" : entry.getValue(), StandardCharsets.UTF_8);
+                sanitizedPaths.add(sanitized);
             }
-            if (targetFile.getParent() != null) {
-                Files.createDirectories(targetFile.getParent());
-            }
-            Files.writeString(targetFile, entry.getValue() == null ? "" : entry.getValue(), StandardCharsets.UTF_8);
-            sanitizedPaths.add(sanitized);
-        }
 
-        try (Git git = openGit(repoName)) {
-            var addCmd = git.add();
-            for (String p : sanitizedPaths) {
-                addCmd.addFilepattern(p);
+            try (Git git = openGit(repoName)) {
+                var addCmd = git.add();
+                for (String p : sanitizedPaths) {
+                    addCmd.addFilepattern(p);
+                }
+                addCmd.call();
+                String msg = (commitMessage == null || commitMessage.isBlank())
+                        ? "Update " + String.join(", ", sanitizedPaths) + " via Datasheet Grid"
+                        : commitMessage;
+                String author = (authorName == null || authorName.isBlank()) ? "Datasheet User" : authorName;
+                String email = (authorEmail == null || authorEmail.isBlank()) ? "user@datasheet.local" : authorEmail;
+                RevCommit commit = git.commit()
+                        .setMessage(msg)
+                        .setAuthor(author, email)
+                        .setCommitter(author, email)
+                        .call();
+                log.info("Committed {} to repo '{}' -> {}", sanitizedPaths, repoName, commit.getName());
+                return commit.getName();
             }
-            addCmd.call();
-            String msg = (commitMessage == null || commitMessage.isBlank())
-                    ? "Update " + String.join(", ", sanitizedPaths) + " via Datasheet Grid"
-                    : commitMessage;
-            String author = (authorName == null || authorName.isBlank()) ? "Datasheet User" : authorName;
-            String email = (authorEmail == null || authorEmail.isBlank()) ? "user@datasheet.local" : authorEmail;
-            RevCommit commit = git.commit()
-                    .setMessage(msg)
-                    .setAuthor(author, email)
-                    .setCommitter(author, email)
-                    .call();
-            log.info("Committed {} to repo '{}' -> {}", sanitizedPaths, repoName, commit.getName());
-            return commit.getName();
+        } catch (IOException | GitAPIException | RuntimeException e) {
+            restoreWorkingTreeAndIndex(repoName, repoDir, previousContents);
+            throw e;
+        }
+    }
+
+    private void restoreWorkingTreeAndIndex(String repoName, Path repoDir, Map<String, byte[]> previousContents) {
+        for (Map.Entry<String, byte[]> prev : previousContents.entrySet()) {
+            Path targetFile = repoDir.resolve(prev.getKey()).normalize();
+            try {
+                if (prev.getValue() == null) {
+                    Files.deleteIfExists(targetFile);
+                } else {
+                    if (targetFile.getParent() != null) {
+                        Files.createDirectories(targetFile.getParent());
+                    }
+                    Files.write(targetFile, prev.getValue());
+                }
+            } catch (IOException ignored) {
+            }
+        }
+        try (Git git = openGit(repoName)) {
+            if (git.getRepository().resolve(Constants.HEAD) != null) {
+                var reset = git.reset();
+                for (String path : previousContents.keySet()) {
+                    reset.addPath(path);
+                }
+                reset.call();
+            }
+        } catch (Exception ignored) {
         }
     }
 
@@ -351,15 +419,20 @@ public class GitRepositoryManager implements AutoCloseable {
     }
 
     private static String normalizeRelativePath(String path) {
-        if (path == null || path.isBlank()) {
-            throw new IllegalArgumentException("File path must not be blank");
+        if (path == null || path.isBlank() || path.indexOf('\0') >= 0 || path.indexOf('\\') >= 0) {
+            throw new IllegalArgumentException("Invalid relative file path: " + path);
         }
         String trimmed = path.trim();
         while (trimmed.startsWith("/")) {
             trimmed = trimmed.substring(1);
         }
-        if (trimmed.isBlank() || trimmed.contains("..")) {
-            throw new IllegalArgumentException("Invalid relative file path: " + path);
+        if (trimmed.isBlank()) {
+            throw new IllegalArgumentException("File path must not be blank");
+        }
+        for (String segment : trimmed.split("/", -1)) {
+            if (segment.isEmpty() || ".".equals(segment) || "..".equals(segment) || ".git".equalsIgnoreCase(segment)) {
+                throw new IllegalArgumentException("Invalid relative file path: " + path);
+            }
         }
         return trimmed;
     }

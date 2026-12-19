@@ -1,51 +1,45 @@
 package org.reldb.datasheet.cell.engine.rest;
 
 import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.cell.engine.util.AbstractNamedCatalog;
 
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Thread-safe catalog of external RESTful APIs linked as virtual Datasheet datasources.
  */
 @Slf4j
-public class RestDatasourceCatalog {
+public class RestDatasourceCatalog extends AbstractNamedCatalog<RestDatasourceConfig> {
 
-    private final Map<String, RestDatasourceConfig> configs = new ConcurrentHashMap<>();
+    @Override
+    protected String idOf(RestDatasourceConfig item) {
+        return item.id();
+    }
 
+    @Override
+    protected String normalizeRawId(String rawId) {
+        return normalizeId(rawId);
+    }
+
+    @Override
+    protected String entityLabel() {
+        return "REST datasource";
+    }
+
+    @Override
     public RestDatasourceConfig register(RestDatasourceConfig config) {
-        configs.put(config.id(), config);
+        RestDatasourceConfig saved = super.register(config);
         log.info("Registered REST datasource '{}' -> {} ({} resource(s))",
-                config.id(), config.baseUrl(), config.resources().size());
-        return config;
+                saved.id(), saved.baseUrl(), saved.resources().size());
+        return saved;
     }
 
-    public boolean unregister(String id) {
-        return configs.remove(normalizeId(id)) != null;
-    }
-
-    public boolean contains(String id) {
-        String key = normalizeId(id);
-        return configs.keySet().stream().anyMatch(k -> k.equalsIgnoreCase(key));
-    }
-
-    public synchronized RestDatasourceConfig rename(String oldId, String newId) {
-        String cleanOld = normalizeId(oldId);
+    public RestDatasourceConfig rename(String oldId, String newId) {
         String cleanNew = normalizeId(newId);
-        if (cleanOld.isBlank() || cleanNew.isBlank()) {
-            throw new IllegalArgumentException("REST datasource id must not be blank");
-        }
-        RestDatasourceConfig existing = get(cleanOld);
-        String actualOldKey = existing.id();
-        if (actualOldKey.equals(cleanNew)) {
-            return existing;
-        }
-        if (!actualOldKey.equalsIgnoreCase(cleanNew) && contains(cleanNew)) {
-            throw new IllegalArgumentException("REST datasource already exists: rest:" + cleanNew);
-        }
-        RestDatasourceConfig updated = new RestDatasourceConfig(
+        RestDatasourceConfig updated = rename(oldId, cleanNew, existing -> new RestDatasourceConfig(
                 cleanNew,
                 existing.baseUrl(),
                 existing.authType(),
@@ -54,41 +48,17 @@ public class RestDatasourceCatalog {
                 existing.defaultHeaders(),
                 existing.resources(),
                 existing.operations(),
-                existing.readOnly());
-        configs.remove(actualOldKey);
-        configs.put(cleanNew, updated);
-        log.info("Renamed REST datasource 'rest:{}' -> 'rest:{}'", actualOldKey, cleanNew);
+                existing.readOnly()));
+        log.info("Renamed REST datasource 'rest:{}' -> 'rest:{}'", normalizeId(oldId), updated.id());
         return updated;
     }
 
-    public void clear() {
-        configs.clear();
-    }
-
     public List<RestDatasourceConfig> listConfigs() {
-        return configs.values().stream()
-                .sorted((a, b) -> a.id().compareToIgnoreCase(b.id()))
-                .toList();
-    }
-
-    public RestDatasourceConfig get(String id) {
-        String key = normalizeId(id);
-        RestDatasourceConfig config = configs.get(key);
-        if (config == null) {
-            config = configs.values().stream()
-                    .filter(c -> c.id().equalsIgnoreCase(key))
-                    .findFirst()
-                    .orElse(null);
-        }
-        if (config == null) {
-            throw new IllegalArgumentException("Unknown REST datasource: " + id);
-        }
-        return config;
+        return listAll();
     }
 
     public List<Map<String, Object>> listSummaries() {
-        return configs.values().stream()
-                .sorted((a, b) -> a.id().compareToIgnoreCase(b.id()))
+        return listAll().stream()
                 .map(cfg -> {
                     Map<String, Object> summary = new LinkedHashMap<>();
                     summary.put("id", cfg.id());
@@ -113,11 +83,15 @@ public class RestDatasourceCatalog {
     }
 
     public static String normalizeId(String id) {
+        return normalizeIdStatic(id);
+    }
+
+    private static String normalizeIdStatic(String id) {
         if (id == null) {
             return "";
         }
         String trimmed = id.trim();
-        return trimmed.toLowerCase().startsWith("rest:")
+        return trimmed.toLowerCase(Locale.ROOT).startsWith("rest:")
                 ? trimmed.substring("rest:".length()).trim()
                 : trimmed;
     }

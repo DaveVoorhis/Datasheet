@@ -7,6 +7,8 @@ import org.reldb.datasheet.cell.sdk.CellContext;
 import org.reldb.datasheet.cell.sdk.CellPlugin;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
 
+import java.util.Locale;
+
 /**
  * Sample Cell Logic plugin from the Datasheet design specification.
  *
@@ -45,13 +47,22 @@ public class PriceGuardPlugin implements CellPlugin {
             } catch (NumberFormatException ex) {
                 return ActionResponse.reject("Price must be a valid number.");
             }
+            if (!Double.isFinite(newPrice)) {
+                return ActionResponse.reject("Price must be a finite number.");
+            }
             if (newPrice < 0) {
                 return ActionResponse.reject("Price cannot be negative.");
             }
             if (!event.getOldValue().isNull()) {
-                double oldPrice = event.getOldValue().asDouble();
-                if (oldPrice > 0 && newPrice > oldPrice * MAX_INCREASE_FACTOR) {
+                double oldPrice;
+                try {
+                    oldPrice = event.getOldValue().asDouble();
+                } catch (NumberFormatException ex) {
+                    return ActionResponse.approve();
+                }
+                if (Double.isFinite(oldPrice) && oldPrice > 0 && newPrice > oldPrice * MAX_INCREASE_FACTOR) {
                     return ActionResponse.reject(String.format(
+                            Locale.ROOT,
                             "Price increase exceeds 20%% limit (old: %.2f, proposed: %.2f).",
                             oldPrice, newPrice));
                 }

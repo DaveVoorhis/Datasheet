@@ -4,94 +4,56 @@ import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.engine.config.EnvPlaceholderResolver;
+import org.reldb.datasheet.cell.engine.util.AbstractNamedCatalog;
 
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Thread-safe catalog of CSV, plain text, and Excel spreadsheet file datasources ({@code file:<id>}).
  */
 @Slf4j
-public class FileDatasourceCatalog {
-
-    private final Map<String, FileDatasourceConfig> configs = new ConcurrentHashMap<>();
+public class FileDatasourceCatalog extends AbstractNamedCatalog<FileDatasourceConfig> {
 
     @Getter
     @Setter
     private volatile Path baseDir = Path.of(".").toAbsolutePath().normalize();
 
+    @Override
+    protected String idOf(FileDatasourceConfig item) {
+        return item.id();
+    }
+
+    @Override
+    protected String normalizeRawId(String rawId) {
+        return normalizeId(rawId);
+    }
+
+    @Override
+    protected String entityLabel() {
+        return "file datasource";
+    }
+
+    @Override
     public FileDatasourceConfig register(FileDatasourceConfig config) {
-        configs.put(config.id(), config);
+        FileDatasourceConfig saved = super.register(config);
         log.info("Registered file datasource 'file:{}' -> {} (format={}, readOnly={})",
-                config.id(), config.filePath(), config.effectiveFormat(), config.readOnly());
-        return config;
+                saved.id(), saved.filePath(), saved.effectiveFormat(), saved.readOnly());
+        return saved;
     }
 
-    public boolean unregister(String id) {
-        String key = normalizeId(id);
-        if (configs.remove(key) != null) {
-            return true;
-        }
-        String existingKey = configs.keySet().stream()
-                .filter(k -> k.equalsIgnoreCase(key))
-                .findFirst()
-                .orElse(null);
-        return existingKey != null && configs.remove(existingKey) != null;
-    }
-
-    public boolean contains(String id) {
-        String key = normalizeId(id);
-        return !key.isBlank() && configs.keySet().stream().anyMatch(k -> k.equalsIgnoreCase(key));
-    }
-
-    public FileDatasourceConfig get(String id) {
-        String key = normalizeId(id);
-        FileDatasourceConfig config = configs.get(key);
-        if (config == null) {
-            config = configs.values().stream()
-                    .filter(c -> c.id().equalsIgnoreCase(key))
-                    .findFirst()
-                    .orElse(null);
-        }
-        if (config == null) {
-            throw new IllegalArgumentException("Unknown file datasource: " + id);
-        }
-        return config;
-    }
-
-    public synchronized FileDatasourceConfig rename(String oldId, String newId) {
-        String cleanOld = normalizeId(oldId);
+    public FileDatasourceConfig rename(String oldId, String newId) {
         String cleanNew = normalizeId(newId);
-        if (cleanOld.isBlank() || cleanNew.isBlank()) {
-            throw new IllegalArgumentException("File datasource id must not be blank");
-        }
-        FileDatasourceConfig existing = get(cleanOld);
-        String actualOldKey = existing.id();
-        if (actualOldKey.equals(cleanNew)) {
-            return existing;
-        }
-        if (!actualOldKey.equalsIgnoreCase(cleanNew) && contains(cleanNew)) {
-            throw new IllegalArgumentException("File datasource already exists: file:" + cleanNew);
-        }
-        FileDatasourceConfig updated = existing.withId(cleanNew);
-        configs.remove(actualOldKey);
-        configs.put(cleanNew, updated);
-        log.info("Renamed file datasource 'file:{}' -> 'file:{}'", actualOldKey, cleanNew);
+        FileDatasourceConfig updated = rename(oldId, cleanNew, existing -> existing.withId(cleanNew));
+        log.info("Renamed file datasource 'file:{}' -> 'file:{}'", normalizeId(oldId), updated.id());
         return updated;
     }
 
-    public void clear() {
-        configs.clear();
-    }
-
     public List<FileDatasourceConfig> listConfigs() {
-        return configs.values().stream()
-                .sorted((a, b) -> a.id().compareToIgnoreCase(b.id()))
-                .toList();
+        return listAll();
     }
 
     public Path resolveFilePath(FileDatasourceConfig cfg) {
@@ -163,6 +125,10 @@ public class FileDatasourceCatalog {
     }
 
     public static String normalizeId(String id) {
+        return normalizeIdStatic(id);
+    }
+
+    private static String normalizeIdStatic(String id) {
         if (id == null) {
             return "";
         }

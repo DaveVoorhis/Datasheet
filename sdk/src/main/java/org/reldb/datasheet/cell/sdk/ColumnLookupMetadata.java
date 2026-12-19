@@ -5,6 +5,9 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -33,8 +36,8 @@ public record ColumnLookupMetadata(
 
     @JsonCreator
     public ColumnLookupMetadata {
-        displayColumns = displayColumns == null ? List.of() : List.copyOf(displayColumns);
-        columnMappings = columnMappings == null ? Map.of() : Map.copyOf(columnMappings);
-        staticOptions = staticOptions == null ? List.of() : List.copyOf(staticOptions);
+        displayColumns = displayColumns == null ? List.of() : Collections.unmodifiableList(new ArrayList<>(displayColumns));
+        columnMappings = columnMappings == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(columnMappings));
+        staticOptions = staticOptions == null ? List.of() : Collections.unmodifiableList(new ArrayList<>(staticOptions));
     }
 }

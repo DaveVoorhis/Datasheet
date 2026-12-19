@@ -3,10 +3,12 @@ package org.reldb.datasheet.cell.engine.provider;
 import lombok.RequiredArgsConstructor;
 import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
+import org.reldb.datasheet.cell.engine.util.InMemoryGridQueryEngine;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -21,7 +23,7 @@ public class GitGridDataProvider implements GridDataProvider {
 
     @Override
     public boolean supportsDatasource(String datasourceId) {
-        if (datasourceId == null || !datasourceId.toLowerCase().startsWith("git:")) {
+        if (datasourceId == null || !datasourceId.toLowerCase(Locale.ROOT).startsWith("git:")) {
             return false;
         }
         String requested = datasourceId.substring("git:".length());
@@ -31,6 +33,11 @@ public class GitGridDataProvider implements GridDataProvider {
     @Override
     public String sourceKind() {
         return "GIT";
+    }
+
+    @Override
+    public boolean isTableReadOnly(String datasourceId, String tableName) {
+        return !GitGridSchemas.TABLE_SOURCE_FILES.equalsIgnoreCase(tableName);
     }
 
     @Override
@@ -62,18 +69,38 @@ public class GitGridDataProvider implements GridDataProvider {
             int offset,
             String sortBy,
             String sortDir) throws Exception {
+        return listRows(datasourceId, tableName, queryParams, limit, offset, null, sortBy, sortDir, null, null, true);
+    }
+
+    @Override
+    public QueryResult listRows(
+            String datasourceId,
+            String tableName,
+            Map<String, String> queryParams,
+            int limit,
+            int offset,
+            String rawCursor,
+            String sortBy,
+            String sortDir,
+            String filter,
+            String filterColumn,
+            boolean includeTotal) throws Exception {
         String repo = repoName(datasourceId);
+        QueryResult raw;
         if (GitGridSchemas.TABLE_COMMITS.equalsIgnoreCase(tableName)) {
-            return gitManager.listCommits(repo, limit);
-        }
-        if (GitGridSchemas.TABLE_BRANCHES.equalsIgnoreCase(tableName)) {
-            return gitManager.listBranches(repo);
-        }
-        if (GitGridSchemas.TABLE_SOURCE_FILES.equalsIgnoreCase(tableName)) {
+            int fetchLimit = Math.max(Math.clamp(limit, 1, 500), 500);
+            raw = gitManager.listCommits(repo, fetchLimit);
+        } else if (GitGridSchemas.TABLE_BRANCHES.equalsIgnoreCase(tableName)) {
+            raw = gitManager.listBranches(repo);
+        } else if (GitGridSchemas.TABLE_SOURCE_FILES.equalsIgnoreCase(tableName)) {
             String ref = queryParams == null ? null : queryParams.get("ref");
-            return gitManager.listFiles(repo, ref);
+            raw = gitManager.listFiles(repo, ref);
+        } else {
+            throw new IllegalArgumentException("Unknown Git virtual table: " + tableName);
         }
-        throw new IllegalArgumentException("Unknown Git virtual table: " + tableName);
+        return InMemoryGridQueryEngine.queryRows(
+                raw.getColumns(), raw.getRows(),
+                limit, offset, rawCursor, sortBy, sortDir, filter, filterColumn, includeTotal).result();
     }
 
     @Override
@@ -90,7 +117,11 @@ public class GitGridDataProvider implements GridDataProvider {
         if (!GitGridSchemas.TABLE_SOURCE_FILES.equalsIgnoreCase(tableName)) {
             throw new IllegalArgumentException("Git table is read-only: " + tableName);
         }
-        String path = String.valueOf(values.get("path"));
+        Object rawPath = values == null ? null : values.get("path");
+        if (rawPath == null || String.valueOf(rawPath).isBlank()) {
+            throw new IllegalArgumentException("Git Source_Files insert requires a non-blank 'path'");
+        }
+        String path = String.valueOf(rawPath).trim();
         String content = values.get("content") == null ? "" : String.valueOf(values.get("content"));
         String message = values.get("message") == null ? null : String.valueOf(values.get("message"));
         String commit = gitManager.upsertFileAndCommit(repoName(datasourceId), path, content, message, null, null);

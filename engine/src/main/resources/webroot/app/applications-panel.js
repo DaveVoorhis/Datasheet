@@ -7,6 +7,7 @@ import {
     confirmDestructiveAction,
     copyText,
     formatApiErrorMessage,
+    sanitizeImageUrl,
     showBanner
 } from "./utils.js";
 
@@ -250,8 +251,9 @@ export function renderAppDetailView(appSummary) {
             : appSummary.id;
     }
     const detailIconSrc = appSummary.icon || appSummary.iconUrl || "";
+    const safeDetailIcon = detailIconSrc ? sanitizeImageUrl(detailIconSrc, "/logo.svg") : "/logo.svg";
     if (els.appDetailIcon) {
-        els.appDetailIcon.src = detailIconSrc || "/logo.svg";
+        els.appDetailIcon.src = safeDetailIcon;
         els.appDetailIcon.alt = detailIconSrc ? `${appSummary.name || appSummary.id} icon` : "Datasheet logo";
     }
     if (els.appDetailIconWrap) {
@@ -1191,6 +1193,6 @@ export function wireApplicationsEvents() {
     els.appDetailLaunchBtn?.addEventListener("click", () => {
         if (state.activeView?.kind !== "app") return;
         const path = state.activeView.meta?.launchPath || `/apps/${state.activeView.id}`;
-        window.open(path, "_blank", "noopener");
+        window.open(path, "_blank", "noopener,noreferrer");
     });
 }

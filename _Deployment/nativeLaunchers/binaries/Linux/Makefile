@@ -36,7 +36,7 @@ TARGET := $(ARCH)/Datasheet
 
 $(TARGET): Datasheet.cpp
 	mkdir -p $(ARCH)
-	$(CXX) $(CXXFLAGS) Datasheet.cpp -no-pie -o $(TARGET)
+	$(CXX) $(CXXFLAGS) Datasheet.cpp -o $(TARGET)
 	$(STRIP) $(TARGET)
 
 clean:

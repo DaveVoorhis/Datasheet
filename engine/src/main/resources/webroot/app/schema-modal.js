@@ -2,6 +2,7 @@ import { closeWorkspacePanel, els, openWorkspacePanel } from "./dom.js";
 import { state } from "./state.js";
 import { confirmDestructiveAction, escapeHtml, parseCommaList, showBanner } from "./utils.js";
 import { apiJson } from "./api.js";
+import { collectAllDatasources } from "../shared/datasource-meta.js";
 import { canAddColumns, fullViewStateKey } from "./view-state.js";
 import {
     findColumnLookup,
@@ -185,7 +186,7 @@ export async function updateSchemaColumnType(columnName, typeName) {
     }
     setSchemaError("");
     setSchemaOk(isClear ? `Reset column '${columnName}' to base type.` : `Bound '${columnName}' to Datasheet type '${typeName}'.`);
-    await openSqlTable(id, table);
+    await reloadActiveViewRows();
     renderSchemaColumnsEditor();
 }
 
@@ -334,55 +335,20 @@ export async function submitDropSchemaForeignKey(fkName) {
 }
 
 export function getAllDatasourcesForLookupConfig() {
-    const out = [];
-    const info = state.cellInfo || {};
-    for (const ds of (info.datasources || [])) {
-        out.push({ id: ds.id, label: `SQL: ${ds.id}`, tables: ds.tables || [] });
-    }
-    if ((info.derivedDatasources || []).length > 0) {
-        out.push({
-            id: "views",
-            label: "Views: views",
-            tables: info.derivedDatasources.map(d => d.id)
-        });
-    }
-    for (const r of (info.restDatasources || [])) {
-        out.push({ id: `rest:${r.id}`, label: `REST: rest:${r.id}`, tables: (r.resources || []).map(res => res.name) });
-    }
-    for (const ext of (info.dsDatasources || info.externalDatasources || [])) {
-        out.push({ id: `ds:${ext.id}`, label: `ds:// ${ext.id}`, tables: ext.tables || [] });
-    }
-    for (const prog of (info.programmaticDatasources || [])) {
-        out.push({ id: `prog:${prog.id}`, label: `Programmatic: prog:${prog.id}`, tables: prog.tables || [] });
-    }
-    for (const f of (info.fileDatasources || [])) {
-        out.push({ id: `file:${f.id}`, label: `${f.format || "File"}: file:${f.id}`, tables: f.tables || [] });
-    }
-    if (info.systemDatasource) {
-        out.push({
-            id: info.systemDatasource.id || "cell:system",
-            label: "System: cell:system",
-            tables: (info.systemDatasource.tables || []).map(t => t.name)
-        });
-    }
-    for (const sysDs of info.systemDatasources || []) {
-        if (!sysDs?.id || sysDs.id === "cell:system") continue;
-        out.push({
-            id: sysDs.id,
-            label: `System: ${sysDs.id}`,
-            tables: (sysDs.tables || []).map(t => t.name)
-        });
-        for (const child of sysDs.children || []) {
-            if (child?.id) {
-                out.push({
-                    id: child.id,
-                    label: `System: ${child.id}`,
-                    tables: (child.tables || []).map(t => t.name)
-                });
-            }
-        }
-    }
-    return out;
+    return collectAllDatasources(state.cellInfo, {
+        includeGit: false,
+        includeSystemChildren: true
+    }).map(d => ({
+        id: d.id,
+        label: d.kind === "SQL" ? `SQL: ${d.id}`
+            : d.kind === "VIEW" ? "Views: views"
+                : d.kind === "REST" ? `REST: ${d.id}`
+                    : d.kind === "DS" ? `ds:// ${d.id.replace(/^ds:/i, "")}`
+                        : d.kind === "PROGRAMMATIC" ? `Programmatic: ${d.id}`
+                            : d.kind === "FILE" ? `File: ${d.id}`
+                                : `System: ${d.id}`,
+        tables: d.tables
+    }));
 }
 
 export function syncSchemaLookupTypeUi() {

@@ -1,12 +1,12 @@
 package org.reldb.datasheet.cell.engine.execution;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
 import org.reldb.datasheet.cell.engine.iam.IamContext;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceConfig;
+import org.reldb.datasheet.cell.engine.util.UrlPathSupport;
 import org.reldb.datasheet.cell.sdk.ActionResponse;
 import org.reldb.datasheet.cell.sdk.CellContext;
 import org.reldb.datasheet.cell.sdk.DatasheetTypeDefinition;
@@ -21,13 +21,12 @@ import org.reldb.datasheet.cell.sdk.FormEventResponse;
 import org.reldb.datasheet.cell.sdk.LookupOption;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
 
+import java.io.Closeable;
 import java.io.IOException;
 import java.net.URI;
-import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -38,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiFunction;
 
 /**
  * Delegates {@link org.reldb.datasheet.cell.sdk.CellPlugin} and
@@ -46,15 +46,16 @@ import java.util.Set;
  * {@code ds-runtime-python}, {@code ds-runtime-js}).
  */
 @Slf4j
-public class ContainerLogicExecutor implements LogicExecutor {
+public class ContainerLogicExecutor implements LogicExecutor, Closeable {
 
     private final String defaultRuntime;
     private final WorkerPoolRegistry workerPool;
     private final GitArtifactService artifactService;
     private final HttpClient httpClient;
-    private final ObjectMapper mapper;
     @lombok.Setter
     private volatile String cellApiBaseUrl;
+    @lombok.Setter
+    private volatile String workerSecret;
 
     public ContainerLogicExecutor(String workerBaseUrl) {
         this("jvm-container", createSinglePool(workerBaseUrl), null);
@@ -70,7 +71,6 @@ public class ContainerLogicExecutor implements LogicExecutor {
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(5))
                 .build();
-        this.mapper = new ObjectMapper().registerModule(new JavaTimeModule());
     }
 
     private static WorkerPoolRegistry createSinglePool(String workerBaseUrl) {
@@ -221,7 +221,7 @@ public class ContainerLogicExecutor implements LogicExecutor {
     public List<String> listPluginsForRuntime(String runtime) {
         Set<String> names = new LinkedHashSet<>();
         for (WorkerPoolRegistry.WorkerNode node : workerPool.listWorkers(runtime)) {
-            names.addAll(fetchWorkerPlugins(node.baseUrl()));
+            names.addAll(fetchWorkerNames(node.baseUrl(), "plugins"));
         }
         return names.stream().sorted(String::compareToIgnoreCase).toList();
     }
@@ -234,38 +234,9 @@ public class ContainerLogicExecutor implements LogicExecutor {
             String gitCommitHash,
             DatasheetTypeRequest request,
             CellContext context) {
-        String effectiveRuntime = resolveEffectiveRuntime(runtime);
-        Optional<WorkerPoolRegistry.WorkerNode> nodeOpt = workerPool.nextWorker(effectiveRuntime);
-        if (nodeOpt.isEmpty()) {
-            return DatasheetTypeResponse.error(503, "No worker available for runtime '" + effectiveRuntime + "'");
-        }
-        String workerBaseUrl = nodeOpt.get().baseUrl();
-        try {
-            String artifactKey = ensureArtifactPrepared(workerBaseUrl, effectiveRuntime, gitRepo, gitCommitHash);
-            String payload = mapper.writeValueAsString(request);
-            URI uri = URI.create(workerBaseUrl + "/type/" + URLEncoder.encode(pluginName, StandardCharsets.UTF_8));
-            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(uri)
-                    .header("Content-Type", "application/json")
-                    .timeout(Duration.ofSeconds(20))
-                    .POST(HttpRequest.BodyPublishers.ofString(payload));
-            applyHeaders(reqBuilder, artifactKey);
-
-            HttpResponse<String> response = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
-            if (response.body() != null && !response.body().isBlank()) {
-                try {
-                    return mapper.readValue(response.body(), DatasheetTypeResponse.class);
-                } catch (Exception ignored) {
-                    // Fall through to generic error
-                }
-            }
-            return DatasheetTypeResponse.error(response.statusCode(), "Worker error: " + response.body());
-        } catch (IOException | InterruptedException e) {
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
-            }
-            log.error("Failed communicating with {} worker at {}", effectiveRuntime, workerBaseUrl, e);
-            return DatasheetTypeResponse.error(502, "Cell Worker unreachable (" + effectiveRuntime + "): " + e.getMessage());
-        }
+        return postToWorker(
+                resolveEffectiveRuntime(runtime), "/type/", pluginName, gitRepo, gitCommitHash,
+                request, DatasheetTypeResponse.class, DatasheetTypeResponse::error);
     }
 
     @Override
@@ -273,7 +244,7 @@ public class ContainerLogicExecutor implements LogicExecutor {
         List<DatasheetTypeDefinition> out = new java.util.ArrayList<>();
         for (String rt : List.of("jvm-container", "python", "js")) {
             for (WorkerPoolRegistry.WorkerNode node : workerPool.listWorkers(rt)) {
-                for (String pluginName : fetchWorkerTypePlugins(node.baseUrl())) {
+                for (String pluginName : fetchWorkerNames(node.baseUrl(), "typePlugins")) {
                     DatasheetTypeResponse resp = executeType(
                             pluginName, rt, null, null,
                             DatasheetTypeRequest.builder().operation(DatasheetTypeRequest.Operation.DESCRIBE).build(),
@@ -306,37 +277,9 @@ public class ContainerLogicExecutor implements LogicExecutor {
             String gitCommitHash,
             FormEventRequest request,
             CellContext context) {
-        String effectiveRuntime = resolveEffectiveRuntime(runtime);
-        Optional<WorkerPoolRegistry.WorkerNode> nodeOpt = workerPool.nextWorker(effectiveRuntime);
-        if (nodeOpt.isEmpty()) {
-            return FormEventResponse.error(503, "No worker available for runtime '" + effectiveRuntime + "'");
-        }
-        String workerBaseUrl = nodeOpt.get().baseUrl();
-        try {
-            String artifactKey = ensureArtifactPrepared(workerBaseUrl, effectiveRuntime, gitRepo, gitCommitHash);
-            String payload = mapper.writeValueAsString(request);
-            URI uri = URI.create(workerBaseUrl + "/form/" + URLEncoder.encode(pluginName, StandardCharsets.UTF_8));
-            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(uri)
-                    .header("Content-Type", "application/json")
-                    .timeout(Duration.ofSeconds(20))
-                    .POST(HttpRequest.BodyPublishers.ofString(payload));
-            applyHeaders(reqBuilder, artifactKey);
-            HttpResponse<String> response = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
-            if (response.body() != null && !response.body().isBlank()) {
-                try {
-                    return mapper.readValue(response.body(), FormEventResponse.class);
-                } catch (Exception ignored) {
-                    // fall through
-                }
-            }
-            return FormEventResponse.error(response.statusCode(), "Worker error: " + response.body());
-        } catch (IOException | InterruptedException e) {
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
-            }
-            log.error("Failed communicating with {} worker at {}", effectiveRuntime, workerBaseUrl, e);
-            return FormEventResponse.error(502, "Cell Worker unreachable (" + effectiveRuntime + "): " + e.getMessage());
-        }
+        return postToWorker(
+                resolveEffectiveRuntime(runtime), "/form/", pluginName, gitRepo, gitCommitHash,
+                request, FormEventResponse.class, FormEventResponse::error);
     }
 
     @Override
@@ -368,7 +311,7 @@ public class ContainerLogicExecutor implements LogicExecutor {
                     .build();
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() == 200) {
-                JsonNode root = mapper.readTree(response.body());
+                JsonNode root = JsonSupport.MAPPER.readTree(response.body());
                 Set<String> names = new LinkedHashSet<>();
                 if (root.has(healthField) && root.get(healthField).isArray()) {
                     root.get(healthField).forEach(n -> names.add(n.asText()));
@@ -377,27 +320,6 @@ public class ContainerLogicExecutor implements LogicExecutor {
             }
         } catch (Exception e) {
             log.debug("Unable to query worker {} at {}: {}", healthField, workerBaseUrl, e.getMessage());
-        }
-        return List.of();
-    }
-
-    private List<String> fetchWorkerTypePlugins(String workerBaseUrl) {
-        try {
-            HttpRequest request = HttpRequest.newBuilder(URI.create(workerBaseUrl + "/health"))
-                    .timeout(Duration.ofSeconds(5))
-                    .GET()
-                    .build();
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() == 200) {
-                JsonNode root = mapper.readTree(response.body());
-                Set<String> names = new LinkedHashSet<>();
-                if (root.has("typePlugins") && root.get("typePlugins").isArray()) {
-                    root.get("typePlugins").forEach(n -> names.add(n.asText()));
-                }
-                return List.copyOf(names);
-            }
-        } catch (Exception e) {
-            log.debug("Unable to query worker typePlugins at {}: {}", workerBaseUrl, e.getMessage());
         }
         return List.of();
     }
@@ -424,35 +346,10 @@ public class ContainerLogicExecutor implements LogicExecutor {
             String gitRepo,
             String gitCommitHash,
             TriggerEvent event) {
-        Optional<WorkerPoolRegistry.WorkerNode> nodeOpt = workerPool.nextWorker(runtime);
-        if (nodeOpt.isEmpty()) {
-            return ActionResponse.reject("No worker available for runtime '" + runtime + "'");
-        }
-        String workerBaseUrl = nodeOpt.get().baseUrl();
-        try {
-            String artifactKey = ensureArtifactPrepared(workerBaseUrl, runtime, gitRepo, gitCommitHash);
-            String payload = mapper.writeValueAsString(event);
-            URI uri = URI.create(workerBaseUrl + "/invoke/" + URLEncoder.encode(pluginName, StandardCharsets.UTF_8));
-            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(uri)
-                    .header("Content-Type", "application/json")
-                    .timeout(Duration.ofSeconds(20))
-                    .POST(HttpRequest.BodyPublishers.ofString(payload));
-            applyHeaders(reqBuilder, artifactKey);
-
-            HttpResponse<String> response = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() >= 400) {
-                log.warn("Worker ({}) returned HTTP {} for plugin {}: {}",
-                        runtime, response.statusCode(), pluginName, response.body());
-                return ActionResponse.reject("Worker error (" + response.statusCode() + "): " + response.body());
-            }
-            return mapper.readValue(response.body(), ActionResponse.class);
-        } catch (IOException | InterruptedException e) {
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
-            }
-            log.error("Failed communicating with {} worker at {}", runtime, workerBaseUrl, e);
-            return ActionResponse.reject("Cell Worker unreachable (" + runtime + "): " + e.getMessage());
-        }
+        return postToWorker(
+                runtime, "/invoke/", pluginName, gitRepo, gitCommitHash,
+                event, ActionResponse.class,
+                (code, msg) -> ActionResponse.reject(msg), true);
     }
 
     private EndpointResponse invokeEndpoint(
@@ -461,37 +358,9 @@ public class ContainerLogicExecutor implements LogicExecutor {
             String gitRepo,
             String gitCommitHash,
             EndpointRequest request) {
-        Optional<WorkerPoolRegistry.WorkerNode> nodeOpt = workerPool.nextWorker(runtime);
-        if (nodeOpt.isEmpty()) {
-            return EndpointResponse.error(503, "No worker available for runtime '" + runtime + "'");
-        }
-        String workerBaseUrl = nodeOpt.get().baseUrl();
-        try {
-            String artifactKey = ensureArtifactPrepared(workerBaseUrl, runtime, gitRepo, gitCommitHash);
-            String payload = mapper.writeValueAsString(request);
-            URI uri = URI.create(workerBaseUrl + "/endpoint/" + URLEncoder.encode(pluginName, StandardCharsets.UTF_8));
-            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(uri)
-                    .header("Content-Type", "application/json")
-                    .timeout(Duration.ofSeconds(20))
-                    .POST(HttpRequest.BodyPublishers.ofString(payload));
-            applyHeaders(reqBuilder, artifactKey);
-
-            HttpResponse<String> response = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
-            if (response.body() != null && !response.body().isBlank()) {
-                try {
-                    return mapper.readValue(response.body(), EndpointResponse.class);
-                } catch (Exception ignored) {
-                    // Fall through to generic error
-                }
-            }
-            return EndpointResponse.error(response.statusCode(), "Worker error: " + response.body());
-        } catch (IOException | InterruptedException e) {
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
-            }
-            log.error("Failed communicating with {} worker at {}", runtime, workerBaseUrl, e);
-            return EndpointResponse.error(502, "Cell Worker unreachable (" + runtime + "): " + e.getMessage());
-        }
+        return postToWorker(
+                runtime, "/endpoint/", pluginName, gitRepo, gitCommitHash,
+                request, EndpointResponse.class, EndpointResponse::error);
     }
 
     private DatasourceResponse invokeDatasource(
@@ -500,15 +369,43 @@ public class ContainerLogicExecutor implements LogicExecutor {
             String gitRepo,
             String gitCommitHash,
             DatasourceRequest request) {
+        return postToWorker(
+                runtime, "/datasource/", pluginName, gitRepo, gitCommitHash,
+                request, DatasourceResponse.class, DatasourceResponse::error);
+    }
+
+    private <T> T postToWorker(
+            String runtime,
+            String pathPrefix,
+            String pluginName,
+            String gitRepo,
+            String gitCommitHash,
+            Object requestPayload,
+            Class<T> responseType,
+            BiFunction<Integer, String, T> errorFactory) {
+        return postToWorker(runtime, pathPrefix, pluginName, gitRepo, gitCommitHash,
+                requestPayload, responseType, errorFactory, false);
+    }
+
+    private <T> T postToWorker(
+            String runtime,
+            String pathPrefix,
+            String pluginName,
+            String gitRepo,
+            String gitCommitHash,
+            Object requestPayload,
+            Class<T> responseType,
+            BiFunction<Integer, String, T> errorFactory,
+            boolean rejectOnHttpError) {
         Optional<WorkerPoolRegistry.WorkerNode> nodeOpt = workerPool.nextWorker(runtime);
         if (nodeOpt.isEmpty()) {
-            return DatasourceResponse.error(503, "No worker available for runtime '" + runtime + "'");
+            return errorFactory.apply(503, "No worker available for runtime '" + runtime + "'");
         }
         String workerBaseUrl = nodeOpt.get().baseUrl();
         try {
             String artifactKey = ensureArtifactPrepared(workerBaseUrl, runtime, gitRepo, gitCommitHash);
-            String payload = mapper.writeValueAsString(request);
-            URI uri = URI.create(workerBaseUrl + "/datasource/" + URLEncoder.encode(pluginName, StandardCharsets.UTF_8));
+            String payload = JsonSupport.MAPPER.writeValueAsString(requestPayload);
+            URI uri = URI.create(workerBaseUrl + pathPrefix + UrlPathSupport.encodePathSegment(pluginName));
             HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(uri)
                     .header("Content-Type", "application/json")
                     .timeout(Duration.ofSeconds(20))
@@ -516,20 +413,26 @@ public class ContainerLogicExecutor implements LogicExecutor {
             applyHeaders(reqBuilder, artifactKey);
 
             HttpResponse<String> response = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
+            if (rejectOnHttpError && response.statusCode() >= 400) {
+                log.warn("Worker ({}) returned HTTP {} for plugin {}: {}",
+                        runtime, response.statusCode(), pluginName, response.body());
+                return errorFactory.apply(response.statusCode(),
+                        "Worker error (" + response.statusCode() + "): " + response.body());
+            }
             if (response.body() != null && !response.body().isBlank()) {
                 try {
-                    return mapper.readValue(response.body(), DatasourceResponse.class);
+                    return JsonSupport.MAPPER.readValue(response.body(), responseType);
                 } catch (Exception ignored) {
                     // Fall through to generic error
                 }
             }
-            return DatasourceResponse.error(response.statusCode(), "Worker error: " + response.body());
+            return errorFactory.apply(response.statusCode(), "Worker error: " + response.body());
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
             log.error("Failed communicating with {} worker at {}", runtime, workerBaseUrl, e);
-            return DatasourceResponse.error(502, "Cell Worker unreachable (" + runtime + "): " + e.getMessage());
+            return errorFactory.apply(502, "Cell Worker unreachable (" + runtime + "): " + e.getMessage());
         }
     }
 
@@ -573,12 +476,14 @@ public class ContainerLogicExecutor implements LogicExecutor {
             body.put("runtime", artifact.runtimeKind());
             body.put("files", filesMap);
 
-            HttpRequest req = HttpRequest.newBuilder(URI.create(workerBaseUrl + "/artifacts/load"))
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(URI.create(workerBaseUrl + "/artifacts/load"))
                     .header("Content-Type", "application/json")
                     .timeout(Duration.ofSeconds(20))
-                    .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
-                    .build();
-            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+                    .POST(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(body)));
+            if (workerSecret != null && !workerSecret.isBlank()) {
+                reqBuilder.header("X-Worker-Secret", workerSecret);
+            }
+            HttpResponse<String> resp = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() < 300) {
                 workerPool.markArtifactPushed(workerBaseUrl, artifact.artifactKey());
                 log.info("Pushed artifact {} to worker {}", artifact.artifactKey(), workerBaseUrl);
@@ -592,30 +497,12 @@ public class ContainerLogicExecutor implements LogicExecutor {
         }
     }
 
-    private List<String> fetchWorkerPlugins(String workerBaseUrl) {
-        try {
-            HttpRequest request = HttpRequest.newBuilder(URI.create(workerBaseUrl + "/health"))
-                    .timeout(Duration.ofSeconds(5))
-                    .GET()
-                    .build();
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() == 200) {
-                JsonNode root = mapper.readTree(response.body());
-                Set<String> names = new LinkedHashSet<>();
-                if (root.has("plugins") && root.get("plugins").isArray()) {
-                    root.get("plugins").forEach(n -> names.add(n.asText()));
-                }
-                return List.copyOf(names);
-            }
-        } catch (Exception e) {
-            log.warn("Unable to query worker plugins at {}: {}", workerBaseUrl, e.getMessage());
-        }
-        return List.of();
-    }
-
     private void applyHeaders(HttpRequest.Builder reqBuilder, String artifactKey) {
         if (artifactKey != null && !artifactKey.isBlank()) {
             reqBuilder.header("X-Plugin-Artifact", artifactKey);
+        }
+        if (workerSecret != null && !workerSecret.isBlank()) {
+            reqBuilder.header("X-Worker-Secret", workerSecret);
         }
         String bearer = IamContext.currentBearerToken();
         if (bearer != null && !bearer.isBlank()) {
@@ -632,6 +519,11 @@ public class ContainerLogicExecutor implements LogicExecutor {
             return defaultRuntime;
         }
         return WorkerPoolRegistry.normalizeRuntime(requestedRuntime);
+    }
+
+    @Override
+    public void close() {
+        httpClient.close();
     }
 }
 

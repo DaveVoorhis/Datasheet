@@ -75,31 +75,40 @@ public class DatasourceCatalog implements AutoCloseable {
             throw new IllegalArgumentException("Datasource id must not be blank");
         }
         String trimmedId = config.id().trim();
-        if ("views".equalsIgnoreCase(trimmedId) || "cell:system".equalsIgnoreCase(trimmedId)) {
-            throw new IllegalArgumentException("Reserved datasource id: " + trimmedId);
-        }
-        HikariDataSource pool = createPool(config, "ds-pool-" + config.id());
+        validateSqlDatasourceId(trimmedId);
+        DatasourceConfig normalized = trimmedId.equals(config.id())
+                ? config
+                : new DatasourceConfig(
+                        trimmedId, config.jdbcUrl(), config.username(), config.password(),
+                        config.driverClassName(), config.readOnly(), config.maxPoolSize(),
+                        config.xaDataSourceClassName(), config.xaProperties(),
+                        config.autoIncludeTables(), config.includedTables());
+        HikariDataSource pool = createPool(normalized, "ds-pool-" + trimmedId, false);
         String product;
+        XADataSource xaDataSource;
         try (Connection conn = pool.getConnection()) {
             product = conn.getMetaData().getDatabaseProductName();
+            xaDataSource = buildXaDataSource(normalized);
+        } catch (RuntimeException e) {
+            pool.close();
+            throw e;
         } catch (SQLException e) {
             pool.close();
-            throw new IllegalStateException("Failed to verify JDBC connection for datasource " + config.id(), e);
+            throw new IllegalStateException("Failed to verify JDBC connection for datasource " + trimmedId, e);
         }
 
-        XADataSource xaDataSource = buildXaDataSource(config);
-        Entry previous = entries.put(config.id(), new Entry(config, pool, product, xaDataSource));
+        Entry previous = entries.put(trimmedId, new Entry(normalized, pool, product, xaDataSource));
         if (previous != null) {
             previous.pool().close();
-            notifyInvalidated(config.id());
+            notifyInvalidated(trimmedId);
         }
-        log.info("Registered datasource '{}' ({}, xa={})", config.id(), product, xaDataSource != null);
+        log.info("Registered datasource '{}' ({}, xa={})", trimmedId, product, xaDataSource != null);
     }
 
     public Map<String, Object> testConnection(DatasourceConfig config) {
         Objects.requireNonNull(config, "config must not be null");
         String poolName = "ds-test-" + (config.id() == null || config.id().isBlank() ? "probe" : config.id());
-        try (HikariDataSource pool = createPool(config, poolName);
+        try (HikariDataSource pool = createPool(config, poolName, true);
              Connection conn = pool.getConnection()) {
             DatabaseMetaData meta = conn.getMetaData();
             String product = meta.getDatabaseProductName();
@@ -269,7 +278,7 @@ public class DatasourceCatalog implements AutoCloseable {
         return lower.contains(":memory:") || lower.contains("mode=memory");
     }
 
-    private HikariDataSource createPool(DatasourceConfig config, String poolName) {
+    private HikariDataSource createPool(DatasourceConfig config, String poolName, boolean probeOnly) {
         if (config.jdbcUrl() == null || config.jdbcUrl().isBlank()) {
             throw new IllegalArgumentException("Datasource jdbcUrl must not be blank");
         }
@@ -290,11 +299,15 @@ public class DatasourceCatalog implements AutoCloseable {
             hikari.setDriverClassName(config.driverClassName());
         }
         boolean isSqlite = resolvedUrl.startsWith("jdbc:sqlite:");
-        hikari.setMaximumPoolSize(config.maxPoolSize() != null && config.maxPoolSize() > 0
-                ? config.maxPoolSize()
-                : (isSqlite ? 4 : 10));
+        boolean isMemory = isSqlite && isMemorySqliteUrl(resolvedUrl);
+        if (probeOnly || isMemory) {
+            hikari.setMaximumPoolSize(1);
+        } else {
+            hikari.setMaximumPoolSize(config.maxPoolSize() != null && config.maxPoolSize() > 0
+                    ? config.maxPoolSize()
+                    : (isSqlite ? 4 : 10));
+        }
         if (isSqlite) {
-            boolean isMemory = isMemorySqliteUrl(resolvedUrl);
             hikari.addDataSourceProperty("foreign_keys", "true");
             hikari.addDataSourceProperty("busy_timeout", "5000");
             if (!isMemory && !config.readOnly()) {
@@ -305,6 +318,25 @@ public class DatasourceCatalog implements AutoCloseable {
             hikari.setReadOnly(true);
         }
         return new HikariDataSource(hikari);
+    }
+
+    private static void validateSqlDatasourceId(String id) {
+        String lower = id.toLowerCase(Locale.ROOT);
+        if ("views".equals(lower)
+                || "cell:system".equals(lower)
+                || "forms".equals(lower)
+                || "applications".equals(lower)
+                || "reports".equals(lower)
+                || lower.startsWith("rest:")
+                || lower.startsWith("ds:")
+                || lower.startsWith("git:")
+                || lower.startsWith("file:")
+                || lower.startsWith("prog:")
+                || lower.startsWith("form:")
+                || lower.startsWith("app:")
+                || lower.startsWith("report:")) {
+            throw new IllegalArgumentException("Reserved or prefixed SQL datasource id: " + id);
+        }
     }
 
     private XADataSource buildXaDataSource(DatasourceConfig config) {
@@ -480,13 +512,7 @@ public class DatasourceCatalog implements AutoCloseable {
         }
         String cleanOld = oldId.trim();
         String cleanNew = newId.trim();
-        if ("views".equalsIgnoreCase(cleanNew)
-                || "cell:system".equalsIgnoreCase(cleanNew)
-                || cleanNew.toLowerCase(Locale.ROOT).startsWith("rest:")
-                || cleanNew.toLowerCase(Locale.ROOT).startsWith("ds:")
-                || cleanNew.toLowerCase(Locale.ROOT).startsWith("git:")) {
-            throw new IllegalArgumentException("Reserved or prefixed SQL datasource id: " + cleanNew);
-        }
+        validateSqlDatasourceId(cleanNew);
         Entry existing = entries.get(cleanOld);
         if (existing == null) {
             throw new IllegalArgumentException("Unknown datasource: " + cleanOld);
@@ -498,6 +524,10 @@ public class DatasourceCatalog implements AutoCloseable {
             throw new IllegalArgumentException("SQL datasource already exists: " + cleanNew);
         }
         DatasourceConfig oldCfg = existing.config();
+        String resolvedUrl = EnvPlaceholderResolver.resolveForDatasource(cleanOld, oldCfg.jdbcUrl());
+        if (resolvedUrl != null && resolvedUrl.startsWith("jdbc:sqlite:") && isMemorySqliteUrl(resolvedUrl)) {
+            throw new IllegalArgumentException("In-memory SQLite datasources cannot be renamed without losing data: " + cleanOld);
+        }
         DatasourceConfig updated = new DatasourceConfig(
                 cleanNew,
                 oldCfg.jdbcUrl(),

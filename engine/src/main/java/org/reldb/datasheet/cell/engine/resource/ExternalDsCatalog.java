@@ -1,21 +1,36 @@
 package org.reldb.datasheet.cell.engine.resource;
 
 import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.cell.engine.util.AbstractNamedCatalog;
 
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Thread-safe catalog of external {@code ds://} resources linked into this Cell
  * as virtual datasources ({@code ds:<id>}).
  */
 @Slf4j
-public class ExternalDsCatalog {
+public class ExternalDsCatalog extends AbstractNamedCatalog<ExternalDsConfig> {
 
-    private final Map<String, ExternalDsConfig> configs = new ConcurrentHashMap<>();
+    @Override
+    protected String idOf(ExternalDsConfig item) {
+        return item.id();
+    }
 
+    @Override
+    protected String normalizeRawId(String rawId) {
+        return normalizeId(rawId);
+    }
+
+    @Override
+    protected String entityLabel() {
+        return "external ds:// datasource";
+    }
+
+    @Override
     public ExternalDsConfig register(ExternalDsConfig config) {
         String normalizedId = normalizeId(config.id());
         if (normalizedId.isBlank()) {
@@ -35,55 +50,15 @@ public class ExternalDsCatalog {
                 config.remoteReadOnly(),
                 config.allowQuery(),
                 config.description());
-        configs.put(normalizedId, stored);
+        super.register(stored);
         log.info("Linked external ds:// datasource 'ds:{}' -> {} ({} table(s))",
                 normalizedId, stored.resourceUri(), stored.tables().size());
         return stored;
     }
 
-    public boolean unregister(String id) {
-        return configs.remove(normalizeId(id)) != null;
-    }
-
-    public void clear() {
-        configs.clear();
-    }
-
-    public boolean contains(String id) {
-        String key = normalizeId(id);
-        return configs.keySet().stream().anyMatch(k -> k.equalsIgnoreCase(key));
-    }
-
-    public ExternalDsConfig get(String id) {
-        String key = normalizeId(id);
-        ExternalDsConfig config = configs.get(key);
-        if (config == null) {
-            config = configs.values().stream()
-                    .filter(c -> c.id().equalsIgnoreCase(key))
-                    .findFirst()
-                    .orElse(null);
-        }
-        if (config == null) {
-            throw new IllegalArgumentException("Unknown external ds:// datasource: " + id);
-        }
-        return config;
-    }
-
-    public synchronized ExternalDsConfig rename(String oldId, String newId) {
-        String cleanOld = normalizeId(oldId);
+    public ExternalDsConfig rename(String oldId, String newId) {
         String cleanNew = normalizeId(newId);
-        if (cleanOld.isBlank() || cleanNew.isBlank()) {
-            throw new IllegalArgumentException("External ds:// datasource id must not be blank");
-        }
-        ExternalDsConfig existing = get(cleanOld);
-        String actualOldKey = existing.id();
-        if (actualOldKey.equals(cleanNew)) {
-            return existing;
-        }
-        if (!actualOldKey.equalsIgnoreCase(cleanNew) && contains(cleanNew)) {
-            throw new IllegalArgumentException("External ds:// datasource already exists: ds:" + cleanNew);
-        }
-        ExternalDsConfig updated = new ExternalDsConfig(
+        ExternalDsConfig updated = rename(oldId, cleanNew, existing -> new ExternalDsConfig(
                 cleanNew,
                 existing.resourceUri(),
                 existing.cellId(),
@@ -96,17 +71,9 @@ public class ExternalDsCatalog {
                 existing.readOnly(),
                 existing.remoteReadOnly(),
                 existing.allowQuery(),
-                existing.description());
-        configs.remove(actualOldKey);
-        configs.put(cleanNew, updated);
-        log.info("Renamed external ds:// datasource 'ds:{}' -> 'ds:{}'", actualOldKey, cleanNew);
+                existing.description()));
+        log.info("Renamed external ds:// datasource 'ds:{}' -> 'ds:{}'", normalizeId(oldId), updated.id());
         return updated;
-    }
-
-    public List<ExternalDsConfig> listAll() {
-        return configs.values().stream()
-                .sorted((a, b) -> a.id().compareToIgnoreCase(b.id()))
-                .toList();
     }
 
     public List<Map<String, Object>> listSummaries() {
@@ -134,11 +101,15 @@ public class ExternalDsCatalog {
     }
 
     public static String normalizeId(String id) {
+        return normalizeIdStatic(id);
+    }
+
+    private static String normalizeIdStatic(String id) {
         if (id == null) {
             return "";
         }
         String trimmed = id.trim();
-        return trimmed.toLowerCase().startsWith("ds:")
+        return trimmed.toLowerCase(Locale.ROOT).startsWith("ds:")
                 ? trimmed.substring("ds:".length()).trim()
                 : trimmed;
     }

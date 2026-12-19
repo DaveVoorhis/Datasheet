@@ -13,7 +13,7 @@
     <logger name="org.apache.pdfbox" level="WARN"/>
     <logger name="org.apache.fontbox" level="WARN"/>
 
-    <root level="INFO">
+    <root level="${DATASHEET_LOG_LEVEL:-INFO}">
         <appender-ref ref="CONSOLE"/>
     </root>
 </configuration>

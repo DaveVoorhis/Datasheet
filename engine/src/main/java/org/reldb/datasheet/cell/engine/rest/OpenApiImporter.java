@@ -6,6 +6,7 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import org.reldb.datasheet.cell.engine.config.EnvPlaceholderResolver;
+import org.reldb.datasheet.cell.engine.util.UrlPathSupport;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
 
@@ -22,6 +23,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -76,14 +78,10 @@ public final class OpenApiImporter {
         if (specUrl == null || specUrl.isBlank()) {
             throw new IllegalArgumentException("specUrl must not be blank");
         }
-        URI uri = URI.create(specUrl.trim());
-        String scheme = uri.getScheme();
-        if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
-            throw new IllegalArgumentException("specUrl must use http or https scheme");
-        }
+        URI uri = UrlPathSupport.assertSafeOutboundUrl(specUrl.trim());
         try (HttpClient client = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
-                .followRedirects(HttpClient.Redirect.NORMAL)
+                .followRedirects(HttpClient.Redirect.NEVER)
                 .build()) {
             HttpRequest.Builder req = HttpRequest.newBuilder(uri)
                     .timeout(Duration.ofSeconds(20))
@@ -203,7 +201,7 @@ public final class OpenApiImporter {
             // Record every matching operation as a callable REST action
             for (String httpMethod : matchingMethods) {
                 JsonNode op = pathItem.get(httpMethod);
-                RestActionMapping action = toActionMapping(httpMethod.toUpperCase(), path, op, spec);
+                RestActionMapping action = toActionMapping(httpMethod.toUpperCase(Locale.ROOT), path, op, pathItem, spec);
                 operations.add(action);
                 if (isSubResourceActionPath(path) && !"get".equals(httpMethod)) {
                     subActions.add(new SubActionCandidate(parentCollectionPath(path), action));
@@ -250,7 +248,8 @@ public final class OpenApiImporter {
                     ResourceBuilder rb = grouped.computeIfAbsent(collectionPath, ResourceBuilder::new);
                     rb.hasListGet = true;
                     JsonNode getOp = pathItem.get("get");
-                    extractQueryParams(getOp, rb.queryParams);
+                    extractQueryParams(pathItem, spec, rb.queryParams);
+                    extractQueryParams(getOp, spec, rb.queryParams);
                     extractResponseSchemaAndEnvelope(getOp, spec, rb);
                     if (hasPost) {
                         rb.hasWrite = true;
@@ -304,31 +303,38 @@ public final class OpenApiImporter {
         return new ParsedSpec(resources, operations, new ArrayList<>(allTags));
     }
 
-    private static RestActionMapping toActionMapping(String method, String path, JsonNode operation, JsonNode spec) {
+    private static RestActionMapping toActionMapping(
+            String method, String path, JsonNode operation, JsonNode pathItem, JsonNode spec) {
         String opId = operation.path("operationId").asText("");
         String name = !opId.isBlank()
                 ? opId
-                : method.toLowerCase() + "_" + path.replaceAll("[^A-Za-z0-9]+", "_").replaceAll("^_|_$", "");
+                : method.toLowerCase(Locale.ROOT) + "_" + path.replaceAll("[^A-Za-z0-9]+", "_").replaceAll("^_|_$", "");
         String desc = operation.path("summary").asText("");
         if (desc.isBlank()) {
             desc = operation.path("description").asText("");
         }
         List<RestQueryParamSpec> queryParams = new ArrayList<>();
-        extractQueryParams(operation, queryParams);
+        extractQueryParams(pathItem, spec, queryParams);
+        extractQueryParams(operation, spec, queryParams);
         Object sampleBody = extractSampleRequestBody(operation, spec);
         return new RestActionMapping(name, method, path, desc.isBlank() ? null : desc, queryParams, sampleBody);
     }
 
-    private static void extractQueryParams(JsonNode operation, List<RestQueryParamSpec> out) {
-        JsonNode params = operation.get("parameters");
+    private static void extractQueryParams(JsonNode container, JsonNode spec, List<RestQueryParamSpec> out) {
+        if (container == null || container.isMissingNode()) {
+            return;
+        }
+        JsonNode params = container.get("parameters");
         if (params == null || !params.isArray()) {
             return;
         }
-        for (JsonNode p : params) {
-            if ("query".equalsIgnoreCase(p.path("in").asText())) {
+        for (JsonNode rawParam : params) {
+            JsonNode p = resolveRef(rawParam, spec);
+            if (p != null && "query".equalsIgnoreCase(p.path("in").asText())) {
                 String name = p.path("name").asText();
                 if (!name.isBlank() && out.stream().noneMatch(q -> q.name().equals(name))) {
-                    String def = p.path("schema").has("default") ? p.path("schema").get("default").asText() : null;
+                    JsonNode schema = resolveRef(p.path("schema"), spec);
+                    String def = schema != null && schema.has("default") ? schema.get("default").asText() : null;
                     out.add(new RestQueryParamSpec(
                             name,
                             def,
@@ -348,56 +354,12 @@ public final class OpenApiImporter {
             return;
         }
 
-        JsonNode itemSchema = null;
-        if ("array".equals(schema.path("type").asText()) && schema.has("items")) {
-            itemSchema = resolveRef(schema.get("items"), spec);
-        } else if (schema.has("properties") && schema.get("properties").isObject()) {
-            JsonNode props = schema.get("properties");
-            // Check preferred envelope names first (e.g. OpenAI {"object":"list","data":[...]})
-            String detectedProp = null;
-            for (String candidate : COMMON_ENVELOPE_FIELDS) {
-                if (props.has(candidate)) {
-                    JsonNode propNode = resolveRef(props.get(candidate), spec);
-                    if ("array".equals(propNode.path("type").asText()) && propNode.has("items")) {
-                        detectedProp = candidate;
-                        itemSchema = resolveRef(propNode.get("items"), spec);
-                        break;
-                    }
-                }
-            }
-            // Fallback: if there is a single array-of-objects property, use it as the envelope
-            if (detectedProp == null) {
-                String soleArrayProp = null;
-                JsonNode soleArrayItems = null;
-                int arrayCount = 0;
-                for (Map.Entry<String, JsonNode> prop : props.properties()) {
-                    JsonNode propNode = resolveRef(prop.getValue(), spec);
-                    if ("array".equals(propNode.path("type").asText()) && propNode.has("items")) {
-                        arrayCount++;
-                        soleArrayProp = prop.getKey();
-                        soleArrayItems = resolveRef(propNode.get("items"), spec);
-                    }
-                }
-                if (arrayCount == 1) {
-                    detectedProp = soleArrayProp;
-                    itemSchema = soleArrayItems;
-                } else {
-                    itemSchema = schema;
-                }
-            }
-            if (detectedProp != null) {
-                rb.itemsPointer = "$." + detectedProp;
-            }
-        }
-
+        JsonNode itemSchema = resolveItemSchema(schema, spec, rb);
         if (itemSchema == null || itemSchema.isMissingNode()) {
             return;
         }
-        JsonNode props = itemSchema.get("properties");
-        if (props == null || !props.isObject()) {
-            return;
-        }
-        for (Map.Entry<String, JsonNode> f : props.properties()) {
+        Map<String, JsonNode> props = collectObjectProperties(itemSchema, spec, new HashSet<>());
+        for (Map.Entry<String, JsonNode> f : props.entrySet()) {
             String colName = f.getKey();
             if (rb.columns.stream().anyMatch(c -> c.name().equalsIgnoreCase(colName))) {
                 continue;
@@ -411,6 +373,96 @@ public final class OpenApiImporter {
             rb.columns.add(new ColumnMetadata(
                     colName, nativeType, dsType, !isPk, isPk, !isPk, null, null));
         }
+    }
+
+    private static JsonNode resolveItemSchema(JsonNode schema, JsonNode spec, ResourceBuilder rb) {
+        schema = resolveRef(schema, spec);
+        if (schema == null || schema.isMissingNode()) {
+            return null;
+        }
+        if ("array".equals(schema.path("type").asText()) && schema.has("items")) {
+            return resolveRef(schema.get("items"), spec);
+        }
+        Map<String, JsonNode> props = collectObjectProperties(schema, spec, new HashSet<>());
+        if (props.isEmpty()) {
+            if (schema.has("oneOf") && schema.get("oneOf").isArray() && !schema.get("oneOf").isEmpty()) {
+                return resolveItemSchema(schema.get("oneOf").get(0), spec, rb);
+            }
+            if (schema.has("anyOf") && schema.get("anyOf").isArray() && !schema.get("anyOf").isEmpty()) {
+                return resolveItemSchema(schema.get("anyOf").get(0), spec, rb);
+            }
+            return schema;
+        }
+        String detectedProp = null;
+        JsonNode itemSchema = null;
+        for (String candidate : COMMON_ENVELOPE_FIELDS) {
+            if (props.containsKey(candidate)) {
+                JsonNode propNode = resolveRef(props.get(candidate), spec);
+                if (propNode != null && "array".equals(propNode.path("type").asText()) && propNode.has("items")) {
+                    detectedProp = candidate;
+                    itemSchema = resolveRef(propNode.get("items"), spec);
+                    break;
+                }
+            }
+        }
+        if (detectedProp == null) {
+            String soleArrayProp = null;
+            JsonNode soleArrayItems = null;
+            int arrayCount = 0;
+            for (Map.Entry<String, JsonNode> prop : props.entrySet()) {
+                JsonNode propNode = resolveRef(prop.getValue(), spec);
+                if (propNode != null && "array".equals(propNode.path("type").asText()) && propNode.has("items")) {
+                    arrayCount++;
+                    soleArrayProp = prop.getKey();
+                    soleArrayItems = resolveRef(propNode.get("items"), spec);
+                }
+            }
+            if (arrayCount == 1) {
+                detectedProp = soleArrayProp;
+                itemSchema = soleArrayItems;
+            } else {
+                itemSchema = schema;
+            }
+        }
+        if (detectedProp != null) {
+            rb.itemsPointer = "$." + detectedProp;
+        }
+        return itemSchema;
+    }
+
+    private static Map<String, JsonNode> collectObjectProperties(JsonNode schema, JsonNode spec, Set<String> seenRefs) {
+        Map<String, JsonNode> merged = new LinkedHashMap<>();
+        if (schema == null || schema.isMissingNode()) {
+            return merged;
+        }
+        if (schema.has("$ref")) {
+            String ref = schema.get("$ref").asText();
+            if (!seenRefs.add(ref)) {
+                return merged;
+            }
+            schema = resolveRef(schema, spec);
+        }
+        if (schema == null || schema.isMissingNode()) {
+            return merged;
+        }
+        if (schema.has("allOf") && schema.get("allOf").isArray()) {
+            for (JsonNode sub : schema.get("allOf")) {
+                merged.putAll(collectObjectProperties(sub, spec, seenRefs));
+            }
+        }
+        if (schema.has("oneOf") && schema.get("oneOf").isArray() && !schema.get("oneOf").isEmpty()) {
+            merged.putAll(collectObjectProperties(schema.get("oneOf").get(0), spec, seenRefs));
+        }
+        if (schema.has("anyOf") && schema.get("anyOf").isArray() && !schema.get("anyOf").isEmpty()) {
+            merged.putAll(collectObjectProperties(schema.get("anyOf").get(0), spec, seenRefs));
+        }
+        JsonNode props = schema.get("properties");
+        if (props != null && props.isObject()) {
+            for (Map.Entry<String, JsonNode> entry : props.properties()) {
+                merged.put(entry.getKey(), entry.getValue());
+            }
+        }
+        return merged;
     }
 
     private static Object extractSampleRequestBody(JsonNode operation, JsonNode spec) {
@@ -583,7 +635,7 @@ public final class OpenApiImporter {
     }
 
     private static String parentCollectionPath(String subActionPath) {
-        int braceIdx = subActionPath.indexOf("/{");
+        int braceIdx = subActionPath.lastIndexOf("/{");
         return braceIdx > 0 ? subActionPath.substring(0, braceIdx) : "/";
     }
 
@@ -595,10 +647,10 @@ public final class OpenApiImporter {
         if (resolved == null || resolved.isBlank()) {
             return;
         }
-        switch (authType.toUpperCase()) {
-            case "BEARER" -> req.header("Authorization", "Bearer " + resolved);
-            case "API_KEY" -> req.header(authHeader == null || authHeader.isBlank() ? "X-API-Key" : authHeader, resolved);
-            case "BASIC" -> req.header("Authorization", "Basic " +
+        switch (authType.toUpperCase(Locale.ROOT)) {
+            case "BEARER" -> req.setHeader("Authorization", "Bearer " + resolved);
+            case "API_KEY" -> req.setHeader(authHeader == null || authHeader.isBlank() ? "X-API-Key" : authHeader, resolved);
+            case "BASIC" -> req.setHeader("Authorization", "Basic " +
                     Base64.getEncoder().encodeToString(resolved.getBytes(StandardCharsets.UTF_8)));
             default -> {
                 // NONE
@@ -607,13 +659,16 @@ public final class OpenApiImporter {
     }
 
     private static JsonNode resolveRef(JsonNode node, JsonNode root) {
-        if (node != null && node.has("$ref")) {
-            String ref = node.get("$ref").asText();
-            if (ref.startsWith("#/")) {
-                return JsonPointerExtractor.extract(root, ref.substring(1));
+        Set<String> seen = new HashSet<>();
+        JsonNode current = node;
+        while (current != null && current.has("$ref")) {
+            String ref = current.get("$ref").asText();
+            if (!ref.startsWith("#/") || !seen.add(ref)) {
+                break;
             }
+            current = JsonPointerExtractor.extract(root, ref.substring(1));
         }
-        return node;
+        return current;
     }
 
     private static DatasheetType mapJsonSchemaType(String jsonType, String jsonFormat) {

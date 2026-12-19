@@ -294,6 +294,10 @@ public record ApplicationDefinition(
                 createdAt, Instant.now().toString());
     }
 
+    public ApplicationDefinition withVersion(String nextVersion) {
+        return withVersionAndRelease(nextVersion, null);
+    }
+
     public ApplicationDefinition withVersionAndRelease(String nextVersion, ApplicationRelease release) {
         String targetVer = (nextVersion == null || nextVersion.isBlank()) ? version : nextVersion.trim();
         List<ApplicationRelease> nextReleases;

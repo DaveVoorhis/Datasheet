@@ -1,0 +1,244 @@
+package org.reldb.datasheet.cell.engine.api.routes;
+
+import io.vertx.ext.web.Router;
+import io.vertx.ext.web.RoutingContext;
+import lombok.RequiredArgsConstructor;
+import org.reldb.datasheet.cell.engine.iam.IamPrincipal;
+import org.reldb.datasheet.cell.engine.peer.CellRegistry;
+import org.reldb.datasheet.cell.engine.tx.DistributedTransaction;
+import org.reldb.datasheet.cell.sdk.CellResponse;
+import java.util.List;
+import java.util.Map;
+import org.reldb.datasheet.cell.engine.api.JsonSupport;
+import org.reldb.datasheet.cell.engine.api.RouterSupport;
+
+/**
+ * Route module for PeerAndTransaction.
+ */
+@RequiredArgsConstructor
+public class PeerAndTransactionRoutes implements RouteModule {
+
+    private final RouterSupport s;
+
+    @Override
+    public void register(Router router) {
+        router.get("/api/v1/peers").blockingHandler(s.blocking(this::handleListPeers), false);
+        router.post("/api/v1/peers").blockingHandler(s.blocking(this::handleRegisterPeer), false);
+        router.post("/api/v1/peers/call").blockingHandler(s.blocking(this::handleCallPeer), false);
+        router.post("/api/v1/peers/request").blockingHandler(s.blocking(this::handlePeerRequest), false);
+        router.get("/api/v1/transactions").blockingHandler(s.blocking(this::handleListTransactions), false);
+        router.post("/api/v1/transactions").blockingHandler(s.blocking(this::handleBeginTransaction), false);
+        router.post("/api/v1/transactions/:txId/enlist").blockingHandler(s.blocking(this::handleEnlistTransaction), false);
+        router.post("/api/v1/transactions/:txId/prepare").blockingHandler(s.blocking(this::handlePrepareTransaction), false);
+        router.post("/api/v1/transactions/:txId/commit").blockingHandler(s.blocking(this::handleCommitTransaction), false);
+        router.post("/api/v1/transactions/:txId/rollback").blockingHandler(s.blocking(this::handleRollbackTransaction), false);
+        router.post("/api/v1/transactions/participant/:txId/prepare").blockingHandler(s.blocking(this::handleParticipantPrepare), false);
+        router.post("/api/v1/transactions/participant/:txId/commit").blockingHandler(s.blocking(this::handleParticipantCommit), false);
+        router.post("/api/v1/transactions/participant/:txId/rollback").blockingHandler(s.blocking(this::handleParticipantRollback), false);
+        router.post("/api/v1/transactions/participant/:txId/abort").blockingHandler(s.blocking(this::handleParticipantAbort), false);
+    }
+
+
+    private void handleListPeers(RoutingContext ctx) {
+        JsonSupport.sendJson(ctx, 200, Map.of("peers", s.cellRegistry.listPeers()));
+    }
+
+    private void handleRegisterPeer(RoutingContext ctx) {
+        try {
+            s.iamService.requireAdmin();
+            CellRegistry.PeerCell peer = JsonSupport.readBody(ctx, CellRegistry.PeerCell.class);
+            s.cellRegistry.register(peer.cellId(), peer.baseUrl());
+            s.datasheetManager.persistActive();
+            JsonSupport.sendJson(ctx, 201, peer);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleCallPeer(RoutingContext ctx) {
+        try {
+            s.iamService.requireAdmin();
+            Map<String, Object> body = JsonSupport.readBodyMap(ctx);
+            String cellUri = (String) body.get("cellUri");
+            String function = (String) body.get("function");
+            Object payload = body.get("payload");
+            CellResponse response = s.peerClient.invokeFunction(cellUri, function, payload);
+            JsonSupport.sendJson(ctx, response.success() ? 200 : response.statusCode(), response);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handlePeerRequest(RoutingContext ctx) {
+        try {
+            s.iamService.requireAdmin();
+            Map<String, Object> body = JsonSupport.readBodyMap(ctx);
+            String method = String.valueOf(body.getOrDefault("method", "GET"));
+            String cellUri = (String) body.get("cellUri");
+            @SuppressWarnings("unchecked")
+            Map<String, String> queryParams = RouterSupport.toStringMap((Map<String, Object>) body.get("queryParams"));
+            Object payload = body.get("payload");
+            String txId = body.get("transactionId") != null
+                    ? String.valueOf(body.get("transactionId"))
+                    : ctx.request().getHeader("X-Datasheet-Tx");
+            CellResponse response = s.peerClient.callEndpoint(method, cellUri, queryParams, payload, txId);
+            JsonSupport.sendJson(ctx, response.statusCode(), response);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleListTransactions(RoutingContext ctx) {
+        IamPrincipal principal = s.iamService.currentPrincipalOrDefault();
+        boolean isAdmin = !s.iamService.isAuthEnabled() || s.iamService.isAdmin(principal);
+        List<DistributedTransaction> list = s.txCoordinator.listAll().stream()
+                .filter(tx -> isAdmin || isTxOwner(tx, principal))
+                .toList();
+        JsonSupport.sendJson(ctx, 200, Map.of("transactions", list));
+    }
+
+    private void handleBeginTransaction(RoutingContext ctx) {
+        DistributedTransaction tx = s.txCoordinator.begin();
+        JsonSupport.sendJson(ctx, 201, tx);
+    }
+
+    private void handleEnlistTransaction(RoutingContext ctx) {
+        String txId = ctx.pathParam("txId");
+        try {
+            requireTxOwnerOrAdmin(txId);
+            Map<String, Object> body = JsonSupport.readBodyMap(ctx);
+            Object rawParticipant = body.get("participantUri");
+            if (rawParticipant == null || String.valueOf(rawParticipant).isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Missing required 'participantUri'");
+                return;
+            }
+            String participant = String.valueOf(rawParticipant).trim();
+            JsonSupport.sendJson(ctx, 200, s.txCoordinator.enlist(txId, participant));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handlePrepareTransaction(RoutingContext ctx) {
+        String txId = ctx.pathParam("txId");
+        try {
+            requireTxOwnerOrAdmin(txId);
+            JsonSupport.sendJson(ctx, 200, s.txCoordinator.prepare(txId));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        } catch (IllegalStateException e) {
+            JsonSupport.sendError(ctx, 409, e.getMessage());
+        }
+    }
+
+    private void handleCommitTransaction(RoutingContext ctx) {
+        String txId = ctx.pathParam("txId");
+        try {
+            requireTxOwnerOrAdmin(txId);
+            JsonSupport.sendJson(ctx, 200, s.txCoordinator.commit(txId));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        } catch (IllegalStateException e) {
+            JsonSupport.sendError(ctx, 409, e.getMessage());
+        }
+    }
+
+    private void handleRollbackTransaction(RoutingContext ctx) {
+        String txId = ctx.pathParam("txId");
+        try {
+            requireTxOwnerOrAdmin(txId);
+            JsonSupport.sendJson(ctx, 200, s.txCoordinator.rollback(txId));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        } catch (IllegalStateException e) {
+            JsonSupport.sendError(ctx, 409, e.getMessage());
+        }
+    }
+
+    private void handleParticipantPrepare(RoutingContext ctx) {
+        s.iamService.requireAdmin();
+        String txId = ctx.pathParam("txId");
+        try {
+            JsonSupport.sendJson(ctx, 200, s.txCoordinator.prepareParticipant(txId));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        } catch (IllegalStateException e) {
+            JsonSupport.sendError(ctx, 409, e.getMessage());
+        }
+    }
+
+    private void handleParticipantCommit(RoutingContext ctx) {
+        s.iamService.requireAdmin();
+        String txId = ctx.pathParam("txId");
+        try {
+            JsonSupport.sendJson(ctx, 200, s.txCoordinator.commitParticipant(txId));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        } catch (IllegalStateException e) {
+            JsonSupport.sendError(ctx, 409, e.getMessage());
+        }
+    }
+
+    private void handleParticipantRollback(RoutingContext ctx) {
+        s.iamService.requireAdmin();
+        String txId = ctx.pathParam("txId");
+        try {
+            JsonSupport.sendJson(ctx, 200, s.txCoordinator.rollbackParticipant(txId));
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        } catch (IllegalStateException e) {
+            JsonSupport.sendError(ctx, 409, e.getMessage());
+        }
+    }
+
+    private void handleParticipantAbort(RoutingContext ctx) {
+        s.iamService.requireAdmin();
+        String txId = ctx.pathParam("txId");
+        try {
+            Map<String, Object> body = RouterSupport.readOptionalJsonMap(ctx);
+            String reason = body.get("reason") == null ? "Aborted by caller" : String.valueOf(body.get("reason"));
+            s.txCoordinator.abortParticipant(txId, reason);
+            JsonSupport.sendJson(ctx, 200, Map.of("txId", txId, "status", "ABORTED"));
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private boolean isTxOwner(DistributedTransaction tx, IamPrincipal principal) {
+        if (tx == null || principal == null) {
+            return false;
+        }
+        String owner = tx.getOwnerSubject();
+        return owner != null && !owner.isBlank() && owner.equals(principal.subject());
+    }
+
+    private void requireTxOwnerOrAdmin(String txId) {
+        if (!s.iamService.isAuthEnabled()) {
+            return;
+        }
+        IamPrincipal principal = s.iamService.currentPrincipalOrDefault();
+        if (s.iamService.isAdmin(principal)) {
+            return;
+        }
+        DistributedTransaction tx = s.txCoordinator.get(txId);
+        if (!isTxOwner(tx, principal)) {
+            throw new SecurityException("Forbidden: transaction belongs to another subject");
+        }
+    }
+}

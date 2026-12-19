@@ -86,7 +86,7 @@ public class FormCodeBehindService {
                 .transactionId(rawRequest != null ? rawRequest.getTransactionId() : null)
                 .build();
 
-        CellContext ctx = mutationService.createContext(defaultDs, normalized.getTransactionId());
+        CellContext ctx = mutationService.createContext(normalized.getDatasourceId(), normalized.getTransactionId());
         FormEventResponse response = logicExecutor.executeFormEvent(
                 cb.pluginName(), cb.runtime(), cb.gitRepo(), cb.gitCommitHash(), normalized, ctx);
         return response == null ? FormEventResponse.ok() : response;
@@ -129,7 +129,7 @@ public class FormCodeBehindService {
         }
         String lang = normalizeLanguage(language);
         String pluginName = isNonBlank(requestedPluginName)
-                ? requestedPluginName.trim()
+                ? sanitizeIdent(requestedPluginName.trim())
                 : defaultPluginName(form.id());
 
         String filePath;
@@ -354,8 +354,9 @@ public class FormCodeBehindService {
         sb.append("        return \"").append(pluginName).append("\";\n");
         sb.append("    }\n\n");
         sb.append("    @Override\n");
+        String safeFormId = escapeStringLiteral(form.id());
         sb.append("    public String getDescription() {\n");
-        sb.append("        return \"Code-behind logic for form '").append(form.id()).append("'.\";\n");
+        sb.append("        return \"Code-behind logic for form '").append(safeFormId).append("'.\";\n");
         sb.append("    }\n\n");
         sb.append("    @Override\n");
         sb.append("    public void onAttach(CellContext context) {\n");
@@ -395,10 +396,11 @@ public class FormCodeBehindService {
         List<String> fields = collectFieldIdentifiers(form);
         List<String> buttons = collectButtonHandlers(form);
         StringBuilder sb = new StringBuilder();
-        sb.append("\"\"\"Code-behind plugin for form '").append(form.id()).append("'.\"\"\"\n\n");
+        String safeFormId = escapeStringLiteral(form.id());
+        sb.append("\"\"\"Code-behind plugin for form '").append(safeFormId).append("'.\"\"\"\n\n");
         sb.append("from typing import Any, Dict\n\n\n");
         sb.append("class ").append(pluginName).append(":\n");
-        sb.append("    DESCRIPTION = \"Code-behind logic for form '").append(form.id()).append("'.\"\n\n");
+        sb.append("    DESCRIPTION = \"Code-behind logic for form '").append(safeFormId).append("'.\"\n\n");
         sb.append("    def __init__(self):\n");
         sb.append("        self.ctx = None\n\n");
         sb.append("    def get_name(self) -> str:\n");
@@ -435,8 +437,9 @@ public class FormCodeBehindService {
         sb.append("    getName() {\n");
         sb.append("        return \"").append(pluginName).append("\";\n");
         sb.append("    }\n\n");
+        String safeFormId = escapeStringLiteral(form.id());
         sb.append("    getDescription() {\n");
-        sb.append("        return \"Code-behind logic for form '").append(form.id()).append("'.\";\n");
+        sb.append("        return \"Code-behind logic for form '").append(safeFormId).append("'.\";\n");
         sb.append("    }\n\n");
         sb.append("    onAttach(context) {\n");
         sb.append("        this.ctx = context;\n");
@@ -466,6 +469,11 @@ public class FormCodeBehindService {
         sb.append("}\n\n");
         sb.append("module.exports = { ").append(pluginName).append(" };\n");
         return sb.toString();
+    }
+
+    private static String escapeStringLiteral(String s) {
+        if (s == null) return "";
+        return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r");
     }
 
     private static boolean isNonBlank(String s) {

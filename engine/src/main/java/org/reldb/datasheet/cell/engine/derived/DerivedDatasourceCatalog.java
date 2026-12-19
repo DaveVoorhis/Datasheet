@@ -1,13 +1,13 @@
 package org.reldb.datasheet.cell.engine.derived;
 
 import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.cell.engine.util.AbstractNamedCatalog;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Thread-safe catalog of derived Views ({@code views/<id>}) defined in the active Datasheet.
@@ -22,10 +22,26 @@ public class DerivedDatasourceCatalog {
             String lastError) {
     }
 
-    private final Map<String, Entry> entries = new ConcurrentHashMap<>();
+    private final AbstractNamedCatalog<Entry> store = new AbstractNamedCatalog<>() {
+        @Override
+        protected String idOf(Entry item) {
+            return item.config().id();
+        }
 
-    public DerivedDatasourceConfig register(DerivedDatasourceConfig config) {
-        entries.compute(config.id(), (k, prev) -> new Entry(
+        @Override
+        protected String normalizeRawId(String rawId) {
+            return DerivedDatasourceConfig.normalizeId(rawId);
+        }
+
+        @Override
+        protected String entityLabel() {
+            return "view";
+        }
+    };
+
+    public synchronized DerivedDatasourceConfig register(DerivedDatasourceConfig config) {
+        Entry prev = store.find(config.id()).orElse(null);
+        store.register(new Entry(
                 config,
                 prev != null ? prev.lastRefreshedAt() : null,
                 prev != null ? prev.lastRowCount() : null,
@@ -35,8 +51,8 @@ public class DerivedDatasourceCatalog {
         return config;
     }
 
-    public void updateRefreshStatus(String id, long rowCount, String error) {
-        findEntry(id).ifPresent(existing -> entries.put(existing.config().id(), new Entry(
+    public synchronized void updateRefreshStatus(String id, long rowCount, String error) {
+        store.find(id).ifPresent(existing -> store.register(new Entry(
                 existing.config(),
                 Instant.now().toString(),
                 rowCount,
@@ -44,63 +60,40 @@ public class DerivedDatasourceCatalog {
     }
 
     public synchronized void renameEntry(String oldId, DerivedDatasourceConfig newConfig) {
-        Entry prev = findEntry(oldId)
-                .orElseThrow(() -> new IllegalArgumentException("Unknown view: " + oldId));
-        entries.remove(prev.config().id());
-        entries.put(newConfig.id(), new Entry(
+        Entry updated = store.rename(oldId, newConfig.id(), prev -> new Entry(
                 newConfig,
                 prev.lastRefreshedAt(),
                 prev.lastRowCount(),
                 prev.lastError()));
-        log.info("Renamed view '{}' -> '{}'", prev.config().id(), newConfig.id());
+        log.info("Renamed view '{}' -> '{}'", oldId, updated.config().id());
     }
 
     public boolean unregister(String id) {
-        Optional<Entry> existing = findEntry(id);
-        return existing.isPresent() && entries.remove(existing.get().config().id()) != null;
+        return store.unregister(id);
     }
 
     public void clear() {
-        entries.clear();
+        store.clear();
     }
 
     public boolean contains(String id) {
-        return findEntry(id).isPresent();
+        return store.contains(id);
     }
 
     public DerivedDatasourceConfig get(String id) {
-        return findEntry(id)
-                .map(Entry::config)
-                .orElseThrow(() -> new IllegalArgumentException("Unknown view: " + id));
+        return store.get(id).config();
     }
 
     public Optional<Entry> findEntry(String id) {
-        String key = DerivedDatasourceConfig.normalizeId(id);
-        if (key.isEmpty()) {
-            return Optional.empty();
-        }
-        Entry direct = entries.get(key);
-        if (direct != null) {
-            return Optional.of(direct);
-        }
-        for (Entry e : entries.values()) {
-            if (e.config().id().equalsIgnoreCase(key)) {
-                return Optional.of(e);
-            }
-        }
-        return Optional.empty();
+        return store.find(id);
     }
 
     public List<DerivedDatasourceConfig> listConfigs() {
-        return entries.values().stream()
-                .map(Entry::config)
-                .sorted((a, b) -> a.id().compareToIgnoreCase(b.id()))
-                .toList();
+        return store.listAll().stream().map(Entry::config).toList();
     }
 
     public List<Map<String, Object>> listSummaries() {
-        return entries.values().stream()
-                .sorted((a, b) -> a.config().id().compareToIgnoreCase(b.config().id()))
+        return store.listAll().stream()
                 .map(DerivedDatasourceCatalog::summaryMap)
                 .toList();
     }

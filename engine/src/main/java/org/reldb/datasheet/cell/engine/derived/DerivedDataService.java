@@ -6,19 +6,20 @@ import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceConfig;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
-import org.reldb.datasheet.cell.engine.catalog.PageCursor;
 import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
+import org.reldb.datasheet.cell.engine.iam.IamService;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
 import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
 import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
+import org.reldb.datasheet.cell.engine.util.InMemoryGridQueryEngine;
+import org.reldb.datasheet.cell.engine.util.SqlReadOnlyGuard;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
 import org.reldb.datasheet.cell.sdk.PluginMetadata;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 
-import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -34,10 +35,12 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 /**
@@ -56,8 +59,15 @@ public class DerivedDataService implements AutoCloseable {
     private final DatasourceCatalog materializedCatalog;
     private final SchemaIntrospector materializedIntrospector;
     private final JdbcDataService materializedJdbc;
+    private final Map<String, Object> viewLocks = new ConcurrentHashMap<>();
     @Setter
     private volatile Path storageDir;
+    @Setter
+    private volatile IamService iamService;
+
+    private Object lockForView(String id) {
+        return viewLocks.computeIfAbsent(DerivedDatasourceConfig.normalizeId(id).toLowerCase(Locale.ROOT), k -> new Object());
+    }
 
     public DerivedDataService(
             DerivedDatasourceCatalog catalog,
@@ -82,8 +92,8 @@ public class DerivedDataService implements AutoCloseable {
         materializedCatalog.close();
     }
 
-    public DerivedDatasourceConfig createOrUpdate(DerivedDatasourceConfig config, boolean refreshIfMaterialized) throws Exception {
-        return createOrUpdate(config, refreshIfMaterialized, Map.of());
+    public void createOrUpdate(DerivedDatasourceConfig config, boolean refreshIfMaterialized) throws Exception {
+        createOrUpdate(config, refreshIfMaterialized, Map.of());
     }
 
     public DerivedDatasourceConfig createOrUpdate(
@@ -227,6 +237,7 @@ public class DerivedDataService implements AutoCloseable {
                 }
                 if (!oldDb.toAbsolutePath().normalize().equals(newDb.toAbsolutePath().normalize())) {
                     Files.move(oldDb, newDb, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    deleteSqliteSidecars(oldDb);
                 }
                 try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + newDb.toAbsolutePath())) {
                     try (Statement st = conn.createStatement()) {
@@ -254,14 +265,29 @@ public class DerivedDataService implements AutoCloseable {
 
     public boolean delete(String id) {
         String key = DerivedDatasourceConfig.normalizeId(id);
-        materializedCatalog.unregister(key);
-        Path dbFile = materializedDbPath(key);
-        try {
-            Files.deleteIfExists(dbFile);
-        } catch (Exception e) {
-            log.warn("Could not delete materialized DB file {}: {}", dbFile, e.getMessage());
+        if (!SAFE_IDENTIFIER.matcher(key.replace('-', '_')).matches()) {
+            throw new IllegalArgumentException("Invalid view name: " + id);
         }
-        return catalog.unregister(key);
+        synchronized (lockForView(key)) {
+            materializedCatalog.unregister(key);
+            Path dbFile = materializedDbPath(key);
+            try {
+                Files.deleteIfExists(dbFile);
+                deleteSqliteSidecars(dbFile);
+            } catch (Exception e) {
+                log.warn("Could not delete materialized DB file {}: {}", dbFile, e.getMessage());
+            }
+            return catalog.unregister(key);
+        }
+    }
+
+    private static void deleteSqliteSidecars(Path dbFile) {
+        for (String suffix : List.of("-wal", "-shm", "-journal")) {
+            try {
+                Files.deleteIfExists(dbFile.resolveSibling(dbFile.getFileName().toString() + suffix));
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     public List<String> listTables() {
@@ -390,7 +416,14 @@ public class DerivedDataService implements AutoCloseable {
         Set<String> referencedIds = findReferencedViewIds(sql, allViews.stream().map(DerivedDatasourceConfig::id).toList());
         List<DerivedDatasourceConfig> targets = referencedIds.isEmpty()
                 ? allViews
-                : allViews.stream().filter(c -> referencedIds.contains(c.id().toLowerCase())).toList();
+                : allViews.stream().filter(c -> referencedIds.contains(c.id().toLowerCase(Locale.ROOT))).toList();
+
+        IamService iam = this.iamService;
+        if (iam != null && iam.isAuthEnabled()) {
+            for (DerivedDatasourceConfig viewCfg : targets) {
+                iam.requireTablePermission(DerivedDatasourceConfig.DATASOURCE_ID, viewCfg.id(), "read");
+            }
+        }
 
         if (targets.size() == 1 && targets.getFirst().materialized()) {
             DerivedDatasourceConfig single = targets.getFirst();
@@ -404,6 +437,9 @@ public class DerivedDataService implements AutoCloseable {
                         ? loadMaterializedSnapshot(viewCfg)
                         : evaluateRaw(viewCfg);
                 loadQueryResultIntoSqlite(mem, viewCfg.id(), rows);
+            }
+            try (Statement st = mem.createStatement()) {
+                st.execute("PRAGMA query_only = ON");
             }
             try (PreparedStatement ps = mem.prepareStatement(sql)) {
                 if (params != null) {
@@ -420,8 +456,37 @@ public class DerivedDataService implements AutoCloseable {
 
     private QueryResult loadMaterializedSnapshot(DerivedDatasourceConfig viewCfg) throws Exception {
         ensureMaterializedRegistered(viewCfg);
-        return materializedJdbc.listRows(
-                viewCfg.id(), viewCfg.id(), MAX_INPUT_ROWS, 0, null, null, null, null, null, false);
+        List<Map<String, Object>> collected = new ArrayList<>();
+        List<String> columns = List.of();
+        String cursor = null;
+        int offset = 0;
+        while (collected.size() < MAX_INPUT_ROWS) {
+            QueryResult page = materializedJdbc.listRows(
+                    viewCfg.id(), viewCfg.id(), INPUT_PAGE_SIZE, offset, cursor, null, null, null, null, false);
+            if (columns.isEmpty() && !page.getColumns().isEmpty()) {
+                columns = page.getColumns();
+            }
+            List<Map<String, Object>> rows = page.getRows();
+            if (rows.isEmpty()) {
+                break;
+            }
+            int remaining = MAX_INPUT_ROWS - collected.size();
+            if (rows.size() > remaining) {
+                collected.addAll(rows.subList(0, remaining));
+                break;
+            }
+            collected.addAll(rows);
+            QueryResult.PageInfo info = page.getPageInfo();
+            if (info == null || !info.hasMore()) {
+                break;
+            }
+            if (info.nextCursor() != null && !info.nextCursor().isBlank() && !info.nextCursor().equals(cursor)) {
+                cursor = info.nextCursor();
+            } else {
+                offset += rows.size();
+            }
+        }
+        return new QueryResult(columns, collected);
     }
 
     public Optional<Map<String, Object>> findByPrimaryKey(String tableName, String pk) throws Exception {
@@ -503,6 +568,9 @@ public class DerivedDataService implements AutoCloseable {
                 }
                 loadTableIntoSqlite(mem, input.alias(), meta, allRows);
             }
+            try (Statement st = mem.createStatement()) {
+                st.execute("PRAGMA query_only = ON");
+            }
             try (PreparedStatement ps = mem.prepareStatement(compiled.sql())) {
                 Object[] bound = compiled.positionalParams();
                 for (int i = 0; i < bound.length; i++) {
@@ -516,86 +584,88 @@ public class DerivedDataService implements AutoCloseable {
     }
 
     private void materialize(DerivedDatasourceConfig cfg, Map<String, ?> paramValues) throws Exception {
-        QueryResult raw = evaluateRaw(cfg, paramValues, false);
-        Path dbFile = materializedDbPath(cfg.id());
-        if (dbFile.getParent() != null) {
-            Files.createDirectories(dbFile.getParent());
-        }
-
-        // Close any existing pool before replacing table cleanly
-        materializedCatalog.unregister(cfg.id());
-
-        List<String> cols = raw.getColumns();
-        if (cols.isEmpty()) {
-            throw new IllegalArgumentException("Derived query produced no columns; cannot materialize");
-        }
-
-        String explicitPk = cfg.primaryKeyColumn();
-        String chosenPk = null;
-        boolean synthesizePk = false;
-
-        if (explicitPk != null) {
-            for (String c : cols) {
-                if (c.equalsIgnoreCase(explicitPk)) {
-                    chosenPk = c;
-                    break;
-                }
+        synchronized (lockForView(cfg.id())) {
+            QueryResult raw = evaluateRaw(cfg, paramValues, false);
+            Path dbFile = materializedDbPath(cfg.id());
+            if (dbFile.getParent() != null) {
+                Files.createDirectories(dbFile.getParent());
             }
-            if (chosenPk == null) {
-                throw new IllegalArgumentException(
-                        "Specified primaryKeyColumn '" + explicitPk + "' does not exist in query result columns " + cols);
-            }
-        } else if (hasUniqueNonNullIdColumn(cols, raw.getRows())) {
-            chosenPk = findCaseInsensitiveColumn(cols, "id");
-        } else if (cfg.editable()) {
-            synthesizePk = true;
-            chosenPk = findCaseInsensitiveColumn(cols, "_id") == null ? "_id" : "_ds_row_id";
-        }
 
-        List<String> colDefs = new ArrayList<>();
-        List<String> insertCols = new ArrayList<>();
-        if (synthesizePk) {
-            colDefs.add(quoteId(chosenPk) + " INTEGER PRIMARY KEY AUTOINCREMENT");
-        }
-        for (String col : cols) {
-            DatasheetType inferred = inferColumnType(col, raw.getRows());
-            String sqlType = toSqliteColumnType(inferred);
-            StringBuilder def = new StringBuilder(quoteId(col)).append(' ').append(sqlType);
-            if (!synthesizePk && col.equals(chosenPk)) {
-                def.append(" PRIMARY KEY");
-            }
-            colDefs.add(def.toString());
-            insertCols.add(col);
-        }
+            // Close any existing pool before replacing table cleanly
+            materializedCatalog.unregister(cfg.id());
 
-        String tableId = quoteId(cfg.id());
-        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbFile.toAbsolutePath())) {
-            conn.setAutoCommit(false);
-            try (Statement st = conn.createStatement()) {
-                st.executeUpdate("DROP TABLE IF EXISTS " + tableId);
-                st.executeUpdate("CREATE TABLE " + tableId + " (" + String.join(", ", colDefs) + ")");
+            List<String> cols = raw.getColumns();
+            if (cols.isEmpty()) {
+                throw new IllegalArgumentException("Derived query produced no columns; cannot materialize");
             }
-            if (!raw.getRows().isEmpty()) {
-                String placeholders = String.join(", ", insertCols.stream().map(c -> "?").toList());
-                String quotedCols = String.join(", ", insertCols.stream().map(DerivedDataService::quoteId).toList());
-                String insSql = "INSERT INTO " + tableId + " (" + quotedCols + ") VALUES (" + placeholders + ")";
-                try (PreparedStatement ps = conn.prepareStatement(insSql)) {
-                    for (Map<String, Object> row : raw.getRows()) {
-                        for (int i = 0; i < insertCols.size(); i++) {
-                            ps.setObject(i + 1, toSqliteParam(row.get(insertCols.get(i))));
-                        }
-                        ps.addBatch();
+
+            String explicitPk = cfg.primaryKeyColumn();
+            String chosenPk = null;
+            boolean synthesizePk = false;
+
+            if (explicitPk != null) {
+                for (String c : cols) {
+                    if (c.equalsIgnoreCase(explicitPk)) {
+                        chosenPk = c;
+                        break;
                     }
-                    ps.executeBatch();
                 }
+                if (chosenPk == null) {
+                    throw new IllegalArgumentException(
+                            "Specified primaryKeyColumn '" + explicitPk + "' does not exist in query result columns " + cols);
+                }
+            } else if (hasUniqueNonNullIdColumn(cols, raw.getRows())) {
+                chosenPk = findCaseInsensitiveColumn(cols, "id");
+            } else if (cfg.editable()) {
+                synthesizePk = true;
+                chosenPk = findCaseInsensitiveColumn(cols, "_id") == null ? "_id" : "_ds_row_id";
             }
-            conn.commit();
-        }
 
-        ensureMaterializedRegistered(cfg);
-        catalog.updateRefreshStatus(cfg.id(), raw.rowCount(), null);
-        log.info("Materialized view '{}' ({} rows) into {}",
-                cfg.id(), raw.rowCount(), dbFile);
+            List<String> colDefs = new ArrayList<>();
+            List<String> insertCols = new ArrayList<>();
+            if (synthesizePk) {
+                colDefs.add(quoteId(chosenPk) + " INTEGER PRIMARY KEY AUTOINCREMENT");
+            }
+            for (String col : cols) {
+                DatasheetType inferred = inferColumnType(col, raw.getRows());
+                String sqlType = toSqliteColumnType(inferred);
+                StringBuilder def = new StringBuilder(quoteId(col)).append(' ').append(sqlType);
+                if (!synthesizePk && col.equals(chosenPk)) {
+                    def.append(" PRIMARY KEY");
+                }
+                colDefs.add(def.toString());
+                insertCols.add(col);
+            }
+
+            String tableId = quoteId(cfg.id());
+            try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbFile.toAbsolutePath())) {
+                conn.setAutoCommit(false);
+                try (Statement st = conn.createStatement()) {
+                    st.executeUpdate("DROP TABLE IF EXISTS " + tableId);
+                    st.executeUpdate("CREATE TABLE " + tableId + " (" + String.join(", ", colDefs) + ")");
+                }
+                if (!raw.getRows().isEmpty()) {
+                    String placeholders = String.join(", ", insertCols.stream().map(c -> "?").toList());
+                    String quotedCols = String.join(", ", insertCols.stream().map(DerivedDataService::quoteId).toList());
+                    String insSql = "INSERT INTO " + tableId + " (" + quotedCols + ") VALUES (" + placeholders + ")";
+                    try (PreparedStatement ps = conn.prepareStatement(insSql)) {
+                        for (Map<String, Object> row : raw.getRows()) {
+                            for (int i = 0; i < insertCols.size(); i++) {
+                                ps.setObject(i + 1, toSqliteParam(row.get(insertCols.get(i))));
+                            }
+                            ps.addBatch();
+                        }
+                        ps.executeBatch();
+                    }
+                }
+                conn.commit();
+            }
+
+            ensureMaterializedRegistered(cfg);
+            catalog.updateRefreshStatus(cfg.id(), raw.rowCount(), null);
+            log.info("Materialized view '{}' ({} rows) into {}",
+                    cfg.id(), raw.rowCount(), dbFile);
+        }
     }
 
     private boolean isMaterializedPresent(DerivedDatasourceConfig cfg) {
@@ -633,7 +703,13 @@ public class DerivedDataService implements AutoCloseable {
     }
 
     private Path materializedDbPath(String id) {
-        return storageDir.resolve(DerivedDatasourceConfig.normalizeId(id) + ".db");
+        String key = DerivedDatasourceConfig.normalizeId(id);
+        Path base = storageDir.toAbsolutePath().normalize();
+        Path resolved = base.resolve(key + ".db").normalize();
+        if (!resolved.startsWith(base)) {
+            throw new IllegalArgumentException("Invalid view name: " + id);
+        }
+        return resolved;
     }
 
     private void validateConfig(DerivedDatasourceConfig cfg) {
@@ -701,20 +777,43 @@ public class DerivedDataService implements AutoCloseable {
         if (sql == null || sql.isBlank() || viewIds == null || viewIds.isEmpty()) {
             return Set.of();
         }
-        String stripped = sql.replaceAll("'([^']|'')*'", " ");
-        Set<String> matched = new HashSet<>();
+        Set<String> known = new HashSet<>();
         for (String rawId : viewIds) {
             String id = DerivedDatasourceConfig.normalizeId(rawId);
-            if (id.isEmpty()) {
-                continue;
+            if (!id.isEmpty()) {
+                known.add(id.toLowerCase(Locale.ROOT));
             }
-            Pattern p = Pattern.compile(
-                    "(?i)(?<![A-Za-z0-9_$-])\"?" + Pattern.quote(id) + "\"?(?![A-Za-z0-9_$-])");
-            if (p.matcher(stripped).find()) {
-                matched.add(id.toLowerCase());
+        }
+        if (known.isEmpty()) {
+            return Set.of();
+        }
+        String stripped = SqlReadOnlyGuard.stripCommentsAndStrings(sql);
+        Set<String> matched = new HashSet<>();
+        int n = stripped.length();
+        int i = 0;
+        while (i < n) {
+            char c = stripped.charAt(i);
+            if (isIdentChar(c)) {
+                int start = i;
+                while (i < n && isIdentChar(stripped.charAt(i))) {
+                    i++;
+                }
+                String token = stripped.substring(start, i).toLowerCase(Locale.ROOT);
+                if (known.contains(token)) {
+                    matched.add(token);
+                }
+            } else {
+                i++;
             }
         }
         return matched;
+    }
+
+    private static boolean isIdentChar(char c) {
+        return (c >= 'A' && c <= 'Z')
+                || (c >= 'a' && c <= 'z')
+                || (c >= '0' && c <= '9')
+                || c == '_' || c == '$' || c == '-';
     }
 
     private static void requireWritable(DerivedDatasourceConfig cfg) {
@@ -726,21 +825,10 @@ public class DerivedDataService implements AutoCloseable {
     }
 
     private static void assertReadOnlySql(String sql) {
-        String trimmed = sql == null ? "" : sql.trim().toLowerCase();
-        // Strip leading SQL line/block comments if present
-        while (trimmed.startsWith("--") || trimmed.startsWith("/*")) {
-            if (trimmed.startsWith("--")) {
-                int nl = trimmed.indexOf('\n');
-                trimmed = nl < 0 ? "" : trimmed.substring(nl + 1).trim();
-            } else {
-                int end = trimmed.indexOf("*/");
-                trimmed = end < 0 ? "" : trimmed.substring(end + 2).trim();
-            }
-        }
-        if (!(trimmed.startsWith("select ") || trimmed.startsWith("select\n") || trimmed.startsWith("select\t")
-                || trimmed.startsWith("with ") || trimmed.startsWith("with\n")
-                || trimmed.startsWith("values ") || trimmed.startsWith("pragma "))) {
-            throw new IllegalArgumentException("Derived datasource SQL must be a read-only SELECT / WITH / VALUES query");
+        String violation = SqlReadOnlyGuard.checkReadOnly(sql);
+        if (violation != null) {
+            throw new IllegalArgumentException(
+                    "Derived datasource SQL must be a read-only SELECT / WITH / VALUES query: " + violation);
         }
     }
 
@@ -1047,102 +1135,17 @@ public class DerivedDataService implements AutoCloseable {
             String filter,
             String filterColumn,
             boolean includeTotal) {
-        List<Map<String, Object>> filtered = new ArrayList<>(raw.getRows());
-        if (filter != null && !filter.isBlank()) {
-            String needle = filter.trim().toLowerCase();
-            String colFilter = (filterColumn == null || filterColumn.isBlank()) ? null : filterColumn.trim();
-            filtered.removeIf(r -> !matchesFilter(r, needle, colFilter));
-        }
-
-        if (sortBy != null && !sortBy.isBlank()) {
-            String[] colTokens = sortBy.trim().split(",");
-            String[] dirTokens = sortDir == null ? new String[0] : sortDir.trim().split(",");
-            List<String> sortCols = new ArrayList<>();
-            List<Boolean> sortDescs = new ArrayList<>();
-            for (int i = 0; i < colTokens.length; i++) {
-                String token = colTokens[i].trim();
-                if (token.isEmpty()) continue;
-                String sortCol = findCaseInsensitiveColumn(raw.getColumns(), token);
-                if (sortCol != null) {
-                    String rawDir = i < dirTokens.length
-                            ? dirTokens[i].trim()
-                            : (dirTokens.length == 1 ? dirTokens[0].trim() : "ASC");
-                    sortCols.add(sortCol);
-                    sortDescs.add("DESC".equalsIgnoreCase(rawDir));
-                }
-            }
-            if (!sortCols.isEmpty()) {
-                filtered.sort((a, b) -> {
-                    for (int i = 0; i < sortCols.size(); i++) {
-                        String sortCol = sortCols.get(i);
-                        int cmp = compareValues(a.get(sortCol), b.get(sortCol), sortDescs.get(i));
-                        if (cmp != 0) return cmp;
-                    }
-                    return 0;
-                });
-            }
-        }
-
-        int boundedLimit = Math.clamp(limit, 1, 1000);
-        PageCursor cursor = PageCursor.decode(rawCursor);
-        int boundedOffset = (cursor != null && PageCursor.MODE_OFFSET.equals(cursor.mode()) && cursor.offset() != null)
-                ? Math.max(0, cursor.offset())
-                : Math.max(0, offset);
-
-        int fromIndex = Math.min(boundedOffset, filtered.size());
-        int toIndex = Math.min(fromIndex + boundedLimit, filtered.size());
-        List<Map<String, Object>> pageRows = filtered.subList(fromIndex, toIndex);
-        boolean hasMore = toIndex < filtered.size();
-        boolean hasPrev = fromIndex > 0;
-        String nextCursor = hasMore ? PageCursor.offset(toIndex).encode() : null;
-        String prevCursor = hasPrev ? PageCursor.offset(Math.max(0, fromIndex - boundedLimit)).encode() : null;
-
-        return new QueryResult(
+        return InMemoryGridQueryEngine.queryRows(
                 raw.getColumns(),
-                pageRows,
-                new QueryResult.PageInfo(
-                        boundedLimit,
-                        hasMore,
-                        hasPrev,
-                        nextCursor,
-                        prevCursor,
-                        includeTotal ? (long) filtered.size() : null,
-                        false,
-                        sortBy,
-                        sortDir,
-                        filter));
-    }
-
-    private static boolean matchesFilter(Map<String, Object> row, String needle, String filterColumn) {
-        if (filterColumn != null) {
-            for (Map.Entry<String, Object> e : row.entrySet()) {
-                if (e.getKey().equalsIgnoreCase(filterColumn)) {
-                    return e.getValue() != null && String.valueOf(e.getValue()).toLowerCase().contains(needle);
-                }
-            }
-            return false;
-        }
-        for (Object val : row.values()) {
-            if (val != null && String.valueOf(val).toLowerCase().contains(needle)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static int compareValues(Object a, Object b, boolean desc) {
-        if (a == null && b == null) return 0;
-        if (a == null) return 1;
-        if (b == null) return -1;
-        int cmp;
-        if (a instanceof Number && b instanceof Number) {
-            cmp = new BigDecimal(a.toString()).compareTo(new BigDecimal(b.toString()));
-        } else if (a instanceof Boolean ab && b instanceof Boolean bb) {
-            cmp = Boolean.compare(ab, bb);
-        } else {
-            cmp = String.valueOf(a).compareToIgnoreCase(String.valueOf(b));
-        }
-        return desc ? -cmp : cmp;
+                raw.getRows(),
+                limit,
+                offset,
+                rawCursor,
+                sortBy,
+                sortDir,
+                filter,
+                filterColumn,
+                includeTotal).result();
     }
 
     private static String quoteId(String identifier) {

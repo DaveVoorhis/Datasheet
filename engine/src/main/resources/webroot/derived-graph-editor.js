@@ -507,29 +507,45 @@ export class DerivedGraphEditor {
             }
         });
 
-        window.addEventListener("mousemove", (e) => {
+        let dragRafId = null;
+        const flushDragFrame = () => {
+            dragRafId = null;
             if (this.dragNode) {
-                const rect = this.canvasEl.getBoundingClientRect();
-                const nx = Math.max(12, Math.round(e.clientX - rect.left - this.dragNode.offsetX));
-                const ny = Math.max(12, Math.round(e.clientY - rect.top - this.dragNode.offsetY));
-                this.dragNode.node.x = nx;
-                this.dragNode.node.y = ny;
                 const el = this.nodesLayerEl.querySelector(`[data-node-id="${CSS.escape(this.dragNode.node.id)}"]`);
                 if (el) {
-                    el.style.left = `${nx}px`;
-                    el.style.top = `${ny}px`;
+                    el.style.left = `${this.dragNode.node.x}px`;
+                    el.style.top = `${this.dragNode.node.y}px`;
                 }
                 this.updateCanvasSize();
                 this.renderWires();
             } else if (this.dragWire) {
+                this.renderWires();
+            }
+        };
+
+        window.addEventListener("mousemove", (e) => {
+            if (this.dragNode) {
+                const rect = this.canvasEl.getBoundingClientRect();
+                this.dragNode.node.x = Math.max(12, Math.round(e.clientX - rect.left - this.dragNode.offsetX));
+                this.dragNode.node.y = Math.max(12, Math.round(e.clientY - rect.top - this.dragNode.offsetY));
+                if (dragRafId === null) {
+                    dragRafId = window.requestAnimationFrame(flushDragFrame);
+                }
+            } else if (this.dragWire) {
                 const rect = this.canvasEl.getBoundingClientRect();
                 this.dragWire.curX = e.clientX - rect.left;
                 this.dragWire.curY = e.clientY - rect.top;
-                this.renderWires();
+                if (dragRafId === null) {
+                    dragRafId = window.requestAnimationFrame(flushDragFrame);
+                }
             }
         });
 
         window.addEventListener("mouseup", (e) => {
+            if (dragRafId !== null) {
+                window.cancelAnimationFrame(dragRafId);
+                dragRafId = null;
+            }
             if (this.dragNode) {
                 this.dragNode = null;
             }

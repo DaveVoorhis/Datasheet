@@ -48,8 +48,9 @@ static bool shouldSuppressSplash(int argc, char **argv) {
     return false;
 }
 
-static std::vector<std::string> parseCommandLine(const std::string &cmdLine) {
-    std::vector<std::string> tokens;
+static bool parseCommandLine(const std::string &cmdLine, std::vector<std::string> &tokens, std::string &error) {
+    tokens.clear();
+    error.clear();
     std::string current;
     bool inToken = false;
     bool inSingle = false;
@@ -65,6 +66,15 @@ static std::vector<std::string> parseCommandLine(const std::string &cmdLine) {
             }
             continue;
         }
+        if (inDouble && c == '\\' && i + 1 < cmdLine.size()) {
+            char next = cmdLine[i + 1];
+            if (next == '"' || next == '\\') {
+                current.push_back(next);
+                i++;
+                inToken = true;
+                continue;
+            }
+        }
         if (c == '"' && !inSingle) {
             inDouble = !inDouble;
             inToken = true;
@@ -78,16 +88,20 @@ static std::vector<std::string> parseCommandLine(const std::string &cmdLine) {
         current.push_back(c);
         inToken = true;
     }
+    if (inSingle || inDouble) {
+        error = "Unterminated quote in .ini command line";
+        return false;
+    }
     if (inToken) {
         tokens.push_back(current);
     }
-    return tokens;
+    return true;
 }
 
 static std::string resolveExecutablePath(const char *argv0) {
     char selfBuf[PATH_MAX];
     ssize_t len = readlink("/proc/self/exe", selfBuf, sizeof(selfBuf) - 1);
-    if (len > 0) {
+    if (len > 0 && len < static_cast<ssize_t>(sizeof(selfBuf) - 1)) {
         selfBuf[len] = '\0';
         char resolved[PATH_MAX];
         if (realpath(selfBuf, resolved) != nullptr) {
@@ -126,7 +140,12 @@ int main(int argc, char **argv) {
     }
 
     std::string cmd((std::istreambuf_iterator<char>(configFile)), std::istreambuf_iterator<char>());
-    std::vector<std::string> tokens = parseCommandLine(cmd);
+    std::vector<std::string> tokens;
+    std::string parseError;
+    if (!parseCommandLine(cmd, tokens, parseError)) {
+        std::cerr << "Invalid .ini file (" << iniFileName << "): " << parseError << std::endl;
+        return 10;
+    }
     if (tokens.empty()) {
         std::cerr << "Missing or damaged .ini file: unable to read " << iniFileName << std::endl;
         return 10;

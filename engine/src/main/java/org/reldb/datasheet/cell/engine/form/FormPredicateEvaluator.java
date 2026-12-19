@@ -6,6 +6,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -26,7 +27,17 @@ import java.util.regex.Pattern;
  */
 public final class FormPredicateEvaluator {
 
+    private static final int MAX_EXPRESSION_LENGTH = 16_384;
+    private static final int MAX_PARSE_DEPTH = 64;
+    private static final int MAX_LIKE_CACHE = 256;
     private static final Set<String> BLOCKED_KEYS = Set.of("__proto__", "constructor", "prototype");
+    private static final Map<String, Pattern> LIKE_PATTERN_CACHE = Collections.synchronizedMap(
+            new LinkedHashMap<>(32, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Pattern> eldest) {
+                    return size() > MAX_LIKE_CACHE;
+                }
+            });
 
     private FormPredicateEvaluator() {
     }
@@ -41,6 +52,9 @@ public final class FormPredicateEvaluator {
     public static CompiledPredicate parse(String expression) {
         if (expression == null || expression.isBlank()) {
             throw new IllegalArgumentException("Subform predicate expression must not be blank");
+        }
+        if (expression.length() > MAX_EXPRESSION_LENGTH) {
+            throw new IllegalArgumentException("Subform predicate expression exceeds maximum length of " + MAX_EXPRESSION_LENGTH);
         }
         String trimmed = expression.trim();
         if (trimmed.startsWith("=")) {
@@ -287,8 +301,9 @@ public final class FormPredicateEvaluator {
                     tokens.add(new Token(TokenType.OP, "&&", raw, false));
                 } else if (!nextIsParen && "OR".equals(upper)) {
                     tokens.add(new Token(TokenType.OP, "||", raw, false));
-                } else if (!nextIsParen && ("NOT".equals(upper) || "IN".equals(upper)
-                        || "IS".equals(upper) || "LIKE".equals(upper))) {
+                } else if (!nextIsParen && "NOT".equals(upper)) {
+                    tokens.add(new Token(TokenType.KEYWORD, upper, raw, false));
+                } else if ("IN".equals(upper) || "IS".equals(upper) || "LIKE".equals(upper)) {
                     tokens.add(new Token(TokenType.KEYWORD, upper, raw, false));
                 } else {
                     tokens.add(new Token(TokenType.IDENT, raw, raw, false));
@@ -354,9 +369,20 @@ public final class FormPredicateEvaluator {
     private static final class Parser {
         private final List<Token> tokens;
         private int pos = 0;
+        private int depth = 0;
 
         private Parser(List<Token> tokens) {
             this.tokens = tokens;
+        }
+
+        private void enterDepth() {
+            if (++depth > MAX_PARSE_DEPTH) {
+                throw new IllegalArgumentException("Predicate expression exceeds maximum nesting depth of " + MAX_PARSE_DEPTH);
+            }
+        }
+
+        private void exitDepth() {
+            depth--;
         }
 
         private Token peek(int offset) {
@@ -424,11 +450,23 @@ public final class FormPredicateEvaluator {
         }
 
         private Expr parseAnd() {
-            Expr left = parseEquality();
+            Expr left = parseNot();
             while (match(TokenType.OP, "&&")) {
-                left = new BinaryExpr("&&", left, parseEquality());
+                left = new BinaryExpr("&&", left, parseNot());
             }
             return left;
+        }
+
+        private Expr parseNot() {
+            if (matchKeyword("NOT")) {
+                enterDepth();
+                try {
+                    return new UnaryExpr("!", parseNot());
+                } finally {
+                    exitDepth();
+                }
+            }
+            return parseEquality();
         }
 
         private Expr parseEquality() {
@@ -524,14 +562,29 @@ public final class FormPredicateEvaluator {
         }
 
         private Expr parseUnary() {
-            if (match(TokenType.OP, "!") || matchKeyword("NOT")) {
-                return new UnaryExpr("!", parseUnary());
+            if (match(TokenType.OP, "!")) {
+                enterDepth();
+                try {
+                    return new UnaryExpr("!", parseUnary());
+                } finally {
+                    exitDepth();
+                }
             }
             if (match(TokenType.OP, "-")) {
-                return new UnaryExpr("-", parseUnary());
+                enterDepth();
+                try {
+                    return new UnaryExpr("-", parseUnary());
+                } finally {
+                    exitDepth();
+                }
             }
             if (match(TokenType.OP, "+")) {
-                return new UnaryExpr("+", parseUnary());
+                enterDepth();
+                try {
+                    return new UnaryExpr("+", parseUnary());
+                } finally {
+                    exitDepth();
+                }
             }
             return parsePostfix();
         }
@@ -592,11 +645,16 @@ public final class FormPredicateEvaluator {
                 return new LiteralExpr(tok.value());
             }
             if (match(TokenType.PUNCT, "(")) {
-                Expr inner = parseTernary();
-                if (!match(TokenType.PUNCT, ")")) {
-                    throw new IllegalArgumentException("Expected ')' in predicate");
+                enterDepth();
+                try {
+                    Expr inner = parseTernary();
+                    if (!match(TokenType.PUNCT, ")")) {
+                        throw new IllegalArgumentException("Expected ')' in predicate");
+                    }
+                    return inner;
+                } finally {
+                    exitDepth();
                 }
-                return inner;
             }
             if (tok.type() == TokenType.IDENT) {
                 consume();
@@ -763,6 +821,13 @@ public final class FormPredicateEvaluator {
                 yield negated != matched;
             }
             case CallExpr(String functionName, List<Expr> args) -> {
+                if ("IF".equals(functionName)) {
+                    boolean cond = !args.isEmpty() && isTruthy(evalExpr(args.getFirst(), ctx));
+                    if (cond) {
+                        yield args.size() > 1 ? evalExpr(args.get(1), ctx) : null;
+                    }
+                    yield args.size() > 2 ? evalExpr(args.get(2), ctx) : null;
+                }
                 List<Object> evalArgs = new ArrayList<>(args.size());
                 for (Expr arg : args) {
                     evalArgs.add(evalExpr(arg, ctx));
@@ -808,10 +873,10 @@ public final class FormPredicateEvaluator {
         if (left instanceof String || right instanceof String) {
             BigDecimal ln = tryParseBigDecimal(left);
             BigDecimal rn = tryParseBigDecimal(right);
-            if (left instanceof Number && rn != null) {
+            if (left instanceof Number && ln != null && rn != null) {
                 return ln.add(rn);
             }
-            if (right instanceof Number && ln != null) {
+            if (right instanceof Number && ln != null && rn != null) {
                 return ln.add(rn);
             }
             String lStr = left == null ? "" : String.valueOf(left);
@@ -867,13 +932,15 @@ public final class FormPredicateEvaluator {
             }
             case "SUBSTR" -> {
                 String src = argStr(args, 0);
-                int start = args.size() > 1 ? Math.max(0, toBigDecimal(args.get(1)).intValue()) : 0;
+                long rawStart = args.size() > 1 ? toBigDecimal(args.get(1)).longValue() : 0L;
+                int start = (int) Math.clamp(rawStart, 0L, src.length());
                 if (start >= src.length()) {
                     yield "";
                 }
                 if (args.size() > 2 && args.get(2) != null) {
-                    int length = Math.max(0, toBigDecimal(args.get(2)).intValue());
-                    yield src.substring(start, Math.min(src.length(), start + length));
+                    long rawLen = toBigDecimal(args.get(2)).longValue();
+                    int length = (int) Math.clamp(rawLen, 0L, src.length() - start);
+                    yield src.substring(start, start + length);
                 }
                 yield src.substring(start);
             }
@@ -997,7 +1064,9 @@ public final class FormPredicateEvaluator {
             return false;
         }
         if (a instanceof Boolean || b instanceof Boolean) {
-            return isTruthy(a) == isTruthy(b);
+            Boolean ba = toStrictBoolean(a);
+            Boolean bb = toStrictBoolean(b);
+            return ba != null && ba.equals(bb);
         }
         BigDecimal ba = tryParseBigDecimal(a);
         BigDecimal bb = tryParseBigDecimal(b);
@@ -1017,7 +1086,7 @@ public final class FormPredicateEvaluator {
         if (ba != null && bb != null) {
             cmp = ba.compareTo(bb);
         } else {
-            cmp = String.valueOf(a).compareToIgnoreCase(String.valueOf(b));
+            cmp = String.valueOf(a).trim().compareToIgnoreCase(String.valueOf(b).trim());
         }
         return switch (op) {
             case "<" -> cmp < 0;
@@ -1028,26 +1097,58 @@ public final class FormPredicateEvaluator {
         };
     }
 
+    private static Boolean toStrictBoolean(Object v) {
+        if (v instanceof Boolean b) {
+            return b;
+        }
+        if (v instanceof Number n) {
+            double d = n.doubleValue();
+            if (d == 1.0) return Boolean.TRUE;
+            if (d == 0.0) return Boolean.FALSE;
+            return null;
+        }
+        if (v instanceof String s) {
+            String t = s.trim().toLowerCase(Locale.ROOT);
+            if ("true".equals(t) || "1".equals(t)) return Boolean.TRUE;
+            if ("false".equals(t) || "0".equals(t)) return Boolean.FALSE;
+        }
+        return null;
+    }
+
     private static boolean matchesSqlLike(String text, String sqlPattern) {
-        StringBuilder regex = new StringBuilder("^");
-        StringBuilder literal = new StringBuilder();
-        for (int i = 0; i < sqlPattern.length(); i++) {
-            char c = sqlPattern.charAt(i);
-            if (c == '%' || c == '_') {
-                if (!literal.isEmpty()) {
-                    regex.append(Pattern.quote(literal.toString()));
-                    literal.setLength(0);
+        Pattern compiled = LIKE_PATTERN_CACHE.computeIfAbsent(sqlPattern, pat -> {
+            StringBuilder regex = new StringBuilder("^");
+            StringBuilder literal = new StringBuilder();
+            boolean prevWildcard = false;
+            for (int i = 0; i < pat.length(); i++) {
+                char c = pat.charAt(i);
+                if (c == '%') {
+                    if (!literal.isEmpty()) {
+                        regex.append(Pattern.quote(literal.toString()));
+                        literal.setLength(0);
+                    }
+                    if (!prevWildcard) {
+                        regex.append(".*");
+                        prevWildcard = true;
+                    }
+                } else if (c == '_') {
+                    if (!literal.isEmpty()) {
+                        regex.append(Pattern.quote(literal.toString()));
+                        literal.setLength(0);
+                    }
+                    regex.append('.');
+                    prevWildcard = false;
+                } else {
+                    literal.append(c);
+                    prevWildcard = false;
                 }
-                regex.append(c == '%' ? ".*" : ".");
-            } else {
-                literal.append(c);
             }
-        }
-        if (!literal.isEmpty()) {
-            regex.append(Pattern.quote(literal.toString()));
-        }
-        regex.append("$");
-        Pattern compiled = Pattern.compile(regex.toString(), Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+            if (!literal.isEmpty()) {
+                regex.append(Pattern.quote(literal.toString()));
+            }
+            regex.append("$");
+            return Pattern.compile(regex.toString(), Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+        });
         return compiled.matcher(text).matches();
     }
 

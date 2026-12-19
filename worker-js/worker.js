@@ -13,10 +13,33 @@
  *   - POST /form/{plugin}
  */
 
+const { AsyncLocalStorage } = require("node:async_hooks");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 const { RestCellContext } = require("./cell-context");
+
+const MAX_BODY_BYTES = 25 * 1024 * 1024;
+const WORKER_PROTOCOL_VERSION = 1;
+const BASE64_PATTERN = /^[A-Za-z0-9+/\r\n]+=*$/;
+const IDENT_PATTERN = /^[A-Za-z][A-Za-z0-9_]*$/;
+const RESERVED_HANDLER_NAMES = new Set([
+    "constructor", "__proto__", "prototype", "tostring", "valueof", "hasownproperty",
+    "onattach", "on_attach", "ondetach", "on_detach", "getname", "get_name",
+    "getdescription", "get_description", "isreadonly", "is_read_only",
+    "supportsquery", "supports_query", "handletrigger", "handle_trigger",
+    "handlerequest", "handle_request", "handledatasource", "handle_datasource",
+    "handletype", "handle_type", "handleformevent", "handle_form_event",
+    "providelookupoptions", "provide_lookup_options", "describe", "describeplugin"
+]);
+
+function isSafeHandlerName(name) {
+    if (!name || typeof name !== "string") return false;
+    if (name.startsWith("_")) return false;
+    if (!IDENT_PATTERN.test(name)) return false;
+    return !RESERVED_HANDLER_NAMES.has(name.toLowerCase());
+}
 
 function registerExportedPlugin(targetMap, fallbackName, candidate) {
     if (!candidate) {
@@ -24,7 +47,6 @@ function registerExportedPlugin(targetMap, fallbackName, candidate) {
     }
     let inst = candidate;
     if (typeof candidate === "function") {
-        // Class constructor or factory
         if (candidate.prototype && (
             candidate.prototype.handleTrigger
             || candidate.prototype.handleRequest
@@ -59,7 +81,40 @@ function registerExportedPlugin(targetMap, fallbackName, candidate) {
         isEndpoint: hasRequest,
         isDatasource: hasDatasource,
         isType: hasType,
-        isForm: hasForm
+        isForm: hasForm,
+        ctxStore: new AsyncLocalStorage(),
+        ctxProxy: null
+    });
+}
+
+function attachScopedContext(entry, ctx, fn) {
+    return entry.ctxStore.run(ctx, async () => {
+        if (!entry.ctxProxy) {
+            const store = entry.ctxStore;
+            const proxy = new Proxy({}, {
+                get(_target, prop) {
+                    const active = store.getStore();
+                    if (!active) {
+                        throw new Error("No active CellContext bound to this async execution");
+                    }
+                    const val = active[prop];
+                    return typeof val === "function" ? val.bind(active) : val;
+                },
+                set(_target, prop, value) {
+                    const active = store.getStore();
+                    if (!active) {
+                        throw new Error("No active CellContext bound to this async execution");
+                    }
+                    active[prop] = value;
+                    return true;
+                }
+            });
+            const target = entry.target;
+            if (typeof target.onAttach === "function") await target.onAttach(proxy);
+            else if (typeof target.on_attach === "function") await target.on_attach(proxy);
+            entry.ctxProxy = proxy;
+        }
+        return await fn(entry.ctxProxy);
     });
 }
 
@@ -74,7 +129,8 @@ function loadJsFile(filePath, targetMap) {
                 registerExportedPlugin(targetMap, k, v);
             }
         }
-        if (typeof mod.handleTrigger === "function" || typeof mod.handleRequest === "function" || typeof mod.handleDatasource === "function" || typeof mod.handleType === "function") {
+        if (typeof mod.handleTrigger === "function" || typeof mod.handleRequest === "function"
+            || typeof mod.handleDatasource === "function" || typeof mod.handleType === "function") {
             registerExportedPlugin(targetMap, mod.pluginName || stem, mod);
         }
         for (const [k, v] of Object.entries(mod)) {
@@ -94,7 +150,10 @@ function loadDirectory(dirPath) {
     }
     for (const entry of fs.readdirSync(dirPath).sort()) {
         if (entry.endsWith(".js") && !entry.startsWith("_")) {
-            loadJsFile(path.join(dirPath, entry), map);
+            const full = path.join(dirPath, entry);
+            if (!fs.lstatSync(full).isSymbolicLink()) {
+                loadJsFile(full, map);
+            }
         }
     }
     return map;
@@ -240,13 +299,15 @@ function normName(n) {
 }
 
 function findFormHandler(target, ...candidates) {
-    const wanted = candidates.filter(Boolean).map(normName);
+    const wanted = candidates.filter((c) => isSafeHandlerName(c)).map(normName);
     if (wanted.length === 0) return null;
     const names = new Set();
     let o = target;
     while (o && o !== Object.prototype) {
         Object.getOwnPropertyNames(o).forEach((n) => {
-            if (n !== "constructor" && typeof target[n] === "function") names.add(n);
+            if (typeof target[n] === "function" && isSafeHandlerName(n)) {
+                names.add(n);
+            }
         });
         o = Object.getPrototypeOf(o);
     }
@@ -333,11 +394,85 @@ function normalizeFormEventResponse(result) {
     return out;
 }
 
+function decodeBase64OrUtf8(encoded) {
+    const str = String(encoded);
+    const compact = str.replace(/\s+/g, "");
+    if (compact.length > 0 && compact.length % 4 === 0 && BASE64_PATTERN.test(str)) {
+        const buf = Buffer.from(compact, "base64");
+        if (buf.toString("base64").replace(/=+$/, "") === compact.replace(/=+$/, "")) {
+            return buf;
+        }
+    }
+    return Buffer.from(str, "utf8");
+}
+
+function sanitizeKey(raw) {
+    const cleaned = String(raw || "").trim().replace(/[^A-Za-z0-9._-]/g, "_");
+    if (!cleaned || cleaned === "." || cleaned === ".." || cleaned.includes("..")) {
+        throw new Error(`Invalid artifactKey: ${raw}`);
+    }
+    return cleaned;
+}
+
+function resolveConfinedFile(rootDir, fileName, allowedExts, fallback) {
+    let base = path.basename(String(fileName || fallback || ""));
+    if (!allowedExts.some((ext) => base.endsWith(ext)) || base.includes("..")) {
+        base = fallback;
+    }
+    base = base.replace(/[^A-Za-z0-9._-]/g, "_");
+    const dest = path.resolve(rootDir, base);
+    if (!dest.startsWith(rootDir + path.sep)) {
+        throw new Error(`File path escapes artifact directory: ${base}`);
+    }
+    if (fs.existsSync(dest) && fs.lstatSync(dest).isSymbolicLink()) {
+        throw new Error(`Refusing to overwrite symlink: ${base}`);
+    }
+    return dest;
+}
+
+function originOf(urlStr) {
+    try {
+        return new URL(String(urlStr).trim()).origin.toLowerCase();
+    } catch {
+        return null;
+    }
+}
+
+function timingSafeSecretEquals(expected, supplied) {
+    if (!supplied) return false;
+    const a = Buffer.from(String(expected), "utf8");
+    const b = Buffer.from(String(supplied), "utf8");
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+}
+
 function readJsonBody(req) {
     return new Promise((resolve, reject) => {
+        const contentLen = Number(req.headers["content-length"] || "0");
+        if (Number.isFinite(contentLen) && contentLen > MAX_BODY_BYTES) {
+            const err = new Error(`Request body exceeds ${MAX_BODY_BYTES} byte limit`);
+            err.statusCode = 413;
+            reject(err);
+            return;
+        }
         const chunks = [];
-        req.on("data", (chunk) => chunks.push(chunk));
+        let total = 0;
+        let aborted = false;
+        req.on("data", (chunk) => {
+            if (aborted) return;
+            total += chunk.length;
+            if (total > MAX_BODY_BYTES) {
+                aborted = true;
+                const err = new Error(`Request body exceeds ${MAX_BODY_BYTES} byte limit`);
+                err.statusCode = 413;
+                reject(err);
+                req.destroy();
+                return;
+            }
+            chunks.push(chunk);
+        });
         req.on("end", () => {
+            if (aborted) return;
             const raw = Buffer.concat(chunks).toString("utf8").trim();
             if (!raw) {
                 resolve({});
@@ -346,6 +481,7 @@ function readJsonBody(req) {
             try {
                 resolve(JSON.parse(raw));
             } catch (err) {
+                err.statusCode = 400;
                 reject(err);
             }
         });
@@ -362,10 +498,18 @@ function sendJson(res, status, payload) {
     res.end(body);
 }
 
+function decodePluginSegment(pathname, prefix) {
+    const raw = pathname.slice(prefix.length);
+    return decodeURIComponent(raw);
+}
+
 function startWorker() {
+    const host = process.env.DATASHEET_WORKER_HOST || "127.0.0.1";
     const port = Number(process.env.DATASHEET_WORKER_PORT || "9092");
     const cellId = process.env.DATASHEET_CELL_ID || "local-cell";
     const cellApiUrl = process.env.DATASHEET_CELL_API_URL || "http://host.docker.internal:8080";
+    const configuredOrigin = originOf(cellApiUrl);
+    const workerSecret = (process.env.DATASHEET_WORKER_SECRET || "").trim() || null;
     const pluginDir = path.resolve(process.env.DATASHEET_PLUGIN_DIR || path.join(__dirname, "plugins"));
     const builtinDir = process.env.DATASHEET_BUILTIN_PLUGIN_DIR
         ? path.resolve(process.env.DATASHEET_BUILTIN_PLUGIN_DIR)
@@ -396,7 +540,10 @@ function startWorker() {
             auth = auth.slice(7).trim();
         }
         const apiUrl = req.headers["x-cell-api-url"] || cellApiUrl;
-        const ctx = new RestCellContext(cellId, apiUrl, datasourceId, auth);
+        if (!auth && configuredOrigin && originOf(apiUrl) === configuredOrigin) {
+            auth = process.env.DATASHEET_AUTH_TOKEN || null;
+        }
+        const ctx = new RestCellContext(cellId, apiUrl, datasourceId, auth || null);
         if (txId) {
             ctx.joinTransaction(txId);
         }
@@ -431,6 +578,7 @@ function startWorker() {
             sendJson(res, 200, {
                 status: "UP",
                 runtime: "js",
+                workerProtocol: WORKER_PROTOCOL_VERSION,
                 cellId,
                 plugins: [...allPlugins].sort(),
                 restEndpoints: [...restEndpoints].sort(),
@@ -447,11 +595,16 @@ function startWorker() {
             return;
         }
 
+        if (workerSecret && !timingSafeSecretEquals(workerSecret, req.headers["x-worker-secret"])) {
+            sendJson(res, 401, { error: "Unauthorized worker request" });
+            return;
+        }
+
         let body;
         try {
             body = await readJsonBody(req);
         } catch (err) {
-            sendJson(res, 400, { error: `Invalid JSON body: ${err.message}` });
+            sendJson(res, err.statusCode || 400, { error: `Invalid request body: ${err.message}` });
             return;
         }
 
@@ -461,70 +614,83 @@ function startWorker() {
                 sendJson(res, 400, { error: "Missing artifactKey" });
                 return;
             }
-            const safeKey = artifactKey.replace(/[^A-Za-z0-9._-]/g, "_");
-            const targetDir = path.join(pluginDir, "artifacts", safeKey);
-            fs.mkdirSync(targetDir, { recursive: true });
-            const written = [];
+            let safeKey;
+            let targetDir;
+            try {
+                safeKey = sanitizeKey(artifactKey);
+                const artifactsRoot = path.resolve(pluginDir, "artifacts");
+                targetDir = path.resolve(artifactsRoot, safeKey);
+                if (!targetDir.startsWith(artifactsRoot + path.sep)) {
+                    sendJson(res, 400, { error: "Failed loading JS artifact: Invalid artifactKey path" });
+                    return;
+                }
+                fs.mkdirSync(targetDir, { recursive: true });
+                const written = [];
 
-            if (body.files && typeof body.files === "object") {
-                for (const [relName, encoded] of Object.entries(body.files)) {
-                    const base = path.basename(relName);
-                    if (base.endsWith(".js") || base.endsWith(".cjs")) {
-                        const dest = path.join(targetDir, base);
-                        let buf;
-                        try {
-                            buf = Buffer.from(String(encoded), "base64");
-                            // If not valid base64 text or looks like plain JS, keep raw if decode mangled
-                            if (buf.length === 0 && String(encoded).length > 0) {
-                                buf = Buffer.from(String(encoded), "utf8");
-                            }
-                        } catch {
-                            buf = Buffer.from(String(encoded), "utf8");
+                if (body.files && typeof body.files === "object") {
+                    for (const [relName, encoded] of Object.entries(body.files)) {
+                        const base = path.basename(relName);
+                        if (base.endsWith(".js") || base.endsWith(".cjs")) {
+                            const dest = resolveConfinedFile(targetDir, base, [".js", ".cjs"], `${safeKey}.js`);
+                            fs.writeFileSync(dest, decodeBase64OrUtf8(encoded));
+                            written.push(dest);
                         }
-                        fs.writeFileSync(dest, buf);
-                        written.push(dest);
                     }
                 }
-            }
-            if (body.contentBase64) {
-                const fileName = path.basename(body.fileName || `${safeKey}.js`);
-                const dest = path.join(targetDir, fileName);
-                fs.writeFileSync(dest, Buffer.from(String(body.contentBase64), "base64"));
-                written.push(dest);
-            } else if (body.source !== undefined) {
-                const fileName = path.basename(body.fileName || `${safeKey}.js`);
-                const dest = path.join(targetDir, fileName);
-                fs.writeFileSync(dest, String(body.source), "utf8");
-                written.push(dest);
-            }
+                if (body.contentBase64) {
+                    const dest = resolveConfinedFile(targetDir, body.fileName, [".js", ".cjs"], `${safeKey}.js`);
+                    fs.writeFileSync(dest, Buffer.from(String(body.contentBase64), "base64"));
+                    written.push(dest);
+                } else if (body.source !== undefined) {
+                    const dest = resolveConfinedFile(targetDir, body.fileName, [".js", ".cjs"], `${safeKey}.js`);
+                    fs.writeFileSync(dest, String(body.source), "utf8");
+                    written.push(dest);
+                }
 
-            if (written.length === 0) {
-                sendJson(res, 400, { error: "No .js files provided in artifact payload" });
-                return;
-            }
+                if (written.length === 0) {
+                    sendJson(res, 400, { error: "No .js files provided in artifact payload" });
+                    return;
+                }
 
-            const scoped = new Map();
-            try {
+                const scoped = new Map();
                 for (const f of written) {
                     loadJsFile(f, scoped);
                 }
+                artifactPlugins.set(artifactKey, scoped);
+                sendJson(res, 200, {
+                    status: "LOADED",
+                    artifactKey,
+                    plugins: [...scoped.keys()].sort()
+                });
             } catch (err) {
-                sendJson(res, 500, { error: `Failed loading JS artifact: ${err.message}` });
-                return;
+                sendJson(res, err.message && err.message.startsWith("Invalid") ? 400 : 500, {
+                    error: `Failed loading JS artifact: ${err.message}`
+                });
             }
-            artifactPlugins.set(artifactKey, scoped);
-            sendJson(res, 200, {
-                status: "LOADED",
-                artifactKey,
-                plugins: [...scoped.keys()].sort()
-            });
             return;
         }
 
         const artifactKey = req.headers["x-plugin-artifact"] || parsedUrl.searchParams.get("artifactKey") || null;
 
+        let pluginName;
+        try {
+            if (pathname.startsWith("/invoke/")) {
+                pluginName = decodePluginSegment(pathname, "/invoke/");
+            } else if (pathname.startsWith("/endpoint/")) {
+                pluginName = decodePluginSegment(pathname, "/endpoint/");
+            } else if (pathname.startsWith("/datasource/")) {
+                pluginName = decodePluginSegment(pathname, "/datasource/");
+            } else if (pathname.startsWith("/type/")) {
+                pluginName = decodePluginSegment(pathname, "/type/");
+            } else if (pathname.startsWith("/form/")) {
+                pluginName = decodePluginSegment(pathname, "/form/");
+            }
+        } catch (err) {
+            sendJson(res, 400, { error: `Malformed plugin path: ${err.message}` });
+            return;
+        }
+
         if (pathname.startsWith("/invoke/")) {
-            const pluginName = decodeURIComponent(pathname.slice("/invoke/".length));
             const entry = resolvePlugin(pluginName, artifactKey);
             if (!entry) {
                 sendJson(res, 404, { error: `Plugin not loaded in JS worker: ${pluginName}` });
@@ -533,9 +699,6 @@ function startWorker() {
             try {
                 const ctx = buildContext(req, body.datasourceId || null, body.transactionId || null);
                 const target = entry.target;
-                if (typeof target.onAttach === "function") await target.onAttach(ctx);
-                else if (typeof target.on_attach === "function") await target.on_attach(ctx);
-
                 const fn = target.handleTrigger || target.handle_trigger;
                 if (typeof fn !== "function") {
                     sendJson(res, 500, {
@@ -544,7 +707,7 @@ function startWorker() {
                     });
                     return;
                 }
-                const raw = await fn.call(target, body, ctx);
+                const raw = await attachScopedContext(entry, ctx, (scopedCtx) => fn.call(target, body, scopedCtx));
                 sendJson(res, 200, normalizeActionResponse(raw));
             } catch (err) {
                 sendJson(res, 500, { status: "REJECTED", reason: `JS worker error: ${err.message}` });
@@ -553,7 +716,6 @@ function startWorker() {
         }
 
         if (pathname.startsWith("/endpoint/")) {
-            const pluginName = decodeURIComponent(pathname.slice("/endpoint/".length));
             const entry = resolvePlugin(pluginName, artifactKey);
             if (!entry) {
                 sendJson(res, 404, {
@@ -574,11 +736,8 @@ function startWorker() {
             try {
                 const ctx = buildContext(req, body.datasourceId || null, body.transactionId || null);
                 const target = entry.target;
-                if (typeof target.onAttach === "function") await target.onAttach(ctx);
-                else if (typeof target.on_attach === "function") await target.on_attach(ctx);
-
                 const fn = target.handleRequest || target.handle_request;
-                const raw = await fn.call(target, body, ctx);
+                const raw = await attachScopedContext(entry, ctx, (scopedCtx) => fn.call(target, body, scopedCtx));
                 sendJson(res, 200, normalizeEndpointResponse(raw));
             } catch (err) {
                 sendJson(res, 500, {
@@ -591,7 +750,6 @@ function startWorker() {
         }
 
         if (pathname.startsWith("/datasource/")) {
-            const pluginName = decodeURIComponent(pathname.slice("/datasource/".length));
             const entry = resolvePlugin(pluginName, artifactKey);
             if (!entry) {
                 sendJson(res, 404, {
@@ -610,11 +768,8 @@ function startWorker() {
             try {
                 const ctx = buildContext(req, body.datasourceId || null, body.transactionId || null);
                 const target = entry.target;
-                if (typeof target.onAttach === "function") await target.onAttach(ctx);
-                else if (typeof target.on_attach === "function") await target.on_attach(ctx);
-
                 const fn = target.handleDatasource || target.handle_datasource;
-                const raw = await fn.call(target, body, ctx);
+                const raw = await attachScopedContext(entry, ctx, (scopedCtx) => fn.call(target, body, scopedCtx));
                 const op = String(body.operation || "LIST_TABLES").toUpperCase();
                 sendJson(res, 200, normalizeDatasourceResponse(raw, target, op));
             } catch (err) {
@@ -627,7 +782,6 @@ function startWorker() {
         }
 
         if (pathname.startsWith("/type/")) {
-            const pluginName = decodeURIComponent(pathname.slice("/type/".length));
             const entry = resolvePlugin(pluginName, artifactKey);
             if (!entry) {
                 sendJson(res, 404, {
@@ -648,11 +802,8 @@ function startWorker() {
             try {
                 const ctx = buildContext(req, body.datasourceId || null, null);
                 const target = entry.target;
-                if (typeof target.onAttach === "function") await target.onAttach(ctx);
-                else if (typeof target.on_attach === "function") await target.on_attach(ctx);
-
                 const fn = target.handleType || target.handle_type;
-                const raw = await fn.call(target, body, ctx);
+                const raw = await attachScopedContext(entry, ctx, (scopedCtx) => fn.call(target, body, scopedCtx));
                 sendJson(res, 200, normalizeTypeResponse(raw));
             } catch (err) {
                 sendJson(res, 500, {
@@ -665,7 +816,6 @@ function startWorker() {
         }
 
         if (pathname.startsWith("/form/")) {
-            const pluginName = decodeURIComponent(pathname.slice("/form/".length));
             const entry = resolvePlugin(pluginName, artifactKey);
             if (!entry) {
                 sendJson(res, 404, { statusCode: 404, cancel: true, error: `Plugin not loaded in JS worker: ${pluginName}` });
@@ -678,15 +828,13 @@ function startWorker() {
             try {
                 const ctx = buildContext(req, body.datasourceId || null, body.transactionId || null);
                 const target = entry.target;
-                if (typeof target.onAttach === "function") await target.onAttach(ctx);
-                else if (typeof target.on_attach === "function") await target.on_attach(ctx);
                 const explicit = target.handleFormEvent || target.handle_form_event;
-                let raw;
-                if (typeof explicit === "function" && String(body.eventType || "").toUpperCase() !== "DESCRIBE") {
-                    raw = await explicit.call(target, body, ctx);
-                } else {
-                    raw = await dispatchFormEvent(target, body, ctx);
-                }
+                const raw = await attachScopedContext(entry, ctx, (scopedCtx) => {
+                    if (typeof explicit === "function" && String(body.eventType || "").toUpperCase() !== "DESCRIBE") {
+                        return explicit.call(target, body, scopedCtx);
+                    }
+                    return dispatchFormEvent(target, body, scopedCtx);
+                });
                 sendJson(res, 200, normalizeFormEventResponse(raw));
             } catch (err) {
                 sendJson(res, 500, { statusCode: 500, cancel: true, error: `JS form error: ${err.message}` });
@@ -697,10 +845,17 @@ function startWorker() {
         sendJson(res, 404, { error: `Not found: ${pathname}` });
     });
 
-    server.listen(port, "0.0.0.0", () => {
+    const shutdown = () => {
+        server.close(() => process.exit(0));
+        setTimeout(() => process.exit(0), 3000).unref();
+    };
+    process.on("SIGTERM", shutdown);
+    process.on("SIGINT", shutdown);
+
+    server.listen(port, host, () => {
         const addr = server.address();
         console.log(
-            `Datasheet JS Worker listening on port ${addr.port} (cellId=${cellId}, plugins=${JSON.stringify([...defaultPlugins.keys()])})`
+            `Datasheet JS Worker listening on ${host}:${addr.port} (cellId=${cellId}, plugins=${JSON.stringify([...defaultPlugins.keys()])})`
         );
     });
 }

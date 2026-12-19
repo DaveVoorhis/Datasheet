@@ -74,7 +74,7 @@ public class JwtVerifier {
         if (token == null || token.isBlank()) {
             throw new SecurityException("Missing bearer token");
         }
-        String[] parts = token.trim().split("\\.");
+        String[] parts = token.trim().split("\\.", -1);
         if (parts.length != 3) {
             throw new SecurityException("Malformed JWT: expected 3 segments");
         }
@@ -141,6 +141,16 @@ public class JwtVerifier {
             if (secret == null) {
                 throw new SecurityException("No HMAC secret configured for " + alg);
             }
+            int minLen = switch (alg) {
+                case "HS256" -> 32;
+                case "HS384" -> 48;
+                case "HS512" -> 64;
+                default -> 32;
+            };
+            if (secret.length < minLen) {
+                throw new SecurityException("Configured HMAC secret is too short for " + alg
+                        + " (minimum " + minLen + " bytes required)");
+            }
             Mac mac = Mac.getInstance(jcaAlg);
             mac.init(new SecretKeySpec(secret, jcaAlg));
             byte[] expected = mac.doFinal(signingInput);
@@ -183,18 +193,34 @@ public class JwtVerifier {
     }
 
     private byte[] resolveHmacKey(String kid) {
-        if (kid != null && jwkKeysByKid.get(kid) instanceof SecretKeySpec sks) {
-            return sks.getEncoded();
+        if (kid != null && !kid.isBlank()) {
+            Key byKid = jwkKeysByKid.get(kid);
+            if (byKid instanceof SecretKeySpec sks) {
+                return sks.getEncoded();
+            }
+            if (!jwkKeysByKid.isEmpty()) {
+                return null;
+            }
         }
         return hmacSecret;
     }
 
     private PublicKey resolvePublicKey(String kid, String alg) {
-        if (kid != null && jwkKeysByKid.get(kid) instanceof PublicKey pk) {
-            return pk;
+        if (kid != null && !kid.isBlank()) {
+            Key byKid = jwkKeysByKid.get(kid);
+            if (byKid instanceof PublicKey pk) {
+                if (alg.startsWith("RS") && pk instanceof RSAPublicKey) return pk;
+                if (alg.startsWith("ES") && pk instanceof ECPublicKey) return pk;
+                return null;
+            }
+            if (!jwkKeysByKid.isEmpty()) {
+                return null;
+            }
         }
         if (defaultPublicKey != null) {
-            return defaultPublicKey;
+            if (alg.startsWith("RS") && defaultPublicKey instanceof RSAPublicKey) return defaultPublicKey;
+            if (alg.startsWith("ES") && defaultPublicKey instanceof ECPublicKey) return defaultPublicKey;
+            return null;
         }
         for (Key k : unnamedJwkKeys) {
             if (k instanceof PublicKey pk) {
@@ -202,10 +228,12 @@ public class JwtVerifier {
                 if (alg.startsWith("ES") && pk instanceof ECPublicKey) return pk;
             }
         }
-        for (Key k : jwkKeysByKid.values()) {
-            if (k instanceof PublicKey pk) {
-                if (alg.startsWith("RS") && pk instanceof RSAPublicKey) return pk;
-                if (alg.startsWith("ES") && pk instanceof ECPublicKey) return pk;
+        if (kid == null || kid.isBlank()) {
+            for (Key k : jwkKeysByKid.values()) {
+                if (k instanceof PublicKey pk) {
+                    if (alg.startsWith("RS") && pk instanceof RSAPublicKey) return pk;
+                    if (alg.startsWith("ES") && pk instanceof ECPublicKey) return pk;
+                }
             }
         }
         return null;
@@ -214,13 +242,19 @@ public class JwtVerifier {
     private void validateStandardClaims(Map<String, Object> claims) {
         long now = Instant.now().getEpochSecond();
 
-        Long exp = longClaim(claims.get("exp"));
-        if (exp != null && now - DEFAULT_CLOCK_SKEW_SECONDS > exp) {
-            throw new SecurityException("JWT token expired");
+        Object rawExp = claims.get("exp");
+        if (rawExp != null) {
+            Long exp = requireLongClaim(rawExp, "exp");
+            if (now - DEFAULT_CLOCK_SKEW_SECONDS > exp) {
+                throw new SecurityException("JWT token expired");
+            }
         }
-        Long nbf = longClaim(claims.get("nbf"));
-        if (nbf != null && now + DEFAULT_CLOCK_SKEW_SECONDS < nbf) {
-            throw new SecurityException("JWT token not yet valid");
+        Object rawNbf = claims.get("nbf");
+        if (rawNbf != null) {
+            Long nbf = requireLongClaim(rawNbf, "nbf");
+            if (now + DEFAULT_CLOCK_SKEW_SECONDS < nbf) {
+                throw new SecurityException("JWT token not yet valid");
+            }
         }
         if (expectedIssuer != null) {
             String iss = stringClaim(claims.get("iss"));
@@ -315,15 +349,22 @@ public class JwtVerifier {
         return s.isEmpty() ? null : s;
     }
 
-    private static Long longClaim(Object raw) {
-        if (raw instanceof Number n) return n.longValue();
+    private static Long requireLongClaim(Object raw, String name) {
+        if (raw instanceof Number n) {
+            double d = n.doubleValue();
+            if (!Double.isFinite(d)) {
+                throw new SecurityException("Malformed JWT '" + name + "' claim");
+            }
+            return n.longValue();
+        }
         if (raw instanceof String s && !s.isBlank()) {
             try {
                 return Long.parseLong(s.trim());
-            } catch (NumberFormatException ignored) {
+            } catch (NumberFormatException e) {
+                throw new SecurityException("Malformed JWT '" + name + "' claim", e);
             }
         }
-        return null;
+        throw new SecurityException("Malformed JWT '" + name + "' claim");
     }
 
     public static PublicKey parsePublicKeyPem(String pem) {
@@ -352,6 +393,10 @@ public class JwtVerifier {
                 return;
             }
             for (JsonNode jwk : keysNode) {
+                String use = jwk.has("use") && !jwk.get("use").isNull() ? jwk.get("use").asText("") : "";
+                if (!use.isBlank() && !"sig".equalsIgnoreCase(use)) {
+                    continue;
+                }
                 String kty = jwk.path("kty").asText("");
                 String kid = jwk.has("kid") && !jwk.get("kid").isNull() ? jwk.get("kid").asText(null) : null;
                 Key key = null;

@@ -56,7 +56,7 @@ public class EmailTypePlugin implements DatasheetTypePlugin {
         if (normalized.isEmpty()) {
             return DatasheetTypeResponse.valid(null);
         }
-        if (!EMAIL_PATTERN.matcher(normalized).matches()) {
+        if (normalized.length() > 320 || !EMAIL_PATTERN.matcher(normalized).matches()) {
             return DatasheetTypeResponse.invalid("Invalid EMAIL value: '" + raw + "'");
         }
         return DatasheetTypeResponse.valid(normalized);

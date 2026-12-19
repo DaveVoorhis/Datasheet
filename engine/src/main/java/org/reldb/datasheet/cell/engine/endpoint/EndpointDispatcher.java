@@ -93,53 +93,67 @@ public class EndpointDispatcher {
 
         try {
             GridDataProvider provider = providerRegistry.resolve(dsId);
+            String canonicalDsId = provider.canonicalizeDatasourceId(dsId);
             return switch (verb) {
                 case "GET" -> {
                     if (pk != null) {
-                        Optional<Map<String, Object>> row = provider.findByPrimaryKey(dsId, table, pk);
+                        Optional<Map<String, Object>> row = provider.findByPrimaryKey(canonicalDsId, table, pk);
                         yield row.map(EndpointResponse::ok)
                                 .orElseGet(() -> EndpointResponse.error(404, "Row not found: " + pk));
                     }
                     int limit = parseInt(request.queryParam("limit"), 100);
                     int offset = parseInt(request.queryParam("offset"), 0);
+                    String cursor = request.queryParam("cursor");
+                    String filter = request.queryParam("filter");
+                    String filterColumn = request.queryParam("filterColumn");
+                    boolean includeTotal = !"false".equalsIgnoreCase(request.queryParam("includeTotal"));
                     QueryResult qr = provider.listRows(
-                            dsId, table, request.getQueryParams(), limit, offset,
-                            request.queryParam("sortBy"), request.queryParam("sortDir"));
-                    yield EndpointResponse.ok(Map.of(
-                            "columns", qr.getColumns(),
-                            "rows", qr.getRows(),
-                            "count", qr.rowCount()));
+                            canonicalDsId, table, request.getQueryParams(), limit, offset,
+                            cursor, request.queryParam("sortBy"), request.queryParam("sortDir"),
+                            filter, filterColumn, includeTotal);
+                    Map<String, Object> out = new LinkedHashMap<>();
+                    out.put("columns", qr.getColumns());
+                    out.put("rows", qr.getRows());
+                    out.put("count", qr.rowCount());
+                    if (qr.getPageInfo() != null) {
+                        out.put("pageInfo", qr.getPageInfo());
+                    }
+                    yield EndpointResponse.ok(out);
                 }
                 case "POST" -> {
                     Map<String, Object> values = request.bodyAsMap();
-                    var res = mutationService.insertRow(dsId, table, values, request.getTransactionId());
+                    var res = mutationService.insertRow(canonicalDsId, table, values, request.getTransactionId());
                     if (!res.approved()) {
                         yield rejectedResponse(res);
                     }
-                    yield EndpointResponse.created(Map.of("status", "APPROVED", "row", res.row()));
+                    Map<String, Object> out = new LinkedHashMap<>();
+                    out.put("status", "APPROVED");
+                    out.put("row", res.row());
+                    yield EndpointResponse.created(out);
                 }
                 case "PUT", "PATCH" -> {
                     if (pk == null) {
                         yield EndpointResponse.error(400, verb + " TABLE_RESOURCE requires a path parameter such as :id or :pk");
                     }
                     Map<String, Object> updates = request.bodyAsMap();
-                    var res = mutationService.updateRow(dsId, table, pk, updates, verb, request.getTransactionId());
+                    var res = mutationService.updateRow(canonicalDsId, table, pk, updates, verb, request.getTransactionId());
                     if (res.notFound()) {
                         yield EndpointResponse.error(404, res.rejectionReason());
                     }
                     if (!res.approved()) {
                         yield rejectedResponse(res);
                     }
-                    yield EndpointResponse.ok(Map.of(
-                            "status", "APPROVED",
-                            "updated", res.affected(),
-                            "row", res.row()));
+                    Map<String, Object> out = new LinkedHashMap<>();
+                    out.put("status", "APPROVED");
+                    out.put("updated", res.affected());
+                    out.put("row", res.row());
+                    yield EndpointResponse.ok(out);
                 }
                 case "DELETE" -> {
                     if (pk == null) {
                         yield EndpointResponse.error(400, "DELETE TABLE_RESOURCE requires a path parameter such as :id or :pk");
                     }
-                    var res = mutationService.deleteRow(dsId, table, pk, request.getTransactionId());
+                    var res = mutationService.deleteRow(canonicalDsId, table, pk, request.getTransactionId());
                     if (res.notFound()) {
                         yield EndpointResponse.error(404, res.rejectionReason());
                     }
@@ -150,6 +164,8 @@ public class EndpointDispatcher {
                 }
                 default -> EndpointResponse.error(405, "Unsupported method for TABLE_RESOURCE: " + verb);
             };
+        } catch (SecurityException e) {
+            return EndpointResponse.error(403, e.getMessage());
         } catch (IllegalArgumentException e) {
             return EndpointResponse.error(400, e.getMessage());
         } catch (Exception e) {

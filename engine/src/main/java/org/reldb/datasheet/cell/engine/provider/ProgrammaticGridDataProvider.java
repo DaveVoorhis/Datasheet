@@ -25,7 +25,8 @@ public class ProgrammaticGridDataProvider implements GridDataProvider {
         if (datasourceId == null || datasourceId.isBlank()) {
             return false;
         }
-        return catalog.contains(datasourceId);
+        String trimmed = datasourceId.trim();
+        return trimmed.regionMatches(true, 0, "prog:", 0, 5) && catalog.contains(trimmed);
     }
 
     @Override

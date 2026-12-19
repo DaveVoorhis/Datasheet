@@ -9,8 +9,8 @@ import org.reldb.datasheet.cell.engine.app.ApplicationDefinition;
 import org.reldb.datasheet.cell.engine.app.ApplicationSchemas;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceConfig;
-import org.reldb.datasheet.cell.engine.catalog.PageCursor;
 import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
+import org.reldb.datasheet.cell.engine.util.InMemoryGridQueryEngine;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
 import org.reldb.datasheet.cell.engine.datasheet.DatasheetManager;
 import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceCatalog;
@@ -50,11 +50,11 @@ import org.reldb.datasheet.cell.sdk.PluginMetadata;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -120,6 +120,11 @@ public class SystemGridDataProvider implements GridDataProvider {
     }
 
     @Override
+    public boolean isTableReadOnly(String datasourceId, String tableName) {
+        return SystemSchemas.isReadOnlyTable(SystemSchemas.canonicalizeTableName(tableName));
+    }
+
+    @Override
     public TableMetadata inspectTable(String datasourceId, String tableName) {
         String canonical = SystemSchemas.canonicalizeTableName(tableName);
         List<PluginMetadata> plugins = hookRegistry.findForTable(SystemSchemas.SYSTEM_DATASOURCE_ID, canonical).stream()
@@ -161,79 +166,17 @@ public class SystemGridDataProvider implements GridDataProvider {
             boolean includeTotal) {
         String canonical = SystemSchemas.canonicalizeTableName(tableName);
         QueryResult base = loadAllRows(canonical);
-        List<Map<String, Object>> rows = base.getRows();
-
-        String trimmedFilter = (filter == null || filter.isBlank()) ? null : filter.trim();
-        if (trimmedFilter != null) {
-            String needle = trimmedFilter.toLowerCase();
-            String colFilter = (filterColumn == null || filterColumn.isBlank()) ? null : filterColumn.trim();
-            rows = rows.stream()
-                    .filter(row -> matchesFilter(row, needle, colFilter))
-                    .toList();
-        }
-
-        String effectiveSortBy = (sortBy == null || sortBy.isBlank()) ? null : sortBy.trim();
-        String effectiveSortDir = (sortDir == null || sortDir.isBlank()) ? "ASC" : sortDir.trim();
-        if (effectiveSortBy != null) {
-            String[] colTokens = effectiveSortBy.split(",");
-            String[] dirTokens = effectiveSortDir.split(",");
-            List<String> sortCols = new ArrayList<>();
-            List<Boolean> sortDescs = new ArrayList<>();
-            for (int i = 0; i < colTokens.length; i++) {
-                String col = colTokens[i].trim();
-                if (col.isEmpty()) continue;
-                String rawDir = i < dirTokens.length
-                        ? dirTokens[i].trim()
-                        : (dirTokens.length == 1 ? dirTokens[0].trim() : "ASC");
-                sortCols.add(col);
-                sortDescs.add("DESC".equalsIgnoreCase(rawDir));
-            }
-            if (!sortCols.isEmpty()) {
-                rows = new ArrayList<>(rows);
-                rows.sort((a, b) -> {
-                    for (int i = 0; i < sortCols.size(); i++) {
-                        String col = sortCols.get(i);
-                        int cmp = compareCellValues(a.get(col), b.get(col), sortDescs.get(i));
-                        if (cmp != 0) return cmp;
-                    }
-                    return 0;
-                });
-            }
-        }
-
-        int boundedLimit = Math.clamp(limit, 1, 1000);
-        PageCursor cursor = PageCursor.decode(rawCursor);
-        int effectiveOffset = (cursor != null && PageCursor.MODE_OFFSET.equals(cursor.mode()) && cursor.offset() != null)
-                ? cursor.offset()
-                : Math.max(0, offset);
-
-        long totalCount = rows.size();
-        List<Map<String, Object>> pageRows;
-        boolean hasMore;
-        if (effectiveOffset < rows.size()) {
-            int end = Math.min(rows.size(), effectiveOffset + boundedLimit);
-            pageRows = rows.subList(effectiveOffset, end);
-            hasMore = end < rows.size();
-        } else {
-            pageRows = List.of();
-            hasMore = false;
-        }
-        boolean hasPrev = effectiveOffset > 0;
-        String nextCursor = hasMore ? PageCursor.offset(effectiveOffset + boundedLimit).encode() : null;
-        String prevCursor = hasPrev ? PageCursor.offset(Math.max(0, effectiveOffset - boundedLimit)).encode() : null;
-
-        QueryResult.PageInfo pageInfo = new QueryResult.PageInfo(
-                boundedLimit,
-                hasMore,
-                hasPrev,
-                nextCursor,
-                prevCursor,
-                includeTotal ? totalCount : null,
-                false,
-                effectiveSortBy,
-                effectiveSortDir,
-                trimmedFilter);
-        return new QueryResult(base.getColumns(), pageRows, pageInfo);
+        return InMemoryGridQueryEngine.queryRows(
+                base.getColumns(),
+                base.getRows(),
+                limit,
+                offset,
+                rawCursor,
+                sortBy,
+                sortDir,
+                filter,
+                filterColumn,
+                includeTotal).result();
     }
 
     @Override
@@ -816,7 +759,7 @@ public class SystemGridDataProvider implements GridDataProvider {
         String rawKind = optString(values, "handlerKind");
         EndpointDefinition.HandlerKind handlerKind = rawKind == null
                 ? null
-                : EndpointDefinition.HandlerKind.valueOf(rawKind.trim().toUpperCase());
+                : EndpointDefinition.HandlerKind.valueOf(rawKind.trim().toUpperCase(Locale.ROOT));
 
         return new EndpointDefinition(
                 optString(values, "endpointId"),
@@ -959,47 +902,5 @@ public class SystemGridDataProvider implements GridDataProvider {
             }
         }
         return out;
-    }
-
-    // ==================== Filter & Sort Helpers ====================
-
-    private static boolean matchesFilter(Map<String, Object> row, String needle, String filterColumn) {
-        if (filterColumn != null) {
-            Object val = null;
-            for (Map.Entry<String, Object> entry : row.entrySet()) {
-                if (entry.getKey().equalsIgnoreCase(filterColumn)) {
-                    val = entry.getValue();
-                    break;
-                }
-            }
-            return val != null && String.valueOf(val).toLowerCase().contains(needle);
-        }
-        for (Object val : row.values()) {
-            if (val != null && String.valueOf(val).toLowerCase().contains(needle)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static int compareCellValues(Object a, Object b, boolean desc) {
-        if (a == null && b == null) {
-            return 0;
-        }
-        if (a == null) {
-            return 1;
-        }
-        if (b == null) {
-            return -1;
-        }
-        int cmp;
-        if (a instanceof Number && b instanceof Number) {
-            cmp = new BigDecimal(a.toString()).compareTo(new BigDecimal(b.toString()));
-        } else if (a instanceof Boolean ab && b instanceof Boolean bb) {
-            cmp = Boolean.compare(ab, bb);
-        } else {
-            cmp = String.valueOf(a).compareToIgnoreCase(String.valueOf(b));
-        }
-        return desc ? -cmp : cmp;
     }
 }

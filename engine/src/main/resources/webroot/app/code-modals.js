@@ -297,7 +297,6 @@ export async function handleModalSave() {
         });
         if (!res.ok) {
             if (!res.networkError) {
-                closeWorkspacePanel(els.codeModal);
                 showBanner("error", `Git commit failed: ${formatApiErrorMessage(res.data, res.status)}`);
             }
             return;

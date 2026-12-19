@@ -41,7 +41,7 @@ export class FormActions {
         const errors = {};
         let firstField = null;
         const exprCtx = { values: values || {}, subforms: subforms || {}, isNewRecord };
-        const customTypes = this.ctrl.deps.getCellInfo()?.types || [];
+        const customTypes = this.ctrl.deps.getCellInfo()?.datasheetTypes || this.ctrl.deps.getCellInfo()?.types || [];
 
         const recordErr = (field, msg) => {
             if (!errors[field]) {
@@ -288,8 +288,17 @@ export class FormActions {
                 this.setRuntimeStatus("error", "Button CALL_ENDPOINT requires properties.endpointPath");
                 return;
             }
-            const resolvedPath = interpolateFormTemplate(rawPath, exprCtx);
-            const url = resolvedPath.startsWith("/") ? resolvedPath : `/endpoints/${resolvedPath}`;
+            const resolvedPath = interpolateFormTemplate(rawPath, exprCtx).trim();
+            if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(resolvedPath) || resolvedPath.startsWith("//")) {
+                this.setRuntimeStatus("error", "Button CALL_ENDPOINT only allows relative /endpoints/ paths.");
+                return;
+            }
+            const normalizedPath = resolvedPath.startsWith("/") ? resolvedPath : `/endpoints/${resolvedPath}`;
+            if (!normalizedPath.startsWith("/endpoints/") || /(^|\/)\.\.(\/|$)/.test(normalizedPath.split("?", 1)[0])) {
+                this.setRuntimeStatus("error", "Button CALL_ENDPOINT path must start with /endpoints/ without path traversal.");
+                return;
+            }
+            const url = normalizedPath;
             const method = String(wProps.httpMethod || "GET").toUpperCase();
             let bodyStr;
             if (method !== "GET" && method !== "DELETE" && wProps.requestBody != null) {

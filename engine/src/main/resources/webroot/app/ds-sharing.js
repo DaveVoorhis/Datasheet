@@ -9,6 +9,7 @@ import {
     showBanner
 } from "./utils.js";
 import { apiJson, fetchTablesForDatasource } from "./api.js";
+import { collectAllDatasources } from "../shared/datasource-meta.js";
 import { openDsTable, reloadActiveViewRows } from "./views-loader.js";
 import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
 import { runWithRenameLiveGuard } from "./iam-stream-logic.js";
@@ -131,69 +132,11 @@ export async function loadExposeTables(datasourceId, preselectedTables = []) {
 }
 
 export function populateExposeDatasourceSelect(defaultDatasourceId = null) {
-    const info = state.cellInfo || {};
-    const options = [];
-    for (const ds of info.datasources || []) {
-        options.push({ value: ds.id, label: `${ds.id} (SQL · ${ds.databaseProduct})`, kind: "SQL" });
-    }
-    for (const rs of info.restDatasources || []) {
-        options.push({ value: `rest:${rs.id}`, label: `rest:${rs.id} (REST)`, kind: "REST" });
-    }
-    for (const ds of info.dsDatasources || []) {
-        options.push({
-            value: ds.datasourceId || `ds:${ds.id}`,
-            label: `${ds.datasourceId || "ds:" + ds.id} (ds:// · ${ds.cellId})`,
-            kind: "DS"
-        });
-    }
-    for (const prog of info.programmaticDatasources || []) {
-        options.push({
-            value: prog.datasourceId || `prog:${prog.id}`,
-            label: `${prog.datasourceId || "prog:" + prog.id} (Programmatic · ${prog.pluginName})`,
-            kind: "PROGRAMMATIC"
-        });
-    }
-    for (const f of info.fileDatasources || []) {
-        options.push({
-            value: f.datasourceId || `file:${f.id}`,
-            label: `${f.datasourceId || "file:" + f.id} (${f.format || "FILE"})`,
-            kind: "FILE"
-        });
-    }
-    if ((info.derivedDatasources || []).length > 0) {
-        options.push({
-            value: "views",
-            label: `views (Views · ${info.derivedDatasources.length})`,
-            kind: "VIEW"
-        });
-    }
-    for (const repo of info.gitRepos || []) {
-        options.push({ value: `git:${repo}`, label: `git:${repo} (Git)`, kind: "GIT" });
-    }
-    if (info.systemDatasource) {
-        options.push({
-            value: info.systemDatasource.id || "cell:system",
-            label: `${info.systemDatasource.id || "cell:system"} (System)`,
-            kind: "SYSTEM"
-        });
-    }
-    for (const sysDs of info.systemDatasources || []) {
-        if (!sysDs?.id || sysDs.id === "cell:system") continue;
-        options.push({
-            value: sysDs.id,
-            label: `${sysDs.id} (System)`,
-            kind: sysDs.kind || "SYSTEM"
-        });
-        for (const child of sysDs.children || []) {
-            if (child?.id) {
-                options.push({
-                    value: child.id,
-                    label: `${child.id} (System)`,
-                    kind: child.kind || sysDs.kind || "SYSTEM"
-                });
-            }
-        }
-    }
+    const options = collectAllDatasources(state.cellInfo, {
+        includeGit: true,
+        includeSystemChildren: true,
+        includeCountsInViewsLabel: true
+    }).map(d => ({ value: d.id, label: d.label, kind: d.kind }));
 
     els.exposeDatasourceSelect.innerHTML = "";
     for (const optInfo of options) {

@@ -53,6 +53,9 @@ public final class PwaSupport {
             "/logo.svg",
             "/favicon.ico",
             "/manifest.webmanifest",
+            "/shared/dom-utils.js",
+            "/shared/modal-a11y.js",
+            "/shared/datasource-meta.js",
             "/icons/datasheet-icon-192.png",
             "/icons/datasheet-icon-512.png",
             "/app/pwa.js",
@@ -68,7 +71,44 @@ public final class PwaSupport {
             "/app/sidebar.js",
             "/app/location-bar.js",
             "/app/applications-panel.js",
-            "/app/report-renderer.js"
+            "/app/code-modals.js",
+            "/app/controllers.js",
+            "/app/datasheet-workspace.js",
+            "/app/derived-modal.js",
+            "/app/ds-sharing.js",
+            "/app/file-modal.js",
+            "/app/filter-utils.js",
+            "/app/git-modal.js",
+            "/app/grid-col-dnd.js",
+            "/app/grid-lookups.js",
+            "/app/grid-model.js",
+            "/app/grid-mutations.js",
+            "/app/grid-render.js",
+            "/app/iam-stream-logic.js",
+            "/app/last-view.js",
+            "/app/prog-modal.js",
+            "/app/report-renderer.js",
+            "/app/reports-panel.js",
+            "/app/rest-modals.js",
+            "/app/schema-modal.js",
+            "/app/sql-modals.js",
+            "/app/sql-sessions.js",
+            "/app/try-drawer.js",
+            "/app/types-modal.js",
+            "/app/types.js",
+            "/app/view-state.js",
+            "/app/views-loader.js",
+            "/forms/actions.js",
+            "/forms/code-behind.js",
+            "/forms/constants.js",
+            "/forms/designer-canvas.js",
+            "/forms/designer-editor.js",
+            "/forms/helpers.js",
+            "/forms/inspector.js",
+            "/forms/runtime.js",
+            "/forms/subforms.js",
+            "/forms/types.js",
+            "/forms/widgets.js"
     );
 
     private static final List<String> APP_PLAYER_STATIC_PRECACHE_URLS = List.of(
@@ -78,6 +118,8 @@ public final class PwaSupport {
             "/forms-ui.js",
             "/form-expr.js",
             "/txt-editor-tools.js",
+            "/shared/dom-utils.js",
+            "/shared/modal-a11y.js",
             "/app/constants.js",
             "/app/theme.js",
             "/app/filter-utils.js",
@@ -391,7 +433,7 @@ public final class PwaSupport {
         precache.add("/apps/" + encodedAppId + "/icons/icon-192.png?v=" + iconV);
         precache.add("/apps/" + encodedAppId + "/icons/icon-512.png?v=" + iconV);
 
-        String cachePrefix = "datasheet-app-" + sanitizeCacheToken(app.id()) + "-";
+        String cachePrefix = "datasheet-app-" + sanitizeCacheToken(app.id()) + "--";
         String cacheName = cachePrefix + sanitizeCacheToken(ver + "-" + app.version() + "-" + iconVersionToken(app));
         return buildServiceWorkerScript(
                 cachePrefix,

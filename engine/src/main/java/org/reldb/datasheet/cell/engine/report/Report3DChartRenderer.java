@@ -36,16 +36,6 @@ public final class Report3DChartRenderer {
         }
     }
 
-    private static final List<Color> DEFAULT_PALETTE = List.of(
-            new Color(0x25, 0x63, 0xeb),
-            new Color(0x0d, 0x94, 0x88),
-            new Color(0xf5, 0x9e, 0x0b),
-            new Color(0xe1, 0x1d, 0x48),
-            new Color(0x7c, 0x3a, 0xed),
-            new Color(0x02, 0x84, 0xc7),
-            new Color(0x16, 0xa3, 0x4a),
-            new Color(0xea, 0x58, 0x0c));
-
     public static byte[] renderPng(EvaluatedReport.EvaluatedChart evalChart, boolean darkTheme) throws IOException {
         ReportChart cfg = evalChart.chart();
         int logicalW = cfg.effectiveWidth();
@@ -127,8 +117,8 @@ public final class Report3DChartRenderer {
                 double heightRatio,
                 double depthRatio) {
             double left = 74.0;
-            double el = Math.toRadians(Math.clamp(elevDeg, 15.0, 55.0));
-            double az = Math.toRadians(Math.clamp(azimDeg, 18.0, 58.0));
+            double el = Math.toRadians(Math.clamp(ReportChartSupport.finiteOrDefault(elevDeg, 24.0), 15.0, 55.0));
+            double az = Math.toRadians(Math.clamp(ReportChartSupport.finiteOrDefault(azimDeg, 36.0), 18.0, 58.0));
             double cosAz = Math.cos(az);
             double sinAz = Math.sin(az);
             double sinEl = Math.sin(el);
@@ -206,7 +196,7 @@ public final class Report3DChartRenderer {
             for (int c = 0; c < cats.size(); c++) {
                 double sum = 0.0;
                 for (EvaluatedReport.ChartSeriesData s : seriesList) {
-                    if (c < s.values().size()) sum += Math.max(0.0, s.values().get(c));
+                    if (c < s.values().size() && s.values().get(c) != null && Double.isFinite(s.values().get(c))) sum += Math.max(0.0, s.values().get(c));
                 }
                 maxVal = Math.max(maxVal, sum);
             }
@@ -220,8 +210,8 @@ public final class Report3DChartRenderer {
         if (maxVal <= 0.0) maxVal = 10.0;
 
         int legendH = chart.chart().isShowLegend() ? 28 : 8;
-        double elev = chart.chart().cameraElevation() == null ? 24.0 : chart.chart().cameraElevation();
-        double azim = chart.chart().cameraAzimuth() == null ? 36.0 : chart.chart().cameraAzimuth();
+        double elev = ReportChartSupport.finiteOrDefault(chart.chart().cameraElevation(), 24.0);
+        double azim = ReportChartSupport.finiteOrDefault(chart.chart().cameraAzimuth(), 36.0);
         double stageTop = topPad + 22.0;
         double stageBottom = Math.max(stageTop + 60.0, h - legendH - 44.0);
         Projector proj = Projector.fitToBox(
@@ -242,7 +232,8 @@ public final class Report3DChartRenderer {
             if (stacked) {
                 double yAcc = 0.0;
                 for (int s = 0; s < numSeries; s++) {
-                    double v = c < seriesList.get(s).values().size() ? Math.max(0.0, seriesList.get(s).values().get(c)) : 0.0;
+                    double v = (c < seriesList.get(s).values().size() && seriesList.get(s).values().get(c) != null && Double.isFinite(seriesList.get(s).values().get(c)))
+                            ? Math.max(0.0, seriesList.get(s).values().get(c)) : 0.0;
                     double y0 = yAcc / maxVal;
                     double y1 = (yAcc + v) / maxVal;
                     yAcc += v;
@@ -253,7 +244,8 @@ public final class Report3DChartRenderer {
             } else {
                 double zSlot = 1.0 / numSeries;
                 for (int s = 0; s < numSeries; s++) {
-                    double v = c < seriesList.get(s).values().size() ? Math.max(0.0, seriesList.get(s).values().get(c)) : 0.0;
+                    double v = (c < seriesList.get(s).values().size() && seriesList.get(s).values().get(c) != null && Double.isFinite(seriesList.get(s).values().get(c)))
+                            ? Math.max(0.0, seriesList.get(s).values().get(c)) : 0.0;
                     // Place series 0 in front (near z = 1.0) and subsequent series further back (toward z = 0.0)
                     // to match Plotly's front-right camera convention where y = 0 is in front and +y recedes.
                     double z1 = 1.0 - (s * zSlot + zSlot * 0.16);
@@ -447,7 +439,7 @@ public final class Report3DChartRenderer {
         double pieAreaW = Math.max(120.0, w - legW - 28.0);
         double cx = 16.0 + pieAreaW * 0.5;
         double elDeg = Math.clamp(
-                chart.chart().cameraElevation() == null ? 32.0 : chart.chart().cameraElevation(),
+                ReportChartSupport.finiteOrDefault(chart.chart().cameraElevation(), 32.0),
                 18.0, 60.0);
         double rx = Math.min(pieAreaW * 0.44, (h - topPad - 58.0) * 0.72);
         double ry = rx * Math.sin(Math.toRadians(elDeg));
@@ -457,7 +449,7 @@ public final class Report3DChartRenderer {
         List<double[]> slices = new ArrayList<>();
         double angle = 0.0;
         for (int i = 0; i < Math.min(cats.size(), vals.size()); i++) {
-            double v = Math.max(0.0, vals.get(i));
+            double v = (vals.get(i) != null && Double.isFinite(vals.get(i))) ? Math.max(0.0, vals.get(i)) : 0.0;
             double span = (v / total) * 360.0;
             slices.add(new double[]{i, angle, span, v});
             angle += span;
@@ -502,7 +494,7 @@ public final class Report3DChartRenderer {
         g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 11));
         FontMetrics lfm = g.getFontMetrics();
         for (int i = 0; i < Math.min(cats.size(), vals.size()); i++) {
-            double v = Math.max(0.0, vals.get(i));
+            double v = (vals.get(i) != null && Double.isFinite(vals.get(i))) ? Math.max(0.0, vals.get(i)) : 0.0;
             double pct = (v / total) * 100.0;
             Color c = palette.get(i % palette.size());
             g.setColor(c);
@@ -556,8 +548,8 @@ public final class Report3DChartRenderer {
         double stageRight = Math.max(150.0, w - 98.0);
         Projector proj = Projector.fitToBox(
                 stageTop, stageRight, stageBottom,
-                chart.chart().cameraElevation() == null ? 26.0 : chart.chart().cameraElevation(),
-                chart.chart().cameraAzimuth() == null ? 36.0 : chart.chart().cameraAzimuth(),
+                ReportChartSupport.finiteOrDefault(chart.chart().cameraElevation(), 26.0),
+                ReportChartSupport.finiteOrDefault(chart.chart().cameraAzimuth(), 36.0),
                 0.72, 0.56);
 
         drawBoxStage(g, proj, wallBg, floorBg, gridCol, fg, muted, minZ, tickMax,
@@ -709,8 +701,8 @@ public final class Report3DChartRenderer {
         double stageBottom = Math.max(stageTop + 60.0, h - legendH - 42.0);
         Projector proj = Projector.fitToBox(
                 stageTop, w - 28.0, stageBottom,
-                chart.chart().cameraElevation() == null ? 24.0 : chart.chart().cameraElevation(),
-                chart.chart().cameraAzimuth() == null ? 36.0 : chart.chart().cameraAzimuth(),
+                ReportChartSupport.finiteOrDefault(chart.chart().cameraElevation(), 24.0),
+                ReportChartSupport.finiteOrDefault(chart.chart().cameraAzimuth(), 36.0),
                 0.74, 0.55);
 
         drawBoxStage(g, proj, wallBg, floorBg, gridCol, fg, muted, minY, tickMaxY,
@@ -823,17 +815,7 @@ public final class Report3DChartRenderer {
     }
 
     private static List<Color> resolvePalette(List<String> hexColors) {
-        if (hexColors == null || hexColors.isEmpty()) {
-            return DEFAULT_PALETTE;
-        }
-        List<Color> out = new ArrayList<>();
-        for (String hex : hexColors) {
-            try {
-                out.add(Color.decode(hex.startsWith("#") ? hex : "#" + hex));
-            } catch (Exception ignored) {
-            }
-        }
-        return out.isEmpty() ? DEFAULT_PALETTE : out;
+        return ReportChartSupport.resolvePaletteColors(hexColors);
     }
 
     private static Color lighten(Color c, double factor) {
@@ -851,11 +833,7 @@ public final class Report3DChartRenderer {
     }
 
     private static Color viridisColor(double t) {
-        double clamped = Math.clamp(t, 0.0, 1.0);
-        int r = (int) (68 + clamped * (253 - 68));
-        int g = (int) (1 + clamped * (231 - 1));
-        int b = (int) (84 + Math.sin(clamped * Math.PI) * 110);
-        return new Color(Math.clamp(r, 0, 255), Math.clamp(g, 0, 255), Math.clamp(b, 0, 255));
+        return ReportChartSupport.viridisColor(t);
     }
 
     private static String truncateLabel(String raw, int maxLen) {
@@ -882,15 +860,6 @@ public final class Report3DChartRenderer {
     }
 
     private static String formatShortNumber(double val) {
-        if (Math.abs(val) >= 1_000_000) {
-            return String.format(Locale.US, "%.1fM", val / 1_000_000.0);
-        }
-        if (Math.abs(val) >= 1_000) {
-            return String.format(Locale.US, "%.1fk", val / 1_000.0);
-        }
-        if (Math.abs(val - Math.rint(val)) < 1e-6) {
-            return String.format(Locale.US, "%.0f", val);
-        }
-        return String.format(Locale.US, "%.1f", val);
+        return ReportChartSupport.formatShortNumber(val);
     }
 }

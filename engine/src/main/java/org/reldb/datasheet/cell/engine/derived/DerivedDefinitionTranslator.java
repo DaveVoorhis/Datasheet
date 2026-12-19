@@ -826,8 +826,8 @@ public final class DerivedDefinitionTranslator {
             if ("NATURAL".equals(jType)) {
                 fromSql = lRef + " NATURAL JOIN " + rRef;
             } else if ("CROSS".equals(jType)) {
-                fromSql = lRef + (lRef.equalsIgnoreCase(lAlias) ? "" : " " + lAlias)
-                        + " CROSS JOIN " + rRef + (rRef.equalsIgnoreCase(rAlias) ? "" : " " + rAlias);
+                fromSql = lRef + (lRef.equalsIgnoreCase(lAlias) ? "" : " " + quoteIfNeeded(lAlias))
+                        + " CROSS JOIN " + rRef + (rRef.equalsIgnoreCase(rAlias) ? "" : " " + quoteIfNeeded(rAlias));
             } else {
                 String kw = "LEFT".equals(jType) ? "LEFT JOIN" : "INNER JOIN";
                 List<String> onParts = new ArrayList<>();
@@ -972,13 +972,54 @@ public final class DerivedDefinitionTranslator {
         if (expr == null || expr.isBlank() || inputs == null || inputs.isEmpty()) {
             return expr == null ? "" : expr;
         }
-        String out = expr;
+        Set<String> aliases = new HashSet<>();
         for (DerivedDatasourceConfig.DerivedInput inp : inputs) {
             if (inp.alias() != null && !inp.alias().isBlank()) {
-                out = out.replaceAll("(?<![A-Za-z0-9_'])" + Pattern.quote(inp.alias()) + "\\.", "");
+                aliases.add(inp.alias().toLowerCase(Locale.ROOT));
             }
         }
-        return out;
+        if (aliases.isEmpty()) {
+            return expr;
+        }
+        StringBuilder out = new StringBuilder(expr.length());
+        int n = expr.length();
+        int i = 0;
+        while (i < n) {
+            char c = expr.charAt(i);
+            if (c == '\'') {
+                int start = i++;
+                while (i < n) {
+                    if (expr.charAt(i) == '\'') {
+                        if (i + 1 < n && expr.charAt(i + 1) == '\'') {
+                            i += 2;
+                        } else {
+                            i++;
+                            break;
+                        }
+                    } else {
+                        i++;
+                    }
+                }
+                out.append(expr, start, i);
+                continue;
+            }
+            if (Character.isLetter(c) || c == '_') {
+                int start = i++;
+                while (i < n && (Character.isLetterOrDigit(expr.charAt(i)) || expr.charAt(i) == '_')) {
+                    i++;
+                }
+                String word = expr.substring(start, i);
+                if (i < n && expr.charAt(i) == '.' && aliases.contains(word.toLowerCase(Locale.ROOT))) {
+                    i++; // drop qualifier and '.'
+                } else {
+                    out.append(word);
+                }
+                continue;
+            }
+            out.append(c);
+            i++;
+        }
+        return out.toString();
     }
 
     private static void buildJoinSelectCols(
@@ -1442,7 +1483,7 @@ public final class DerivedDefinitionTranslator {
     private static String formatLiteralIfNeeded(String rhs) {
         if (rhs == null || rhs.isBlank()) return "''";
         String s = rhs.trim();
-        if ((s.startsWith("'") && s.endsWith("'"))
+        if ((s.length() >= 2 && s.startsWith("'") && s.endsWith("'"))
                 || s.equalsIgnoreCase("NULL")
                 || s.equalsIgnoreCase("TRUE")
                 || s.equalsIgnoreCase("FALSE")) {
@@ -1533,6 +1574,11 @@ public final class DerivedDefinitionTranslator {
             if (q instanceof DerivedSqlParser.SetOpQuery(var left, var op1, var all, var right, var orderBy, var limit, var offset)) {
                 String lId = build(left, cteOutputs);
                 String rId = build(right, cteOutputs);
+                if (lId == null || lId.isEmpty() || rId == null || rId.isEmpty()) {
+                    lossless = false;
+                    warnings.add("Set operation branch without FROM cannot be represented cleanly as a relational graph.");
+                    return (lId != null && !lId.isEmpty()) ? lId : (rId != null && !rId.isEmpty() ? rId : null);
+                }
                 DerivedGraphSpec.NodeOp op = switch (op1) {
                     case UNION -> DerivedGraphSpec.NodeOp.UNION;
                     case INTERSECT -> DerivedGraphSpec.NodeOp.INTERSECT;
@@ -1562,11 +1608,13 @@ public final class DerivedDefinitionTranslator {
             if (sel.from().isEmpty()) {
                 lossless = false;
                 warnings.add("SELECT without FROM cannot be represented cleanly as a relational graph.");
-                return "";
+                return null;
             }
             String cur = buildTableRef(sel.from().getFirst(), cteOutputs);
             for (DerivedSqlParser.JoinRef j : sel.joins()) {
                 String rightId = buildTableRef(j.table(), cteOutputs);
+                String rightAlias = j.table().alias();
+                String rightTable = j.table().tableName();
                 String jId = nextId();
                 Map<String, Object> params = new LinkedHashMap<>();
                 params.put("joinType", j.kind().name());
@@ -1576,10 +1624,22 @@ public final class DerivedDefinitionTranslator {
                     for (String part : DerivedSqlParser.splitTopLevelAnd(j.onSql())) {
                         Matcher eq = EQUI_JOIN_PRED.matcher(part);
                         if (eq.matches()) {
+                            String q1 = DerivedSqlParser.unquoteIdent(eq.group(1));
+                            String c1 = DerivedSqlParser.unquoteIdent(eq.group(2));
+                            String q2 = DerivedSqlParser.unquoteIdent(eq.group(3));
+                            String c2 = DerivedSqlParser.unquoteIdent(eq.group(4));
+                            boolean q1IsRight = q1.equalsIgnoreCase(rightAlias) || q1.equalsIgnoreCase(rightTable);
+                            boolean q2IsRight = q2.equalsIgnoreCase(rightAlias) || q2.equalsIgnoreCase(rightTable);
                             Map<String, Object> c = new LinkedHashMap<>();
-                            c.put("leftColumn", DerivedSqlParser.unquoteIdent(eq.group(2)));
-                            c.put("op", "=");
-                            c.put("rightColumn", DerivedSqlParser.unquoteIdent(eq.group(4)));
+                            if (q1IsRight && !q2IsRight) {
+                                c.put("leftColumn", c2);
+                                c.put("op", "=");
+                                c.put("rightColumn", c1);
+                            } else {
+                                c.put("leftColumn", c1);
+                                c.put("op", "=");
+                                c.put("rightColumn", c2);
+                            }
                             conds.add(c);
                         } else {
                             extraOn.add(part);
@@ -2023,8 +2083,14 @@ public final class DerivedDefinitionTranslator {
                 }
             } else if (!j.usingCols().isEmpty() && ji + 1 < slots.size()) {
                 TableSlot rightSlot = slots.get(ji + 1);
-                TableSlot leftSlot = slots.getFirst();
                 for (String uc : j.usingCols()) {
+                    TableSlot leftSlot = slots.get(ji);
+                    for (int si = 0; si <= ji; si++) {
+                        if (findIgnoreCase(slots.get(si).columns(), uc) != null) {
+                            leftSlot = slots.get(si);
+                            break;
+                        }
+                    }
                     String vName = "_" + sanitizeAlias(uc);
                     while (!usedVars.add(vName.toLowerCase(Locale.ROOT))) {
                         vName = "_" + sanitizeAlias(uc) + (++joinVarIdx);
@@ -2239,11 +2305,18 @@ public final class DerivedDefinitionTranslator {
         return "\"" + ident.replace("\"", "\"\"") + "\"";
     }
 
+    private static final Set<String> RESERVED_WORDS = Set.of(
+            "SELECT", "FROM", "WHERE", "GROUP", "ORDER", "BY", "JOIN", "ON", "AS",
+            "TABLE", "INDEX", "VALUES", "DISTINCT", "ALL", "AND", "OR", "NOT", "NULL",
+            "TRUE", "FALSE", "IS", "IN", "LIKE", "BETWEEN", "CASE", "WHEN", "THEN",
+            "ELSE", "END", "LIMIT", "OFFSET", "HAVING", "UNION", "INTERSECT", "EXCEPT",
+            "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "NATURAL", "OUTER", "USING",
+            "EXISTS", "CREATE", "ALTER", "DROP", "INSERT", "UPDATE", "DELETE", "INTO",
+            "SET", "DEFAULT", "PRIMARY", "KEY", "FOREIGN", "REFERENCES", "CHECK",
+            "UNIQUE", "CONSTRAINT", "ASC", "DESC", "WITH", "RECURSIVE", "USER", "VALUE");
+
     private static boolean isReservedWord(String ident) {
-        String u = ident.toUpperCase(Locale.ROOT);
-        return u.equals("SELECT") || u.equals("FROM") || u.equals("WHERE") || u.equals("GROUP")
-                || u.equals("ORDER") || u.equals("BY") || u.equals("JOIN") || u.equals("ON")
-                || u.equals("AS") || u.equals("TABLE") || u.equals("INDEX") || u.equals("VALUES");
+        return RESERVED_WORDS.contains(ident.toUpperCase(Locale.ROOT));
     }
 
     private static String stripTableQualifier(String expr) {

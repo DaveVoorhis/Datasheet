@@ -21,10 +21,17 @@ public record PluginHook(
 
     @JsonCreator
     public PluginHook {
+        if (datasourceId == null || datasourceId.isBlank()) {
+            throw new IllegalArgumentException("PluginHook datasourceId must not be blank");
+        }
+        if (tableName == null || tableName.isBlank()) {
+            throw new IllegalArgumentException("PluginHook tableName must not be blank");
+        }
     }
 
     public boolean matches(String dsId, String table, String column) {
-        if (!datasourceId.equalsIgnoreCase(dsId) || !tableName.equalsIgnoreCase(table)) {
+        if (!datasourceId.equalsIgnoreCase(dsId)
+                || !tableName.equalsIgnoreCase(table)) {
             return false;
         }
         return columnName == null || columnName.isBlank()

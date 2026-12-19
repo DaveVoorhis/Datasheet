@@ -22,11 +22,7 @@ export function openHostedTryDrawer(endpointRow) {
     els.tryUrlInput.value = `/endpoints${samplePath}${qs}`;
 
     if (method === "POST" || method === "PUT" || method === "PATCH") {
-        els.tryRequestBody.value = JSON.stringify(
-            endpointRow.pathTemplate && endpointRow.pathTemplate.includes("price")
-                ? { price: 48.0 }
-                : { sku: "SKU-2001", name: "Laser Gauge", category: "Hardware", price: 65.0, stock: 30, status: "Active" },
-            null, 2);
+        els.tryRequestBody.value = JSON.stringify(endpointRow.sampleBody ?? {}, null, 2);
     } else {
         els.tryRequestBody.value = "";
     }

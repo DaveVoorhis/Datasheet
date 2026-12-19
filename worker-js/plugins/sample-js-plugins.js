@@ -17,7 +17,7 @@ class JsSkuGuardPlugin {
         const col = String(event.columnName || "").toLowerCase();
         if (col === "sku" && event.newValue !== null && event.newValue !== undefined) {
             const sku = String(event.newValue).trim();
-            if (!/^SKU-\d+/.test(sku)) {
+            if (!/^SKU-\d+$/.test(sku)) {
                 return {
                     status: "REJECTED",
                     reason: "SKU must match format SKU-<digits> (enforced by JsSkuGuardPlugin)."
@@ -38,8 +38,15 @@ class JsCatalogStatsPlugin {
     }
 
     async handleRequest(request) {
-        const table = (request.queryParams && request.queryParams.table) || "Inventory";
-        const qr = await this.ctx.executeQuery(`SELECT COUNT(*) AS row_count, AVG(price) AS avg_price FROM ${table}`);
+        const table = String((request.queryParams && request.queryParams.table) || "Inventory").trim();
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(table)) {
+            return {
+                statusCode: 400,
+                headers: { "X-Datasheet-Runtime": "js" },
+                body: { error: `Invalid table identifier: ${table}` }
+            };
+        }
+        const qr = await this.ctx.executeQuery(`SELECT COUNT(*) AS row_count, AVG(price) AS avg_price FROM "${table}"`);
         const stats = (qr.rows && qr.rows[0]) || {};
         return {
             statusCode: 200,
@@ -165,7 +172,8 @@ class JsTodoDatasourcePlugin {
             return { columns: ["id", "task", "done"], rows: [...store.values()].map((r) => ({ ...r })) };
         }
         if (op === "GET_ROW") {
-            const pk = String(request.primaryKey || "");
+            const pk = (request.primaryKey === undefined || request.primaryKey === null) ? "" : String(request.primaryKey);
+            if (pk === "") return { statusCode: 404, error: "Missing primaryKey" };
             const row = store.get(pk);
             return row ? { row: { ...row } } : { statusCode: 404, error: `Not found: ${pk}` };
         }
@@ -178,17 +186,19 @@ class JsTodoDatasourcePlugin {
             return { statusCode: 201, row: { ...row }, affected: 1 };
         }
         if (op === "UPDATE_ROW") {
-            const pk = String(request.primaryKey || "");
+            const pk = (request.primaryKey === undefined || request.primaryKey === null) ? "" : String(request.primaryKey);
             const row = store.get(pk);
             if (!row) return { statusCode: 404, error: `Not found: ${pk}` };
             const vals = request.values || {};
+            const allowed = new Set(["task", "done"]);
             for (const [k, v] of Object.entries(vals)) {
-                if (k !== "id") row[k] = v;
+                if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+                if (allowed.has(k)) row[k] = k === "done" ? Boolean(v) : String(v ?? "");
             }
             return { affected: 1, row: { ...row } };
         }
         if (op === "DELETE_ROW") {
-            const pk = String(request.primaryKey || "");
+            const pk = (request.primaryKey === undefined || request.primaryKey === null) ? "" : String(request.primaryKey);
             if (!store.has(pk)) return { statusCode: 404, error: `Not found: ${pk}` };
             store.delete(pk);
             return { affected: 1 };
@@ -282,12 +292,21 @@ class JsInventoryFormCodeBehindPlugin {
 
     async btnRestock_Click(request) {
         const values = request.values || {};
-        const pk = request.primaryKey || values.id;
-        if (request.isNewRecord || pk === undefined || pk === null) {
+        const rawPk = request.primaryKey !== undefined && request.primaryKey !== null && request.primaryKey !== ""
+            ? request.primaryKey
+            : values.id;
+        if (request.isNewRecord || rawPk === undefined || rawPk === null || rawPk === "") {
             return { message: "Save the record before restocking", messageLevel: "warn" };
         }
+        const pk = String(rawPk);
         const delta = Number((request.config || {}).restockDelta ?? 10);
-        const next = Number(values.stock || 0) + delta;
+        if (!Number.isFinite(delta)) {
+            return { message: "Invalid restock delta", messageLevel: "error" };
+        }
+        const next = Number(values.stock ?? 0) + delta;
+        if (!Number.isFinite(next)) {
+            return { message: "Invalid stock value", messageLevel: "error" };
+        }
         const res = await this.ctx.updateRow(request.tableName, pk, { stock: next }, request.datasourceId);
         if (String(res.status).toUpperCase() === "REJECTED") {
             return { message: `Restock rejected: ${res.reason}`, messageLevel: "error" };

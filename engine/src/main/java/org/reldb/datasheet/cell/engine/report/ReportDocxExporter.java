@@ -579,7 +579,9 @@ public final class ReportDocxExporter {
         setTableBorders(callout, STBorder.NONE, "F8FAFC", 0, STBorder.NONE, "F8FAFC", 0);
 
         XWPFTableRow row = callout.getRow(0);
-        setRowCantSplit(row);
+        if (blocks.size() <= 12) {
+            setRowCantSplit(row);
+        }
         XWPFTableCell cell = row.getCell(0);
         setCellShading(cell, "F8FAFC");
         setCellBorders(cell,
@@ -1066,9 +1068,11 @@ public final class ReportDocxExporter {
         }
 
         int metricCols = Math.max(1, items.size());
-        int[] widths = distributeEqualWidths(geom.usableWidthTwips(), metricCols);
+        int maxColsPerRow = Math.min(4, metricCols);
+        int[] widths = distributeEqualWidths(geom.usableWidthTwips(), maxColsPerRow);
+        int dataRowCount = items.isEmpty() ? 0 : (int) Math.ceil((double) items.size() / maxColsPerRow);
 
-        XWPFTable tbl = doc.createTable(items.isEmpty() ? 1 : 2, metricCols);
+        XWPFTable tbl = doc.createTable(1 + dataRowCount, maxColsPerRow);
         setTableCellMargins(tbl, 100, 160, 100, 160);
         setTableBorders(tbl,
                 STBorder.SINGLE, accentHex, 4,
@@ -1077,17 +1081,17 @@ public final class ReportDocxExporter {
         // Title row: horizontally merge across all metric columns via gridSpan
         XWPFTableRow titleRow = tbl.getRow(0);
         setRowCantSplit(titleRow);
-        if (metricCols > 1) {
+        if (maxColsPerRow > 1) {
             titleRow.getTableCells();
-            for (int i = metricCols - 1; i >= 1; i--) {
+            for (int i = maxColsPerRow - 1; i >= 1; i--) {
                 titleRow.removeCell(i);
             }
         }
         XWPFTableCell titleCell = titleRow.getCell(0);
         CTTcPr titleTcPr = getOrCreateTcPr(titleCell);
-        if (metricCols > 1) {
+        if (maxColsPerRow > 1) {
             CTDecimalNumber span = titleTcPr.isSetGridSpan() ? titleTcPr.getGridSpan() : titleTcPr.addNewGridSpan();
-            span.setVal(BigInteger.valueOf(metricCols));
+            span.setVal(BigInteger.valueOf(maxColsPerRow));
         }
         setCellShading(titleCell, bgHex);
         setCellBorders(titleCell,
@@ -1100,24 +1104,30 @@ public final class ReportDocxExporter {
         titleP.setKeepNext(!items.isEmpty());
         addStyledRun(titleP, bar.label().toUpperCase(Locale.ROOT), fontName, 9, accentHex, true, false);
 
-        if (!items.isEmpty()) {
-            XWPFTableRow valRow = tbl.getRow(1);
+        for (int dr = 0; dr < dataRowCount; dr++) {
+            XWPFTableRow valRow = tbl.getRow(1 + dr);
             setRowCantSplit(valRow);
-            for (int c = 0; c < metricCols; c++) {
+            boolean isLastRow = (dr == dataRowCount - 1);
+            for (int c = 0; c < maxColsPerRow; c++) {
+                int idx = dr * maxColsPerRow + c;
                 XWPFTableCell cell = valRow.getCell(c);
                 setCellShading(cell, bgHex);
                 setCellBorders(cell,
-                        STBorder.NONE, accentHex, 0,
-                        STBorder.SINGLE, c == metricCols - 1 ? accentHex : "CBD5E1", 4,
-                        STBorder.SINGLE, accentHex, 4,
+                        dr == 0 ? STBorder.NONE : STBorder.SINGLE, dr == 0 ? accentHex : "CBD5E1", dr == 0 ? 0 : 4,
+                        STBorder.SINGLE, c == maxColsPerRow - 1 ? accentHex : "CBD5E1", 4,
+                        isLastRow ? STBorder.SINGLE : STBorder.NONE, accentHex, isLastRow ? 4 : 0,
                         c == 0 ? STBorder.SINGLE : STBorder.NONE, accentHex, c == 0 ? 24 : 0);
                 XWPFParagraph lblP = cell.getParagraphArray(0);
-                setParagraphSpacing(lblP, 0, 20);
-                addStyledRun(lblP, items.get(c)[0], fontName, 8, "475569", false, false);
+                if (idx < items.size()) {
+                    setParagraphSpacing(lblP, 0, 20);
+                    addStyledRun(lblP, items.get(idx)[0], fontName, 8, "475569", false, false);
 
-                XWPFParagraph valP = cell.addParagraph();
-                setParagraphSpacing(valP, 0, 0);
-                addStyledRun(valP, items.get(c)[1], fontName, 10, "0F172A", true, false);
+                    XWPFParagraph valP = cell.addParagraph();
+                    setParagraphSpacing(valP, 0, 0);
+                    addStyledRun(valP, items.get(idx)[1], fontName, 10, "0F172A", true, false);
+                } else {
+                    setParagraphSpacing(lblP, 0, 0);
+                }
             }
         }
         setTableLayoutFixed(tbl, widths);

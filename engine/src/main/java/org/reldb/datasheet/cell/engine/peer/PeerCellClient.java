@@ -1,17 +1,18 @@
 package org.reldb.datasheet.cell.engine.peer;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
+import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDispatcher;
 import org.reldb.datasheet.cell.engine.iam.IamContext;
 import org.reldb.datasheet.cell.engine.rest.RestDataService;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
+import org.reldb.datasheet.cell.engine.util.UrlPathSupport;
 import org.reldb.datasheet.cell.sdk.CellResponse;
 import org.reldb.datasheet.cell.sdk.CellUri;
 
+import java.io.Closeable;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -22,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -30,7 +32,7 @@ import java.util.Optional;
  * including 2PC participant phase callbacks and Bearer JWT propagation.
  */
 @RequiredArgsConstructor
-public class PeerCellClient {
+public class PeerCellClient implements Closeable {
 
     public record ParticipantPhaseResponse(boolean ok, String vote, String message) {
     }
@@ -39,7 +41,6 @@ public class PeerCellClient {
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
             .build();
-    private final ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule());
     private final String localCellId;
     private final RestDataService localRestDataService;
     @Setter
@@ -65,9 +66,9 @@ public class PeerCellClient {
         }
 
         try {
-            String json = mapper.writeValueAsString(payload == null ? Map.of() : payload);
+            String json = JsonSupport.MAPPER.writeValueAsString(payload == null ? Map.of() : payload);
             URI endpoint = URI.create(baseUrl.get() + "/api/v1/logic/invoke/"
-                    + URLEncoder.encode(targetFunction, StandardCharsets.UTF_8));
+                    + UrlPathSupport.encodePathSegment(targetFunction));
             HttpRequest.Builder req = HttpRequest.newBuilder(endpoint)
                     .header("Content-Type", "application/json")
                     .timeout(Duration.ofSeconds(15))
@@ -94,7 +95,7 @@ public class PeerCellClient {
             Object payload,
             String txId) {
         CellUri uri = CellUri.parse(rawCellUri);
-        String verb = (method == null || method.isBlank()) ? "GET" : method.toUpperCase();
+        String verb = (method == null || method.isBlank()) ? "GET" : method.toUpperCase(Locale.ROOT);
 
         Map<String, String> mergedQuery = new LinkedHashMap<>(uri.getQueryParams());
         if (queryParams != null) {
@@ -114,7 +115,7 @@ public class PeerCellClient {
             String rawBody = null;
             if (payload != null) {
                 try {
-                    rawBody = mapper.writeValueAsString(payload);
+                    rawBody = JsonSupport.MAPPER.writeValueAsString(payload);
                 } catch (Exception ignored) {
                     rawBody = String.valueOf(payload);
                 }
@@ -149,11 +150,11 @@ public class PeerCellClient {
                 proxyBody.put("queryParams", mergedQuery);
                 proxyBody.put("body", payload);
                 URI target = URI.create(baseUrl.get() + "/api/v1/rest/"
-                        + URLEncoder.encode(restDsId, StandardCharsets.UTF_8) + "/proxy");
+                        + UrlPathSupport.encodePathSegment(restDsId) + "/proxy");
                 HttpRequest.Builder req = HttpRequest.newBuilder(target)
                         .header("Content-Type", "application/json")
                         .timeout(Duration.ofSeconds(15))
-                        .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(proxyBody)));
+                        .POST(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(proxyBody)));
                 applyAuth(req);
                 if (txId != null && !txId.isBlank()) {
                     req.header("X-Datasheet-Tx", txId);
@@ -161,7 +162,7 @@ public class PeerCellClient {
                 HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
                 if (response.body() != null && !response.body().isBlank()) {
                     try {
-                        return mapper.readValue(response.body(), CellResponse.class);
+                        return JsonSupport.MAPPER.readValue(response.body(), CellResponse.class);
                     } catch (Exception ignored) {
                         // Fall through
                     }
@@ -173,11 +174,19 @@ public class PeerCellClient {
             if (uri.isResourceUri()) {
                 targetPath = buildResourceApiPath(uri, verb);
             } else if (uri.isEndpointUri()) {
-                targetPath = "/endpoints" + uri.getEndpointPath();
+                String epPath = uri.getEndpointPath();
+                assertNoTraversalSegments(epPath);
+                targetPath = "/endpoints" + epPath;
             } else if (uri.getFunctionName() != null) {
-                targetPath = "/api/v1/logic/invoke/" + URLEncoder.encode(uri.getFunctionName(), StandardCharsets.UTF_8);
+                targetPath = "/api/v1/logic/invoke/" + UrlPathSupport.encodePathSegment(uri.getFunctionName());
             } else {
-                targetPath = "/endpoints/" + String.join("/", uri.getSegments());
+                for (String seg : uri.getSegments()) {
+                    if ("..".equals(seg) || ".".equals(seg)) {
+                        return CellResponse.failure(400, "Invalid path segment in URI: " + rawCellUri);
+                    }
+                }
+                targetPath = "/endpoints/" + String.join("/", uri.getSegments().stream()
+                        .map(UrlPathSupport::encodePathSegment).toList());
             }
 
             String fullUrl = appendQuery(baseUrl.get() + targetPath, mergedQuery);
@@ -190,7 +199,7 @@ public class PeerCellClient {
             }
             if (payload != null && !"GET".equals(verb) && !"HEAD".equals(verb)) {
                 req.header("Content-Type", "application/json");
-                req.method(verb, HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(payload)));
+                req.method(verb, HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(payload)));
             } else {
                 req.method(verb, HttpRequest.BodyPublishers.noBody());
             }
@@ -220,10 +229,11 @@ public class PeerCellClient {
         String trimmed = participantUri.trim();
         String baseUrl;
         if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-            URI parsed = URI.create(trimmed);
-            baseUrl = parsed.getScheme() + "://" + parsed.getAuthority();
+            // Only dispatch 2PC callbacks (and forward Bearer JWTs) to explicitly registered peers.
+            return new ParticipantPhaseResponse(false, "FAILED",
+                    "Unregistered raw URL participant rejected (register peer in CellRegistry first): " + trimmed);
         } else {
-            String cellId = trimmed.toLowerCase().startsWith("ds://")
+            String cellId = trimmed.toLowerCase(Locale.ROOT).startsWith("ds://")
                     ? CellUri.parse(trimmed).getCellId()
                     : trimmed;
             if (localCellId != null && localCellId.equalsIgnoreCase(cellId)) {
@@ -237,8 +247,8 @@ public class PeerCellClient {
         }
         try {
             String url = baseUrl + "/api/v1/transactions/participant/"
-                    + URLEncoder.encode(txId, StandardCharsets.UTF_8) + "/"
-                    + URLEncoder.encode(phase, StandardCharsets.UTF_8);
+                    + UrlPathSupport.encodePathSegment(txId) + "/"
+                    + UrlPathSupport.encodePathSegment(phase);
             HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(url))
                     .timeout(Duration.ofSeconds(15))
                     .header("Accept", "application/json")
@@ -249,11 +259,11 @@ public class PeerCellClient {
                 String reason = extractErrorMessage(response.body(), "HTTP " + response.statusCode());
                 return new ParticipantPhaseResponse(false, "FAILED", reason);
             }
-            String vote = phase.toUpperCase();
+            String vote = phase.toUpperCase(Locale.ROOT);
             String msg = null;
             if (response.body() != null && !response.body().isBlank()) {
                 try {
-                    JsonNode node = mapper.readTree(response.body());
+                    JsonNode node = JsonSupport.MAPPER.readTree(response.body());
                     if (node.hasNonNull("vote")) {
                         vote = node.get("vote").asText();
                     } else if (node.hasNonNull("status")) {
@@ -279,7 +289,7 @@ public class PeerCellClient {
             return fallback;
         }
         try {
-            JsonNode node = mapper.readTree(body);
+            JsonNode node = JsonSupport.MAPPER.readTree(body);
             for (String field : new String[]{"error", "reason", "message", "failureReason"}) {
                 if (node.hasNonNull(field) && !node.get(field).asText().isBlank()) {
                     return node.get(field).asText();
@@ -302,9 +312,20 @@ public class PeerCellClient {
             return null;
         }
         try {
-            return mapper.readValue(raw, Object.class);
+            return JsonSupport.MAPPER.readValue(raw, Object.class);
         } catch (Exception e) {
             return raw;
+        }
+    }
+
+    private static void assertNoTraversalSegments(String path) {
+        if (path == null) {
+            return;
+        }
+        for (String seg : path.split("/")) {
+            if ("..".equals(seg)) {
+                throw new IllegalArgumentException("Path traversal segment '..' is not permitted in URI path: " + path);
+            }
         }
     }
 
@@ -313,14 +334,14 @@ public class PeerCellClient {
         if (segs.size() <= 1) {
             return "/api/v1/resources";
         }
-        String resName = URLEncoder.encode(segs.get(1), StandardCharsets.UTF_8);
+        String resName = UrlPathSupport.encodePathSegment(segs.get(1));
         if (segs.size() == 2) {
             return "/api/v1/resources/" + resName;
         }
         if (segs.size() == 3 && "query".equalsIgnoreCase(segs.get(2)) && "POST".equalsIgnoreCase(verb)) {
             return "/api/v1/resources/" + resName + "/query";
         }
-        String table = URLEncoder.encode(segs.get(2), StandardCharsets.UTF_8);
+        String table = UrlPathSupport.encodePathSegment(segs.get(2));
         if (segs.size() == 3) {
             return "/api/v1/resources/" + resName + "/tables/" + table + "/rows";
         }
@@ -329,7 +350,12 @@ public class PeerCellClient {
             return "/api/v1/resources/" + resName + "/tables/" + table + "/schema";
         }
         return "/api/v1/resources/" + resName + "/tables/" + table + "/rows/"
-                + URLEncoder.encode(subOrPk, StandardCharsets.UTF_8);
+                + UrlPathSupport.encodePathSegment(subOrPk);
+    }
+
+    @Override
+    public void close() {
+        httpClient.close();
     }
 
     private static String appendQuery(String url, Map<String, String> queryParams) {

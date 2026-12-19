@@ -6,21 +6,30 @@ import org.reldb.datasheet.cell.engine.migration.LiquibaseMigrationService;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 import org.reldb.datasheet.cell.engine.tx.TxBranchManager;
 import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
+import org.reldb.datasheet.cell.engine.util.SqlReadOnlyGuard;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 
+import java.math.BigDecimal;
 import java.sql.Connection;
+import java.sql.Date;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -95,6 +104,7 @@ public class JdbcDataService {
         }
 
         boolean useKeyset = pkMeta != null
+                && meta.primaryKeyColumns().size() == 1
                 && sortTerms.size() == 1
                 && boundedOffset == 0
                 && (cursor == null || PageCursor.MODE_KEYSET.equals(cursor.mode()));
@@ -105,7 +115,7 @@ public class JdbcDataService {
                     datasourceId, meta, boundedLimit, cursor,
                     single.col(), single.col().name(), single.dir(), pkMeta,
                     filterClause.toString(), filterParams,
-                    totalCount, totalEstimated, trimmedFilter);
+                    totalCount, totalEstimated, trimmedFilter, mysql);
         }
 
         int effectiveOffset = (cursor != null && PageCursor.MODE_OFFSET.equals(cursor.mode()) && cursor.offset() != null)
@@ -113,9 +123,9 @@ public class JdbcDataService {
                 : boundedOffset;
         return executeOffsetPage(
                 datasourceId, meta, boundedLimit, effectiveOffset,
-                sortTerms, pkCol,
+                sortTerms, meta.primaryKeyColumns().size() == 1 ? pkCol : null,
                 filterClause.toString(), filterParams,
-                totalCount, totalEstimated, trimmedFilter);
+                totalCount, totalEstimated, trimmedFilter, mysql);
     }
 
     private record SortTerm(ColumnMetadata col, String dir) {}
@@ -163,13 +173,14 @@ public class JdbcDataService {
             List<Object> filterParams,
             Long totalCount,
             boolean totalEstimated,
-            String trimmedFilter) throws SQLException {
+            String trimmedFilter,
+            boolean mysql) throws SQLException {
         String pkCol = pkMeta.name();
         boolean sameAsPk = sortCol.equalsIgnoreCase(pkCol);
         boolean asc = "ASC".equals(sortDir);
         boolean movingPrev = cursor != null && PageCursor.DIR_PREV.equalsIgnoreCase(cursor.dir());
 
-        StringBuilder sql = new StringBuilder("SELECT * FROM ").append(quoteId(meta.tableName()));
+        StringBuilder sql = new StringBuilder("SELECT * FROM ").append(quoteId(meta.tableName(), mysql));
         List<String> predicates = new ArrayList<>();
         List<Object> params = new ArrayList<>();
         if (!filterClause.isEmpty()) {
@@ -182,13 +193,13 @@ public class JdbcDataService {
             Object sortAnchor = sameAsPk ? pkAnchor : coerceValue(sortMeta, cursor.sortValue());
             boolean useGt = movingPrev != asc;
             String op = useGt ? ">" : "<";
-            String qPk = quoteId(pkCol);
+            String qPk = quoteId(pkCol, mysql);
 
             if (sameAsPk) {
                 predicates.add(qPk + " " + op + " ?");
                 params.add(pkAnchor);
             } else {
-                String qSort = quoteId(sortCol);
+                String qSort = quoteId(sortCol, mysql);
                 if (!movingPrev) {
                     if (sortAnchor != null) {
                         predicates.add("((" + qSort + " " + op + " ?) OR (" + qSort + " = ? AND " + qPk + " " + op + " ?) OR (" + qSort + " IS NULL))");
@@ -220,12 +231,12 @@ public class JdbcDataService {
         String orderDir = movingPrev ? (asc ? "DESC" : "ASC") : sortDir;
         String nullRankDir = movingPrev ? "DESC" : "ASC";
         if (sameAsPk) {
-            sql.append(" ORDER BY ").append(quoteId(pkCol)).append(' ').append(orderDir);
+            sql.append(" ORDER BY ").append(quoteId(pkCol, mysql)).append(' ').append(orderDir);
         } else {
-            sql.append(" ORDER BY CASE WHEN ").append(quoteId(sortCol)).append(" IS NULL THEN 1 ELSE 0 END ")
+            sql.append(" ORDER BY CASE WHEN ").append(quoteId(sortCol, mysql)).append(" IS NULL THEN 1 ELSE 0 END ")
                     .append(nullRankDir)
-                    .append(", ").append(quoteId(sortCol)).append(' ').append(orderDir)
-                    .append(", ").append(quoteId(pkCol)).append(' ').append(orderDir);
+                    .append(", ").append(quoteId(sortCol, mysql)).append(' ').append(orderDir)
+                    .append(", ").append(quoteId(pkCol, mysql)).append(' ').append(orderDir);
         }
         sql.append(" LIMIT ?");
         params.add(limit + 1);
@@ -271,8 +282,9 @@ public class JdbcDataService {
             List<Object> filterParams,
             Long totalCount,
             boolean totalEstimated,
-            String trimmedFilter) throws SQLException {
-        StringBuilder sql = new StringBuilder("SELECT * FROM ").append(quoteId(meta.tableName()));
+            String trimmedFilter,
+            boolean mysql) throws SQLException {
+        StringBuilder sql = new StringBuilder("SELECT * FROM ").append(quoteId(meta.tableName(), mysql));
         List<Object> params = new ArrayList<>();
         if (!filterClause.isEmpty()) {
             sql.append(" WHERE ").append(filterClause);
@@ -286,11 +298,11 @@ public class JdbcDataService {
                 if (colName.equalsIgnoreCase(pkCol)) {
                     hasPk = true;
                 }
-                String qCol = quoteId(colName);
+                String qCol = quoteId(colName, mysql);
                 orderParts.add("CASE WHEN " + qCol + " IS NULL THEN 1 ELSE 0 END ASC, " + qCol + " " + term.dir());
             }
             if (pkCol != null && !hasPk) {
-                orderParts.add(quoteId(pkCol) + " " + sortTerms.getFirst().dir());
+                orderParts.add(quoteId(pkCol, mysql) + " " + sortTerms.getFirst().dir());
             }
             sql.append(" ORDER BY ").append(String.join(", ", orderParts));
         }
@@ -329,11 +341,15 @@ public class JdbcDataService {
             StringBuilder clauseOut,
             List<Object> paramsOut) {
         String castType = mysql ? "CHAR" : "TEXT";
-        String likePattern = "%" + filter.toLowerCase() + "%";
+        String escaped = filter.toLowerCase(Locale.ROOT)
+                .replace("!", "!!")
+                .replace("%", "!%")
+                .replace("_", "!_");
+        String likePattern = "%" + escaped + "%";
         if (filterColumn != null && !filterColumn.isBlank()) {
             ColumnMetadata col = meta.findColumn(filterColumn)
                     .orElseThrow(() -> new IllegalArgumentException("Unknown filter column: " + filterColumn));
-            clauseOut.append("LOWER(CAST(").append(quoteId(col.name())).append(" AS ").append(castType).append(")) LIKE ?");
+            clauseOut.append("LOWER(CAST(").append(quoteId(col.name(), mysql)).append(" AS ").append(castType).append(")) LIKE ? ESCAPE '!'");
             paramsOut.add(likePattern);
             return;
         }
@@ -342,7 +358,7 @@ public class JdbcDataService {
             if (col.datasheetType() == DatasheetType.BINARY) {
                 continue;
             }
-            parts.add("LOWER(CAST(" + quoteId(col.name()) + " AS " + castType + ")) LIKE ?");
+            parts.add("LOWER(CAST(" + quoteId(col.name(), mysql) + " AS " + castType + ")) LIKE ? ESCAPE '!'");
             paramsOut.add(likePattern);
         }
         if (!parts.isEmpty()) {
@@ -375,7 +391,9 @@ public class JdbcDataService {
             }
         }
         try {
-            StringBuilder sql = new StringBuilder("SELECT COUNT(*) AS cnt FROM ").append(quoteId(tableName));
+            boolean mysql = resolveProductName(datasourceId).contains("mysql")
+                    || resolveProductName(datasourceId).contains("mariadb");
+            StringBuilder sql = new StringBuilder("SELECT COUNT(*) AS cnt FROM ").append(quoteId(tableName, mysql));
             if (!filterClause.isEmpty()) {
                 sql.append(" WHERE ").append(filterClause);
             }
@@ -393,10 +411,8 @@ public class JdbcDataService {
     }
 
     private String resolveProductName(String datasourceId) throws SQLException {
-        try (Connection conn = catalog.getConnection(datasourceId)) {
-            String product = conn.getMetaData().getDatabaseProductName();
-            return product == null ? "" : product.toLowerCase();
-        }
+        String product = catalog.getDatabaseProduct(datasourceId);
+        return product == null ? "" : product.toLowerCase(Locale.ROOT);
     }
 
     public Optional<Map<String, Object>> findByPrimaryKey(
@@ -415,8 +431,8 @@ public class JdbcDataService {
         String pkCol = requireSinglePrimaryKey(meta);
         Object typedPk = coerceValue(meta.findColumn(pkCol).orElse(null), primaryKeyValue);
 
-        String sql = "SELECT * FROM " + quoteId(meta.tableName())
-                + " WHERE " + quoteId(pkCol) + " = ?";
+        String sql = "SELECT * FROM " + quoteId(meta.tableName(), isMysql(datasourceId))
+                + " WHERE " + quoteId(pkCol, isMysql(datasourceId)) + " = ?";
         QueryResult result = executeQueryWithTx(datasourceId, sql, txId, typedPk);
         return result.firstRow();
     }
@@ -461,17 +477,18 @@ public class JdbcDataService {
             throw new IllegalArgumentException("Insert payload must contain at least one column");
         }
 
+        boolean mysql = isMysql(datasourceId);
         List<String> colNames = new ArrayList<>();
         List<Object> params = new ArrayList<>();
         for (Map.Entry<String, Object> entry : effectiveValues.entrySet()) {
             ColumnMetadata col = meta.findColumn(entry.getKey())
                     .orElseThrow(() -> new IllegalArgumentException("Unknown column: " + entry.getKey()));
-            colNames.add(quoteId(col.name()));
+            colNames.add(quoteId(col.name(), mysql));
             params.add(coerceValue(col, entry.getValue()));
         }
 
         String placeholders = String.join(", ", colNames.stream().map(c -> "?").toList());
-        String sql = "INSERT INTO " + quoteId(meta.tableName())
+        String sql = "INSERT INTO " + quoteId(meta.tableName(), mysql)
                 + " (" + String.join(", ", colNames) + ") VALUES (" + placeholders + ")";
 
         boolean inTx = isTransactional(txId);
@@ -521,19 +538,20 @@ public class JdbcDataService {
             return 0;
         }
 
+        boolean mysql = isMysql(datasourceId);
         List<String> assignments = new ArrayList<>();
         List<Object> params = new ArrayList<>();
         for (Map.Entry<String, Object> entry : updates.entrySet()) {
             ColumnMetadata col = meta.findColumn(entry.getKey())
                     .orElseThrow(() -> new IllegalArgumentException("Unknown column: " + entry.getKey()));
-            assignments.add(quoteId(col.name()) + " = ?");
+            assignments.add(quoteId(col.name(), mysql) + " = ?");
             params.add(coerceValue(col, entry.getValue()));
         }
         params.add(coerceValue(meta.findColumn(pkCol).orElse(null), primaryKeyValue));
 
-        String sql = "UPDATE " + quoteId(meta.tableName())
+        String sql = "UPDATE " + quoteId(meta.tableName(), mysql)
                 + " SET " + String.join(", ", assignments)
-                + " WHERE " + quoteId(pkCol) + " = ?";
+                + " WHERE " + quoteId(pkCol, mysql) + " = ?";
 
         boolean inTx = isTransactional(txId);
         Connection conn = acquireConnection(datasourceId, txId, true);
@@ -566,8 +584,9 @@ public class JdbcDataService {
         String pkCol = requireSinglePrimaryKey(meta);
         Object typedPk = coerceValue(meta.findColumn(pkCol).orElse(null), primaryKeyValue);
 
-        String sql = "DELETE FROM " + quoteId(meta.tableName())
-                + " WHERE " + quoteId(pkCol) + " = ?";
+        boolean mysql = isMysql(datasourceId);
+        String sql = "DELETE FROM " + quoteId(meta.tableName(), mysql)
+                + " WHERE " + quoteId(pkCol, mysql) + " = ?";
         boolean inTx = isTransactional(txId);
         Connection conn = acquireConnection(datasourceId, txId, true);
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -585,29 +604,73 @@ public class JdbcDataService {
     }
 
     public QueryResult executeQueryWithTx(String datasourceId, String sql, String txId, Object... params) throws SQLException {
+        boolean readOnly = catalog.getConfig(datasourceId).readOnly();
+        if (readOnly) {
+            SqlReadOnlyGuard.assertReadOnly(sql, "Datasource '" + datasourceId + "' is read-only");
+        }
         boolean inTx = isTransactional(txId);
         Connection conn = acquireConnection(datasourceId, txId, false);
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            if (params != null) {
-                for (int i = 0; i < params.length; i++) {
-                    ps.setObject(i + 1, params[i]);
+        String product = readOnly ? resolveProductName(datasourceId) : "";
+        boolean sqlite = readOnly && product.contains("sqlite");
+        boolean previousReadOnly = false;
+        boolean changedReadOnly = false;
+        try {
+            if (readOnly) {
+                if (sqlite) {
+                    try (Statement st = conn.createStatement()) {
+                        st.execute("PRAGMA query_only = ON");
+                    }
+                    changedReadOnly = true;
+                } else {
+                    try {
+                        previousReadOnly = conn.isReadOnly();
+                        if (!previousReadOnly) {
+                            conn.setReadOnly(true);
+                            changedReadOnly = true;
+                        }
+                    } catch (SQLException ignored) {
+                        // Driver does not support setReadOnly after open
+                    }
                 }
             }
-            try (ResultSet rs = ps.executeQuery()) {
-                return toQueryResult(rs);
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                if (params != null) {
+                    for (int i = 0; i < params.length; i++) {
+                        ps.setObject(i + 1, params[i]);
+                    }
+                }
+                try (ResultSet rs = ps.executeQuery()) {
+                    return toQueryResult(rs);
+                }
             }
         } finally {
+            if (changedReadOnly) {
+                if (sqlite) {
+                    try (Statement st = conn.createStatement()) {
+                        st.execute("PRAGMA query_only = OFF");
+                    } catch (SQLException ignored) {
+                    }
+                } else {
+                    try {
+                        conn.setReadOnly(previousReadOnly);
+                    } catch (SQLException ignored) {
+                    }
+                }
+            }
             if (!inTx) {
                 conn.close();
             }
         }
     }
 
-    public int executeUpdate(String datasourceId, String sql, Object... params) throws SQLException {
-        return executeUpdateWithTx(datasourceId, sql, null, params);
+    public void executeUpdate(String datasourceId, String sql, Object... params) throws SQLException {
+        executeUpdateWithTx(datasourceId, sql, null, params);
     }
 
     public int executeUpdateWithTx(String datasourceId, String sql, String txId, Object... params) throws SQLException {
+        if (catalog.getConfig(datasourceId).readOnly()) {
+            throw new SecurityException("Datasource '" + datasourceId + "' is read-only");
+        }
         boolean inTx = isTransactional(txId);
         Connection conn = acquireConnection(datasourceId, txId, true);
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -659,13 +722,10 @@ public class JdbcDataService {
             }
         }
 
-        String product;
-        try (Connection conn = catalog.getConnection(datasourceId)) {
-            product = conn.getMetaData().getDatabaseProductName();
-        }
-        boolean sqlite = product != null && product.toLowerCase().contains("sqlite");
-        boolean postgres = product != null && product.toLowerCase().contains("postgresql");
-        boolean mysql = product != null && (product.toLowerCase().contains("mysql") || product.toLowerCase().contains("mariadb"));
+        String product = resolveProductName(datasourceId);
+        boolean sqlite = product.contains("sqlite");
+        boolean postgres = product.contains("postgresql");
+        boolean mysql = product.contains("mysql") || product.contains("mariadb");
 
         List<String> pkCols = request.columns().stream()
                 .filter(CreateTableRequest.ColumnSpec::primaryKey)
@@ -681,7 +741,7 @@ public class JdbcDataService {
             DatasheetType resolvedBase = (col.customType() != null && !col.customType().isBlank() && typeService != null)
                     ? typeService.resolveBaseType(col.customType())
                     : col.datasheetType();
-            StringBuilder def = new StringBuilder(quoteId(col.name().trim())).append(' ');
+            StringBuilder def = new StringBuilder(quoteId(col.name().trim(), mysql)).append(' ');
             if (col.primaryKey() && col.autoIncrement() && pkCols.size() == 1 && resolvedBase == DatasheetType.INTEGER) {
                 if (sqlite) {
                     def.append("INTEGER PRIMARY KEY AUTOINCREMENT");
@@ -712,11 +772,47 @@ public class JdbcDataService {
         }
 
         if (!inlinePkUsed && !pkCols.isEmpty()) {
-            String pkList = String.join(", ", pkCols.stream().map(c -> quoteId(c.trim())).toList());
+            String pkList = String.join(", ", pkCols.stream().map(c -> quoteId(c.trim(), mysql)).toList());
             colDefs.add("PRIMARY KEY (" + pkList + ")");
         }
 
-        String ddl = "CREATE TABLE " + quoteId(tableName) + " (\n    "
+        for (CreateTableRequest.ColumnSpec col : request.columns()) {
+            CreateTableRequest.ColumnReferenceSpec ref = col.references();
+            if (ref != null && ref.table() != null && !ref.table().isBlank()
+                    && ref.column() != null && !ref.column().isBlank()) {
+                StringBuilder fk = new StringBuilder();
+                if (ref.name() != null && !ref.name().isBlank()) {
+                    fk.append("CONSTRAINT ").append(quoteId(ref.name().trim(), mysql)).append(' ');
+                }
+                fk.append("FOREIGN KEY (").append(quoteId(col.name().trim(), mysql)).append(") REFERENCES ")
+                        .append(quoteId(ref.table().trim(), mysql))
+                        .append(" (").append(quoteId(ref.column().trim(), mysql)).append(')');
+                appendReferentialAction(fk, "ON DELETE", ref.onDelete());
+                appendReferentialAction(fk, "ON UPDATE", ref.onUpdate());
+                colDefs.add(fk.toString());
+            }
+        }
+        for (ForeignKeySpec fkSpec : request.foreignKeys()) {
+            if (fkSpec == null || fkSpec.columns().isEmpty() || fkSpec.referencedColumns().isEmpty()
+                    || fkSpec.referencedTable() == null || fkSpec.referencedTable().isBlank()) {
+                continue;
+            }
+            StringBuilder fk = new StringBuilder();
+            if (fkSpec.name() != null && !fkSpec.name().isBlank()) {
+                fk.append("CONSTRAINT ").append(quoteId(fkSpec.name().trim(), mysql)).append(' ');
+            }
+            fk.append("FOREIGN KEY (")
+                    .append(String.join(", ", fkSpec.columns().stream().map(c -> quoteId(c.trim(), mysql)).toList()))
+                    .append(") REFERENCES ").append(quoteId(fkSpec.referencedTable().trim(), mysql))
+                    .append(" (")
+                    .append(String.join(", ", fkSpec.referencedColumns().stream().map(c -> quoteId(c.trim(), mysql)).toList()))
+                    .append(')');
+            appendReferentialAction(fk, "ON DELETE", fkSpec.onDelete());
+            appendReferentialAction(fk, "ON UPDATE", fkSpec.onUpdate());
+            colDefs.add(fk.toString());
+        }
+
+        String ddl = "CREATE TABLE " + quoteId(tableName, mysql) + " (\n    "
                 + String.join(",\n    ", colDefs) + "\n)";
         executeUpdate(datasourceId, ddl);
         if (typeService != null) {
@@ -767,12 +863,10 @@ public class JdbcDataService {
                     "A default value is required when adding a NOT NULL column to an existing table");
         }
 
-        String product;
-        try (Connection conn = catalog.getConnection(datasourceId)) {
-            product = conn.getMetaData().getDatabaseProductName();
-        }
-        boolean sqlite = product != null && product.toLowerCase().contains("sqlite");
-        boolean postgres = product != null && product.toLowerCase().contains("postgresql");
+        String product = resolveProductName(datasourceId);
+        boolean sqlite = product.contains("sqlite");
+        boolean postgres = product.contains("postgresql");
+        boolean mysql = product.contains("mysql") || product.contains("mariadb");
 
         DatasheetType resolvedBase = (request.customType() != null && !request.customType().isBlank() && typeService != null)
                 ? typeService.resolveBaseType(request.customType())
@@ -782,9 +876,9 @@ public class JdbcDataService {
                 : mapSqlType(resolvedBase, sqlite, postgres);
 
         StringBuilder ddl = new StringBuilder("ALTER TABLE ")
-                .append(quoteId(schema.tableName()))
+                .append(quoteId(schema.tableName(), mysql))
                 .append(" ADD COLUMN ")
-                .append(quoteId(colName))
+                .append(quoteId(colName, mysql))
                 .append(' ')
                 .append(sqlType);
         if (!nullable) {
@@ -824,7 +918,8 @@ public class JdbcDataService {
                 throw new IllegalArgumentException("Target table already exists: " + target);
             }
         }
-        String ddl = "ALTER TABLE " + quoteId(schema.tableName()) + " RENAME TO " + quoteId(target);
+        boolean mysql = isMysql(datasourceId);
+        String ddl = "ALTER TABLE " + quoteId(schema.tableName(), mysql) + " RENAME TO " + quoteId(target, mysql);
         executeUpdate(datasourceId, ddl);
         return introspector.inspectTable(datasourceId, target);
     }
@@ -844,7 +939,7 @@ public class JdbcDataService {
         if (!schema.canAddColumns()) {
             throw new SecurityException("Table '" + schema.tableName() + "' does not allow schema modification");
         }
-        executeUpdate(datasourceId, "DROP TABLE " + quoteId(schema.tableName()));
+        executeUpdate(datasourceId, "DROP TABLE " + quoteId(schema.tableName(), isMysql(datasourceId)));
     }
 
     /**
@@ -871,8 +966,9 @@ public class JdbcDataService {
         if (schema.findColumn(target).isPresent()) {
             throw new IllegalArgumentException("Column already exists: " + target);
         }
-        String ddl = "ALTER TABLE " + quoteId(schema.tableName())
-                + " RENAME COLUMN " + quoteId(existing.name()) + " TO " + quoteId(target);
+        boolean mysql = isMysql(datasourceId);
+        String ddl = "ALTER TABLE " + quoteId(schema.tableName(), mysql)
+                + " RENAME COLUMN " + quoteId(existing.name(), mysql) + " TO " + quoteId(target, mysql);
         executeUpdate(datasourceId, ddl);
         return introspector.inspectTable(datasourceId, schema.tableName());
     }
@@ -899,7 +995,8 @@ public class JdbcDataService {
         if (schema.columns().size() <= 1) {
             throw new IllegalArgumentException("Cannot drop the last remaining column of table: " + schema.tableName());
         }
-        String ddl = "ALTER TABLE " + quoteId(schema.tableName()) + " DROP COLUMN " + quoteId(existing.name());
+        boolean mysql = isMysql(datasourceId);
+        String ddl = "ALTER TABLE " + quoteId(schema.tableName(), mysql) + " DROP COLUMN " + quoteId(existing.name(), mysql);
         executeUpdate(datasourceId, ddl);
         return introspector.inspectTable(datasourceId, schema.tableName());
     }
@@ -928,12 +1025,32 @@ public class JdbcDataService {
         return DatasheetTypeService.mapBaseSqlType(type, sqlite, postgres);
     }
 
+    private static void appendReferentialAction(StringBuilder fk, String clause, String rawAction) {
+        if (rawAction == null || rawAction.isBlank()) {
+            return;
+        }
+        String norm = rawAction.trim().toUpperCase(Locale.ROOT).replace('_', ' ');
+        switch (norm) {
+            case "CASCADE", "SET NULL", "SET DEFAULT", "RESTRICT", "NO ACTION" ->
+                    fk.append(' ').append(clause).append(' ').append(norm);
+            default -> throw new IllegalArgumentException("Unsupported foreign key action: " + rawAction);
+        }
+    }
+
+    private boolean isMysql(String datasourceId) throws SQLException {
+        String p = resolveProductName(datasourceId);
+        return p.contains("mysql") || p.contains("mariadb");
+    }
+
     private static String formatDefaultLiteral(DatasheetType type, String raw, boolean sqlite) {
         if (type == DatasheetType.INTEGER || type == DatasheetType.DECIMAL) {
             try {
-                Double.parseDouble(raw);
-                return raw;
-            } catch (NumberFormatException ignored) {
+                BigDecimal bd = new BigDecimal(raw);
+                if (type == DatasheetType.INTEGER) {
+                    return bd.toBigIntegerExact().toString();
+                }
+                return bd.toPlainString();
+            } catch (NumberFormatException | ArithmeticException ignored) {
                 throw new IllegalArgumentException("Invalid numeric default value: " + raw);
             }
         }
@@ -986,6 +1103,11 @@ public class JdbcDataService {
             throw new IllegalArgumentException(
                     "Table '" + meta.tableName() + "' has no primary key; row-level addressing requires a primary key");
         }
+        if (meta.primaryKeyColumns().size() != 1) {
+            throw new IllegalArgumentException(
+                    "Table '" + meta.tableName() + "' has a composite primary key " + meta.primaryKeyColumns()
+                            + "; single-column row addressing is not supported");
+        }
         return meta.primaryKeyColumns().getFirst();
     }
 
@@ -994,31 +1116,64 @@ public class JdbcDataService {
             return value;
         }
         if (value instanceof String s) {
-            if (col.datasheetType() == DatasheetType.INTEGER) {
+            String trimmed = s.trim();
+            DatasheetType dt = col.datasheetType();
+            if (dt == DatasheetType.INTEGER) {
                 try {
-                    return Long.parseLong(s.trim());
+                    return Long.parseLong(trimmed);
                 } catch (NumberFormatException ignored) {
                     return value;
                 }
             }
-            if (col.datasheetType() == DatasheetType.DECIMAL) {
+            if (dt == DatasheetType.DECIMAL) {
                 try {
-                    return Double.parseDouble(s.trim());
+                    return new BigDecimal(trimmed);
                 } catch (NumberFormatException ignored) {
                     return value;
                 }
             }
-            if (col.datasheetType() == DatasheetType.UUID) {
-                UUID parsed = DatasheetTypeService.parseUuidOrNull(s);
+            if (dt == DatasheetType.BOOLEAN) {
+                if ("true".equalsIgnoreCase(trimmed) || "1".equals(trimmed)) return Boolean.TRUE;
+                if ("false".equalsIgnoreCase(trimmed) || "0".equals(trimmed)) return Boolean.FALSE;
+                return value;
+            }
+            if (dt == DatasheetType.DATE) {
+                try {
+                    String datePart = trimmed.length() >= 10 ? trimmed.substring(0, 10) : trimmed;
+                    return Date.valueOf(LocalDate.parse(datePart));
+                } catch (Exception ignored) {
+                    return value;
+                }
+            }
+            if (dt == DatasheetType.TIMESTAMP) {
+                try {
+                    if (trimmed.endsWith("Z") || trimmed.matches(".*[+-]\\d{2}:\\d{2}$")) {
+                        return Timestamp.from(OffsetDateTime.parse(trimmed).toInstant());
+                    }
+                    String iso = trimmed.replace(' ', 'T');
+                    return Timestamp.valueOf(LocalDateTime.parse(iso));
+                } catch (Exception ignored) {
+                    try {
+                        return Timestamp.from(Instant.parse(trimmed));
+                    } catch (Exception ignored2) {
+                        return value;
+                    }
+                }
+            }
+            if (dt == DatasheetType.UUID) {
+                UUID parsed = DatasheetTypeService.parseUuidOrNull(trimmed);
                 return parsed != null ? parsed : value;
             }
         }
         return value;
     }
 
-    static String quoteId(String identifier) {
+    static String quoteId(String identifier, boolean mysql) {
         if (identifier == null || identifier.isBlank() || identifier.indexOf('\0') >= 0) {
             throw new IllegalArgumentException("Invalid SQL identifier: " + identifier);
+        }
+        if (mysql) {
+            return "`" + identifier.replace("`", "``") + "`";
         }
         return "\"" + identifier.replace("\"", "\"\"") + "\"";
     }

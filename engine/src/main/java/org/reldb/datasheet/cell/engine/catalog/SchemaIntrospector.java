@@ -14,9 +14,11 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -70,53 +72,75 @@ public class SchemaIntrospector {
         }
         Set<String> allowed = new LinkedHashSet<>();
         for (String inc : cfg.includedTables()) {
-            allowed.add(inc.toLowerCase());
+            allowed.add(inc.toLowerCase(Locale.ROOT));
         }
         return allTables.stream()
-                .filter(t -> allowed.contains(t.toLowerCase()))
+                .filter(t -> allowed.contains(t.toLowerCase(Locale.ROOT)))
                 .toList();
     }
 
     public TableMetadata inspectTable(String datasourceId, String tableName) throws SQLException {
-        boolean readOnly = catalog.getConfig(datasourceId).readOnly();
+        DatasourceConfig cfg = catalog.getConfig(datasourceId);
+        boolean readOnly = cfg.readOnly();
         try (Connection conn = catalog.getConnection(datasourceId)) {
             DatabaseMetaData meta = conn.getMetaData();
+            String escapedTable = escapeLikePattern(meta, tableName);
 
             String tableType = "TABLE";
-            String resolvedTableName;
-            try (ResultSet rs = meta.getTables(null, null, tableName, new String[]{"TABLE", "VIEW"})) {
-                if (rs.next()) {
-                    resolvedTableName = rs.getString("TABLE_NAME");
-                    String type = rs.getString("TABLE_TYPE");
-                    if (type != null) {
-                        tableType = type;
+            String resolvedTableName = null;
+            try (ResultSet rs = meta.getTables(null, null, escapedTable, new String[]{"TABLE", "VIEW"})) {
+                while (rs.next()) {
+                    String candidate = rs.getString("TABLE_NAME");
+                    if (candidate != null && candidate.equalsIgnoreCase(tableName)) {
+                        resolvedTableName = candidate;
+                        String type = rs.getString("TABLE_TYPE");
+                        if (type != null) {
+                            tableType = type;
+                        }
+                        break;
                     }
-                } else {
-                    throw new IllegalArgumentException(
-                            "Table '" + tableName + "' not found in datasource '" + datasourceId + "'");
                 }
             }
+            if (resolvedTableName == null) {
+                throw new IllegalArgumentException(
+                        "Table '" + tableName + "' not found in datasource '" + datasourceId + "'");
+            }
+            if (!cfg.isTableIncluded(resolvedTableName)) {
+                throw new IllegalArgumentException(
+                        "Table '" + resolvedTableName + "' is not included in datasource '" + datasourceId + "'");
+            }
 
-            Set<String> primaryKeys = new LinkedHashSet<>();
+            List<Map.Entry<Integer, String>> pkRows = new ArrayList<>();
             try (ResultSet pkRs = meta.getPrimaryKeys(null, null, resolvedTableName)) {
                 while (pkRs.next()) {
                     String col = pkRs.getString("COLUMN_NAME");
+                    int keySeq = pkRs.getInt("KEY_SEQ");
                     if (col != null) {
-                        primaryKeys.add(col);
+                        pkRows.add(Map.entry(keySeq, col));
                     }
                 }
             }
+            pkRows.sort(Comparator.comparingInt(Map.Entry::getKey));
+            Set<String> primaryKeys = new LinkedHashSet<>();
+            for (Map.Entry<Integer, String> pkRow : pkRows) {
+                primaryKeys.add(pkRow.getValue());
+            }
 
             List<ColumnMetadata> columns = new ArrayList<>();
-            try (ResultSet colRs = meta.getColumns(null, null, resolvedTableName, "%")) {
+            String escapedResolved = escapeLikePattern(meta, resolvedTableName);
+            try (ResultSet colRs = meta.getColumns(null, null, escapedResolved, "%")) {
                 while (colRs.next()) {
+                    String rsTable = colRs.getString("TABLE_NAME");
+                    if (rsTable != null && !rsTable.equalsIgnoreCase(resolvedTableName)) {
+                        continue;
+                    }
                     String colName = colRs.getString("COLUMN_NAME");
                     int sqlType = colRs.getInt("DATA_TYPE");
                     String nativeType = colRs.getString("TYPE_NAME");
                     boolean nullable = colRs.getInt("NULLABLE") != DatabaseMetaData.columnNoNulls;
                     int size = colRs.getInt("COLUMN_SIZE");
                     String defaultVal = colRs.getString("COLUMN_DEF");
-                    String isAutoIncStr = safeGetString(colRs, "IS_AUTOINCREMENT");
+                    String isAutoIncStr = safeGetIsAutoIncrement(colRs);
                     boolean isPk = primaryKeys.stream().anyMatch(pk -> pk.equalsIgnoreCase(colName));
                     DatasheetType mappedType = mapType(sqlType, nativeType);
                     boolean autoGenerated = "YES".equalsIgnoreCase(isAutoIncStr)
@@ -222,7 +246,7 @@ public class SchemaIntrospector {
             }
             String candidate = name;
             int suffix = 2;
-            while (!usedNames.add(candidate.toLowerCase())) {
+            while (!usedNames.add(candidate.toLowerCase(Locale.ROOT))) {
                 candidate = name + "_" + (suffix++);
             }
             out.add(new ForeignKeyMetadata(
@@ -329,7 +353,7 @@ public class SchemaIntrospector {
                 return false;
             }
             String product = meta.getDatabaseProductName();
-            String lowerProduct = product == null ? "" : product.toLowerCase();
+            String lowerProduct = product == null ? "" : product.toLowerCase(Locale.ROOT);
 
             // PostgreSQL grants ALTER TABLE to the table owner (or role members) and superusers.
             if (lowerProduct.contains("postgresql")) {
@@ -387,7 +411,7 @@ public class SchemaIntrospector {
         if (privilege == null) {
             return false;
         }
-        String upper = privilege.trim().toUpperCase();
+        String upper = privilege.trim().toUpperCase(Locale.ROOT);
         return "ALTER".equals(upper)
                 || "ALL".equals(upper)
                 || "ALL PRIVILEGES".equals(upper)
@@ -420,9 +444,9 @@ public class SchemaIntrospector {
         return granteeBase.equalsIgnoreCase(userBase);
     }
 
-    private static String safeGetString(ResultSet rs, String colLabel) {
+    private static String safeGetIsAutoIncrement(ResultSet rs) {
         try {
-            return rs.getString(colLabel);
+            return rs.getString("IS_AUTOINCREMENT");
         } catch (SQLException ignored) {
             return null;
         }
@@ -432,7 +456,7 @@ public class SchemaIntrospector {
         if (defaultVal == null || defaultVal.isBlank()) {
             return false;
         }
-        String lower = defaultVal.toLowerCase();
+        String lower = defaultVal.toLowerCase(Locale.ROOT);
         return lower.contains("gen_random_uuid")
                 || lower.contains("uuid_generate_v")
                 || lower.contains("random_uuid")
@@ -443,11 +467,31 @@ public class SchemaIntrospector {
                 || lower.contains("uuid(");
     }
 
+    private static String escapeLikePattern(DatabaseMetaData meta, String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String esc;
+        try {
+            esc = meta.getSearchStringEscape();
+        } catch (SQLException e) {
+            esc = null;
+        }
+        if (esc == null || esc.isEmpty()) {
+            return raw;
+        }
+        return raw.replace(esc, esc + esc)
+                .replace("%", esc + "%")
+                .replace("_", esc + "_");
+    }
+
     public static DatasheetType mapType(int jdbcType, String nativeType) {
         if (nativeType != null) {
-            String upper = nativeType.toUpperCase();
+            String upper = nativeType.toUpperCase(Locale.ROOT);
             if (upper.contains("UUID") || upper.contains("UNIQUEIDENTIFIER")) return DatasheetType.UUID;
             if (upper.contains("JSON")) return DatasheetType.JSON;
+            if (upper.contains("INTERVAL") || upper.contains("ENUM")) return DatasheetType.STRING;
+            if (upper.contains("POINT") || upper.contains("GEOMETRY") || upper.contains("GEOGRAPHY")) return DatasheetType.STRING;
             if (upper.contains("BOOL")) return DatasheetType.BOOLEAN;
             if (upper.contains("INT")) return DatasheetType.INTEGER;
             if (upper.contains("REAL") || upper.contains("DOUBLE") || upper.contains("FLOAT")

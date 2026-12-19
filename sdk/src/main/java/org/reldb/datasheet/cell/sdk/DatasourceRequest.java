@@ -8,6 +8,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Builder;
 import lombok.Getter;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -90,7 +91,7 @@ public final class DatasourceRequest {
         this.values = values == null ? Collections.emptyMap() : Collections.unmodifiableMap(new LinkedHashMap<>(values));
         this.methodOverride = methodOverride;
         this.sql = sql;
-        this.params = params == null ? List.of() : List.copyOf(params);
+        this.params = params == null ? List.of() : Collections.unmodifiableList(new ArrayList<>(params));
         this.config = config == null ? Collections.emptyMap() : Collections.unmodifiableMap(new LinkedHashMap<>(config));
         this.transactionId = transactionId;
     }

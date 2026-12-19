@@ -8,6 +8,7 @@
 
 set -euo pipefail
 
+ORIG_PWD="$PWD"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$SCRIPT_DIR"
@@ -77,6 +78,7 @@ WITH_TESTS="${WITH_TESTS:-false}"
 NO_DMG="${NO_DMG:-false}"
 TEMP_BUNDLE_DIR=""
 TEMP_SPLASH_DIR=""
+TEMP_WIN_BUILD_DIR=""
 
 cleanup_temp_bundle() {
     if [ -n "${TEMP_BUNDLE_DIR:-}" ] && [ -d "$TEMP_BUNDLE_DIR" ]; then
@@ -85,8 +87,29 @@ cleanup_temp_bundle() {
     if [ -n "${TEMP_SPLASH_DIR:-}" ] && [ -d "$TEMP_SPLASH_DIR" ]; then
         rm -rf "$TEMP_SPLASH_DIR"
     fi
+    if [ -n "${TEMP_WIN_BUILD_DIR:-}" ] && [ -d "$TEMP_WIN_BUILD_DIR" ]; then
+        rm -rf "$TEMP_WIN_BUILD_DIR"
+    fi
 }
 trap cleanup_temp_bundle EXIT
+
+require_opt_arg() {
+    if [ "$2" -lt 2 ]; then
+        echo "Error: $1 requires a value" >&2
+        exit 2
+    fi
+}
+
+resolve_caller_path() {
+    local p="$1"
+    if [ -z "$p" ]; then
+        return 0
+    fi
+    case "$p" in
+        /*) printf '%s\n' "$p" ;;
+        *) printf '%s/%s\n' "$ORIG_PWD" "$p" ;;
+    esac
+}
 
 usage() {
     cat <<EOF
@@ -126,21 +149,21 @@ EOF
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --app-name) APP_NAME="$2"; APP_NAME_EXPLICIT="true"; shift 2 ;;
-        --version) APP_VERSION="$2"; APP_VERSION_EXPLICIT="true"; shift 2 ;;
-        --app-id) APP_ID="$2"; shift 2 ;;
-        --app-bundle) APP_BUNDLE="$2"; shift 2 ;;
-        --bundle-id) BUNDLE_ID="$2"; shift 2 ;;
-        --seed-dir) SEED_DIR="$2"; shift 2 ;;
-        --icon-icns) ICON_ICNS="$2"; shift 2 ;;
-        --icon-ico) ICON_ICO="$2"; shift 2 ;;
-        --splash-png) SPLASH_PNG="$2"; shift 2 ;;
-        --jvm-opts) JVM_OPTS="$2"; shift 2 ;;
-        --app-args) APP_ARGS="$2"; shift 2 ;;
-        --product-dir) PROD_DIR="$2"; shift 2 ;;
-        --openjdks-dir) JRE_DIR="$2"; shift 2 ;;
-        --java-version) JAVA_VERSION="$2"; shift 2 ;;
-        --targets) TARGETS="$2"; shift 2 ;;
+        --app-name) require_opt_arg "$1" $#; APP_NAME="$2"; APP_NAME_EXPLICIT="true"; shift 2 ;;
+        --version) require_opt_arg "$1" $#; APP_VERSION="$2"; APP_VERSION_EXPLICIT="true"; shift 2 ;;
+        --app-id) require_opt_arg "$1" $#; APP_ID="$2"; shift 2 ;;
+        --app-bundle) require_opt_arg "$1" $#; APP_BUNDLE="$(resolve_caller_path "$2")"; shift 2 ;;
+        --bundle-id) require_opt_arg "$1" $#; BUNDLE_ID="$2"; shift 2 ;;
+        --seed-dir) require_opt_arg "$1" $#; SEED_DIR="$(resolve_caller_path "$2")"; shift 2 ;;
+        --icon-icns) require_opt_arg "$1" $#; ICON_ICNS="$(resolve_caller_path "$2")"; shift 2 ;;
+        --icon-ico) require_opt_arg "$1" $#; ICON_ICO="$(resolve_caller_path "$2")"; shift 2 ;;
+        --splash-png) require_opt_arg "$1" $#; SPLASH_PNG="$(resolve_caller_path "$2")"; shift 2 ;;
+        --jvm-opts) require_opt_arg "$1" $#; JVM_OPTS="$2"; shift 2 ;;
+        --app-args) require_opt_arg "$1" $#; APP_ARGS="$2"; shift 2 ;;
+        --product-dir) require_opt_arg "$1" $#; PROD_DIR="$(resolve_caller_path "$2")"; shift 2 ;;
+        --openjdks-dir) require_opt_arg "$1" $#; JRE_DIR="$(resolve_caller_path "$2")"; shift 2 ;;
+        --java-version) require_opt_arg "$1" $#; JAVA_VERSION="$2"; shift 2 ;;
+        --targets) require_opt_arg "$1" $#; TARGETS="$2"; shift 2 ;;
         --skip-build) SKIP_BUILD="true"; shift ;;
         --with-tests) WITH_TESTS="true"; shift ;;
         --no-dmg) NO_DMG="true"; shift ;;
@@ -149,6 +172,11 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+if [ -n "$APP_ID" ] && ! printf '%s' "$APP_ID" | grep -Eq '^[A-Za-z0-9._-]+$'; then
+    echo "Error: Invalid --app-id '$APP_ID' (allowed characters: letters, digits, '.', '_', '-')" >&2
+    exit 2
+fi
+
 if [ -n "$APP_BUNDLE" ]; then
     if [ ! -f "$APP_BUNDLE" ]; then
         echo "Error: --app-bundle file does not exist: $APP_BUNDLE" >&2
@@ -156,8 +184,8 @@ if [ -n "$APP_BUNDLE" ]; then
     fi
     TEMP_BUNDLE_DIR="$(mktemp -d)"
     python3 -m zipfile -e "$APP_BUNDLE" "$TEMP_BUNDLE_DIR"
-    eval "$(python3 - "$TEMP_BUNDLE_DIR" <<'PY'
-import json, os, shlex, sys
+    BUNDLE_META="$(python3 - "$TEMP_BUNDLE_DIR" <<'PY'
+import json, os, sys
 
 root = sys.argv[1]
 manifest_path = os.path.join(root, "application.json")
@@ -171,19 +199,30 @@ if not os.path.isfile(manifest_path):
             break
 
 if not os.path.isfile(manifest_path):
-    print('echo "Error: application.json not found inside --app-bundle archive" >&2; exit 1')
-    sys.exit(0)
+    print("Error: application.json not found inside --app-bundle archive", file=sys.stderr)
+    sys.exit(1)
 
 with open(manifest_path, "r", encoding="utf-8") as f:
     data = json.load(f)
 
 app = data.get("application") if isinstance(data.get("application"), dict) else data
-print(f"BUNDLE_SEED_DIR={shlex.quote(bundle_dir)}")
-print(f"BUNDLE_APP_ID={shlex.quote(str(app.get('id') or ''))}")
-print(f"BUNDLE_APP_NAME={shlex.quote(str(app.get('name') or app.get('id') or ''))}")
-print(f"BUNDLE_APP_VERSION={shlex.quote(str(app.get('version') or ''))}")
+def clean(val):
+    return str(val or "").replace("\r", " ").replace("\n", " ")
+
+print(clean(bundle_dir))
+print(clean(app.get("id")))
+print(clean(app.get("name") or app.get("id")))
+print(clean(app.get("version")))
 PY
 )"
+    {
+        IFS= read -r BUNDLE_SEED_DIR || true
+        IFS= read -r BUNDLE_APP_ID || true
+        IFS= read -r BUNDLE_APP_NAME || true
+        IFS= read -r BUNDLE_APP_VERSION || true
+    } <<EOF
+$BUNDLE_META
+EOF
     if [ -z "$SEED_DIR" ] && [ -n "${BUNDLE_SEED_DIR:-}" ]; then
         SEED_DIR="$BUNDLE_SEED_DIR"
     fi
@@ -195,6 +234,10 @@ PY
     fi
     if [ "$APP_VERSION_EXPLICIT" != "true" ] && [ -n "${BUNDLE_APP_VERSION:-}" ]; then
         APP_VERSION="$BUNDLE_APP_VERSION"
+    fi
+    if [ -n "$APP_ID" ] && ! printf '%s' "$APP_ID" | grep -Eq '^[A-Za-z0-9._-]+$'; then
+        echo "Error: Invalid application id '$APP_ID' inside --app-bundle" >&2
+        exit 2
     fi
 fi
 
@@ -960,7 +1003,7 @@ package_desktop_macos() {
     rm -rf "$targetBase"
     mkdir -p "$targetBase"
     cp -R nativeLaunchers/binaries/MacOS/Datasheet.app "$appBundle"
-    rm -f "$binDir/README.md"
+    rm -f "$binDir/README.txt" "$binDir/README.md"
     mkdir -p "$appContents"
 
     if [ "$HOST_OS" = "Darwin" ] && [ "$MACOS_BIN_BUILT" != "true" ]; then
@@ -973,25 +1016,39 @@ package_desktop_macos() {
         chmod +x "$binDir/$APP_NAME"
     else
         echo "  Warning: macOS native launcher binary not found at $macBin; creating shell launcher fallback."
-        cat > "$binDir/$APP_NAME" <<EOF
+        {
+            cat <<'EOF'
 #!/bin/sh
-DIR="\$(cd "\$(dirname "\$0")/../app" && pwd)"
-cd "\$DIR" || exit 1
-CMDLINE="\$(cat "lib/${APP_NAME}.ini")"
+DIR="$(cd "$(dirname "$0")/../app" && pwd)"
+cd "$DIR" || exit 1
 SUPPRESS_SPLASH=false
-case "\$(printf '%s' "\${DATASHEET_OPEN_BROWSER:-}" | tr '[:upper:]' '[:lower:]')" in false) SUPPRESS_SPLASH=true ;; esac
-case "\$(printf '%s' "\${DATASHEET_MCP_STDIO:-}" | tr '[:upper:]' '[:lower:]')" in true) SUPPRESS_SPLASH=true ;; esac
-case "\$(printf '%s' "\${DATASHEET_SPLASH:-}" | tr '[:upper:]' '[:lower:]')" in false) SUPPRESS_SPLASH=true ;; esac
-for arg in "\$@"; do
-  case "\$(printf '%s' "\$arg" | tr '[:upper:]' '[:lower:]')" in
-    --noopen|--no-open|--no-splash|--nosplash|--mcp-stdio|--version|-v|--help|-h|-?) SUPPRESS_SPLASH=true ;;
+case "$(printf '%s' "${DATASHEET_OPEN_BROWSER:-}" | tr '[:upper:]' '[:lower:]')" in false) SUPPRESS_SPLASH=true ;; esac
+case "$(printf '%s' "${DATASHEET_MCP_STDIO:-}" | tr '[:upper:]' '[:lower:]')" in true) SUPPRESS_SPLASH=true ;; esac
+case "$(printf '%s' "${DATASHEET_SPLASH:-}" | tr '[:upper:]' '[:lower:]')" in false) SUPPRESS_SPLASH=true ;; esac
+for arg in "$@"; do
+  case "$(printf '%s' "$arg" | tr '[:upper:]' '[:lower:]')" in
+    --noopen|--no-open|--no-splash|--nosplash|--mcp-stdio|--version|-v|--help|-h|"-?") SUPPRESS_SPLASH=true ;;
   esac
 done
-if [ "\$SUPPRESS_SPLASH" = "true" ]; then
-  CMDLINE="\$(printf '%s' "\$CMDLINE" | sed 's/ -splash:[^ ]*//g')"
-fi
-eval "exec \$CMDLINE \"\$@\""
 EOF
+            printf 'if [ "$SUPPRESS_SPLASH" != "true" ] && [ -f "lib/splash.png" ]; then\n'
+            printf '  set -- "-splash:lib/splash.png" "$@"\nfi\n'
+            printf 'exec jre/bin/java --enable-native-access=ALL-UNNAMED -Ddatasheet.packaged=true -Ddatasheet.app.name=%q -Dapple.awt.UIElement=false -Xdock:name=%q -Xdock:icon=../Resources/DatasheetAppIcon.icns' "$APP_NAME" "$APP_NAME"
+            if [ -n "$SEED_DIR" ]; then
+                printf ' -Ddatasheet.seed.dir=lib/seed-data -Ddatasheet.bootstrap.demo=false'
+            fi
+            if [ -n "$APP_ID" ]; then
+                printf ' -Ddatasheet.standalone.app=%q' "$APP_ID"
+            fi
+            if [ -n "$JVM_OPTS" ]; then
+                printf ' %s' "$JVM_OPTS"
+            fi
+            printf ' -cp "lib/*" org.reldb.datasheet.cell.engine.CellEngineMain'
+            if [ -n "$APP_ARGS" ]; then
+                printf ' %s' "$APP_ARGS"
+            fi
+            printf ' "$@"\n'
+        } > "$binDir/$APP_NAME"
         chmod +x "$binDir/$APP_NAME"
     fi
 
@@ -1000,7 +1057,7 @@ EOF
     fi
 
     local plist_short_ver
-    plist_short_ver="$(printf '%s' "$APP_VERSION" | sed 's/-SNAPSHOT//')"
+    plist_short_ver="$(printf '%s' "$APP_VERSION" | sed -E 's/[-+].*$//')"
     python3 - "$appBundle/Contents/Info.plist" "$APP_NAME" "$BUNDLE_ID" "$plist_short_ver" "$APP_VERSION" <<'PY'
 import plistlib, sys
 
@@ -1083,25 +1140,39 @@ package_desktop_linux() {
         if [ "${target#linux-musl-}" = "$target" ]; then
             echo "  Prebuilt Linux launcher binary for $arch not found; creating shell launcher fallback."
         fi
-        cat > "$pkgDir/$SAFE_APP_SLUG" <<EOF
+        {
+            cat <<'EOF'
 #!/bin/sh
-DIR="\$(cd "\$(dirname "\$0")" && pwd)"
-cd "\$DIR" || exit 1
-CMDLINE="\$(cat "lib/${SAFE_APP_SLUG}.ini")"
+DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$DIR" || exit 1
 SUPPRESS_SPLASH=false
-case "\$(printf '%s' "\${DATASHEET_OPEN_BROWSER:-}" | tr '[:upper:]' '[:lower:]')" in false) SUPPRESS_SPLASH=true ;; esac
-case "\$(printf '%s' "\${DATASHEET_MCP_STDIO:-}" | tr '[:upper:]' '[:lower:]')" in true) SUPPRESS_SPLASH=true ;; esac
-case "\$(printf '%s' "\${DATASHEET_SPLASH:-}" | tr '[:upper:]' '[:lower:]')" in false) SUPPRESS_SPLASH=true ;; esac
-for arg in "\$@"; do
-  case "\$(printf '%s' "\$arg" | tr '[:upper:]' '[:lower:]')" in
-    --noopen|--no-open|--no-splash|--nosplash|--mcp-stdio|--version|-v|--help|-h|-?) SUPPRESS_SPLASH=true ;;
+case "$(printf '%s' "${DATASHEET_OPEN_BROWSER:-}" | tr '[:upper:]' '[:lower:]')" in false) SUPPRESS_SPLASH=true ;; esac
+case "$(printf '%s' "${DATASHEET_MCP_STDIO:-}" | tr '[:upper:]' '[:lower:]')" in true) SUPPRESS_SPLASH=true ;; esac
+case "$(printf '%s' "${DATASHEET_SPLASH:-}" | tr '[:upper:]' '[:lower:]')" in false) SUPPRESS_SPLASH=true ;; esac
+for arg in "$@"; do
+  case "$(printf '%s' "$arg" | tr '[:upper:]' '[:lower:]')" in
+    --noopen|--no-open|--no-splash|--nosplash|--mcp-stdio|--version|-v|--help|-h|"-?") SUPPRESS_SPLASH=true ;;
   esac
 done
-if [ "\$SUPPRESS_SPLASH" = "true" ]; then
-  CMDLINE="\$(printf '%s' "\$CMDLINE" | sed 's/ -splash:[^ ]*//g')"
-fi
-eval "exec \$CMDLINE \"\$@\""
 EOF
+            printf 'if [ "$SUPPRESS_SPLASH" != "true" ] && [ -f "lib/splash.png" ]; then\n'
+            printf '  set -- "-splash:lib/splash.png" "$@"\nfi\n'
+            printf 'exec jre/bin/java --enable-native-access=ALL-UNNAMED -Ddatasheet.packaged=true -Ddatasheet.app.name=%q' "$APP_NAME"
+            if [ -n "$SEED_DIR" ]; then
+                printf ' -Ddatasheet.seed.dir=lib/seed-data -Ddatasheet.bootstrap.demo=false'
+            fi
+            if [ -n "$APP_ID" ]; then
+                printf ' -Ddatasheet.standalone.app=%q' "$APP_ID"
+            fi
+            if [ -n "$JVM_OPTS" ]; then
+                printf ' %s' "$JVM_OPTS"
+            fi
+            printf ' -cp "lib/*" org.reldb.datasheet.cell.engine.CellEngineMain'
+            if [ -n "$APP_ARGS" ]; then
+                printf ' %s' "$APP_ARGS"
+            fi
+            printf ' "$@"\n'
+        } > "$pkgDir/$SAFE_APP_SLUG"
         chmod +x "$pkgDir/$SAFE_APP_SLUG"
     fi
 
@@ -1132,17 +1203,16 @@ package_desktop_windows() {
     cp -R "MakeJRE/stage/$target/jre" "$pkgDir/jre"
 
     local winExe=""
-    local winBuildDir=""
     local nativeCandidate="nativeLaunchers/binaries/Windows/${win_arch}/Release/Datasheet.exe"
 
     if [ -n "$ICON_ICO" ] && [ -f "$ICON_ICO" ]; then
         cp "$ICON_ICO" "$pkgDir/DatasheetAppIcon.ico"
         if command -v "$mingw_cxx" >/dev/null 2>&1; then
-            winBuildDir="$(mktemp -d)"
-            cp -R nativeLaunchers/binaries/Windows/. "$winBuildDir/"
-            cp "$ICON_ICO" "$winBuildDir/Datasheet/DatasheetAppIcon.ico"
-            make -C "$winBuildDir" -f Makefile.mingw "ARCH=$win_arch"
-            winExe="$winBuildDir/${win_arch}/Release/Datasheet.exe"
+            TEMP_WIN_BUILD_DIR="$(mktemp -d)"
+            cp -R nativeLaunchers/binaries/Windows/. "$TEMP_WIN_BUILD_DIR/"
+            cp "$ICON_ICO" "$TEMP_WIN_BUILD_DIR/Datasheet/DatasheetAppIcon.ico"
+            make -C "$TEMP_WIN_BUILD_DIR" -f Makefile.mingw "ARCH=$win_arch"
+            winExe="$TEMP_WIN_BUILD_DIR/${win_arch}/Release/Datasheet.exe"
         fi
     elif [ -f "$nativeCandidate" ]; then
         winExe="$nativeCandidate"
@@ -1155,11 +1225,14 @@ package_desktop_windows() {
     if [ -z "$winExe" ] && [ "$target" = "windows-aarch64" ]; then
         local x64Candidate="nativeLaunchers/binaries/Windows/x64/Release/Datasheet.exe"
         if [ -n "$ICON_ICO" ] && [ -f "$ICON_ICO" ] && command -v x86_64-w64-mingw32-g++ >/dev/null 2>&1; then
-            winBuildDir="$(mktemp -d)"
-            cp -R nativeLaunchers/binaries/Windows/. "$winBuildDir/"
-            cp "$ICON_ICO" "$winBuildDir/Datasheet/DatasheetAppIcon.ico"
-            make -C "$winBuildDir" -f Makefile.mingw "ARCH=x64"
-            winExe="$winBuildDir/x64/Release/Datasheet.exe"
+            if [ -n "${TEMP_WIN_BUILD_DIR:-}" ] && [ -d "$TEMP_WIN_BUILD_DIR" ]; then
+                rm -rf "$TEMP_WIN_BUILD_DIR"
+            fi
+            TEMP_WIN_BUILD_DIR="$(mktemp -d)"
+            cp -R nativeLaunchers/binaries/Windows/. "$TEMP_WIN_BUILD_DIR/"
+            cp "$ICON_ICO" "$TEMP_WIN_BUILD_DIR/Datasheet/DatasheetAppIcon.ico"
+            make -C "$TEMP_WIN_BUILD_DIR" -f Makefile.mingw "ARCH=x64"
+            winExe="$TEMP_WIN_BUILD_DIR/x64/Release/Datasheet.exe"
         elif [ -f "$x64Candidate" ]; then
             winExe="$x64Candidate"
         elif command -v x86_64-w64-mingw32-g++ >/dev/null 2>&1; then
@@ -1177,6 +1250,7 @@ package_desktop_windows() {
         echo "  Prebuilt Windows launcher .exe not found for $target; creating .cmd launcher fallback."
         cat > "$pkgDir/${SAFE_APP_SLUG}.cmd" <<EOF
 @echo off
+setlocal
 cd /d "%~dp0"
 set /p CMDLINE=<"lib\\${SAFE_APP_SLUG}.ini"
 set "SUPPRESS_SPLASH=0"
@@ -1199,8 +1273,9 @@ if "%SUPPRESS_SPLASH%"=="1" set "CMDLINE=%CMDLINE: -splash:lib\splash.png=%"
 %CMDLINE% %*
 EOF
     fi
-    if [ -n "$winBuildDir" ] && [ -d "$winBuildDir" ]; then
-        rm -rf "$winBuildDir"
+    if [ -n "${TEMP_WIN_BUILD_DIR:-}" ] && [ -d "$TEMP_WIN_BUILD_DIR" ]; then
+        rm -rf "$TEMP_WIN_BUILD_DIR"
+        TEMP_WIN_BUILD_DIR=""
     fi
 
     cp doc/* "$pkgDir/doc/"
@@ -1259,10 +1334,17 @@ package_server_unix() {
         server_args="${server_args} --app $APP_ID"
     fi
     if [ -n "$server_args" ]; then
-        for script in "$stage/"*.sh; do
-            sed -i.bak "s|org\\.reldb\\.datasheet\\.cell\\.engine\\.CellEngineMain|org.reldb.datasheet.cell.engine.CellEngineMain${server_args}|" "$script"
-            rm -f "${script}.bak"
-        done
+        python3 - "$server_args" "$stage/"*.sh <<'PY'
+import sys
+extra = sys.argv[1]
+needle = "org.reldb.datasheet.cell.engine.CellEngineMain"
+for path in sys.argv[2:]:
+    with open(path, "r", encoding="utf-8") as f:
+        text = f.read()
+    text = text.replace(needle, needle + extra)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+PY
     fi
 
     pushd "$stage"
@@ -1292,10 +1374,17 @@ package_server_windows() {
         win_server_args="${win_server_args} --app $APP_ID"
     fi
     if [ -n "$win_server_args" ]; then
-        for script in "$stage/"*.cmd; do
-            sed -i.bak "s|org\\.reldb\\.datasheet\\.cell\\.engine\\.CellEngineMain|org.reldb.datasheet.cell.engine.CellEngineMain${win_server_args}|" "$script"
-            rm -f "${script}.bak"
-        done
+        python3 - "$win_server_args" "$stage/"*.cmd <<'PY'
+import sys
+extra = sys.argv[1]
+needle = "org.reldb.datasheet.cell.engine.CellEngineMain"
+for path in sys.argv[2:]:
+    with open(path, "r", encoding="utf-8") as f:
+        text = f.read()
+    text = text.replace(needle, needle + extra)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+PY
     fi
 
     pushd "$stage"

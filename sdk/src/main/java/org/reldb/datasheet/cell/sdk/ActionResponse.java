@@ -10,6 +10,7 @@ import lombok.Getter;
 import lombok.ToString;
 
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -42,7 +43,7 @@ public final class ActionResponse {
         this.status = status;
         this.reason = reason;
         this.modifiedValue = modifiedValue;
-        this.metadata = metadata == null ? Collections.emptyMap() : Map.copyOf(metadata);
+        this.metadata = metadata == null ? Collections.emptyMap() : Collections.unmodifiableMap(new LinkedHashMap<>(metadata));
     }
 
     public static ActionResponse approve() {

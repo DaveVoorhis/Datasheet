@@ -27,5 +27,5 @@ $(TARGET): Datasheet/Datasheet.cpp Datasheet/DatasheetAppIcon.ico
 	printf '101 ICON "DatasheetAppIcon.ico"\n' > $(RC_TMP)
 	$(WINDRES) -I Datasheet $(RC_TMP) -O coff -o $(RES_OBJ)
 	rm -f $(RC_TMP)
-	$(CXX) $(CXXFLAGS) -mwindows -municode -IDatasheet Datasheet/Datasheet.cpp $(RES_OBJ) -o $(TARGET)
+	$(CXX) $(CXXFLAGS) -static -static-libgcc -static-libstdc++ -mwindows -municode -IDatasheet Datasheet/Datasheet.cpp $(RES_OBJ) -o $(TARGET)
 	rm -f $(RES_OBJ)

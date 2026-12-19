@@ -36,6 +36,7 @@ import java.util.Optional;
 import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 
 /**
  * Runs {@link CellPlugin} and {@link RestEndpointPlugin} implementations in-process via
@@ -47,6 +48,7 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
 
     private final GitArtifactService artifactService;
     private final Map<String, CellPlugin> plugins = new ConcurrentHashMap<>();
+    private final Map<CellPlugin, ThreadLocalCellContext> pluginContexts = new ConcurrentHashMap<>();
     private final Map<String, Map<String, CellPlugin>> artifactPlugins = new ConcurrentHashMap<>();
     private final Map<String, URLClassLoader> artifactClassLoaders = new ConcurrentHashMap<>();
 
@@ -76,7 +78,30 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
                     plugin.getName(), plugin.getClass().getName(), requiredSdk, SdkVersion.versionString());
         }
         plugins.put(plugin.getName(), plugin);
+        attachScopedContext(plugin);
         log.info("Registered in-process CellPlugin: {} ({})", plugin.getName(), plugin.getClass().getName());
+    }
+
+    private ThreadLocalCellContext attachScopedContext(CellPlugin plugin) {
+        return pluginContexts.computeIfAbsent(plugin, p -> {
+            ThreadLocalCellContext scoped = new ThreadLocalCellContext();
+            try {
+                p.onAttach(scoped);
+            } catch (Exception e) {
+                log.debug("Plugin '{}' onAttach skipped: {}", p.getName(), e.getMessage());
+            }
+            return scoped;
+        });
+    }
+
+    private <T> T withContext(CellPlugin plugin, CellContext context, Supplier<T> action) {
+        ThreadLocalCellContext scoped = attachScopedContext(plugin);
+        CellContext prev = scoped.push(context);
+        try {
+            return action.get();
+        } finally {
+            scoped.pop(prev);
+        }
     }
 
     @Override
@@ -139,9 +164,9 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
         if (plugin == null) {
             throw new IllegalArgumentException("CellPlugin not found for lookup: " + pluginName);
         }
-        plugin.onAttach(context);
-        List<LookupOption> options = plugin.provideLookupOptions(
-                datasourceId, tableName, columnName, params == null ? Map.of() : params);
+        List<LookupOption> options = withContext(plugin, context, () ->
+                plugin.provideLookupOptions(
+                        datasourceId, tableName, columnName, params == null ? Map.of() : params));
         return options == null ? List.of() : options;
     }
 
@@ -160,8 +185,7 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
         if (!(plugin instanceof DatasheetTypePlugin typePlugin)) {
             return DatasheetTypeResponse.error(400, "Plugin does not implement DatasheetTypePlugin: " + pluginName);
         }
-        typePlugin.onAttach(context);
-        DatasheetTypeResponse response = typePlugin.handleType(request);
+        DatasheetTypeResponse response = withContext(typePlugin, context, () -> typePlugin.handleType(request));
         return response == null ? DatasheetTypeResponse.error(500, "DatasheetTypePlugin returned null response") : response;
     }
 
@@ -180,8 +204,7 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
         if (!(plugin instanceof FormCodeBehindPlugin formPlugin)) {
             return FormEventResponse.error(400, "Plugin does not implement FormCodeBehindPlugin: " + pluginName);
         }
-        formPlugin.onAttach(context);
-        FormEventResponse response = formPlugin.handleFormEvent(request);
+        FormEventResponse response = withContext(formPlugin, context, () -> formPlugin.handleFormEvent(request));
         return response == null ? FormEventResponse.ok() : response;
     }
 
@@ -190,15 +213,22 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
         java.util.ArrayList<Map<String, Object>> out = new java.util.ArrayList<>();
         for (CellPlugin plugin : plugins.values()) {
             if (plugin instanceof FormCodeBehindPlugin fp) {
-                FormEventResponse d = fp.handleFormEvent(
-                        FormEventRequest.builder().eventType(FormEventRequest.EventType.DESCRIBE).build());
-                Map<String, Object> m = new java.util.LinkedHashMap<>();
-                m.put("pluginName", fp.getName());
-                m.put("runtime", "jvm-inprocess");
-                m.put("description", d.getDescription() == null ? "" : d.getDescription());
-                m.put("supportedEvents", d.getSupportedEvents() == null ? List.of() : d.getSupportedEvents());
-                m.put("handlers", d.getHandlers() == null ? List.of() : d.getHandlers());
-                out.add(m);
+                try {
+                    FormEventResponse d = fp.handleFormEvent(
+                            FormEventRequest.builder().eventType(FormEventRequest.EventType.DESCRIBE).build());
+                    if (d == null) {
+                        continue;
+                    }
+                    Map<String, Object> m = new java.util.LinkedHashMap<>();
+                    m.put("pluginName", fp.getName());
+                    m.put("runtime", "jvm-inprocess");
+                    m.put("description", d.getDescription() == null ? "" : d.getDescription());
+                    m.put("supportedEvents", d.getSupportedEvents() == null ? List.of() : d.getSupportedEvents());
+                    m.put("handlers", d.getHandlers() == null ? List.of() : d.getHandlers());
+                    out.add(m);
+                } catch (Exception e) {
+                    log.warn("Failed describing form plugin '{}': {}", fp.getName(), e.getMessage());
+                }
             }
         }
         return List.copyOf(out);
@@ -209,15 +239,23 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
         java.util.ArrayList<DatasheetTypeDefinition> defs = new java.util.ArrayList<>();
         for (CellPlugin plugin : plugins.values()) {
             if (plugin instanceof DatasheetTypePlugin tp) {
-                for (DatasheetTypeDefinition d : tp.getTypeDefinitions()) {
-                    if (d != null) {
-                        defs.add(new DatasheetTypeDefinition(
-                                d.name(), d.baseType(), d.description(), d.defaultSqlType(),
-                                d.maxLength(), d.defaultValue(), d.pattern(), d.placeholder(),
-                                d.inputHint(), d.align(), false, true, tp.getName(),
-                                "jvm-inprocess", null, null, d.config(), d.shareable(),
-                                d.sourceCellId(), d.sourceUri()));
+                try {
+                    List<DatasheetTypeDefinition> typeDefs = tp.getTypeDefinitions();
+                    if (typeDefs == null) {
+                        continue;
                     }
+                    for (DatasheetTypeDefinition d : typeDefs) {
+                        if (d != null) {
+                            defs.add(new DatasheetTypeDefinition(
+                                    d.name(), d.baseType(), d.description(), d.defaultSqlType(),
+                                    d.maxLength(), d.defaultValue(), d.pattern(), d.placeholder(),
+                                    d.inputHint(), d.align(), false, true, tp.getName(),
+                                    "jvm-inprocess", null, null, d.config(), d.shareable(),
+                                    d.sourceCellId(), d.sourceUri()));
+                        }
+                    }
+                } catch (Exception e) {
+                    log.warn("Failed discovering types from plugin '{}': {}", tp.getName(), e.getMessage());
                 }
             }
         }
@@ -295,13 +333,20 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
 
     private Map<String, CellPlugin> loadArtifactJars(GitArtifactService.BuiltArtifact artifact) {
         Map<String, CellPlugin> loaded = new ConcurrentHashMap<>();
+        URLClassLoader cl = null;
         try {
             List<Path> paths = artifact.artifactPaths();
             URL[] urls = new URL[paths.size()];
             for (int i = 0; i < paths.size(); i++) {
                 urls[i] = paths.get(i).toUri().toURL();
             }
-            URLClassLoader cl = new URLClassLoader(urls, CellPlugin.class.getClassLoader());
+            cl = new URLClassLoader(urls, CellPlugin.class.getClassLoader());
+            ServiceLoader<CellPlugin> sl = ServiceLoader.load(CellPlugin.class, cl);
+            for (CellPlugin p : sl) {
+                loaded.put(p.getName(), p);
+                attachScopedContext(p);
+                log.info("Loaded in-process Git plugin '{}' from {}", p.getName(), artifact.artifactKey());
+            }
             URLClassLoader previous = artifactClassLoaders.put(artifact.artifactKey(), cl);
             if (previous != null) {
                 try {
@@ -309,19 +354,20 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
                 } catch (IOException ignored) {
                 }
             }
-            ServiceLoader<CellPlugin> sl = ServiceLoader.load(CellPlugin.class, cl);
-            for (CellPlugin p : sl) {
-                loaded.put(p.getName(), p);
-                log.info("Loaded in-process Git plugin '{}' from {}", p.getName(), artifact.artifactKey());
+        } catch (Throwable e) {
+            if (cl != null) {
+                try {
+                    cl.close();
+                } catch (IOException ignored) {
+                }
             }
-        } catch (Exception e) {
             throw new IllegalStateException(
                     "Failed loading Git artifact '" + artifact.artifactKey() + "': " + e.getMessage(), e);
         }
         return loaded;
     }
 
-    private static ActionResponse invokeTriggerPlugin(
+    private ActionResponse invokeTriggerPlugin(
             CellPlugin plugin,
             String pluginName,
             TriggerEvent event,
@@ -329,11 +375,11 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
         if (plugin == null) {
             return ActionResponse.reject("CellPlugin not found: " + pluginName);
         }
-        plugin.onAttach(context);
-        return plugin.handleTrigger(event);
+        ActionResponse resp = withContext(plugin, context, () -> plugin.handleTrigger(event));
+        return resp == null ? ActionResponse.approve() : resp;
     }
 
-    private static EndpointResponse invokeEndpointPlugin(
+    private EndpointResponse invokeEndpointPlugin(
             CellPlugin plugin,
             String pluginName,
             EndpointRequest request,
@@ -344,11 +390,11 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
         if (!(plugin instanceof RestEndpointPlugin restPlugin)) {
             return EndpointResponse.error(400, "Plugin does not implement RestEndpointPlugin: " + pluginName);
         }
-        restPlugin.onAttach(context);
-        return restPlugin.handleRequest(request);
+        EndpointResponse resp = withContext(restPlugin, context, () -> restPlugin.handleRequest(request));
+        return resp == null ? EndpointResponse.error(500, "RestEndpointPlugin returned null response: " + pluginName) : resp;
     }
 
-    private static DatasourceResponse invokeDatasourcePlugin(
+    private DatasourceResponse invokeDatasourcePlugin(
             CellPlugin plugin,
             String pluginName,
             DatasourceRequest request,
@@ -359,8 +405,7 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
         if (!(plugin instanceof DatasourcePlugin dsPlugin)) {
             return DatasourceResponse.error(400, "Plugin does not implement DatasourcePlugin: " + pluginName);
         }
-        dsPlugin.onAttach(context);
-        DatasourceResponse response = dsPlugin.handleDatasource(request);
+        DatasourceResponse response = withContext(dsPlugin, context, () -> dsPlugin.handleDatasource(request));
         if (response == null) {
             return DatasourceResponse.error(500, "DatasourcePlugin returned null response: " + pluginName);
         }
@@ -390,6 +435,7 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
         }
         artifactClassLoaders.clear();
         artifactPlugins.clear();
+        pluginContexts.clear();
     }
 }
 

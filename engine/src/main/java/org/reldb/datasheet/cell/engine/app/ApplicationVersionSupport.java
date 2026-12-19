@@ -24,8 +24,8 @@ public final class ApplicationVersionSupport {
     public static final String BUMP_AUTO = "auto";
     public static final String BUMP_NONE = "none";
 
-    private static final Pattern SEMVER = Pattern.compile("^([vV]?)(\\d+)\\.(\\d+)\\.(\\d+)([-+].*)?$");
-    private static final Pattern TWO_PART = Pattern.compile("^([vV]?)(\\d+)\\.(\\d+)$");
+    private static final Pattern SEMVER = Pattern.compile("^([vV]?)(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\\+([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?$");
+    private static final Pattern TWO_PART = Pattern.compile("^([vV]?)(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$");
     private static final Pattern TRAILING_INT = Pattern.compile("^(.*?)(\\d+)$");
 
     /**
@@ -91,16 +91,14 @@ public final class ApplicationVersionSupport {
             BigInteger major = new BigInteger(semver.group(2));
             BigInteger minor = new BigInteger(semver.group(3));
             BigInteger patch = new BigInteger(semver.group(4));
-            String rest = semver.group(5);
+            String prePart = semver.group(5);
 
-            if (rest != null && rest.startsWith("-")) {
+            if (prePart != null && !prePart.isEmpty()) {
                 if (MODE_PATCH.equals(normLevel)) {
-                    int plusIdx = rest.indexOf('+');
-                    String prePart = plusIdx >= 0 ? rest.substring(0, plusIdx) : rest;
                     Matcher preDigits = TRAILING_INT.matcher(prePart);
                     if (preDigits.matches()) {
                         return prefix + major + "." + minor + "." + patch
-                                + preDigits.group(1) + incrementDigits(preDigits.group(2));
+                                + "-" + preDigits.group(1) + incrementDigits(preDigits.group(2));
                     }
                     return prefix + major + "." + minor + "." + patch;
                 }
@@ -150,6 +148,10 @@ public final class ApplicationVersionSupport {
         String current = normalizeVersionString(currentVersion);
         if (explicitVersion != null && !explicitVersion.isBlank()) {
             String target = explicitVersion.trim();
+            if (!SEMVER.matcher(target).matches() && !TWO_PART.matcher(target).matches()) {
+                throw new IllegalArgumentException(
+                        "Invalid version '" + target + "' (expected SemVer such as 1.0.0 or 1.2.3-beta.1)");
+            }
             return new VersionResolution(current, target, !target.equals(current));
         }
         String normBump = normalizeRequestedBump(bumpLevel, MODE_PATCH);

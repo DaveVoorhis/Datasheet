@@ -205,17 +205,32 @@ public final class ViewParameterSupport {
                             "Parameter '" + param.name() + "' must be an INTEGER (got '" + str + "')");
                 }
             }
-            case DECIMAL -> {
-                if (raw instanceof Number n) {
-                    yield n.doubleValue();
+            case DECIMAL -> switch (raw) {
+                case BigDecimal bd -> bd;
+                case Double d -> {
+                    if (!Double.isFinite(d)) {
+                        throw new IllegalArgumentException(
+                                "Parameter '" + param.name() + "' must be a finite DECIMAL number (got '" + str + "')");
+                    }
+                    yield BigDecimal.valueOf(d);
                 }
-                try {
-                    yield new BigDecimal(str.trim()).doubleValue();
-                } catch (NumberFormatException e) {
-                    throw new IllegalArgumentException(
-                            "Parameter '" + param.name() + "' must be a DECIMAL number (got '" + str + "')");
+                case Float f -> {
+                    if (!Float.isFinite(f)) {
+                        throw new IllegalArgumentException(
+                                "Parameter '" + param.name() + "' must be a finite DECIMAL number (got '" + str + "')");
+                    }
+                    yield BigDecimal.valueOf(f.doubleValue());
                 }
-            }
+                case Number n -> new BigDecimal(n.toString());
+                default -> {
+                    try {
+                        yield new BigDecimal(str.trim());
+                    } catch (NumberFormatException e) {
+                        throw new IllegalArgumentException(
+                                "Parameter '" + param.name() + "' must be a DECIMAL number (got '" + str + "')");
+                    }
+                }
+            };
             case BOOLEAN -> {
                 if (raw instanceof Boolean b) {
                     yield b;
@@ -246,11 +261,15 @@ public final class ViewParameterSupport {
     }
 
     @FunctionalInterface
-    private interface ParamVisitor {
+    public interface ParamVisitor {
         String replace(String name, int start, int end);
     }
 
-    private static String scanSql(String sql, ParamVisitor visitor) {
+    public static String scanSql(String sql, ParamVisitor visitor) {
+        return scanSql(sql, visitor, false);
+    }
+
+    public static String scanSql(String sql, ParamVisitor visitor, boolean allowDottedNames) {
         int n = sql.length();
         StringBuilder out = new StringBuilder(n);
         int i = 0;
@@ -309,18 +328,32 @@ public final class ViewParameterSupport {
                 out.append(sql, start, i);
                 continue;
             }
+            // PostgreSQL dollar-quoted string literal $$...$$ or $tag$...$tag$
+            if (c == '$') {
+                String tag = matchDollarTag(sql, i);
+                if (tag != null) {
+                    int close = sql.indexOf(tag, i + tag.length());
+                    int end = close < 0 ? n : close + tag.length();
+                    out.append(sql, i, end);
+                    i = end;
+                    continue;
+                }
+            }
             // Double colon :: (Postgres cast, etc.)
             if (c == ':' && i + 1 < n && sql.charAt(i + 1) == ':') {
                 out.append("::");
                 i += 2;
                 continue;
             }
-            // Named parameter :paramName
+            // Named parameter :paramName (optionally :body.field)
             if (c == ':' && i + 1 < n && isIdentStart(sql.charAt(i + 1))) {
                 int start = i;
                 int j = i + 2;
-                while (j < n && isIdentPart(sql.charAt(j))) {
+                while (j < n && (isIdentPart(sql.charAt(j)) || (allowDottedNames && sql.charAt(j) == '.'))) {
                     j++;
+                }
+                while (allowDottedNames && j > i + 2 && sql.charAt(j - 1) == '.') {
+                    j--;
                 }
                 String name = sql.substring(i + 1, j);
                 String rep = visitor.replace(name, start, j);
@@ -332,6 +365,21 @@ public final class ViewParameterSupport {
             i++;
         }
         return out.toString();
+    }
+
+    private static String matchDollarTag(String sql, int start) {
+        int end = start + 1;
+        while (end < sql.length()) {
+            char ch = sql.charAt(end);
+            if (ch == '$') {
+                return sql.substring(start, end + 1);
+            }
+            if (!Character.isLetterOrDigit(ch) && ch != '_') {
+                return null;
+            }
+            end++;
+        }
+        return null;
     }
 
     private static boolean isIdentStart(char c) {

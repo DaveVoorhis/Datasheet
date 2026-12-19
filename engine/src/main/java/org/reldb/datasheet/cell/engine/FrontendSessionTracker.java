@@ -30,6 +30,7 @@ public final class FrontendSessionTracker implements AutoCloseable {
     private static final Duration CLOSED_CLIENT_TOMBSTONE_TTL = Duration.ofSeconds(60);
     private static final int MAX_CLIENT_ID_LENGTH = 128;
     private static final int MAX_TOMBSTONES = 1024;
+    private static final int MAX_ACTIVE_CLIENTS = 512;
 
     private static final class ClientState {
         Instant lastSeenAt;
@@ -137,7 +138,7 @@ public final class FrontendSessionTracker implements AutoCloseable {
             recentlyClosedClients.remove(clientId);
             hasSeenFrontend = true;
             emptySince = null;
-            ClientState state = activeClients.computeIfAbsent(clientId, k -> new ClientState(now));
+            ClientState state = getOrCreateClientLocked(clientId, now);
             state.lastSeenAt = now;
             state.socketClosedAt = null;
         }
@@ -158,7 +159,7 @@ public final class FrontendSessionTracker implements AutoCloseable {
             }
             hasSeenFrontend = true;
             emptySince = null;
-            ClientState state = activeClients.computeIfAbsent(clientId, k -> new ClientState(now));
+            ClientState state = getOrCreateClientLocked(clientId, now);
             state.lastSeenAt = now;
             state.socketClosedAt = null;
         }
@@ -179,11 +180,34 @@ public final class FrontendSessionTracker implements AutoCloseable {
             }
             hasSeenFrontend = true;
             emptySince = null;
-            ClientState state = activeClients.computeIfAbsent(clientId, k -> new ClientState(now));
+            ClientState state = getOrCreateClientLocked(clientId, now);
             state.activeSockets++;
             state.lastSeenAt = now;
             state.socketClosedAt = null;
         }
+    }
+
+    private ClientState getOrCreateClientLocked(String clientId, Instant now) {
+        ClientState existing = activeClients.get(clientId);
+        if (existing != null) {
+            return existing;
+        }
+        if (activeClients.size() >= MAX_ACTIVE_CLIENTS) {
+            String oldestKey = null;
+            Instant oldestSeen = null;
+            for (Map.Entry<String, ClientState> entry : activeClients.entrySet()) {
+                if (oldestSeen == null || entry.getValue().lastSeenAt.isBefore(oldestSeen)) {
+                    oldestSeen = entry.getValue().lastSeenAt;
+                    oldestKey = entry.getKey();
+                }
+            }
+            if (oldestKey != null) {
+                activeClients.remove(oldestKey);
+            }
+        }
+        ClientState created = new ClientState(now);
+        activeClients.put(clientId, created);
+        return created;
     }
 
     public void socketDisconnected(String rawClientId) {

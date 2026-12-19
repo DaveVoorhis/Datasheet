@@ -3,6 +3,7 @@ package org.reldb.datasheet.cell.engine.provider;
 import lombok.RequiredArgsConstructor;
 import org.reldb.datasheet.cell.engine.rest.RestDataService;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
+import org.reldb.datasheet.cell.engine.rest.RestResourceMapping;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 
@@ -24,7 +25,8 @@ public class RestGridDataProvider implements GridDataProvider {
         if (datasourceId == null || datasourceId.isBlank()) {
             return false;
         }
-        return catalog.contains(datasourceId);
+        String trimmed = datasourceId.trim();
+        return trimmed.regionMatches(true, 0, "rest:", 0, 5) && catalog.contains(trimmed);
     }
 
     @Override
@@ -45,6 +47,15 @@ public class RestGridDataProvider implements GridDataProvider {
     @Override
     public boolean isReadOnly(String datasourceId) {
         return catalog.get(datasourceId).readOnly();
+    }
+
+    @Override
+    public boolean isTableReadOnly(String datasourceId, String tableName) {
+        var cfg = catalog.get(datasourceId);
+        if (cfg.readOnly()) {
+            return true;
+        }
+        return cfg.findResource(tableName).map(RestResourceMapping::readOnly).orElse(false);
     }
 
     @Override

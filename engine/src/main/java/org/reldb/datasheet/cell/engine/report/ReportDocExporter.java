@@ -21,11 +21,7 @@ public final class ReportDocExporter {
     public static byte[] renderDoc(EvaluatedReport evaluated) throws IOException {
         String boundary = "----=_NextPart_Datasheet_" + UUID.randomUUID().toString().replace("-", "");
         Map<String, byte[]> chartImages = new LinkedHashMap<>();
-        for (EvaluatedReport.EvaluatedChart ch : evaluated.charts().values()) {
-            chartImages.put(ch.chart().id(), ReportChartRenderer.renderPng(ch, false));
-        }
-
-        String rawHtml = ReportHtmlExporter.renderWordHtml(evaluated);
+        String rawHtml = ReportHtmlExporter.renderWordHtml(evaluated, chartImages);
         // Enhance HTML with Microsoft Office XML namespaces and print view metadata
         String wordHtml = rawHtml
                 .replace("<html lang=\"en\">",
@@ -37,10 +33,10 @@ public final class ReportDocExporter {
 
         // Replace inline base64 chart images with MHTML Content-Location references
         for (Map.Entry<String, byte[]> entry : chartImages.entrySet()) {
-            String chartId = entry.getKey();
+            String safeId = ReportChartSupport.sanitizeChartArtifactId(entry.getKey());
             String b64 = Base64.getEncoder().encodeToString(entry.getValue());
             String dataUri = "data:image/png;base64," + b64;
-            wordHtml = wordHtml.replace(dataUri, "chart-" + chartId + ".png");
+            wordHtml = wordHtml.replace(dataUri, "chart-" + safeId + ".png");
         }
 
         StringBuilder mht = new StringBuilder(32_768);
@@ -58,12 +54,13 @@ public final class ReportDocExporter {
 
         // Part 2..N: Embedded PNG charts referenced by Content-Location
         for (Map.Entry<String, byte[]> entry : chartImages.entrySet()) {
-            String filename = "chart-" + entry.getKey() + ".png";
+            String safeId = ReportChartSupport.sanitizeChartArtifactId(entry.getKey());
+            String filename = "chart-" + safeId + ".png";
             mht.append("--").append(boundary).append("\r\n");
             mht.append("Content-Type: image/png\r\n");
             mht.append("Content-Transfer-Encoding: base64\r\n");
             mht.append("Content-Location: ").append(filename).append("\r\n");
-            mht.append("Content-ID: <chart-").append(entry.getKey()).append(">\r\n");
+            mht.append("Content-ID: <chart-").append(safeId).append(">\r\n");
             mht.append("\r\n");
             String b64 = Base64.getMimeEncoder(76, new byte[]{'\r', '\n'}).encodeToString(entry.getValue());
             mht.append(b64).append("\r\n");

@@ -4,18 +4,31 @@
  * Application Player (`app-runner.js`).
  */
 
+import { isSameOriginUrl } from "../shared/dom-utils.js";
+
 let mountedReportCharts = [];
 let plotlyLoadPromise = null;
 let themeObserverStarted = false;
+let lastReportAuthToken = "";
 
 export function isDarkThemeActive() {
     return document.documentElement.dataset.theme === "dark";
+}
+
+function revokeChartBlobUrl(img) {
+    const prev = img?.dataset?.blobUrl;
+    if (prev) {
+        try { URL.revokeObjectURL(prev); } catch { /* ignore */ }
+        delete img.dataset.blobUrl;
+    }
 }
 
 export function purgeMountedReportCharts(rootEl) {
     const remaining = [];
     for (const entry of mountedReportCharts) {
         if (!rootEl || rootEl.contains(entry.el) || !entry.el.isConnected) {
+            const img = entry.el?.querySelector?.("img.rpt-chart-fallback-img");
+            if (img) revokeChartBlobUrl(img);
             try {
                 if (window.Plotly && typeof window.Plotly.purge === "function") {
                     window.Plotly.purge(entry.el);
@@ -91,7 +104,25 @@ export function buildThemedPlotlyLayout(baseLayout, isDark) {
     return layout;
 }
 
-export function attachChartPngFallback(hostEl, reportId, chartId, title) {
+function loadChartFallbackImage(img, reportId, chartId, authToken) {
+    const url = `/api/v1/reports/${encodeURIComponent(reportId)}/charts/${encodeURIComponent(chartId)}.png?dark=${isDarkThemeActive()}`;
+    revokeChartBlobUrl(img);
+    if (!authToken || !isSameOriginUrl(url)) {
+        img.src = url;
+        return;
+    }
+    void fetch(url, { headers: { Authorization: `Bearer ${authToken}` } })
+        .then(resp => (resp.ok ? resp.blob() : null))
+        .then(blob => {
+            if (!blob || !img.isConnected) return;
+            const blobUrl = URL.createObjectURL(blob);
+            img.dataset.blobUrl = blobUrl;
+            img.src = blobUrl;
+        })
+        .catch(() => { /* ignore fallback fetch errors */ });
+}
+
+export function attachChartPngFallback(hostEl, reportId, chartId, title, authToken = lastReportAuthToken) {
     hostEl.innerHTML = "";
     if (!reportId) {
         const msg = document.createElement("div");
@@ -103,11 +134,22 @@ export function attachChartPngFallback(hostEl, reportId, chartId, title) {
     const img = document.createElement("img");
     img.className = "rpt-chart-fallback-img";
     img.alt = title || chartId;
-    img.src = `/api/v1/reports/${encodeURIComponent(reportId)}/charts/${encodeURIComponent(chartId)}.png?dark=${isDarkThemeActive()}`;
     hostEl.appendChild(img);
+    loadChartFallbackImage(img, reportId, chartId, authToken);
+    mountedReportCharts.push({
+        el: hostEl,
+        spec: null,
+        reportId,
+        chartId: chartId || "",
+        authToken: authToken || ""
+    });
 }
 
-export async function mountChartsIntoContainer(_containerEl, chartEntries, reportId) {
+export async function mountChartsIntoContainer(_containerEl, chartEntries, reportId, options = {}) {
+    if (options && typeof options.authToken === "string") {
+        lastReportAuthToken = options.authToken;
+    }
+    const authToken = options?.authToken ?? lastReportAuthToken;
     if (!chartEntries || chartEntries.length === 0) {
         return;
     }
@@ -123,7 +165,7 @@ export async function mountChartsIntoContainer(_containerEl, chartEntries, repor
         const spec = evalChart?.plotlySpec;
         if (!hostEl.isConnected) continue;
         if (!plotly || !spec || !Array.isArray(spec.data)) {
-            attachChartPngFallback(hostEl, reportId, evalChart?.chart?.id, evalChart?.resolvedTitle);
+            attachChartPngFallback(hostEl, reportId, evalChart?.chart?.id, evalChart?.resolvedTitle, authToken);
             continue;
         }
         try {
@@ -137,10 +179,11 @@ export async function mountChartsIntoContainer(_containerEl, chartEntries, repor
                 el: hostEl,
                 spec,
                 reportId,
-                chartId: evalChart?.chart?.id || ""
+                chartId: evalChart?.chart?.id || "",
+                authToken: authToken || ""
             });
         } catch {
-            attachChartPngFallback(hostEl, reportId, evalChart?.chart?.id, evalChart?.resolvedTitle);
+            attachChartPngFallback(hostEl, reportId, evalChart?.chart?.id, evalChart?.resolvedTitle, authToken);
         }
     }
 }
@@ -164,7 +207,7 @@ export function startReportChartThemeObserver() {
             } else if (entry.reportId && entry.chartId) {
                 const img = entry.el.querySelector("img.rpt-chart-fallback-img");
                 if (img) {
-                    img.src = `/api/v1/reports/${encodeURIComponent(entry.reportId)}/charts/${encodeURIComponent(entry.chartId)}.png?dark=${isDark}`;
+                    loadChartFallbackImage(img, entry.reportId, entry.chartId, entry.authToken || lastReportAuthToken);
                 }
             }
         }
@@ -571,7 +614,7 @@ export async function downloadReportExport({
 
     const url = `/api/v1/reports/${encodeURIComponent(reportId)}/render?${params.toString()}`;
     const headers = {};
-    if (authToken) {
+    if (authToken && isSameOriginUrl(url)) {
         headers.Authorization = `Bearer ${authToken}`;
     }
     try {

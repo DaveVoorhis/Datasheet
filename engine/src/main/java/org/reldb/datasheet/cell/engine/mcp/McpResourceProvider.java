@@ -25,6 +25,8 @@ import org.reldb.datasheet.cell.engine.form.FormSchemas;
 import org.reldb.datasheet.cell.engine.form.FormService;
 import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
+import org.reldb.datasheet.cell.engine.iam.IamPrincipal;
+import org.reldb.datasheet.cell.engine.iam.IamService;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDataService;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceCatalog;
@@ -38,12 +40,12 @@ import org.reldb.datasheet.cell.engine.resource.ExternalDsCatalog;
 import org.reldb.datasheet.cell.engine.resource.ExternalDsDataService;
 import org.reldb.datasheet.cell.engine.rest.RestDataService;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
+import org.reldb.datasheet.cell.engine.util.UrlPathSupport;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.SdkVersion;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 
 import java.net.URI;
-import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -90,9 +92,13 @@ public class McpResourceProvider {
     private volatile ApplicationService applicationService;
     @Setter
     private volatile ReportService reportService;
+    @Setter
+    private volatile IamService iamService;
 
     public List<Map<String, Object>> listResources() {
         String cellId = config.cellId();
+        boolean authEnabled = iamService != null && iamService.isAuthEnabled();
+        IamPrincipal principal = authEnabled ? iamService.currentPrincipalOrDefault() : null;
         List<Map<String, Object>> resources = new ArrayList<>();
 
         resources.add(jsonResourceEntry(
@@ -100,10 +106,12 @@ public class McpResourceProvider {
                 cellId + " Cell Info",
                 "Identity, active datasheet, connected datasources, hosted endpoints, plugins, hooks, and peers."));
 
-        resources.add(jsonResourceEntry(
-                "ds://" + cellId + "/datasheet",
-                "Active Datasheet Manifest (" + datasheetManager.getActiveId() + ")",
-                "Full redacted persisted Datasheet manifest (datasources, derived definitions, hooks, endpoints, peers)."));
+        if (!authEnabled || iamService.isAdmin(principal)) {
+            resources.add(jsonResourceEntry(
+                    "ds://" + cellId + "/datasheet",
+                    "Active Datasheet Manifest (" + datasheetManager.getActiveId() + ")",
+                    "Full redacted persisted Datasheet manifest (datasources, derived definitions, hooks, endpoints, peers)."));
+        }
 
         resources.add(jsonResourceEntry(
                 "ds://" + cellId + "/endpoints/openapi.json",
@@ -210,7 +218,34 @@ public class McpResourceProvider {
         } catch (Exception ignored) {
         }
 
-        return resources;
+        return resources.stream()
+                .filter(entry -> !authEnabled || isResourceEntryReadable(principal, String.valueOf(entry.get("uri"))))
+                .toList();
+    }
+
+    private boolean isResourceEntryReadable(IamPrincipal principal, String uri) {
+        if (principal == null || uri == null) {
+            return true;
+        }
+        try {
+            URI parsed = URI.create(uri);
+            String rawPath = parsed.getRawPath();
+            List<String> segs = (rawPath == null || rawPath.isEmpty() || "/".equals(rawPath))
+                    ? List.of()
+                    : Arrays.stream(rawPath.split("/"))
+                            .filter(s -> !s.isEmpty())
+                            .map(UrlPathSupport::decodePathSegment)
+                            .toList();
+            if (segs.size() == 3 && ("schema".equalsIgnoreCase(segs.get(2)) || "rows".equalsIgnoreCase(segs.get(2)))) {
+                return iamService.hasTablePermission(principal, segs.get(0), segs.get(1), "read");
+            }
+            if (segs.size() == 1 && "datasheet".equalsIgnoreCase(segs.getFirst())) {
+                return iamService.isAdmin(principal);
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     public List<Map<String, Object>> listResourceTemplates() {
@@ -267,7 +302,7 @@ public class McpResourceProvider {
                 ? List.of()
                 : Arrays.stream(rawPath.split("/"))
                         .filter(s -> !s.isEmpty())
-                        .map(s -> URLDecoder.decode(s, StandardCharsets.UTF_8))
+                        .map(UrlPathSupport::decodePathSegment)
                         .toList();
 
         if (segments.size() == 1 && "info".equalsIgnoreCase(segments.getFirst())) {
@@ -300,10 +335,16 @@ public class McpResourceProvider {
         }
 
         if (segments.size() == 1 && "datasheet".equalsIgnoreCase(segments.getFirst())) {
+            if (iamService != null && iamService.isAuthEnabled()) {
+                iamService.requireAdmin();
+            }
             return List.of(jsonContent(rawUri, datasheetManager.getActiveManifest().redactedCopy()));
         }
 
         if (segments.size() == 2 && "datasheets".equalsIgnoreCase(segments.get(0))) {
+            if (iamService != null && iamService.isAuthEnabled()) {
+                iamService.requireAdmin();
+            }
             return List.of(jsonContent(rawUri, datasheetManager.exportDatasheet(segments.get(1), true)));
         }
 

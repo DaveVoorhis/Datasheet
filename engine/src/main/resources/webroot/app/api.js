@@ -1,5 +1,6 @@
 import { actions as appActions } from "./actions.js";
 import { connectionState, state } from "./state.js";
+import { isSameOriginUrl } from "../shared/dom-utils.js";
 
 /**
  * @param {string} url
@@ -35,7 +36,7 @@ export async function apiJson(url, options = {}) {
 
     let res;
     const reqHeaders = { "Content-Type": "application/json", ...headers };
-    if (state.authToken && !reqHeaders.Authorization && !reqHeaders.authorization) {
+    if (state.authToken && isSameOriginUrl(url) && !reqHeaders.Authorization && !reqHeaders.authorization) {
         reqHeaders.Authorization = `Bearer ${state.authToken}`;
     }
     try {

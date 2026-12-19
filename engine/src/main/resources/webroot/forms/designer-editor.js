@@ -1252,8 +1252,14 @@ export class FormDesignerEditor {
             if (cfgRaw) {
                 try {
                     const parsed = JSON.parse(cfgRaw);
-                    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) config = parsed;
-                } catch { /* preserve invalid text in UI until fixed */ }
+                    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                        config = parsed;
+                    } else {
+                        this.setEditorError("Code-behind Config must be a JSON object.");
+                    }
+                } catch (err) {
+                    this.setEditorError(`Code-behind Config JSON is invalid: ${err?.message || err}`);
+                }
             }
             if (enabled || pluginName || gitRepo || sourcePath) {
                 d.codeBehind = {

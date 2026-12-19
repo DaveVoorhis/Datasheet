@@ -199,17 +199,22 @@ export function handleIncomingStreamEvent(evt) {
     }
     state.streamRefreshTimer = window.setTimeout(() => {
         state.streamRefreshTimer = null;
-        if (state.renameInFlight || connectionState.disconnected || state.unloading) return;
-        if (shouldRefreshMeta) {
-            void loadCellInfo();
-        }
-        if (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || state.activeLookupDropdown || isTxtEditorDirty() || controllers.formsController.isRuntimeDirty()) {
-            return;
-        }
-        if (shouldRefreshGrid && state.activeView) {
-            void reloadActiveViewRows({ preserveSchema: true, skipIfEditing: true, preserveScroll: true });
-        }
+        void runDebouncedStreamRefresh(shouldRefreshMeta, shouldRefreshGrid);
     }, 180);
+}
+
+async function runDebouncedStreamRefresh(shouldRefreshMeta, shouldRefreshGrid) {
+    if (state.renameInFlight || connectionState.disconnected || state.unloading) return;
+    if (shouldRefreshMeta) {
+        await loadCellInfo({ autoOpenDefault: false });
+        if (state.renameInFlight || connectionState.disconnected || state.unloading) return;
+    }
+    if (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || state.activeLookupDropdown || isTxtEditorDirty() || controllers.formsController.isRuntimeDirty()) {
+        return;
+    }
+    if (shouldRefreshGrid && state.activeView) {
+        await reloadActiveViewRows({ preserveSchema: true, skipIfEditing: true, preserveScroll: true });
+    }
 }
 
 export function connectSseFallback() {
@@ -239,6 +244,7 @@ export function connectSseFallback() {
     es.addEventListener("ROW_DELETED", onMsg);
     es.addEventListener("TX_COMMITTED", onMsg);
     es.addEventListener("DERIVED_REFRESHED", onMsg);
+    es.addEventListener("DATASOURCE_RENAMED", onMsg);
     es.addEventListener("ENDPOINTS_UPDATED", onMsg);
     es.addEventListener("GIT_COMMIT", onMsg);
     es.addEventListener("APP_SAVED", onMsg);
@@ -409,7 +415,8 @@ export async function refreshLogicModalData() {
         }
     }
     if (els.artifactGitRepo && (state.cellInfo?.gitRepos || []).length > 0 && !els.artifactGitRepo.value.trim()) {
-        els.artifactGitRepo.value = state.cellInfo.gitRepos[0];
+        const firstRepo = state.cellInfo.gitRepos[0];
+        els.artifactGitRepo.value = typeof firstRepo === "string" ? firstRepo : (firstRepo?.name || "");
     }
 }
 
@@ -445,7 +452,9 @@ export async function registerWorkerFromUi() {
 }
 
 export async function buildArtifactFromUi() {
-    const gitRepo = els.artifactGitRepo?.value?.trim() || state.cellInfo?.gitRepos?.[0]?.name || "";
+    const firstRepo = state.cellInfo?.gitRepos?.[0];
+    const defaultRepo = typeof firstRepo === "string" ? firstRepo : (firstRepo?.name || "");
+    const gitRepo = els.artifactGitRepo?.value?.trim() || defaultRepo;
     if (!gitRepo) {
         if (els.logicModalStatus) {
             els.logicModalStatus.className = "inline-status error";
@@ -512,6 +521,9 @@ export function wireIamStreamLogicEvents() {
             state.authToken = "";
             writeStorage("datasheet.authToken", "");
             if (els.authTokenInput) els.authTokenInput.value = "";
+            closeLiveStream();
+            state.streamTransport = "paused";
+            updateStreamPill();
             await refreshIamStatus();
             els.authModal.classList.add("hidden");
             await loadCellInfo();

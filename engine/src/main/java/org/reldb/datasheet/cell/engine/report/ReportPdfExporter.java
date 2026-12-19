@@ -24,6 +24,12 @@ public final class ReportPdfExporter {
         String xhtml = ReportHtmlExporter.renderPrintXhtml(evaluated);
         ByteArrayOutputStream out = new ByteArrayOutputStream(32_768);
         PdfRendererBuilder builder = new PdfRendererBuilder();
+        builder.useUriResolver((baseUri, uri) -> {
+            if (uri != null && uri.startsWith("data:image/png;base64,")) {
+                return uri;
+            }
+            return null;
+        });
         builder.withHtmlContent(xhtml, null);
         builder.withProducer("The Datasheet Report Engine");
         builder.toStream(out);

@@ -7,6 +7,7 @@ import io.vertx.core.buffer.Buffer;
 import io.vertx.ext.web.RoutingContext;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -15,24 +16,33 @@ import java.util.Map;
  * Shared Jackson serialization and content-negotiated HTTP response helpers
  * (JSON by default, plus binary CBOR and MessagePack when requested).
  */
+@Slf4j
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class JsonSupport {
 
     public static final ObjectMapper MAPPER = PayloadCodec.JSON_MAPPER;
 
     public static void sendJson(RoutingContext ctx, int statusCode, Object payload) {
+        if (ctx.response().ended() || ctx.response().closed()) {
+            return;
+        }
         PayloadCodec.Format format = PayloadCodec.detectResponseFormat(ctx);
         try {
             byte[] encoded = PayloadCodec.encode(format, payload);
-            ctx.response()
-                    .setStatusCode(statusCode)
-                    .putHeader("Content-Type", format.contentType())
-                    .end(Buffer.buffer(encoded));
+            if (!ctx.response().ended() && !ctx.response().closed()) {
+                ctx.response()
+                        .setStatusCode(statusCode)
+                        .putHeader("Content-Type", format.contentType())
+                        .end(Buffer.buffer(encoded));
+            }
         } catch (Exception e) {
-            ctx.response()
-                    .setStatusCode(500)
-                    .putHeader("Content-Type", "application/json; charset=utf-8")
-                    .end("{\"error\":\"Failed to serialize response\"}");
+            log.error("Failed to serialize {} response (status={}): {}", format.formatName(), statusCode, e.getMessage(), e);
+            if (!ctx.response().ended() && !ctx.response().closed()) {
+                ctx.response()
+                        .setStatusCode(500)
+                        .putHeader("Content-Type", "application/json; charset=utf-8")
+                        .end("{\"error\":\"Failed to serialize response\"}");
+            }
         }
     }
 

@@ -25,7 +25,7 @@ import {
     updateTxtEditorControls
 } from "./view-state.js";
 import { computeVirtualWindow, findColumnLookup, getProcessedRows, registerFileRowKeys } from "./grid-model.js";
-import { attachDatalistForLookup, closeLookupDropdown } from "./grid-lookups.js";
+import { attachDatalistForLookup, cleanupLookupDatalists, closeLookupDropdown } from "./grid-lookups.js";
 import { renderGrid, renderGridBody } from "./grid-render.js";
 
 export async function openSqlTable(datasourceId, tableName, options = {}) {
@@ -896,6 +896,7 @@ export async function reloadActiveViewRows(options = {}) {
     };
     if (!preserveSchema) {
         state.lookupOptionsCache = {};
+        cleanupLookupDatalists();
     }
     const reqSeq = ++state.fetchSeq;
     const retryAction = () => reloadActiveViewRows(options);
@@ -1475,7 +1476,9 @@ export async function loadNextInfiniteChunk() {
         if (kind === "sql") {
             url = `/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${qs}`;
         } else if (kind === "derived") {
-            url = `/api/v1/views/${encodeURIComponent(id)}/rows${qs}`;
+            const viewParams = getEffectiveViewParameters(meta);
+            const paramRowsSuffix = buildViewParamQuerySuffix(id, viewParams, Boolean(qs));
+            url = `/api/v1/views/${encodeURIComponent(id)}/rows${qs}${paramRowsSuffix}`;
         } else if (kind === "ds") {
             url = `/api/v1/ds/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${qs}`;
         } else if (kind === "prog") {

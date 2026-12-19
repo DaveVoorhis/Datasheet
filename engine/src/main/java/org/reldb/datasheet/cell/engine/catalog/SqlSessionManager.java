@@ -4,8 +4,11 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.cell.engine.iam.IamContext;
+import org.reldb.datasheet.cell.engine.iam.IamPrincipal;
 import org.reldb.datasheet.cell.engine.iam.IamService;
 import org.reldb.datasheet.cell.engine.stream.GridEventBus;
+import org.reldb.datasheet.cell.engine.util.SqlReadOnlyGuard;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
 
 import java.sql.Connection;
@@ -28,6 +31,9 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -43,8 +49,6 @@ public final class SqlSessionManager implements AutoCloseable {
     public static final int MAX_ROWS_CAP = 10000;
     private static final Duration DEFAULT_IDLE_TTL = Duration.ofMinutes(30);
 
-    private static final Set<String> READ_ONLY_LEADING_KEYWORDS = Set.of(
-            "SELECT", "VALUES", "EXPLAIN", "SHOW", "DESCRIBE", "DESC");
     private static final Set<String> SCHEMA_CHANGE_KEYWORDS = Set.of(
             "CREATE", "ALTER", "DROP", "ATTACH", "DETACH", "RENAME");
     private static final Set<String> DATA_CHANGE_KEYWORDS = Set.of(
@@ -54,6 +58,7 @@ public final class SqlSessionManager implements AutoCloseable {
     private final DatasourceCatalog catalog;
     private final Duration idleTtl;
     private final Map<String, SessionHandle> sessions = new ConcurrentHashMap<>();
+    private final ScheduledExecutorService reaper;
 
     @Setter
     private volatile IamService iamService;
@@ -68,6 +73,13 @@ public final class SqlSessionManager implements AutoCloseable {
         this.catalog = Objects.requireNonNull(catalog, "catalog must not be null");
         this.idleTtl = idleTtl == null || idleTtl.isNegative() ? DEFAULT_IDLE_TTL : idleTtl;
         this.catalog.addInvalidationListener(this::closeForDatasource);
+        this.reaper = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "sql-session-reaper");
+            t.setDaemon(true);
+            return t;
+        });
+        long periodSeconds = Math.clamp(this.idleTtl.toSeconds() / 2L, 5L, 60L);
+        this.reaper.scheduleWithFixedDelay(this::evictExpired, periodSeconds, periodSeconds, TimeUnit.SECONDS);
     }
 
     /** Public metadata summary for an active interactive SQL session. */
@@ -119,6 +131,7 @@ public final class SqlSessionManager implements AutoCloseable {
         final String datasourceId;
         final String databaseProduct;
         final boolean readOnly;
+        final String ownerSubject;
         final Connection connection;
         final Instant createdAt;
         volatile Instant lastUsedAt;
@@ -130,11 +143,13 @@ public final class SqlSessionManager implements AutoCloseable {
                 String datasourceId,
                 String databaseProduct,
                 boolean readOnly,
+                String ownerSubject,
                 Connection connection) {
             this.sessionId = sessionId;
             this.datasourceId = datasourceId;
             this.databaseProduct = databaseProduct;
             this.readOnly = readOnly;
+            this.ownerSubject = ownerSubject;
             this.connection = connection;
             this.createdAt = Instant.now();
             this.lastUsedAt = this.createdAt;
@@ -159,7 +174,7 @@ public final class SqlSessionManager implements AutoCloseable {
             }
         }
 
-        SessionInfo toInfo() {
+        synchronized SessionInfo toInfo() {
             return new SessionInfo(
                     sessionId,
                     datasourceId,
@@ -200,12 +215,26 @@ public final class SqlSessionManager implements AutoCloseable {
         String product = catalog.getDatabaseProduct(datasourceId);
         Connection conn = catalog.openDirectConnection(datasourceId);
         try {
-            String sessionId = "sql-" + UUID.randomUUID().toString().substring(0, 12);
-            SessionHandle handle = new SessionHandle(sessionId, cfg.id(), product, cfg.readOnly(), conn);
+            if (cfg.readOnly()) {
+                if (product != null && product.toLowerCase(Locale.ROOT).contains("sqlite")) {
+                    try (Statement st = conn.createStatement()) {
+                        st.execute("PRAGMA query_only = ON");
+                    }
+                } else {
+                    try {
+                        conn.setReadOnly(true);
+                    } catch (SQLException ignored) {
+                        // Driver may not support setReadOnly
+                    }
+                }
+            }
+            String ownerSubject = resolveCurrentSubject();
+            String sessionId = "sql-" + UUID.randomUUID();
+            SessionHandle handle = new SessionHandle(sessionId, cfg.id(), product, cfg.readOnly(), ownerSubject, conn);
             sessions.put(sessionId, handle);
             log.debug("Opened SQL session '{}' on datasource '{}' (readOnly={})", sessionId, cfg.id(), cfg.readOnly());
             return handle.toInfo();
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | SQLException e) {
             try {
                 conn.close();
             } catch (SQLException suppressed) {
@@ -217,9 +246,14 @@ public final class SqlSessionManager implements AutoCloseable {
 
     public List<SessionInfo> listSessions(String datasourceId) {
         evictExpired();
+        IamService iam = this.iamService;
+        IamPrincipal active = IamContext.currentPrincipal();
+        boolean restrictToOwner = iam != null && iam.isAuthEnabled() && active != null && !iam.isAdmin(active);
+        String caller = restrictToOwner ? active.subject() : null;
         return sessions.values().stream()
                 .filter(s -> !s.closed)
                 .filter(s -> datasourceId == null || s.datasourceId.equals(datasourceId))
+                .filter(s -> !restrictToOwner || (caller != null && caller.equals(s.ownerSubject)))
                 .sorted(Comparator.comparing(s -> s.createdAt))
                 .map(SessionHandle::toInfo)
                 .toList();
@@ -305,6 +339,7 @@ public final class SqlSessionManager implements AutoCloseable {
         if (session == null || (datasourceId != null && !session.datasourceId.equals(datasourceId))) {
             return false;
         }
+        assertOwnerOrAdmin(session);
         sessions.remove(sessionId, session);
         session.closeQuietly();
         return true;
@@ -332,6 +367,7 @@ public final class SqlSessionManager implements AutoCloseable {
 
     @Override
     public void close() {
+        reaper.shutdownNow();
         closeAll();
     }
 
@@ -370,6 +406,8 @@ public final class SqlSessionManager implements AutoCloseable {
             int maxRows) throws SQLException {
         long start = System.nanoTime();
         try (Statement st = session.connection.createStatement()) {
+            st.setMaxRows(maxRows + 1);
+            st.setQueryTimeout(60);
             boolean hasResultSet = st.execute(stmtSql);
             long durationMs = Math.max(0L, (System.nanoTime() - start) / 1_000_000L);
             if (hasResultSet) {
@@ -489,7 +527,27 @@ public final class SqlSessionManager implements AutoCloseable {
             throw new IllegalArgumentException(
                     "SQL session '" + sessionId + "' does not belong to datasource '" + datasourceId + "'");
         }
+        assertOwnerOrAdmin(session);
         return session;
+    }
+
+    private String resolveCurrentSubject() {
+        IamPrincipal principal = IamContext.currentPrincipal();
+        return principal == null ? null : principal.subject();
+    }
+
+    private void assertOwnerOrAdmin(SessionHandle session) {
+        IamService iam = this.iamService;
+        if (iam == null || !iam.isAuthEnabled()) {
+            return;
+        }
+        IamPrincipal principal = iam.currentPrincipalOrDefault();
+        if (iam.isAdmin(principal)) {
+            return;
+        }
+        if (session.ownerSubject == null || !session.ownerSubject.equals(principal.subject())) {
+            throw new SecurityException("SQL session '" + session.sessionId + "' belongs to another user");
+        }
     }
 
     private void evictExpired() {
@@ -618,9 +676,6 @@ public final class SqlSessionManager implements AutoCloseable {
     static boolean isReadOnlyStatement(String sql) {
         String stripped = stripLeadingCommentsAndParens(sql);
         String keyword = keywordOfStripped(stripped);
-        if (READ_ONLY_LEADING_KEYWORDS.contains(keyword)) {
-            return true;
-        }
         if ("PRAGMA".equals(keyword)) {
             // Read-only pragmas do not assign '=' and do not invoke mutating pragmas
             if (containsTopLevelEquals(stripped)) {
@@ -629,10 +684,7 @@ public final class SqlSessionManager implements AutoCloseable {
             String upper = stripped.toUpperCase(Locale.ROOT);
             return !upper.contains("WAL_CHECKPOINT") && !upper.contains("OPTIMIZE");
         }
-        if ("WITH".equals(keyword)) {
-            return !containsTopLevelWriteAfterWith(stripped);
-        }
-        return false;
+        return SqlReadOnlyGuard.isReadOnly(sql);
     }
 
     private static boolean containsTopLevelEquals(String sql) {
@@ -655,37 +707,6 @@ public final class SqlSessionManager implements AutoCloseable {
             }
         }
         return false;
-    }
-
-    private static boolean containsTopLevelWriteAfterWith(String sql) {
-        int depth = 0;
-        char quote = 0;
-        StringBuilder word = new StringBuilder();
-        for (int i = 0; i < sql.length(); i++) {
-            char c = sql.charAt(i);
-            if (quote != 0) {
-                if (c == quote) quote = 0;
-                continue;
-            }
-            if (c == '\'' || c == '"' || c == '`') {
-                quote = c;
-                word.setLength(0);
-            } else if (c == '(') {
-                depth++;
-                word.setLength(0);
-            } else if (c == ')') {
-                depth = Math.max(0, depth - 1);
-                word.setLength(0);
-            } else if (depth == 0 && (Character.isLetterOrDigit(c) || c == '_')) {
-                word.append(Character.toUpperCase(c));
-            } else {
-                if (depth == 0 && !word.isEmpty() && DATA_CHANGE_KEYWORDS.contains(word.toString())) {
-                    return true;
-                }
-                word.setLength(0);
-            }
-        }
-        return depth == 0 && !word.isEmpty() && DATA_CHANGE_KEYWORDS.contains(word.toString());
     }
 
     private static String leadingKeyword(String sql) {

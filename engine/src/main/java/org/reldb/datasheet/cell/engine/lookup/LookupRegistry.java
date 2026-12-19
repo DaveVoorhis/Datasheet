@@ -56,15 +56,27 @@ public class LookupRegistry {
     }
 
     public void renameTable(String datasourceId, String oldTableName, String newTableName) {
-        List<ColumnLookupConfig> affected = findForTable(datasourceId, oldTableName);
-        for (ColumnLookupConfig old : affected) {
-            entries.remove(key(old.datasourceId(), old.tableName(), old.columnName()));
-            register(new ColumnLookupConfig(
-                    null, old.datasourceId(), newTableName, old.columnName(),
-                    old.sourceType(), old.allowCustomValue(),
-                    old.targetDatasourceId(), old.targetTable(), old.valueColumn(), old.displayColumns(),
-                    old.pluginName(), old.runtime(), old.gitRepo(), old.gitCommitHash(),
-                    old.staticOptions()));
+        for (ColumnLookupConfig old : List.copyOf(entries.values())) {
+            boolean srcMatch = normalize(old.datasourceId()).equals(normalize(datasourceId))
+                    && normalize(old.tableName()).equals(normalize(oldTableName));
+            String effectiveTargetDs = (old.targetDatasourceId() == null || old.targetDatasourceId().isBlank())
+                    ? old.datasourceId()
+                    : old.targetDatasourceId();
+            boolean targetMatch = old.targetTable() != null
+                    && normalize(effectiveTargetDs).equals(normalize(datasourceId))
+                    && normalize(old.targetTable()).equals(normalize(oldTableName));
+            if (srcMatch || targetMatch) {
+                entries.remove(key(old.datasourceId(), old.tableName(), old.columnName()));
+                register(old.withRefs(
+                        old.datasourceId(),
+                        srcMatch ? newTableName : old.tableName(),
+                        old.columnName(),
+                        old.targetDatasourceId(),
+                        targetMatch ? newTableName : old.targetTable(),
+                        old.valueColumn(),
+                        old.displayColumns(),
+                        old.gitRepo()));
+            }
         }
     }
 
@@ -75,15 +87,38 @@ public class LookupRegistry {
     }
 
     public void renameColumn(String datasourceId, String tableName, String oldColName, String newColName) {
-        find(datasourceId, tableName, oldColName).ifPresent(old -> {
-            entries.remove(key(old.datasourceId(), old.tableName(), old.columnName()));
-            register(new ColumnLookupConfig(
-                    null, old.datasourceId(), old.tableName(), newColName,
-                    old.sourceType(), old.allowCustomValue(),
-                    old.targetDatasourceId(), old.targetTable(), old.valueColumn(), old.displayColumns(),
-                    old.pluginName(), old.runtime(), old.gitRepo(), old.gitCommitHash(),
-                    old.staticOptions()));
-        });
+        for (ColumnLookupConfig old : List.copyOf(entries.values())) {
+            boolean srcMatch = normalize(old.datasourceId()).equals(normalize(datasourceId))
+                    && normalize(old.tableName()).equals(normalize(tableName))
+                    && normalize(old.columnName()).equals(normalize(oldColName));
+            String effectiveTargetDs = (old.targetDatasourceId() == null || old.targetDatasourceId().isBlank())
+                    ? old.datasourceId()
+                    : old.targetDatasourceId();
+            boolean targetMatch = old.targetTable() != null
+                    && normalize(effectiveTargetDs).equals(normalize(datasourceId))
+                    && normalize(old.targetTable()).equals(normalize(tableName));
+            boolean valColMatch = targetMatch && old.valueColumn() != null
+                    && old.valueColumn().equalsIgnoreCase(oldColName);
+            boolean dispMatch = targetMatch && old.displayColumns().stream()
+                    .anyMatch(c -> c.equalsIgnoreCase(oldColName));
+            if (srcMatch || valColMatch || dispMatch) {
+                List<String> nextDisplay = dispMatch
+                        ? old.displayColumns().stream()
+                                .map(c -> c.equalsIgnoreCase(oldColName) ? newColName : c)
+                                .toList()
+                        : old.displayColumns();
+                entries.remove(key(old.datasourceId(), old.tableName(), old.columnName()));
+                register(old.withRefs(
+                        old.datasourceId(),
+                        old.tableName(),
+                        srcMatch ? newColName : old.columnName(),
+                        old.targetDatasourceId(),
+                        old.targetTable(),
+                        valColMatch ? newColName : old.valueColumn(),
+                        nextDisplay,
+                        old.gitRepo()));
+            }
+        }
     }
 
     public void clear() {
@@ -98,22 +133,15 @@ public class LookupRegistry {
                     && old.targetDatasourceId().equalsIgnoreCase(oldDatasourceId);
             if (dsMatch || targetMatch) {
                 entries.remove(key(old.datasourceId(), old.tableName(), old.columnName()));
-                register(new ColumnLookupConfig(
-                        null,
+                register(old.withRefs(
                         dsMatch ? newDatasourceId : old.datasourceId(),
                         old.tableName(),
                         old.columnName(),
-                        old.sourceType(),
-                        old.allowCustomValue(),
                         targetMatch ? newDatasourceId : old.targetDatasourceId(),
                         old.targetTable(),
                         old.valueColumn(),
                         old.displayColumns(),
-                        old.pluginName(),
-                        old.runtime(),
-                        old.gitRepo(),
-                        old.gitCommitHash(),
-                        old.staticOptions()));
+                        old.gitRepo()));
                 count++;
             }
         }
@@ -129,22 +157,15 @@ public class LookupRegistry {
                     && old.targetTable() != null && old.targetTable().equalsIgnoreCase(oldViewName);
             if (dsMatch || targetMatch) {
                 entries.remove(key(old.datasourceId(), old.tableName(), old.columnName()));
-                register(new ColumnLookupConfig(
-                        null,
+                register(old.withRefs(
                         old.datasourceId(),
                         dsMatch ? newViewName : old.tableName(),
                         old.columnName(),
-                        old.sourceType(),
-                        old.allowCustomValue(),
                         old.targetDatasourceId(),
                         targetMatch ? newViewName : old.targetTable(),
                         old.valueColumn(),
                         old.displayColumns(),
-                        old.pluginName(),
-                        old.runtime(),
-                        old.gitRepo(),
-                        old.gitCommitHash(),
-                        old.staticOptions()));
+                        old.gitRepo()));
                 count++;
             }
         }
@@ -161,22 +182,15 @@ public class LookupRegistry {
             boolean repoMatch = old.gitRepo() != null && old.gitRepo().equalsIgnoreCase(oldRepoName);
             if (dsMatch || targetMatch || repoMatch) {
                 entries.remove(key(old.datasourceId(), old.tableName(), old.columnName()));
-                register(new ColumnLookupConfig(
-                        null,
+                register(old.withRefs(
                         dsMatch ? newDsId : old.datasourceId(),
                         old.tableName(),
                         old.columnName(),
-                        old.sourceType(),
-                        old.allowCustomValue(),
                         targetMatch ? newDsId : old.targetDatasourceId(),
                         old.targetTable(),
                         old.valueColumn(),
                         old.displayColumns(),
-                        old.pluginName(),
-                        old.runtime(),
-                        repoMatch ? newRepoName : old.gitRepo(),
-                        old.gitCommitHash(),
-                        old.staticOptions()));
+                        repoMatch ? newRepoName : old.gitRepo()));
                 count++;
             }
         }

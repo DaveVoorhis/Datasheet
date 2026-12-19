@@ -89,7 +89,8 @@ public class SubformQueryService {
         if (DerivedDatasourceConfig.DATASOURCE_ID.equalsIgnoreCase(canonicalParentDs)) {
             discoverViewRelationships(parentTable.trim(), related, referenced);
         } else {
-            discoverProviderRelationships(canonicalParentDs, parentTable.trim(), parentProvider, related, referenced);
+            discoverProviderRelationships(canonicalParentDs, parentTable.trim(), parentProvider,
+                    trimmedFilterChildTable, related, referenced);
         }
 
         if (canonicalFilterChildDs != null || trimmedFilterChildTable != null) {
@@ -144,7 +145,8 @@ public class SubformQueryService {
                     }
                     List<Map<String, Object>> wtRelated = new ArrayList<>();
                     List<Map<String, Object>> wtReferenced = new ArrayList<>();
-                    discoverProviderRelationships(canonicalTargetDs, wt.tableName(), targetProvider, wtRelated, wtReferenced);
+                    discoverProviderRelationships(canonicalTargetDs, wt.tableName(), targetProvider,
+                            null, wtRelated, wtReferenced);
 
                     Map<String, String> baseColToViewField = buildBaseColToViewFieldMap(wt);
                     for (Map<String, Object> rel : wtRelated) {
@@ -174,6 +176,7 @@ public class SubformQueryService {
             String canonicalDs,
             String tableName,
             GridDataProvider provider,
+            String onlyChildTable,
             List<Map<String, Object>> relatedOut,
             List<Map<String, Object>> referencedOut) throws Exception {
         TableMetadata parentSchema = enrichSchema(provider.inspectTable(canonicalDs, tableName));
@@ -222,7 +225,10 @@ public class SubformQueryService {
         }
 
         // 2. Inbound & self-referencing foreign keys from candidate child tables -> parent table
-        for (String candidate : allTables) {
+        List<String> candidateTables = onlyChildTable != null
+                ? allTables.stream().filter(t -> t.equalsIgnoreCase(onlyChildTable)).toList()
+                : allTables;
+        for (String candidate : candidateTables) {
             try {
                 if (iamService != null) {
                     iamService.requireTablePermission(canonicalDs, candidate, "read");
@@ -446,12 +452,15 @@ public class SubformQueryService {
         List<Map<String, Object>> pageRows = List.of();
         long totalCount = 0L;
         boolean hasMore = false;
+        boolean truncated = false;
 
         if (!waitingForParent) {
             try {
-                List<Map<String, Object>> matched = fetchAndFilterRows(
+                ScanResult scan = fetchAndFilterRows(
                         subProvider, canonicalSubDs, canonicalSubTable, isSubView,
                         resolvedViewParams, columnFilters, compiledPredicate, parentValues);
+                List<Map<String, Object>> matched = scan.rows();
+                truncated = scan.truncated();
                 totalCount = matched.size();
                 if (boundedOffset < matched.size()) {
                     int end = Math.min(matched.size(), boundedOffset + boundedLimit);
@@ -488,6 +497,7 @@ public class SubformQueryService {
         result.put("rows", pageRows);
         result.put("totalCount", totalCount);
         result.put("hasMore", hasMore);
+        result.put("truncated", truncated);
         return result;
     }
 
@@ -584,7 +594,10 @@ public class SubformQueryService {
         return enriched;
     }
 
-    private List<Map<String, Object>> fetchAndFilterRows(
+    private record ScanResult(List<Map<String, Object>> rows, boolean truncated) {
+    }
+
+    private ScanResult fetchAndFilterRows(
             GridDataProvider subProvider,
             String canonicalSubDs,
             String canonicalSubTable,
@@ -607,8 +620,9 @@ public class SubformQueryService {
         List<Map<String, Object>> matched = new ArrayList<>();
         int scanOffset = 0;
         String cursor = null;
+        boolean truncated = false;
 
-        while (scanOffset < MAX_SCAN_ROWS) {
+        while (true) {
             QueryResult page;
             if (isSubView) {
                 page = derivedDataService.listRows(
@@ -634,6 +648,10 @@ public class SubformQueryService {
             if (!hasMore) {
                 break;
             }
+            if (scanOffset >= MAX_SCAN_ROWS) {
+                truncated = true;
+                break;
+            }
             String nextCursor = page.getPageInfo().nextCursor();
             if (!isSubView && nextCursor != null && !nextCursor.equals(cursor)) {
                 cursor = nextCursor;
@@ -641,7 +659,7 @@ public class SubformQueryService {
                 cursor = null;
             }
         }
-        return matched;
+        return new ScanResult(matched, truncated);
     }
 
     private static boolean matchesAllColumnFilters(Map<String, Object> row, Map<String, Object> columnFilters) {
@@ -804,6 +822,10 @@ public class SubformQueryService {
     private static String formatServerFilterHint(Object val) {
         if (val == null || val instanceof Boolean) {
             return null;
+        }
+        if (val instanceof BigDecimal bd) {
+            BigDecimal stripped = bd.stripTrailingZeros();
+            return stripped.scale() <= 0 ? stripped.toPlainString() : null;
         }
         if (val instanceof Integer || val instanceof Long || val instanceof Short || val instanceof Byte) {
             return String.valueOf(val);

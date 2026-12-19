@@ -50,7 +50,7 @@ public final class DerivedSqlParser {
 
     public record TableRef(String tableName, QueryNode subquery, String alias) {}
 
-    public enum JoinKind { NATURAL, INNER, LEFT, CROSS }
+    public enum JoinKind { NATURAL, INNER, LEFT, RIGHT, FULL, CROSS }
 
     public record JoinRef(JoinKind kind, TableRef table, String onSql, List<String> usingCols) {}
 
@@ -385,6 +385,11 @@ public final class DerivedSqlParser {
                     expect(TokenType.RPAREN, "')'");
                 }
                 expectKeyword("AS");
+                if (matchKeyword("NOT")) {
+                    expectKeyword("MATERIALIZED");
+                } else {
+                    matchKeyword("MATERIALIZED");
+                }
                 expect(TokenType.LPAREN, "'('");
                 QueryNode cteQuery = parseQuery();
                 expect(TokenType.RPAREN, "')'");
@@ -568,7 +573,9 @@ public final class DerivedSqlParser {
                         || u.equals("LIKE") || u.equals("GLOB") || u.equals("MATCH")
                         || u.equals("REGEXP") || u.equals("BETWEEN") || u.equals("NOT")
                         || u.equals("THEN") || u.equals("WHEN") || u.equals("ELSE")
-                        || u.equals("END") || u.equals("ASC") || u.equals("DESC")) {
+                        || u.equals("END") || u.equals("ASC") || u.equals("DESC")
+                        || u.equals("OVER") || u.equals("FILTER") || u.equals("COLLATE")
+                        || u.equals("ESCAPE")) {
                     return false;
                 }
             }
@@ -582,7 +589,8 @@ public final class DerivedSqlParser {
                         && !pu.equals("ELSE") && !pu.equals("NOT") && !pu.equals("AND")
                         && !pu.equals("OR") && !pu.equals("IS") && !pu.equals("IN")
                         && !pu.equals("LIKE") && !pu.equals("BETWEEN") && !pu.equals("DISTINCT")
-                        && !pu.equals("CAST");
+                        && !pu.equals("CAST") && !pu.equals("OVER") && !pu.equals("FILTER")
+                        && !pu.equals("COLLATE") && !pu.equals("ESCAPE");
             }
             return false;
         }
@@ -643,17 +651,32 @@ public final class DerivedSqlParser {
 
         private boolean isJoinStart() {
             return isKeyword("JOIN") || isKeyword("INNER") || isKeyword("LEFT")
+                    || isKeyword("RIGHT") || isKeyword("FULL")
                     || isKeyword("CROSS") || isKeyword("NATURAL");
         }
 
         private JoinRef parseJoin() {
             JoinKind kind = JoinKind.INNER;
             if (matchKeyword("NATURAL")) {
-                matchKeyword("INNER");
+                if (matchKeyword("LEFT")) {
+                    matchKeyword("OUTER");
+                } else if (matchKeyword("RIGHT")) {
+                    matchKeyword("OUTER");
+                } else if (matchKeyword("FULL")) {
+                    matchKeyword("OUTER");
+                } else {
+                    matchKeyword("INNER");
+                }
                 kind = JoinKind.NATURAL;
             } else if (matchKeyword("LEFT")) {
                 matchKeyword("OUTER");
                 kind = JoinKind.LEFT;
+            } else if (matchKeyword("RIGHT")) {
+                matchKeyword("OUTER");
+                kind = JoinKind.RIGHT;
+            } else if (matchKeyword("FULL")) {
+                matchKeyword("OUTER");
+                kind = JoinKind.FULL;
             } else if (matchKeyword("CROSS")) {
                 kind = JoinKind.CROSS;
             } else {
@@ -686,7 +709,7 @@ public final class DerivedSqlParser {
             List<OrderItem> items = new ArrayList<>();
             do {
                 String expr = captureClauseExpr(() -> peek().type() == TokenType.COMMA
-                        || isKeyword("ASC") || isKeyword("DESC") || isKeyword("LIMIT")
+                        || isKeyword("ASC") || isKeyword("DESC") || isKeyword("NULLS") || isKeyword("LIMIT")
                         || isKeyword("UNION") || isKeyword("INTERSECT") || isKeyword("EXCEPT")
                         || peek().type() == TokenType.RPAREN || peek().type() == TokenType.SEMICOLON
                         || peek().type() == TokenType.EOF);
@@ -696,6 +719,11 @@ public final class DerivedSqlParser {
                 } else {
                     matchKeyword("ASC");
                 }
+                if (matchKeyword("NULLS")) {
+                    if (!matchKeyword("FIRST")) {
+                        matchKeyword("LAST");
+                    }
+                }
                 items.add(new OrderItem(expr, dir));
             } while (match(TokenType.COMMA));
             return items;
@@ -704,17 +732,24 @@ public final class DerivedSqlParser {
         private int[] parseLimitOffset() {
             expectKeyword("LIMIT");
             Token limTok = advance();
-            int limit = Integer.parseInt(limTok.text());
+            int limit = parseLimitValue(limTok);
             int offset = -1;
             if (matchKeyword("OFFSET")) {
-                offset = Integer.parseInt(advance().text());
+                offset = parseLimitValue(advance());
             } else if (match(TokenType.COMMA)) {
                 // MySQL/SQLite LIMIT offset, count
-                int second = Integer.parseInt(advance().text());
+                int second = parseLimitValue(advance());
                 offset = limit;
                 limit = second;
             }
             return new int[]{limit, offset};
+        }
+
+        private static int parseLimitValue(Token tok) {
+            if (tok.type() == TokenType.PARAM || "?".equals(tok.text())) {
+                return -1;
+            }
+            return Integer.parseInt(tok.text());
         }
 
         private String captureClauseExpr(java.util.function.BooleanSupplier stopCondition) {

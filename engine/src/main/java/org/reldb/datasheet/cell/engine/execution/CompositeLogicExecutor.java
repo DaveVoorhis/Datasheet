@@ -45,9 +45,16 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
                 ? "jvm-inprocess"
                 : defaultJvmRuntime;
         this.workerPool = workerPool;
+        if ("jvm-container".equals(this.defaultJvmRuntime) && artifactService != null) {
+            artifactService.setAllowInProcessDiscovery(false);
+        }
         this.inProcessExecutor = new InProcessLogicExecutor(artifactService);
         this.containerExecutor = new ContainerLogicExecutor(
                 "jvm-container", workerPool, artifactService);
+    }
+
+    public void setWorkerSecret(String workerSecret) {
+        this.containerExecutor.setWorkerSecret(workerSecret);
     }
 
     public void setCellApiBaseUrl(String cellApiBaseUrl) {
@@ -385,6 +392,9 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
             return "jvm-container";
         }
         if (lower.contains("inprocess")) {
+            if ("jvm-container".equals(defaultJvmRuntime)) {
+                throw new SecurityException("In-process JVM plugin execution is disabled in container runtime mode");
+            }
             return "jvm-inprocess";
         }
         return defaultJvmRuntime;
@@ -393,5 +403,6 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
     @Override
     public void close() {
         inProcessExecutor.close();
+        containerExecutor.close();
     }
 }

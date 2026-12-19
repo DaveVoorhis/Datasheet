@@ -85,7 +85,11 @@ public class McpPromptProvider {
             case "expose-datasheet-api" -> {
                 String ds = requireArg(arguments, "datasourceId");
                 String tbl = requireArg(arguments, "tableName");
-                String basePath = requireArg(arguments, "basePath");
+                String rawBasePath = requireArg(arguments, "basePath");
+                String basePath = rawBasePath.startsWith("/") ? rawBasePath : "/" + rawBasePath;
+                if (basePath.length() > 1 && basePath.endsWith("/")) {
+                    basePath = basePath.substring(0, basePath.length() - 1);
+                }
                 String text = """
                         Create hosted REST endpoints under `/endpoints%s` for `%s` / `%s`.
 

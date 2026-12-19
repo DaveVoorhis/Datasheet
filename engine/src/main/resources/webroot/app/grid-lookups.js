@@ -51,6 +51,16 @@ export async function fetchLookupOptions(colName, query = "", rowContext = {}, a
     return opts;
 }
 
+const mountedLookupDatalistIds = new Set();
+
+export function cleanupLookupDatalists() {
+    for (const dlId of mountedLookupDatalistIds) {
+        const el = document.getElementById(dlId);
+        if (el) el.remove();
+    }
+    mountedLookupDatalistIds.clear();
+}
+
 export function attachDatalistForLookup(inputEl, colName, lookup, rawId) {
     const dlId = `dl-${String(rawId).replace(/[^a-zA-Z0-9_-]/g, "_")}`;
     let dl = document.getElementById(dlId);
@@ -59,6 +69,7 @@ export function attachDatalistForLookup(inputEl, colName, lookup, rawId) {
         dl.id = dlId;
         document.body.appendChild(dl);
     }
+    mountedLookupDatalistIds.add(dlId);
     inputEl.setAttribute("list", dlId);
     const loadList = async () => {
         if (lookup.sourceType === "STATIC" && Array.isArray(lookup.staticOptions)) {

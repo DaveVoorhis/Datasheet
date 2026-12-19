@@ -97,7 +97,7 @@ public class FxRatesDatasourcePlugin implements DatasourcePlugin {
                 .sorted(Map.Entry.comparingByKey())
                 .map(e -> {
                     double rate = round4(e.getValue() / baseUsd);
-                    double inv = round4(1.0 / rate);
+                    double inv = rate == 0.0 ? 0.0 : round4(1.0 / rate);
                     Map<String, Object> row = new LinkedHashMap<>();
                     row.put("pair", effectiveBase + "/" + e.getKey());
                     row.put("base_currency", effectiveBase);

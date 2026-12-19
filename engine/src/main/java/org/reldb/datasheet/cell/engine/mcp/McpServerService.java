@@ -64,7 +64,7 @@ import java.util.Set;
 @Slf4j
 public class McpServerService {
 
-    public static final String PROTOCOL_VERSION = "2025-03-26";
+    public static final String PROTOCOL_VERSION = "2025-06-18";
     private static final Set<String> SUPPORTED_VERSIONS = Set.of("2024-11-05", "2025-03-26", "2025-06-18");
 
     public static final int ERR_PARSE = -32700;
@@ -129,6 +129,7 @@ public class McpServerService {
     public void setIamService(IamService iamService) {
         this.iamService = iamService;
         this.toolRegistry.setIamService(iamService);
+        this.resourceProvider.setIamService(iamService);
     }
 
     public void setArtifactService(GitArtifactService artifactService) {
@@ -360,8 +361,28 @@ public class McpServerService {
         if (iamService != null && iamService.isAuthEnabled()) {
             try {
                 org.reldb.datasheet.cell.sdk.CellUri parsed = org.reldb.datasheet.cell.sdk.CellUri.parse(uri);
-                if (parsed.getDatasourceId() != null && parsed.getTableName() != null) {
-                    iamService.requireTablePermission(parsed.getDatasourceId(), parsed.getTableName(), "read");
+                List<String> segs = parsed.getSegments();
+                boolean isOpenApi = parsed.isEndpointUri()
+                        && segs.size() == 2
+                        && "openapi.json".equalsIgnoreCase(segs.get(1));
+                boolean isManifest = segs.size() == 1 && "datasheet".equalsIgnoreCase(segs.getFirst())
+                        || (segs.size() == 2 && "datasheets".equalsIgnoreCase(segs.getFirst()));
+                boolean isRootMeta = segs.size() == 1
+                        && ("info".equalsIgnoreCase(segs.getFirst())
+                                || "views".equalsIgnoreCase(segs.getFirst())
+                                || "reports".equalsIgnoreCase(segs.getFirst()));
+                if (isManifest) {
+                    iamService.requireAdmin();
+                } else if (parsed.isReportUri() && segs.size() == 2) {
+                    iamService.requireTablePermission("reports", segs.get(1), "read");
+                } else if (!isOpenApi && !isRootMeta && segs.size() >= 3 && segs.getFirst().toLowerCase(java.util.Locale.ROOT).startsWith("git:")
+                        && "files".equalsIgnoreCase(segs.get(1))) {
+                    iamService.requireTablePermission(segs.getFirst(), "files", "read");
+                } else if (!isOpenApi && !isRootMeta && segs.size() == 3
+                        && ("schema".equalsIgnoreCase(segs.get(2)) || "rows".equalsIgnoreCase(segs.get(2)))) {
+                    iamService.requireTablePermission(segs.get(0), segs.get(1), "read");
+                } else if (!isOpenApi && !isRootMeta && parsed.isViewUri() && parsed.getViewName() != null) {
+                    iamService.requireTablePermission("views", parsed.getViewName(), "read");
                 }
             } catch (SecurityException se) {
                 throw se;

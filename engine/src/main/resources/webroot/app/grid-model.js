@@ -40,7 +40,7 @@ export function isEditableView() {
     }
     const hasEditableColumns = !state.schema?.columns?.length || state.schema.columns.some(c => c.editable);
     return (
-        state.activeView.kind === "rest" ||
+        (state.activeView.kind === "rest" && !state.activeView.meta?.readOnly) ||
         (state.activeView.kind === "ds" && !state.activeView.meta?.readOnly) ||
         (state.activeView.kind === "prog" && !state.activeView.meta?.readOnly) ||
         (state.activeView.kind === "file" && !state.activeView.meta?.readOnly) ||

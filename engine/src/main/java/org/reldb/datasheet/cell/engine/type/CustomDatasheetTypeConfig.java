@@ -43,7 +43,7 @@ public record CustomDatasheetTypeConfig(
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException("Custom type name must not be blank");
         }
-        name = name.trim().toUpperCase();
+        name = name.trim().toUpperCase(java.util.Locale.ROOT);
         baseType = (baseType == null || baseType == DatasheetType.UNKNOWN) ? DatasheetType.STRING : baseType;
         description = blankToNull(description);
         defaultSqlType = blankToNull(defaultSqlType);

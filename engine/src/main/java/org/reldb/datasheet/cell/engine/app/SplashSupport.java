@@ -50,6 +50,9 @@ public final class SplashSupport {
     public static final String DEFAULT_BACKGROUND_COLOR = "#0f172a";
     public static final String DEFAULT_ACCENT_COLOR = "#38bdf8";
     private static final int MAX_MESSAGE_LENGTH = 120;
+    private static final int MAX_SPLASH_WIDTH = 2560;
+    private static final int MAX_SPLASH_HEIGHT = 1600;
+    private static volatile byte[] cachedDefaultIconBytes;
 
     // Shared layout ratios relative to width/height so renderSplashPng and paintStatusOverlay align exactly.
     public static final double MARGIN_RATIO = 14.0 / DEFAULT_WIDTH;
@@ -165,7 +168,7 @@ public final class SplashSupport {
             byte[] iconBytes = readSeedIconBytes(seedDir);
             if (iconBytes == null) {
                 ApplicationIconSupport.GeneratedIcon generated = ApplicationIconSupport.generateIcon(
-                        propAppName.toLowerCase().replaceAll("[^a-z0-9._-]+", "-"),
+                        propAppName.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9._-]+", "-"),
                         propAppName,
                         null,
                         null);
@@ -192,8 +195,8 @@ public final class SplashSupport {
 
     public static byte[] renderSplashPng(SplashConfig cfg, int width, int height) {
         SplashConfig resolved = cfg != null ? cfg : resolveForDatasheet();
-        int w = Math.max(200, width);
-        int h = Math.max(120, height);
+        int w = Math.clamp(width, 200, MAX_SPLASH_WIDTH);
+        int h = Math.clamp(height, 120, MAX_SPLASH_HEIGHT);
         double scale = Math.min((double) w / DEFAULT_WIDTH, (double) h / DEFAULT_HEIGHT);
 
         BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
@@ -285,7 +288,7 @@ public final class SplashSupport {
             if (resolved.version() != null && !resolved.version().isBlank()) {
                 Font verFont = new Font(Font.SANS_SERIF, Font.BOLD, Math.max(9, (int) Math.round(10.5 * scale)));
                 g.setFont(verFont);
-                String verLabel = "v" + resolved.version().replaceFirst("^v", "");
+                String verLabel = "v" + resolved.version().replaceFirst("^[vV]", "");
                 FontMetrics vfm = g.getFontMetrics();
                 int pillPadX = (int) Math.round(8.0 * scale);
                 int pillH = (int) Math.round(18.0 * scale);
@@ -420,7 +423,8 @@ public final class SplashSupport {
 
             // Animated shimmer sweep
             if (pct < 100) {
-                float wrapped = shimmerPhase - (float) Math.floor(shimmerPhase);
+                float safePhase = Float.isFinite(shimmerPhase) ? shimmerPhase : 0.0f;
+                float wrapped = safePhase - (float) Math.floor(safePhase);
                 int shimmerW = Math.max(24, (int) Math.round(innerW * 0.24));
                 float shimmerX = innerX - shimmerW + (fillW + shimmerW * 1.4f) * wrapped;
                 g.setPaint(new GradientPaint(
@@ -458,16 +462,27 @@ public final class SplashSupport {
     }
 
     static byte[] defaultDatasheetIconBytes() {
-        try (InputStream in = SplashSupport.class.getClassLoader()
-                .getResourceAsStream("webroot/icons/datasheet-icon-512.png")) {
-            if (in != null) {
-                return in.readAllBytes();
-            }
-        } catch (IOException ignored) {
+        byte[] existing = cachedDefaultIconBytes;
+        if (existing != null) {
+            return existing;
         }
-        ApplicationIconSupport.GeneratedIcon fallback = ApplicationIconSupport.generateIcon(
-                "datasheet", "The Datasheet", "Uniform Cell Workbench", null);
-        return ApplicationIconSupport.rasterizeToPng(fallback.dataUri(), 256, false).orElse(new byte[0]);
+        synchronized (SplashSupport.class) {
+            if (cachedDefaultIconBytes != null) {
+                return cachedDefaultIconBytes;
+            }
+            try (InputStream in = SplashSupport.class.getClassLoader()
+                    .getResourceAsStream("webroot/icons/datasheet-icon-512.png")) {
+                if (in != null) {
+                    cachedDefaultIconBytes = in.readAllBytes();
+                    return cachedDefaultIconBytes;
+                }
+            } catch (IOException ignored) {
+            }
+            ApplicationIconSupport.GeneratedIcon fallback = ApplicationIconSupport.generateIcon(
+                    "datasheet", "The Datasheet", "Uniform Cell Workbench", null);
+            cachedDefaultIconBytes = ApplicationIconSupport.rasterizeToPng(fallback.dataUri(), 256, false).orElse(new byte[0]);
+            return cachedDefaultIconBytes;
+        }
     }
 
     /**
@@ -716,7 +731,7 @@ public final class SplashSupport {
     }
 
     private static String normalizeHex(String raw) {
-        return raw.trim().toLowerCase();
+        return raw.trim().toLowerCase(java.util.Locale.ROOT);
     }
 
     private static String truncate(String s, int maxLen) {
@@ -739,9 +754,9 @@ public final class SplashSupport {
             String body = arg.substring(2);
             int eq = body.indexOf('=');
             if (eq > 0) {
-                opts.put(body.substring(0, eq).toLowerCase(), body.substring(eq + 1));
+                opts.put(body.substring(0, eq).toLowerCase(java.util.Locale.ROOT), body.substring(eq + 1));
             } else if (i + 1 < args.length) {
-                opts.put(body.toLowerCase(), args[++i]);
+                opts.put(body.toLowerCase(java.util.Locale.ROOT), args[++i]);
             }
         }
         return opts;

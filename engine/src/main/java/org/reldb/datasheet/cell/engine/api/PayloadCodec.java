@@ -74,21 +74,38 @@ public final class PayloadCodec {
         }
         String accept = ctx.request().getHeader("Accept");
         if (accept != null && !accept.isBlank()) {
+            Format bestFormat = null;
+            double bestQ = -1.0;
             for (String candidate : accept.split(",")) {
-                String media = candidate.split(";")[0].trim().toLowerCase(Locale.ROOT);
-                switch (media) {
-                    case "application/cbor" -> {
-                        return Format.CBOR;
-                    }
-                    case "application/msgpack", "application/x-msgpack", "application/vnd.msgpack" -> {
-                        return Format.MSGPACK;
-                    }
-                    case "application/json", "*/*" -> {
-                        return Format.JSON;
-                    }
-                    default -> {
+                String[] parts = candidate.split(";");
+                String media = parts[0].trim().toLowerCase(Locale.ROOT);
+                double q = 1.0;
+                for (int i = 1; i < parts.length; i++) {
+                    String p = parts[i].trim().toLowerCase(Locale.ROOT);
+                    if (p.startsWith("q=")) {
+                        try {
+                            q = Double.parseDouble(p.substring(2).trim());
+                        } catch (NumberFormatException ignored) {
+                            q = 0.0;
+                        }
                     }
                 }
+                if (q <= 0.0) {
+                    continue;
+                }
+                Format fmt = switch (media) {
+                    case "application/cbor" -> Format.CBOR;
+                    case "application/msgpack", "application/x-msgpack", "application/vnd.msgpack" -> Format.MSGPACK;
+                    case "application/json", "*/*" -> Format.JSON;
+                    default -> null;
+                };
+                if (fmt != null && q > bestQ) {
+                    bestQ = q;
+                    bestFormat = fmt;
+                }
+            }
+            if (bestFormat != null) {
+                return bestFormat;
             }
         }
         return Format.JSON;

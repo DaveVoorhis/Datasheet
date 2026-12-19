@@ -1,74 +1,45 @@
 package org.reldb.datasheet.cell.engine.programmatic;
 
 import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.cell.engine.util.AbstractNamedCatalog;
 
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Thread-safe catalog of programmatic datasources ({@code prog:<id>}).
  */
 @Slf4j
-public class ProgrammaticDatasourceCatalog {
+public class ProgrammaticDatasourceCatalog extends AbstractNamedCatalog<ProgrammaticDatasourceConfig> {
 
-    private final Map<String, ProgrammaticDatasourceConfig> configs = new ConcurrentHashMap<>();
+    @Override
+    protected String idOf(ProgrammaticDatasourceConfig item) {
+        return item.id();
+    }
 
+    @Override
+    protected String normalizeRawId(String rawId) {
+        return normalizeId(rawId);
+    }
+
+    @Override
+    protected String entityLabel() {
+        return "programmatic datasource";
+    }
+
+    @Override
     public ProgrammaticDatasourceConfig register(ProgrammaticDatasourceConfig config) {
-        configs.put(config.id(), config);
+        ProgrammaticDatasourceConfig saved = super.register(config);
         log.info("Registered programmatic datasource 'prog:{}' -> plugin='{}' (runtime={}, readOnly={})",
-                config.id(), config.pluginName(), config.runtime(), config.readOnly());
-        return config;
+                saved.id(), saved.pluginName(), saved.runtime(), saved.readOnly());
+        return saved;
     }
 
-    public boolean unregister(String id) {
-        String key = normalizeId(id);
-        if (configs.remove(key) != null) {
-            return true;
-        }
-        String existingKey = configs.keySet().stream()
-                .filter(k -> k.equalsIgnoreCase(key))
-                .findFirst()
-                .orElse(null);
-        return existingKey != null && configs.remove(existingKey) != null;
-    }
-
-    public boolean contains(String id) {
-        String key = normalizeId(id);
-        return !key.isBlank() && configs.keySet().stream().anyMatch(k -> k.equalsIgnoreCase(key));
-    }
-
-    public ProgrammaticDatasourceConfig get(String id) {
-        String key = normalizeId(id);
-        ProgrammaticDatasourceConfig config = configs.get(key);
-        if (config == null) {
-            config = configs.values().stream()
-                    .filter(c -> c.id().equalsIgnoreCase(key))
-                    .findFirst()
-                    .orElse(null);
-        }
-        if (config == null) {
-            throw new IllegalArgumentException("Unknown programmatic datasource: " + id);
-        }
-        return config;
-    }
-
-    public synchronized ProgrammaticDatasourceConfig rename(String oldId, String newId) {
-        String cleanOld = normalizeId(oldId);
+    public ProgrammaticDatasourceConfig rename(String oldId, String newId) {
         String cleanNew = normalizeId(newId);
-        if (cleanOld.isBlank() || cleanNew.isBlank()) {
-            throw new IllegalArgumentException("Programmatic datasource id must not be blank");
-        }
-        ProgrammaticDatasourceConfig existing = get(cleanOld);
-        String actualOldKey = existing.id();
-        if (actualOldKey.equals(cleanNew)) {
-            return existing;
-        }
-        if (!actualOldKey.equalsIgnoreCase(cleanNew) && contains(cleanNew)) {
-            throw new IllegalArgumentException("Programmatic datasource already exists: prog:" + cleanNew);
-        }
-        ProgrammaticDatasourceConfig updated = new ProgrammaticDatasourceConfig(
+        ProgrammaticDatasourceConfig updated = rename(oldId, cleanNew, existing -> new ProgrammaticDatasourceConfig(
                 cleanNew,
                 existing.pluginName(),
                 existing.runtime(),
@@ -77,21 +48,13 @@ public class ProgrammaticDatasourceCatalog {
                 existing.readOnly(),
                 existing.supportsQuery(),
                 existing.description(),
-                existing.config());
-        configs.remove(actualOldKey);
-        configs.put(cleanNew, updated);
-        log.info("Renamed programmatic datasource 'prog:{}' -> 'prog:{}'", actualOldKey, cleanNew);
+                existing.config()));
+        log.info("Renamed programmatic datasource 'prog:{}' -> 'prog:{}'", normalizeId(oldId), updated.id());
         return updated;
     }
 
-    public void clear() {
-        configs.clear();
-    }
-
     public List<ProgrammaticDatasourceConfig> listConfigs() {
-        return configs.values().stream()
-                .sorted((a, b) -> a.id().compareToIgnoreCase(b.id()))
-                .toList();
+        return listAll();
     }
 
     public List<Map<String, Object>> listSummaries() {
@@ -114,11 +77,15 @@ public class ProgrammaticDatasourceCatalog {
     }
 
     public static String normalizeId(String id) {
+        return normalizeIdStatic(id);
+    }
+
+    private static String normalizeIdStatic(String id) {
         if (id == null) {
             return "";
         }
         String trimmed = id.trim();
-        return trimmed.toLowerCase().startsWith("prog:")
+        return trimmed.toLowerCase(Locale.ROOT).startsWith("prog:")
                 ? trimmed.substring("prog:".length()).trim()
                 : trimmed;
     }

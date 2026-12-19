@@ -33,6 +33,20 @@ fi
 DMG_TMP="${VOL_NAME}-temp.dmg"
 DMG_FINAL="${VOL_NAME}.dmg"
 STAGING_DIR="./Install"
+DEVICE=""
+_DMG_BACKGROUND_TMP=""
+
+cleanup_dmg() {
+    if [ -n "${DEVICE:-}" ]; then
+        hdiutil detach "${DEVICE}" >/dev/null 2>&1 || hdiutil detach -force "${DEVICE}" >/dev/null 2>&1 || true
+        DEVICE=""
+    fi
+    rm -rf "${STAGING_DIR}" "${DMG_TMP}" 2>/dev/null || true
+    if [ -n "${_DMG_BACKGROUND_TMP:-}" ]; then
+        rm -f "${_DMG_BACKGROUND_TMP}" 2>/dev/null || true
+    fi
+}
+trap cleanup_dmg EXIT
 
 _BACKGROUND_IMAGE_DPI_H=$(sips -g dpiHeight "${DMG_BACKGROUND_IMG}" | grep -Eo '[0-9]+\.[0-9]+')
 _BACKGROUND_IMAGE_DPI_W=$(sips -g dpiWidth "${DMG_BACKGROUND_IMG}" | grep -Eo '[0-9]+\.[0-9]+')
@@ -88,9 +102,13 @@ popd
 mkdir -p "${MOUNT_DIR}/.background"
 cp "${DMG_BACKGROUND_IMG}" "${MOUNT_DIR}/.background/"
 
-if ! echo '
+if ! osascript - "${MOUNT_NAME}" "${DMG_BACKGROUND_IMG}" "${APP_NAME}" <<'APPLESCRIPT'
+on run argv
+   set mountName to item 1 of argv
+   set bgImg to item 2 of argv
+   set appName to item 3 of argv
    tell application "Finder"
-     tell disk "'"${MOUNT_NAME}"'"
+     tell disk mountName
            open
            set current view of container window to icon view
            set toolbar visible of container window to false
@@ -99,8 +117,8 @@ if ! echo '
            set viewOptions to the icon view options of container window
            set arrangement of viewOptions to not arranged
            set icon size of viewOptions to 72
-           set background picture of viewOptions to file ".background:'"${DMG_BACKGROUND_IMG}"'"
-           set position of item "'"${APP_NAME}"'.app" of container window to {145, 165}
+           set background picture of viewOptions to file (".background:" & bgImg)
+           set position of item (appName & ".app") of container window to {145, 165}
            set position of item "Applications" of container window to {375, 165}
            close
            open
@@ -108,16 +126,17 @@ if ! echo '
            delay 2
      end tell
    end tell
-' | osascript; then
+end run
+APPLESCRIPT
+then
   echo "WARNING: Finder window styling via osascript did not complete (continuing with unstyled DMG)."
 fi
 
 sync
 hdiutil detach "${DEVICE}" || hdiutil detach -force "${DEVICE}"
+DEVICE=""
 
 echo "Creating compressed DMG ${DMG_FINAL}..."
 hdiutil convert "${DMG_TMP}" -format UDZO -imagekey zlib-level=9 -o "${DMG_FINAL}"
-
-rm -rf "${DMG_TMP}" "${STAGING_DIR}" "${DMG_BACKGROUND_IMG%_dpifix*}_dpifix."* 2>/dev/null || true
 
 echo "DMG packaging complete: ${DMG_FINAL}"

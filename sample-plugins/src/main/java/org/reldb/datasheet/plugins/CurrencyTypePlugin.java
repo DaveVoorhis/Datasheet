@@ -66,8 +66,8 @@ public class CurrencyTypePlugin implements DatasheetTypePlugin {
             if (!allowNegative && bd.compareTo(BigDecimal.ZERO) < 0) {
                 return DatasheetTypeResponse.invalid("CURRENCY value cannot be negative: " + bd);
             }
-            return DatasheetTypeResponse.valid(bd.doubleValue());
-        } catch (NumberFormatException e) {
+            return DatasheetTypeResponse.valid(bd);
+        } catch (NumberFormatException | ArithmeticException e) {
             return DatasheetTypeResponse.invalid("Invalid CURRENCY value: '" + raw + "'");
         }
     }
@@ -83,7 +83,7 @@ public class CurrencyTypePlugin implements DatasheetTypePlugin {
         try {
             BigDecimal bd = new BigDecimal(String.valueOf(raw).trim()).setScale(scale, RoundingMode.HALF_UP);
             return DatasheetTypeResponse.formatted(symbol + bd.toPlainString());
-        } catch (NumberFormatException e) {
+        } catch (NumberFormatException | ArithmeticException e) {
             return DatasheetTypeResponse.formatted(String.valueOf(raw));
         }
     }

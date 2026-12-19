@@ -65,7 +65,8 @@ public class EndpointRegistry {
         String pathTemplate = strOr(updates, "pathTemplate", existing.pathTemplate());
         EndpointDefinition.HandlerKind kind = existing.handlerKind();
         if (updates.containsKey("handlerKind") && updates.get("handlerKind") != null) {
-            kind = EndpointDefinition.HandlerKind.valueOf(String.valueOf(updates.get("handlerKind")).trim().toUpperCase());
+            kind = EndpointDefinition.HandlerKind.valueOf(
+                    String.valueOf(updates.get("handlerKind")).trim().toUpperCase(java.util.Locale.ROOT));
         }
         String pluginName = strOr(updates, "pluginName", existing.pluginName());
         String datasourceId = strOr(updates, "datasourceId", existing.datasourceId());
@@ -182,10 +183,19 @@ public class EndpointRegistry {
             String commitHash,
             List<EndpointDefinition> definitions,
             String defaultRuntime) {
-        endpoints.values().removeIf(ep -> ep.isManagedByGit() && repoName.equalsIgnoreCase(ep.gitRepo()));
+        Map<String, EndpointDefinition> next = new LinkedHashMap<>();
+        for (Map.Entry<String, EndpointDefinition> entry : endpoints.entrySet()) {
+            EndpointDefinition ep = entry.getValue();
+            if (!(ep.isManagedByGit() && repoName.equalsIgnoreCase(ep.gitRepo()))) {
+                next.put(entry.getKey(), ep);
+            }
+        }
         for (EndpointDefinition def : definitions) {
+            String id = (def.endpointId() == null || def.endpointId().isBlank())
+                    ? "ep-" + UUID.randomUUID().toString().substring(0, 8)
+                    : def.endpointId();
             EndpointDefinition pinned = new EndpointDefinition(
-                    def.endpointId(),
+                    id,
                     def.method(),
                     def.pathTemplate(),
                     def.handlerKind(),
@@ -202,8 +212,10 @@ public class EndpointRegistry {
                     def.responseSchema(),
                     def.enabled(),
                     Boolean.TRUE);
-            register(pinned);
+            next.put(id, pinned);
         }
+        endpoints.clear();
+        endpoints.putAll(next);
     }
 
     public List<EndpointDefinition> listAll() {
@@ -214,12 +226,12 @@ public class EndpointRegistry {
     }
 
     public Optional<MatchedEndpoint> match(String method, String path) {
-        String normalizedMethod = method == null ? "GET" : method.toUpperCase();
+        String normalizedMethod = method == null ? "GET" : method.toUpperCase(java.util.Locale.ROOT);
         String normalizedPath = EndpointDefinition.normalizeTemplate(path);
 
         MatchedEndpoint best = null;
         int bestScore = -1;
-        for (EndpointDefinition def : endpoints.values()) {
+        for (EndpointDefinition def : listAll()) {
             if (!def.isEnabled()) {
                 continue;
             }
@@ -227,9 +239,15 @@ public class EndpointRegistry {
                 continue;
             }
             Optional<PathTemplateMatcher.MatchResult> matched = PathTemplateMatcher.match(def.pathTemplate(), normalizedPath);
-            if (matched.isPresent() && matched.get().literalScore() > bestScore) {
-                bestScore = matched.get().literalScore();
-                best = new MatchedEndpoint(def, matched.get().pathParams());
+            if (matched.isPresent()) {
+                int score = matched.get().literalScore();
+                boolean better = score > bestScore
+                        || (score == bestScore && best != null
+                                && !"*".equals(def.method()) && "*".equals(best.definition().method()));
+                if (better) {
+                    bestScore = score;
+                    best = new MatchedEndpoint(def, matched.get().pathParams());
+                }
             }
         }
         return Optional.ofNullable(best);

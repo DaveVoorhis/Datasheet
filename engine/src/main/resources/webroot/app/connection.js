@@ -510,17 +510,17 @@ export function wireConnectionEvents() {
     // Page lifecycle cleanup / bfcache restore
     window.addEventListener("beforeunload", () => {
         state.unloading = true;
+        notifyFrontendClosed();
         stopAuthKeepaliveLoop();
         stopHeartbeatLoop();
         appActions.closeLiveStream();
-        notifyFrontendClosed();
     });
     window.addEventListener("pagehide", () => {
         state.unloading = true;
+        notifyFrontendClosed();
         stopAuthKeepaliveLoop();
         stopHeartbeatLoop();
         appActions.closeLiveStream();
-        notifyFrontendClosed();
     });
     window.addEventListener("pageshow", (event) => {
         if (event.persisted) {

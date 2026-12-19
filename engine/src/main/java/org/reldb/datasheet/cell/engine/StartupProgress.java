@@ -52,7 +52,7 @@ public final class StartupProgress {
 
     private Phase phase;
     private String message;
-    private int progressPercent;
+    private volatile int progressPercent;
     private String errorMessage;
 
     public StartupProgress(boolean firstLaunch, String initialMessage) {

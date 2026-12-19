@@ -325,6 +325,18 @@ export function createColumnDragController({
         });
     }
 
+    const onWindowBlur = () => {
+        if (!sourceCol) return;
+        stopAutoScroll();
+        if (sourceTh) {
+            sourceTh.classList.remove("is-col-dragging");
+        }
+        clearDropIndicator();
+        sourceCol = null;
+        sourceTh = null;
+    };
+    window.addEventListener("blur", onWindowBlur);
+
     return {
         reset,
         attachHeaderCell,

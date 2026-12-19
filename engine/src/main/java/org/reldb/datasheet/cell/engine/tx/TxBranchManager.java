@@ -76,60 +76,67 @@ public class TxBranchManager implements AutoCloseable {
     private final DatasourceCatalog catalog;
     private final Map<String, Map<String, Branch>> activeBranches = new ConcurrentHashMap<>();
     private final Map<String, String> failedTransactions = new ConcurrentHashMap<>();
+    private final Map<String, Object> txLocks = new ConcurrentHashMap<>();
 
-    public synchronized Connection getOrEnlist(String txId, String datasourceId, boolean forWrite) throws SQLException {
+    private Object lockFor(String txId) {
+        return txLocks.computeIfAbsent(txId, ignored -> new Object());
+    }
+
+    public Connection getOrEnlist(String txId, String datasourceId, boolean forWrite) throws SQLException {
         if (txId == null || txId.isBlank()) {
             throw new IllegalArgumentException("txId must not be blank");
         }
-        String failure = failedTransactions.get(txId);
-        if (failure != null) {
-            throw new IllegalStateException("Transaction '" + txId + "' is marked aborted: " + failure);
-        }
-        Map<String, Branch> txBranches = activeBranches.computeIfAbsent(txId, ignored -> new LinkedHashMap<>());
-        Branch existing = txBranches.get(datasourceId);
-        if (existing != null) {
-            if (forWrite) {
-                existing.writePerformed = true;
+        synchronized (lockFor(txId)) {
+            String failure = failedTransactions.get(txId);
+            if (failure != null) {
+                throw new IllegalStateException("Transaction '" + txId + "' is marked aborted: " + failure);
             }
-            return existing.connection;
-        }
+            Map<String, Branch> txBranches = activeBranches.computeIfAbsent(txId, ignored -> new LinkedHashMap<>());
+            Branch existing = txBranches.get(datasourceId);
+            if (existing != null) {
+                if (forWrite) {
+                    existing.writePerformed = true;
+                }
+                return existing.connection;
+            }
 
-        Optional<XAConnection> xaOpt = catalog.openXAConnection(datasourceId);
-        if (xaOpt.isPresent()) {
-            XAConnection xaConn = xaOpt.get();
-            try {
-                XAResource xaRes = xaConn.getXAResource();
-                Connection conn = xaConn.getConnection();
-                Xid xid = createXid(txId, datasourceId);
-                xaRes.start(xid, XAResource.TMNOFLAGS);
-                Branch branch = new Branch(datasourceId, conn, xaConn, xaRes, xid, forWrite);
-                txBranches.put(datasourceId, branch);
-                log.debug("Enlisted XA branch datasource='{}' on tx '{}'", datasourceId, txId);
-                return conn;
-            } catch (XAException | SQLException | RuntimeException e) {
+            Optional<XAConnection> xaOpt = catalog.openXAConnection(datasourceId);
+            if (xaOpt.isPresent()) {
+                XAConnection xaConn = xaOpt.get();
                 try {
-                    xaConn.close();
+                    XAResource xaRes = xaConn.getXAResource();
+                    Connection conn = xaConn.getConnection();
+                    Xid xid = createXid(txId, datasourceId);
+                    xaRes.start(xid, XAResource.TMNOFLAGS);
+                    Branch branch = new Branch(datasourceId, conn, xaConn, xaRes, xid, forWrite);
+                    txBranches.put(datasourceId, branch);
+                    log.debug("Enlisted XA branch datasource='{}' on tx '{}'", datasourceId, txId);
+                    return conn;
+                } catch (XAException | SQLException | RuntimeException e) {
+                    try {
+                        xaConn.close();
+                    } catch (SQLException ignored) {
+                    }
+                    throw new SQLException("Failed to enlist XA branch for datasource '" + datasourceId + "': " + e.getMessage(), e);
+                }
+            }
+
+            Connection conn = catalog.getConnection(datasourceId);
+            try {
+                if (conn.getAutoCommit()) {
+                    conn.setAutoCommit(false);
+                }
+                Branch branch = new Branch(datasourceId, conn, null, null, null, forWrite);
+                txBranches.put(datasourceId, branch);
+                log.debug("Enlisted JDBC local-tx branch datasource='{}' on tx '{}'", datasourceId, txId);
+                return conn;
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    conn.close();
                 } catch (SQLException ignored) {
                 }
-                throw new SQLException("Failed to enlist XA branch for datasource '" + datasourceId + "': " + e.getMessage(), e);
+                throw e;
             }
-        }
-
-        Connection conn = catalog.getConnection(datasourceId);
-        try {
-            if (conn.getAutoCommit()) {
-                conn.setAutoCommit(false);
-            }
-            Branch branch = new Branch(datasourceId, conn, null, null, null, forWrite);
-            txBranches.put(datasourceId, branch);
-            log.debug("Enlisted JDBC local-tx branch datasource='{}' on tx '{}'", datasourceId, txId);
-            return conn;
-        } catch (SQLException | RuntimeException e) {
-            try {
-                conn.close();
-            } catch (SQLException ignored) {
-            }
-            throw e;
         }
     }
 
@@ -140,102 +147,123 @@ public class TxBranchManager implements AutoCloseable {
     }
 
     public boolean hasBranches(String txId) {
-        Map<String, Branch> branches = activeBranches.get(txId);
-        return branches != null && !branches.isEmpty();
+        if (txId == null || txId.isBlank()) {
+            return false;
+        }
+        synchronized (lockFor(txId)) {
+            Map<String, Branch> branches = activeBranches.get(txId);
+            return branches != null && !branches.isEmpty();
+        }
     }
 
     /**
      * Prepares all enlisted local/XA branches for {@code txId}.
+     * On failure, rolls back all branches of {@code txId} immediately so no connections/locks leak.
      *
      * @return {@code true} if at least one branch has pending writes; {@code false} if read-only / no branches.
      */
-    public synchronized boolean prepare(String txId) {
-        String failure = failedTransactions.get(txId);
-        if (failure != null) {
-            throw new IllegalStateException("Participant aborted for tx '" + txId + "': " + failure);
-        }
-        Map<String, Branch> branches = activeBranches.get(txId);
-        if (branches == null || branches.isEmpty()) {
-            return false;
-        }
-        boolean hasWrites = false;
-        for (Branch branch : branches.values()) {
-            try {
-                if (branch.xaResource != null) {
-                    if (!branch.xaEnded) {
-                        branch.xaResource.end(branch.xid, XAResource.TMSUCCESS);
-                        branch.xaEnded = true;
-                    }
-                    if (!branch.prepared) {
-                        int vote = branch.xaResource.prepare(branch.xid);
-                        branch.prepared = true;
-                        if (vote == XAResource.XA_RDONLY) {
-                            branch.xaReadOnly = true;
-                        } else {
+    public boolean prepare(String txId) {
+        synchronized (lockFor(txId)) {
+            String failure = failedTransactions.get(txId);
+            if (failure != null) {
+                rollbackUnlocked(txId);
+                throw new IllegalStateException("Participant aborted for tx '" + txId + "': " + failure);
+            }
+            Map<String, Branch> branches = activeBranches.get(txId);
+            if (branches == null || branches.isEmpty()) {
+                return false;
+            }
+            boolean hasWrites = false;
+            for (Branch branch : branches.values()) {
+                try {
+                    if (branch.xaResource != null) {
+                        if (!branch.xaEnded) {
+                            branch.xaResource.end(branch.xid, XAResource.TMSUCCESS);
+                            branch.xaEnded = true;
+                        }
+                        if (!branch.prepared) {
+                            int vote = branch.xaResource.prepare(branch.xid);
+                            branch.prepared = true;
+                            if (vote == XAResource.XA_RDONLY) {
+                                branch.xaReadOnly = true;
+                            } else {
+                                hasWrites = true;
+                            }
+                        } else if (!branch.xaReadOnly) {
                             hasWrites = true;
                         }
-                    } else if (!branch.xaReadOnly) {
-                        hasWrites = true;
-                    }
-                } else {
-                    if (branch.connection.isClosed()) {
-                        throw new SQLException("JDBC transaction branch connection closed prematurely for " + branch.datasourceId);
-                    }
-                    branch.prepared = true;
-                    if (branch.writePerformed) {
-                        hasWrites = true;
-                    }
-                }
-            } catch (Exception e) {
-                failedTransactions.put(txId, e.getMessage() == null ? "Prepare failed" : e.getMessage());
-                throw new IllegalStateException(
-                        "2PC prepare failed on datasource '" + branch.datasourceId + "' for tx '" + txId + "': " + e.getMessage(),
-                        e);
-            }
-        }
-        return hasWrites;
-    }
-
-    public synchronized void commit(String txId) {
-        Map<String, Branch> branches = activeBranches.remove(txId);
-        failedTransactions.remove(txId);
-        if (branches == null || branches.isEmpty()) {
-            return;
-        }
-        RuntimeException firstFailure = null;
-        for (Branch branch : branches.values()) {
-            try {
-                if (branch.xaResource != null) {
-                    if (!branch.xaEnded) {
-                        branch.xaResource.end(branch.xid, XAResource.TMSUCCESS);
-                        branch.xaEnded = true;
-                    }
-                    if (!branch.xaReadOnly) {
-                        branch.xaResource.commit(branch.xid, !branch.prepared);
-                    }
-                } else {
-                    if (branch.writePerformed) {
-                        branch.connection.commit();
                     } else {
-                        branch.connection.rollback();
+                        if (branch.connection.isClosed()) {
+                            throw new SQLException("JDBC transaction branch connection closed prematurely for " + branch.datasourceId);
+                        }
+                        branch.prepared = true;
+                        if (branch.writePerformed) {
+                            hasWrites = true;
+                        }
                     }
-                }
-            } catch (Exception e) {
-                if (firstFailure == null) {
-                    firstFailure = new IllegalStateException(
-                            "2PC commit failed on datasource '" + branch.datasourceId + "' for tx '" + txId + "': " + e.getMessage(),
+                } catch (Exception e) {
+                    String msg = e.getMessage() == null ? "Prepare failed" : e.getMessage();
+                    rollbackUnlocked(txId);
+                    failedTransactions.put(txId, msg);
+                    throw new IllegalStateException(
+                            "2PC prepare failed on datasource '" + branch.datasourceId + "' for tx '" + txId + "': " + msg,
                             e);
                 }
-            } finally {
-                closeBranchQuietly(branch);
             }
-        }
-        if (firstFailure != null) {
-            throw firstFailure;
+            return hasWrites;
         }
     }
 
-    public synchronized void rollback(String txId) {
+    public void commit(String txId) {
+        synchronized (lockFor(txId)) {
+            Map<String, Branch> branches = activeBranches.remove(txId);
+            failedTransactions.remove(txId);
+            txLocks.remove(txId);
+            if (branches == null || branches.isEmpty()) {
+                return;
+            }
+            RuntimeException firstFailure = null;
+            for (Branch branch : branches.values()) {
+                try {
+                    if (branch.xaResource != null) {
+                        if (!branch.xaEnded) {
+                            branch.xaResource.end(branch.xid, XAResource.TMSUCCESS);
+                            branch.xaEnded = true;
+                        }
+                        if (!branch.xaReadOnly) {
+                            branch.xaResource.commit(branch.xid, !branch.prepared);
+                        }
+                    } else {
+                        if (branch.writePerformed) {
+                            branch.connection.commit();
+                        } else {
+                            branch.connection.rollback();
+                        }
+                    }
+                } catch (Exception e) {
+                    if (firstFailure == null) {
+                        firstFailure = new IllegalStateException(
+                                "2PC commit failed on datasource '" + branch.datasourceId + "' for tx '" + txId + "': " + e.getMessage(),
+                                e);
+                    }
+                } finally {
+                    closeBranchQuietly(branch);
+                }
+            }
+            if (firstFailure != null) {
+                throw firstFailure;
+            }
+        }
+    }
+
+    public void rollback(String txId) {
+        synchronized (lockFor(txId)) {
+            rollbackUnlocked(txId);
+            txLocks.remove(txId);
+        }
+    }
+
+    private void rollbackUnlocked(String txId) {
         Map<String, Branch> branches = activeBranches.remove(txId);
         failedTransactions.remove(txId);
         if (branches == null || branches.isEmpty()) {
@@ -267,12 +295,13 @@ public class TxBranchManager implements AutoCloseable {
     }
 
     @Override
-    public synchronized void close() {
+    public void close() {
         for (String txId : java.util.List.copyOf(activeBranches.keySet())) {
             rollback(txId);
         }
         activeBranches.clear();
         failedTransactions.clear();
+        txLocks.clear();
     }
 
     private static void closeBranchQuietly(Branch branch) {

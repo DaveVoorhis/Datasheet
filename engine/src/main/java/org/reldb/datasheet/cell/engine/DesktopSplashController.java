@@ -145,7 +145,7 @@ public final class DesktopSplashController implements AutoCloseable {
         }
     }
 
-    private void tickAnimation() {
+    private synchronized void tickAnimation() {
         if (closed.get()) {
             return;
         }
@@ -189,7 +189,7 @@ public final class DesktopSplashController implements AutoCloseable {
     }
 
     @Override
-    public void close() {
+    public synchronized void close() {
         if (!closed.compareAndSet(false, true)) {
             return;
         }

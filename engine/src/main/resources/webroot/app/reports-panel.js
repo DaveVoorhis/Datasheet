@@ -1,4 +1,5 @@
 import { apiJson, fetchTablesForDatasource } from "./api.js";
+import { collectAllDatasources } from "../shared/datasource-meta.js";
 import { closeWorkspacePanel, els, openWorkspacePanel } from "./dom.js";
 import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
 import { state } from "./state.js";
@@ -91,16 +92,18 @@ export async function renderReportViewer(reportSummary, options = {}) {
     }
     const chartCollector = [];
     renderEvaluatedReportIntoElement(els.reportViewerBody, evaluated, chartCollector);
-    await mountChartsIntoContainer(els.reportViewerBody, chartCollector, reportSummary.id);
+    await mountChartsIntoContainer(els.reportViewerBody, chartCollector, reportSummary.id, { authToken: state.authToken });
     return true;
 }
 
 async function downloadReportExportFormat(format) {
     if (state.activeView?.kind !== "report") return;
+    const viewParams = state.activeReportEvaluated?.report?.viewParameters || state.activeView?.meta?.viewParameters || null;
     await downloadReportFile({
         reportId: state.activeView.id,
         format,
         filter: (els.reportFilterInput?.value || "").trim(),
+        viewParams,
         authToken: state.authToken,
         formatApiErrorMessage,
         showBanner
@@ -108,22 +111,10 @@ async function downloadReportExportFormat(format) {
 }
 
 function collectAvailableDatasources() {
-    const info = state.cellInfo || {};
-    const list = [];
-    for (const d of info.datasources || []) list.push({ id: d.id, label: `SQL: ${d.id}` });
-    for (const v of info.derivedDatasources || []) list.push({ id: "views", label: `View: views / ${v.id}`, table: v.id });
-    for (const r of info.restDatasources || []) list.push({ id: `rest:${r.id}`, label: `REST: rest:${r.id}` });
-    for (const d of info.dsDatasources || []) list.push({ id: `ds:${d.id}`, label: `ds://: ds:${d.id}` });
-    for (const p of info.programmaticDatasources || []) list.push({ id: `prog:${p.id}`, label: `Prog: prog:${p.id}` });
-    for (const f of info.fileDatasources || []) list.push({ id: `file:${f.id}`, label: `File: file:${f.id}` });
-    for (const s of info.systemDatasources || []) list.push({ id: s.id, label: `System: ${s.id}` });
-    // Deduplicate by id (views can repeat once)
-    const seen = new Set();
-    return list.filter(item => {
-        const k = item.id.toLowerCase();
-        if (seen.has(k)) return false;
-        seen.add(k);
-        return true;
+    return collectAllDatasources(state.cellInfo, {
+        includeGit: false,
+        includeSystemChildren: false,
+        includeCountsInViewsLabel: true
     });
 }
 
@@ -691,7 +682,7 @@ function renderChartsTab(container, draft) {
             <label class="form-field"><span>X Axis Label</span><input data-f="xAxisLabel" type="text" value="${escapeHtml(ch.xAxisLabel || "")}"></label>
             <label class="form-field"><span>Y Axis Label</span><input data-f="yAxisLabel" type="text" value="${escapeHtml(ch.yAxisLabel || "")}"></label>
             <label class="form-field"><span>Z Axis Label (3D)</span><input data-f="zAxisLabel" type="text" value="${escapeHtml(ch.zAxisLabel || "")}"></label>
-            <label class="form-field"><span>3D Camera Elev / Azim</span><input data-f="cameraPair" type="text" value="${ch.cameraElevation ?? 28}, ${ch.cameraAzimuth ?? 42}"></label>
+            <label class="form-field"><span>3D Camera Elev / Azim</span><input data-f="cameraPair" type="text" value="${escapeHtml(`${ch.cameraElevation ?? 28}, ${ch.cameraAzimuth ?? 42}`)}"></label>
         `;
         grid.querySelectorAll("[data-f]").forEach(el => {
             el.addEventListener("input", () => {
@@ -847,9 +838,12 @@ async function saveReportFromEditor() {
         return;
     }
     const saved = res.data.report;
-    closeWorkspacePanel(els.reportEditorPanel);
-    await loadCellInfo({ autoOpenDefault: false });
-    await openReportView(saved);
+    try {
+        await loadCellInfo({ autoOpenDefault: false });
+        await openReportView(saved);
+    } finally {
+        closeWorkspacePanel(els.reportEditorPanel);
+    }
     showBanner("ok", `Saved report '${saved.id}'.`);
 }
 

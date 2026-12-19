@@ -2,6 +2,8 @@ package org.reldb.datasheet.cell.engine.endpoint;
 
 import lombok.RequiredArgsConstructor;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
+import org.reldb.datasheet.cell.engine.derived.ViewParameterSupport;
+import org.reldb.datasheet.cell.engine.util.SqlReadOnlyGuard;
 import org.reldb.datasheet.cell.sdk.EndpointRequest;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
 import org.reldb.datasheet.cell.sdk.QueryResult;
@@ -10,8 +12,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Executes zero-code declarative {@code SQL} endpoints by resolving named parameters
@@ -20,8 +20,6 @@ import java.util.regex.Pattern;
  */
 @RequiredArgsConstructor
 public class SqlTemplateExecutor {
-
-    private static final Pattern NAMED_PARAM = Pattern.compile("(?<!:):([A-Za-z_][A-Za-z0-9_.]*)");
 
     private final JdbcDataService jdbcDataService;
 
@@ -33,34 +31,46 @@ public class SqlTemplateExecutor {
             return EndpointResponse.error(500, "SQL endpoint missing sqlTemplate: " + def.endpointId());
         }
 
-        StringBuilder compiledSql = new StringBuilder();
         List<Object> boundParams = new ArrayList<>();
-        Matcher matcher = NAMED_PARAM.matcher(def.sqlTemplate());
-        while (matcher.find()) {
-            String paramName = matcher.group(1);
-            Object value = resolveParam(paramName, def, request);
-            boundParams.add(value);
-            matcher.appendReplacement(compiledSql, "?");
+        String finalSql = ViewParameterSupport.scanSql(def.sqlTemplate(), (paramName, start, end) -> {
+            boundParams.add(resolveParam(paramName, def, request));
+            return "?";
+        }, true).trim();
+
+        String keyword = SqlReadOnlyGuard.leadingKeyword(finalSql);
+        boolean isGetOrHead = "GET".equalsIgnoreCase(request.getMethod()) || "HEAD".equalsIgnoreCase(request.getMethod());
+        if (isGetOrHead) {
+            String violation = SqlReadOnlyGuard.checkReadOnly(finalSql);
+            if (violation != null) {
+                return EndpointResponse.error(403, "GET SQL endpoint must be read-only: " + violation);
+            }
         }
-        matcher.appendTail(compiledSql);
+        boolean isQuery = "SELECT".equals(keyword) || "WITH".equals(keyword)
+                || "VALUES".equals(keyword) || "EXPLAIN".equals(keyword)
+                || "SHOW".equals(keyword) || "DESCRIBE".equals(keyword) || "DESC".equals(keyword)
+                || ("PRAGMA".equals(keyword) && SqlReadOnlyGuard.isReadOnly(finalSql));
+        if ("WITH".equals(keyword) && !SqlReadOnlyGuard.isReadOnly(finalSql)) {
+            isQuery = false;
+        }
 
-        String finalSql = compiledSql.toString().trim();
-        String upper = finalSql.toUpperCase();
-        boolean isQuery = upper.startsWith("SELECT") || upper.startsWith("WITH") || upper.startsWith("PRAGMA");
-
+        String txId = request.getTransactionId();
         try {
             if (isQuery) {
-                QueryResult result = jdbcDataService.executeQuery(def.datasourceId(), finalSql, boundParams.toArray());
+                QueryResult result = jdbcDataService.executeQueryWithTx(
+                        def.datasourceId(), finalSql, txId, boundParams.toArray());
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("columns", result.getColumns());
                 payload.put("rows", result.getRows());
                 payload.put("count", result.rowCount());
                 return EndpointResponse.ok(payload);
             } else {
-                int affected = jdbcDataService.executeUpdate(def.datasourceId(), finalSql, boundParams.toArray());
+                int affected = jdbcDataService.executeUpdateWithTx(
+                        def.datasourceId(), finalSql, txId, boundParams.toArray());
                 int status = "POST".equalsIgnoreCase(request.getMethod()) ? 201 : 200;
                 return EndpointResponse.status(status, Map.of("affected", affected));
             }
+        } catch (SecurityException se) {
+            return EndpointResponse.error(403, se.getMessage());
         } catch (Exception e) {
             return EndpointResponse.error(400, "SQL endpoint execution failed: " + e.getMessage());
         }
@@ -71,13 +81,12 @@ public class SqlTemplateExecutor {
             return List.of();
         }
         List<String> names = new ArrayList<>();
-        Matcher matcher = NAMED_PARAM.matcher(sqlTemplate);
-        while (matcher.find()) {
-            String name = matcher.group(1);
+        ViewParameterSupport.scanSql(sqlTemplate, (name, start, end) -> {
             if (!names.contains(name)) {
                 names.add(name);
             }
-        }
+            return null;
+        }, true);
         return names;
     }
 
@@ -128,14 +137,15 @@ public class SqlTemplateExecutor {
             return null;
         }
         String trimmed = raw.trim();
-        if (trimmed.matches("-?\\d+")) {
+        // Preserve identifiers/codes with leading zeros (e.g., "00123", zip codes).
+        if (trimmed.matches("-?(0|[1-9]\\d*)")) {
             try {
                 return Long.parseLong(trimmed);
             } catch (NumberFormatException ignored) {
                 return trimmed;
             }
         }
-        if (trimmed.matches("-?\\d+\\.\\d+")) {
+        if (trimmed.matches("-?(0|[1-9]\\d*)\\.\\d+")) {
             try {
                 return Double.parseDouble(trimmed);
             } catch (NumberFormatException ignored) {

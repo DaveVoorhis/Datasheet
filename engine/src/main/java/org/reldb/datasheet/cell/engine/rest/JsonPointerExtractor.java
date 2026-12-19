@@ -39,7 +39,8 @@ public final class JsonPointerExtractor {
                     return null;
                 }
             } else {
-                current = current.get(segment);
+                String unescaped = segment.replace("~1", "/").replace("~0", "~");
+                current = current.get(unescaped);
             }
         }
         return current;

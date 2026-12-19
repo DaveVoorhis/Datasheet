@@ -22,6 +22,7 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -33,6 +34,11 @@ import java.util.Optional;
  * communicates transparently with the host Cell Engine over HTTP(S).</p>
  */
 public class RestCellContext implements CellContext {
+
+    private static final HttpClient SHARED_HTTP_CLIENT = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(5))
+            .build();
+    private static final ObjectMapper SHARED_OBJECT_MAPPER = new ObjectMapper().registerModule(new JavaTimeModule());
 
     @Getter
     private final String cellId;
@@ -50,13 +56,11 @@ public class RestCellContext implements CellContext {
 
     public RestCellContext(String cellId, String cellApiBaseUrl, String defaultDatasourceId, String authToken) {
         this.cellId = Objects.requireNonNull(cellId, "cellId must not be null");
-        this.cellApiBaseUrl = stripTrailingSlash(Objects.requireNonNull(cellApiBaseUrl, "cellApiBaseUrl must not be null"));
+        this.cellApiBaseUrl = stripTrailingSlashes(Objects.requireNonNull(cellApiBaseUrl, "cellApiBaseUrl must not be null"));
         this.defaultDatasourceId = defaultDatasourceId;
         this.authToken = (authToken == null || authToken.isBlank()) ? null : authToken.trim();
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
-                .build();
-        this.objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
+        this.httpClient = SHARED_HTTP_CLIENT;
+        this.objectMapper = SHARED_OBJECT_MAPPER;
     }
 
     public void setAuthToken(String authToken) {
@@ -255,7 +259,7 @@ public class RestCellContext implements CellContext {
     public CellResponse callEndpoint(String method, String cellUri, Map<String, String> queryParams, Object payload) {
         try {
             Map<String, Object> body = new LinkedHashMap<>();
-            body.put("method", method == null ? "GET" : method.toUpperCase());
+            body.put("method", method == null ? "GET" : method.toUpperCase(Locale.ROOT));
             body.put("cellUri", cellUri);
             if (queryParams != null && !queryParams.isEmpty()) {
                 body.put("queryParams", queryParams);
@@ -318,9 +322,7 @@ public class RestCellContext implements CellContext {
                 req.method(method, HttpRequest.BodyPublishers.noBody());
             }
             HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
-            Map<String, Object> parsed = (response.body() == null || response.body().isBlank())
-                    ? Collections.emptyMap()
-                    : objectMapper.readValue(response.body(), new TypeReference<>() {});
+            Map<String, Object> parsed = parseJsonMapOrEmpty(response.body());
             if (response.statusCode() == 422 || "REJECTED".equalsIgnoreCase(String.valueOf(parsed.get("status")))) {
                 String reason = parsed.get("reason") != null ? String.valueOf(parsed.get("reason")) : response.body();
                 return ActionResponse.reject(reason);
@@ -335,6 +337,18 @@ public class RestCellContext implements CellContext {
                 Thread.currentThread().interrupt();
             }
             return ActionResponse.reject("Failed executing guarded mutation via Cell API: " + e.getMessage());
+        }
+    }
+
+    private Map<String, Object> parseJsonMapOrEmpty(String body) {
+        if (body == null || body.isBlank()) {
+            return Collections.emptyMap();
+        }
+        try {
+            Map<String, Object> parsed = objectMapper.readValue(body, new TypeReference<>() {});
+            return parsed == null ? Collections.emptyMap() : parsed;
+        } catch (Exception ignored) {
+            return Collections.emptyMap();
         }
     }
 
@@ -383,7 +397,7 @@ public class RestCellContext implements CellContext {
     }
 
     private static boolean isRestDatasource(String datasourceId) {
-        return datasourceId != null && datasourceId.toLowerCase().startsWith("rest:");
+        return datasourceId != null && datasourceId.toLowerCase(Locale.ROOT).startsWith("rest:");
     }
 
     private static String stripRestPrefix(String datasourceId) {
@@ -391,7 +405,7 @@ public class RestCellContext implements CellContext {
     }
 
     private static boolean isExternalDsDatasource(String datasourceId) {
-        return datasourceId != null && datasourceId.toLowerCase().startsWith("ds:");
+        return datasourceId != null && datasourceId.toLowerCase(Locale.ROOT).startsWith("ds:");
     }
 
     private static String stripDsPrefix(String datasourceId) {
@@ -399,7 +413,7 @@ public class RestCellContext implements CellContext {
     }
 
     private static boolean isProgrammaticDatasource(String datasourceId) {
-        return datasourceId != null && datasourceId.toLowerCase().startsWith("prog:");
+        return datasourceId != null && datasourceId.toLowerCase(Locale.ROOT).startsWith("prog:");
     }
 
     private static String stripProgPrefix(String datasourceId) {
@@ -407,7 +421,7 @@ public class RestCellContext implements CellContext {
     }
 
     private static boolean isFileDatasource(String datasourceId) {
-        return datasourceId != null && datasourceId.toLowerCase().startsWith("file:");
+        return datasourceId != null && datasourceId.toLowerCase(Locale.ROOT).startsWith("file:");
     }
 
     private static String stripFilePrefix(String datasourceId) {
@@ -418,11 +432,16 @@ public class RestCellContext implements CellContext {
         return datasourceId != null && "views".equalsIgnoreCase(datasourceId.trim());
     }
 
-    private static String stripTrailingSlash(String url) {
-        return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
+    private static String stripTrailingSlashes(String url) {
+        int end = url.length();
+        while (end > 0 && url.charAt(end - 1) == '/') {
+            end--;
+        }
+        return end == url.length() ? url : url.substring(0, end);
     }
 
     private static String encode(String value) {
-        return URLEncoder.encode(value, StandardCharsets.UTF_8);
+        return URLEncoder.encode(Objects.requireNonNullElse(value, ""), StandardCharsets.UTF_8)
+                .replace("+", "%20");
     }
 }

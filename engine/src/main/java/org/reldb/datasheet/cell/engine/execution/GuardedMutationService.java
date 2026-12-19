@@ -20,6 +20,7 @@ import org.reldb.datasheet.cell.sdk.TriggerEvent;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -31,6 +32,9 @@ import java.util.UUID;
  */
 @RequiredArgsConstructor
 public class GuardedMutationService {
+
+    private static final int MAX_HOOK_DEPTH = 8;
+    private static final ThreadLocal<Integer> HOOK_DEPTH = ThreadLocal.withInitial(() -> 0);
 
     public record MutationResult(
             boolean approved,
@@ -117,8 +121,14 @@ public class GuardedMutationService {
             effective = new LinkedHashMap<>(typeOutcome.normalizedValues());
         }
 
+        // Run table-level hooks (columnName == null) once per row mutation.
+        ActionResponse tableVerdict = runTableLevelHooks(
+                TriggerEvent.EventType.INSERT, datasourceId, tableName, null, effective, txId);
+        if (tableVerdict.isRejected()) {
+            return MutationResult.rejected(null, tableVerdict.getReason());
+        }
         for (Map.Entry<String, Object> entry : List.copyOf(effective.entrySet())) {
-            ActionResponse verdict = runHooks(
+            ActionResponse verdict = runColumnOnlyHooks(
                     TriggerEvent.EventType.INSERT, datasourceId, tableName, null,
                     entry.getKey(), null, entry.getValue(), effective, txId);
             if (verdict.isRejected()) {
@@ -170,12 +180,17 @@ public class GuardedMutationService {
         }
         Map<String, Object> approvedUpdates = new LinkedHashMap<>();
 
+        ActionResponse tableVerdict = runTableLevelHooks(
+                TriggerEvent.EventType.UPDATE, datasourceId, tableName, pk, existingRow, txId);
+        if (tableVerdict.isRejected()) {
+            return MutationResult.rejected(null, tableVerdict.getReason());
+        }
         for (Map.Entry<String, Object> entry : candidateUpdates.entrySet()) {
             String col = entry.getKey();
             Object oldVal = findCaseInsensitive(existingRow, col);
             Object newVal = entry.getValue();
 
-            ActionResponse verdict = runHooks(
+            ActionResponse verdict = runColumnOnlyHooks(
                     TriggerEvent.EventType.UPDATE, datasourceId, tableName, pk,
                     col, oldVal, newVal, existingRow, txId);
             if (verdict.isRejected()) {
@@ -186,6 +201,9 @@ public class GuardedMutationService {
 
         try {
             int affected = provider.updateRow(datasourceId, tableName, pk, approvedUpdates, methodOverride, txId);
+            if (affected == 0) {
+                return MutationResult.notFound("Row not found for primary key: " + pk);
+            }
             Map<String, Object> updatedRow = (txId != null && !txId.isBlank())
                     ? mergeRow(existingRow, approvedUpdates)
                     : provider.findByPrimaryKey(datasourceId, tableName, pk)
@@ -223,6 +241,9 @@ public class GuardedMutationService {
         }
         try {
             int deleted = provider.deleteRow(datasourceId, tableName, pk, txId);
+            if (deleted == 0) {
+                return MutationResult.notFound("Row not found for primary key: " + pk);
+            }
             if (eventBus != null && (txId == null || txId.isBlank())) {
                 eventBus.publish("ROW_DELETED", datasourceId, tableName, pk, existingOpt.get(), null);
             }
@@ -230,6 +251,35 @@ public class GuardedMutationService {
         } catch (RemoteRejectionException ex) {
             return MutationResult.rejected(ex.getRejectedColumn(), ex.getReason());
         }
+    }
+
+    private ActionResponse runTableLevelHooks(
+            TriggerEvent.EventType type,
+            String datasourceId,
+            String tableName,
+            String rowKey,
+            Map<String, Object> row,
+            String txId) {
+        List<PluginHook> tableHooks = findMatchingHooks(datasourceId, tableName, null).stream()
+                .filter(h -> h.columnName() == null || h.columnName().isBlank())
+                .toList();
+        return executeHookList(tableHooks, type, datasourceId, tableName, rowKey, null, null, null, row, txId);
+    }
+
+    private ActionResponse runColumnOnlyHooks(
+            TriggerEvent.EventType type,
+            String datasourceId,
+            String tableName,
+            String rowKey,
+            String columnName,
+            Object oldValue,
+            Object newValue,
+            Map<String, Object> row,
+            String txId) {
+        List<PluginHook> colHooks = findMatchingHooks(datasourceId, tableName, columnName).stream()
+                .filter(h -> h.columnName() != null && !h.columnName().isBlank())
+                .toList();
+        return executeHookList(colHooks, type, datasourceId, tableName, rowKey, columnName, oldValue, newValue, row, txId);
     }
 
     public ActionResponse runHooks(
@@ -242,48 +292,82 @@ public class GuardedMutationService {
             Object newValue,
             Map<String, Object> row,
             String txId) {
-        List<PluginHook> matching = findMatchingHooks(datasourceId, tableName, columnName);
+        return executeHookList(
+                findMatchingHooks(datasourceId, tableName, columnName),
+                type, datasourceId, tableName, rowKey, columnName, oldValue, newValue, row, txId);
+    }
+
+    private ActionResponse executeHookList(
+            List<PluginHook> matching,
+            TriggerEvent.EventType type,
+            String datasourceId,
+            String tableName,
+            String rowKey,
+            String columnName,
+            Object oldValue,
+            Object newValue,
+            Map<String, Object> row,
+            String txId) {
         if (matching.isEmpty()) {
             return ActionResponse.approve();
         }
-        Object currentValue = newValue;
-        boolean modified = false;
-        CellContext cellContext = createContext(datasourceId, txId);
+        int depth = HOOK_DEPTH.get();
+        if (depth >= MAX_HOOK_DEPTH) {
+            return ActionResponse.reject("Maximum plugin hook recursion depth (" + MAX_HOOK_DEPTH + ") exceeded");
+        }
+        HOOK_DEPTH.set(depth + 1);
+        try {
+            Object currentValue = newValue;
+            boolean modified = false;
+            CellContext cellContext = createContext(datasourceId, txId);
 
-        for (PluginHook hook : matching) {
-            TriggerEvent event = TriggerEvent.builder()
-                    .eventType(type)
-                    .datasourceId(datasourceId)
-                    .tableName(tableName)
-                    .rowKey(rowKey)
-                    .columnName(columnName)
-                    .oldValue(oldValue)
-                    .newValue(currentValue)
-                    .row(row)
-                    .transactionId(txId)
-                    .build();
-            ActionResponse response = logicExecutor.executeHook(hook, event, cellContext);
-            if (response.isRejected()) {
-                return response;
+            for (PluginHook hook : matching) {
+                TriggerEvent event = TriggerEvent.builder()
+                        .eventType(type)
+                        .datasourceId(datasourceId)
+                        .tableName(tableName)
+                        .rowKey(rowKey)
+                        .columnName(columnName)
+                        .oldValue(oldValue)
+                        .newValue(currentValue)
+                        .row(row)
+                        .transactionId(txId)
+                        .build();
+                ActionResponse response = logicExecutor.executeHook(hook, event, cellContext);
+                if (response == null) {
+                    continue;
+                }
+                if (response.isRejected()) {
+                    return response;
+                }
+                if (response.isModified()) {
+                    currentValue = response.getModifiedValue();
+                    modified = true;
+                }
             }
-            if (response.isModified()) {
-                currentValue = response.getModifiedValue();
-                modified = true;
+            return modified ? ActionResponse.modify(currentValue) : ActionResponse.approve();
+        } finally {
+            if (depth == 0) {
+                HOOK_DEPTH.remove();
+            } else {
+                HOOK_DEPTH.set(depth);
             }
         }
-        return modified ? ActionResponse.modify(currentValue) : ActionResponse.approve();
     }
 
     private List<PluginHook> findMatchingHooks(String datasourceId, String tableName, String columnName) {
         List<PluginHook> matching = new ArrayList<>(hookRegistry.findMatching(datasourceId, tableName, columnName));
         // For external REST, external ds://, or programmatic datasources, match hooks registered either with prefix or bare id
         String bare = null;
-        if (datasourceId != null && datasourceId.toLowerCase().startsWith("rest:")) {
-            bare = datasourceId.substring("rest:".length());
-        } else if (datasourceId != null && datasourceId.toLowerCase().startsWith("ds:")) {
-            bare = datasourceId.substring("ds:".length());
-        } else if (datasourceId != null && datasourceId.toLowerCase().startsWith("prog:")) {
-            bare = datasourceId.substring("prog:".length());
+        if (datasourceId != null) {
+            String lower = datasourceId.toLowerCase(Locale.ROOT);
+            if (lower.startsWith("rest:")) {
+                bare = datasourceId.substring("rest:".length());
+            } else if (lower.startsWith("ds:")) {
+                bare = datasourceId.substring("ds:".length());
+            } else if (lower.startsWith("prog:")) {
+                bare = datasourceId.substring("prog:".length());
+            }
         }
         if (bare != null && !bare.isBlank()) {
             for (PluginHook hook : hookRegistry.findMatching(bare, tableName, columnName)) {

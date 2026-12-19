@@ -4,11 +4,13 @@
  * REST/HTTP-backed CellContext membrane client for JavaScript Cell Logic plugins (ds-runtime-js).
  */
 class RestCellContext {
-    constructor(cellId, cellApiBaseUrl, defaultDatasourceId = null, authToken = null) {
+    constructor(cellId, cellApiBaseUrl, defaultDatasourceId = null, authToken = undefined) {
         this.cellId = cellId;
         this.cellApiBaseUrl = String(cellApiBaseUrl).replace(/\/+$/, "");
         this.defaultDatasourceId = defaultDatasourceId;
-        this.authToken = authToken || process.env.DATASHEET_AUTH_TOKEN || null;
+        this.authToken = authToken === undefined
+            ? (process.env.DATASHEET_AUTH_TOKEN || null)
+            : (authToken || null);
         this.activeTransactionId = null;
     }
 
@@ -174,7 +176,7 @@ class RestCellContext {
         if (this.authToken) {
             headers.Authorization = `Bearer ${this.authToken}`;
         }
-        const opts = { method, headers };
+        const opts = { method, headers, signal: AbortSignal.timeout(15000) };
         if (payload !== null && payload !== undefined) {
             headers["Content-Type"] = "application/json";
             opts.body = JSON.stringify(payload);

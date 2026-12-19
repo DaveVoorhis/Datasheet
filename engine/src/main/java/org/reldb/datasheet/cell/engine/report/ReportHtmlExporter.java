@@ -3,6 +3,7 @@ package org.reldb.datasheet.cell.engine.report;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
+import org.reldb.datasheet.cell.engine.util.HtmlXmlEscaper;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -36,6 +37,8 @@ public final class ReportHtmlExporter {
     private static final Pattern DUPLICATE_SEPARATOR_PATTERN = Pattern.compile("\\s*([·|—–/\\-])\\s*\\1\\s*");
     private static final Pattern EDGE_SEPARATOR_PATTERN = Pattern.compile("^[\\s·|—–\\-/:,]+|[\\s·|—–\\-/:,]+$");
     private static final Pattern MULTI_SPACE_PATTERN = Pattern.compile("\\s{2,}");
+    private static volatile String cachedPlotlyScript;
+    private static volatile boolean plotlyScriptLoaded;
 
     public static byte[] renderHtmlBytes(
             EvaluatedReport evaluated,
@@ -50,11 +53,11 @@ public final class ReportHtmlExporter {
             boolean interactive,
             boolean embedPlotlyScript,
             String plotlyScriptUrl) throws IOException {
-        return renderHtml(evaluated, interactive, embedPlotlyScript, plotlyScriptUrl, PageTokenMode.OMIT);
+        return renderHtml(evaluated, interactive, embedPlotlyScript, plotlyScriptUrl, PageTokenMode.OMIT, null);
     }
 
-    static String renderWordHtml(EvaluatedReport evaluated) throws IOException {
-        return renderHtml(evaluated, false, false, null, PageTokenMode.WORD_MHTML);
+    static String renderWordHtml(EvaluatedReport evaluated, Map<String, byte[]> renderedChartSink) throws IOException {
+        return renderHtml(evaluated, false, false, null, PageTokenMode.WORD_MHTML, renderedChartSink);
     }
 
     private static String renderHtml(
@@ -62,13 +65,15 @@ public final class ReportHtmlExporter {
             boolean interactive,
             boolean embedPlotlyScript,
             String plotlyScriptUrl,
-            PageTokenMode tokenMode) throws IOException {
+            PageTokenMode tokenMode,
+            Map<String, byte[]> renderedChartSink) throws IOException {
         StringBuilder sb = new StringBuilder(16_384);
         ReportDefinition def = evaluated.report();
         ReportPageSetup ps = def.pageSetup() == null ? ReportPageSetup.defaults() : def.pageSetup();
-        String accent = ps.effectiveAccentColor();
+        String accent = HtmlXmlEscaper.sanitizeHexColor(ps.effectiveAccentColor(), "#1d4ed8");
         String fontStack = resolveCssFontStack(ps.effectiveFontFamily());
         boolean hasCharts = !evaluated.charts().isEmpty();
+        boolean darkThemeCharts = Boolean.TRUE.equals(def.properties().get("darkThemeCharts"));
 
         sb.append("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n");
         sb.append("<meta charset=\"UTF-8\"/>\n");
@@ -92,6 +97,12 @@ public final class ReportHtmlExporter {
 
         appendHeaderBandHtml(sb, evaluated.resolvedHeader(), false, tokenMode);
 
+        if (evaluated.truncated()) {
+            sb.append("<div class=\"rpt-truncation-notice\">Showing the first ")
+                    .append(evaluated.totalRowCount())
+                    .append(" records (dataset exceeded report row limit).</div>\n");
+        }
+
         if (evaluated.summaryBar() != null && evaluated.summaryBar().enabled()
                 && ("TOP".equalsIgnoreCase(evaluated.summaryBar().position())
                 || "BOTH".equalsIgnoreCase(evaluated.summaryBar().position()))) {
@@ -99,7 +110,7 @@ public final class ReportHtmlExporter {
         }
 
         for (EvaluatedReport.EvaluatedSection sec : evaluated.sections()) {
-            appendSectionHtml(sb, evaluated, sec, interactive, false);
+            appendSectionHtml(sb, evaluated, sec, interactive, false, darkThemeCharts, renderedChartSink);
         }
 
         if (evaluated.summaryBar() != null && evaluated.summaryBar().enabled()
@@ -140,8 +151,9 @@ public final class ReportHtmlExporter {
         StringBuilder sb = new StringBuilder(16_384);
         ReportDefinition def = evaluated.report();
         ReportPageSetup ps = def.pageSetup() == null ? ReportPageSetup.defaults() : def.pageSetup();
-        String accent = ps.effectiveAccentColor();
+        String accent = HtmlXmlEscaper.sanitizeHexColor(ps.effectiveAccentColor(), "#1d4ed8");
         String fontStack = resolvePrintFontStack(ps.effectiveFontFamily());
+        boolean darkThemeCharts = Boolean.TRUE.equals(def.properties().get("darkThemeCharts"));
 
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         sb.append("<html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head>\n");
@@ -156,6 +168,12 @@ public final class ReportHtmlExporter {
         appendHeaderBandHtml(sb, evaluated.resolvedHeader(), true, PageTokenMode.PRINT_CSS);
         appendFooterBandHtml(sb, evaluated.resolvedFooter(), true, PageTokenMode.PRINT_CSS);
 
+        if (evaluated.truncated()) {
+            sb.append("<div class=\"rpt-truncation-notice\">Showing the first ")
+                    .append(evaluated.totalRowCount())
+                    .append(" records (dataset exceeded report row limit).</div>\n");
+        }
+
         if (evaluated.summaryBar() != null && evaluated.summaryBar().enabled()
                 && ("TOP".equalsIgnoreCase(evaluated.summaryBar().position())
                 || "BOTH".equalsIgnoreCase(evaluated.summaryBar().position()))) {
@@ -163,7 +181,7 @@ public final class ReportHtmlExporter {
         }
 
         for (EvaluatedReport.EvaluatedSection sec : evaluated.sections()) {
-            appendSectionHtml(sb, evaluated, sec, false, true);
+            appendSectionHtml(sb, evaluated, sec, false, true, darkThemeCharts, null);
         }
 
         if (evaluated.summaryBar() != null && evaluated.summaryBar().enabled()
@@ -177,13 +195,20 @@ public final class ReportHtmlExporter {
     }
 
     public static String loadBundledPlotlyScript() {
-        try (InputStream is = ReportHtmlExporter.class.getClassLoader().getResourceAsStream(PLOTLY_WEBJAR_RESOURCE)) {
-            if (is == null) {
-                return null;
+        if (plotlyScriptLoaded) {
+            return cachedPlotlyScript;
+        }
+        synchronized (ReportHtmlExporter.class) {
+            if (plotlyScriptLoaded) {
+                return cachedPlotlyScript;
             }
-            return new String(is.readAllBytes(), StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            return null;
+            try (InputStream is = ReportHtmlExporter.class.getClassLoader().getResourceAsStream(PLOTLY_WEBJAR_RESOURCE)) {
+                cachedPlotlyScript = (is == null) ? null : new String(is.readAllBytes(), StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                cachedPlotlyScript = null;
+            }
+            plotlyScriptLoaded = true;
+            return cachedPlotlyScript;
         }
     }
 
@@ -208,7 +233,11 @@ public final class ReportHtmlExporter {
             sb.append("<td class=\"rpt-band-left\">").append(left).append("</td>");
             sb.append("<td class=\"rpt-band-center\">").append(center).append("</td>");
             sb.append("<td class=\"rpt-band-right\">").append(right).append("</td>");
-            sb.append("</tr></table></div>\n");
+            sb.append("</tr></table>");
+            if (hdr.richContentHtml() != null && !hdr.richContentHtml().isBlank()) {
+                sb.append("<div class=\"rpt-band-rich\">").append(hdr.richContentHtml()).append("</div>");
+            }
+            sb.append("</div>\n");
             return;
         }
         if (left.isEmpty() && center.isEmpty() && right.isEmpty()
@@ -246,7 +275,11 @@ public final class ReportHtmlExporter {
             sb.append("<td class=\"rpt-band-left\">").append(left).append("</td>");
             sb.append("<td class=\"rpt-band-center\">").append(center).append("</td>");
             sb.append("<td class=\"rpt-band-right\">").append(right).append("</td>");
-            sb.append("</tr></table></div>\n");
+            sb.append("</tr></table>");
+            if (ftr.richContentHtml() != null && !ftr.richContentHtml().isBlank()) {
+                sb.append("<div class=\"rpt-band-rich\">").append(ftr.richContentHtml()).append("</div>");
+            }
+            sb.append("</div>\n");
             return;
         }
         if (left.isEmpty() && center.isEmpty() && right.isEmpty()
@@ -270,7 +303,9 @@ public final class ReportHtmlExporter {
             EvaluatedReport evaluated,
             EvaluatedReport.EvaluatedSection evalSec,
             boolean interactive,
-            boolean printMode) throws IOException {
+            boolean printMode,
+            boolean darkThemeCharts,
+            Map<String, byte[]> renderedChartSink) throws IOException {
         ReportSection sec = evalSec.section();
         if (sec.isPageBreakBefore() || sec.sectionType() == ReportSectionType.PAGE_BREAK) {
             sb.append("<div class=\"rpt-page-break\"></div>\n");
@@ -321,7 +356,7 @@ public final class ReportHtmlExporter {
             }
             case CHART -> {
                 appendSectionHeading(sb, evalSec);
-                appendChartsGridHtml(sb, evalSec.charts(), interactive, printMode);
+                appendChartsGridHtml(sb, evalSec.charts(), interactive, printMode, darkThemeCharts, renderedChartSink);
             }
             default -> { }
         }
@@ -360,8 +395,9 @@ public final class ReportHtmlExporter {
                 sb.append("<td class=\"rpt-kpi-cell\" style=\"width: ").append(cellPct).append("%;\">");
                 if (idx < metrics.size()) {
                     EvaluatedReport.EvaluatedMetric m = metrics.get(idx);
-                    String borderStyle = m.accentColor() != null && !m.accentColor().isBlank()
-                            ? " style=\"border-top-color: " + esc(m.accentColor()) + ";\""
+                    String safeAccent = HtmlXmlEscaper.sanitizeHexColor(m.accentColor(), null);
+                    String borderStyle = safeAccent != null
+                            ? " style=\"border-top-color: " + esc(safeAccent) + ";\""
                             : "";
                     sb.append("<div class=\"rpt-kpi-card\"").append(borderStyle).append(">");
                     sb.append("<div class=\"rpt-kpi-label\">").append(esc(m.label())).append("</div>");
@@ -408,8 +444,9 @@ public final class ReportHtmlExporter {
         sb.append("<div class=\"").append(groupCls).append("\">\n");
 
         if (bp.isShowGroupHeader()) {
-            String bgStyle = bp.backgroundColor() != null && !bp.backgroundColor().isBlank()
-                    ? " style=\"background-color: " + esc(bp.backgroundColor()) + ";\""
+            String safeBg = HtmlXmlEscaper.sanitizeHexColor(bp.backgroundColor(), null);
+            String bgStyle = safeBg != null
+                    ? " style=\"background-color: " + esc(safeBg) + ";\""
                     : "";
             sb.append("<div class=\"rpt-group-header\"").append(bgStyle).append(">");
             sb.append("<table class=\"rpt-bar-layout\"><tr>");
@@ -525,8 +562,9 @@ public final class ReportHtmlExporter {
     }
 
     private static void appendSummaryBarHtml(StringBuilder sb, EvaluatedReport.EvaluatedSummaryBar bar) {
-        String style = bar.backgroundColor() != null && !bar.backgroundColor().isBlank()
-                ? " style=\"background-color: " + esc(bar.backgroundColor()) + ";\""
+        String safeBg = HtmlXmlEscaper.sanitizeHexColor(bar.backgroundColor(), null);
+        String style = safeBg != null
+                ? " style=\"background-color: " + esc(safeBg) + ";\""
                 : "";
         sb.append("<div class=\"rpt-summary-bar\"").append(style).append(">");
         sb.append("<div class=\"rpt-summary-bar-title\">").append(esc(bar.label())).append("</div>");
@@ -546,26 +584,28 @@ public final class ReportHtmlExporter {
             StringBuilder sb,
             List<EvaluatedReport.EvaluatedChart> charts,
             boolean interactive,
-            boolean printMode) throws IOException {
+            boolean printMode,
+            boolean darkThemeCharts,
+            Map<String, byte[]> renderedChartSink) throws IOException {
         if (charts == null || charts.isEmpty()) {
             return;
         }
         if (charts.size() == 1) {
             sb.append("<table class=\"rpt-chart-row\"><tr>");
             sb.append("<td class=\"rpt-chart-cell\" style=\"width: 100%;\">");
-            appendSingleChartCardHtml(sb, charts.getFirst(), interactive, printMode);
+            appendSingleChartCardHtml(sb, charts.getFirst(), interactive, printMode, darkThemeCharts, renderedChartSink);
             sb.append("</td></tr></table>\n");
             return;
         }
         for (int i = 0; i < charts.size(); i += 2) {
             sb.append("<table class=\"rpt-chart-row\"><tr>");
             sb.append("<td class=\"rpt-chart-cell\" style=\"width: 49%;\">");
-            appendSingleChartCardHtml(sb, charts.get(i), interactive, printMode);
+            appendSingleChartCardHtml(sb, charts.get(i), interactive, printMode, darkThemeCharts, renderedChartSink);
             sb.append("</td>");
             sb.append("<td class=\"rpt-chart-gap\" style=\"width: 2%;\"></td>");
             sb.append("<td class=\"rpt-chart-cell\" style=\"width: 49%;\">");
             if (i + 1 < charts.size()) {
-                appendSingleChartCardHtml(sb, charts.get(i + 1), interactive, printMode);
+                appendSingleChartCardHtml(sb, charts.get(i + 1), interactive, printMode, darkThemeCharts, renderedChartSink);
             }
             sb.append("</td></tr></table>\n");
         }
@@ -575,8 +615,16 @@ public final class ReportHtmlExporter {
             StringBuilder sb,
             EvaluatedReport.EvaluatedChart ch,
             boolean interactive,
-            boolean printMode) throws IOException {
-        byte[] png = ReportChartRenderer.renderPng(ch, false);
+            boolean printMode,
+            boolean darkThemeCharts,
+            Map<String, byte[]> renderedChartSink) throws IOException {
+        String chartId = ch.chart().id();
+        byte[] png = (renderedChartSink != null && renderedChartSink.containsKey(chartId))
+                ? renderedChartSink.get(chartId)
+                : ReportChartRenderer.renderPng(ch, darkThemeCharts && !printMode);
+        if (renderedChartSink != null) {
+            renderedChartSink.putIfAbsent(chartId, png);
+        }
         String b64 = Base64.getEncoder().encodeToString(png);
         sb.append("<div class=\"rpt-chart-card\">");
         if (interactive && !printMode) {
@@ -694,6 +742,7 @@ public final class ReportHtmlExporter {
         css.append(".rpt-page-break { page-break-before: always; }\n");
         css.append(".rpt-section-divider { border: none; border-top: 2px solid #cbd5e1; margin: 16px 0; }\n");
         css.append(".rpt-empty { color: #64748b; font-style: italic; }\n");
+        css.append(".rpt-truncation-notice { background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; border-radius: 6px; padding: 6px 10px; margin: 0 0 12px 0; font-size: 90%; }\n");
         if (!printMode) {
             css.append("@media print { body { background: #fff; padding: 0; } .rpt-sheet { border: none; box-shadow: none; padding: 0; max-width: none; } .rpt-plotly-chart { display: none !important; } .rpt-chart-fallback-img { display: block !important; } }\n");
         }
@@ -742,11 +791,13 @@ public final class ReportHtmlExporter {
 
     private static String buildBandInlineStyle(String bg, String fg) {
         StringBuilder s = new StringBuilder();
-        if (bg != null && !bg.isBlank()) {
-            s.append("background-color: ").append(esc(bg)).append("; padding: 6px 10px;");
+        String safeBg = HtmlXmlEscaper.sanitizeHexColor(bg, null);
+        if (safeBg != null) {
+            s.append("background-color: ").append(esc(safeBg)).append("; padding: 6px 10px;");
         }
-        if (fg != null && !fg.isBlank()) {
-            s.append("color: ").append(esc(fg)).append(";");
+        String safeFg = HtmlXmlEscaper.sanitizeHexColor(fg, null);
+        if (safeFg != null) {
+            s.append("color: ").append(esc(safeFg)).append(";");
         }
         return s.isEmpty() ? "" : " style=\"" + s + "\"";
     }

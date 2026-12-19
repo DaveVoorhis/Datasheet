@@ -1,9 +1,8 @@
 package org.reldb.datasheet.cell.engine.resource;
 
 import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
+import org.reldb.datasheet.cell.engine.util.UrlPathSupport;
 
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -188,7 +187,7 @@ enum RemoteTargetKind {
     }
 
     static String encode(String value) {
-        return URLEncoder.encode(value, StandardCharsets.UTF_8);
+        return UrlPathSupport.encodePathSegment(value);
     }
 
     static String encodePathSegments(String path) {

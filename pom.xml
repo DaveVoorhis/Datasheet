@@ -47,6 +47,7 @@
         <plotly-webjar.version>4.3.1</plotly-webjar.version>
         <log4j-api.version>2.25.5</log4j-api.version>
         <sqlite-jdbc.version>3.49.1.0</sqlite-jdbc.version>
+        <h2.version>2.5.252</h2.version>
         <slf4j.version>2.0.17</slf4j.version>
         <logback.version>1.6.8</logback.version>
         <junit.version>5.11.4</junit.version>
@@ -106,6 +107,12 @@
                 <groupId>com.opencsv</groupId>
                 <artifactId>opencsv</artifactId>
                 <version>${opencsv.version}</version>
+                <exclusions>
+                    <exclusion>
+                        <groupId>commons-logging</groupId>
+                        <artifactId>commons-logging</artifactId>
+                    </exclusion>
+                </exclusions>
             </dependency>
             <dependency>
                 <groupId>org.apache.poi</groupId>
@@ -162,6 +169,11 @@
                 <groupId>org.xerial</groupId>
                 <artifactId>sqlite-jdbc</artifactId>
                 <version>${sqlite-jdbc.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.h2database</groupId>
+                <artifactId>h2</artifactId>
+                <version>${h2.version}</version>
             </dependency>
 
             <!-- JGit -->

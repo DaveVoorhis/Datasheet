@@ -181,8 +181,9 @@ def detect_host_target() -> str:
             if "musl" in (proc.stdout or "").lower():
                 os_name = "linux-musl"
         except OSError:
-            if glob.glob("/lib/ld-musl-*.so*"):
-                os_name = "linux-musl"
+            pass
+        if os_name == "linux" and glob.glob("/lib/ld-musl-*.so*"):
+            os_name = "linux-musl"
     elif sys_name.startswith(("mingw", "msys", "cygwin", "windows")):
         os_name = "windows"
     else:
@@ -338,7 +339,7 @@ def fetch_assets(curl_bin: str, feature_version: str) -> Dict[Tuple[str, str], d
         f"?image_type=jdk&vendor=eclipse"
     )
     proc = subprocess.run(
-        [curl_bin, "-fsSL", "--retry", "3", "--retry-delay", "2", url],
+        [curl_bin, "-fsSL", "--proto", "=https", "--tlsv1.2", "--connect-timeout", "30", "--max-time", "120", "--retry", "3", "--retry-delay", "2", url],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -406,7 +407,25 @@ def extract_archive(archive_path: str, dest_dir: str) -> None:
                 raise RuntimeError(f"tar extraction failed: {(proc.stderr or '').strip()}")
             return
         with tarfile.open(archive_path, "r:gz") as tf:
-            tf.extractall(dest_dir)
+            dest_real = os.path.realpath(dest_dir)
+            for member in tf.getmembers():
+                if os.path.isabs(member.name):
+                    raise RuntimeError(f"Unsafe absolute path in tar archive: {member.name}")
+                member_path = os.path.realpath(os.path.join(dest_real, member.name))
+                if member_path != dest_real and not member_path.startswith(dest_real + os.sep):
+                    raise RuntimeError(f"Unsafe path traversal in tar archive: {member.name}")
+                if member.issym() or member.islnk():
+                    link_target = member.linkname
+                    if os.path.isabs(link_target):
+                        raise RuntimeError(f"Unsafe absolute link in tar archive: {member.name} -> {link_target}")
+                    base_dir = dest_real if member.islnk() else os.path.dirname(member_path)
+                    resolved_target = os.path.realpath(os.path.join(base_dir, link_target))
+                    if resolved_target != dest_real and not resolved_target.startswith(dest_real + os.sep):
+                        raise RuntimeError(f"Unsafe link target in tar archive: {member.name} -> {link_target}")
+            try:
+                tf.extractall(dest_dir, filter="data")
+            except TypeError:
+                tf.extractall(dest_dir)
     elif lower.endswith(".zip"):
         unzip_bin = shutil.which("unzip")
         if unzip_bin:
@@ -460,7 +479,7 @@ def install_target(
     try:
         log(f"[{target}] Downloading {release_name} ({size_str})...")
         proc = subprocess.run(
-            [curl_bin, "-fSL", "--retry", "3", "--retry-delay", "2", "-o", archive_path, link],
+            [curl_bin, "-fSL", "--proto", "=https", "--tlsv1.2", "--connect-timeout", "30", "--max-time", "600", "--retry", "3", "--retry-delay", "2", "-o", archive_path, link],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,

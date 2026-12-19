@@ -115,14 +115,14 @@ public record SemanticVersion(
      * Returns the next major version ({@code (major + 1).0.0}), clearing pre-release and build metadata.
      */
     public SemanticVersion nextMajor() {
-        return of(major + 1, 0, 0);
+        return of(Math.addExact(major, 1), 0, 0);
     }
 
     /**
      * Returns the next minor version ({@code major.(minor + 1).0}), clearing pre-release and build metadata.
      */
     public SemanticVersion nextMinor() {
-        return of(major, minor + 1, 0);
+        return of(major, Math.addExact(minor, 1), 0);
     }
 
     /**
@@ -132,7 +132,7 @@ public record SemanticVersion(
         if (isPreRelease()) {
             return of(major, minor, patch);
         }
-        return of(major, minor, patch + 1);
+        return of(major, minor, Math.addExact(patch, 1));
     }
 
     /**
@@ -215,8 +215,10 @@ public record SemanticVersion(
         if (raw == null || raw.isBlank()) {
             return null;
         }
-        String trimmed = raw.trim();
-        String[] parts = trimmed.split("\\.", -1);
+        if (!raw.equals(raw.trim())) {
+            throw new IllegalArgumentException("Invalid SemVer pre-release whitespace in '" + raw + "'");
+        }
+        String[] parts = raw.split("\\.", -1);
         for (String part : parts) {
             if (part.isEmpty() || !IDENTIFIER_CHARS.matcher(part).matches()) {
                 throw new IllegalArgumentException("Invalid SemVer pre-release identifier in '" + raw + "'");
@@ -226,21 +228,23 @@ public record SemanticVersion(
                         "Numeric SemVer pre-release identifier must not have leading zeroes: '" + part + "'");
             }
         }
-        return trimmed;
+        return raw;
     }
 
     private static String normalizeBuildMetadata(String raw) {
         if (raw == null || raw.isBlank()) {
             return null;
         }
-        String trimmed = raw.trim();
-        String[] parts = trimmed.split("\\.", -1);
+        if (!raw.equals(raw.trim())) {
+            throw new IllegalArgumentException("Invalid SemVer build metadata whitespace in '" + raw + "'");
+        }
+        String[] parts = raw.split("\\.", -1);
         for (String part : parts) {
             if (part.isEmpty() || !IDENTIFIER_CHARS.matcher(part).matches()) {
                 throw new IllegalArgumentException("Invalid SemVer build metadata identifier in '" + raw + "'");
             }
         }
-        return trimmed;
+        return raw;
     }
 
     private static int comparePreRelease(String a, String b) {

@@ -3,8 +3,8 @@ package org.reldb.datasheet.cell.engine.report;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import org.reldb.datasheet.cell.engine.derived.DerivedDataService;
-import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceConfig;
+import org.reldb.datasheet.cell.engine.form.FormPredicateEvaluator;
 import org.reldb.datasheet.cell.engine.iam.IamService;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
 import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
@@ -38,7 +38,6 @@ public class ReportExecutionEngine {
     private static final int FETCH_PAGE_SIZE = 1_000;
 
     private final DataProviderRegistry providerRegistry;
-    private final DerivedDatasourceCatalog derivedCatalog;
     private final DerivedDataService derivedDataService;
     @Setter
     private volatile IamService iamService;
@@ -73,20 +72,20 @@ public class ReportExecutionEngine {
 
         List<Map<String, Object>> sortedRows = sortRowsForReport(computedRows, report.breakpoints(), effectiveColumns);
         List<EvaluatedReport.EvaluatedGroup> groups = buildBreakpointGroups(
-                sortedRows, report.breakpoints(), 0, effectiveColumns, mergedParams, now);
+                sortedRows, report.breakpoints(), 0, effectiveColumns, report, mergedParams, now);
 
         EvaluatedReport.EvaluatedSummaryBar summaryBar = buildSummaryBar(
-                report.summaryBar(), sortedRows, effectiveColumns, mergedParams);
+                report.summaryBar(), sortedRows, effectiveColumns, report, mergedParams, now);
 
         Map<String, EvaluatedReport.EvaluatedChart> chartMap = new LinkedHashMap<>();
         for (ReportChart chart : report.charts()) {
             EvaluatedReport.EvaluatedChart evalChart = evaluateChart(
-                    chart, report, sortedRows, mergedParams, runtimeFilter, now, darkThemeCharts);
+                    chart, report, sortedRows, mergedParams, now, darkThemeCharts);
             chartMap.put(chart.id(), evalChart);
         }
 
         List<EvaluatedReport.EvaluatedSection> evaluatedSections = evaluateSections(
-                report, sortedRows, effectiveColumns, mergedParams, runtimeFilter, chartMap, now);
+                report, sortedRows, effectiveColumns, mergedParams, chartMap, now);
 
         EvaluatedReport.EvaluatedBand resolvedHeader = evaluateBand(report.header(), report, mergedParams, sortedRows, now);
         EvaluatedReport.EvaluatedBand resolvedFooter = evaluateBand(report.footer(), report, mergedParams, sortedRows, now);
@@ -132,23 +131,45 @@ public class ReportExecutionEngine {
         boolean truncated = false;
 
         if (DerivedDatasourceConfig.DATASOURCE_ID.equalsIgnoreCase(ds) && derivedDataService != null) {
-            Map<String, Object> invoked = derivedDataService.invoke(
-                    tbl, viewParams, DEFAULT_MAX_ROWS, 0, null, null, null, null, null, true);
-            schema = invoked.get("schema") instanceof TableMetadata tm ? tm : null;
-            Object rawRows = invoked.get("rows");
-            if (rawRows instanceof List<?> list) {
-                for (Object item : list) {
-                    if (item instanceof Map<?, ?> m) {
-                        Map<String, Object> copy = new LinkedHashMap<>();
-                        m.forEach((k, v) -> copy.put(String.valueOf(k), v));
-                        collected.add(copy);
+            int offset = 0;
+            String cursor = null;
+            TableMetadata resolvedSchema = null;
+            while (true) {
+                int fetchSize = Math.min(FETCH_PAGE_SIZE, DEFAULT_MAX_ROWS - collected.size());
+                Map<String, Object> invoked = derivedDataService.invoke(
+                        tbl, viewParams, fetchSize, offset, cursor, null, null, null, null, false);
+                if (resolvedSchema == null && invoked.get("schema") instanceof TableMetadata tm) {
+                    resolvedSchema = tm;
+                }
+                Object rawRows = invoked.get("rows");
+                int added = 0;
+                if (rawRows instanceof List<?> list) {
+                    for (Object item : list) {
+                        if (item instanceof Map<?, ?> m) {
+                            Map<String, Object> copy = new LinkedHashMap<>();
+                            m.forEach((k, v) -> copy.put(String.valueOf(k), v));
+                            collected.add(copy);
+                            added++;
+                        }
                     }
                 }
+                QueryResult.PageInfo pageInfo = invoked.get("pageInfo") instanceof QueryResult.PageInfo pi ? pi : null;
+                if (added == 0 || pageInfo == null || !pageInfo.hasMore()) {
+                    break;
+                }
+                if (collected.size() >= DEFAULT_MAX_ROWS) {
+                    truncated = true;
+                    break;
+                }
+                String nextCursor = pageInfo.nextCursor();
+                if (nextCursor != null && !nextCursor.equals(cursor)) {
+                    cursor = nextCursor;
+                } else {
+                    cursor = null;
+                    offset += added;
+                }
             }
-            if (derivedCatalog != null && derivedCatalog.contains(tbl)
-                    && collected.size() >= DEFAULT_MAX_ROWS) {
-                truncated = true;
-            }
+            schema = resolvedSchema;
         } else {
             GridDataProvider provider = providerRegistry.resolve(ds);
             String canonicalDs = provider.canonicalizeDatasourceId(ds);
@@ -159,7 +180,7 @@ public class ReportExecutionEngine {
             }
             int offset = 0;
             String cursor = null;
-            while (collected.size() < DEFAULT_MAX_ROWS) {
+            while (true) {
                 int fetchSize = Math.min(FETCH_PAGE_SIZE, DEFAULT_MAX_ROWS - collected.size());
                 QueryResult page = provider.listRows(
                         canonicalDs, tbl, queryParams, fetchSize, offset, cursor,
@@ -174,24 +195,31 @@ public class ReportExecutionEngine {
                 if (page.getPageInfo() == null || !page.getPageInfo().hasMore()) {
                     break;
                 }
+                if (collected.size() >= DEFAULT_MAX_ROWS) {
+                    truncated = true;
+                    break;
+                }
                 String nextCursor = page.getPageInfo().nextCursor();
                 if (nextCursor != null && !nextCursor.equals(cursor)) {
                     cursor = nextCursor;
                 } else {
+                    cursor = null;
                     offset += pageRows.size();
                 }
             }
-            if (collected.size() >= DEFAULT_MAX_ROWS) {
-                truncated = true;
-            }
         }
 
+        FormPredicateEvaluator.CompiledPredicate compiledBase =
+                (baseFilter == null || baseFilter.isBlank()) ? null : FormPredicateEvaluator.parse(baseFilter);
+        FormPredicateEvaluator.CompiledPredicate compiledRuntime =
+                (runtimeFilter == null || runtimeFilter.isBlank()) ? null : FormPredicateEvaluator.parse(runtimeFilter);
+        Map<String, String> safeParams = viewParams == null ? Map.of() : viewParams;
         List<Map<String, Object>> filtered = new ArrayList<>(collected.size());
         for (Map<String, Object> row : collected) {
-            if (!ReportExpressionEvaluator.testPredicate(baseFilter, row, viewParams)) {
+            if (compiledBase != null && !compiledBase.test(row, safeParams)) {
                 continue;
             }
-            if (!ReportExpressionEvaluator.testPredicate(runtimeFilter, row, viewParams)) {
+            if (compiledRuntime != null && !compiledRuntime.test(row, safeParams)) {
                 continue;
             }
             filtered.add(row);
@@ -252,12 +280,18 @@ public class ReportExecutionEngine {
         if (computed.isEmpty()) {
             return rows;
         }
+        record CompiledCol(String fieldName, FormPredicateEvaluator.CompiledPredicate expr) {
+        }
+        List<CompiledCol> compiledCols = new ArrayList<>(computed.size());
+        for (ReportColumn col : computed) {
+            compiledCols.add(new CompiledCol(col.fieldName(), FormPredicateEvaluator.parse(col.expression())));
+        }
+        Map<String, String> safeParams = params == null ? Map.of() : params;
         List<Map<String, Object>> out = new ArrayList<>(rows.size());
         for (Map<String, Object> row : rows) {
             Map<String, Object> copy = new LinkedHashMap<>(row);
-            for (ReportColumn col : computed) {
-                Object val = ReportExpressionEvaluator.evaluateExpression(col.expression(), copy, params);
-                copy.put(col.fieldName(), val);
+            for (CompiledCol col : compiledCols) {
+                copy.put(col.fieldName(), col.expr().evaluate(copy, safeParams));
             }
             out.add(copy);
         }
@@ -304,6 +338,7 @@ public class ReportExecutionEngine {
             List<ReportBreakpoint> breakpoints,
             int level,
             List<ReportColumn> columns,
+            ReportDefinition report,
             Map<String, String> params,
             Instant now) {
         if (breakpoints == null || level >= breakpoints.size() || rows.isEmpty()) {
@@ -312,19 +347,24 @@ public class ReportExecutionEngine {
         ReportBreakpoint bp = breakpoints.get(level);
         Map<String, List<Map<String, Object>>> buckets = new LinkedHashMap<>();
         Map<String, Object> rawKeys = new LinkedHashMap<>();
+        Map<String, String> displayLabels = new LinkedHashMap<>();
         for (Map<String, Object> row : rows) {
             Object raw = ReportExpressionEvaluator.resolveFieldValue(row, bp.fieldName());
-            String display = raw == null || String.valueOf(raw).isBlank() ? "(Blank)" : String.valueOf(raw);
-            buckets.computeIfAbsent(display, k -> new ArrayList<>()).add(row);
-            rawKeys.putIfAbsent(display, raw);
+            boolean isBlank = raw == null || String.valueOf(raw).isBlank();
+            String bucketKey = isBlank ? "\0BLANK\0" : ("V:" + raw);
+            String display = isBlank ? "(Blank)" : String.valueOf(raw);
+            buckets.computeIfAbsent(bucketKey, k -> new ArrayList<>()).add(row);
+            rawKeys.putIfAbsent(bucketKey, raw);
+            displayLabels.putIfAbsent(bucketKey, display);
         }
 
         List<EvaluatedReport.EvaluatedGroup> out = new ArrayList<>(buckets.size());
         for (Map.Entry<String, List<Map<String, Object>>> entry : buckets.entrySet()) {
-            String displayVal = entry.getKey();
+            String bucketKey = entry.getKey();
+            String displayVal = displayLabels.get(bucketKey);
             List<Map<String, Object>> grpRows = entry.getValue();
             List<EvaluatedReport.EvaluatedGroup> subgroups = buildBreakpointGroups(
-                    grpRows, breakpoints, level + 1, columns, params, now);
+                    grpRows, breakpoints, level + 1, columns, report, params, now);
 
             Map<String, Object> rawColAggs = new LinkedHashMap<>();
             Map<String, String> fmtColAggs = new LinkedHashMap<>();
@@ -348,13 +388,13 @@ public class ReportExecutionEngine {
                     "value", displayVal,
                     "count", String.valueOf(grpRows.size()),
                     "rowCount", String.valueOf(grpRows.size()));
-            String hdrText = ReportExpressionEvaluator.interpolate(bp.headerTemplate(), null, params, grpRows, extras, now);
-            String subLbl = ReportExpressionEvaluator.interpolate(bp.subtotalLabel(), null, params, grpRows, extras, now);
+            String hdrText = ReportExpressionEvaluator.interpolate(bp.headerTemplate(), report, params, grpRows, extras, now);
+            String subLbl = ReportExpressionEvaluator.interpolate(bp.subtotalLabel(), report, params, grpRows, extras, now);
 
             out.add(new EvaluatedReport.EvaluatedGroup(
                     level,
                     bp,
-                    rawKeys.get(displayVal),
+                    rawKeys.get(bucketKey),
                     displayVal,
                     hdrText,
                     subLbl,
@@ -372,7 +412,9 @@ public class ReportExecutionEngine {
             ReportSummaryBar bar,
             List<Map<String, Object>> rows,
             List<ReportColumn> columns,
-            Map<String, String> params) {
+            ReportDefinition report,
+            Map<String, String> params,
+            Instant now) {
         ReportSummaryBar safe = bar == null ? ReportSummaryBar.disabled() : bar;
         List<EvaluatedReport.EvaluatedMetric> metrics = new ArrayList<>();
         for (ReportSummaryMetric m : safe.metrics()) {
@@ -387,7 +429,7 @@ public class ReportExecutionEngine {
             }
         }
         String label = ReportExpressionEvaluator.interpolate(
-                safe.label(), null, params, rows, Map.of("count", String.valueOf(rows.size())), Instant.now());
+                safe.label(), report, params, rows, Map.of("count", String.valueOf(rows.size())), now);
         return new EvaluatedReport.EvaluatedSummaryBar(
                 safe.isEnabled(),
                 label,
@@ -432,7 +474,6 @@ public class ReportExecutionEngine {
             List<Map<String, Object>> primaryRows,
             List<ReportColumn> primaryColumns,
             Map<String, String> params,
-            String runtimeFilter,
             Map<String, EvaluatedReport.EvaluatedChart> chartMap,
             Instant now) throws Exception {
         List<ReportSection> rawSections = report.sections();
@@ -456,10 +497,12 @@ public class ReportExecutionEngine {
             List<Map<String, Object>> metricScopeRows = primaryRows;
             if (sec.sectionType() == ReportSectionType.KPI_SUMMARY_BAR
                     && sec.datasourceId() != null && sec.tableName() != null) {
-                metricScopeRows = loadDataset(sec.datasourceId(), sec.tableName(), params, sec.filter(), runtimeFilter).rows();
+                metricScopeRows = loadDataset(sec.datasourceId(), sec.tableName(), params, sec.filter(), null).rows();
             } else if (sec.filter() != null && !sec.filter().isBlank()) {
+                FormPredicateEvaluator.CompiledPredicate secFilter = FormPredicateEvaluator.parse(sec.filter());
+                Map<String, String> safeParams = params == null ? Map.of() : params;
                 metricScopeRows = primaryRows.stream()
-                        .filter(r -> ReportExpressionEvaluator.testPredicate(sec.filter(), r, params))
+                        .filter(r -> secFilter.test(r, safeParams))
                         .toList();
             }
             List<EvaluatedReport.EvaluatedMetric> metrics = new ArrayList<>();
@@ -575,19 +618,23 @@ public class ReportExecutionEngine {
 
         List<Map<String, Object>> sourceRows = primaryRows;
         if (sec.filter() != null && !sec.filter().isBlank()) {
+            FormPredicateEvaluator.CompiledPredicate secFilter = FormPredicateEvaluator.parse(sec.filter());
+            Map<String, String> safeParams = params == null ? Map.of() : params;
             sourceRows = primaryRows.stream()
-                    .filter(r -> ReportExpressionEvaluator.testPredicate(sec.filter(), r, params))
+                    .filter(r -> secFilter.test(r, safeParams))
                     .toList();
         }
 
         Map<String, List<Map<String, Object>>> buckets = new LinkedHashMap<>();
-        if (groupField == null || groupField.isBlank()) {
-            buckets.put("All Records", sourceRows);
-        } else {
-            for (Map<String, Object> r : sourceRows) {
-                Object raw = ReportExpressionEvaluator.resolveFieldValue(r, groupField);
-                String key = raw == null || String.valueOf(raw).isBlank() ? "(Blank)" : String.valueOf(raw);
-                buckets.computeIfAbsent(key, k -> new ArrayList<>()).add(r);
+        if (!sourceRows.isEmpty()) {
+            if (groupField == null || groupField.isBlank()) {
+                buckets.put("All Records", sourceRows);
+            } else {
+                for (Map<String, Object> r : sourceRows) {
+                    Object raw = ReportExpressionEvaluator.resolveFieldValue(r, groupField);
+                    String key = raw == null || String.valueOf(raw).isBlank() ? "(Blank)" : String.valueOf(raw);
+                    buckets.computeIfAbsent(key, k -> new ArrayList<>()).add(r);
+                }
             }
         }
 
@@ -606,6 +653,7 @@ public class ReportExecutionEngine {
             }
             summaryRows.add(row);
         }
+        summaryRows = sortRowsForReport(summaryRows, List.of(), cols);
 
         Map<String, String> totals = new LinkedHashMap<>();
         totals.put("_rowCount", ReportExpressionEvaluator.formatValue(sourceRows.size(), ReportValueFormat.INTEGER, "$", 0));
@@ -624,17 +672,18 @@ public class ReportExecutionEngine {
             ReportDefinition report,
             List<Map<String, Object>> primaryRows,
             Map<String, String> params,
-            String runtimeFilter,
             Instant now,
             boolean darkThemeCharts) throws Exception {
         List<Map<String, Object>> rows;
         if (chart.datasourceId() != null && chart.tableName() != null) {
-            DatasetResult custom = loadDataset(chart.datasourceId(), chart.tableName(), params, chart.filter(), runtimeFilter);
+            DatasetResult custom = loadDataset(chart.datasourceId(), chart.tableName(), params, chart.filter(), null);
             List<ReportColumn> cols = inferColumns(custom.schema(), custom.rows());
             rows = computeColumnExpressions(custom.rows(), cols, params);
         } else if (chart.filter() != null && !chart.filter().isBlank()) {
+            FormPredicateEvaluator.CompiledPredicate chartFilter = FormPredicateEvaluator.parse(chart.filter());
+            Map<String, String> safeParams = params == null ? Map.of() : params;
             rows = primaryRows.stream()
-                    .filter(r -> ReportExpressionEvaluator.testPredicate(chart.filter(), r, params))
+                    .filter(r -> chartFilter.test(r, safeParams))
                     .toList();
         } else {
             rows = primaryRows;
@@ -729,20 +778,33 @@ public class ReportExecutionEngine {
                 seriesList.add(new EvaluatedReport.ChartSeriesData("Frequency", bucketList));
             }
         } else if (type == ReportChartType.HEATMAP || type == ReportChartType.SURFACE_3D) {
+            final int MAX_MATRIX_DIM = 150;
             String yFld = seriesField != null ? seriesField : (valueFields.size() > 1 ? valueFields.getFirst() : null);
             String valFld = zField != null ? zField : (!valueFields.isEmpty() ? valueFields.getLast() : null);
+            record MatrixKey(String y, String x) {
+            }
 
             Set<String> xSet = new LinkedHashSet<>();
             Set<String> ySet = new LinkedHashSet<>();
-            Map<String, List<Map<String, Object>>> cellBuckets = new LinkedHashMap<>();
+            Map<MatrixKey, List<Map<String, Object>>> cellBuckets = new LinkedHashMap<>();
             for (Map<String, Object> r : rows) {
                 String xk = nonBlankOrDefault(ReportExpressionEvaluator.resolveFieldValue(r, categoryField), "X");
                 String yk = yFld != null
                         ? nonBlankOrDefault(ReportExpressionEvaluator.resolveFieldValue(r, yFld), "Y")
                         : (valFld == null ? "Value" : valFld);
-                xSet.add(xk);
-                ySet.add(yk);
-                cellBuckets.computeIfAbsent(yk + "||" + xk, k -> new ArrayList<>()).add(r);
+                if (!xSet.contains(xk)) {
+                    if (xSet.size() >= MAX_MATRIX_DIM) {
+                        continue;
+                    }
+                    xSet.add(xk);
+                }
+                if (!ySet.contains(yk)) {
+                    if (ySet.size() >= MAX_MATRIX_DIM) {
+                        continue;
+                    }
+                    ySet.add(yk);
+                }
+                cellBuckets.computeIfAbsent(new MatrixKey(yk, xk), k -> new ArrayList<>()).add(r);
             }
             xLabels = new ArrayList<>(xSet);
             yLabels = new ArrayList<>(ySet);
@@ -752,7 +814,7 @@ public class ReportExecutionEngine {
             for (String yk : yLabels) {
                 List<Double> rowVals = new ArrayList<>(xLabels.size());
                 for (String xk : xLabels) {
-                    List<Map<String, Object>> bucket = cellBuckets.getOrDefault(yk + "||" + xk, List.of());
+                    List<Map<String, Object>> bucket = cellBuckets.getOrDefault(new MatrixKey(yk, xk), List.of());
                     Object agg = bucket.isEmpty() ? 0.0
                             : ReportExpressionEvaluator.computeAggregate(bucket, valFld, chart.aggregate());
                     BigDecimal bd = ReportExpressionEvaluator.toNumericOrNull(agg);
@@ -779,45 +841,78 @@ public class ReportExecutionEngine {
                 byCategory.computeIfAbsent(cat, k -> new ArrayList<>()).add(r);
             }
             categories = new ArrayList<>(byCategory.keySet());
-            if (seriesField != null && !seriesField.isBlank()) {
-                String vf = valueFields.isEmpty() ? null : valueFields.getFirst();
-                Set<String> seriesNames = new LinkedHashSet<>();
-                for (Map<String, Object> r : rows) {
-                    seriesNames.add(nonBlankOrDefault(ReportExpressionEvaluator.resolveFieldValue(r, seriesField), "Series"));
+            if (type == ReportChartType.BOX && !valueFields.isEmpty()) {
+                String vf = valueFields.getFirst();
+                if (seriesField != null && !seriesField.isBlank()) {
+                    Map<String, Map<String, List<Map<String, Object>>>> bySeriesCat = new LinkedHashMap<>();
+                    for (Map.Entry<String, List<Map<String, Object>>> catEntry : byCategory.entrySet()) {
+                        String cat = catEntry.getKey();
+                        for (Map<String, Object> r : catEntry.getValue()) {
+                            String sName = nonBlankOrDefault(ReportExpressionEvaluator.resolveFieldValue(r, seriesField), "Series");
+                            bySeriesCat.computeIfAbsent(sName, k -> new LinkedHashMap<>())
+                                    .computeIfAbsent(cat, k -> new ArrayList<>())
+                                    .add(r);
+                            BigDecimal bd = ReportExpressionEvaluator.toNumericOrNull(ReportExpressionEvaluator.resolveFieldValue(r, vf));
+                            if (bd != null) {
+                                points3D.add(new EvaluatedReport.EvaluatedPoint3D(cat, sName, 0, bd.doubleValue(), 0));
+                            }
+                        }
+                    }
+                    for (Map.Entry<String, Map<String, List<Map<String, Object>>>> se : bySeriesCat.entrySet()) {
+                        List<Double> vals = new ArrayList<>(categories.size());
+                        for (String cat : categories) {
+                            List<Map<String, Object>> subset = se.getValue().getOrDefault(cat, List.of());
+                            Object agg = subset.isEmpty() ? 0.0
+                                    : ReportExpressionEvaluator.computeAggregate(subset, vf, ReportAggregateType.MEDIAN);
+                            BigDecimal bd = ReportExpressionEvaluator.toNumericOrNull(agg);
+                            vals.add(bd == null ? 0.0 : bd.doubleValue());
+                        }
+                        seriesList.add(new EvaluatedReport.ChartSeriesData(se.getKey(), vals));
+                    }
+                } else {
+                    for (String field : valueFields) {
+                        for (String cat : categories) {
+                            for (Map<String, Object> r : byCategory.get(cat)) {
+                                BigDecimal bd = ReportExpressionEvaluator.toNumericOrNull(ReportExpressionEvaluator.resolveFieldValue(r, field));
+                                if (bd != null) {
+                                    points3D.add(new EvaluatedReport.EvaluatedPoint3D(cat, field, 0, bd.doubleValue(), 0));
+                                }
+                            }
+                        }
+                    }
+                    // Populate category-level median series for 2D fallback summary
+                    for (String field : valueFields) {
+                        List<Double> vals = new ArrayList<>(categories.size());
+                        for (String cat : categories) {
+                            Object agg = ReportExpressionEvaluator.computeAggregate(byCategory.get(cat), field, ReportAggregateType.MEDIAN);
+                            BigDecimal bd = ReportExpressionEvaluator.toNumericOrNull(agg);
+                            vals.add(bd == null ? 0.0 : bd.doubleValue());
+                        }
+                        seriesList.add(new EvaluatedReport.ChartSeriesData(field, vals));
+                    }
                 }
-                for (String sName : seriesNames) {
+            } else if (seriesField != null && !seriesField.isBlank()) {
+                String vf = valueFields.isEmpty() ? null : valueFields.getFirst();
+                Map<String, Map<String, List<Map<String, Object>>>> bySeriesCat = new LinkedHashMap<>();
+                for (Map.Entry<String, List<Map<String, Object>>> catEntry : byCategory.entrySet()) {
+                    String cat = catEntry.getKey();
+                    for (Map<String, Object> r : catEntry.getValue()) {
+                        String sName = nonBlankOrDefault(ReportExpressionEvaluator.resolveFieldValue(r, seriesField), "Series");
+                        bySeriesCat.computeIfAbsent(sName, k -> new LinkedHashMap<>())
+                                .computeIfAbsent(cat, k -> new ArrayList<>())
+                                .add(r);
+                    }
+                }
+                for (Map.Entry<String, Map<String, List<Map<String, Object>>>> se : bySeriesCat.entrySet()) {
                     List<Double> vals = new ArrayList<>(categories.size());
                     for (String cat : categories) {
-                        List<Map<String, Object>> subset = byCategory.get(cat).stream()
-                                .filter(r -> sName.equals(nonBlankOrDefault(ReportExpressionEvaluator.resolveFieldValue(r, seriesField), "Series")))
-                                .toList();
+                        List<Map<String, Object>> subset = se.getValue().getOrDefault(cat, List.of());
                         Object agg = subset.isEmpty() ? 0.0
                                 : ReportExpressionEvaluator.computeAggregate(subset, vf, chart.aggregate());
                         BigDecimal bd = ReportExpressionEvaluator.toNumericOrNull(agg);
                         vals.add(bd == null ? 0.0 : bd.doubleValue());
                     }
-                    seriesList.add(new EvaluatedReport.ChartSeriesData(sName, vals));
-                }
-            } else if (type == ReportChartType.BOX && !valueFields.isEmpty()) {
-                for (String vf : valueFields) {
-                    for (String cat : categories) {
-                        for (Map<String, Object> r : byCategory.get(cat)) {
-                            BigDecimal bd = ReportExpressionEvaluator.toNumericOrNull(ReportExpressionEvaluator.resolveFieldValue(r, vf));
-                            if (bd != null) {
-                                points3D.add(new EvaluatedReport.EvaluatedPoint3D(cat, vf, 0, bd.doubleValue(), 0));
-                            }
-                        }
-                    }
-                }
-                // Populate category-level median/avg series for 2D fallback summary
-                for (String vf : valueFields) {
-                    List<Double> vals = new ArrayList<>(categories.size());
-                    for (String cat : categories) {
-                        Object agg = ReportExpressionEvaluator.computeAggregate(byCategory.get(cat), vf, ReportAggregateType.MEDIAN);
-                        BigDecimal bd = ReportExpressionEvaluator.toNumericOrNull(agg);
-                        vals.add(bd == null ? 0.0 : bd.doubleValue());
-                    }
-                    seriesList.add(new EvaluatedReport.ChartSeriesData(vf, vals));
+                    seriesList.add(new EvaluatedReport.ChartSeriesData(se.getKey(), vals));
                 }
             } else {
                 List<String> fields = valueFields.isEmpty() ? List.of("") : valueFields;

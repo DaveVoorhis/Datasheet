@@ -7,10 +7,18 @@
 #include <direct.h>
 #include <string>
 #include <fstream>
+#include <filesystem>
 #include <streambuf>
 #include <vector>
 #include <cwctype>
 #include "resource.h"
+
+#ifndef _In_
+#define _In_
+#endif
+#ifndef _In_opt_
+#define _In_opt_
+#endif
 
 static std::wstring toLowerWide(const std::wstring& s) {
 	std::wstring out(s);
@@ -48,6 +56,46 @@ static bool shouldSuppressSplash(LPWSTR* argv, int argc) {
 		}
 	}
 	return false;
+}
+
+static bool shouldPreserveStdio(LPWSTR* argv, int argc) {
+	if (envEqualsIgnoreCaseW(L"DATASHEET_MCP_STDIO", L"true")) {
+		return true;
+	}
+	for (int i = 1; i < argc; i++) {
+		std::wstring arg = toLowerWide(std::wstring(argv[i]));
+		if (arg == L"--mcp-stdio"
+			|| arg == L"--version" || arg == L"-v"
+			|| arg == L"--help" || arg == L"-h" || arg == L"-?") {
+			return true;
+		}
+	}
+	return false;
+}
+
+static std::wstring quoteWin32Arg(const std::wstring& arg) {
+	if (!arg.empty() && arg.find_first_of(L" \t\n\v\"") == std::wstring::npos) {
+		return arg;
+	}
+	std::wstring out;
+	out.push_back(L'"');
+	size_t backslashes = 0;
+	for (wchar_t ch : arg) {
+		if (ch == L'\\') {
+			backslashes++;
+		} else if (ch == L'"') {
+			out.append(backslashes * 2 + 1, L'\\');
+			out.push_back(L'"');
+			backslashes = 0;
+		} else {
+			out.append(backslashes, L'\\');
+			backslashes = 0;
+			out.push_back(ch);
+		}
+	}
+	out.append(backslashes * 2, L'\\');
+	out.push_back(L'"');
+	return out;
 }
 
 static std::wstring stripSplashTokens(const std::wstring& cmdLine) {
@@ -90,15 +138,25 @@ LRESULT CALLBACK WindowProc(_In_ HWND hwnd, _In_ UINT uMsg, _In_ WPARAM wParam, 
 	case WM_CREATE:
 		return 0;
 
-	case WM_PAINT:
+	case WM_PAINT: {
+		PAINTSTRUCT ps;
+		BeginPaint(hwnd, &ps);
+		EndPaint(hwnd, &ps);
 		return 0;
+	}
 
 	case WM_SIZE:
 		return 0;
 
 	case WM_CLOSE:
 		if (gChildProcess != NULL) {
-			TerminateProcess(gChildProcess, 0);
+			DWORD childPid = GetProcessId(gChildProcess);
+			if (childPid != 0) {
+				GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, childPid);
+			}
+			if (WaitForSingleObject(gChildProcess, 2000) == WAIT_TIMEOUT) {
+				TerminateProcess(gChildProcess, 1);
+			}
 		}
 		DestroyWindow(hwnd);
 		return 0;
@@ -192,16 +250,20 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance
 		return 10;
 	}
 
-	wchar_t* userProfile = NULL;
-	_wdupenv_s(&userProfile, NULL, L"USERPROFILE");
-	std::wstring userPath = userProfile != NULL ? std::wstring(userProfile) : exeDir;
-	if (userProfile != NULL) {
-		free(userProfile);
-	}
-	std::wstring logFilePath = userPath + L"\\" + appName + L".log";
+	bool preserveStdio = shouldPreserveStdio(szArgList, argCount);
+	HANDLE hLog = INVALID_HANDLE_VALUE;
+	if (!preserveStdio) {
+		wchar_t* userProfile = NULL;
+		_wdupenv_s(&userProfile, NULL, L"USERPROFILE");
+		std::wstring userPath = userProfile != NULL ? std::wstring(userProfile) : exeDir;
+		if (userProfile != NULL) {
+			free(userProfile);
+		}
+		std::wstring logFilePath = userPath + L"\\" + appName + L".log";
 
-	DWORD mode = FILE_SHARE_WRITE | FILE_SHARE_READ;
-	HANDLE hLog = CreateFileW(logFilePath.c_str(), GENERIC_WRITE, mode, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+		DWORD mode = FILE_SHARE_WRITE | FILE_SHARE_READ;
+		hLog = CreateFileW(logFilePath.c_str(), GENERIC_WRITE, mode, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+	}
 
 	PROCESS_INFORMATION pi;
 	STARTUPINFOW si;
@@ -210,17 +272,24 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance
 	ZeroMemory(&pi, sizeof(PROCESS_INFORMATION));
 	ZeroMemory(&si, sizeof(STARTUPINFOW));
 	si.cb = sizeof(STARTUPINFOW);
-	si.dwFlags |= STARTF_USESTDHANDLES;
-	si.hStdInput = NULL;
-	si.hStdError = hLog;
-	si.hStdOutput = hLog;
+	if (preserveStdio) {
+		si.dwFlags |= STARTF_USESTDHANDLES;
+		si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+		si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+		si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+	} else if (hLog != INVALID_HANDLE_VALUE) {
+		si.dwFlags |= STARTF_USESTDHANDLES;
+		si.hStdInput = NULL;
+		si.hStdError = hLog;
+		si.hStdOutput = hLog;
+	}
 
 	std::wstring iniFileName = L"lib\\" + appName + L".ini";
-	std::ifstream configfile(iniFileName);
+	std::ifstream configfile(std::filesystem::path(iniFileName), std::ios::binary);
 	if (!configfile.good()) {
 		iniFileName = L"lib\\Datasheet.ini";
 		configfile.clear();
-		configfile.open(iniFileName);
+		configfile.open(std::filesystem::path(iniFileName), std::ios::binary);
 	}
 	std::string cmdUtf8((std::istreambuf_iterator<char>(configfile)), std::istreambuf_iterator<char>());
 	std::wstring cmd = trimWide(utf8ToWide(cmdUtf8));
@@ -238,7 +307,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance
 
 	std::wstring args;
 	for (int i = 1; i < argCount; i++) {
-		args += std::wstring(L" \"") + std::wstring(szArgList[i]) + std::wstring(L"\"");
+		args.push_back(L' ');
+		args += quoteWin32Arg(std::wstring(szArgList[i]));
 	}
 	LocalFree(szArgList);
 
@@ -246,26 +316,35 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance
 	std::vector<wchar_t> cmdBuf(fullCmd.begin(), fullCmd.end());
 	cmdBuf.push_back(L'\0');
 
-	if (CreateProcessW(NULL, cmdBuf.data(), NULL, NULL, TRUE, flags, NULL, NULL, &si, &pi)) {
+	BOOL inheritHandles = (preserveStdio || hLog != INVALID_HANDLE_VALUE) ? TRUE : FALSE;
+	if (CreateProcessW(NULL, cmdBuf.data(), NULL, NULL, inheritHandles, flags, NULL, NULL, &si, &pi)) {
 		gChildProcess = pi.hProcess;
-		createHiddenWindow(hInstance, appName);
+		if (!preserveStdio) {
+			createHiddenWindow(hInstance, appName);
+		}
 
+		DWORD childExitCode = 0;
 		int running = 1;
 		while (running) {
 			DWORD exitCode;
 			if (GetExitCodeProcess(pi.hProcess, &exitCode)) {
 				if (exitCode != STILL_ACTIVE) {
+					childExitCode = exitCode;
 					running = 0;
-					PostQuitMessage(0);
+					if (!preserveStdio) {
+						PostQuitMessage(0);
+					}
 				}
 			}
-			MSG msg;
-			while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE) > 0) {
-				if (msg.message == WM_QUIT) {
-					running = 0;
+			if (!preserveStdio) {
+				MSG msg;
+				while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE) > 0) {
+					if (msg.message == WM_QUIT) {
+						running = 0;
+					}
+					TranslateMessage(&msg);
+					DispatchMessageW(&msg);
 				}
-				TranslateMessage(&msg);
-				DispatchMessageW(&msg);
 			}
 			Sleep(100);
 		}
@@ -274,10 +353,12 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance
 		CloseHandle(pi.hProcess);
 		CloseHandle(pi.hThread);
 		if (hLog != INVALID_HANDLE_VALUE) CloseHandle(hLog);
-		return 0;
+		return static_cast<int>(childExitCode);
 	}
 
+	DWORD launchErr = GetLastError();
 	if (hLog != INVALID_HANDLE_VALUE) CloseHandle(hLog);
-	MessageBoxW(NULL, fullCmd.c_str(), L"Unable to Launch", MB_OK | MB_ICONERROR);
+	std::wstring errMsg = L"INI: " + iniFileName + L"\nError code: " + std::to_wstring(launchErr) + L"\n\nCommand:\n" + fullCmd;
+	MessageBoxW(NULL, errMsg.c_str(), L"Unable to Launch", MB_OK | MB_ICONERROR);
 	return -1;
 }

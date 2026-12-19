@@ -128,14 +128,21 @@ public class IamService {
         }
     }
 
+    private static final int MAX_GLOB_CACHE_SIZE = 512;
+    private static final Map<String, Pattern> GLOB_CACHE = new ConcurrentHashMap<>();
+
     public boolean isAdmin(IamPrincipal principal) {
         if (principal == null) {
+            return false;
+        }
+        Decision ruleDecision = evaluateRules(principal, IamPolicyRule.TargetType.ADMIN, "*", "admin");
+        if (ruleDecision == Decision.DENY) {
             return false;
         }
         if (principal.admin()) {
             return true;
         }
-        return evaluateRules(principal, IamPolicyRule.TargetType.ADMIN, "*", "admin") == Decision.ALLOW;
+        return ruleDecision == Decision.ALLOW;
     }
 
     public boolean hasTablePermission(IamPrincipal principal, String datasourceId, String tableName, String action) {
@@ -155,11 +162,34 @@ public class IamService {
         if (principal.admin()) {
             return true;
         }
+        // System/control-plane datasources cannot be mutated via wildcard policies by non-admins.
+        if (isSystemControlPlaneDatasource(ds) && isWriteAction(act)) {
+            return false;
+        }
         if (ruleDecision == Decision.ALLOW) {
             return true;
         }
         // 2. Check embedded JWT permissions/scopes: table:<ds>:<table>:<action>
         return matchesClaimPermission(principal, "table", target, act);
+    }
+
+    public static boolean isSystemControlPlaneDatasource(String datasourceId) {
+        if (datasourceId == null) {
+            return false;
+        }
+        String lower = datasourceId.trim().toLowerCase(Locale.ROOT);
+        return "cell:system".equals(lower)
+                || "forms".equals(lower)
+                || lower.startsWith("form:")
+                || "applications".equals(lower)
+                || lower.startsWith("app:")
+                || "reports".equals(lower)
+                || lower.startsWith("report:");
+    }
+
+    private static boolean isWriteAction(String act) {
+        return "insert".equals(act) || "update".equals(act) || "delete".equals(act)
+                || "write".equals(act) || "ddl".equals(act) || "manage".equals(act);
     }
 
     public boolean hasEndpointPermission(
@@ -330,6 +360,9 @@ public class IamService {
     }
 
     private static boolean matchesPrincipal(IamPrincipal principal, String pattern) {
+        if (pattern == null) {
+            return false;
+        }
         if ("*".equals(pattern)) {
             return true;
         }
@@ -353,7 +386,7 @@ public class IamService {
         candidates.addAll(principal.permissions());
         candidates.addAll(principal.scopes());
         for (String perm : candidates) {
-            if ("*".equals(perm) || "admin".equalsIgnoreCase(perm)) {
+            if ("*".equals(perm)) {
                 return true;
             }
             String prefix = kind + ":";
@@ -406,19 +439,27 @@ public class IamService {
         if (value == null) {
             return false;
         }
-        StringBuilder regex = new StringBuilder("^");
-        for (int i = 0; i < pattern.length(); i++) {
-            char c = pattern.charAt(i);
-            if (c == '*') {
-                regex.append(".*");
-            } else if (c == '?') {
-                regex.append('.');
-            } else {
-                regex.append(Pattern.quote(String.valueOf(c)));
+        Pattern compiled = GLOB_CACHE.get(pattern);
+        if (compiled == null) {
+            StringBuilder regex = new StringBuilder("^");
+            for (int i = 0; i < pattern.length(); i++) {
+                char c = pattern.charAt(i);
+                if (c == '*') {
+                    regex.append(".*");
+                } else if (c == '?') {
+                    regex.append('.');
+                } else {
+                    regex.append(Pattern.quote(String.valueOf(c)));
+                }
             }
+            regex.append("$");
+            compiled = Pattern.compile(regex.toString(), Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+            if (GLOB_CACHE.size() >= MAX_GLOB_CACHE_SIZE) {
+                GLOB_CACHE.clear();
+            }
+            GLOB_CACHE.put(pattern, compiled);
         }
-        regex.append("$");
-        return Pattern.compile(regex.toString(), Pattern.CASE_INSENSITIVE).matcher(value).matches();
+        return compiled.matcher(value).matches();
     }
 
     private void loadPoliciesFromDisk() {

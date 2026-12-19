@@ -42,6 +42,9 @@ export function openLinkRestModal() {
     }, null, 2);
     els.oaPreviewBox.classList.add("hidden");
     els.oaPreviewBox.innerHTML = "";
+    if (els.oaAuthToken) {
+        els.oaAuthToken.value = "";
+    }
     state.selectedPreviewPaths = null;
     switchRestModalTab("openapi");
     openWorkspacePanel(els.restModal);
@@ -95,7 +98,14 @@ export async function previewOpenApiSpec() {
 
     els.oaPreviewBox.innerHTML = "";
     const summary = document.createElement("div");
-    summary.innerHTML = `<strong>${title}</strong> ${version ? `v${version}` : ""} · Base: <code>${baseUrl || "(specify override)"}</code> · ${(resources || []).length} virtual table(s), ${(operations || []).length} callable operation(s)`;
+    const titleEl = document.createElement("strong");
+    titleEl.textContent = title || "OpenAPI Specification";
+    summary.appendChild(titleEl);
+    summary.appendChild(document.createTextNode(`${version ? ` v${version}` : ""} · Base: `));
+    const baseCode = document.createElement("code");
+    baseCode.textContent = baseUrl || "(specify override)";
+    summary.appendChild(baseCode);
+    summary.appendChild(document.createTextNode(` · ${(resources || []).length} virtual table(s), ${(operations || []).length} callable operation(s)`));
     els.oaPreviewBox.appendChild(summary);
 
     if ((tags || []).length > 0) {

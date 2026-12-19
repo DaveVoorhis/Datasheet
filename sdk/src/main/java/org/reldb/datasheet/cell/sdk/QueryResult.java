@@ -41,7 +41,7 @@ public final class QueryResult {
             @JsonProperty("pageInfo") PageInfo pageInfo) {
         this.columns = columns == null ? List.of() : List.copyOf(columns);
         this.rows = rows == null ? List.of() : rows.stream()
-                .map(r -> Collections.unmodifiableMap(new LinkedHashMap<>(r)))
+                .map(r -> r == null ? Collections.<String, Object>emptyMap() : Collections.unmodifiableMap(new LinkedHashMap<>(r)))
                 .toList();
         this.pageInfo = pageInfo;
     }
@@ -64,12 +64,15 @@ public final class QueryResult {
     }
 
     public CellValue getValue(int rowIndex, String columnName) {
+        if (columnName == null) {
+            return CellValue.empty();
+        }
         Map<String, Object> row = rows.get(rowIndex);
         if (row.containsKey(columnName)) {
             return CellValue.of(row.get(columnName));
         }
         for (Map.Entry<String, Object> entry : row.entrySet()) {
-            if (entry.getKey().equalsIgnoreCase(columnName)) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(columnName)) {
                 return CellValue.of(entry.getValue());
             }
         }

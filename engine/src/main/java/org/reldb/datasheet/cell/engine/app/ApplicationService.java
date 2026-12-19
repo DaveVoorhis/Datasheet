@@ -4,22 +4,23 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
-import org.reldb.datasheet.cell.engine.catalog.PageCursor;
 import org.reldb.datasheet.cell.engine.form.FormCatalog;
 import org.reldb.datasheet.cell.engine.form.FormCell;
 import org.reldb.datasheet.cell.engine.form.FormCellContentKind;
 import org.reldb.datasheet.cell.engine.form.FormDefinition;
 import org.reldb.datasheet.cell.engine.form.FormWidget;
 import org.reldb.datasheet.cell.engine.form.FormWidgetType;
+import org.reldb.datasheet.cell.engine.form.FormWriteTarget;
 import org.reldb.datasheet.cell.engine.report.ReportCatalog;
+import org.reldb.datasheet.cell.engine.report.ReportChart;
 import org.reldb.datasheet.cell.engine.report.ReportDefinition;
 import org.reldb.datasheet.cell.engine.report.ReportSection;
+import org.reldb.datasheet.cell.engine.util.InMemoryGridQueryEngine;
 import org.reldb.datasheet.cell.sdk.CellUri;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 
-import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -71,16 +72,6 @@ public class ApplicationService {
             List<String> navigableReportIds,
             List<String> allowedReportIds,
             List<ReportDefinition> reports) {
-
-        public ResolvedApplicationForms(
-                List<String> navigableFormIds,
-                List<String> includedFormIds,
-                List<String> allowedFormIds,
-                List<FormDefinition> forms,
-                Set<String> referencedViewNames) {
-            this(navigableFormIds, includedFormIds, allowedFormIds, forms, referencedViewNames,
-                    List.of(), List.of(), List.of());
-        }
     }
 
     /**
@@ -222,6 +213,7 @@ public class ApplicationService {
         }
         Map<String, ApplicationDefinition> seen = new LinkedHashMap<>();
         List<ApplicationDefinition> validated = new ArrayList<>(apps.size());
+        String now = Instant.now().toString();
         for (ApplicationDefinition app : apps) {
             if (app == null) {
                 throw new IllegalArgumentException("Applications list must not contain null entries");
@@ -231,6 +223,21 @@ public class ApplicationService {
                 throw new IllegalArgumentException("Duplicate application id in batch: " + app.id());
             }
             ApplicationDefinition norm = validateAndCanonicalize(app);
+            Optional<ApplicationDefinition> existing = catalog.find(norm.id());
+            if (existing.isPresent()) {
+                String createdAt = existing.get().createdAt();
+                String lastRel = norm.lastReleasedVersion();
+                List<ApplicationRelease> rels = norm.releases();
+                if (lastRel == null && rels.isEmpty()) {
+                    lastRel = existing.get().lastReleasedVersion();
+                    rels = existing.get().releases();
+                }
+                norm = new ApplicationDefinition(
+                        norm.id(), norm.name(), norm.description(), norm.version(),
+                        norm.homeFormId(), norm.formIds(), norm.reportIds(),
+                        norm.showNavigation(), norm.readOnly(), norm.properties(),
+                        norm.icon(), norm.versionBumpMode(), lastRel, rels, createdAt, now);
+            }
             seen.put(key, norm);
             validated.add(norm);
         }
@@ -371,13 +378,6 @@ public class ApplicationService {
         }
 
         List<String> allowedIds = new ArrayList<>(includedIds);
-        if (app.formIds().isEmpty()) {
-            for (FormDefinition f : formCatalog.listForms()) {
-                if (includedSeen.add(f.id().toLowerCase(Locale.ROOT))) {
-                    allowedIds.add(f.id());
-                }
-            }
-        }
 
         List<FormDefinition> resolvedForms = new ArrayList<>(allowedIds.size());
         Set<String> viewNames = new LinkedHashSet<>();
@@ -386,6 +386,11 @@ public class ApplicationService {
                 resolvedForms.add(form);
                 if ("views".equalsIgnoreCase(form.datasourceId()) && form.tableName() != null) {
                     viewNames.add(form.tableName());
+                }
+                for (FormWriteTarget wt : form.writeTargets()) {
+                    if ("views".equalsIgnoreCase(wt.datasourceId()) && wt.tableName() != null) {
+                        viewNames.add(wt.tableName());
+                    }
                 }
                 for (FormCell cell : form.cells()) {
                     if (cell.subform() != null
@@ -398,6 +403,14 @@ public class ApplicationService {
                             && "views".equalsIgnoreCase(cell.widget().lookup().targetDatasourceId())
                             && cell.widget().lookup().targetTable() != null) {
                         viewNames.add(cell.widget().lookup().targetTable());
+                    }
+                    if (cell.widget() != null && cell.widget().properties() != null) {
+                        Object dsObj = cell.widget().properties().get("lookupDatasourceId");
+                        Object tblObj = cell.widget().properties().get("lookupTableName");
+                        if (dsObj != null && "views".equalsIgnoreCase(String.valueOf(dsObj).trim())
+                                && tblObj != null && !String.valueOf(tblObj).isBlank()) {
+                            viewNames.add(String.valueOf(tblObj).trim());
+                        }
                     }
                 }
             });
@@ -438,6 +451,11 @@ public class ApplicationService {
                     for (ReportSection sec : report.sections()) {
                         if ("views".equalsIgnoreCase(sec.datasourceId()) && sec.tableName() != null) {
                             viewNames.add(sec.tableName());
+                        }
+                    }
+                    for (ReportChart ch : report.charts()) {
+                        if ("views".equalsIgnoreCase(ch.datasourceId()) && ch.tableName() != null) {
+                            viewNames.add(ch.tableName());
                         }
                     }
                 });
@@ -646,15 +664,89 @@ public class ApplicationService {
     }
 
     public Optional<Map<String, Object>> findByPrimaryKey(String datasourceId, String tableName, String primaryKey) {
-        if (primaryKey == null) {
+        if (primaryKey == null || primaryKey.isBlank()) {
             return Optional.empty();
         }
-        TableMetadata schema = inspectTable(datasourceId, tableName);
-        String pkCol = schema.primaryKeyColumns().getFirst();
-        QueryResult all = listRows(datasourceId, tableName, Integer.MAX_VALUE, 0, null, null, null, null, null, false);
-        return all.getRows().stream()
-                .filter(row -> primaryKey.equals(String.valueOf(row.get(pkCol))))
-                .findFirst();
+        String pk = primaryKey.trim();
+        if (isCatalogDatasource(datasourceId)) {
+            String canonical = ApplicationSchemas.canonicalizeCatalogTable(tableName);
+            return switch (canonical) {
+                case ApplicationSchemas.TABLE_APPLICATIONS -> catalog.find(pk).map(this::toApplicationHeaderRow);
+                case ApplicationSchemas.TABLE_APPLICATION_FORMS -> {
+                    AppChildKey key = parseAppChildKeyOrNull(pk);
+                    if (key == null) yield Optional.empty();
+                    yield catalog.find(key.appId()).flatMap(app -> findAppFormRow(app, key.childId(), true));
+                }
+                case ApplicationSchemas.TABLE_APPLICATION_REPORTS -> {
+                    AppChildKey key = parseAppChildKeyOrNull(pk);
+                    if (key == null) yield Optional.empty();
+                    yield catalog.find(key.appId()).flatMap(app -> findAppReportRow(app, key.childId(), true));
+                }
+                case ApplicationSchemas.TABLE_APPLICATION_RELEASES -> {
+                    AppChildKey key = parseAppChildKeyOrNull(pk);
+                    if (key == null) yield Optional.empty();
+                    yield catalog.find(key.appId()).flatMap(app -> findAppReleaseRow(app, key.childId(), true));
+                }
+                default -> throw new IllegalArgumentException("Unknown applications datasource table: " + tableName);
+            };
+        }
+        ApplicationDefinition app = catalog.get(requireAppIdFromDs(datasourceId));
+        String canonical = ApplicationSchemas.canonicalizePerAppTable(tableName);
+        return switch (canonical) {
+            case ApplicationSchemas.TABLE_APPLICATION -> app.id().equalsIgnoreCase(pk)
+                    ? Optional.of(toApplicationHeaderRow(app))
+                    : Optional.empty();
+            case ApplicationSchemas.TABLE_FORMS -> findAppFormRow(app, pk, false);
+            case ApplicationSchemas.TABLE_REPORTS -> findAppReportRow(app, pk, false);
+            case ApplicationSchemas.TABLE_RELEASES -> findAppReleaseRow(app, pk, false);
+            default -> throw new IllegalArgumentException("Unknown application datasource table: " + tableName);
+        };
+    }
+
+    private Optional<Map<String, Object>> findAppFormRow(ApplicationDefinition app, String formId, boolean includeAppId) {
+        List<String> navIds = app.effectiveNavigableFormIds();
+        for (int i = 0; i < navIds.size(); i++) {
+            String fid = navIds.get(i);
+            if (fid.equalsIgnoreCase(formId)) {
+                FormDefinition form = formCatalog.find(fid).orElse(null);
+                return Optional.of(buildAppFormRow(app, form, i, includeAppId));
+            }
+        }
+        return Optional.empty();
+    }
+
+    private Optional<Map<String, Object>> findAppReportRow(ApplicationDefinition app, String reportId, boolean includeAppId) {
+        List<String> navIds = app.effectiveNavigableReportIds();
+        for (int i = 0; i < navIds.size(); i++) {
+            String rid = navIds.get(i);
+            if (rid.equalsIgnoreCase(reportId)) {
+                ReportDefinition report = reportCatalog == null ? null : reportCatalog.find(rid).orElse(null);
+                return Optional.of(buildAppReportRow(app, report, rid, i, includeAppId));
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static Optional<Map<String, Object>> findAppReleaseRow(ApplicationDefinition app, String rawNum, boolean includeAppId) {
+        int num;
+        try {
+            num = Integer.parseInt(rawNum);
+        } catch (NumberFormatException e) {
+            return Optional.empty();
+        }
+        List<ApplicationRelease> rels = app.releases();
+        if (num < 1 || num > rels.size()) {
+            return Optional.empty();
+        }
+        return Optional.of(buildAppReleaseRow(app, rels.get(num - 1), num, includeAppId));
+    }
+
+    private static AppChildKey parseAppChildKeyOrNull(String rawKey) {
+        int sep = rawKey.lastIndexOf(':');
+        if (sep <= 0 || sep >= rawKey.length() - 1) {
+            return null;
+        }
+        return new AppChildKey(rawKey.substring(0, sep).trim(), rawKey.substring(sep + 1).trim());
     }
 
     public synchronized Map<String, Object> insertRow(String datasourceId, String tableName, Map<String, Object> values) {
@@ -1282,135 +1374,39 @@ public class ApplicationService {
             String filter,
             String filterColumn,
             boolean includeTotal) {
-        List<Map<String, Object>> rows = sourceRows;
-
-        String trimmedFilter = (filter == null || filter.isBlank()) ? null : filter.trim();
-        if (trimmedFilter != null) {
-            String needle = trimmedFilter.toLowerCase(Locale.ROOT);
-            String colFilter = (filterColumn == null || filterColumn.isBlank()) ? null : filterColumn.trim();
-            rows = rows.stream()
-                    .filter(row -> matchesFilter(row, needle, colFilter))
+        List<Map<String, Object>> filtered = sourceRows;
+        String effectiveFilter = filter;
+        if (filter != null && !filter.isBlank() && (filterColumn == null || filterColumn.isBlank())) {
+            String needle = filter.trim().toLowerCase(Locale.ROOT);
+            filtered = sourceRows.stream()
+                    .filter(row -> matchesRowExcludingBlobIcon(row, needle))
                     .toList();
+            effectiveFilter = null;
         }
-
-        String effectiveSortBy = (sortBy == null || sortBy.isBlank()) ? null : sortBy.trim();
-        String effectiveSortDir = (sortDir == null || sortDir.isBlank()) ? "ASC" : sortDir.trim();
-        if (effectiveSortBy != null) {
-            String[] colTokens = effectiveSortBy.split(",");
-            String[] dirTokens = effectiveSortDir.split(",");
-            List<String> sortCols = new ArrayList<>();
-            List<Boolean> sortDescs = new ArrayList<>();
-            for (int i = 0; i < colTokens.length; i++) {
-                String col = colTokens[i].trim();
-                if (col.isEmpty()) {
-                    continue;
-                }
-                String rawDir = i < dirTokens.length
-                        ? dirTokens[i].trim()
-                        : (dirTokens.length == 1 ? dirTokens[0].trim() : "ASC");
-                sortCols.add(col);
-                sortDescs.add("DESC".equalsIgnoreCase(rawDir));
-            }
-            if (!sortCols.isEmpty()) {
-                rows = new ArrayList<>(rows);
-                rows.sort((a, b) -> {
-                    for (int i = 0; i < sortCols.size(); i++) {
-                        String col = sortCols.get(i);
-                        int cmp = compareCellValues(findCaseInsensitive(a, col), findCaseInsensitive(b, col), sortDescs.get(i));
-                        if (cmp != 0) {
-                            return cmp;
-                        }
-                    }
-                    return 0;
-                });
-            }
+        QueryResult res = InMemoryGridQueryEngine.queryRows(
+                columns, filtered, limit, offset, rawCursor, sortBy, sortDir, effectiveFilter, filterColumn, includeTotal).result();
+        if (effectiveFilter == null && filter != null && !filter.isBlank() && res.getPageInfo() != null) {
+            QueryResult.PageInfo pi = res.getPageInfo();
+            return new QueryResult(res.getColumns(), res.getRows(),
+                    new QueryResult.PageInfo(pi.limit(), pi.hasMore(), pi.hasPrev(),
+                            pi.nextCursor(), pi.prevCursor(), pi.totalCount(), pi.totalCountEstimated(),
+                            pi.sortBy(), pi.sortDir(), filter.trim()));
         }
-
-        int boundedLimit = limit == Integer.MAX_VALUE ? Integer.MAX_VALUE : Math.clamp(limit <= 0 ? 100 : limit, 1, 1000);
-        PageCursor cursor = PageCursor.decode(rawCursor);
-        int effectiveOffset = (cursor != null && PageCursor.MODE_OFFSET.equals(cursor.mode()) && cursor.offset() != null)
-                ? cursor.offset()
-                : Math.max(0, offset);
-
-        long totalCount = rows.size();
-        List<Map<String, Object>> pageRows;
-        boolean hasMore;
-        if (effectiveOffset < rows.size()) {
-            int end = boundedLimit == Integer.MAX_VALUE
-                    ? rows.size()
-                    : Math.min(rows.size(), effectiveOffset + boundedLimit);
-            pageRows = rows.subList(effectiveOffset, end);
-            hasMore = end < rows.size();
-        } else {
-            pageRows = List.of();
-            hasMore = false;
-        }
-        boolean hasPrev = effectiveOffset > 0;
-        String nextCursor = (hasMore && boundedLimit != Integer.MAX_VALUE)
-                ? PageCursor.offset(effectiveOffset + boundedLimit).encode()
-                : null;
-        String prevCursor = (hasPrev && boundedLimit != Integer.MAX_VALUE)
-                ? PageCursor.offset(Math.max(0, effectiveOffset - boundedLimit)).encode()
-                : null;
-
-        QueryResult.PageInfo pageInfo = new QueryResult.PageInfo(
-                boundedLimit == Integer.MAX_VALUE ? Math.max(1, rows.size()) : boundedLimit,
-                hasMore,
-                hasPrev,
-                nextCursor,
-                prevCursor,
-                includeTotal ? totalCount : null,
-                false,
-                effectiveSortBy,
-                effectiveSortDir,
-                trimmedFilter);
-        return new QueryResult(columns, pageRows, pageInfo);
+        return res;
     }
 
-    private static boolean matchesFilter(Map<String, Object> row, String needle, String filterColumn) {
-        if (filterColumn != null) {
-            Object val = findCaseInsensitive(row, filterColumn);
-            return val != null && String.valueOf(val).toLowerCase(Locale.ROOT).contains(needle);
-        }
-        for (Object val : row.values()) {
+    private static boolean matchesRowExcludingBlobIcon(Map<String, Object> row, String needle) {
+        for (Map.Entry<String, Object> entry : row.entrySet()) {
+            String k = entry.getKey();
+            if ("icon".equalsIgnoreCase(k) || "definition".equalsIgnoreCase(k)) {
+                continue;
+            }
+            Object val = entry.getValue();
             if (val != null && String.valueOf(val).toLowerCase(Locale.ROOT).contains(needle)) {
                 return true;
             }
         }
         return false;
-    }
-
-    private static Object findCaseInsensitive(Map<String, Object> row, String key) {
-        if (row.containsKey(key)) {
-            return row.get(key);
-        }
-        for (Map.Entry<String, Object> entry : row.entrySet()) {
-            if (entry.getKey().equalsIgnoreCase(key)) {
-                return entry.getValue();
-            }
-        }
-        return null;
-    }
-
-    private static int compareCellValues(Object a, Object b, boolean desc) {
-        if (a == null && b == null) {
-            return 0;
-        }
-        if (a == null) {
-            return 1;
-        }
-        if (b == null) {
-            return -1;
-        }
-        int cmp;
-        if (a instanceof Number && b instanceof Number) {
-            cmp = new BigDecimal(a.toString()).compareTo(new BigDecimal(b.toString()));
-        } else if (a instanceof Boolean ab && b instanceof Boolean bb) {
-            cmp = Boolean.compare(ab, bb);
-        } else {
-            cmp = String.valueOf(a).compareToIgnoreCase(String.valueOf(b));
-        }
-        return desc ? -cmp : cmp;
     }
 
     // ==================== Value Extraction & JSON Parsing ====================

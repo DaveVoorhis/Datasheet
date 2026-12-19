@@ -16,7 +16,7 @@ import java.util.Map;
  */
 public class InventoryFormCodeBehindPlugin implements FormCodeBehindPlugin {
 
-    private CellContext ctx;
+    private volatile CellContext ctx;
 
     @Override
     public String getName() {
@@ -54,8 +54,10 @@ public class InventoryFormCodeBehindPlugin implements FormCodeBehindPlugin {
         return FormEventResponse.builder().widgetStates(Map.of("btnRestock", patch)).build();
     }
 
+    // Invoked via reflection by FormCodeBehindPlugin
+    @SuppressWarnings("unused")
     public FormEventResponse price_Change(FormEventRequest req) {
-        Double price = req.getNewValue() instanceof Number n ? n.doubleValue() : req.getDoubleValue("price");
+        Double price = req.getNewValue() instanceof Number n ? Double.valueOf(n.doubleValue()) : req.getDoubleValue("price");
         if (price != null && price < 0) {
             return FormEventResponse.cancelWithFieldErrors(
                     "Price cannot be negative.", Map.of("price", "Price must be >= 0"));
@@ -63,9 +65,11 @@ public class InventoryFormCodeBehindPlugin implements FormCodeBehindPlugin {
         return FormEventResponse.builder().clearFieldErrors(List.of("price")).build();
     }
 
+    // Invoked via reflection by FormCodeBehindPlugin
+    @SuppressWarnings("unused")
     public FormEventResponse btnApplyDiscount_Click(FormEventRequest req) {
         Double price = req.getDoubleValue("price");
-        if (price == null) {
+        if (price == null || !Double.isFinite(price)) {
             return FormEventResponse.message("No price to discount", "warn");
         }
         double pct = 10.0;
@@ -79,6 +83,9 @@ public class InventoryFormCodeBehindPlugin implements FormCodeBehindPlugin {
                 // keep default
             }
         }
+        if (!Double.isFinite(pct) || pct < 0.0 || pct > 100.0) {
+            return FormEventResponse.message("Discount percentage must be between 0 and 100", "error");
+        }
         double discounted = Math.round(price * (1.0 - pct / 100.0) * 100.0) / 100.0;
         return FormEventResponse.builder()
                 .setValues(Map.of("price", discounted))
@@ -87,10 +94,17 @@ public class InventoryFormCodeBehindPlugin implements FormCodeBehindPlugin {
                 .build();
     }
 
+    // Invoked via reflection by FormCodeBehindPlugin
+    @SuppressWarnings("unused")
     public FormEventResponse btnRestock_Click(FormEventRequest req) {
+        if (ctx == null) {
+            return FormEventResponse.message("Form plugin is not attached to a CellContext", "error");
+        }
         Integer stock = req.getIntValue("stock");
-        String pk = req.getPrimaryKey() != null ? req.getPrimaryKey() : req.getStringValue("id");
-        if (stock == null || pk == null || req.isNewRecord()) {
+        String pk = (req.getPrimaryKey() != null && !req.getPrimaryKey().isBlank())
+                ? req.getPrimaryKey()
+                : req.getStringValue("id");
+        if (stock == null || pk == null || pk.isBlank() || req.isNewRecord()) {
             return FormEventResponse.message("Save the record before restocking", "warn");
         }
         int delta = 10;

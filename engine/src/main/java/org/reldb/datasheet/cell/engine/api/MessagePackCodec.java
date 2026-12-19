@@ -75,6 +75,17 @@ final class MessagePackCodec {
             writeIntBE(out, Float.floatToRawIntBits(node.floatValue()));
             return;
         }
+        if (node.isBigDecimal()) {
+            java.math.BigDecimal bd = node.decimalValue();
+            double d = bd.doubleValue();
+            if (Double.isFinite(d) && java.math.BigDecimal.valueOf(d).compareTo(bd) == 0) {
+                out.write(0xcb);
+                writeLongBE(out, Double.doubleToRawLongBits(d));
+            } else {
+                writeString(out, bd.toPlainString());
+            }
+            return;
+        }
         if (node.isFloatingPointNumber() || node.isNumber()) {
             out.write(0xcb);
             writeLongBE(out, Double.doubleToRawLongBits(node.doubleValue()));

@@ -4,6 +4,7 @@ import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -21,6 +22,21 @@ import java.util.regex.Pattern;
 public final class EnvPlaceholderResolver {
 
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_.-]*)(?::([^}]*))?}");
+    private static final Set<String> BLOCKED_INTERNAL_SECRETS = Set.of(
+            "DATASHEET_JWT_SECRET",
+            "DATASHEET_JWT_PUBLIC_KEY",
+            "DATASHEET_JWT_PUBLIC_KEY_FILE",
+            "DATASHEET_JWKS_JSON",
+            "DATASHEET_JWKS_FILE",
+            "DATASHEET_WORKER_SECRET",
+            "DATASHEET_AUTH_TOKEN",
+            "DATASHEET.JWT.SECRET",
+            "DATASHEET.JWT.PUBLIC.KEY",
+            "DATASHEET.JWT.PUBLIC.KEY.FILE",
+            "DATASHEET.JWKS.JSON",
+            "DATASHEET.JWKS.FILE",
+            "DATASHEET.WORKER.SECRET",
+            "DATASHEET.AUTH.TOKEN");
 
     public static String resolve(String raw) {
         return resolveForDatasource(null, raw);
@@ -38,6 +54,9 @@ public final class EnvPlaceholderResolver {
         while (matcher.find()) {
             String key = matcher.group(1);
             String defaultVal = matcher.group(2);
+            if (isBlockedSecret(key)) {
+                throw new SecurityException("Referencing internal engine secret '${" + key + "}' is not permitted");
+            }
             String value = lookupForDatasource(prefix, rawTrimmedId, key);
             if (value == null) {
                 if (defaultVal != null) {
@@ -82,6 +101,13 @@ public final class EnvPlaceholderResolver {
             }
         }
         return lookup(key);
+    }
+
+    private static boolean isBlockedSecret(String key) {
+        if (key == null) {
+            return false;
+        }
+        return BLOCKED_INTERNAL_SECRETS.contains(key.trim().toUpperCase(Locale.ROOT));
     }
 
     private static String lookup(String key) {

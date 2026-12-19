@@ -1,6 +1,7 @@
 package org.reldb.datasheet.cell.sdk;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
@@ -11,6 +12,7 @@ import java.util.Optional;
  * Unified Schema Definition Object and capability map describing a table or virtual grid.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
+@JsonIgnoreProperties(ignoreUnknown = true)
 public record TableMetadata(
         @JsonProperty("datasourceId") String datasourceId,
         @JsonProperty("tableName") String tableName,
@@ -63,7 +65,7 @@ public record TableMetadata(
             return Optional.empty();
         }
         return columns.stream()
-                .filter(c -> c.name().equalsIgnoreCase(columnName))
+                .filter(c -> c != null && c.name() != null && c.name().equalsIgnoreCase(columnName))
                 .findFirst();
     }
 
@@ -72,7 +74,7 @@ public record TableMetadata(
             return List.of();
         }
         return foreignKeys.stream()
-                .filter(fk -> fk.includesColumn(columnName))
+                .filter(fk -> fk != null && fk.includesColumn(columnName))
                 .toList();
     }
 
@@ -81,7 +83,7 @@ public record TableMetadata(
             return Optional.empty();
         }
         return lookups.stream()
-                .filter(l -> l.columnName() != null && l.columnName().equalsIgnoreCase(columnName))
+                .filter(l -> l != null && l.columnName() != null && l.columnName().equalsIgnoreCase(columnName))
                 .findFirst();
     }
 }

@@ -60,7 +60,7 @@ export class FormInspector {
             .filter(f => !d.id || String(f.id).toLowerCase() !== String(d.id).toLowerCase());
         const colOptionsDatalist = this.ctrl.editorState.boundColumns
             .map(col => `<option value="${escapeHtmlLocal(col.name)}"></option>`).join("");
-        const customTypes = this.ctrl.deps.getCellInfo()?.types || [];
+        const customTypes = this.ctrl.deps.getCellInfo()?.datasheetTypes || this.ctrl.deps.getCellInfo()?.types || [];
         const dsEntries = getAllDatasourceEntries(this.ctrl.deps.getCellInfo());
 
         const optionsText = (w.options || [])

@@ -2,7 +2,12 @@
 Sample Python Cell Logic plugins for ds-runtime-python.
 """
 
+import math
+import re
+import threading
 from typing import Any, Dict
+
+_SQL_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 class PythonStockGuardPlugin:
@@ -19,8 +24,13 @@ class PythonStockGuardPlugin:
         col = (event.get("columnName") or "").lower()
         if col == "stock":
             new_val = event.get("newValue")
-            if new_val is not None and float(new_val) < 0:
-                return {"status": "REJECTED", "reason": "Stock cannot be negative (enforced by PythonStockGuardPlugin)."}
+            if new_val is not None:
+                try:
+                    numeric = float(new_val)
+                except (TypeError, ValueError):
+                    return {"status": "REJECTED", "reason": "Stock must be a valid number."}
+                if not math.isfinite(numeric) or numeric < 0:
+                    return {"status": "REJECTED", "reason": "Stock cannot be negative (enforced by PythonStockGuardPlugin)."}
         return {"status": "APPROVED"}
 
 
@@ -35,8 +45,14 @@ class PythonInventorySummaryPlugin:
         self.ctx = context
 
     def handle_request(self, request: Dict[str, Any]) -> Dict[str, Any]:
-        table = (request.get("queryParams") or {}).get("table", "Inventory")
-        qr = self.ctx.execute_query(f"SELECT COUNT(*) AS item_count, SUM(stock) AS total_stock FROM {table}")
+        table = str((request.get("queryParams") or {}).get("table", "Inventory")).strip()
+        if not _SQL_IDENT_RE.fullmatch(table):
+            return {
+                "statusCode": 400,
+                "headers": {"X-Datasheet-Runtime": "python"},
+                "body": {"error": f"Invalid table identifier: {table}"},
+            }
+        qr = self.ctx.execute_query(f'SELECT COUNT(*) AS item_count, SUM(stock) AS total_stock FROM "{table}"')
         rows = qr.get("rows") or []
         summary = rows[0] if rows else {}
         return {
@@ -89,14 +105,23 @@ class PythonMetricsDatasourcePlugin:
                     ],
                 },
             }
-        if op == "LIST_ROWS":
+        if op in ("LIST_ROWS", "GET_ROW"):
             if table.lower() != "runtimemetrics":
                 return {"statusCode": 404, "error": f"Unknown table: {table}"}
-            factor = float((request.get("config") or {}).get("scale", 1.0))
+            try:
+                factor = float((request.get("config") or {}).get("scale", 1.0))
+                if not math.isfinite(factor):
+                    factor = 1.0
+            except (TypeError, ValueError):
+                return {"statusCode": 400, "error": "Invalid numeric config 'scale'"}
             rows = [
                 {"metric": "worker_uptime_s", "value": round(120.5 * factor, 2), "unit": "seconds"},
                 {"metric": "queue_depth", "value": round(3.0 * factor, 2), "unit": "items"},
             ]
+            if op == "GET_ROW":
+                pk = str(request.get("primaryKey") if request.get("primaryKey") is not None else "")
+                match = next((r for r in rows if r["metric"] == pk), None)
+                return {"row": match} if match else {"statusCode": 404, "error": f"Not found: {pk}"}
             return {"columns": ["metric", "value", "unit"], "rows": rows}
         return {"statusCode": 403, "error": "PythonMetricsDatasourcePlugin is read-only"}
 
@@ -107,6 +132,7 @@ class PythonScratchpadDatasourcePlugin:
 
     def __init__(self):
         self.ctx = None
+        self._lock = threading.Lock()
         self._stores: Dict[str, Dict[str, Dict[str, Any]]] = {}
         self._seqs: Dict[str, int] = {}
 
@@ -152,33 +178,44 @@ class PythonScratchpadDatasourcePlugin:
                 },
             }
         if op == "LIST_ROWS":
-            return {"columns": ["id", "label", "score"], "rows": [dict(v) for v in store.values()]}
+            with self._lock:
+                return {"columns": ["id", "label", "score"], "rows": [dict(v) for v in store.values()]}
         if op == "GET_ROW":
-            pk = str(request.get("primaryKey") or "")
-            row = store.get(pk)
-            return {"row": dict(row)} if row else {"statusCode": 404, "error": f"Not found: {pk}"}
+            raw_pk = request.get("primaryKey")
+            pk = "" if raw_pk is None else str(raw_pk)
+            if pk == "":
+                return {"statusCode": 404, "error": "Missing primaryKey"}
+            with self._lock:
+                row = store.get(pk)
+                return {"row": dict(row)} if row else {"statusCode": 404, "error": f"Not found: {pk}"}
         if op == "INSERT_ROW":
             vals = dict(request.get("values") or {})
-            next_id = self._seqs[ds_id] + 1
-            self._seqs[ds_id] = next_id
-            row = {"id": next_id, "label": vals.get("label", ""), "score": vals.get("score", 0)}
-            store[str(next_id)] = row
-            return {"statusCode": 201, "row": dict(row), "affected": 1}
+            with self._lock:
+                next_id = self._seqs[ds_id] + 1
+                self._seqs[ds_id] = next_id
+                row = {"id": next_id, "label": str(vals.get("label", "")), "score": vals.get("score", 0)}
+                store[str(next_id)] = row
+                return {"statusCode": 201, "row": dict(row), "affected": 1}
         if op == "UPDATE_ROW":
-            pk = str(request.get("primaryKey") or "")
-            if pk not in store:
-                return {"statusCode": 404, "error": f"Not found: {pk}"}
+            raw_pk = request.get("primaryKey")
+            pk = "" if raw_pk is None else str(raw_pk)
             vals = request.get("values") or {}
-            for k, v in vals.items():
-                if k != "id":
-                    store[pk][k] = v
-            return {"affected": 1, "row": dict(store[pk])}
+            allowed = ("label", "score")
+            with self._lock:
+                if pk not in store:
+                    return {"statusCode": 404, "error": f"Not found: {pk}"}
+                for k, v in vals.items():
+                    if k in allowed:
+                        store[pk][k] = v
+                return {"affected": 1, "row": dict(store[pk])}
         if op == "DELETE_ROW":
-            pk = str(request.get("primaryKey") or "")
-            if pk not in store:
-                return {"statusCode": 404, "error": f"Not found: {pk}"}
-            del store[pk]
-            return {"affected": 1}
+            raw_pk = request.get("primaryKey")
+            pk = "" if raw_pk is None else str(raw_pk)
+            with self._lock:
+                if pk not in store:
+                    return {"statusCode": 404, "error": f"Not found: {pk}"}
+                del store[pk]
+                return {"affected": 1}
         return {"statusCode": 400, "error": f"Unsupported operation: {op}"}
 
 
@@ -216,11 +253,16 @@ class PythonSemverTypePlugin:
             cleaned = str(val).strip()
             if cleaned.startswith("v") and len(cleaned) > 1 and cleaned[1].isdigit():
                 cleaned = cleaned[1:]
-            if not re.match(self.SEMVER_RE, cleaned):
+            if not re.fullmatch(self.SEMVER_RE, cleaned):
                 return {"statusCode": 422, "valid": False, "error": f"Invalid SEMVER value: '{val}'"}
             return {"valid": True, "normalizedValue": cleaned}
         if op == "FORMAT":
-            return {"valid": True, "formattedValue": "" if val is None else f"v{str(val).strip().lstrip('v')}"}
+            if val is None or str(val).strip() == "":
+                return {"valid": True, "formattedValue": ""}
+            s = str(val).strip()
+            if len(s) > 1 and s[0] in ("v", "V") and s[1].isdigit():
+                s = s[1:]
+            return {"valid": True, "formattedValue": f"v{s}"}
         return {"statusCode": 400, "valid": False, "error": f"Unsupported operation: {op}"}
 
 
@@ -247,21 +289,34 @@ class PythonInventoryFormCodeBehindPlugin:
 
     def price_change(self, request: Dict[str, Any]) -> Dict[str, Any]:
         new_val = request.get("newValue")
-        if new_val is not None and str(new_val) != "" and float(new_val) < 0:
-            return {
-                "cancel": True,
-                "error": "Price cannot be negative.",
-                "fieldErrors": {"price": "Price must be >= 0"},
-            }
+        if new_val is not None and str(new_val) != "":
+            try:
+                num = float(new_val)
+            except (TypeError, ValueError):
+                return {
+                    "cancel": True,
+                    "error": "Price must be a valid number.",
+                    "fieldErrors": {"price": "Price must be a number"},
+                }
+            if not math.isfinite(num) or num < 0:
+                return {
+                    "cancel": True,
+                    "error": "Price cannot be negative.",
+                    "fieldErrors": {"price": "Price must be >= 0"},
+                }
         return {"clearFieldErrors": ["price"]}
 
     def btn_restock_click(self, request: Dict[str, Any]) -> Dict[str, Any]:
         values = request.get("values") or {}
-        pk = request.get("primaryKey") or values.get("id")
-        if request.get("isNewRecord") or pk is None:
+        raw_pk = request.get("primaryKey")
+        pk = raw_pk if (raw_pk is not None and str(raw_pk) != "") else values.get("id")
+        if request.get("isNewRecord") or pk is None or str(pk) == "":
             return {"message": "Save the record before restocking", "messageLevel": "warn"}
-        delta = int((request.get("config") or {}).get("restockDelta", 10))
-        next_stock = int(values.get("stock") or 0) + delta
+        try:
+            delta = int((request.get("config") or {}).get("restockDelta", 10))
+            next_stock = int(values.get("stock") if values.get("stock") is not None else 0) + delta
+        except (TypeError, ValueError):
+            return {"message": "Invalid stock or restockDelta value", "messageLevel": "error"}
         res = self.ctx.update_row(
             request.get("tableName"), str(pk), {"stock": next_stock}, request.get("datasourceId"))
         if str(res.get("status", "")).upper() == "REJECTED":
@@ -276,10 +331,20 @@ class PythonInventoryFormCodeBehindPlugin:
     def on_before_save(self, request: Dict[str, Any]) -> Dict[str, Any]:
         values = request.get("values") or {}
         errors = {}
-        if values.get("price") is not None and float(values["price"]) < 0:
-            errors["price"] = "Price must be >= 0"
-        if values.get("stock") is not None and float(values["stock"]) < 0:
-            errors["stock"] = "Stock must be >= 0"
+        if values.get("price") is not None:
+            try:
+                p = float(values["price"])
+                if not math.isfinite(p) or p < 0:
+                    errors["price"] = "Price must be >= 0"
+            except (TypeError, ValueError):
+                errors["price"] = "Price must be a valid number"
+        if values.get("stock") is not None:
+            try:
+                s = float(values["stock"])
+                if not math.isfinite(s) or s < 0:
+                    errors["stock"] = "Stock must be >= 0"
+            except (TypeError, ValueError):
+                errors["stock"] = "Stock must be a valid number"
         if errors:
             return {"cancel": True, "error": "Invalid inventory values.", "fieldErrors": errors}
         name = values.get("name")

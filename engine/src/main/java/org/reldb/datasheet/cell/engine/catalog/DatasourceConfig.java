@@ -70,6 +70,17 @@ public record DatasourceConfig(
         return autoIncludeTables == null || autoIncludeTables;
     }
 
+    @JsonIgnore
+    public boolean isTableIncluded(String tableName) {
+        if (effectiveAutoIncludeTables()) {
+            return true;
+        }
+        if (tableName == null || tableName.isBlank()) {
+            return false;
+        }
+        return includedTables.stream().anyMatch(t -> t.equalsIgnoreCase(tableName.trim()));
+    }
+
     public DatasourceConfig withTableSelection(boolean nextAutoInclude, List<String> nextIncludedTables) {
         return new DatasourceConfig(
                 id, jdbcUrl, username, password, driverClassName, readOnly, maxPoolSize,

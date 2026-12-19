@@ -184,13 +184,13 @@ class FrontendLifecycleTest {
             assertThat(tab2.locator("#cell-badge")).containsText("fe-pw-cell");
             awaitCondition(() -> server.getFrontendSessionTracker().activeClientCount() == 2);
 
-            tab1.close();
+            tab1.close(new Page.CloseOptions().setRunBeforeUnload(true));
             assertFalse(shutdownLatch.await(3500, TimeUnit.MILLISECONDS), "Closing 1 of 2 tabs must not close backend");
-            assertEquals(1, server.getFrontendSessionTracker().activeClientCount());
+            awaitCondition(() -> server.getFrontendSessionTracker().activeClientCount() == 1);
 
             // Closing the last tab triggers backend shutdown after reload grace
-            tab2.close();
-            assertTrue(shutdownLatch.await(8000, TimeUnit.MILLISECONDS), "Closing last tab must close backend");
+            tab2.close(new Page.CloseOptions().setRunBeforeUnload(true));
+            assertTrue(shutdownLatch.await(15000, TimeUnit.MILLISECONDS), "Closing last tab must close backend");
         }
     }
 

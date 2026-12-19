@@ -2,16 +2,17 @@ package org.reldb.datasheet.cell.engine.rest;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.catalog.PageCursor;
 import org.reldb.datasheet.cell.engine.config.EnvPlaceholderResolver;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.engine.execution.PluginHook;
 import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
+import org.reldb.datasheet.cell.engine.util.InMemoryGridQueryEngine;
+import org.reldb.datasheet.cell.engine.util.UrlPathSupport;
 import org.reldb.datasheet.cell.sdk.CellResponse;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
@@ -19,7 +20,9 @@ import org.reldb.datasheet.cell.sdk.PluginMetadata;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -33,6 +36,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.Optional;
@@ -46,16 +50,23 @@ import java.util.regex.Pattern;
  */
 @Slf4j
 @RequiredArgsConstructor
-public class RestDataService {
+public class RestDataService implements AutoCloseable {
+
+    private static final int MAX_RESPONSE_BYTES = 25 * 1024 * 1024;
+    private static final Pattern TEMPLATE_PARAM = Pattern.compile("\\{([^}]+)}|:([A-Za-z0-9_]+)");
 
     private final RestDatasourceCatalog catalog;
     private final HookRegistry hookRegistry;
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
             .build();
-    private final ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule());
     @Setter
     private volatile String selfBaseUrl;
+
+    @Override
+    public void close() {
+        httpClient.close();
+    }
 
     public List<String> listResources(String restId) {
         return catalog.get(restId).resources().stream()
@@ -171,94 +182,44 @@ public class RestDataService {
 
         List<Map<String, Object>> rows = extractRows(response.body(), mapping.itemsPointer());
 
-        // Apply optional filter
-        String trimmedFilter = (filter == null || filter.isBlank()) ? null : filter.trim();
-        if (trimmedFilter != null) {
-            String needle = trimmedFilter.toLowerCase();
-            String colFilter = (filterColumn == null || filterColumn.isBlank()) ? null : filterColumn.trim();
-            rows = rows.stream()
-                    .filter(row -> matchesRestFilter(row, needle, colFilter))
-                    .toList();
-        }
-
-        // Apply optional sort (numeric-aware, nulls last; supports comma-separated multi-column sort)
-        String effectiveSortBy = (sortBy == null || sortBy.isBlank()) ? null : sortBy.trim();
-        String effectiveSortDir = (sortDir == null || sortDir.isBlank()) ? "ASC" : sortDir.trim();
-        if (effectiveSortBy != null) {
-            String[] colTokens = effectiveSortBy.split(",");
-            String[] dirTokens = effectiveSortDir.split(",");
-            List<String> sortCols = new ArrayList<>();
-            List<Boolean> sortDescs = new ArrayList<>();
-            for (int i = 0; i < colTokens.length; i++) {
-                String col = colTokens[i].trim();
-                if (col.isEmpty()) continue;
-                String rawDir = i < dirTokens.length
-                        ? dirTokens[i].trim()
-                        : (dirTokens.length == 1 ? dirTokens[0].trim() : "ASC");
-                sortCols.add(col);
-                sortDescs.add("DESC".equalsIgnoreCase(rawDir));
-            }
-            if (!sortCols.isEmpty()) {
-                rows = new ArrayList<>(rows);
-                rows.sort((a, b) -> {
-                    for (int i = 0; i < sortCols.size(); i++) {
-                        String col = sortCols.get(i);
-                        int cmp = compareCellValues(a.get(col), b.get(col), sortDescs.get(i));
-                        if (cmp != 0) return cmp;
-                    }
-                    return 0;
-                });
-            }
-        }
-
         // Detect upstream cursor envelope (e.g., OpenAI { has_more: true, last_id: "..." } or { next_cursor: "..." })
         String upstreamNextToken = acceptsAfter ? extractUpstreamNextCursor(response.body()) : null;
 
-        int effectiveOffset = (cursor != null && PageCursor.MODE_OFFSET.equals(cursor.mode()) && cursor.offset() != null)
-                ? cursor.offset()
-                : Math.max(0, offset);
-
-        List<Map<String, Object>> pageRows;
-        boolean hasMore;
-        boolean hasPrev;
-        String nextCursor;
-        String prevCursor;
-        Long totalCount;
+        String trimmedFilter = (filter == null || filter.isBlank()) ? null : filter.trim();
+        String effectiveSortBy = (sortBy == null || sortBy.isBlank()) ? null : sortBy.trim();
+        String effectiveSortDir = (sortDir == null || sortDir.isBlank()) ? "ASC" : sortDir.trim();
 
         if (upstreamNextToken != null || usingRemoteCursor) {
-            pageRows = rows.size() > boundedLimit ? rows.subList(0, boundedLimit) : rows;
-            hasMore = upstreamNextToken != null;
-            hasPrev = usingRemoteCursor;
-            nextCursor = hasMore ? PageCursor.remote(upstreamNextToken).encode() : null;
-            prevCursor = null;
-            totalCount = null;
-        } else {
-            totalCount = (long) rows.size();
-            if (effectiveOffset < rows.size()) {
-                int end = Math.min(rows.size(), effectiveOffset + boundedLimit);
-                pageRows = rows.subList(effectiveOffset, end);
-                hasMore = end < rows.size();
-            } else {
-                pageRows = List.of();
-                hasMore = false;
+            QueryResult filteredSorted = InMemoryGridQueryEngine.queryRows(
+                    List.of(), rows, boundedLimit, 0, null,
+                    effectiveSortBy, effectiveSortDir, trimmedFilter, filterColumn, false).result();
+            List<Map<String, Object>> pageRows = filteredSorted.getRows();
+            boolean hasMore = upstreamNextToken != null;
+            String nextCursor = hasMore ? PageCursor.remote(upstreamNextToken).encode() : null;
+            Set<String> columnSet = new LinkedHashSet<>();
+            for (ColumnMetadata col : mapping.columns()) {
+                columnSet.add(col.name());
             }
-            hasPrev = effectiveOffset > 0;
-            nextCursor = hasMore ? PageCursor.offset(effectiveOffset + boundedLimit).encode() : null;
-            prevCursor = hasPrev ? PageCursor.offset(Math.max(0, effectiveOffset - boundedLimit)).encode() : null;
+            for (Map<String, Object> row : pageRows) {
+                columnSet.addAll(row.keySet());
+            }
+            QueryResult.PageInfo pageInfo = new QueryResult.PageInfo(
+                    boundedLimit, hasMore, usingRemoteCursor, nextCursor, null,
+                    null, false, effectiveSortBy, effectiveSortDir, trimmedFilter);
+            return new QueryResult(new ArrayList<>(columnSet), pageRows, pageInfo);
         }
 
+        QueryResult paged = InMemoryGridQueryEngine.queryRows(
+                List.of(), rows, boundedLimit, offset, rawCursor,
+                effectiveSortBy, effectiveSortDir, trimmedFilter, filterColumn, true).result();
         Set<String> columnSet = new LinkedHashSet<>();
         for (ColumnMetadata col : mapping.columns()) {
             columnSet.add(col.name());
         }
-        for (Map<String, Object> row : pageRows) {
+        for (Map<String, Object> row : paged.getRows()) {
             columnSet.addAll(row.keySet());
         }
-
-        QueryResult.PageInfo pageInfo = new QueryResult.PageInfo(
-                boundedLimit, hasMore, hasPrev, nextCursor, prevCursor,
-                totalCount, false, effectiveSortBy, effectiveSortDir, trimmedFilter);
-        return new QueryResult(new ArrayList<>(columnSet), pageRows, pageInfo);
+        return new QueryResult(new ArrayList<>(columnSet), paged.getRows(), paged.getPageInfo());
     }
 
     private static boolean isPaginationControlParam(String name) {
@@ -281,7 +242,7 @@ public class RestDataService {
             return null;
         }
         try {
-            JsonNode root = mapper.readTree(body);
+            JsonNode root = JsonSupport.MAPPER.readTree(body);
             if (!root.isObject()) {
                 return null;
             }
@@ -300,37 +261,15 @@ public class RestDataService {
         return null;
     }
 
-    private static boolean matchesRestFilter(Map<String, Object> row, String needle, String filterColumn) {
-        if (filterColumn != null) {
-            Object val = row.get(filterColumn);
-            return val != null && String.valueOf(val).toLowerCase().contains(needle);
-        }
-        for (Object val : row.values()) {
-            if (val != null && String.valueOf(val).toLowerCase().contains(needle)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static int compareCellValues(Object a, Object b, boolean desc) {
-        if (a == null && b == null) return 0;
-        if (a == null) return 1; // nulls last
-        if (b == null) return -1;
-        int cmp;
-        if (a instanceof Number na && b instanceof Number nb) {
-            cmp = Double.compare(na.doubleValue(), nb.doubleValue());
-        } else {
-            cmp = String.valueOf(a).compareToIgnoreCase(String.valueOf(b));
-        }
-        return desc ? -cmp : cmp;
-    }
-
     public Optional<Map<String, Object>> findByPrimaryKey(String restId, String resourceName, String pk) {
+        return findByPrimaryKey(restId, resourceName, pk, null);
+    }
+
+    public Optional<Map<String, Object>> findByPrimaryKey(String restId, String resourceName, String pk, String txId) {
         RestDatasourceConfig cfg = catalog.get(restId);
         RestResourceMapping mapping = requireResource(cfg, resourceName);
         String resolvedPath = resolveItemPath(mapping.itemPath(), mapping.primaryKeyField(), pk);
-        HttpResponse<String> response = send(cfg, "GET", resolvedPath, Collections.emptyMap(), null, null);
+        HttpResponse<String> response = send(cfg, "GET", resolvedPath, Collections.emptyMap(), null, txId);
         if (response.statusCode() == 404) {
             return Optional.empty();
         }
@@ -374,12 +313,12 @@ public class RestDataService {
             throw new IllegalArgumentException("REST resource is read-only: " + restId + "/" + resourceName);
         }
         String verb = (methodOverride != null && !methodOverride.isBlank())
-                ? methodOverride.toUpperCase()
+                ? methodOverride.toUpperCase(Locale.ROOT)
                 : mapping.updateMethod();
 
         Map<String, Object> payload = updates;
         if ("PUT".equalsIgnoreCase(verb)) {
-            Optional<Map<String, Object>> existing = findByPrimaryKey(restId, resourceName, pk);
+            Optional<Map<String, Object>> existing = findByPrimaryKey(restId, resourceName, pk, txId);
             if (existing.isPresent()) {
                 Map<String, Object> merged = new LinkedHashMap<>(existing.get());
                 merged.putAll(updates);
@@ -444,11 +383,15 @@ public class RestDataService {
             Object payload,
             String txId) {
         RestDatasourceConfig cfg = catalog.get(restId);
+        String upperMethod = (method == null || method.isBlank()) ? "GET" : method.toUpperCase(Locale.ROOT);
+        if (cfg.readOnly() && !"GET".equals(upperMethod) && !"HEAD".equals(upperMethod) && !"OPTIONS".equals(upperMethod)) {
+            throw new SecurityException("REST datasource '" + restId + "' is read-only; '" + upperMethod + "' is blocked");
+        }
         String normalizedPath = (relativePath == null || relativePath.isBlank())
                 ? "/"
                 : (relativePath.startsWith("/") ? relativePath : "/" + relativePath);
         try {
-            HttpResponse<String> response = send(cfg, method, normalizedPath, queryParams, payload, txId);
+            HttpResponse<String> response = send(cfg, upperMethod, normalizedPath, queryParams, payload, txId);
             Object parsed = parseJsonOrString(response.body());
             if (response.statusCode() >= 400) {
                 return new CellResponse(response.statusCode(), false, parsed, response.body());
@@ -517,32 +460,61 @@ public class RestDataService {
             String txId) {
         try {
             String fullUrl = buildUrl(resolveBaseUrl(cfg), path, queryParams);
-            HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(fullUrl))
+            URI safeUri = UrlPathSupport.assertSafeOutboundUrl(fullUrl);
+            HttpRequest.Builder req = HttpRequest.newBuilder(safeUri)
                     .timeout(Duration.ofSeconds(15))
-                    .header("Accept", "application/json");
+                    .setHeader("Accept", "application/json");
 
-            cfg.defaultHeaders().forEach((k, v) -> req.header(k, EnvPlaceholderResolver.resolve(v)));
+            cfg.defaultHeaders().forEach((k, v) -> req.setHeader(k, EnvPlaceholderResolver.resolve(v)));
             applyAuth(cfg, req);
             if (txId != null && !txId.isBlank()) {
-                req.header("X-Datasheet-Tx", txId);
+                req.setHeader("X-Datasheet-Tx", txId);
             }
 
-            String upperMethod = (method == null || method.isBlank()) ? "GET" : method.toUpperCase();
+            String upperMethod = (method == null || method.isBlank()) ? "GET" : method.toUpperCase(Locale.ROOT);
             if (body != null && !"GET".equals(upperMethod) && !"HEAD".equals(upperMethod)) {
-                String json = mapper.writeValueAsString(body);
-                req.header("Content-Type", "application/json");
+                String json = JsonSupport.MAPPER.writeValueAsString(body);
+                req.setHeader("Content-Type", "application/json");
                 req.method(upperMethod, HttpRequest.BodyPublishers.ofString(json));
             } else {
                 req.method(upperMethod, HttpRequest.BodyPublishers.noBody());
             }
 
-            return httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
+            HttpResponse<InputStream> streamResp = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofInputStream());
+            String responseBody = readBoundedUtf8(streamResp.body());
+            return new BoundedStringResponse(streamResp, responseBody);
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
             throw new IllegalStateException("External REST HTTP call failed: " + e.getMessage(), e);
         }
+    }
+
+    private static String readBoundedUtf8(InputStream in) throws IOException {
+        try (InputStream stream = in; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int total = 0;
+            int n;
+            while ((n = stream.read(buf)) >= 0) {
+                total += n;
+                if (total > MAX_RESPONSE_BYTES) {
+                    throw new IOException("External REST response exceeded " + MAX_RESPONSE_BYTES + " bytes limit");
+                }
+                out.write(buf, 0, n);
+            }
+            return out.toString(StandardCharsets.UTF_8);
+        }
+    }
+
+    private record BoundedStringResponse(HttpResponse<InputStream> delegate, String body) implements HttpResponse<String> {
+        @Override public int statusCode() { return delegate.statusCode(); }
+        @Override public HttpRequest request() { return delegate.request(); }
+        @Override public Optional<HttpResponse<String>> previousResponse() { return Optional.empty(); }
+        @Override public java.net.http.HttpHeaders headers() { return delegate.headers(); }
+        @Override public Optional<javax.net.ssl.SSLSession> sslSession() { return delegate.sslSession(); }
+        @Override public URI uri() { return delegate.uri(); }
+        @Override public HttpClient.Version version() { return delegate.version(); }
     }
 
     private static final Pattern SELF_URL_PLACEHOLDER = Pattern.compile("\\$\\{DATASHEET_SELF_URL(?::[^}]*)?}");
@@ -569,16 +541,16 @@ public class RestDataService {
             return;
         }
         switch (cfg.authType()) {
-            case "BEARER" -> req.header("Authorization", "Bearer " + resolvedToken);
+            case "BEARER" -> req.setHeader("Authorization", "Bearer " + resolvedToken);
             case "API_KEY" -> {
                 String header = (cfg.authHeader() == null || cfg.authHeader().isBlank())
                         ? "X-API-Key"
                         : cfg.authHeader();
-                req.header(header, resolvedToken);
+                req.setHeader(header, resolvedToken);
             }
             case "BASIC" -> {
                 String encoded = Base64.getEncoder().encodeToString(resolvedToken.getBytes(StandardCharsets.UTF_8));
-                req.header("Authorization", "Basic " + encoded);
+                req.setHeader("Authorization", "Basic " + encoded);
             }
             default -> {
                 // NONE
@@ -591,38 +563,42 @@ public class RestDataService {
             return List.of();
         }
         try {
-            JsonNode root = mapper.readTree(responseBody);
+            JsonNode root = JsonSupport.MAPPER.readTree(responseBody);
             JsonNode target = JsonPointerExtractor.extract(root, itemsPointer);
-            if (target == null || target.isNull() || target.isMissingNode()) {
-                return List.of();
-            }
-            if (target.isArray()) {
-                List<Map<String, Object>> rows = new ArrayList<>();
-                for (JsonNode item : target) {
-                    if (item.isObject()) {
-                        rows.add(mapper.convertValue(item, new TypeReference<>() {}));
-                    } else {
-                        rows.add(Map.of("value", mapper.convertValue(item, Object.class)));
-                    }
-                }
-                return rows;
-            }
-            if (target.isObject()) {
-                // If an object wraps a common array key like "rows" or "items" and no pointer was given, unwrap it
-                if (itemsPointer == null || itemsPointer.isBlank()) {
-                    for (String key : List.of("rows", "items", "data", "results")) {
-                        if (target.has(key) && target.get(key).isArray()) {
-                            return extractRows(target.get(key).toString(), null);
-                        }
-                    }
-                }
-                Map<String, Object> single = mapper.convertValue(target, new TypeReference<>() {});
-                return List.of(single);
-            }
-            return List.of(Map.of("value", mapper.convertValue(target, Object.class)));
+            return extractRowsFromNode(target, itemsPointer);
         } catch (IOException e) {
             throw new IllegalStateException("Failed to parse JSON from external REST endpoint: " + e.getMessage(), e);
         }
+    }
+
+    private List<Map<String, Object>> extractRowsFromNode(JsonNode target, String itemsPointer) {
+        if (target == null || target.isNull() || target.isMissingNode()) {
+            return List.of();
+        }
+        if (target.isArray()) {
+            List<Map<String, Object>> rows = new ArrayList<>();
+            for (JsonNode item : target) {
+                if (item.isObject()) {
+                    rows.add(JsonSupport.MAPPER.convertValue(item, new TypeReference<>() {}));
+                } else {
+                    rows.add(Map.of("value", JsonSupport.MAPPER.convertValue(item, Object.class)));
+                }
+            }
+            return rows;
+        }
+        if (target.isObject()) {
+            // If an object wraps a common array key like "rows" or "items" and no pointer was given, unwrap it
+            if (itemsPointer == null || itemsPointer.isBlank()) {
+                for (String key : List.of("rows", "items", "data", "results")) {
+                    if (target.has(key) && target.get(key).isArray()) {
+                        return extractRowsFromNode(target.get(key), null);
+                    }
+                }
+            }
+            Map<String, Object> single = JsonSupport.MAPPER.convertValue(target, new TypeReference<>() {});
+            return List.of(single);
+        }
+        return List.of(Map.of("value", JsonSupport.MAPPER.convertValue(target, Object.class)));
     }
 
     private Optional<Map<String, Object>> extractSingleRow(String responseBody, String itemPointer) {
@@ -630,13 +606,13 @@ public class RestDataService {
             return Optional.empty();
         }
         try {
-            JsonNode root = mapper.readTree(responseBody);
+            JsonNode root = JsonSupport.MAPPER.readTree(responseBody);
             JsonNode target = JsonPointerExtractor.extract(root, itemPointer);
             if (target == null || target.isNull() || target.isMissingNode()) {
                 return Optional.empty();
             }
             if (target.isObject()) {
-                return Optional.of(mapper.convertValue(target, new TypeReference<>() {}));
+                return Optional.of(JsonSupport.MAPPER.convertValue(target, new TypeReference<>() {}));
             }
             return Optional.empty();
         } catch (IOException e) {
@@ -649,7 +625,7 @@ public class RestDataService {
             return null;
         }
         try {
-            return mapper.readValue(body, Object.class);
+            return JsonSupport.MAPPER.readValue(body, Object.class);
         } catch (Exception e) {
             return body;
         }
@@ -662,24 +638,31 @@ public class RestDataService {
     }
 
     private static String resolveItemPath(String itemPath, String pkField, String pk) {
-        String encodedPk = URLEncoder.encode(pk, StandardCharsets.UTF_8);
-        return itemPath
-                .replace("{id}", encodedPk)
-                .replace(":id", encodedPk)
-                .replace("{" + pkField + "}", encodedPk)
-                .replace(":" + pkField, encodedPk);
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("id", pk);
+        if (pkField != null && !pkField.isBlank()) {
+            params.put(pkField, pk);
+        }
+        return substituteTemplate(itemPath, params);
     }
 
     private static String substituteTemplate(String template, Map<String, String> params) {
-        String result = template;
-        if (params != null) {
-            for (Map.Entry<String, String> entry : params.entrySet()) {
-                String encoded = URLEncoder.encode(entry.getValue(), StandardCharsets.UTF_8);
-                result = result.replace("{" + entry.getKey() + "}", encoded)
-                        .replace(":" + entry.getKey(), encoded);
+        if (template == null || params == null || params.isEmpty()) {
+            return template;
+        }
+        Matcher m = TEMPLATE_PARAM.matcher(template);
+        StringBuilder sb = new StringBuilder();
+        while (m.find()) {
+            String key = m.group(1) != null ? m.group(1) : m.group(2);
+            if (params.containsKey(key)) {
+                String val = params.get(key);
+                m.appendReplacement(sb, Matcher.quoteReplacement(UrlPathSupport.encodePathSegment(val == null ? "" : val)));
+            } else {
+                m.appendReplacement(sb, Matcher.quoteReplacement(m.group(0)));
             }
         }
-        return result;
+        m.appendTail(sb);
+        return sb.toString();
     }
 
     private static String buildUrl(String baseUrl, String path, Map<String, String> queryParams) {

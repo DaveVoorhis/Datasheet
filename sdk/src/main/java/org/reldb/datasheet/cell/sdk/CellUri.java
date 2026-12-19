@@ -77,10 +77,13 @@ public final class CellUri {
         if (cellId == null || cellId.isBlank()) {
             throw new IllegalArgumentException("Missing Cell ID in URI: " + raw);
         }
-        String path = uri.getPath();
-        List<String> segments = (path == null || path.isEmpty() || "/".equals(path))
+        String rawPath = uri.getRawPath();
+        List<String> segments = (rawPath == null || rawPath.isEmpty() || "/".equals(rawPath))
                 ? List.of()
-                : Arrays.stream(path.split("/")).filter(s -> !s.isEmpty()).toList();
+                : Arrays.stream(rawPath.split("/"))
+                        .filter(s -> !s.isEmpty())
+                        .map(CellUri::decodePathSegment)
+                        .toList();
         return new CellUri(cellId, segments, parseQuery(uri.getRawQuery()));
     }
 
@@ -465,7 +468,9 @@ public final class CellUri {
     public String toString() {
         StringBuilder sb = new StringBuilder(SCHEME).append("://").append(cellId);
         if (!segments.isEmpty()) {
-            sb.append('/').append(String.join("/", segments));
+            for (String segment : segments) {
+                sb.append('/').append(encodePathSegment(segment));
+            }
         }
         if (!queryParams.isEmpty()) {
             sb.append('?');
@@ -475,12 +480,28 @@ public final class CellUri {
                     sb.append('&');
                 }
                 first = false;
-                sb.append(URLEncoder.encode(entry.getKey(), StandardCharsets.UTF_8))
+                sb.append(encodeQueryComponent(entry.getKey()))
                         .append('=')
-                        .append(URLEncoder.encode(entry.getValue() == null ? "" : entry.getValue(), StandardCharsets.UTF_8));
+                        .append(encodeQueryComponent(entry.getValue() == null ? "" : entry.getValue()));
             }
         }
         return sb.toString();
+    }
+
+    private static String encodePathSegment(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8)
+                .replace("+", "%20")
+                .replace("%3A", ":");
+    }
+
+    private static String encodeQueryComponent(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8)
+                .replace("+", "%20");
+    }
+
+    private static String decodePathSegment(String rawSegment) {
+        // Preserve literal '+' characters in path segments (RFC 3986) instead of treating them as spaces.
+        return URLDecoder.decode(rawSegment.replace("+", "%2B"), StandardCharsets.UTF_8);
     }
 
     private static Map<String, String> parseQuery(String rawQuery) {

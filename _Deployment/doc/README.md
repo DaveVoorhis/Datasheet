@@ -27,7 +27,7 @@ The Datasheet -- Distributed, database-agnostic, editable grid and polyglot logi
 
    --data-dir <path>    Use a specific workspace data directory
    --seed-dir <path>    Seed initial datasheet data on first launch
-   --host <addr>        HTTP bind address (default: 0.0.0.0)
+   --host <addr>        HTTP bind address (default: 127.0.0.1; use 0.0.0.0 for remote access)
    --port <port>        HTTP listen port (default: 8080)
    --cell-id <id>       Cell identifier (default: local-cell)
    --noopen             Start headless without opening a browser

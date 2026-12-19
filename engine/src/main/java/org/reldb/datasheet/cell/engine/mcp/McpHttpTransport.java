@@ -1,17 +1,23 @@
 package org.reldb.datasheet.cell.engine.mcp;
 
+import io.vertx.core.Context;
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpServerResponse;
 import io.vertx.ext.web.RoutingContext;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
+import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.iam.IamContext;
 import org.reldb.datasheet.cell.engine.iam.IamPrincipal;
 import org.reldb.datasheet.cell.engine.iam.IamService;
 import org.reldb.datasheet.cell.engine.iam.UnauthorizedException;
 
+import java.net.URI;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Comparator;
 import java.util.Map;
-import java.util.Set;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -22,27 +28,52 @@ import java.util.concurrent.ConcurrentHashMap;
  * and the legacy HTTP+SSE transport ({@code GET /mcp/sse} + {@code POST /mcp/messages}).</p>
  */
 @RequiredArgsConstructor
-public class McpHttpTransport {
+public class McpHttpTransport implements AutoCloseable {
 
     public static final String HEADER_SESSION_ID = "Mcp-Session-Id";
+    private static final int MAX_ACTIVE_SESSIONS = 1_000;
+    private static final int MAX_TERMINATED_SESSIONS = 5_000;
+    private static final Duration SESSION_TTL = Duration.ofHours(2);
+
+    private record SessionEntry(String ownerSubject, Instant lastSeen) {
+    }
+
+    private record LegacyStream(HttpServerResponse response, Context context, String ownerSubject) {
+    }
 
     private final McpServerService mcpService;
     @Setter
     private volatile IamService iamService;
+    @Setter
+    private volatile String allowedOrigins;
 
-    private final Set<String> activeSessions = ConcurrentHashMap.newKeySet();
-    private final Set<String> terminatedSessions = ConcurrentHashMap.newKeySet();
+    private final Map<String, SessionEntry> activeSessions = new ConcurrentHashMap<>();
+    private final Map<String, Instant> terminatedSessions = new ConcurrentHashMap<>();
     private final Map<String, HttpServerResponse> streamableSseStreams = new ConcurrentHashMap<>();
-    private final Map<String, HttpServerResponse> legacySseStreams = new ConcurrentHashMap<>();
+    private final Map<String, LegacyStream> legacySseStreams = new ConcurrentHashMap<>();
 
     public void handlePost(RoutingContext ctx) {
-        withAuth(ctx, () -> {
+        withAuthAndOrigin(ctx, () -> {
             String sessionId = ctx.request().getHeader(HEADER_SESSION_ID);
-            if (sessionId != null && !sessionId.isBlank() && terminatedSessions.contains(sessionId)) {
-                ctx.response().setStatusCode(404)
-                        .putHeader("Content-Type", "application/json; charset=utf-8")
-                        .end("{\"error\":\"MCP session terminated\"}");
-                return;
+            String currentSubject = currentSubjectOrNull();
+            if (sessionId != null && !sessionId.isBlank()) {
+                if (terminatedSessions.containsKey(sessionId)) {
+                    sendJsonError(ctx, 404, "MCP session terminated");
+                    return;
+                }
+                SessionEntry existing = activeSessions.get(sessionId);
+                if (existing != null) {
+                    if (isExpired(existing.lastSeen())) {
+                        activeSessions.remove(sessionId, existing);
+                        sendJsonError(ctx, 404, "MCP session expired");
+                        return;
+                    }
+                    if (isDifferentOwner(existing.ownerSubject(), currentSubject)) {
+                        sendJsonError(ctx, 403, "MCP session belongs to another principal");
+                        return;
+                    }
+                    activeSessions.put(sessionId, new SessionEntry(existing.ownerSubject(), Instant.now()));
+                }
             }
 
             String rawBody = ctx.body() == null ? "" : ctx.body().asString();
@@ -50,10 +81,10 @@ public class McpHttpTransport {
 
             String effectiveSessionId = sessionId;
             if (result.initialized()) {
-                if (effectiveSessionId == null || effectiveSessionId.isBlank()) {
-                    effectiveSessionId = UUID.randomUUID().toString();
-                }
-                activeSessions.add(effectiveSessionId);
+                evictExpiredSessions();
+                // Always mint a fresh server-generated session ID on initialize (never trust client-supplied IDs).
+                effectiveSessionId = UUID.randomUUID().toString();
+                activeSessions.put(effectiveSessionId, new SessionEntry(currentSubject, Instant.now()));
             }
             if (effectiveSessionId != null && !effectiveSessionId.isBlank()) {
                 ctx.response().putHeader(HEADER_SESSION_ID, effectiveSessionId);
@@ -85,7 +116,7 @@ public class McpHttpTransport {
     }
 
     public void handleGetSse(RoutingContext ctx) {
-        withAuth(ctx, () -> {
+        withAuthAndOrigin(ctx, () -> {
             String accept = ctx.request().getHeader("Accept");
             if (accept == null || !accept.contains("text/event-stream")) {
                 ctx.response()
@@ -95,15 +126,24 @@ public class McpHttpTransport {
                 return;
             }
             String sessionId = ctx.request().getHeader(HEADER_SESSION_ID);
-            if (sessionId != null && !sessionId.isBlank() && terminatedSessions.contains(sessionId)) {
-                ctx.response().setStatusCode(404).end();
-                return;
+            String currentSubject = currentSubjectOrNull();
+            if (sessionId != null && !sessionId.isBlank()) {
+                if (terminatedSessions.containsKey(sessionId)) {
+                    ctx.response().setStatusCode(404).end();
+                    return;
+                }
+                SessionEntry existing = activeSessions.get(sessionId);
+                if (existing != null && isDifferentOwner(existing.ownerSubject(), currentSubject)) {
+                    sendJsonError(ctx, 403, "MCP session belongs to another principal");
+                    return;
+                }
             }
 
             HttpServerResponse resp = initSseResponse(ctx);
             if (sessionId != null && !sessionId.isBlank()) {
-                activeSessions.add(sessionId);
-                streamableSseStreams.put(sessionId, resp);
+                activeSessions.put(sessionId, new SessionEntry(currentSubject, Instant.now()));
+                HttpServerResponse prev = streamableSseStreams.put(sessionId, resp);
+                closeStreamQuietly(prev);
             }
             resp.write(": connected\n\n");
 
@@ -120,18 +160,21 @@ public class McpHttpTransport {
     }
 
     public void handleDeleteSession(RoutingContext ctx) {
-        withAuth(ctx, () -> {
+        withAuthAndOrigin(ctx, () -> {
             String sessionId = ctx.request().getHeader(HEADER_SESSION_ID);
             if (sessionId == null || sessionId.isBlank()) {
                 ctx.response().setStatusCode(400).end("Missing " + HEADER_SESSION_ID + " header");
                 return;
             }
-            activeSessions.remove(sessionId);
-            terminatedSessions.add(sessionId);
-            HttpServerResponse sse = streamableSseStreams.remove(sessionId);
-            if (sse != null && !sse.closed() && !sse.ended()) {
-                sse.end();
+            String currentSubject = currentSubjectOrNull();
+            SessionEntry existing = activeSessions.get(sessionId);
+            if (existing != null && isDifferentOwner(existing.ownerSubject(), currentSubject)) {
+                sendJsonError(ctx, 403, "MCP session belongs to another principal");
+                return;
             }
+            activeSessions.remove(sessionId);
+            recordTerminated(sessionId);
+            closeStreamQuietly(streamableSseStreams.remove(sessionId));
             ctx.response().setStatusCode(204).end();
         });
     }
@@ -139,16 +182,22 @@ public class McpHttpTransport {
     // ---- Legacy HTTP+SSE Transport (MCP 2024-11-05) ----
 
     public void handleLegacySse(RoutingContext ctx) {
-        withAuth(ctx, () -> {
+        withAuthAndOrigin(ctx, () -> {
             String sessionId = UUID.randomUUID().toString();
+            Context sseCtx = ctx.vertx().getOrCreateContext();
+            String currentSubject = currentSubjectOrNull();
             HttpServerResponse resp = initSseResponse(ctx);
-            legacySseStreams.put(sessionId, resp);
+            LegacyStream stream = new LegacyStream(resp, sseCtx, currentSubject);
+            LegacyStream prev = legacySseStreams.put(sessionId, stream);
+            if (prev != null) {
+                closeStreamQuietly(prev.response());
+            }
             resp.write("event: endpoint\ndata: /mcp/messages?sessionId=" + sessionId + "\n\n");
 
             long timerId = startKeepalive(ctx.vertx(), resp);
             Runnable cleanup = () -> {
                 ctx.vertx().cancelTimer(timerId);
-                legacySseStreams.remove(sessionId, resp);
+                legacySseStreams.remove(sessionId, stream);
             };
             resp.closeHandler(v -> cleanup.run());
             resp.exceptionHandler(err -> cleanup.run());
@@ -156,19 +205,19 @@ public class McpHttpTransport {
     }
 
     public void handleLegacyMessages(RoutingContext ctx) {
-        withAuth(ctx, () -> {
+        withAuthAndOrigin(ctx, () -> {
             String sessionId = ctx.queryParams().get("sessionId");
             if (sessionId == null || sessionId.isBlank()) {
-                ctx.response().setStatusCode(400)
-                        .putHeader("Content-Type", "application/json; charset=utf-8")
-                        .end("{\"error\":\"Missing sessionId query parameter\"}");
+                sendJsonError(ctx, 400, "Missing sessionId query parameter");
                 return;
             }
-            HttpServerResponse sseResp = legacySseStreams.get(sessionId);
-            if (sseResp == null || sseResp.closed()) {
-                ctx.response().setStatusCode(404)
-                        .putHeader("Content-Type", "application/json; charset=utf-8")
-                        .end("{\"error\":\"Unknown or closed SSE session\"}");
+            LegacyStream stream = legacySseStreams.get(sessionId);
+            if (stream == null || stream.response().closed()) {
+                sendJsonError(ctx, 404, "Unknown or closed SSE session");
+                return;
+            }
+            if (isDifferentOwner(stream.ownerSubject(), currentSubjectOrNull())) {
+                sendJsonError(ctx, 403, "MCP session belongs to another principal");
                 return;
             }
 
@@ -176,9 +225,9 @@ public class McpHttpTransport {
             McpServerService.DispatchResult result = mcpService.handleJsonRpc(rawBody);
             if (!result.notificationOnly()) {
                 String payload = "event: message\ndata: " + result.responseJson() + "\n\n";
-                ctx.vertx().runOnContext(v -> {
-                    if (!sseResp.closed()) {
-                        sseResp.write(payload);
+                stream.context().runOnContext(v -> {
+                    if (!stream.response().closed() && !stream.response().ended()) {
+                        stream.response().write(payload);
                     }
                 });
             }
@@ -186,7 +235,21 @@ public class McpHttpTransport {
         });
     }
 
-    private void withAuth(RoutingContext ctx, Runnable action) {
+    @Override
+    public void close() {
+        streamableSseStreams.values().forEach(McpHttpTransport::closeStreamQuietly);
+        streamableSseStreams.clear();
+        legacySseStreams.values().forEach(s -> closeStreamQuietly(s.response()));
+        legacySseStreams.clear();
+        activeSessions.clear();
+        terminatedSessions.clear();
+    }
+
+    private void withAuthAndOrigin(RoutingContext ctx, Runnable action) {
+        if (!isOriginAllowed(ctx)) {
+            sendJsonError(ctx, 403, "Forbidden Origin for MCP endpoint");
+            return;
+        }
         if (iamService == null) {
             action.run();
             return;
@@ -196,11 +259,17 @@ public class McpHttpTransport {
         try {
             principal = iamService.authenticate(token);
         } catch (UnauthorizedException e) {
-            String msg = e.getMessage() == null ? "Unauthorized" : e.getMessage().replace("\"", "'");
+            String msg = e.getMessage() == null ? "Unauthorized" : e.getMessage();
+            String json;
+            try {
+                json = JsonSupport.MAPPER.writeValueAsString(Map.of("error", msg, "status", 401));
+            } catch (Exception ex) {
+                json = "{\"error\":\"Unauthorized\",\"status\":401}";
+            }
             ctx.response().setStatusCode(401)
                     .putHeader("WWW-Authenticate", "Bearer")
                     .putHeader("Content-Type", "application/json; charset=utf-8")
-                    .end("{\"error\":\"" + msg + "\",\"status\":401}");
+                    .end(json);
             return;
         }
         IamContext.set(principal, token);
@@ -208,6 +277,108 @@ public class McpHttpTransport {
             action.run();
         } finally {
             IamContext.clear();
+        }
+    }
+
+    private boolean isOriginAllowed(RoutingContext ctx) {
+        String origin = ctx.request().getHeader("Origin");
+        if (origin == null || origin.isBlank()) {
+            return true;
+        }
+        String trimmed = origin.trim();
+        if ("null".equalsIgnoreCase(trimmed)) {
+            return false;
+        }
+        String configured = allowedOrigins;
+        if (configured != null && !configured.isBlank()) {
+            if ("*".equals(configured.trim())) {
+                return true;
+            }
+            for (String candidate : configured.split(",")) {
+                if (trimmed.equalsIgnoreCase(candidate.trim())) {
+                    return true;
+                }
+            }
+        }
+        try {
+            URI originUri = URI.create(trimmed);
+            String originHost = originUri.getHost();
+            if (originHost == null) {
+                return false;
+            }
+            if ("localhost".equalsIgnoreCase(originHost)
+                    || "127.0.0.1".equals(originHost)
+                    || "::1".equals(originHost)
+                    || "[::1]".equals(originHost)) {
+                return true;
+            }
+            String reqHostHeader = ctx.request().authority() != null ? ctx.request().authority().host() : null;
+            return originHost.equalsIgnoreCase(reqHostHeader);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private String currentSubjectOrNull() {
+        if (iamService == null || !iamService.isAuthEnabled()) {
+            return null;
+        }
+        IamPrincipal p = IamContext.currentPrincipal();
+        return p == null ? null : p.subject();
+    }
+
+    private static boolean isDifferentOwner(String sessionOwner, String requestSubject) {
+        return !Objects.equals(sessionOwner, requestSubject);
+    }
+
+    private static boolean isExpired(Instant lastSeen) {
+        return lastSeen != null && Duration.between(lastSeen, Instant.now()).compareTo(SESSION_TTL) > 0;
+    }
+
+    private void evictExpiredSessions() {
+        Instant cutoff = Instant.now().minus(SESSION_TTL);
+        activeSessions.entrySet().removeIf(e -> e.getValue().lastSeen().isBefore(cutoff));
+        if (activeSessions.size() >= MAX_ACTIVE_SESSIONS) {
+            activeSessions.entrySet().stream()
+                    .sorted(Comparator.comparing(e -> e.getValue().lastSeen()))
+                    .limit(Math.max(1, activeSessions.size() - MAX_ACTIVE_SESSIONS + 1))
+                    .map(Map.Entry::getKey)
+                    .toList()
+                    .forEach(activeSessions::remove);
+        }
+        terminatedSessions.entrySet().removeIf(e -> e.getValue().isBefore(cutoff));
+    }
+
+    private void recordTerminated(String sessionId) {
+        if (terminatedSessions.size() >= MAX_TERMINATED_SESSIONS) {
+            terminatedSessions.entrySet().stream()
+                    .sorted(Map.Entry.comparingByValue())
+                    .limit(Math.max(1, terminatedSessions.size() - MAX_TERMINATED_SESSIONS + 1))
+                    .map(Map.Entry::getKey)
+                    .toList()
+                    .forEach(terminatedSessions::remove);
+        }
+        terminatedSessions.put(sessionId, Instant.now());
+    }
+
+    private static void sendJsonError(RoutingContext ctx, int status, String message) {
+        String json;
+        try {
+            json = JsonSupport.MAPPER.writeValueAsString(Map.of("error", message, "status", status));
+        } catch (Exception e) {
+            json = "{\"error\":\"MCP request rejected\",\"status\":" + status + "}";
+        }
+        ctx.response().setStatusCode(status)
+                .putHeader("Content-Type", "application/json; charset=utf-8")
+                .end(json);
+    }
+
+    private static void closeStreamQuietly(HttpServerResponse resp) {
+        if (resp != null && !resp.closed() && !resp.ended()) {
+            try {
+                resp.end();
+            } catch (Exception ignored) {
+            }
         }
     }
 

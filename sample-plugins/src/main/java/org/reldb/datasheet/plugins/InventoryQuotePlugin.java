@@ -30,7 +30,7 @@ import java.util.Map;
  */
 public class InventoryQuotePlugin implements RestEndpointPlugin {
 
-    private CellContext context;
+    private volatile CellContext context;
 
     @Override
     public String getName() {
@@ -73,10 +73,10 @@ public class InventoryQuotePlugin implements RestEndpointPlugin {
         } catch (NumberFormatException e) {
             return EndpointResponse.error(400, "Invalid numeric query parameter: " + e.getMessage());
         }
-        if (qty <= 0) {
-            return EndpointResponse.error(400, "qty must be positive");
+        if (qty <= 0 || qty > 1_000_000) {
+            return EndpointResponse.error(400, "qty must be between 1 and 1000000");
         }
-        if (discount < 0 || discount > 0.50) {
+        if (!Double.isFinite(discount) || discount < 0 || discount > 0.50) {
             return EndpointResponse.error(400, "discount must be between 0 and 0.50");
         }
 
@@ -131,7 +131,7 @@ public class InventoryQuotePlugin implements RestEndpointPlugin {
             return EndpointResponse.status(422, Map.of(
                     "status", "REJECTED",
                     "sku", sku,
-                    "reason", verdict.getReason()));
+                    "reason", verdict.getReason() != null ? verdict.getReason() : "Update rejected"));
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("status", "UPDATED");
@@ -149,7 +149,7 @@ public class InventoryQuotePlugin implements RestEndpointPlugin {
         if (verdict.isRejected()) {
             return EndpointResponse.status(422, Map.of(
                     "status", "REJECTED",
-                    "reason", verdict.getReason()));
+                    "reason", verdict.getReason() != null ? verdict.getReason() : "Insert rejected"));
         }
         return EndpointResponse.created(Map.of(
                 "status", "CREATED",

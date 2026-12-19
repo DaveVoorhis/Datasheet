@@ -12,28 +12,104 @@ Implements the Uniform Cell Worker HTTP contract:
 """
 
 import base64
+import binascii
+import contextvars
+import hmac
 import importlib.util
 import inspect
 import json
 import os
 import re
+import signal
 import sys
+import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional
 
 from cell_context import RestCellContext
 
+MAX_BODY_BYTES = 25 * 1024 * 1024
+WORKER_PROTOCOL_VERSION = 1
+_SYS_MODULES_LOCK = threading.Lock()
+_IDENT_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+_RESERVED_HANDLER_NAMES = frozenset({
+    "constructor", "__proto__", "prototype", "tostring", "valueof", "hasownproperty",
+    "onattach", "on_attach", "ondetach", "on_detach", "getname", "get_name",
+    "getdescription", "get_description", "isreadonly", "is_read_only",
+    "supportsquery", "supports_query", "handletrigger", "handle_trigger",
+    "handlerequest", "handle_request", "handledatasource", "handle_datasource",
+    "handletype", "handle_type", "handleformevent", "handle_form_event",
+    "providelookupoptions", "provide_lookup_options", "describe", "describeplugin",
+})
+
+
+def _is_safe_handler_name(name: Optional[str]) -> bool:
+    if not name or not isinstance(name, str) or name.startswith("_"):
+        return False
+    if not _IDENT_RE.fullmatch(name):
+        return False
+    return name.lower() not in _RESERVED_HANDLER_NAMES
+
+
+class _ContextProxy:
+    """Thread/contextvar-safe proxy so plugin.on_attach(ctx) never races across requests."""
+
+    def __init__(self, var: contextvars.ContextVar[Optional[RestCellContext]]):
+        object.__setattr__(self, "_var", var)
+
+    def _current(self) -> RestCellContext:
+        ctx = object.__getattribute__(self, "_var").get()
+        if ctx is None:
+            raise RuntimeError("No active CellContext bound to this worker execution")
+        return ctx
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._current(), name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        setattr(self._current(), name, value)
+
 
 class PluginEntry:
-    def __init__(self, name: str, instance_or_module: Any, is_endpoint: bool, is_datasource: bool = False, is_type: bool = False, is_form: bool = False):
+    def __init__(
+        self,
+        name: str,
+        instance_or_module: Any,
+        is_endpoint: bool,
+        is_datasource: bool = False,
+        is_type: bool = False,
+        is_form: bool = False,
+    ):
         self.name = name
         self.target = instance_or_module
         self.is_endpoint = is_endpoint
         self.is_datasource = is_datasource
         self.is_type = is_type
         self.is_form = is_form
+        self._ctx_var: contextvars.ContextVar[Optional[RestCellContext]] = contextvars.ContextVar(
+            f"datasheet_ctx_{id(self)}", default=None
+        )
+        self._ctx_proxy: Optional[_ContextProxy] = None
+        self._attach_lock = threading.Lock()
+
+    def run_with_context(self, ctx: RestCellContext, fn: Callable[[Any], Any]) -> Any:
+        token = self._ctx_var.set(ctx)
+        try:
+            if self._ctx_proxy is None:
+                with self._attach_lock:
+                    if self._ctx_proxy is None:
+                        proxy = _ContextProxy(self._ctx_var)
+                        target = self.target
+                        if hasattr(target, "on_attach"):
+                            target.on_attach(proxy)
+                        elif hasattr(target, "onAttach"):
+                            target.onAttach(proxy)
+                        self._ctx_proxy = proxy
+            return fn(self._ctx_proxy)
+        finally:
+            self._ctx_var.reset(token)
 
 
 FORM_LIFECYCLE_NAMES = (
@@ -57,10 +133,14 @@ def _norm(name: str) -> str:
 
 
 def _find_handler(target: Any, *candidates: Optional[str]):
-    wanted = [_norm(c) for c in candidates if c]
+    wanted = [_norm(c) for c in candidates if _is_safe_handler_name(c)]
     if not wanted:
         return None
-    names = [n for n in dir(target) if not n.startswith("__") and callable(getattr(target, n, None))]
+    names = [
+        n
+        for n in dir(target)
+        if _is_safe_handler_name(n) and callable(getattr(target, n, None))
+    ]
     for w in wanted:
         for n in names:
             if _norm(n) == w:
@@ -84,17 +164,19 @@ def _dispatch_python_form_event(target: Any, request: Dict[str, Any], ctx: Any) 
     is_new = bool(request.get("isNewRecord"))
     if ev == "DESCRIBE":
         events, handlers = [], []
-        typed = {"on_open": "FORM_OPEN", "on_load": "FORM_LOAD", "on_current": "RECORD_CURRENT",
-                 "on_new_record": "RECORD_NEW", "on_field_change": "FIELD_CHANGE",
-                 "on_field_blur": "FIELD_BLUR", "on_widget_click": "WIDGET_CLICK",
-                 "on_before_save": "BEFORE_SAVE", "on_after_save": "AFTER_SAVE",
-                 "on_before_delete": "BEFORE_DELETE", "on_after_delete": "AFTER_DELETE",
-                 "on_params_changed": "PARAMS_CHANGED", "on_custom_action": "CUSTOM",
-                 "form_open": "FORM_OPEN", "form_load": "FORM_LOAD", "form_current": "RECORD_CURRENT",
-                 "form_new_record": "RECORD_NEW", "form_before_update": "BEFORE_SAVE",
-                 "form_before_insert": "BEFORE_SAVE", "form_after_update": "AFTER_SAVE",
-                 "form_after_insert": "AFTER_SAVE", "form_before_delete": "BEFORE_DELETE",
-                 "form_after_delete": "AFTER_DELETE", "form_params_changed": "PARAMS_CHANGED"}
+        typed = {
+            "on_open": "FORM_OPEN", "on_load": "FORM_LOAD", "on_current": "RECORD_CURRENT",
+            "on_new_record": "RECORD_NEW", "on_field_change": "FIELD_CHANGE",
+            "on_field_blur": "FIELD_BLUR", "on_widget_click": "WIDGET_CLICK",
+            "on_before_save": "BEFORE_SAVE", "on_after_save": "AFTER_SAVE",
+            "on_before_delete": "BEFORE_DELETE", "on_after_delete": "AFTER_DELETE",
+            "on_params_changed": "PARAMS_CHANGED", "on_custom_action": "CUSTOM",
+            "form_open": "FORM_OPEN", "form_load": "FORM_LOAD", "form_current": "RECORD_CURRENT",
+            "form_new_record": "RECORD_NEW", "form_before_update": "BEFORE_SAVE",
+            "form_before_insert": "BEFORE_SAVE", "form_after_update": "AFTER_SAVE",
+            "form_after_insert": "AFTER_SAVE", "form_before_delete": "BEFORE_DELETE",
+            "form_after_delete": "AFTER_DELETE", "form_params_changed": "PARAMS_CHANGED",
+        }
         for n in dir(target):
             if n.startswith("_") or not callable(getattr(target, n, None)):
                 continue
@@ -113,11 +195,16 @@ def _dispatch_python_form_event(target: Any, request: Dict[str, Any], ctx: Any) 
             return _call_handler(fn, request, ctx)
     table = {
         "WIDGET_CLICK": [f"{widget}_click" if widget else None, f"{field}_click" if field else None, "on_widget_click"],
-        "FIELD_CHANGE": [f"{widget}_change" if widget else None, f"{widget}_after_update" if widget else None,
-                         f"{field}_change" if field else None, f"{field}_after_update" if field else None,
-                         "on_field_change"],
-        "FIELD_BLUR": [f"{widget}_exit" if widget else None, f"{widget}_blur" if widget else None,
-                       f"{field}_exit" if field else None, f"{field}_blur" if field else None, "on_field_blur"],
+        "FIELD_CHANGE": [
+            f"{widget}_change" if widget else None, f"{widget}_after_update" if widget else None,
+            f"{field}_change" if field else None, f"{field}_after_update" if field else None,
+            "on_field_change",
+        ],
+        "FIELD_BLUR": [
+            f"{widget}_exit" if widget else None, f"{widget}_blur" if widget else None,
+            f"{field}_exit" if field else None, f"{field}_blur" if field else None,
+            "on_field_blur",
+        ],
         "FORM_OPEN": ["form_open", "on_open"],
         "FORM_LOAD": ["form_load", "on_load"],
         "RECORD_CURRENT": ["form_current", "on_current"],
@@ -140,10 +227,12 @@ def _normalize_form_event_response(result: Any) -> Dict[str, Any]:
         return {"statusCode": 200}
     if not isinstance(result, dict):
         return {"statusCode": 200, "output": result}
-    keymap = {"status_code": "statusCode", "set_values": "setValues", "set_view_params": "setViewParams",
-              "field_errors": "fieldErrors", "clear_field_errors": "clearFieldErrors",
-              "widget_states": "widgetStates", "message_level": "messageLevel",
-              "focus_target": "focusTarget", "supported_events": "supportedEvents"}
+    keymap = {
+        "status_code": "statusCode", "set_values": "setValues", "set_view_params": "setViewParams",
+        "field_errors": "fieldErrors", "clear_field_errors": "clearFieldErrors",
+        "widget_states": "widgetStates", "message_level": "messageLevel",
+        "focus_target": "focusTarget", "supported_events": "supportedEvents",
+    }
     out: Dict[str, Any] = {}
     for k, v in result.items():
         out[keymap.get(k, k)] = v
@@ -154,14 +243,14 @@ def _normalize_form_event_response(result: Any) -> Dict[str, Any]:
 def _discover_plugins_from_file(py_file: Path, namespace_prefix: str) -> Dict[str, PluginEntry]:
     discovered: Dict[str, PluginEntry] = {}
     safe_mod = re.sub(r"[^A-Za-z0-9_]", "_", f"{namespace_prefix}_{py_file.stem}")
-    spec = importlib.util.spec_from_file_location(safe_mod, str(py_file))
-    if spec is None or spec.loader is None:
-        return discovered
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[safe_mod] = module
-    spec.loader.exec_module(module)
+    with _SYS_MODULES_LOCK:
+        spec = importlib.util.spec_from_file_location(safe_mod, str(py_file))
+        if spec is None or spec.loader is None:
+            return discovered
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[safe_mod] = module
+        spec.loader.exec_module(module)
 
-    # 1. Explicit PLUGIN_CLASSES or PLUGINS list/dict in module
     explicit = getattr(module, "PLUGINS", None)
     if isinstance(explicit, dict):
         for name, obj in explicit.items():
@@ -171,7 +260,6 @@ def _discover_plugins_from_file(py_file: Path, namespace_prefix: str) -> Dict[st
             is_tp = hasattr(inst, "handle_type") or hasattr(inst, "handleType")
             discovered[str(name)] = PluginEntry(str(name), inst, is_ep, is_ds, is_tp, _is_form_plugin(inst))
 
-    # 2. Discover classes with handle_trigger / handle_request / handle_datasource / handle_type
     for _, cls in inspect.getmembers(module, inspect.isclass):
         if cls.__module__ != module.__name__:
             continue
@@ -185,7 +273,6 @@ def _discover_plugins_from_file(py_file: Path, namespace_prefix: str) -> Dict[st
             name = inst.get_name() if hasattr(inst, "get_name") else getattr(inst, "NAME", cls.__name__)
             discovered[str(name)] = PluginEntry(str(name), inst, has_request, has_datasource, has_type, has_form)
 
-    # 3. Module-level functions handle_trigger / handle_request / handle_datasource / handle_type
     if not discovered and (
         hasattr(module, "handle_trigger")
         or hasattr(module, "handle_request")
@@ -207,7 +294,7 @@ def _load_directory(directory: Path, namespace_prefix: str) -> Dict[str, PluginE
     if not directory or not directory.is_dir():
         return loaded
     for py_file in sorted(directory.glob("*.py")):
-        if py_file.name.startswith("_"):
+        if py_file.name.startswith("_") or py_file.is_symlink():
             continue
         loaded.update(_discover_plugins_from_file(py_file, namespace_prefix))
     return loaded
@@ -316,16 +403,70 @@ def _normalize_type_response(result: Any) -> Dict[str, Any]:
     return out
 
 
+def _sanitize_key(raw: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]", "_", raw.strip())
+    if not cleaned or cleaned in (".", "..") or ".." in cleaned:
+        raise ValueError(f"Invalid artifactKey: {raw}")
+    return cleaned
+
+
+def _resolve_confined_py(target_dir: Path, raw_name: Optional[str], fallback: str) -> Path:
+    base = Path(raw_name or fallback).name
+    if not base.endswith(".py") or ".." in base:
+        base = fallback
+    base = re.sub(r"[^A-Za-z0-9._-]", "_", base)
+    dest = (target_dir / base).resolve()
+    root = target_dir.resolve()
+    if root not in dest.parents:
+        raise ValueError(f"File path escapes artifact directory: {base}")
+    if dest.is_symlink():
+        raise ValueError(f"Refusing to overwrite symlink: {base}")
+    return dest
+
+
+def _decode_b64_or_utf8(encoded: Any) -> bytes:
+    raw_str = str(encoded)
+    compact = re.sub(r"\s+", "", raw_str)
+    if compact and len(compact) % 4 == 0:
+        try:
+            return base64.b64decode(compact, validate=True)
+        except (binascii.Error, ValueError):
+            pass
+    return raw_str.encode("utf-8")
+
+
+def _origin_of(url: str) -> Optional[str]:
+    try:
+        parsed = urllib.parse.urlparse(url.strip())
+        if not parsed.scheme or not parsed.hostname:
+            return None
+        port = parsed.port
+        if port is None:
+            port = 443 if parsed.scheme.lower() == "https" else 80
+        return f"{parsed.scheme.lower()}://{parsed.hostname.lower()}:{port}"
+    except Exception:
+        return None
+
+
 class WorkerState:
-    def __init__(self, cell_id: str, cell_api_url: str, plugin_dir: Path, builtin_dir: Optional[Path]):
+    def __init__(
+        self,
+        cell_id: str,
+        cell_api_url: str,
+        plugin_dir: Path,
+        builtin_dir: Optional[Path],
+        worker_secret: Optional[str] = None,
+    ):
         self.cell_id = cell_id
         self.cell_api_url = cell_api_url
-        self.plugin_dir = plugin_dir
+        self.configured_origin = _origin_of(cell_api_url)
+        self.worker_secret = worker_secret
+        self.plugin_dir = plugin_dir.resolve()
         self.default_plugins: Dict[str, PluginEntry] = {}
         if builtin_dir and builtin_dir.is_dir():
             self.default_plugins.update(_load_directory(builtin_dir, "builtin"))
-        if plugin_dir and plugin_dir.is_dir():
-            self.default_plugins.update(_load_directory(plugin_dir, "plugins"))
+        if self.plugin_dir.is_dir():
+            self.default_plugins.update(_load_directory(self.plugin_dir, "plugins"))
         self.artifact_plugins: Dict[str, Dict[str, PluginEntry]] = {}
 
     def resolve(self, plugin_name: str, artifact_key: Optional[str]) -> Optional[PluginEntry]:
@@ -365,6 +506,7 @@ def make_handler(state: WorkerState):
                     {
                         "status": "UP",
                         "runtime": "python",
+                        "workerProtocol": WORKER_PROTOCOL_VERSION,
                         "cellId": state.cell_id,
                         "plugins": sorted(all_names),
                         "restEndpoints": sorted(rest_names),
@@ -378,10 +520,21 @@ def make_handler(state: WorkerState):
             self._send_json(404, {"error": f"Not found: {parsed.path}"})
 
         def do_POST(self) -> None:
+            if state.worker_secret:
+                supplied = self.headers.get("X-Worker-Secret") or ""
+                if not hmac.compare_digest(state.worker_secret, supplied):
+                    self._send_json(401, {"error": "Unauthorized worker request"})
+                    return
+
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
             query = urllib.parse.parse_qs(parsed.query)
-            body = self._read_json_body()
+            try:
+                body = self._read_json_body()
+            except ValueError as err:
+                status = 413 if "exceeds" in str(err) else 400
+                self._send_json(status, {"error": f"Invalid request body: {err}"})
+                return
 
             if path == "/artifacts/load":
                 self._handle_load_artifact(body)
@@ -423,52 +576,56 @@ def make_handler(state: WorkerState):
             if not artifact_key:
                 self._send_json(400, {"error": "Missing artifactKey"})
                 return
-            safe_key = re.sub(r"[^A-Za-z0-9._-]", "_", artifact_key)
-            target_dir = state.plugin_dir / "artifacts" / safe_key
-            target_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                safe_key = _sanitize_key(artifact_key)
+                artifacts_root = (state.plugin_dir / "artifacts").resolve()
+                target_dir = (artifacts_root / safe_key).resolve()
+                if artifacts_root not in target_dir.parents:
+                    raise ValueError(f"Invalid artifactKey path: {artifact_key}")
+                target_dir.mkdir(parents=True, exist_ok=True)
 
-            written: List[Path] = []
-            files_map = body.get("files")
-            if isinstance(files_map, dict):
-                for rel_name, encoded in files_map.items():
-                    file_name = Path(rel_name).name
-                    if file_name.endswith(".py"):
-                        dest = target_dir / file_name
-                        try:
-                            raw_bytes = base64.b64decode(encoded)
-                            dest.write_bytes(raw_bytes)
-                        except Exception:
-                            dest.write_text(str(encoded), encoding="utf-8")
-                        written.append(dest)
+                written: List[Path] = []
+                files_map = body.get("files")
+                if isinstance(files_map, dict):
+                    for rel_name, encoded in files_map.items():
+                        file_name = Path(rel_name).name
+                        if file_name.endswith(".py"):
+                            dest = _resolve_confined_py(target_dir, file_name, f"{safe_key}.py")
+                            dest.write_bytes(_decode_b64_or_utf8(encoded))
+                            written.append(dest)
 
-            content_b64 = body.get("contentBase64")
-            source_text = body.get("source")
-            file_name = Path(body.get("fileName") or f"{safe_key}.py").name
-            if content_b64:
-                dest = target_dir / file_name
-                dest.write_bytes(base64.b64decode(content_b64))
-                written.append(dest)
-            elif source_text is not None:
-                dest = target_dir / file_name
-                dest.write_text(str(source_text), encoding="utf-8")
-                written.append(dest)
+                content_b64 = body.get("contentBase64")
+                source_text = body.get("source")
+                raw_file_name = body.get("fileName") or f"{safe_key}.py"
+                if content_b64:
+                    dest = _resolve_confined_py(target_dir, raw_file_name, f"{safe_key}.py")
+                    dest.write_bytes(base64.b64decode(content_b64, validate=True))
+                    written.append(dest)
+                elif source_text is not None:
+                    dest = _resolve_confined_py(target_dir, raw_file_name, f"{safe_key}.py")
+                    dest.write_text(str(source_text), encoding="utf-8")
+                    written.append(dest)
 
-            if not written:
-                self._send_json(400, {"error": "No .py files provided in artifact payload"})
-                return
+                if not written:
+                    self._send_json(400, {"error": "No .py files provided in artifact payload"})
+                    return
 
-            loaded: Dict[str, PluginEntry] = {}
-            for p in written:
-                loaded.update(_discover_plugins_from_file(p, f"artifact_{safe_key}"))
-            state.artifact_plugins[artifact_key] = loaded
-            self._send_json(
-                200,
-                {
-                    "status": "LOADED",
-                    "artifactKey": artifact_key,
-                    "plugins": sorted(loaded.keys()),
-                },
-            )
+                loaded: Dict[str, PluginEntry] = {}
+                for p in written:
+                    loaded.update(_discover_plugins_from_file(p, f"artifact_{safe_key}"))
+                state.artifact_plugins[artifact_key] = loaded
+                self._send_json(
+                    200,
+                    {
+                        "status": "LOADED",
+                        "artifactKey": artifact_key,
+                        "plugins": sorted(loaded.keys()),
+                    },
+                )
+            except (ValueError, binascii.Error) as exc:
+                self._send_json(400, {"error": f"Invalid artifact payload: {exc}"})
+            except Exception as exc:
+                self._send_json(500, {"error": f"Failed loading Python artifact: {exc}"})
 
         def _handle_invoke(self, plugin_name: str, artifact_key: Optional[str], event: Dict[str, Any]) -> None:
             entry = state.resolve(plugin_name, artifact_key)
@@ -478,20 +635,10 @@ def make_handler(state: WorkerState):
             try:
                 ctx = self._build_context(event.get("datasourceId"), event.get("transactionId"))
                 target = entry.target
-                if hasattr(target, "on_attach"):
-                    target.on_attach(ctx)
-                elif hasattr(target, "onAttach"):
-                    target.onAttach(ctx)
-
-                if hasattr(target, "handle_trigger"):
-                    fn = target.handle_trigger
-                elif hasattr(target, "handleTrigger"):
-                    fn = target.handleTrigger
-                else:
+                fn = getattr(target, "handle_trigger", None) or getattr(target, "handleTrigger", None)
+                if fn is None:
                     raise RuntimeError(f"Plugin '{plugin_name}' does not define handle_trigger")
-
-                sig = inspect.signature(fn)
-                raw_res = fn(event, ctx) if len(sig.parameters) >= 2 else fn(event)
+                raw_res = entry.run_with_context(ctx, lambda scoped: _call_handler(fn, event, scoped))
                 self._send_json(200, _normalize_action_response(raw_res))
             except Exception as exc:
                 self._send_json(500, {"status": "REJECTED", "reason": f"Python worker error: {exc}"})
@@ -513,14 +660,8 @@ def make_handler(state: WorkerState):
             try:
                 ctx = self._build_context(request.get("datasourceId"), request.get("transactionId"))
                 target = entry.target
-                if hasattr(target, "on_attach"):
-                    target.on_attach(ctx)
-                elif hasattr(target, "onAttach"):
-                    target.onAttach(ctx)
-
                 fn = getattr(target, "handle_request", None) or getattr(target, "handleRequest")
-                sig = inspect.signature(fn)
-                raw_res = fn(request, ctx) if len(sig.parameters) >= 2 else fn(request)
+                raw_res = entry.run_with_context(ctx, lambda scoped: _call_handler(fn, request, scoped))
                 self._send_json(200, _normalize_endpoint_response(raw_res))
             except Exception as exc:
                 self._send_json(
@@ -545,14 +686,8 @@ def make_handler(state: WorkerState):
             try:
                 ctx = self._build_context(request.get("datasourceId"), request.get("transactionId"))
                 target = entry.target
-                if hasattr(target, "on_attach"):
-                    target.on_attach(ctx)
-                elif hasattr(target, "onAttach"):
-                    target.onAttach(ctx)
-
                 fn = getattr(target, "handle_datasource", None) or getattr(target, "handleDatasource")
-                sig = inspect.signature(fn)
-                raw_res = fn(request, ctx) if len(sig.parameters) >= 2 else fn(request)
+                raw_res = entry.run_with_context(ctx, lambda scoped: _call_handler(fn, request, scoped))
                 op = str(request.get("operation") or "LIST_TABLES").upper()
                 self._send_json(200, _normalize_datasource_response(raw_res, target, op))
             except Exception as exc:
@@ -578,14 +713,8 @@ def make_handler(state: WorkerState):
             try:
                 ctx = self._build_context(request.get("datasourceId"), None)
                 target = entry.target
-                if hasattr(target, "on_attach"):
-                    target.on_attach(ctx)
-                elif hasattr(target, "onAttach"):
-                    target.onAttach(ctx)
-
                 fn = getattr(target, "handle_type", None) or getattr(target, "handleType")
-                sig = inspect.signature(fn)
-                raw_res = fn(request, ctx) if len(sig.parameters) >= 2 else fn(request)
+                raw_res = entry.run_with_context(ctx, lambda scoped: _call_handler(fn, request, scoped))
                 self._send_json(200, _normalize_type_response(raw_res))
             except Exception as exc:
                 self._send_json(
@@ -604,15 +733,14 @@ def make_handler(state: WorkerState):
             try:
                 ctx = self._build_context(request.get("datasourceId"), request.get("transactionId"))
                 target = entry.target
-                if hasattr(target, "on_attach"):
-                    target.on_attach(ctx)
-                elif hasattr(target, "onAttach"):
-                    target.onAttach(ctx)
                 fn = getattr(target, "handle_form_event", None) or getattr(target, "handleFormEvent", None)
-                if callable(fn) and str(request.get("eventType") or "").upper() != "DESCRIBE":
-                    raw_res = _call_handler(fn, request, ctx)
-                else:
-                    raw_res = _dispatch_python_form_event(target, request, ctx)
+
+                def invoke(scoped: Any) -> Any:
+                    if callable(fn) and str(request.get("eventType") or "").upper() != "DESCRIBE":
+                        return _call_handler(fn, request, scoped)
+                    return _dispatch_python_form_event(target, request, scoped)
+
+                raw_res = entry.run_with_context(ctx, invoke)
                 self._send_json(200, _normalize_form_event_response(raw_res))
             except Exception as exc:
                 self._send_json(500, {"statusCode": 500, "cancel": True, "error": f"Python form error: {exc}"})
@@ -622,14 +750,24 @@ def make_handler(state: WorkerState):
             if auth and auth.lower().startswith("bearer "):
                 auth = auth[7:].strip()
             api_url = self.headers.get("X-Cell-Api-Url") or state.cell_api_url
+            if not auth:
+                if state.configured_origin and _origin_of(api_url) == state.configured_origin:
+                    auth = os.environ.get("DATASHEET_AUTH_TOKEN")
+                else:
+                    auth = None
             ctx = RestCellContext(state.cell_id, api_url, datasource_id, auth)
             if tx_id:
                 ctx.join_transaction(tx_id)
             return ctx
 
         def _read_json_body(self) -> Dict[str, Any]:
-            length = int(self.headers.get("Content-Length", "0") or "0")
-            if length <= 0:
+            raw_len = self.headers.get("Content-Length", "0") or "0"
+            length = int(raw_len)
+            if length < 0:
+                raise ValueError("Negative Content-Length")
+            if length > MAX_BODY_BYTES:
+                raise ValueError(f"Request body exceeds {MAX_BODY_BYTES} byte limit")
+            if length == 0:
                 return {}
             raw = self.rfile.read(length).decode("utf-8")
             return json.loads(raw) if raw.strip() else {}
@@ -646,18 +784,28 @@ def make_handler(state: WorkerState):
 
 
 def main() -> None:
+    host = os.environ.get("DATASHEET_WORKER_HOST", "127.0.0.1")
     port = int(os.environ.get("DATASHEET_WORKER_PORT", "9091"))
     cell_id = os.environ.get("DATASHEET_CELL_ID", "local-cell")
     cell_api_url = os.environ.get("DATASHEET_CELL_API_URL", "http://host.docker.internal:8080")
+    worker_secret = (os.environ.get("DATASHEET_WORKER_SECRET") or "").strip() or None
     plugin_dir = Path(os.environ.get("DATASHEET_PLUGIN_DIR", str(Path(__file__).parent / "plugins")))
     builtin_env = os.environ.get("DATASHEET_BUILTIN_PLUGIN_DIR", str(Path(__file__).parent / "plugins"))
     builtin_dir = Path(builtin_env) if builtin_env else None
 
-    state = WorkerState(cell_id, cell_api_url, plugin_dir, builtin_dir)
-    server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(state))
+    state = WorkerState(cell_id, cell_api_url, plugin_dir, builtin_dir, worker_secret=worker_secret)
+    server = ThreadingHTTPServer((host, port), make_handler(state))
+    server.daemon_threads = True
+
+    def _shutdown(signum: int, frame: Any) -> None:
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, _shutdown)
+    signal.signal(signal.SIGINT, _shutdown)
+
     actual_port = server.server_address[1]
     print(
-        f"Datasheet Python Worker listening on port {actual_port} "
+        f"Datasheet Python Worker listening on {host}:{actual_port} "
         f"(cellId={cell_id}, plugins={sorted(state.default_plugins.keys())})",
         flush=True,
     )

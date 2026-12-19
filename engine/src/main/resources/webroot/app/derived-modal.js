@@ -11,6 +11,7 @@ import {
     showBanner
 } from "./utils.js";
 import { apiJson, fetchTablesForDatasource } from "./api.js";
+import { collectAllDatasources } from "../shared/datasource-meta.js";
 import {
     extractSqlParamNamesClient,
     getEffectiveViewParamValues,
@@ -24,61 +25,15 @@ import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
 import { runWithRenameLiveGuard } from "./iam-stream-logic.js";
 
 export function listAllDatasourcesForDerivation(excludeDerivedId = null) {
-    const info = state.cellInfo || {};
-    const items = [];
-    for (const ds of info.datasources || []) {
-        items.push({ id: ds.id, label: `${ds.id} (SQL)`, queryable: true });
-    }
-    for (const rs of info.restDatasources || []) {
-        items.push({ id: `rest:${rs.id}`, label: `rest:${rs.id} (REST)`, queryable: false });
-    }
-    for (const ds of info.dsDatasources || []) {
-        items.push({
-            id: ds.datasourceId || `ds:${ds.id}`,
-            label: `${ds.datasourceId || "ds:" + ds.id} (ds://)`,
-            queryable: Boolean(ds.allowQuery)
-        });
-    }
-    for (const prog of info.programmaticDatasources || []) {
-        items.push({
-            id: prog.datasourceId || `prog:${prog.id}`,
-            label: `${prog.datasourceId || "prog:" + prog.id} (Programmatic)`,
-            queryable: Boolean(prog.supportsQuery)
-        });
-    }
-    for (const f of info.fileDatasources || []) {
-        items.push({
-            id: f.datasourceId || `file:${f.id}`,
-            label: `${f.datasourceId || "file:" + f.id} (${f.format || "FILE"})`,
-            queryable: false
-        });
-    }
-    const viewNames = (info.derivedDatasources || []).filter(
-        d => !excludeDerivedId || d.id.toLowerCase() !== excludeDerivedId.toLowerCase()
-    );
-    if (viewNames.length > 0) {
-        items.push({
-            id: "views",
-            label: "views (Views)",
-            queryable: true
-        });
-    }
-    for (const repo of info.gitRepos || []) {
-        items.push({ id: `git:${repo}`, label: `git:${repo} (Git)`, queryable: false });
-    }
-    if (info.systemDatasource) {
-        items.push({ id: info.systemDatasource.id || "cell:system", label: "cell:system (System)", queryable: true });
-    }
-    for (const sysDs of info.systemDatasources || []) {
-        if (!sysDs?.id || sysDs.id === "cell:system") continue;
-        items.push({ id: sysDs.id, label: `${sysDs.id} (System)`, queryable: false });
-        for (const child of sysDs.children || []) {
-            if (child?.id) {
-                items.push({ id: child.id, label: `${child.id} (System)`, queryable: false });
-            }
-        }
-    }
-    return items;
+    return collectAllDatasources(state.cellInfo, {
+        includeGit: true,
+        includeSystemChildren: true,
+        excludeDerivedId
+    }).map(d => ({
+        id: d.id,
+        label: d.label,
+        queryable: d.queryable
+    }));
 }
 
 export function populateDeriveSingleSourceSelect(selectedId = null) {

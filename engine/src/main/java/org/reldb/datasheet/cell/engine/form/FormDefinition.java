@@ -13,6 +13,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -41,6 +42,8 @@ public record FormDefinition(
         @JsonProperty("writeTargets") List<FormWriteTarget> writeTargets,
         @JsonProperty("codeBehind") FormCodeBehindConfig codeBehind) {
 
+    public static final int MAX_GRID_ROWS = 500;
+    public static final int MAX_GRID_COLUMNS = 200;
     private static final Pattern SAFE_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
 
     @JsonCreator
@@ -62,6 +65,12 @@ public record FormDefinition(
         allowSort = allowSort == null ? Boolean.TRUE : allowSort;
         columns = columns == null ? List.of() : List.copyOf(columns);
         rows = rows == null ? List.of() : List.copyOf(rows);
+        if (rows.size() > MAX_GRID_ROWS) {
+            throw new IllegalArgumentException("Form grid row count " + rows.size() + " exceeds maximum " + MAX_GRID_ROWS);
+        }
+        if (columns.size() > MAX_GRID_COLUMNS) {
+            throw new IllegalArgumentException("Form grid column count " + columns.size() + " exceeds maximum " + MAX_GRID_COLUMNS);
+        }
         properties = (properties == null || properties.isEmpty())
                 ? Collections.emptyMap()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(properties));
@@ -172,7 +181,7 @@ public record FormDefinition(
             return "";
         }
         String trimmed = raw.trim();
-        return trimmed.toLowerCase().startsWith("form:")
+        return trimmed.toLowerCase(Locale.ROOT).startsWith("form:")
                 ? trimmed.substring("form:".length()).trim()
                 : trimmed;
     }
@@ -298,28 +307,10 @@ public record FormDefinition(
                 readOnly, allowFilter, allowSort, columns, updatedRows, updatedCells, properties, viewParameters, writeTargets, codeBehind);
     }
 
-    public FormDefinition withViewParameters(Map<String, String> updated) {
-        return new FormDefinition(id, title, description, datasourceId, tableName,
-                readOnly, allowFilter, allowSort, columns, rows, cells, properties,
-                updated, writeTargets, codeBehind);
-    }
-
-    public FormDefinition withWriteTargets(List<FormWriteTarget> updated) {
-        return new FormDefinition(id, title, description, datasourceId, tableName,
-                readOnly, allowFilter, allowSort, columns, rows, cells, properties,
-                viewParameters, updated, codeBehind);
-    }
-
     public FormDefinition withCodeBehind(FormCodeBehindConfig updated) {
         return new FormDefinition(id, title, description, datasourceId, tableName,
                 readOnly, allowFilter, allowSort, columns, rows, cells, properties,
                 viewParameters, writeTargets, updated);
-    }
-
-    public FormDefinition withBinding(String updatedDs, String updatedTable, List<FormWriteTarget> updatedTargets) {
-        return new FormDefinition(id, title, description, updatedDs, updatedTable,
-                readOnly, allowFilter, allowSort, columns, rows, cells, properties,
-                viewParameters, updatedTargets, codeBehind);
     }
 
     private void validateCoord(int row, int column) {

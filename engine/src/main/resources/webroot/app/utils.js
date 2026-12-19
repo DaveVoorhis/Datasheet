@@ -1,6 +1,7 @@
 import { actions as appActions } from "./actions.js";
 import { els } from "./dom.js";
 import { connectionState, state } from "./state.js";
+export { escapeHtml, isSameOriginUrl, sanitizeImageUrl, withBusyButton } from "../shared/dom-utils.js";
 
 export function getActiveBindableTarget() {
     if (!state.activeView) return null;
@@ -16,15 +17,6 @@ export function getActiveBindableTarget() {
 
 export function isTextCellModalOpen() {
     return Boolean(els.textCellModal && !els.textCellModal.classList.contains("hidden"));
-}
-
-export function escapeHtml(text) {
-    return String(text ?? "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#39;");
 }
 
 export function formatClockTime(date = new Date()) {

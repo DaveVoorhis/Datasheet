@@ -3,6 +3,7 @@ package org.reldb.datasheet.cell.engine.tx;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 
 import java.time.Instant;
 import java.util.Collections;
@@ -42,6 +43,11 @@ public final class DistributedTransaction {
     private final String coordinatorCellId;
 
     @Getter
+    @Setter
+    @JsonProperty("ownerSubject")
+    private volatile String ownerSubject;
+
+    @Getter
     @JsonProperty("createdAt")
     private final Instant createdAt = Instant.now();
 
@@ -70,7 +76,7 @@ public final class DistributedTransaction {
         }
     }
 
-    public void addParticipant(String participantUri) {
+    public synchronized void addParticipant(String participantUri) {
         if (state != State.ACTIVE) {
             throw new IllegalStateException("Cannot enlist participant when transaction is " + state);
         }
@@ -78,7 +84,7 @@ public final class DistributedTransaction {
         participantStates.putIfAbsent(participantUri, ParticipantStatus.ENLISTED);
     }
 
-    public void setParticipantState(String participantUri, ParticipantStatus status) {
+    public synchronized void setParticipantState(String participantUri, ParticipantStatus status) {
         participants.add(participantUri);
         participantStates.put(participantUri, status);
     }

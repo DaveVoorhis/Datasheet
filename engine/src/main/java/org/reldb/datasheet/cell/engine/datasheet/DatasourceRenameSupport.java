@@ -19,8 +19,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Helper utilities for rewriting internal View and Git {@code endpoints.json} references
@@ -277,30 +275,106 @@ public final class DatasourceRenameSupport {
         if (sql == null || oldIdent == null || oldIdent.isBlank()) {
             return sql;
         }
-        Pattern tokenPattern = Pattern.compile(
-                "'([^']|'')*'|\"([^\"]|\"\")*\"|\\b" + Pattern.quote(oldIdent) + "\\b",
-                Pattern.CASE_INSENSITIVE);
-        Matcher m = tokenPattern.matcher(sql);
-        StringBuilder sb = new StringBuilder();
-        while (m.find()) {
-            String tok = m.group();
-            if (tok.startsWith("'")) {
-                m.appendReplacement(sb, Matcher.quoteReplacement(tok));
-            } else if (tok.startsWith("\"")) {
-                String inner = tok.substring(1, tok.length() - 1).replace("\"\"", "\"");
-                if (inner.equalsIgnoreCase(oldIdent)) {
-                    m.appendReplacement(sb, Matcher.quoteReplacement("\"" + newIdent.replace("\"", "\"\"") + "\""));
-                } else {
-                    m.appendReplacement(sb, Matcher.quoteReplacement(tok));
+        String escapedReplacement = newIdent.matches("[A-Za-z_][A-Za-z0-9_]*")
+                ? newIdent
+                : "\"" + newIdent.replace("\"", "\"\"") + "\"";
+        String quotedReplacement = "\"" + newIdent.replace("\"", "\"\"") + "\"";
+        int len = sql.length();
+        StringBuilder sb = new StringBuilder(len + 16);
+        int i = 0;
+        while (i < len) {
+            char c = sql.charAt(i);
+            // Single-line SQL comment: -- ... \n
+            if (c == '-' && i + 1 < len && sql.charAt(i + 1) == '-') {
+                int start = i;
+                i += 2;
+                while (i < len && sql.charAt(i) != '\n') {
+                    i++;
                 }
-            } else {
-                String replacement = newIdent.matches("[A-Za-z_][A-Za-z0-9_]*")
-                        ? newIdent
-                        : "\"" + newIdent.replace("\"", "\"\"") + "\"";
-                m.appendReplacement(sb, Matcher.quoteReplacement(replacement));
+                sb.append(sql, start, i);
+                continue;
             }
+            // Block SQL comment: /* ... */
+            if (c == '/' && i + 1 < len && sql.charAt(i + 1) == '*') {
+                int start = i;
+                i += 2;
+                while (i + 1 < len && !(sql.charAt(i) == '*' && sql.charAt(i + 1) == '/')) {
+                    i++;
+                }
+                i = (i + 1 < len) ? i + 2 : len;
+                sb.append(sql, start, i);
+                continue;
+            }
+            // Single-quoted string literal: '...' with '' escape
+            if (c == '\'') {
+                int start = i;
+                i++;
+                while (i < len) {
+                    if (sql.charAt(i) == '\'') {
+                        i++;
+                        if (i < len && sql.charAt(i) == '\'') {
+                            i++;
+                        } else {
+                            break;
+                        }
+                    } else {
+                        i++;
+                    }
+                }
+                sb.append(sql, start, i);
+                continue;
+            }
+            // Double-quoted identifier: "..." with "" escape
+            if (c == '"') {
+                int start = i;
+                i++;
+                StringBuilder inner = new StringBuilder();
+                while (i < len) {
+                    char ch = sql.charAt(i);
+                    if (ch == '"') {
+                        i++;
+                        if (i < len && sql.charAt(i) == '"') {
+                            inner.append('"');
+                            i++;
+                        } else {
+                            break;
+                        }
+                    } else {
+                        inner.append(ch);
+                        i++;
+                    }
+                }
+                if (inner.toString().equalsIgnoreCase(oldIdent)) {
+                    sb.append(quotedReplacement);
+                } else {
+                    sb.append(sql, start, i);
+                }
+                continue;
+            }
+            // Unquoted identifier or word token
+            if (isWordChar(c)) {
+                int start = i;
+                while (i < len && isWordChar(sql.charAt(i))) {
+                    i++;
+                }
+                String token = sql.substring(start, i);
+                if (token.equalsIgnoreCase(oldIdent)) {
+                    sb.append(escapedReplacement);
+                } else {
+                    sb.append(token);
+                }
+                continue;
+            }
+            sb.append(c);
+            i++;
         }
-        m.appendTail(sb);
         return sb.toString();
+    }
+
+    private static boolean isWordChar(char c) {
+        return (c >= 'a' && c <= 'z')
+                || (c >= 'A' && c <= 'Z')
+                || (c >= '0' && c <= '9')
+                || c == '_';
     }
 }

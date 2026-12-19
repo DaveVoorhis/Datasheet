@@ -1,6 +1,7 @@
 package org.reldb.datasheet.cell.sdk;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
@@ -8,6 +9,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  * Response from a cross-Cell invocation via {@link CellContext#callRemoteCell}.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
+@JsonIgnoreProperties(ignoreUnknown = true)
 public record CellResponse(
         @JsonProperty("statusCode") int statusCode,
         @JsonProperty("success") boolean success,

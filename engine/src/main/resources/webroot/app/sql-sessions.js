@@ -339,7 +339,16 @@ export function renderActiveSqlStatementResult() {
         const colIdx = cols.indexOf(sortCol);
         const colType = colIdx >= 0 ? colTypes[colIdx] : "STRING";
         const dirSign = sqlSessionState.sortDir === "desc" ? -1 : 1;
-        visibleRows.sort((a, b) => compareSqlResultValues(a[sortCol], b[sortCol], colType) * dirSign);
+        visibleRows.sort((a, b) => {
+            const av = a[sortCol];
+            const bv = b[sortCol];
+            const aNull = av === null || av === undefined;
+            const bNull = bv === null || bv === undefined;
+            if (aNull && bNull) return 0;
+            if (aNull) return 1;
+            if (bNull) return -1;
+            return compareSqlResultValues(av, bv, colType) * dirSign;
+        });
     }
 
     if (els.sqlSessionResultStats) {
@@ -417,6 +426,7 @@ export function renderActiveSqlStatementResult() {
             els.sqlSessionResultBody.appendChild(emptyTr);
             return;
         }
+        const frag = document.createDocumentFragment();
         visibleRows.forEach((row, rIdx) => {
             const tr = document.createElement("tr");
             const numTd = document.createElement("td");
@@ -434,8 +444,9 @@ export function renderActiveSqlStatementResult() {
                 }
                 tr.appendChild(td);
             }
-            els.sqlSessionResultBody.appendChild(tr);
+            frag.appendChild(tr);
         });
+        els.sqlSessionResultBody.appendChild(frag);
     }
 }
 

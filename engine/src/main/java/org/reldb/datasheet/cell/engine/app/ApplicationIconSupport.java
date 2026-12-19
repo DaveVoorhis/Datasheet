@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
+import org.reldb.datasheet.cell.engine.util.HtmlXmlEscaper;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.NamedNodeMap;
@@ -11,6 +12,8 @@ import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 import java.awt.BasicStroke;
@@ -38,6 +41,7 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -55,6 +59,8 @@ import java.util.regex.Pattern;
 public final class ApplicationIconSupport {
 
     public static final int MAX_ICON_BYTES = 512 * 1024;
+    private static final int MAX_RASTER_DIMENSION = 4096;
+    private static final int MAX_BASE64_LENGTH = ((MAX_ICON_BYTES + 2) / 3) * 4 + 4096;
     public static final int DEFAULT_PNG_SIZE = 512;
 
     public static final String MIME_SVG = "image/svg+xml";
@@ -69,7 +75,8 @@ public final class ApplicationIconSupport {
 
     private static final Set<String> DISALLOWED_SVG_ELEMENTS = Set.of(
             "script", "foreignobject", "iframe", "object", "embed",
-            "applet", "audio", "video", "handler", "listener", "link");
+            "applet", "audio", "video", "handler", "listener", "link",
+            "style", "animate", "animatetransform", "animatemotion", "set");
 
     private static final List<String> VALID_STYLES = List.of("monogram", "glyph", "geometric", "badge");
     private static final List<String> VALID_SHAPES = List.of("rounded", "circle", "square");
@@ -92,7 +99,6 @@ public final class ApplicationIconSupport {
             {"#334155", "#0EA5E9"}
     };
 
-    private static final Pattern HEX_COLOR_PATTERN = Pattern.compile("^#([0-9A-Fa-f]{6})$");
     private static final Pattern METADATA_SPEC_PATTERN = Pattern.compile(
             "<metadata[^>]*>(.*?)</metadata>",
             Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
@@ -169,6 +175,10 @@ public final class ApplicationIconSupport {
         }
         if (base64Part.isEmpty()) {
             throw new IllegalArgumentException("Icon payload must not be empty");
+        }
+        if (base64Part.length() > MAX_BASE64_LENGTH) {
+            throw new IllegalArgumentException(
+                    "Icon exceeds maximum allowed size of " + (MAX_ICON_BYTES / 1024) + " KB");
         }
 
         byte[] decoded;
@@ -394,22 +404,25 @@ public final class ApplicationIconSupport {
                         throw new IllegalArgumentException("Disallowed SVG event handler attribute '" + name + "'");
                     }
                     if ("href".equals(name) || "xlink:href".equals(attr.getNodeName().toLowerCase(Locale.ROOT))) {
-                        if (valLower.startsWith("javascript:")
-                                || valLower.startsWith("vbscript:")
-                                || valLower.startsWith("data:text/html")
-                                || valLower.startsWith("http://")
-                                || valLower.startsWith("https://")) {
-                            throw new IllegalArgumentException("Disallowed SVG href reference: " + name);
+                        if (!value.startsWith("#")) {
+                            throw new IllegalArgumentException("Disallowed external or non-fragment SVG href reference: " + name);
                         }
                     }
                     if ("style".equals(name)) {
                         String compact = valLower.replaceAll("\\s+", "");
                         if (compact.contains("@import")
                                 || compact.contains("expression(")
-                                || compact.contains("javascript:")
-                                || compact.contains("url(http://")
-                                || compact.contains("url(https://")) {
+                                || compact.contains("javascript:")) {
                             throw new IllegalArgumentException("Disallowed external or active SVG style directive");
+                        }
+                        if (compact.contains("url(")) {
+                            Matcher urlMatcher = Pattern.compile("url\\(([^)]*)\\)").matcher(compact);
+                            while (urlMatcher.find()) {
+                                String target = urlMatcher.group(1).replaceAll("^['\"]|['\"]$", "");
+                                if (!target.startsWith("#")) {
+                                    throw new IllegalArgumentException("Disallowed external SVG url() reference in style");
+                                }
+                            }
                         }
                     }
                 }
@@ -478,7 +491,7 @@ public final class ApplicationIconSupport {
     }
 
     public static boolean isValidHexColor(String value) {
-        return value != null && HEX_COLOR_PATTERN.matcher(value.trim()).matches();
+        return HtmlXmlEscaper.isValidHexColor(value);
     }
 
     private static String normalizeHexColor(String candidate, String fallback) {
@@ -800,7 +813,10 @@ public final class ApplicationIconSupport {
         }
         ParsedIcon parsed = parseDataUri(iconDataUri);
         int size = Math.clamp(requestedSize <= 0 ? DEFAULT_PNG_SIZE : requestedSize, 16, 1024);
+        return rasterizeParsedToPng(parsed, size, maskable);
+    }
 
+    private static Optional<byte[]> rasterizeParsedToPng(ParsedIcon parsed, int size, boolean maskable) {
         if (MIME_SVG.equals(parsed.mimeType())) {
             return extractGeneratedSpec(parsed.bytes())
                     .map(spec -> renderGeneratedSpecPng(spec, size, maskable));
@@ -833,7 +849,8 @@ public final class ApplicationIconSupport {
         int size = Math.clamp(requestedSize <= 0 ? DEFAULT_PNG_SIZE : requestedSize, 16, 1024);
         if (app == null || !app.hasIcon()) {
             if (defaultDatasheetIconBytes != null && defaultDatasheetIconBytes.length > 0) {
-                return defaultDatasheetIconBytes;
+                return readAndRenderRasterPng(defaultDatasheetIconBytes, size, maskable)
+                        .orElse(defaultDatasheetIconBytes);
             }
             GeneratedIcon fallback = generateIcon(
                     app != null ? app.id() : "datasheet",
@@ -853,8 +870,27 @@ public final class ApplicationIconSupport {
     }
 
     private static Optional<byte[]> readAndRenderRasterPng(byte[] imageBytes, int size, boolean maskable) {
-        try {
-            BufferedImage src = ImageIO.read(new ByteArrayInputStream(imageBytes));
+        try (ImageInputStream iis = ImageIO.createImageInputStream(new ByteArrayInputStream(imageBytes))) {
+            if (iis == null) {
+                return Optional.empty();
+            }
+            Iterator<ImageReader> readers = ImageIO.getImageReaders(iis);
+            if (!readers.hasNext()) {
+                return Optional.empty();
+            }
+            ImageReader reader = readers.next();
+            BufferedImage src;
+            try {
+                reader.setInput(iis, true, true);
+                int imgW = reader.getWidth(0);
+                int imgH = reader.getHeight(0);
+                if (imgW <= 0 || imgH <= 0 || imgW > MAX_RASTER_DIMENSION || imgH > MAX_RASTER_DIMENSION) {
+                    return Optional.empty();
+                }
+                src = reader.read(0);
+            } finally {
+                reader.dispose();
+            }
             if (src == null) {
                 return Optional.empty();
             }
@@ -950,7 +986,7 @@ public final class ApplicationIconSupport {
         int[] sizes = {16, 32, 48, 256};
         List<byte[]> frames = new ArrayList<>(sizes.length);
         for (int s : sizes) {
-            Optional<byte[]> pngOpt = rasterizeToPng(iconDataUri, s);
+            Optional<byte[]> pngOpt = rasterizeParsedToPng(parsed, s, false);
             if (pngOpt.isEmpty()) {
                 return Optional.empty();
             }
@@ -1054,12 +1090,40 @@ public final class ApplicationIconSupport {
 
             String style = spec.style() == null ? "monogram" : spec.style();
             if ("geometric".equals(style)) {
-                g.setColor(new Color(255, 255, 255, 36));
-                g.fill(new Ellipse2D.Double(62, -4, 68, 68));
-                g.fill(new Ellipse2D.Double(0, 74, 56, 56));
-                g.setColor(new Color(255, 255, 255, 235));
-                Polygon diamond = new Polygon(new int[]{64, 92, 64, 36}, new int[]{36, 64, 92, 64}, 4);
-                g.fill(diamond);
+                int hash = fnvHash((spec.seed() == null ? "" : spec.seed()) + "|" + spec.primaryColor() + "|" + spec.secondaryColor());
+                int variant = Math.floorMod(hash >>> 2, 3);
+                switch (variant) {
+                    case 0 -> {
+                        g.setColor(new Color(255, 255, 255, 36));
+                        g.fill(new Ellipse2D.Double(62, -4, 68, 68));
+                        g.setColor(new Color(255, 255, 255, 28));
+                        g.fill(new Ellipse2D.Double(0, 74, 56, 56));
+                        g.setColor(new Color(255, 255, 255, 56));
+                        g.setStroke(new BasicStroke(3f));
+                        g.draw(new Polygon(new int[]{14, 64, 114, 64}, new int[]{68, 20, 68, 116}, 4));
+                        g.setColor(new Color(255, 255, 255, 235));
+                        g.fill(new Polygon(new int[]{64, 92, 64, 36}, new int[]{36, 64, 92, 64}, 4));
+                    }
+                    case 1 -> {
+                        g.setColor(new Color(255, 255, 255, 235));
+                        g.fill(new RoundRectangle2D.Double(20, 20, 38, 38, 20, 20));
+                        g.fill(new RoundRectangle2D.Double(70, 70, 38, 38, 20, 20));
+                        g.setColor(new Color(255, 255, 255, 87));
+                        g.fill(new RoundRectangle2D.Double(70, 20, 38, 38, 20, 20));
+                        g.fill(new RoundRectangle2D.Double(20, 70, 38, 38, 20, 20));
+                    }
+                    default -> {
+                        g.setColor(new Color(255, 255, 255, 61));
+                        g.setStroke(new BasicStroke(3f));
+                        g.draw(new Ellipse2D.Double(18, 18, 92, 92));
+                        g.setColor(new Color(255, 255, 255, 115));
+                        g.draw(new Ellipse2D.Double(36, 36, 56, 56));
+                        g.setColor(new Color(255, 255, 255, 242));
+                        g.fill(new Ellipse2D.Double(50, 50, 28, 28));
+                        g.setColor(new Color(255, 255, 255, 224));
+                        g.fill(new Ellipse2D.Double(89, 25, 14, 14));
+                    }
+                }
             } else {
                 g.setColor(new Color(255, 255, 255, 30));
                 g.fill(new Ellipse2D.Double(62, -8, 72, 72));
@@ -1231,8 +1295,12 @@ public final class ApplicationIconSupport {
                 body.quadTo(24, 24, 40, 8);
                 body.closePath();
                 g.fill(body);
+                g.setColor(new Color(0x1E, 0x29, 0x3B, 89));
+                g.fill(new Ellipse2D.Double(34, 24, 12, 12));
+                g.setColor(new Color(255, 255, 255, 209));
                 g.fill(new Polygon(new int[]{26, 14, 28}, new int[]{42, 56, 54}, 3));
                 g.fill(new Polygon(new int[]{54, 66, 52}, new int[]{42, 56, 54}, 3));
+                g.setColor(new Color(255, 255, 255, 230));
                 g.fill(new Polygon(new int[]{35, 40, 45}, new int[]{58, 72, 58}, 3));
             }
             case "database" -> {

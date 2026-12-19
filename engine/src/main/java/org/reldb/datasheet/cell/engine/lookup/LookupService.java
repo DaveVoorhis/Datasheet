@@ -1,8 +1,10 @@
 package org.reldb.datasheet.cell.engine.lookup;
 
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import org.reldb.datasheet.cell.engine.execution.GuardedMutationService;
 import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
+import org.reldb.datasheet.cell.engine.iam.IamService;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
 import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
 import org.reldb.datasheet.cell.sdk.CellContext;
@@ -33,6 +35,8 @@ public class LookupService {
     private final DataProviderRegistry providerRegistry;
     private final LogicExecutor logicExecutor;
     private final GuardedMutationService mutationService;
+    @Setter
+    private volatile IamService iamService;
 
     /**
      * Enriches a {@link TableMetadata} instance with manual lookups (taking precedence per column)
@@ -50,6 +54,7 @@ public class LookupService {
         }
 
         // 2. Automatic FK-derived lookups for any FK column without a manual override
+        Map<String, TableMetadata> refSchemaCache = new LinkedHashMap<>();
         for (ForeignKeyMetadata fk : schema.foreignKeys()) {
             if (fk.columns().isEmpty() || fk.referencedTable() == null) {
                 continue;
@@ -58,7 +63,8 @@ public class LookupService {
             for (int i = 0; i < fk.columns().size() && i < fk.referencedColumns().size(); i++) {
                 mappings.put(fk.columns().get(i), fk.referencedColumns().get(i));
             }
-            List<String> autoDisplayCols = detectDefaultDisplayColumns(schema.datasourceId(), fk.referencedTable(), fk.referencedColumns());
+            List<String> autoDisplayCols = detectDefaultDisplayColumns(
+                    schema.datasourceId(), fk.referencedTable(), fk.referencedColumns(), refSchemaCache);
 
             for (int i = 0; i < fk.columns().size(); i++) {
                 String fkCol = fk.columns().get(i);
@@ -163,6 +169,9 @@ public class LookupService {
         if (targetTable == null || targetTable.isBlank()) {
             throw new IllegalArgumentException("targetTable must not be blank for TABLE/FOREIGN_KEY lookup");
         }
+        if (iamService != null) {
+            iamService.requireTablePermission(targetDs, targetTable, "read");
+        }
         GridDataProvider targetProvider = providerRegistry.resolve(targetDs);
         TableMetadata targetSchema = targetProvider.inspectTable(targetDs, targetTable);
 
@@ -238,6 +247,9 @@ public class LookupService {
         if (lookup.pluginName() == null || lookup.pluginName().isBlank()) {
             throw new IllegalArgumentException("pluginName is required for CODE lookup");
         }
+        if (iamService != null) {
+            iamService.requirePluginPermission(lookup.pluginName(), "invoke");
+        }
         CellContext ctx = mutationService.createContext(datasourceId, null);
         Map<String, Object> params = new LinkedHashMap<>();
         if (rowContext != null) {
@@ -276,10 +288,21 @@ public class LookupService {
     private List<String> detectDefaultDisplayColumns(
             String datasourceId,
             String referencedTable,
-            List<String> referencedCols) {
+            List<String> referencedCols,
+            Map<String, TableMetadata> refSchemaCache) {
         try {
-            GridDataProvider provider = providerRegistry.resolve(datasourceId);
-            TableMetadata refSchema = provider.inspectTable(datasourceId, referencedTable);
+            String cacheKey = datasourceId.toLowerCase(Locale.ROOT) + "|" + referencedTable.toLowerCase(Locale.ROOT);
+            TableMetadata refSchema = refSchemaCache.get(cacheKey);
+            if (refSchema == null) {
+                GridDataProvider provider = providerRegistry.resolve(datasourceId);
+                refSchema = provider.inspectTable(datasourceId, referencedTable);
+                if (refSchema != null) {
+                    refSchemaCache.put(cacheKey, refSchema);
+                }
+            }
+            if (refSchema == null) {
+                return List.of();
+            }
             Set<String> excluded = new LinkedHashSet<>();
             for (String rc : referencedCols) {
                 excluded.add(rc.toLowerCase(Locale.ROOT));

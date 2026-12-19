@@ -1,0 +1,243 @@
+package org.reldb.datasheet.cell.engine.api.routes;
+
+import io.vertx.core.http.HttpMethod;
+import io.vertx.ext.web.Router;
+import io.vertx.ext.web.RoutingContext;
+import lombok.RequiredArgsConstructor;
+import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
+import org.reldb.datasheet.cell.engine.endpoint.EndpointRegistry;
+import org.reldb.datasheet.cell.engine.endpoint.OpenApiGenerator;
+import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
+import org.reldb.datasheet.cell.engine.system.SystemSchemas;
+import org.reldb.datasheet.cell.sdk.EndpointResponse;
+import org.reldb.datasheet.cell.sdk.QueryResult;
+import org.reldb.datasheet.cell.sdk.TableMetadata;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.reldb.datasheet.cell.engine.api.JsonSupport;
+import org.reldb.datasheet.cell.engine.api.PayloadCodec;
+import org.reldb.datasheet.cell.engine.api.RouterSupport;
+
+/**
+ * Route module for SystemAndEndpoint.
+ */
+@RequiredArgsConstructor
+public class SystemAndEndpointRoutes implements RouteModule {
+
+    private final RouterSupport s;
+
+    @Override
+    public void register(Router router) {
+        router.get("/api/v1/system/tables").blockingHandler(s.blocking(this::handleListSystemTables), false);
+        router.get("/api/v1/system/tables/:table/schema").blockingHandler(s.blocking(this::handleSystemTableSchema), false);
+        router.get("/api/v1/system/tables/:table/rows").blockingHandler(s.blocking(this::handleListSystemRows), false);
+        router.post("/api/v1/system/tables/:table/rows").blockingHandler(s.blocking(this::handleInsertSystemRow), false);
+        router.patch("/api/v1/system/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleUpdateSystemRow), false);
+        router.put("/api/v1/system/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleUpdateSystemRow), false);
+        router.delete("/api/v1/system/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleDeleteSystemRow), false);
+        router.get("/api/v1/endpoints").blockingHandler(s.blocking(this::handleListEndpoints), false);
+        router.get("/api/v1/endpoints/schema").blockingHandler(s.blocking(this::handleEndpointsSchema), false);
+        router.get("/api/v1/endpoints/rows").blockingHandler(s.blocking(this::handleEndpointsRows), false);
+        router.get("/api/v1/endpoints/openapi.json").blockingHandler(s.blocking(this::handleOpenApi), false);
+        router.post("/api/v1/endpoints/reload/:repo").blockingHandler(s.blocking(this::handleReloadEndpointsManifest), false);
+        router.post("/api/v1/endpoints").blockingHandler(s.blocking(this::handleRegisterEndpoint), false);
+        router.patch("/api/v1/endpoints/:endpointId").blockingHandler(s.blocking(this::handlePatchEndpoint), false);
+        router.delete("/api/v1/endpoints/:endpointId").blockingHandler(s.blocking(this::handleDeleteEndpoint), false);
+        router.route("/endpoints").blockingHandler(s.blocking(this::handleHostedEndpoint), false);
+        router.route("/endpoints/*").blockingHandler(s.blocking(this::handleHostedEndpoint), false);
+    }
+
+
+    private void handleListSystemTables(RoutingContext ctx) {
+        try {
+            GridDataProvider provider = s.providerRegistry.resolve(SystemSchemas.SYSTEM_DATASOURCE_ID);
+            List<String> tables = s.filterReadableTables(
+                    SystemSchemas.SYSTEM_DATASOURCE_ID,
+                    provider.listTables(SystemSchemas.SYSTEM_DATASOURCE_ID));
+            JsonSupport.sendJson(ctx, 200, Map.of(
+                    "datasourceId", SystemSchemas.SYSTEM_DATASOURCE_ID,
+                    "sourceKind", provider.sourceKind(),
+                    "tables", tables));
+        } catch (Exception e) {
+            RouterSupport.sendResourceException(ctx, e, 500);
+        }
+    }
+
+    private void handleSystemTableSchema(RoutingContext ctx) {
+        String table = ctx.pathParam("table");
+        try {
+            s.iamService.requireTablePermission(SystemSchemas.SYSTEM_DATASOURCE_ID, table, "read");
+            GridDataProvider provider = s.providerRegistry.resolve(SystemSchemas.SYSTEM_DATASOURCE_ID);
+            TableMetadata meta = s.enrichSchema(provider.inspectTable(SystemSchemas.SYSTEM_DATASOURCE_ID, table));
+            JsonSupport.sendJson(ctx, 200, meta);
+        } catch (Exception e) {
+            RouterSupport.sendResourceException(ctx, e, 500);
+        }
+    }
+
+    private void handleListSystemRows(RoutingContext ctx) {
+        String table = ctx.pathParam("table");
+        RouterSupport.RowPageQuery q = RouterSupport.RowPageQuery.from(ctx);
+        try {
+            s.iamService.requireTablePermission(SystemSchemas.SYSTEM_DATASOURCE_ID, table, "read");
+            GridDataProvider provider = s.providerRegistry.resolve(SystemSchemas.SYSTEM_DATASOURCE_ID);
+            QueryResult result = provider.listRows(
+                    SystemSchemas.SYSTEM_DATASOURCE_ID, table, RouterSupport.collectQueryParams(ctx),
+                    q.limit(), q.offset(), q.cursor(), q.sortBy(), q.sortDir(),
+                    q.filter(), q.filterColumn(), q.includeTotal());
+            JsonSupport.sendJson(ctx, 200, result);
+        } catch (Exception e) {
+            RouterSupport.sendResourceException(ctx, e, 500);
+        }
+    }
+
+    private void handleInsertSystemRow(RoutingContext ctx) {
+        s.executeGuardedInsert(ctx, SystemSchemas.SYSTEM_DATASOURCE_ID, ctx.pathParam("table"));
+    }
+
+    private void handleUpdateSystemRow(RoutingContext ctx) {
+        String override = HttpMethod.PUT.equals(ctx.request().method()) ? "PUT" : null;
+        s.executeGuardedUpdate(ctx, SystemSchemas.SYSTEM_DATASOURCE_ID, ctx.pathParam("table"), ctx.pathParam("pk"), override);
+    }
+
+    private void handleDeleteSystemRow(RoutingContext ctx) {
+        s.executeGuardedDelete(ctx, SystemSchemas.SYSTEM_DATASOURCE_ID, ctx.pathParam("table"), ctx.pathParam("pk"));
+    }
+
+    private void handleListEndpoints(RoutingContext ctx) {
+        JsonSupport.sendJson(ctx, 200, Map.of("endpoints", s.endpointRegistry.listAll()));
+    }
+
+    private void handleEndpointsSchema(RoutingContext ctx) {
+        JsonSupport.sendJson(ctx, 200, s.enrichSchema(EndpointRegistry.gridSchema()));
+    }
+
+    private void handleEndpointsRows(RoutingContext ctx) {
+        JsonSupport.sendJson(ctx, 200, s.endpointRegistry.toGridRows());
+    }
+
+    private void handleRegisterEndpoint(RoutingContext ctx) {
+        try {
+            s.iamService.requireAdmin();
+            EndpointDefinition def = JsonSupport.readBody(ctx, EndpointDefinition.class);
+            EndpointDefinition saved = s.endpointRegistry.register(def);
+            s.datasheetManager.persistActive();
+            if (s.eventBus != null) {
+                s.eventBus.publish("ENDPOINTS_UPDATED", null, saved.endpointId());
+            }
+            JsonSupport.sendJson(ctx, 201, saved);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handlePatchEndpoint(RoutingContext ctx) {
+        String endpointId = ctx.pathParam("endpointId");
+        try {
+            s.iamService.requireAdmin();
+            Map<String, Object> updates = JsonSupport.readBodyMap(ctx);
+            EndpointDefinition updated = s.endpointRegistry.patch(endpointId, updates);
+            s.datasheetManager.persistActive();
+            if (s.eventBus != null) {
+                s.eventBus.publish("ENDPOINTS_UPDATED", null, updated.endpointId());
+            }
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "UPDATED", "endpoint", updated));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleDeleteEndpoint(RoutingContext ctx) {
+        String endpointId = ctx.pathParam("endpointId");
+        try {
+            s.iamService.requireAdmin();
+            if (!s.endpointRegistry.remove(endpointId)) {
+                JsonSupport.sendError(ctx, 404, "Endpoint not found: " + endpointId);
+                return;
+            }
+            s.datasheetManager.persistActive();
+            if (s.eventBus != null) {
+                s.eventBus.publish("ENDPOINTS_UPDATED", null, endpointId);
+            }
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "deleted", "endpointId", endpointId));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        }
+    }
+
+    private void handleReloadEndpointsManifest(RoutingContext ctx) {
+        String repo = ctx.pathParam("repo");
+        try {
+            s.iamService.requireAdmin();
+            int loaded = s.manifestLoader.reloadRepo(repo);
+            s.datasheetManager.persistActive();
+            if (s.eventBus != null) {
+                s.eventBus.publish("ENDPOINTS_UPDATED", "git:" + repo, null);
+            }
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "RELOADED", "repo", repo, "endpointsLoaded", loaded));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleOpenApi(RoutingContext ctx) {
+        Map<String, Object> spec = OpenApiGenerator.generate(
+                s.config.cellId(), s.resolveRequestBaseUrl(ctx), s.endpointRegistry.listAll());
+        JsonSupport.sendJson(ctx, 200, spec);
+    }
+
+    private void handleHostedEndpoint(RoutingContext ctx) {
+        String fullPath = ctx.request().path();
+        String relativePath = fullPath.length() > "/endpoints".length()
+                ? fullPath.substring("/endpoints".length())
+                : "/";
+        String method = ctx.request().method().name();
+        String txId = ctx.request().getHeader("X-Datasheet-Tx");
+
+        byte[] rawBytes = PayloadCodec.readRawBytes(ctx);
+        PayloadCodec.Format reqFormat = PayloadCodec.detectRequestFormat(ctx);
+        String rawBody = null;
+        Object parsedBody = null;
+        if (rawBytes.length > 0) {
+            if (reqFormat == PayloadCodec.Format.JSON) {
+                rawBody = new String(rawBytes, StandardCharsets.UTF_8);
+            }
+            try {
+                parsedBody = PayloadCodec.decode(reqFormat, rawBytes, Object.class);
+                if (rawBody == null) {
+                    rawBody = JsonSupport.MAPPER.writeValueAsString(parsedBody);
+                }
+            } catch (Exception e) {
+                if (rawBody == null) {
+                    rawBody = new String(rawBytes, StandardCharsets.UTF_8);
+                }
+                parsedBody = rawBody;
+            }
+        }
+
+        Map<String, String> headers = new LinkedHashMap<>();
+        ctx.request().headers().forEach(entry -> headers.put(entry.getKey(), entry.getValue()));
+
+        EndpointResponse response = s.endpointDispatcher.dispatch(
+                method, relativePath, RouterSupport.collectQueryParams(ctx), headers, parsedBody, rawBody, txId);
+
+        response.getHeaders().forEach((k, v) -> ctx.response().putHeader(k, v));
+        if (response.getStatusCode() == 204 || response.getBody() == null) {
+            ctx.response().setStatusCode(response.getStatusCode()).end();
+        } else {
+            JsonSupport.sendJson(ctx, response.getStatusCode(), response.getBody());
+        }
+    }
+}

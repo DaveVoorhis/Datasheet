@@ -9,6 +9,7 @@ import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
 import org.reldb.datasheet.cell.engine.execution.PluginHook;
 import org.reldb.datasheet.cell.engine.resource.RemoteRejectionException;
+import org.reldb.datasheet.cell.engine.util.InMemoryGridQueryEngine;
 import org.reldb.datasheet.cell.sdk.CellContext;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.DatasourceRequest;
@@ -23,6 +24,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -50,7 +52,7 @@ public class ProgrammaticDataService {
     private final Map<String, Boolean> tableReadOnlyCache = new ConcurrentHashMap<>();
 
     public void invalidateCache(String id) {
-        String key = ProgrammaticDatasourceCatalog.normalizeId(id).toLowerCase();
+        String key = ProgrammaticDatasourceCatalog.normalizeId(id).toLowerCase(Locale.ROOT);
         capabilityCache.remove(key);
         tableReadOnlyCache.keySet().removeIf(k -> k.startsWith(key + "::"));
     }
@@ -96,7 +98,9 @@ public class ProgrammaticDataService {
             return tableReadOnlyCache.getOrDefault(cacheKey,
                     meta.columns().stream().noneMatch(ColumnMetadata::editable));
         } catch (Exception e) {
-            return false;
+            log.warn("Failed inspecting programmatic table '{}/{}' for readOnly check; failing closed: {}",
+                    dsId, tableName, e.getMessage());
+            return true;
         }
     }
 
@@ -198,78 +202,22 @@ public class ProgrammaticDataService {
         }
 
         // Apply uniform filter, sort, and offset cursor pagination when plugin returns raw rows
-        List<Map<String, Object>> rows = rawResult.getRows();
-
-        String trimmedFilter = (filter == null || filter.isBlank()) ? null : filter.trim();
-        if (trimmedFilter != null) {
-            String needle = trimmedFilter.toLowerCase();
-            String colFilter = (filterColumn == null || filterColumn.isBlank()) ? null : filterColumn.trim();
-            rows = rows.stream()
-                    .filter(row -> matchesFilter(row, needle, colFilter))
-                    .toList();
-        }
-
-        String effectiveSortBy = (sortBy == null || sortBy.isBlank()) ? null : sortBy.trim();
-        String effectiveSortDir = (sortDir == null || sortDir.isBlank()) ? "ASC" : sortDir.trim();
-        if (effectiveSortBy != null) {
-            String[] colTokens = effectiveSortBy.split(",");
-            String[] dirTokens = effectiveSortDir.split(",");
-            List<String> sortCols = new ArrayList<>();
-            List<Boolean> sortDescs = new ArrayList<>();
-            for (int i = 0; i < colTokens.length; i++) {
-                String col = colTokens[i].trim();
-                if (col.isEmpty()) continue;
-                String rawDir = i < dirTokens.length
-                        ? dirTokens[i].trim()
-                        : (dirTokens.length == 1 ? dirTokens[0].trim() : "ASC");
-                sortCols.add(col);
-                sortDescs.add("DESC".equalsIgnoreCase(rawDir));
-            }
-            if (!sortCols.isEmpty()) {
-                rows = new ArrayList<>(rows);
-                rows.sort((a, b) -> {
-                    for (int i = 0; i < sortCols.size(); i++) {
-                        String col = sortCols.get(i);
-                        int cmp = compareCellValues(findCaseInsensitive(a, col), findCaseInsensitive(b, col), sortDescs.get(i));
-                        if (cmp != 0) return cmp;
-                    }
-                    return 0;
-                });
-            }
-        }
-
-        long totalCount = rows.size();
-        List<Map<String, Object>> pageRows;
-        boolean hasMore;
-        if (effectiveOffset < rows.size()) {
-            int end = Math.min(rows.size(), effectiveOffset + boundedLimit);
-            pageRows = rows.subList(effectiveOffset, end);
-            hasMore = end < rows.size();
-        } else {
-            pageRows = List.of();
-            hasMore = false;
-        }
-        boolean hasPrev = effectiveOffset > 0;
-        String nextCursor = hasMore ? PageCursor.offset(effectiveOffset + boundedLimit).encode() : null;
-        String prevCursor = hasPrev ? PageCursor.offset(Math.max(0, effectiveOffset - boundedLimit)).encode() : null;
-
+        QueryResult paged = InMemoryGridQueryEngine.queryRows(
+                rawResult.getColumns(),
+                rawResult.getRows(),
+                boundedLimit,
+                effectiveOffset,
+                null,
+                sortBy,
+                sortDir,
+                filter,
+                filterColumn,
+                includeTotal).result();
         Set<String> colSet = new LinkedHashSet<>(rawResult.getColumns());
-        for (Map<String, Object> row : pageRows) {
+        for (Map<String, Object> row : paged.getRows()) {
             colSet.addAll(row.keySet());
         }
-
-        QueryResult.PageInfo pageInfo = new QueryResult.PageInfo(
-                boundedLimit,
-                hasMore,
-                hasPrev,
-                nextCursor,
-                prevCursor,
-                includeTotal ? totalCount : null,
-                false,
-                effectiveSortBy,
-                effectiveSortDir,
-                trimmedFilter);
-        return new QueryResult(new ArrayList<>(colSet), pageRows, pageInfo);
+        return new QueryResult(new ArrayList<>(colSet), paged.getRows(), paged.getPageInfo());
     }
 
     public Optional<Map<String, Object>> findByPrimaryKey(String dsId, String tableName, String primaryKey, String txId) {
@@ -404,7 +352,7 @@ public class ProgrammaticDataService {
     }
 
     private CapabilitySnapshot ensureCapabilities(ProgrammaticDatasourceConfig cfg) {
-        String key = cfg.id().toLowerCase();
+        String key = cfg.id().toLowerCase(Locale.ROOT);
         CapabilitySnapshot existing = capabilityCache.get(key);
         if (existing != null) {
             return existing;
@@ -429,7 +377,7 @@ public class ProgrammaticDataService {
                 ? cfg.supportsQuery()
                 : Boolean.TRUE.equals(resp.getSupportsQuery());
         CapabilitySnapshot snap = new CapabilitySnapshot(ro, sq);
-        capabilityCache.put(cfg.id().toLowerCase(), snap);
+        capabilityCache.put(cfg.id().toLowerCase(Locale.ROOT), snap);
         return snap;
     }
 
@@ -472,52 +420,18 @@ public class ProgrammaticDataService {
         if (code == 422) {
             throw new RemoteRejectionException(422, null, msg);
         }
+        if (code >= 500) {
+            throw new IllegalStateException(msg);
+        }
         throw new IllegalArgumentException(msg);
     }
 
     private static String tableCacheKey(String id, String tableName) {
-        return ProgrammaticDatasourceCatalog.normalizeId(id).toLowerCase()
-                + "::" + (tableName == null ? "" : tableName.trim().toLowerCase());
-    }
-
-    private static boolean matchesFilter(Map<String, Object> row, String needle, String filterColumn) {
-        if (filterColumn != null) {
-            Object val = findCaseInsensitive(row, filterColumn);
-            return val != null && String.valueOf(val).toLowerCase().contains(needle);
-        }
-        for (Object val : row.values()) {
-            if (val != null && String.valueOf(val).toLowerCase().contains(needle)) {
-                return true;
-            }
-        }
-        return false;
+        return ProgrammaticDatasourceCatalog.normalizeId(id).toLowerCase(Locale.ROOT)
+                + "::" + (tableName == null ? "" : tableName.trim().toLowerCase(Locale.ROOT));
     }
 
     private static Object findCaseInsensitive(Map<String, Object> row, String col) {
-        if (row == null || col == null) {
-            return null;
-        }
-        if (row.containsKey(col)) {
-            return row.get(col);
-        }
-        for (Map.Entry<String, Object> entry : row.entrySet()) {
-            if (entry.getKey().equalsIgnoreCase(col)) {
-                return entry.getValue();
-            }
-        }
-        return null;
-    }
-
-    private static int compareCellValues(Object a, Object b, boolean desc) {
-        if (a == null && b == null) return 0;
-        if (a == null) return 1;
-        if (b == null) return -1;
-        int cmp;
-        if (a instanceof Number na && b instanceof Number nb) {
-            cmp = Double.compare(na.doubleValue(), nb.doubleValue());
-        } else {
-            cmp = String.valueOf(a).compareToIgnoreCase(String.valueOf(b));
-        }
-        return desc ? -cmp : cmp;
+        return InMemoryGridQueryEngine.findCaseInsensitive(row, col);
     }
 }

@@ -1,5 +1,6 @@
 package org.reldb.datasheet.cell.engine;
 
+import io.vertx.core.Context;
 import io.vertx.core.Handler;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
@@ -12,12 +13,13 @@ import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.app.SplashSupport;
+import org.reldb.datasheet.cell.engine.util.HtmlXmlEscaper;
+import org.reldb.datasheet.cell.engine.util.UrlPathSupport;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -44,8 +46,9 @@ public final class EarlyStartupHttpHost implements AutoCloseable {
     private final AtomicBoolean ownershipTransferred = new AtomicBoolean(false);
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final AtomicReference<Handler<HttpServerRequest>> activeHandler = new AtomicReference<>();
-    private final Set<HttpServerResponse> sseClients = ConcurrentHashMap.newKeySet();
+    private final ConcurrentHashMap<HttpServerResponse, Context> sseClients = new ConcurrentHashMap<>();
     private final Consumer<StartupProgress.Snapshot> progressListener;
+    private volatile byte[] cachedLogoSvg;
 
     @Getter
     private Vertx vertx;
@@ -55,7 +58,7 @@ public final class EarlyStartupHttpHost implements AutoCloseable {
     private int actualPort;
     @Getter
     private String selfUrl;
-    private long heartbeatTimerId = -1L;
+    private volatile long heartbeatTimerId = -1L;
 
     public EarlyStartupHttpHost(
             SplashSupport.SplashConfig branding,
@@ -71,7 +74,7 @@ public final class EarlyStartupHttpHost implements AutoCloseable {
         if (vertx != null) {
             return;
         }
-        String bindHost = (host == null || host.isBlank()) ? "0.0.0.0" : host.trim();
+        String bindHost = (host == null || host.isBlank()) ? "127.0.0.1" : host.trim();
         this.vertx = Vertx.vertx();
         Router earlyRouter = buildEarlyRouter();
         this.activeHandler.set(earlyRouter);
@@ -100,8 +103,8 @@ public final class EarlyStartupHttpHost implements AutoCloseable {
 
         this.httpServer = started.get(15, TimeUnit.SECONDS);
         this.actualPort = httpServer.actualPort();
-        String displayHost = "0.0.0.0".equals(bindHost) ? "localhost" : bindHost;
-        this.selfUrl = "http://" + displayHost + ":" + actualPort;
+        String displayHost = "0.0.0.0".equals(bindHost) || "::".equals(bindHost) ? "localhost" : bindHost;
+        this.selfUrl = UrlPathSupport.formatHttpUrl(displayHost, actualPort);
         log.debug("Early startup HTTP host listening on {}", selfUrl);
     }
 
@@ -115,9 +118,9 @@ public final class EarlyStartupHttpHost implements AutoCloseable {
             throw new IllegalArgumentException("fullHandler must not be null");
         }
         activeHandler.set(fullHandler);
-        progress.markReady();
         progress.removeListener(progressListener);
         cancelHeartbeatTimer();
+        progress.markReady();
         broadcastSse(progress.snapshot(), true);
     }
 
@@ -179,16 +182,23 @@ public final class EarlyStartupHttpHost implements AutoCloseable {
                     .end(Buffer.buffer(png));
             return;
         }
-        try (InputStream in = EarlyStartupHttpHost.class.getClassLoader().getResourceAsStream("webroot/logo.svg")) {
-            if (in != null) {
-                ctx.response()
-                        .setStatusCode(200)
-                        .putHeader("Content-Type", "image/svg+xml")
-                        .putHeader("Cache-Control", "no-store")
-                        .end(Buffer.buffer(in.readAllBytes()));
-                return;
+        byte[] svg = cachedLogoSvg;
+        if (svg == null) {
+            try (InputStream in = EarlyStartupHttpHost.class.getClassLoader().getResourceAsStream("webroot/logo.svg")) {
+                if (in != null) {
+                    svg = in.readAllBytes();
+                    cachedLogoSvg = svg;
+                }
+            } catch (Exception ignored) {
             }
-        } catch (Exception ignored) {
+        }
+        if (svg != null && svg.length > 0) {
+            ctx.response()
+                    .setStatusCode(200)
+                    .putHeader("Content-Type", "image/svg+xml")
+                    .putHeader("Cache-Control", "no-store")
+                    .end(Buffer.buffer(svg));
+            return;
         }
         ctx.response().setStatusCode(404).end();
     }
@@ -202,7 +212,8 @@ public final class EarlyStartupHttpHost implements AutoCloseable {
                 .putHeader("Connection", "keep-alive")
                 .putHeader("X-Accel-Buffering", "no");
 
-        sseClients.add(resp);
+        Context sockCtx = ctx.vertx().getOrCreateContext();
+        sseClients.put(resp, sockCtx);
         resp.closeHandler(v -> sseClients.remove(resp));
         resp.exceptionHandler(err -> sseClients.remove(resp));
 
@@ -211,14 +222,14 @@ public final class EarlyStartupHttpHost implements AutoCloseable {
     }
 
     private void broadcastSse(StartupProgress.Snapshot snap, boolean closeAfter) {
-        if (vertx == null || sseClients.isEmpty()) {
+        if (sseClients.isEmpty()) {
             return;
         }
-        vertx.runOnContext(v -> {
-            for (HttpServerResponse resp : sseClients) {
-                writeSseEvent(resp, snap, closeAfter);
-            }
-        });
+        for (Map.Entry<HttpServerResponse, Context> entry : sseClients.entrySet()) {
+            HttpServerResponse resp = entry.getKey();
+            Context sockCtx = entry.getValue();
+            sockCtx.runOnContext(v -> writeSseEvent(resp, snap, closeAfter));
+        }
     }
 
     private void writeSseEvent(HttpServerResponse resp, StartupProgress.Snapshot snap, boolean closeAfter) {
@@ -560,7 +571,6 @@ public final class EarlyStartupHttpHost implements AutoCloseable {
                       } else {
                         startPolling();
                       }
-                      setTimeout(startPolling, 1200);
                     })();
                   </script>
                 </body>
@@ -581,14 +591,7 @@ public final class EarlyStartupHttpHost implements AutoCloseable {
     }
 
     private static String escapeHtml(String s) {
-        if (s == null) {
-            return "";
-        }
-        return s.replace("&", "&amp;")
-                .replace("<", "&lt;")
-                .replace(">", "&gt;")
-                .replace("\"", "&quot;")
-                .replace("'", "&#39;");
+        return HtmlXmlEscaper.escapeHtml(s);
     }
 
     @Override
@@ -598,13 +601,16 @@ public final class EarlyStartupHttpHost implements AutoCloseable {
         }
         progress.removeListener(progressListener);
         cancelHeartbeatTimer();
-        for (HttpServerResponse resp : sseClients) {
-            try {
-                if (!resp.closed() && !resp.ended()) {
-                    resp.end();
+        for (Map.Entry<HttpServerResponse, Context> entry : sseClients.entrySet()) {
+            HttpServerResponse resp = entry.getKey();
+            entry.getValue().runOnContext(v -> {
+                try {
+                    if (!resp.closed() && !resp.ended()) {
+                        resp.end();
+                    }
+                } catch (Throwable ignored) {
                 }
-            } catch (Throwable ignored) {
-            }
+            });
         }
         sseClients.clear();
         if (ownershipTransferred.get()) {

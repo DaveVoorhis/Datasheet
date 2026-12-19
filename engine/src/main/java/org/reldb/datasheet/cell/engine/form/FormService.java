@@ -4,7 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
-import org.reldb.datasheet.cell.engine.catalog.PageCursor;
+import org.reldb.datasheet.cell.engine.util.InMemoryGridQueryEngine;
 import org.reldb.datasheet.cell.sdk.ColumnLookupMetadata;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
@@ -12,11 +12,11 @@ import org.reldb.datasheet.cell.sdk.ForeignKeyMetadata;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -57,7 +57,7 @@ public class FormService {
             if (f == null) {
                 throw new IllegalArgumentException("Form list must not contain null entries");
             }
-            String key = f.id().toLowerCase();
+            String key = f.id().toLowerCase(Locale.ROOT);
             if (batchByKey.containsKey(key)) {
                 throw new IllegalArgumentException("Duplicate form id in batch: " + f.id());
             }
@@ -104,17 +104,17 @@ public class FormService {
                 throw new IllegalStateException(
                         "Cannot delete form '" + target.id() + "' because it is referenced as a subform by: " + refs);
             }
-            for (FormDefinition dep : dependents) {
-                List<FormCell> remaining = dep.cells().stream()
-                        .filter(c -> c.contentKind() != FormCellContentKind.SUBFORM
-                                || c.subform() == null
-                                || !c.subform().formId().equalsIgnoreCase(target.id()))
-                        .toList();
-                catalog.register(dep.withCells(remaining));
-            }
         }
         if (beforeFormDelete != null) {
             beforeFormDelete.accept(target.id(), force);
+        }
+        for (FormDefinition dep : dependents) {
+            List<FormCell> remaining = dep.cells().stream()
+                    .filter(c -> c.contentKind() != FormCellContentKind.SUBFORM
+                            || c.subform() == null
+                            || !c.subform().formId().equalsIgnoreCase(target.id()))
+                    .toList();
+            catalog.register(dep.withCells(remaining));
         }
         return catalog.unregister(target.id());
     }
@@ -146,6 +146,27 @@ public class FormService {
                     updatedCells.add(FormCell.subform(
                             cell.row(), cell.column(), cell.effectiveRowSpan(), cell.effectiveColSpan(), newRef));
                     changed = true;
+                } else if (cell.contentKind() == FormCellContentKind.WIDGET
+                        && cell.widget() != null
+                        && cell.widget().type() == FormWidgetType.BUTTON
+                        && !cell.widget().properties().isEmpty()) {
+                    FormWidget w = cell.widget();
+                    Map<String, Object> nextProps = null;
+                    for (String refKey : List.of("targetFormId", "formId")) {
+                        Object rawRef = w.properties().get(refKey);
+                        if (rawRef instanceof String s && s.trim().equalsIgnoreCase(existing.id())) {
+                            if (nextProps == null) nextProps = new LinkedHashMap<>(w.properties());
+                            nextProps.put(refKey, renamed.id());
+                        }
+                    }
+                    if (nextProps != null) {
+                        updatedCells.add(FormCell.widget(
+                                cell.row(), cell.column(), cell.effectiveRowSpan(), cell.effectiveColSpan(),
+                                w.withPropertiesAndLookup(nextProps, w.lookup())));
+                        changed = true;
+                    } else {
+                        updatedCells.add(cell);
+                    }
                 } else {
                     updatedCells.add(cell);
                 }
@@ -388,7 +409,7 @@ public class FormService {
         String effectiveTitle = (title == null || title.isBlank())
                 ? humanizeName(effectiveTable) + " Form"
                 : title.trim();
-        String layoutMode = (layout == null || layout.isBlank()) ? "TABLE_2COL" : layout.trim().toUpperCase();
+        String layoutMode = (layout == null || layout.isBlank()) ? "TABLE_2COL" : layout.trim().toUpperCase(Locale.ROOT);
         if (!"TABLE_2COL".equals(layoutMode) && !"COMPACT_2COL".equals(layoutMode) && !"STACKED_1COL".equals(layoutMode)) {
             throw new IllegalArgumentException(
                     "Invalid form generation layout '" + layout + "' (expected TABLE_2COL, COMPACT_2COL, or STACKED_1COL)");
@@ -782,11 +803,7 @@ public class FormService {
         return catalog.register(form.withRowsAndCells(rows, shifted));
     }
 
-    public synchronized FormDefinition resizeGrid(String formId, int newRowCount, int newColumnCount) {
-        if (newRowCount < 0 || newColumnCount < 0) {
-            throw new IllegalArgumentException("Grid dimensions must be >= 0");
-        }
-        FormDefinition form = catalog.get(formId);
+    private static FormDefinition buildResizedForm(FormDefinition form, int newRowCount, int newColumnCount) {
         for (FormCell cell : form.populatedCells()) {
             if (cell.row() + cell.effectiveRowSpan() > newRowCount
                     || cell.column() + cell.effectiveColSpan() > newColumnCount) {
@@ -804,11 +821,10 @@ public class FormService {
             updatedCols.add(c < form.columnCount() ? form.columns().get(c) : FormColumn.defaultColumn());
         }
         List<FormCell> keptCells = form.populatedCells();
-        FormDefinition updated = new FormDefinition(
+        return new FormDefinition(
                 form.id(), form.title(), form.description(), form.datasourceId(), form.tableName(),
                 form.readOnly(), form.allowFilter(), form.allowSort(), updatedCols, updatedRows, keptCells, form.properties(),
                 form.viewParameters(), form.writeTargets(), form.codeBehind());
-        return catalog.register(updated);
     }
 
     public synchronized FormDefinition setCell(String formId, FormCell cell) {
@@ -946,15 +962,84 @@ public class FormService {
     }
 
     public Optional<Map<String, Object>> findByPrimaryKey(String datasourceId, String tableName, String primaryKey) {
-        if (primaryKey == null) {
+        if (primaryKey == null || primaryKey.isBlank()) {
             return Optional.empty();
         }
-        TableMetadata schema = inspectTable(datasourceId, tableName);
-        String pkCol = schema.primaryKeyColumns().getFirst();
-        QueryResult all = listRows(datasourceId, tableName, Map.of(), Integer.MAX_VALUE, 0, null, null, null, null, null, false);
-        return all.getRows().stream()
-                .filter(row -> primaryKey.equals(String.valueOf(row.get(pkCol))))
-                .findFirst();
+        String pk = primaryKey.trim();
+        if (isCatalogDatasource(datasourceId)) {
+            String canonicalTable = FormSchemas.canonicalizeCatalogTable(tableName);
+            return switch (canonicalTable) {
+                case FormSchemas.TABLE_FORMS -> catalog.find(pk).map(FormService::toFormHeaderRow);
+                case FormSchemas.TABLE_FORM_COLUMNS -> {
+                    try {
+                        FormIndexKey parsed = parseFormIndexKey(pk, "columnKey");
+                        yield catalog.find(parsed.formId())
+                                .filter(f -> parsed.index() >= 0 && parsed.index() < f.columnCount())
+                                .map(f -> toColumnRow(f.id(), parsed.index(), f.columns().get(parsed.index()), true));
+                    } catch (IllegalArgumentException ignored) {
+                        yield Optional.empty();
+                    }
+                }
+                case FormSchemas.TABLE_FORM_ROWS -> {
+                    try {
+                        FormIndexKey parsed = parseFormIndexKey(pk, "rowKey");
+                        yield catalog.find(parsed.formId())
+                                .filter(f -> parsed.index() >= 0 && parsed.index() < f.rowCount())
+                                .map(f -> toRowTrackRow(f.id(), parsed.index(), f.rows().get(parsed.index()), true));
+                    } catch (IllegalArgumentException ignored) {
+                        yield Optional.empty();
+                    }
+                }
+                case FormSchemas.TABLE_FORM_CELLS -> {
+                    try {
+                        FormCellKey parsed = parseFormCellKey(pk);
+                        yield catalog.find(parsed.formId())
+                                .flatMap(f -> f.findExactCell(parsed.rowIndex(), parsed.colIndex())
+                                        .map(c -> toCellRow(f.id(), c, true)));
+                    } catch (IllegalArgumentException ignored) {
+                        yield Optional.empty();
+                    }
+                }
+                default -> Optional.empty();
+            };
+        }
+        FormDefinition form = catalog.get(requireFormIdFromDs(datasourceId));
+        String canonicalTable = FormSchemas.canonicalizePerFormTable(tableName);
+        return switch (canonicalTable) {
+            case FormSchemas.TABLE_FORM -> form.id().equalsIgnoreCase(pk)
+                    ? Optional.of(toFormHeaderRow(form))
+                    : Optional.empty();
+            case FormSchemas.TABLE_COLUMNS -> {
+                try {
+                    int idx = parseIntKey(pk, "columnIndex");
+                    yield (idx >= 0 && idx < form.columnCount())
+                            ? Optional.of(toColumnRow(form.id(), idx, form.columns().get(idx), false))
+                            : Optional.empty();
+                } catch (IllegalArgumentException ignored) {
+                    yield Optional.empty();
+                }
+            }
+            case FormSchemas.TABLE_ROWS -> {
+                try {
+                    int idx = parseIntKey(pk, "rowIndex");
+                    yield (idx >= 0 && idx < form.rowCount())
+                            ? Optional.of(toRowTrackRow(form.id(), idx, form.rows().get(idx), false))
+                            : Optional.empty();
+                } catch (IllegalArgumentException ignored) {
+                    yield Optional.empty();
+                }
+            }
+            case FormSchemas.TABLE_CELLS -> {
+                try {
+                    CellCoord coord = parseCellCoord(pk);
+                    yield form.findExactCell(coord.rowIndex(), coord.colIndex())
+                            .map(c -> toCellRow(form.id(), c, false));
+                } catch (IllegalArgumentException ignored) {
+                    yield Optional.empty();
+                }
+            }
+            default -> Optional.empty();
+        };
     }
 
     public synchronized Map<String, Object> insertRow(String datasourceId, String tableName, Map<String, Object> values) {
@@ -1125,7 +1210,7 @@ public class FormService {
                 : existing.columnCount();
 
         if (targetRows != existing.rowCount() || targetCols != existing.columnCount()) {
-            existing = resizeGrid(existing.id(), targetRows, targetCols);
+            existing = buildResizedForm(existing, targetRows, targetCols);
         }
 
         Map<String, String> viewParameters = updates.containsKey("viewParameters")
@@ -1662,28 +1747,37 @@ public class FormService {
 
     private void checkForCycles(FormDefinition candidate, Map<String, FormDefinition> batchForms) {
         Set<String> visiting = new HashSet<>();
-        visiting.add(candidate.id().toLowerCase());
-        checkSubformDeps(candidate, visiting, batchForms);
+        Set<String> safe = new HashSet<>();
+        visiting.add(candidate.id().toLowerCase(Locale.ROOT));
+        checkSubformDeps(candidate, visiting, safe, batchForms);
     }
 
-    private void checkSubformDeps(FormDefinition form, Set<String> visiting, Map<String, FormDefinition> batchForms) {
+    private void checkSubformDeps(
+            FormDefinition form,
+            Set<String> visiting,
+            Set<String> safe,
+            Map<String, FormDefinition> batchForms) {
         for (String refId : form.referencedSubformIds()) {
-            String key = refId.toLowerCase();
+            String key = refId.toLowerCase(Locale.ROOT);
+            if (safe.contains(key)) {
+                continue;
+            }
             if (visiting.contains(key)) {
                 throw new IllegalArgumentException(
                         "Cyclic subform reference detected in form '" + form.id()
                                 + "' referencing '" + refId + "'");
             }
             resolveTargetForm(refId, batchForms).ifPresent(target -> {
-                Set<String> next = new HashSet<>(visiting);
-                next.add(key);
-                checkSubformDeps(target, next, batchForms);
+                visiting.add(key);
+                checkSubformDeps(target, visiting, safe, batchForms);
+                visiting.remove(key);
+                safe.add(key);
             });
         }
     }
 
     private Optional<FormDefinition> resolveTargetForm(String formId, Map<String, FormDefinition> batchForms) {
-        String key = FormDefinition.normalizeId(formId).toLowerCase();
+        String key = FormDefinition.normalizeId(formId).toLowerCase(Locale.ROOT);
         FormDefinition fromBatch = batchForms.get(key);
         if (fromBatch != null) {
             return Optional.of(fromBatch);
@@ -1814,131 +1908,23 @@ public class FormService {
             String filter,
             String filterColumn,
             boolean includeTotal) {
-        List<Map<String, Object>> rows = sourceRows;
-
-        String trimmedFilter = (filter == null || filter.isBlank()) ? null : filter.trim();
-        if (trimmedFilter != null) {
-            String needle = trimmedFilter.toLowerCase();
-            String colFilter = (filterColumn == null || filterColumn.isBlank()) ? null : filterColumn.trim();
-            rows = rows.stream()
-                    .filter(row -> matchesFilter(row, needle, colFilter))
-                    .toList();
-        }
-
-        String effectiveSortBy = (sortBy == null || sortBy.isBlank()) ? null : sortBy.trim();
-        String effectiveSortDir = (sortDir == null || sortDir.isBlank()) ? "ASC" : sortDir.trim();
-        if (effectiveSortBy != null) {
-            String[] colTokens = effectiveSortBy.split(",");
-            String[] dirTokens = effectiveSortDir.split(",");
-            List<String> sortCols = new ArrayList<>();
-            List<Boolean> sortDescs = new ArrayList<>();
-            for (int i = 0; i < colTokens.length; i++) {
-                String col = colTokens[i].trim();
-                if (col.isEmpty()) continue;
-                String rawDir = i < dirTokens.length
-                        ? dirTokens[i].trim()
-                        : (dirTokens.length == 1 ? dirTokens[0].trim() : "ASC");
-                sortCols.add(col);
-                sortDescs.add("DESC".equalsIgnoreCase(rawDir));
-            }
-            if (!sortCols.isEmpty()) {
-                rows = new ArrayList<>(rows);
-                rows.sort((a, b) -> {
-                    for (int i = 0; i < sortCols.size(); i++) {
-                        String col = sortCols.get(i);
-                        int cmp = compareCellValues(findCaseInsensitive(a, col), findCaseInsensitive(b, col), sortDescs.get(i));
-                        if (cmp != 0) return cmp;
-                    }
-                    return 0;
-                });
-            }
-        }
-
-        int boundedLimit = limit == Integer.MAX_VALUE ? Integer.MAX_VALUE : Math.clamp(limit <= 0 ? 100 : limit, 1, 1000);
-        PageCursor cursor = PageCursor.decode(rawCursor);
-        int effectiveOffset = (cursor != null && PageCursor.MODE_OFFSET.equals(cursor.mode()) && cursor.offset() != null)
-                ? cursor.offset()
-                : Math.max(0, offset);
-
-        long totalCount = rows.size();
-        List<Map<String, Object>> pageRows;
-        boolean hasMore;
-        if (effectiveOffset < rows.size()) {
-            int end = boundedLimit == Integer.MAX_VALUE
-                    ? rows.size()
-                    : Math.min(rows.size(), effectiveOffset + boundedLimit);
-            pageRows = rows.subList(effectiveOffset, end);
-            hasMore = end < rows.size();
-        } else {
-            pageRows = List.of();
-            hasMore = false;
-        }
-        boolean hasPrev = effectiveOffset > 0;
-        String nextCursor = (hasMore && boundedLimit != Integer.MAX_VALUE)
-                ? PageCursor.offset(effectiveOffset + boundedLimit).encode()
-                : null;
-        String prevCursor = (hasPrev && boundedLimit != Integer.MAX_VALUE)
-                ? PageCursor.offset(Math.max(0, effectiveOffset - boundedLimit)).encode()
-                : null;
-
-        QueryResult.PageInfo pageInfo = new QueryResult.PageInfo(
-                boundedLimit == Integer.MAX_VALUE ? Math.max(1, rows.size()) : boundedLimit,
-                hasMore,
-                hasPrev,
-                nextCursor,
-                prevCursor,
-                includeTotal ? totalCount : null,
-                false,
-                effectiveSortBy,
-                effectiveSortDir,
-                trimmedFilter);
-        return new QueryResult(columns, pageRows, pageInfo);
-    }
-
-    private static boolean matchesFilter(Map<String, Object> row, String needle, String filterColumn) {
-        if (filterColumn != null) {
-            Object val = findCaseInsensitive(row, filterColumn);
-            return val != null && String.valueOf(val).toLowerCase().contains(needle);
-        }
-        for (Object val : row.values()) {
-            if (val != null && String.valueOf(val).toLowerCase().contains(needle)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static Object findCaseInsensitive(Map<String, Object> row, String key) {
-        if (row.containsKey(key)) {
-            return row.get(key);
-        }
-        for (Map.Entry<String, Object> entry : row.entrySet()) {
-            if (entry.getKey().equalsIgnoreCase(key)) {
-                return entry.getValue();
-            }
-        }
-        return null;
-    }
-
-    private static int compareCellValues(Object a, Object b, boolean desc) {
-        if (a == null && b == null) {
-            return 0;
-        }
-        if (a == null) {
-            return 1;
-        }
-        if (b == null) {
-            return -1;
-        }
-        int cmp;
-        if (a instanceof Number && b instanceof Number) {
-            cmp = new BigDecimal(a.toString()).compareTo(new BigDecimal(b.toString()));
-        } else if (a instanceof Boolean ab && b instanceof Boolean bb) {
-            cmp = Boolean.compare(ab, bb);
-        } else {
-            cmp = String.valueOf(a).compareToIgnoreCase(String.valueOf(b));
-        }
-        return desc ? -cmp : cmp;
+        int boundedLimit = limit == Integer.MAX_VALUE
+                ? Math.max(1, sourceRows.size())
+                : Math.clamp(limit <= 0 ? 100 : limit, 1, 1000);
+        int maxLimit = limit == Integer.MAX_VALUE ? boundedLimit : InMemoryGridQueryEngine.DEFAULT_MAX_LIMIT;
+        return InMemoryGridQueryEngine.query(
+                columns,
+                sourceRows,
+                r -> r,
+                boundedLimit,
+                offset,
+                rawCursor,
+                sortBy,
+                sortDir,
+                filter,
+                filterColumn,
+                includeTotal,
+                maxLimit).result();
     }
 
     // ==================== Value Extraction & JSON Parsing ====================

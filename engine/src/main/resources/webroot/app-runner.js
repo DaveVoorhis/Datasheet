@@ -3,6 +3,8 @@ import { TxtEditorController } from "./txt-editor-tools.js";
 import { TEXT_POPUP_ICON_SVG } from "./app/constants.js";
 import { initThemeController } from "./app/theme.js";
 import { initPwaController } from "./app/pwa.js";
+import { isSameOriginUrl, sanitizeImageUrl } from "./shared/dom-utils.js";
+import { focusModal, restoreModalFocus, trapModalFocus } from "./shared/modal-a11y.js";
 import {
     compareGridValues,
     isSimpleServerFilterExpr,
@@ -211,10 +213,13 @@ function openConnectionModal(requestLabel, reason) {
         els.connRetryStatus.textContent = "";
     }
     els.connectionModal.classList.remove("hidden");
+    focusModal(els.connectionModal, els.connRetryBtn);
 }
 
 function closeConnectionModal() {
-    els.connectionModal?.classList.add("hidden");
+    if (!els.connectionModal) return;
+    els.connectionModal.classList.add("hidden");
+    restoreModalFocus(els.connectionModal);
 }
 
 async function apiJson(url, options = {}) {
@@ -231,7 +236,7 @@ async function apiJson(url, options = {}) {
     if (body !== undefined && !mergedHeaders["Content-Type"]) {
         mergedHeaders["Content-Type"] = "application/json";
     }
-    if (tok && !mergedHeaders.Authorization) {
+    if (tok && isSameOriginUrl(url) && !mergedHeaders.Authorization && !mergedHeaders.authorization) {
         mergedHeaders.Authorization = `Bearer ${tok}`;
     }
     try {
@@ -307,9 +312,52 @@ function startHeartbeat() {
     }, 15000);
 }
 
+let streamReconnectTimer = null;
+let streamReconnectAttempts = 0;
+
+function clearStreamReconnectTimer() {
+    if (streamReconnectTimer !== null) {
+        window.clearTimeout(streamReconnectTimer);
+        streamReconnectTimer = null;
+    }
+}
+
+function scheduleLiveStreamReconnect() {
+    if (unloading || streamReconnectTimer !== null) return;
+    const delayMs = Math.min(30000, 1000 * Math.pow(2, Math.min(streamReconnectAttempts, 5)));
+    streamReconnectAttempts += 1;
+    streamReconnectTimer = window.setTimeout(() => {
+        streamReconnectTimer = null;
+        if (!unloading) connectLiveStream();
+    }, delayMs);
+}
+
+function handleIncomingAppStreamEvent(evt) {
+    if (!evt || typeof evt !== "object") return;
+    const et = String(evt.eventType || evt.type || "").toUpperCase();
+    if (!et || et === "CONNECTED" || et === "SUBSCRIBED" || et === "PONG") return;
+    if (et === "REPORT_SAVED" || et === "REPORT_RENAMED") {
+        if (activeItem?.kind === "report") {
+            void executeActiveReport();
+        }
+    } else if (et === "ROW_INSERTED" || et === "ROW_UPDATED" || et === "ROW_DELETED" || et === "TX_COMMITTED" || et === "DERIVED_REFRESHED") {
+        if (activeItem?.kind === "report") {
+            void executeActiveReport();
+        } else if (activeItem?.kind === "form" && !formsController.isRuntimeDirty()) {
+            void formsController.actions?.handleFormAction?.("REFRESH");
+        }
+    }
+}
+
 function closeLiveStream() {
+    clearStreamReconnectTimer();
     if (wsConn) {
-        try { wsConn.close(); } catch { /* ignore */ }
+        try {
+            wsConn.onclose = null;
+            wsConn.onerror = null;
+            wsConn.onmessage = null;
+            wsConn.close();
+        } catch { /* ignore */ }
         wsConn = null;
     }
     if (sseConn) {
@@ -327,7 +375,20 @@ function connectSseFallback() {
     qs.set("clientId", clientId);
     const es = new EventSource(`/api/v1/stream/events?${qs.toString()}`);
     sseConn = es;
-    es.onopen = () => setStreamPill("Live (SSE)", true);
+    es.onopen = () => {
+        streamReconnectAttempts = 0;
+        setStreamPill("Live (SSE)", true);
+    };
+    const onMsg = (e) => {
+        if (!e?.data) return;
+        try {
+            handleIncomingAppStreamEvent(JSON.parse(e.data));
+        } catch { /* ignore keepalive/non-json frames */ }
+    };
+    es.onmessage = onMsg;
+    for (const evtName of ["ROW_INSERTED", "ROW_UPDATED", "ROW_DELETED", "TX_COMMITTED", "DERIVED_REFRESHED", "DATASOURCE_RENAMED", "REPORT_SAVED", "REPORT_RENAMED", "APP_SAVED"]) {
+        es.addEventListener(evtName, onMsg);
+    }
     es.onerror = () => {
         if (unloading) {
             closeLiveStream();
@@ -355,14 +416,25 @@ function connectLiveStream() {
         wsConn = ws;
         ws.onopen = () => {
             openedOnce = true;
+            streamReconnectAttempts = 0;
             setStreamPill("Live", true);
+            try {
+                ws.send(JSON.stringify({ type: "subscribe", datasourceId: "*" }));
+            } catch { /* ignore */ }
+        };
+        ws.onmessage = (e) => {
+            if (typeof e.data !== "string") return;
+            try {
+                handleIncomingAppStreamEvent(JSON.parse(e.data));
+            } catch { /* ignore non-json frames */ }
         };
         ws.onclose = () => {
             if (wsConn === ws) wsConn = null;
             if (!unloading && !openedOnce) {
                 connectSseFallback();
             } else if (!unloading) {
-                setStreamPill("Offline", false);
+                setStreamPill("Reconnecting", false);
+                scheduleLiveStreamReconnect();
             }
         };
         ws.onerror = () => {
@@ -545,8 +617,17 @@ function openViewParamsModal(viewSummary, options = {}) {
         } else {
             ctrl = document.createElement("input");
             ctrl.type = "text";
+            if (pt === "INTEGER") ctrl.inputMode = "numeric";
+            else if (pt === "DECIMAL") ctrl.inputMode = "decimal";
+            else if (pt === "UUID") ctrl.spellcheck = false;
             ctrl.value = initialVals[p.name] ?? p.defaultValue ?? "";
             ctrl.placeholder = p.defaultValue ? `Default: ${p.defaultValue}` : "";
+            ctrl.addEventListener("keydown", (e) => {
+                if (e.key === "Enter") {
+                    e.preventDefault();
+                    void submitViewParamsModal();
+                }
+            });
         }
         ctrl.id = `app-vp-${p.name}`;
         ctrl.dataset.paramName = p.name;
@@ -555,12 +636,14 @@ function openViewParamsModal(viewSummary, options = {}) {
         els.viewParamsFields.appendChild(field);
     }
     els.viewParamsModal.classList.remove("hidden");
-    firstCtrl?.focus();
+    focusModal(els.viewParamsModal, firstCtrl);
 }
 
 function closeViewParamsModal() {
-    els.viewParamsModal?.classList.add("hidden");
+    if (!els.viewParamsModal) return;
+    els.viewParamsModal.classList.add("hidden");
     viewParamsCtx = null;
+    restoreModalFocus(els.viewParamsModal);
 }
 
 async function submitViewParamsModal() {
@@ -569,9 +652,23 @@ async function submitViewParamsModal() {
     for (const p of viewParamsCtx.params) {
         const el = els.viewParamsFields.querySelector(`[data-param-name="${CSS.escape(p.name)}"]`);
         const raw = el ? String(el.value ?? "").trim() : "";
-        if (p.required !== false && !raw) {
+        const label = p.label || p.name;
+        const pt = String(p.type || "STRING").toUpperCase();
+        let err = null;
+        if (!raw) {
+            if (p.required !== false) err = `Parameter '${label}' is required.`;
+        } else if (pt === "INTEGER" && !/^-?\d+$/.test(raw)) {
+            err = `Parameter '${label}' must be an integer.`;
+        } else if (pt === "DECIMAL" && !Number.isFinite(Number(raw))) {
+            err = `Parameter '${label}' must be a decimal number.`;
+        } else if (pt === "BOOLEAN" && !["true", "false", "1", "0", "yes", "no"].includes(raw.toLowerCase())) {
+            err = `Parameter '${label}' must be true or false.`;
+        } else if (pt === "UUID" && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw)) {
+            err = `Parameter '${label}' must be a valid UUID.`;
+        }
+        if (err) {
             if (els.viewParamsError) {
-                els.viewParamsError.textContent = `Parameter '${p.label || p.name}' is required.`;
+                els.viewParamsError.textContent = err;
                 els.viewParamsError.classList.remove("hidden");
             }
             el?.focus();
@@ -603,10 +700,13 @@ function openAuthModal(statusMsg = "") {
         els.authModalStatus.className = `inline-status${statusMsg ? " error" : " hidden"}`;
     }
     els.authModal.classList.remove("hidden");
+    focusModal(els.authModal, els.authTokenInput);
 }
 
 function closeAuthModal() {
-    els.authModal?.classList.add("hidden");
+    if (!els.authModal) return;
+    els.authModal.classList.add("hidden");
+    restoreModalFocus(els.authModal);
 }
 
 function isFormAllowed(formId) {
@@ -952,7 +1052,7 @@ async function executeActiveReport() {
     }
     const chartCollector = [];
     renderEvaluatedReportIntoElement(els.reportViewerBody, evaluated, chartCollector);
-    await mountChartsIntoContainer(els.reportViewerBody, chartCollector, activeReportMeta.id);
+    await mountChartsIntoContainer(els.reportViewerBody, chartCollector, activeReportMeta.id, { authToken: readToken() });
     return true;
 }
 
@@ -1033,7 +1133,8 @@ async function resolveTargetAppId() {
 }
 
 function applyAppIconBranding(app) {
-    const iconSrc = app?.icon || app?.iconUrl || "";
+    const rawIconSrc = app?.icon || app?.iconUrl || "";
+    const iconSrc = rawIconSrc ? sanitizeImageUrl(rawIconSrc, "") : "";
     const hasCustom = Boolean(iconSrc);
     if (els.logo) {
         els.logo.src = hasCustom ? iconSrc : "/logo.svg";
@@ -1322,22 +1423,49 @@ function wireEvents() {
     els.viewParamsSubmit?.addEventListener("click", () => void submitViewParamsModal());
 
     window.addEventListener("keydown", (e) => {
+        if (e.key === "Tab") {
+            const activeOverlay = [
+                els.connectionModal, els.textCellModal, els.viewParamsModal, els.authModal
+            ].find(m => m && !m.classList.contains("hidden"));
+            if (activeOverlay && trapModalFocus(e, activeOverlay)) {
+                return;
+            }
+        }
+        if (isTextCellModalOpen()) {
+            if (textCellEditor.handleGlobalKeyDown(e)) {
+                return;
+            }
+            if (e.key === "Escape") {
+                e.preventDefault();
+                closeTextCellModal();
+            }
+            return;
+        }
         if (e.key === "Escape") {
-            if (isTextCellModalOpen()) closeTextCellModal();
-            else if (els.viewParamsModal && !els.viewParamsModal.classList.contains("hidden")) closeViewParamsModal();
+            if (els.viewParamsModal && !els.viewParamsModal.classList.contains("hidden")) closeViewParamsModal();
             else if (els.authModal && !els.authModal.classList.contains("hidden")) closeAuthModal();
+            else if (els.connectionModal && !els.connectionModal.classList.contains("hidden")) closeConnectionModal();
         }
     });
 
     window.addEventListener("pagehide", () => {
         unloading = true;
-        closeLiveStream();
         notifyFrontendClosed();
+        closeLiveStream();
     });
     window.addEventListener("beforeunload", () => {
         unloading = true;
-        closeLiveStream();
         notifyFrontendClosed();
+        closeLiveStream();
+    });
+    window.addEventListener("pageshow", (event) => {
+        if (event.persisted) {
+            unloading = false;
+            closeBeaconSent = false;
+            void notifyFrontendOpened();
+            startHeartbeat();
+            connectLiveStream();
+        }
     });
 }
 

@@ -6,6 +6,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Unified description of a single-column or composite foreign key relationship.
@@ -24,15 +25,15 @@ public record ForeignKeyMetadata(
     public ForeignKeyMetadata {
         columns = columns == null ? List.of() : List.copyOf(columns);
         referencedColumns = referencedColumns == null ? List.of() : List.copyOf(referencedColumns);
-        onDelete = (onDelete == null || onDelete.isBlank()) ? "NO ACTION" : onDelete.trim().toUpperCase();
-        onUpdate = (onUpdate == null || onUpdate.isBlank()) ? "NO ACTION" : onUpdate.trim().toUpperCase();
+        onDelete = (onDelete == null || onDelete.isBlank()) ? "NO ACTION" : onDelete.trim().toUpperCase(Locale.ROOT);
+        onUpdate = (onUpdate == null || onUpdate.isBlank()) ? "NO ACTION" : onUpdate.trim().toUpperCase(Locale.ROOT);
     }
 
     public boolean includesColumn(String columnName) {
         if (columnName == null) {
             return false;
         }
-        return columns.stream().anyMatch(c -> c.equalsIgnoreCase(columnName));
+        return columns.stream().anyMatch(c -> c != null && c.equalsIgnoreCase(columnName));
     }
 
     public boolean isComposite() {

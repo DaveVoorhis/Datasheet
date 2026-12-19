@@ -1,0 +1,416 @@
+package org.reldb.datasheet.cell.engine.api.routes;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
+import io.vertx.core.http.HttpMethod;
+import io.vertx.ext.web.Router;
+import io.vertx.ext.web.RoutingContext;
+import lombok.RequiredArgsConstructor;
+import org.reldb.datasheet.cell.engine.rest.OpenApiImporter;
+import org.reldb.datasheet.cell.engine.rest.RestActionMapping;
+import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
+import org.reldb.datasheet.cell.engine.rest.RestDatasourceConfig;
+import org.reldb.datasheet.cell.engine.rest.RestResourceMapping;
+import org.reldb.datasheet.cell.sdk.CellResponse;
+import org.reldb.datasheet.cell.sdk.QueryResult;
+import org.reldb.datasheet.cell.sdk.TableMetadata;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.reldb.datasheet.cell.engine.api.JsonSupport;
+import org.reldb.datasheet.cell.engine.api.RouterSupport;
+
+/**
+ * Route module for RestDatasource.
+ */
+@RequiredArgsConstructor
+public class RestDatasourceRoutes implements RouteModule {
+
+    private final RouterSupport s;
+
+    @Override
+    public void register(Router router) {
+        router.get("/api/v1/rest").blockingHandler(s.blocking(this::handleListRestDatasources), false);
+        router.post("/api/v1/rest").blockingHandler(s.blocking(this::handleRegisterRestDatasource), false);
+        router.post("/api/v1/rest/preview-openapi").blockingHandler(s.blocking(this::handlePreviewOpenApi), false);
+        router.post("/api/v1/rest/import-openapi").blockingHandler(s.blocking(this::handleImportOpenApiRestDatasource), false);
+        router.get("/api/v1/rest/:id/config").blockingHandler(s.blocking(this::handleGetRestDatasourceConfig), false);
+        router.patch("/api/v1/rest/:id").blockingHandler(s.blocking(this::handleUpdateRestDatasource), false);
+        router.put("/api/v1/rest/:id").blockingHandler(s.blocking(this::handleUpdateRestDatasource), false);
+        router.delete("/api/v1/rest/:id").blockingHandler(s.blocking(this::handleUnregisterRestDatasource), false);
+        router.get("/api/v1/rest/:id/resources").blockingHandler(s.blocking(this::handleListRestResources), false);
+        router.get("/api/v1/rest/:id/resources/:resource/schema").blockingHandler(s.blocking(this::handleRestResourceSchema), false);
+        router.get("/api/v1/rest/:id/resources/:resource/rows").blockingHandler(s.blocking(this::handleListRestRows), false);
+        router.post("/api/v1/rest/:id/resources/:resource/rows").blockingHandler(s.blocking(this::handleInsertRestRow), false);
+        router.patch("/api/v1/rest/:id/resources/:resource/rows/:pk").blockingHandler(s.blocking(this::handleUpdateRestRow), false);
+        router.put("/api/v1/rest/:id/resources/:resource/rows/:pk").blockingHandler(s.blocking(this::handleUpdateRestRow), false);
+        router.delete("/api/v1/rest/:id/resources/:resource/rows/:pk").blockingHandler(s.blocking(this::handleDeleteRestRow), false);
+        router.post("/api/v1/rest/:id/resources/:resource/actions/:action").blockingHandler(s.blocking(this::handleInvokeRestAction), false);
+        router.post("/api/v1/rest/:id/proxy").blockingHandler(s.blocking(this::handleProxyRestRequest), false);
+    }
+
+
+    private void handleListRestDatasources(RoutingContext ctx) {
+        JsonSupport.sendJson(ctx, 200, Map.of("restDatasources", s.restCatalog.listSummaries()));
+    }
+
+    private void handleRegisterRestDatasource(RoutingContext ctx) {
+        try {
+            s.iamService.requireAdmin();
+            RestDatasourceConfig cfg = JsonSupport.readBody(ctx, RestDatasourceConfig.class);
+            s.restCatalog.register(cfg);
+            s.datasheetManager.clearRenameRecord("REST", cfg.id());
+            s.datasheetManager.persistActive();
+            JsonSupport.sendJson(ctx, 201, Map.of(
+                    "status", "registered",
+                    "id", cfg.id(),
+                    "datasourceId", "rest:" + cfg.id(),
+                    "resources", cfg.resources().stream().map(RestResourceMapping::name).toList(),
+                    "operations", cfg.operations().stream().map(RestActionMapping::name).toList()));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handlePreviewOpenApi(RoutingContext ctx) {
+        try {
+            s.iamService.requireAdmin();
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String baseUrl = RouterSupport.textOrNull(body, "baseUrl");
+            JsonNode spec = resolveOpenApiSpec(body);
+            OpenApiImporter.ImportOptions options = parseImportOptions(body);
+            JsonSupport.sendJson(ctx, 200, OpenApiImporter.preview(spec, baseUrl, options));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 502, e.getMessage());
+        }
+    }
+
+    private void handleImportOpenApiRestDatasource(RoutingContext ctx) {
+        try {
+            s.iamService.requireAdmin();
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String id = body.path("id").asText();
+            String baseUrl = RouterSupport.textOrNull(body, "baseUrl");
+            String authType = RouterSupport.textOrNull(body, "authType");
+            String authToken = RouterSupport.textOrNull(body, "authToken");
+            String authHeader = RouterSupport.textOrNull(body, "authHeader");
+            JsonNode spec = resolveOpenApiSpec(body);
+            OpenApiImporter.ImportOptions options = parseImportOptions(body);
+            RestDatasourceConfig cfg = OpenApiImporter.fromOpenApi(
+                    id, baseUrl, authType, authToken, authHeader, spec, options);
+            s.restCatalog.register(cfg);
+            s.datasheetManager.clearRenameRecord("REST", cfg.id());
+            s.datasheetManager.persistActive();
+            JsonSupport.sendJson(ctx, 201, Map.of(
+                    "status", "imported",
+                    "id", cfg.id(),
+                    "datasourceId", "rest:" + cfg.id(),
+                    "baseUrl", cfg.baseUrl(),
+                    "resources", cfg.resources().stream().map(RestResourceMapping::name).toList(),
+                    "operations", cfg.operations().stream().map(RestActionMapping::name).toList()));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleGetRestDatasourceConfig(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        try {
+            s.iamService.requireAdmin();
+            RestDatasourceConfig cfg = s.restCatalog.get(id);
+            Map<String, String> safeHeaders = new LinkedHashMap<>(cfg.defaultHeaders());
+            safeHeaders.replaceAll((k, v) -> isSensitiveHeader(k) ? "***" : v);
+
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("id", cfg.id());
+            out.put("datasourceId", "rest:" + cfg.id());
+            out.put("baseUrl", cfg.baseUrl());
+            out.put("authType", cfg.authType());
+            boolean hasAuthToken = cfg.authToken() != null && !cfg.authToken().isBlank();
+            out.put("authToken", hasAuthToken ? "***" : null);
+            out.put("hasAuthToken", hasAuthToken);
+            out.put("authHeader", cfg.authHeader());
+            out.put("defaultHeaders", safeHeaders);
+            out.put("resources", cfg.resources());
+            out.put("operations", cfg.operations());
+            out.put("readOnly", cfg.readOnly());
+            JsonSupport.sendJson(ctx, 200, out);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            s.sendMissingOrRenamedError(ctx, "REST", id, 404, e.getMessage());
+        }
+    }
+
+    private void handleUpdateRestDatasource(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        try {
+            s.iamService.requireAdmin();
+            RestDatasourceConfig existing = s.restCatalog.get(id);
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+
+            String baseUrl = body.has("baseUrl") && !body.get("baseUrl").isNull() && !body.get("baseUrl").asText().isBlank()
+                    ? body.get("baseUrl").asText().trim()
+                    : existing.baseUrl();
+            String authType = body.has("authType") && !body.get("authType").isNull() && !body.get("authType").asText().isBlank()
+                    ? body.get("authType").asText().trim()
+                    : existing.authType();
+
+            String authToken = existing.authToken();
+            if (body.has("authToken")) {
+                String rawTok = body.get("authToken").isNull() ? null : body.get("authToken").asText();
+                if (rawTok == null || rawTok.isBlank()) {
+                    if (body.path("clearAuthToken").asBoolean(false)) {
+                        authToken = null;
+                    }
+                } else if (!"***".equals(rawTok)) {
+                    authToken = rawTok;
+                }
+            }
+
+            String authHeader = body.has("authHeader")
+                    ? (body.get("authHeader").isNull() || body.get("authHeader").asText().isBlank()
+                            ? null : body.get("authHeader").asText().trim())
+                    : existing.authHeader();
+
+            Map<String, String> defaultHeaders = existing.defaultHeaders();
+            if (body.has("defaultHeaders") && body.get("defaultHeaders").isObject()) {
+                Map<String, String> merged = new LinkedHashMap<>();
+                for (Map.Entry<String, JsonNode> e : body.get("defaultHeaders").properties()) {
+                    String val = e.getValue().isNull() ? "" : e.getValue().asText();
+                    if ("***".equals(val) && existing.defaultHeaders().containsKey(e.getKey())) {
+                        merged.put(e.getKey(), existing.defaultHeaders().get(e.getKey()));
+                    } else {
+                        merged.put(e.getKey(), val);
+                    }
+                }
+                defaultHeaders = merged;
+            }
+
+            List<RestResourceMapping> resources = existing.resources();
+            if (body.has("resources") && body.get("resources").isArray()) {
+                resources = JsonSupport.MAPPER.convertValue(body.get("resources"), new TypeReference<>() {});
+            }
+
+            List<RestActionMapping> operations = existing.operations();
+            if (body.has("operations") && body.get("operations").isArray()) {
+                operations = JsonSupport.MAPPER.convertValue(body.get("operations"), new TypeReference<>() {});
+            }
+
+            boolean readOnly = body.has("readOnly") ? body.get("readOnly").asBoolean() : existing.readOnly();
+
+            RestDatasourceConfig updated = new RestDatasourceConfig(
+                    existing.id(), baseUrl, authType, authToken, authHeader,
+                    defaultHeaders, resources, operations, readOnly);
+            s.restCatalog.register(updated);
+            String newId = RouterSupport.firstText(body, "newId", "newName");
+            if (newId != null && !RestDatasourceCatalog.normalizeId(newId).equals(updated.id())) {
+                Map<String, Object> renameRes = s.datasheetManager.renameDatasource("REST", updated.id(), newId);
+                s.publishDatasourceRenamedEvent(renameRes);
+                Map<String, Object> out = new LinkedHashMap<>(renameRes);
+                out.put("baseUrl", updated.baseUrl());
+                out.put("readOnly", updated.readOnly());
+                out.put("resources", updated.resources().stream().map(RestResourceMapping::name).toList());
+                out.put("operations", updated.operations().stream().map(RestActionMapping::name).toList());
+                JsonSupport.sendJson(ctx, 200, out);
+                return;
+            }
+            s.datasheetManager.persistActive();
+
+            JsonSupport.sendJson(ctx, 200, Map.of(
+                    "status", "updated",
+                    "id", updated.id(),
+                    "datasourceId", "rest:" + updated.id(),
+                    "baseUrl", updated.baseUrl(),
+                    "readOnly", updated.readOnly(),
+                    "resources", updated.resources().stream().map(RestResourceMapping::name).toList(),
+                    "operations", updated.operations().stream().map(RestActionMapping::name).toList()));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            s.sendMissingOrRenamedError(ctx, "REST", id, s.restCatalog.contains(id) ? 400 : 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private static boolean isSensitiveHeader(String name) {
+        if (name == null) return false;
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("authorization") || lower.contains("api-key")
+                || lower.contains("token") || lower.contains("secret");
+    }
+
+    private static JsonNode resolveOpenApiSpec(JsonNode body) {
+        if (body.has("spec") && !body.get("spec").isNull()) {
+            JsonNode specNode = body.get("spec");
+            return specNode.isTextual() ? OpenApiImporter.parseSpec(specNode.asText()) : specNode;
+        }
+        if (body.has("openapi") && !body.get("openapi").isNull()) {
+            JsonNode specNode = body.get("openapi");
+            return specNode.isTextual() ? OpenApiImporter.parseSpec(specNode.asText()) : specNode;
+        }
+        String specText = RouterSupport.textOrNull(body, "specText");
+        if (specText != null && !specText.isBlank()) {
+            return OpenApiImporter.parseSpec(specText);
+        }
+        String specUrl = RouterSupport.textOrNull(body, "specUrl");
+        if (specUrl != null && !specUrl.isBlank()) {
+            return OpenApiImporter.fetchSpec(
+                    specUrl,
+                    RouterSupport.textOrNull(body, "specAuthType"),
+                    RouterSupport.textOrNull(body, "specAuthToken"),
+                    RouterSupport.textOrNull(body, "specAuthHeader"));
+        }
+        throw new IllegalArgumentException("Provide 'spec', 'specText' (JSON/YAML), or 'specUrl'");
+    }
+
+    private static OpenApiImporter.ImportOptions parseImportOptions(JsonNode body) {
+        return new OpenApiImporter.ImportOptions(
+                RouterSupport.readStringList(body, "includePaths"),
+                RouterSupport.readStringList(body, "includeTags"));
+    }
+
+    private void handleUnregisterRestDatasource(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        try {
+            s.iamService.requireAdmin();
+            if (!s.restCatalog.unregister(id)) {
+                s.sendMissingOrRenamedError(ctx, "REST", id, 404, "REST datasource not found: " + id);
+                return;
+            }
+            s.datasheetManager.persistActive();
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "unregistered", "id", id));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        }
+    }
+
+    private void handleListRestResources(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String normDs = "rest:" + RestDatasourceCatalog.normalizeId(id);
+        try {
+            List<String> resources = s.filterReadableTables(normDs, s.restDataService.listResources(id));
+            JsonSupport.sendJson(ctx, 200, Map.of(
+                    "datasourceId", normDs,
+                    "resources", resources));
+        } catch (IllegalArgumentException e) {
+            s.sendMissingOrRenamedError(ctx, "REST", id, 404, e.getMessage());
+        }
+    }
+
+    private void handleRestResourceSchema(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String resource = ctx.pathParam("resource");
+        try {
+            s.iamService.requireTablePermission("rest:" + RestDatasourceCatalog.normalizeId(id), resource, "read");
+            TableMetadata meta = s.enrichSchema(s.restDataService.inspectResource(id, resource));
+            JsonSupport.sendJson(ctx, 200, meta);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            s.sendMissingOrRenamedError(ctx, "REST", id, 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 502, e.getMessage());
+        }
+    }
+
+    private void handleListRestRows(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String resource = ctx.pathParam("resource");
+        int limit = RouterSupport.parseIntParam(ctx, "limit", 100);
+        int offset = RouterSupport.parseIntParam(ctx, "offset", 0);
+        String cursor = ctx.queryParams().get("cursor");
+        String sortBy = ctx.queryParams().get("sortBy");
+        String sortDir = ctx.queryParams().get("sortDir");
+        String filter = ctx.queryParams().get("filter");
+        String filterColumn = ctx.queryParams().get("filterColumn");
+        try {
+            s.iamService.requireTablePermission("rest:" + RestDatasourceCatalog.normalizeId(id), resource, "read");
+            QueryResult result = s.restDataService.listRows(
+                    id, resource, RouterSupport.collectQueryParams(ctx), limit, offset, cursor, sortBy, sortDir, filter, filterColumn);
+            JsonSupport.sendJson(ctx, 200, result);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            s.sendMissingOrRenamedError(ctx, "REST", id, 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 502, e.getMessage());
+        }
+    }
+
+    private void handleInsertRestRow(RoutingContext ctx) {
+        String dsId = "rest:" + RestDatasourceCatalog.normalizeId(ctx.pathParam("id"));
+        s.executeGuardedInsert(ctx, dsId, ctx.pathParam("resource"));
+    }
+
+    private void handleUpdateRestRow(RoutingContext ctx) {
+        String dsId = "rest:" + RestDatasourceCatalog.normalizeId(ctx.pathParam("id"));
+        // Only pass explicit methodOverride when PUT is explicitly requested; PATCH defers to resource mapping default
+        String override = HttpMethod.PUT.equals(ctx.request().method()) ? "PUT" : null;
+        s.executeGuardedUpdate(ctx, dsId, ctx.pathParam("resource"), ctx.pathParam("pk"), override);
+    }
+
+    private void handleDeleteRestRow(RoutingContext ctx) {
+        String dsId = "rest:" + RestDatasourceCatalog.normalizeId(ctx.pathParam("id"));
+        s.executeGuardedDelete(ctx, dsId, ctx.pathParam("resource"), ctx.pathParam("pk"));
+    }
+
+    private void handleInvokeRestAction(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String resource = ctx.pathParam("resource");
+        String action = ctx.pathParam("action");
+        String txId = ctx.request().getHeader("X-Datasheet-Tx");
+        try {
+            s.iamService.requireTablePermission("rest:" + RestDatasourceCatalog.normalizeId(id), resource, "write");
+            Map<String, Object> reqBody = RouterSupport.readOptionalJsonMap(ctx);
+            @SuppressWarnings("unchecked")
+            Map<String, String> pathParams = RouterSupport.toStringMap((Map<String, Object>) reqBody.get("pathParams"));
+            @SuppressWarnings("unchecked")
+            Map<String, String> queryParams = RouterSupport.toStringMap((Map<String, Object>) reqBody.get("queryParams"));
+            Object payload = reqBody.containsKey("body") ? reqBody.get("body") : reqBody.get("payload");
+            CellResponse response = s.restDataService.invokeAction(id, resource, action, pathParams, queryParams, payload, txId);
+            JsonSupport.sendJson(ctx, response.statusCode(), response);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            s.sendMissingOrRenamedError(ctx, "REST", id, 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 502, e.getMessage());
+        }
+    }
+
+    private void handleProxyRestRequest(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String txId = ctx.request().getHeader("X-Datasheet-Tx");
+        try {
+            s.iamService.requireAdmin();
+            Map<String, Object> reqBody = RouterSupport.readOptionalJsonMap(ctx);
+            String method = String.valueOf(reqBody.getOrDefault("method", "GET"));
+            String path = String.valueOf(reqBody.getOrDefault("path", "/"));
+            @SuppressWarnings("unchecked")
+            Map<String, String> queryParams = RouterSupport.toStringMap((Map<String, Object>) reqBody.get("queryParams"));
+            Object payload = reqBody.containsKey("body") ? reqBody.get("body") : reqBody.get("payload");
+            CellResponse response = s.restDataService.rawRequest(id, method, path, queryParams, payload, txId);
+            JsonSupport.sendJson(ctx, response.statusCode(), response);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            s.sendMissingOrRenamedError(ctx, "REST", id, 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 502, e.getMessage());
+        }
+    }
+}

@@ -66,6 +66,33 @@ public record ColumnLookupConfig(
         staticOptions = staticOptions == null ? List.of() : List.copyOf(staticOptions);
     }
 
+    public ColumnLookupConfig withRefs(
+            String nextDatasourceId,
+            String nextTableName,
+            String nextColumnName,
+            String nextTargetDatasourceId,
+            String nextTargetTable,
+            String nextValueColumn,
+            List<String> nextDisplayColumns,
+            String nextGitRepo) {
+        return new ColumnLookupConfig(
+                null,
+                nextDatasourceId,
+                nextTableName,
+                nextColumnName,
+                sourceType,
+                allowCustomValue,
+                nextTargetDatasourceId,
+                nextTargetTable,
+                nextValueColumn,
+                nextDisplayColumns,
+                pluginName,
+                runtime,
+                nextGitRepo,
+                gitCommitHash,
+                staticOptions);
+    }
+
     public ColumnLookupMetadata toMetadata() {
         return new ColumnLookupMetadata(
                 id,

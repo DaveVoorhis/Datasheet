@@ -18,28 +18,81 @@ import java.nio.charset.StandardCharsets;
 @RequiredArgsConstructor
 public class McpStdioTransport {
 
+    private static final int MAX_LINE_CHARS = 16 * 1024 * 1024;
+
     private final McpServerService mcpService;
     private final InputStream in;
     private final PrintStream out;
 
     public void run() throws IOException {
         log.info("Datasheet MCP stdio transport ready");
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                String trimmed = line.trim();
-                if (trimmed.isEmpty()) {
-                    continue;
-                }
-                McpServerService.DispatchResult result = mcpService.handleJsonRpc(trimmed);
-                if (!result.notificationOnly() && result.responseJson() != null) {
-                    synchronized (out) {
-                        out.println(result.responseJson());
-                        out.flush();
-                    }
+        // Do not close System.in (or caller-owned InputStream) when stdio transport exits.
+        BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+        while (true) {
+            BoundedLine next = readLineBounded(reader);
+            if (next == null) {
+                break;
+            }
+            if (next.overflow()) {
+                writeLine("{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"MCP message exceeds maximum line length\"}}");
+                continue;
+            }
+            String trimmed = next.line().trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            McpServerService.DispatchResult result = mcpService.handleJsonRpc(trimmed);
+            if (!result.notificationOnly() && result.responseJson() != null) {
+                if (!writeLine(result.responseJson())) {
+                    log.warn("MCP stdio output stream reported write error; stopping transport");
+                    break;
                 }
             }
         }
         log.info("Datasheet MCP stdio transport closed (EOF)");
+    }
+
+    private boolean writeLine(String json) throws IOException {
+        synchronized (out) {
+            out.write((json + "\n").getBytes(StandardCharsets.UTF_8));
+            out.flush();
+            return !out.checkError();
+        }
+    }
+
+    private record BoundedLine(String line, boolean overflow) {
+    }
+
+    private static BoundedLine readLineBounded(BufferedReader reader) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        boolean overflow = false;
+        boolean readAny = false;
+        int ch;
+        while ((ch = reader.read()) != -1) {
+            readAny = true;
+            if (ch == '\n') {
+                break;
+            }
+            if (ch == '\r') {
+                reader.mark(1);
+                int next = reader.read();
+                if (next != '\n' && next != -1) {
+                    reader.reset();
+                }
+                break;
+            }
+            if (!overflow) {
+                if (sb.length() >= MAX_LINE_CHARS) {
+                    overflow = true;
+                    sb.setLength(0);
+                } else {
+                    sb.append((char) ch);
+                }
+            }
+        }
+        if (!readAny) {
+            return null;
+        }
+        return new BoundedLine(sb.toString(), overflow);
     }
 }

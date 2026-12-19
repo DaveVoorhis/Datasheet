@@ -4,22 +4,24 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
-import org.reldb.datasheet.cell.engine.catalog.PageCursor;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
+import org.reldb.datasheet.cell.engine.util.InMemoryGridQueryEngine;
 import org.reldb.datasheet.cell.sdk.CellUri;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 
-import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
@@ -46,6 +48,7 @@ public class ReportService {
         if (report == null) {
             throw new IllegalArgumentException("Report definition must not be null");
         }
+        validateUniqueIds(report);
         Optional<ReportDefinition> existing = catalog.find(report.id());
         String createdAt = existing.map(ReportDefinition::createdAt).orElse(report.createdAt());
         ReportDefinition normalized = new ReportDefinition(
@@ -76,16 +79,29 @@ public class ReportService {
             return;
         }
         Map<String, ReportDefinition> seen = new LinkedHashMap<>();
+        List<ReportDefinition> normalized = new ArrayList<>(reports.size());
+        String now = Instant.now().toString();
         for (ReportDefinition r : reports) {
             if (r == null) {
                 throw new IllegalArgumentException("Reports list must not contain null entries");
             }
+            validateUniqueIds(r);
             String key = r.id().toLowerCase(Locale.ROOT);
             if (seen.containsKey(key)) {
                 throw new IllegalArgumentException("Duplicate report id in batch: " + r.id());
             }
-            seen.put(key, r);
-            saveReport(r);
+            Optional<ReportDefinition> existing = catalog.find(r.id());
+            String createdAt = existing.map(ReportDefinition::createdAt).orElse(r.createdAt());
+            ReportDefinition norm = new ReportDefinition(
+                    r.id(), r.title(), r.subtitle(), r.description(), r.datasourceId(), r.tableName(),
+                    r.viewParameters(), r.filter(), r.pageSetup(), r.header(), r.footer(),
+                    r.columns(), r.breakpoints(), r.sections(), r.charts(), r.summaryBar(),
+                    r.properties(), createdAt, now);
+            seen.put(key, norm);
+            normalized.add(norm);
+        }
+        for (ReportDefinition norm : normalized) {
+            catalog.register(norm);
         }
     }
 
@@ -533,15 +549,113 @@ public class ReportService {
     }
 
     public Optional<Map<String, Object>> findByPrimaryKey(String datasourceId, String tableName, String primaryKey) {
-        if (primaryKey == null) {
+        if (primaryKey == null || primaryKey.isBlank()) {
             return Optional.empty();
         }
-        TableMetadata schema = inspectTable(datasourceId, tableName);
-        String pkCol = schema.primaryKeyColumns().getFirst();
-        QueryResult all = listRows(datasourceId, tableName, Integer.MAX_VALUE, 0, null, null, null, null, null, false);
-        return all.getRows().stream()
-                .filter(row -> primaryKey.equals(String.valueOf(row.get(pkCol))))
-                .findFirst();
+        String pk = primaryKey.trim();
+        if (isCatalogDatasource(datasourceId)) {
+            String canonical = ReportSchemas.canonicalizeCatalogTable(tableName);
+            return switch (canonical) {
+                case ReportSchemas.TABLE_REPORTS -> catalog.find(pk).map(this::toReportHeaderRow);
+                case ReportSchemas.TABLE_REPORT_COLUMNS -> {
+                    CompositeKey k = parseCompositeKeyOrNull(pk);
+                    if (k == null) yield Optional.empty();
+                    yield catalog.find(k.reportId()).flatMap(r -> findIndexedRow(r.columns(),
+                            c -> c.fieldName().equalsIgnoreCase(k.itemId()),
+                            (c, idx) -> toColumnRow(r.id(), c, idx, true)));
+                }
+                case ReportSchemas.TABLE_REPORT_BREAKPOINTS -> {
+                    CompositeKey k = parseCompositeKeyOrNull(pk);
+                    if (k == null) yield Optional.empty();
+                    yield catalog.find(k.reportId()).flatMap(r -> findIndexedRow(r.breakpoints(),
+                            b -> b.id().equalsIgnoreCase(k.itemId()),
+                            (b, idx) -> toBreakpointRow(r.id(), b, idx, true)));
+                }
+                case ReportSchemas.TABLE_REPORT_SECTIONS -> {
+                    CompositeKey k = parseCompositeKeyOrNull(pk);
+                    if (k == null) yield Optional.empty();
+                    yield catalog.find(k.reportId()).flatMap(r -> findIndexedRow(r.sections(),
+                            s -> s.id().equalsIgnoreCase(k.itemId()),
+                            (s, idx) -> toSectionRow(r.id(), s, idx, true)));
+                }
+                case ReportSchemas.TABLE_REPORT_CHARTS -> {
+                    CompositeKey k = parseCompositeKeyOrNull(pk);
+                    if (k == null) yield Optional.empty();
+                    yield catalog.find(k.reportId()).flatMap(r -> findIndexedRow(r.charts(),
+                            c -> c.id().equalsIgnoreCase(k.itemId()),
+                            (c, idx) -> toChartRow(r.id(), c, idx, true)));
+                }
+                default -> throw new IllegalArgumentException("Unknown reports datasource table: " + tableName);
+            };
+        }
+        ReportDefinition report = catalog.get(requireReportIdFromDs(datasourceId));
+        String canonical = ReportSchemas.canonicalizePerReportTable(tableName);
+        return switch (canonical) {
+            case ReportSchemas.TABLE_REPORT -> report.id().equalsIgnoreCase(pk)
+                    ? Optional.of(toReportHeaderRow(report))
+                    : Optional.empty();
+            case ReportSchemas.TABLE_COLUMNS -> findIndexedRow(report.columns(),
+                    c -> c.fieldName().equalsIgnoreCase(pk),
+                    (c, idx) -> toColumnRow(report.id(), c, idx, false));
+            case ReportSchemas.TABLE_BREAKPOINTS -> findIndexedRow(report.breakpoints(),
+                    b -> b.id().equalsIgnoreCase(pk),
+                    (b, idx) -> toBreakpointRow(report.id(), b, idx, false));
+            case ReportSchemas.TABLE_SECTIONS -> findIndexedRow(report.sections(),
+                    s -> s.id().equalsIgnoreCase(pk),
+                    (s, idx) -> toSectionRow(report.id(), s, idx, false));
+            case ReportSchemas.TABLE_CHARTS -> findIndexedRow(report.charts(),
+                    c -> c.id().equalsIgnoreCase(pk),
+                    (c, idx) -> toChartRow(report.id(), c, idx, false));
+            default -> throw new IllegalArgumentException("Unknown report datasource table: " + tableName);
+        };
+    }
+
+    private static CompositeKey parseCompositeKeyOrNull(String rawKey) {
+        int sep = rawKey.indexOf(':');
+        if (sep <= 0 || sep >= rawKey.length() - 1) {
+            return null;
+        }
+        return new CompositeKey(rawKey.substring(0, sep).trim(), rawKey.substring(sep + 1).trim());
+    }
+
+    private static <T> Optional<Map<String, Object>> findIndexedRow(
+            List<T> items,
+            java.util.function.Predicate<T> matcher,
+            java.util.function.BiFunction<T, Integer, Map<String, Object>> mapper) {
+        for (int i = 0; i < items.size(); i++) {
+            T item = items.get(i);
+            if (matcher.test(item)) {
+                return Optional.of(mapper.apply(item, i));
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static void validateUniqueIds(ReportDefinition r) {
+        Set<String> cols = new LinkedHashSet<>();
+        for (ReportColumn c : r.columns()) {
+            if (!cols.add(c.fieldName().toLowerCase(Locale.ROOT))) {
+                throw new IllegalArgumentException("Duplicate column fieldName '" + c.fieldName() + "' in report '" + r.id() + "'");
+            }
+        }
+        Set<String> bps = new LinkedHashSet<>();
+        for (ReportBreakpoint b : r.breakpoints()) {
+            if (!bps.add(b.id().toLowerCase(Locale.ROOT))) {
+                throw new IllegalArgumentException("Duplicate breakpoint id '" + b.id() + "' in report '" + r.id() + "'");
+            }
+        }
+        Set<String> secs = new LinkedHashSet<>();
+        for (ReportSection s : r.sections()) {
+            if (!secs.add(s.id().toLowerCase(Locale.ROOT))) {
+                throw new IllegalArgumentException("Duplicate section id '" + s.id() + "' in report '" + r.id() + "'");
+            }
+        }
+        Set<String> charts = new LinkedHashSet<>();
+        for (ReportChart ch : r.charts()) {
+            if (!charts.add(ch.id().toLowerCase(Locale.ROOT))) {
+                throw new IllegalArgumentException("Duplicate chart id '" + ch.id() + "' in report '" + r.id() + "'");
+            }
+        }
     }
 
     public synchronized Map<String, Object> insertRow(String datasourceId, String tableName, Map<String, Object> values) {
@@ -1303,101 +1417,8 @@ public class ReportService {
             String filter,
             String filterColumn,
             boolean includeTotal) {
-        List<Map<String, Object>> rows = sourceRows;
-        String trimmedFilter = (filter == null || filter.isBlank()) ? null : filter.trim();
-        if (trimmedFilter != null) {
-            String needle = trimmedFilter.toLowerCase(Locale.ROOT);
-            String colFilter = (filterColumn == null || filterColumn.isBlank()) ? null : filterColumn.trim();
-            rows = rows.stream()
-                    .filter(row -> matchesFilter(row, needle, colFilter))
-                    .toList();
-        }
-        String effectiveSortBy = (sortBy == null || sortBy.isBlank()) ? null : sortBy.trim();
-        String effectiveSortDir = (sortDir == null || sortDir.isBlank()) ? "ASC" : sortDir.trim();
-        if (effectiveSortBy != null) {
-            String[] colTokens = effectiveSortBy.split(",");
-            String[] dirTokens = effectiveSortDir.split(",");
-            List<String> sortCols = new ArrayList<>();
-            List<Boolean> sortDescs = new ArrayList<>();
-            for (int i = 0; i < colTokens.length; i++) {
-                String col = colTokens[i].trim();
-                if (col.isEmpty()) continue;
-                String rawDir = i < dirTokens.length ? dirTokens[i].trim() : (dirTokens.length == 1 ? dirTokens[0].trim() : "ASC");
-                sortCols.add(col);
-                sortDescs.add("DESC".equalsIgnoreCase(rawDir));
-            }
-            if (!sortCols.isEmpty()) {
-                rows = new ArrayList<>(rows);
-                rows.sort((a, b) -> {
-                    for (int i = 0; i < sortCols.size(); i++) {
-                        String col = sortCols.get(i);
-                        int cmp = compareCellValues(findCaseInsensitive(a, col), findCaseInsensitive(b, col), sortDescs.get(i));
-                        if (cmp != 0) return cmp;
-                    }
-                    return 0;
-                });
-            }
-        }
-        int boundedLimit = limit == Integer.MAX_VALUE ? Integer.MAX_VALUE : Math.clamp(limit <= 0 ? 100 : limit, 1, 1000);
-        PageCursor cursor = PageCursor.decode(rawCursor);
-        int effectiveOffset = (cursor != null && PageCursor.MODE_OFFSET.equals(cursor.mode()) && cursor.offset() != null)
-                ? cursor.offset()
-                : Math.max(0, offset);
-        long totalCount = rows.size();
-        List<Map<String, Object>> pageRows;
-        boolean hasMore;
-        if (effectiveOffset < rows.size()) {
-            int end = boundedLimit == Integer.MAX_VALUE ? rows.size() : Math.min(rows.size(), effectiveOffset + boundedLimit);
-            pageRows = rows.subList(effectiveOffset, end);
-            hasMore = end < rows.size();
-        } else {
-            pageRows = List.of();
-            hasMore = false;
-        }
-        boolean hasPrev = effectiveOffset > 0;
-        String nextCursor = (hasMore && boundedLimit != Integer.MAX_VALUE) ? PageCursor.offset(effectiveOffset + boundedLimit).encode() : null;
-        String prevCursor = (hasPrev && boundedLimit != Integer.MAX_VALUE) ? PageCursor.offset(Math.max(0, effectiveOffset - boundedLimit)).encode() : null;
-        QueryResult.PageInfo pageInfo = new QueryResult.PageInfo(
-                boundedLimit == Integer.MAX_VALUE ? Math.max(1, rows.size()) : boundedLimit,
-                hasMore, hasPrev, nextCursor, prevCursor,
-                includeTotal ? totalCount : null, false, effectiveSortBy, effectiveSortDir, trimmedFilter);
-        return new QueryResult(columns, pageRows, pageInfo);
-    }
-
-    private static boolean matchesFilter(Map<String, Object> row, String needle, String filterColumn) {
-        if (filterColumn != null) {
-            Object val = findCaseInsensitive(row, filterColumn);
-            return val != null && String.valueOf(val).toLowerCase(Locale.ROOT).contains(needle);
-        }
-        for (Object val : row.values()) {
-            if (val != null && String.valueOf(val).toLowerCase(Locale.ROOT).contains(needle)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static Object findCaseInsensitive(Map<String, Object> row, String key) {
-        if (row.containsKey(key)) return row.get(key);
-        for (Map.Entry<String, Object> entry : row.entrySet()) {
-            if (entry.getKey().equalsIgnoreCase(key)) return entry.getValue();
-        }
-        return null;
-    }
-
-    private static int compareCellValues(Object a, Object b, boolean desc) {
-        if (a == null && b == null) return 0;
-        if (a == null) return 1;
-        if (b == null) return -1;
-        int cmp;
-        if (a instanceof Number && b instanceof Number) {
-            cmp = new BigDecimal(a.toString()).compareTo(new BigDecimal(b.toString()));
-        } else if (a instanceof Boolean ab && b instanceof Boolean bb) {
-            cmp = Boolean.compare(ab, bb);
-        } else {
-            cmp = String.valueOf(a).compareToIgnoreCase(String.valueOf(b));
-        }
-        return desc ? -cmp : cmp;
+        return InMemoryGridQueryEngine.queryRows(
+                columns, sourceRows, limit, offset, rawCursor, sortBy, sortDir, filter, filterColumn, includeTotal).result();
     }
 
     private static Map<String, Object> toMap(Object value) {
@@ -1465,7 +1486,13 @@ public class ReportService {
         if (raw == null) return defaultVal;
         String text = String.valueOf(raw).trim();
         if (text.isEmpty() || "null".equalsIgnoreCase(text)) return defaultVal;
-        return Enum.valueOf(enumType, text.toUpperCase(Locale.ROOT));
+        try {
+            return Enum.valueOf(enumType, text.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            String allowed = String.join(", ", Arrays.stream(enumType.getEnumConstants()).map(Enum::name).toList());
+            throw new IllegalArgumentException(
+                    "Invalid " + enumType.getSimpleName() + " value '" + text + "' (allowed: " + allowed + ")", e);
+        }
     }
 
     private static <T> T parseTyped(Object raw, Class<T> type, String fallbackId) {

@@ -291,7 +291,8 @@ public class FormViewWriteService {
             if (isNewRecord && !wt.isInsertAllowed()) continue;
             if (!isNewRecord && !wt.isUpdateAllowed()) continue;
             if (iamService != null) {
-                iamService.requireTablePermission(wt.datasourceId(), wt.tableName(), isNewRecord ? "insert" : "update");
+                String canonicalDs = providerRegistry.resolve(wt.datasourceId()).canonicalizeDatasourceId(wt.datasourceId());
+                iamService.requireTablePermission(canonicalDs, wt.tableName(), isNewRecord ? "insert" : "update");
             }
         }
 
@@ -329,6 +330,21 @@ public class FormViewWriteService {
                 out.put("codeBehind", afterResp);
                 return out;
             }
+        }
+
+        Map<String, String> validationErrors = validateFormWidgets(form, values, originalValues, isNewRecord);
+        if (!validationErrors.isEmpty()) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("status", "rejected");
+            out.put("httpStatus", 422);
+            out.put("error", "Validation failed: " + String.join("; ", validationErrors.values()));
+            out.put("reason", out.get("error"));
+            out.put("fieldErrors", validationErrors);
+            return out;
+        }
+
+        if (targets.isEmpty() && !hasCodeBehind) {
+            throw new IllegalStateException("Form '" + form.id() + "' has no writable datasource targets configured.");
         }
 
         List<Map<String, Object>> targetResults = new ArrayList<>();
@@ -392,25 +408,6 @@ public class FormViewWriteService {
                 tr.put("row", mr.row());
                 targetResults.add(tr);
             } else {
-                String resolvedPkCol = resolveTargetPkColumn(wt, targetSchema);
-                if (resolvedPkCol == null) {
-                    throw new IllegalStateException("Cannot update target '" + canonicalDs + " / " + wt.tableName()
-                            + "': no primary key column found.");
-                }
-                String pkField = resolveFormPkField(wt, resolvedPkCol);
-                Object pkObj = findValueCaseInsensitive(originalValues, pkField);
-                if (pkObj == null) {
-                    pkObj = findValueCaseInsensitive(values, pkField);
-                }
-                if (pkObj == null && targets.size() == 1) {
-                    pkObj = primaryKey;
-                }
-                if (pkObj == null || String.valueOf(pkObj).isBlank()) {
-                    throw new IllegalArgumentException("Missing primary key value for field '" + pkField
-                            + "' when updating target '" + canonicalDs + " / " + wt.tableName() + "'.");
-                }
-                String pkStr = String.valueOf(pkObj);
-
                 Map<String, Object> updatePayload = new LinkedHashMap<>();
                 for (Map.Entry<String, String> e : mappings.entrySet()) {
                     String formField = e.getKey();
@@ -437,6 +434,24 @@ public class FormViewWriteService {
                 if (updatePayload.isEmpty()) {
                     continue;
                 }
+                String resolvedPkCol = resolveTargetPkColumn(wt, targetSchema);
+                if (resolvedPkCol == null) {
+                    throw new IllegalStateException("Cannot update target '" + canonicalDs + " / " + wt.tableName()
+                            + "': no primary key column found.");
+                }
+                String pkField = resolveFormPkField(wt, resolvedPkCol);
+                Object pkObj = findValueCaseInsensitive(originalValues, pkField);
+                if (pkObj == null) {
+                    pkObj = findValueCaseInsensitive(values, pkField);
+                }
+                if (pkObj == null && targets.size() == 1) {
+                    pkObj = primaryKey;
+                }
+                if (pkObj == null || String.valueOf(pkObj).isBlank()) {
+                    throw new IllegalArgumentException("Missing primary key value for field '" + pkField
+                            + "' when updating target '" + canonicalDs + " / " + wt.tableName() + "'.");
+                }
+                String pkStr = String.valueOf(pkObj);
                 GuardedMutationService.MutationResult mr = mutationService.updateRow(
                         canonicalDs, wt.tableName(), pkStr, updatePayload, null, transactionId);
                 if (mr.notFound()) {
@@ -507,7 +522,8 @@ public class FormViewWriteService {
         for (FormWriteTarget wt : targets) {
             if (!wt.isDeleteAllowed()) continue;
             if (iamService != null) {
-                iamService.requireTablePermission(wt.datasourceId(), wt.tableName(), "delete");
+                String canonicalDs = providerRegistry.resolve(wt.datasourceId()).canonicalizeDatasourceId(wt.datasourceId());
+                iamService.requireTablePermission(canonicalDs, wt.tableName(), "delete");
             }
         }
 
@@ -541,6 +557,10 @@ public class FormViewWriteService {
                 out.put("codeBehind", afterResp);
                 return out;
             }
+        }
+
+        if (targets.isEmpty() && !hasCodeBehind) {
+            throw new IllegalStateException("Form '" + form.id() + "' has no writable datasource targets configured.");
         }
 
         List<Map<String, Object>> targetResults = new ArrayList<>();
@@ -955,6 +975,64 @@ public class FormViewWriteService {
             }
         }
         return null;
+    }
+
+    private static Map<String, String> validateFormWidgets(
+            FormDefinition form,
+            Map<String, Object> values,
+            Map<String, Object> originalValues,
+            boolean isNewRecord) {
+        Map<String, String> errors = new LinkedHashMap<>();
+        for (FormCell cell : form.cells()) {
+            if (cell.contentKind() != FormCellContentKind.WIDGET || cell.widget() == null) {
+                continue;
+            }
+            FormWidget w = cell.widget();
+            if (!isNonBlank(w.fieldName()) || !w.isVisible()) {
+                continue;
+            }
+            String field = w.fieldName().trim();
+            boolean present = hasKeyCaseInsensitive(values, field);
+            Object val = present ? findValueCaseInsensitive(values, field) : null;
+            boolean blank = val == null || (val instanceof String s && s.isBlank());
+            String label = isNonBlank(w.label()) ? w.label() : field;
+            if (!isNewRecord && w.isReadOnly() && present && hasKeyCaseInsensitive(originalValues, field)) {
+                Object orig = findValueCaseInsensitive(originalValues, field);
+                if (!valuesEquivalent(orig, val)) {
+                    errors.put(field, label + " is read-only");
+                    continue;
+                }
+            }
+            if (w.isRequired() && blank && (isNewRecord || present)) {
+                errors.put(field, label + " is required");
+                continue;
+            }
+            FormWidgetValidation v = w.validation();
+            if (v == null || blank) {
+                continue;
+            }
+            String msg = v.message();
+            String str = String.valueOf(val);
+            if (v.minLength() != null && str.length() < v.minLength()) {
+                errors.put(field, msg != null ? msg : label + " must be at least " + v.minLength() + " character(s)");
+            } else if (v.maxLength() != null && str.length() > v.maxLength()) {
+                errors.put(field, msg != null ? msg : label + " must be at most " + v.maxLength() + " character(s)");
+            } else if (v.pattern() != null && !Pattern.compile(v.pattern()).matcher(str).find()) {
+                errors.put(field, msg != null ? msg : label + " does not match required format");
+            } else if (v.min() != null || v.max() != null) {
+                try {
+                    double d = (val instanceof Number n) ? n.doubleValue() : Double.parseDouble(str.trim());
+                    if (v.min() != null && d < v.min()) {
+                        errors.put(field, msg != null ? msg : label + " must be >= " + v.min());
+                    } else if (v.max() != null && d > v.max()) {
+                        errors.put(field, msg != null ? msg : label + " must be <= " + v.max());
+                    }
+                } catch (NumberFormatException ignored) {
+                    errors.put(field, msg != null ? msg : label + " must be a valid number");
+                }
+            }
+        }
+        return errors;
     }
 
     private static boolean isNonBlank(String s) {

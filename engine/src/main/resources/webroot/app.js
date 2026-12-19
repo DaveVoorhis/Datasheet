@@ -153,6 +153,7 @@ import { wireDatasheetWorkspaceEvents } from "./app/datasheet-workspace.js";
 import { openSchemaModal, wireSchemaModalEvents } from "./app/schema-modal.js";
 import { initThemeController } from "./app/theme.js";
 import { initPwaController } from "./app/pwa.js";
+import { restoreModalFocus, trapModalFocus } from "./shared/modal-a11y.js";
 import {
     navigateHistoryBy,
     navigateToDsUri,
@@ -516,7 +517,7 @@ function wireWorkspaceToolbarEvents(formsController) {
         els.launchAppBtn.addEventListener("click", () => {
             if (state.activeView?.kind !== "app") return;
             const path = state.activeView.meta?.launchPath || `/apps/${state.activeView.id}`;
-            window.open(path, "_blank", "noopener");
+            window.open(path, "_blank", "noopener,noreferrer");
         });
     }
     if (els.editAppBtn) {
@@ -573,12 +574,24 @@ function wireWorkspaceToolbarEvents(formsController) {
 }
 
 function wireGridBarEvents() {
+    let filterRenderTimer = null;
     els.gridSearchInput.addEventListener("input", () => {
         state.globalFilter = els.gridSearchInput.value;
         state.selectedRowIdx = null;
         state.activeCell = null;
         updateFilterBarControls();
-        renderGridBody();
+        if (filterRenderTimer !== null) {
+            window.clearTimeout(filterRenderTimer);
+            filterRenderTimer = null;
+        }
+        if (state.rows.length > 250) {
+            filterRenderTimer = window.setTimeout(() => {
+                filterRenderTimer = null;
+                renderGridBody();
+            }, 120);
+        } else {
+            renderGridBody();
+        }
         if (isServerPaginatedView()) {
             scheduleServerFilterReload();
         }
@@ -648,6 +661,14 @@ function wireGridBarEvents() {
 
 function wireGlobalShortcuts({ txtEditor, textCellEditor }) {
     document.addEventListener("keydown", (e) => {
+        if (e.key === "Tab") {
+            const activeOverlay = [
+                els.connectionModal, els.textCellModal, els.viewParamsModal, els.authModal, els.fileBrowserModal, els.addColModal
+            ].find(m => m && !m.classList.contains("hidden"));
+            if (activeOverlay && trapModalFocus(e, activeOverlay)) {
+                return;
+            }
+        }
         if (isConnectionModalOpen()) {
             if (e.key === "Escape") {
                 e.preventDefault();
@@ -672,21 +693,41 @@ function wireGlobalShortcuts({ txtEditor, textCellEditor }) {
             }
             return;
         }
+        const anyOverlayModalOpen = [
+            els.addColModal, els.connectionModal, els.authModal, els.textCellModal, els.viewParamsModal, els.fileBrowserModal
+        ].some(m => m && !m.classList.contains("hidden"));
+        const anyModalOpen = anyOverlayModalOpen || isWorkspacePanelOpen();
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
-            e.preventDefault();
-            if (isTxtEditorActive()) {
-                if (isTxtEditorDirty() && isEditableView()) {
-                    void saveTxtEditorContent();
+            if (!anyModalOpen) {
+                e.preventDefault();
+                if (isTxtEditorActive()) {
+                    if (isTxtEditorDirty() && isEditableView()) {
+                        void saveTxtEditorContent();
+                    }
+                } else if (isEditableView() && (state.dirtyEdits.size + getDirtyPendingInserts().length) > 0) {
+                    void commitDirtyEdits();
                 }
-            } else if (isEditableView() && (state.dirtyEdits.size + getDirtyPendingInserts().length) > 0) {
-                void commitDirtyEdits();
             }
             return;
         }
-        const anyOverlayModalOpen = [
-            els.addColModal, els.connectionModal, els.authModal, els.textCellModal, els.viewParamsModal
-        ].some(m => m && !m.classList.contains("hidden"));
-        const anyModalOpen = anyOverlayModalOpen || isWorkspacePanelOpen();
+        if (e.key === "Escape" && !state.activeLookupDropdown) {
+            if (els.fileBrowserModal && !els.fileBrowserModal.classList.contains("hidden")) {
+                e.preventDefault();
+                els.fileBrowserModal.classList.add("hidden");
+                return;
+            }
+            if (els.authModal && !els.authModal.classList.contains("hidden")) {
+                e.preventDefault();
+                els.authModal.classList.add("hidden");
+                restoreModalFocus(els.authModal);
+                return;
+            }
+            if (els.tryDrawer && !els.tryDrawer.classList.contains("hidden")) {
+                e.preventDefault();
+                els.tryDrawer.classList.add("hidden");
+                return;
+            }
+        }
         if (!anyModalOpen && isTxtEditorActive() && txtEditor.handleGlobalKeyDown(e)) {
             return;
         }
@@ -765,9 +806,9 @@ async function bootstrapApp() {
         const rawSearchUri = new URLSearchParams(window.location.search).get("uri");
         const initialUri = rawSearchUri ? rawSearchUri.trim() : "";
         const loaded = await loadCellInfo({ autoOpenDefault: !initialUri });
+        startHeartbeatLoop();
         if (loaded) {
             connectLiveStream();
-            startHeartbeatLoop();
             if (initialUri) {
                 updateBootSplashStatus("Opening requested resource…");
                 const normalizedUri = initialUri.replace(/^web\+ds:\/\//i, "ds://");

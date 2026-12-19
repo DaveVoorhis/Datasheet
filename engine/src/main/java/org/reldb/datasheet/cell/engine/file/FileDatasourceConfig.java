@@ -58,10 +58,6 @@ public record FileDatasourceConfig(
             }
         }
 
-        public SheetOffset(Integer startRow, Integer startColumn) {
-            this(startRow, startColumn, null);
-        }
-
         @JsonIgnore
         public boolean isEmpty() {
             return startRow == null && startColumn == null && hasHeader == null;
@@ -254,27 +250,34 @@ public record FileDatasourceConfig(
             return null;
         }
         String trimmed = raw.trim();
-        boolean allDigits = trimmed.chars().allMatch(Character::isDigit);
+        boolean allDigits = trimmed.chars().allMatch(c -> c >= '0' && c <= '9');
         if (allDigits) {
-            int n = Integer.parseInt(trimmed);
-            if (n < 1) {
-                throw new IllegalArgumentException("startColumn must be >= 1, got: " + raw);
+            try {
+                int n = Integer.parseInt(trimmed);
+                if (n < 1) {
+                    throw new IllegalArgumentException("startColumn must be >= 1, got: " + raw);
+                }
+                return n;
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("startColumn out of range: " + raw);
             }
-            return n;
         }
         String upper = trimmed.toUpperCase(Locale.ROOT);
         if (!upper.matches("[A-Z]+")) {
             throw new IllegalArgumentException(
                     "Invalid startColumn '" + raw + "'. Expected 1-based integer or Excel column letters (e.g. A, B, AA)");
         }
-        int col = 0;
+        long col = 0;
         for (int i = 0; i < upper.length(); i++) {
             col = col * 26 + (upper.charAt(i) - 'A' + 1);
+            if (col > Integer.MAX_VALUE) {
+                throw new IllegalArgumentException("startColumn out of range: " + raw);
+            }
         }
         if (col < 1) {
             throw new IllegalArgumentException("startColumn must be >= 1, got: " + raw);
         }
-        return col;
+        return (int) col;
     }
 
     public static Map<String, SheetOffset> parseSheetOffsets(JsonNode node) {

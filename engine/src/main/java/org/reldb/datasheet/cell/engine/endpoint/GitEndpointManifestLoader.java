@@ -33,7 +33,7 @@ public class GitEndpointManifestLoader {
             normalized = normalized.substring(1);
         }
         return DEFAULT_MANIFEST_PATH.equalsIgnoreCase(normalized)
-                || normalized.toLowerCase().endsWith("/" + DEFAULT_MANIFEST_PATH);
+                || normalized.toLowerCase(java.util.Locale.ROOT).endsWith("/" + DEFAULT_MANIFEST_PATH);
     }
 
     public void loadAllRepos() {
@@ -46,6 +46,7 @@ public class GitEndpointManifestLoader {
         try {
             Optional<String> contentOpt = gitManager.readFile(repoName, DEFAULT_MANIFEST_PATH);
             if (contentOpt.isEmpty()) {
+                endpointRegistry.replaceGitManagedForRepo(repoName, null, List.of(), defaultRuntime);
                 return 0;
             }
             String commitHash = gitManager.getHeadCommitHash(repoName).orElse(null);

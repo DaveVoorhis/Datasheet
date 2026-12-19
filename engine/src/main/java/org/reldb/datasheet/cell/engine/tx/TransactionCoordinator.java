@@ -3,15 +3,23 @@ package org.reldb.datasheet.cell.engine.tx;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.cell.engine.iam.IamContext;
+import org.reldb.datasheet.cell.engine.iam.IamPrincipal;
 import org.reldb.datasheet.cell.engine.peer.PeerCellClient;
 import org.reldb.datasheet.cell.engine.stream.GridEventBus;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Two-Phase Commit (2PC) coordinator and participant handler hosted on each Cell.
@@ -21,10 +29,19 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 @Slf4j
 @RequiredArgsConstructor
-public class TransactionCoordinator {
+public class TransactionCoordinator implements AutoCloseable {
+
+    private static final Duration TX_IDLE_TIMEOUT = Duration.ofMinutes(15);
+    private static final int MAX_COMPLETED_HISTORY = 1000;
 
     private final String cellId;
     private final Map<String, DistributedTransaction> transactions = new ConcurrentHashMap<>();
+    private final ScheduledExecutorService reaper = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "cell-tx-reaper");
+        t.setDaemon(true);
+        return t;
+    });
+    private volatile boolean reaperStarted;
     @Setter
     private volatile PeerCellClient peerClient;
     @Setter
@@ -32,16 +49,34 @@ public class TransactionCoordinator {
     @Setter
     private volatile GridEventBus eventBus;
 
+    private void ensureReaperStarted() {
+        if (!reaperStarted) {
+            synchronized (this) {
+                if (!reaperStarted) {
+                    reaper.scheduleAtFixedRate(this::evictExpiredAndCompleted, 60, 60, TimeUnit.SECONDS);
+                    reaperStarted = true;
+                }
+            }
+        }
+    }
+
     public DistributedTransaction begin() {
+        ensureReaperStarted();
         String txId = "tx-" + UUID.randomUUID();
         DistributedTransaction tx = new DistributedTransaction(txId, cellId);
+        IamPrincipal principal = IamContext.currentPrincipal();
+        if (principal != null && principal.subject() != null && !principal.subject().isBlank()) {
+            tx.setOwnerSubject(principal.subject());
+        }
         transactions.put(txId, tx);
         return tx;
     }
 
     public DistributedTransaction enlist(String txId, String participantUri) {
         DistributedTransaction tx = require(txId);
-        tx.addParticipant(participantUri);
+        synchronized (tx) {
+            tx.addParticipant(participantUri);
+        }
         return tx;
     }
 
@@ -57,6 +92,12 @@ public class TransactionCoordinator {
 
     public DistributedTransaction prepare(String txId) {
         DistributedTransaction tx = require(txId);
+        synchronized (tx) {
+            return prepareLocked(tx, txId);
+        }
+    }
+
+    private DistributedTransaction prepareLocked(DistributedTransaction tx, String txId) {
         if (tx.getState() != DistributedTransaction.State.ACTIVE) {
             throw new IllegalStateException("Cannot prepare transaction in state " + tx.getState());
         }
@@ -116,92 +157,135 @@ public class TransactionCoordinator {
 
     public DistributedTransaction commit(String txId) {
         DistributedTransaction tx = require(txId);
-        if (tx.getState() == DistributedTransaction.State.COMMITTED) {
-            return tx;
-        }
-        if (tx.getState() == DistributedTransaction.State.ROLLED_BACK) {
-            throw new IllegalStateException("Cannot commit rolled back transaction: " + txId);
-        }
-        if (tx.getState() == DistributedTransaction.State.ACTIVE) {
-            prepare(txId);
-        }
+        synchronized (tx) {
+            if (tx.getState() == DistributedTransaction.State.COMMITTED) {
+                return tx;
+            }
+            if (tx.getState() == DistributedTransaction.State.ROLLED_BACK) {
+                throw new IllegalStateException("Cannot commit rolled back transaction: " + txId);
+            }
+            if (tx.getState() == DistributedTransaction.State.ACTIVE) {
+                prepareLocked(tx, txId);
+            }
 
-        RuntimeException commitError = null;
-        if (branchManager != null) {
-            try {
-                branchManager.commit(txId);
-                for (String p : tx.getParticipants()) {
-                    if (isLocalBranchParticipant(p)) {
-                        tx.setParticipantState(p, DistributedTransaction.ParticipantStatus.COMMITTED);
+            RuntimeException commitError = null;
+            if (branchManager != null) {
+                try {
+                    branchManager.commit(txId);
+                    for (String p : tx.getParticipants()) {
+                        if (isLocalBranchParticipant(p)) {
+                            tx.setParticipantState(p, DistributedTransaction.ParticipantStatus.COMMITTED);
+                        }
                     }
+                } catch (RuntimeException e) {
+                    commitError = e;
                 }
-            } catch (RuntimeException e) {
-                commitError = e;
             }
-        }
 
-        Map<String, DistributedTransaction.ParticipantStatus> states = tx.getParticipantStates();
-        for (String participant : tx.getParticipants()) {
-            if (isLocalParticipant(participant)) {
-                if (branchManager == null) {
-                    tx.setParticipantState(participant, DistributedTransaction.ParticipantStatus.COMMITTED);
+            Map<String, DistributedTransaction.ParticipantStatus> states = tx.getParticipantStates();
+            for (String participant : tx.getParticipants()) {
+                if (isLocalParticipant(participant)) {
+                    if (branchManager == null) {
+                        tx.setParticipantState(participant, DistributedTransaction.ParticipantStatus.COMMITTED);
+                    }
+                    continue;
                 }
-                continue;
-            }
-            DistributedTransaction.ParticipantStatus currentStatus = states.get(participant);
-            if (currentStatus == DistributedTransaction.ParticipantStatus.READ_ONLY
-                    || currentStatus == DistributedTransaction.ParticipantStatus.COMMITTED) {
-                continue;
-            }
-            if (peerClient != null) {
-                PeerCellClient.ParticipantPhaseResponse resp = peerClient.sendTxParticipantPhase(participant, txId, "commit");
-                if (!resp.ok()) {
-                    tx.setParticipantState(participant, DistributedTransaction.ParticipantStatus.FAILED);
-                    if (commitError == null) {
-                        commitError = new IllegalStateException(
-                                "2PC commit failed on participant '" + participant + "': " + resp.message());
+                DistributedTransaction.ParticipantStatus currentStatus = states.get(participant);
+                if (currentStatus == DistributedTransaction.ParticipantStatus.READ_ONLY
+                        || currentStatus == DistributedTransaction.ParticipantStatus.COMMITTED) {
+                    continue;
+                }
+                if (peerClient != null) {
+                    PeerCellClient.ParticipantPhaseResponse resp = peerClient.sendTxParticipantPhase(participant, txId, "commit");
+                    if (!resp.ok()) {
+                        tx.setParticipantState(participant, DistributedTransaction.ParticipantStatus.FAILED);
+                        if (commitError == null) {
+                            commitError = new IllegalStateException(
+                                    "2PC commit failed on participant '" + participant + "': " + resp.message());
+                        }
+                    } else {
+                        tx.setParticipantState(participant, DistributedTransaction.ParticipantStatus.COMMITTED);
                     }
                 } else {
                     tx.setParticipantState(participant, DistributedTransaction.ParticipantStatus.COMMITTED);
                 }
-            } else {
-                tx.setParticipantState(participant, DistributedTransaction.ParticipantStatus.COMMITTED);
             }
-        }
 
-        if (commitError != null) {
-            throw commitError;
+            if (commitError != null) {
+                tx.markRolledBack("Partial commit failure: " + commitError.getMessage());
+                throw commitError;
+            }
+            tx.markCommitted();
+            if (eventBus != null) {
+                eventBus.publish("TX_COMMITTED", null, null, null, null, txId);
+            }
+            return tx;
         }
-        tx.markCommitted();
-        if (eventBus != null) {
-            eventBus.publish("TX_COMMITTED", null, null, null, null, txId);
-        }
-        return tx;
     }
 
     public DistributedTransaction rollback(String txId) {
         DistributedTransaction tx = require(txId);
-        if (tx.getState() == DistributedTransaction.State.ROLLED_BACK) {
+        synchronized (tx) {
+            if (tx.getState() == DistributedTransaction.State.ROLLED_BACK) {
+                return tx;
+            }
+            if (tx.getState() == DistributedTransaction.State.COMMITTED) {
+                throw new IllegalStateException("Cannot rollback an already committed transaction: " + txId);
+            }
+            if (branchManager != null) {
+                branchManager.rollback(txId);
+            }
+            for (String participant : tx.getParticipants()) {
+                if (!isLocalParticipant(participant) && peerClient != null) {
+                    try {
+                        peerClient.sendTxParticipantPhase(participant, txId, "rollback");
+                    } catch (Exception e) {
+                        log.warn("Error rolling back participant '{}' for tx '{}': {}", participant, txId, e.getMessage());
+                    }
+                }
+                tx.setParticipantState(participant, DistributedTransaction.ParticipantStatus.ROLLED_BACK);
+            }
+            tx.markRolledBack();
+            if (eventBus != null) {
+                eventBus.publish("TX_ROLLED_BACK", null, null, null, null, txId);
+            }
             return tx;
         }
-        if (branchManager != null) {
-            branchManager.rollback(txId);
-        }
-        for (String participant : tx.getParticipants()) {
-            if (!isLocalParticipant(participant) && peerClient != null) {
-                try {
-                    peerClient.sendTxParticipantPhase(participant, txId, "rollback");
-                } catch (Exception e) {
-                    log.warn("Error rolling back participant '{}' for tx '{}': {}", participant, txId, e.getMessage());
+    }
+
+    private void evictExpiredAndCompleted() {
+        try {
+            Instant cutoff = Instant.now().minus(TX_IDLE_TIMEOUT);
+            List<DistributedTransaction> completed = new ArrayList<>();
+            for (DistributedTransaction tx : List.copyOf(transactions.values())) {
+                if (tx.getState() == DistributedTransaction.State.ACTIVE
+                        && tx.getCreatedAt().isBefore(cutoff)) {
+                    try {
+                        rollback(tx.getTxId());
+                    } catch (Exception e) {
+                        log.debug("Idle tx reaper rollback skipped for '{}': {}", tx.getTxId(), e.getMessage());
+                    }
+                }
+                if (tx.getState() == DistributedTransaction.State.COMMITTED
+                        || tx.getState() == DistributedTransaction.State.ROLLED_BACK) {
+                    completed.add(tx);
                 }
             }
-            tx.setParticipantState(participant, DistributedTransaction.ParticipantStatus.ROLLED_BACK);
+            if (completed.size() > MAX_COMPLETED_HISTORY) {
+                completed.sort(Comparator.comparing(DistributedTransaction::getCreatedAt));
+                int toRemove = completed.size() - MAX_COMPLETED_HISTORY;
+                for (int i = 0; i < toRemove; i++) {
+                    transactions.remove(completed.get(i).getTxId());
+                }
+            }
+        } catch (Throwable t) {
+            log.debug("Transaction reaper pass failed: {}", t.getMessage());
         }
-        tx.markRolledBack();
-        if (eventBus != null) {
-            eventBus.publish("TX_ROLLED_BACK", null, null, null, null, txId);
-        }
-        return tx;
+    }
+
+    @Override
+    public void close() {
+        reaper.shutdownNow();
     }
 
     // ==================== Participant-side 2PC Callbacks ====================

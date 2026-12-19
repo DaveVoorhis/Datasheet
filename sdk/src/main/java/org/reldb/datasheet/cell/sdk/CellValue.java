@@ -6,6 +6,7 @@ import lombok.EqualsAndHashCode;
 import lombok.RequiredArgsConstructor;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 
 /**
  * Typed wrapper around a grid cell value, providing safe conversions for plugin logic.
@@ -73,7 +74,24 @@ public final class CellValue {
         return switch (value) {
             case null -> throw new IllegalStateException("Cell value is null");
             case BigDecimal bd -> bd;
-            case Number n -> BigDecimal.valueOf(n.doubleValue());
+            case BigInteger bi -> new BigDecimal(bi);
+            case Byte b -> BigDecimal.valueOf(b.longValue());
+            case Short s -> BigDecimal.valueOf(s.longValue());
+            case Integer i -> BigDecimal.valueOf(i.longValue());
+            case Long l -> BigDecimal.valueOf(l);
+            case Float f -> {
+                if (!Float.isFinite(f)) {
+                    throw new NumberFormatException("Non-finite float value: " + f);
+                }
+                yield new BigDecimal(Float.toString(f));
+            }
+            case Double d -> {
+                if (!Double.isFinite(d)) {
+                    throw new NumberFormatException("Non-finite double value: " + d);
+                }
+                yield BigDecimal.valueOf(d);
+            }
+            case Number n -> new BigDecimal(n.toString());
             default -> new BigDecimal(value.toString().trim());
         };
     }

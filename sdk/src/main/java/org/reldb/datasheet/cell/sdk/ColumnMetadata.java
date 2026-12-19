@@ -2,13 +2,17 @@ package org.reldb.datasheet.cell.sdk;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+
+import java.util.Locale;
 
 /**
  * Unified description of a single column within a Datasheet grid.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
+@JsonIgnoreProperties(ignoreUnknown = true)
 public record ColumnMetadata(
         @JsonProperty("name") String name,
         @JsonProperty("nativeType") String nativeType,
@@ -23,7 +27,7 @@ public record ColumnMetadata(
 
     @JsonCreator
     public ColumnMetadata {
-        customType = (customType == null || customType.isBlank()) ? null : customType.trim().toUpperCase();
+        customType = (customType == null || customType.isBlank()) ? null : customType.trim().toUpperCase(Locale.ROOT);
     }
 
     public ColumnMetadata(

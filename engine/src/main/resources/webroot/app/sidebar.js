@@ -531,22 +531,22 @@ function buildSystemDatasourceNavGroup(ds, { defaultCollapsed = false } = {}) {
 
         if (kind === "FORM") {
             btn.dataset.navKey = `form-ds:${dsId}:${tableName}`;
-            btn.innerHTML = `<span>${escapeHtml(tableName)}</span><span class="col-type">${badgeText}</span>`;
+            btn.innerHTML = `<span>${escapeHtml(tableName)}</span><span class="col-type">${escapeHtml(badgeText)}</span>`;
             btn.addEventListener("click", () => void openFormDatasourceTable(dsId, tableName, { tableMeta }));
         } else if (kind === "APPLICATION") {
             btn.dataset.navKey = `app-ds:${dsId}:${tableName}`;
-            btn.innerHTML = `<span>${escapeHtml(tableName)}</span><span class="col-type">${badgeText}</span>`;
+            btn.innerHTML = `<span>${escapeHtml(tableName)}</span><span class="col-type">${escapeHtml(badgeText)}</span>`;
             btn.addEventListener("click", () => void openAppDatasourceTable(dsId, tableName, { tableMeta }));
         } else if (kind === "REPORT") {
             btn.dataset.navKey = `report-ds:${dsId}:${tableName}`;
-            btn.innerHTML = `<span>${escapeHtml(tableName)}</span><span class="col-type">${badgeText}</span>`;
+            btn.innerHTML = `<span>${escapeHtml(tableName)}</span><span class="col-type">${escapeHtml(badgeText)}</span>`;
             btn.addEventListener("click", () => void openReportDatasourceTable(dsId, tableName, { tableMeta }));
         } else {
             const isEndpointsTable = tableName === "Endpoints";
             btn.dataset.navKey = isEndpointsTable
                 ? "endpoints:cell:system:Endpoints"
                 : `system:cell:system:${tableName}`;
-            btn.innerHTML = `<span>${escapeHtml(tableName)}</span><span class="col-type">${badgeText}</span>`;
+            btn.innerHTML = `<span>${escapeHtml(tableName)}</span><span class="col-type">${escapeHtml(badgeText)}</span>`;
             btn.addEventListener("click", () => {
                 if (isEndpointsTable) {
                     void openEndpointsGrid();

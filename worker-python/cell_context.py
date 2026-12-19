@@ -10,18 +10,21 @@ import urllib.request
 from typing import Any, Dict, List, Optional
 
 
+_UNSET: Any = object()
+
+
 class RestCellContext:
     def __init__(
         self,
         cell_id: str,
         cell_api_base_url: str,
         default_datasource_id: Optional[str] = None,
-        auth_token: Optional[str] = None,
+        auth_token: Any = _UNSET,
     ):
         self.cell_id = cell_id
         self.cell_api_base_url = cell_api_base_url.rstrip("/")
         self.default_datasource_id = default_datasource_id
-        self.auth_token = auth_token or os.environ.get("DATASHEET_AUTH_TOKEN")
+        self.auth_token = os.environ.get("DATASHEET_AUTH_TOKEN") if auth_token is _UNSET else auth_token
         self.active_transaction_id: Optional[str] = None
 
     def get_cell_id(self) -> str:

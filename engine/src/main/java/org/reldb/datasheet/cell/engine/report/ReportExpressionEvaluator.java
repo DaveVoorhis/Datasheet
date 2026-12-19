@@ -3,6 +3,7 @@ package org.reldb.datasheet.cell.engine.report;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import org.reldb.datasheet.cell.engine.form.FormPredicateEvaluator;
+import org.reldb.datasheet.cell.engine.util.HtmlXmlEscaper;
 
 import java.math.BigDecimal;
 import java.math.MathContext;
@@ -33,6 +34,14 @@ public final class ReportExpressionEvaluator {
 
     private static final Pattern TOKEN_PATTERN = Pattern.compile("\\{\\{\\s*([^}]+?)\\s*}}");
     private static final Pattern AGG_PATTERN = Pattern.compile("^agg:([A-Za-z_]+)\\(([^)]*)\\)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern INLINE_CODE_PATTERN = Pattern.compile("`([^`]+)`");
+    private static final ThreadLocal<Map<String, DecimalFormat>> DECIMAL_FORMAT_CACHE =
+            ThreadLocal.withInitial(java.util.HashMap::new);
+
+    private static DecimalFormat decimalFormat(String pattern) {
+        return DECIMAL_FORMAT_CACHE.get().computeIfAbsent(
+                pattern, p -> new DecimalFormat(p, DecimalFormatSymbols.getInstance(Locale.US)));
+    }
 
     /**
      * Structured Markdown block parsed from narrative rich text (used by Word/DOCX/MHTML exporters).
@@ -46,14 +55,6 @@ public final class ReportExpressionEvaluator {
         }
         FormPredicateEvaluator.CompiledPredicate compiled = FormPredicateEvaluator.parse(expression);
         return compiled.evaluate(row == null ? Map.of() : row, params == null ? Map.of() : params);
-    }
-
-    public static boolean testPredicate(String predicate, Map<String, Object> row, Map<String, String> params) {
-        if (predicate == null || predicate.isBlank()) {
-            return true;
-        }
-        FormPredicateEvaluator.CompiledPredicate compiled = FormPredicateEvaluator.parse(predicate);
-        return compiled.test(row == null ? Map.of() : row, params == null ? Map.of() : params);
     }
 
     public static Object resolveFieldValue(Map<String, ?> row, String fieldName) {
@@ -135,7 +136,7 @@ public final class ReportExpressionEvaluator {
             return (long) seen.size();
         }
         if (fieldName == null || fieldName.isBlank()) {
-            return BigDecimal.ZERO;
+            return (type == ReportAggregateType.SUM) ? BigDecimal.ZERO : null;
         }
         List<BigDecimal> numbers = new ArrayList<>();
         for (Map<String, Object> row : safeRows) {
@@ -145,7 +146,7 @@ public final class ReportExpressionEvaluator {
             }
         }
         if (numbers.isEmpty()) {
-            return BigDecimal.ZERO;
+            return (type == ReportAggregateType.SUM) ? BigDecimal.ZERO : null;
         }
         return switch (type) {
             case SUM -> numbers.stream().reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -171,16 +172,17 @@ public final class ReportExpressionEvaluator {
                     yield BigDecimal.ZERO;
                 }
                 BigDecimal mean = numbers.stream().reduce(BigDecimal.ZERO, BigDecimal::add)
-                        .divide(BigDecimal.valueOf(numbers.size()), MathContext.DECIMAL64);
+                        .divide(BigDecimal.valueOf(numbers.size()), MathContext.DECIMAL128);
                 BigDecimal sqSum = BigDecimal.ZERO;
                 for (BigDecimal num : numbers) {
-                    BigDecimal diff = num.subtract(mean);
-                    sqSum = sqSum.add(diff.multiply(diff));
+                    BigDecimal diff = num.subtract(mean, MathContext.DECIMAL128);
+                    sqSum = sqSum.add(diff.multiply(diff, MathContext.DECIMAL128), MathContext.DECIMAL128);
                 }
-                double variance = sqSum.doubleValue() / numbers.size();
-                yield BigDecimal.valueOf(Math.sqrt(variance)).setScale(6, RoundingMode.HALF_UP).stripTrailingZeros();
+                BigDecimal variance = sqSum.divide(BigDecimal.valueOf(numbers.size()), MathContext.DECIMAL128);
+                BigDecimal stddev = variance.sqrt(MathContext.DECIMAL128);
+                yield stddev.setScale(6, RoundingMode.HALF_UP).stripTrailingZeros();
             }
-            default -> BigDecimal.ZERO;
+            default -> null;
         };
     }
 
@@ -211,41 +213,37 @@ public final class ReportExpressionEvaluator {
                 if (bd == null) {
                     yield String.valueOf(value);
                 }
-                DecimalFormat df = new DecimalFormat("#,##0", DecimalFormatSymbols.getInstance(Locale.US));
-                yield df.format(bd.setScale(0, RoundingMode.HALF_UP));
+                yield decimalFormat("#,##0").format(bd.setScale(0, RoundingMode.HALF_UP));
             }
             case DECIMAL -> {
                 BigDecimal bd = toNumericOrNull(value);
                 if (bd == null) {
                     yield String.valueOf(value);
                 }
-                int scale = decimals == null ? 2 : decimals;
+                int scale = decimals == null ? 2 : Math.clamp(decimals, 0, 12);
                 String pattern = scale <= 0 ? "#,##0" : "#,##0." + "0".repeat(scale);
-                DecimalFormat df = new DecimalFormat(pattern, DecimalFormatSymbols.getInstance(Locale.US));
-                yield df.format(bd.setScale(scale, RoundingMode.HALF_UP));
+                yield decimalFormat(pattern).format(bd.setScale(scale, RoundingMode.HALF_UP));
             }
             case CURRENCY -> {
                 BigDecimal bd = toNumericOrNull(value);
                 if (bd == null) {
                     yield String.valueOf(value);
                 }
-                int scale = decimals == null ? 2 : decimals;
+                int scale = decimals == null ? 2 : Math.clamp(decimals, 0, 12);
                 String pattern = scale <= 0 ? "#,##0" : "#,##0." + "0".repeat(scale);
-                DecimalFormat df = new DecimalFormat(pattern, DecimalFormatSymbols.getInstance(Locale.US));
                 BigDecimal rounded = bd.setScale(scale, RoundingMode.HALF_UP);
                 yield rounded.signum() < 0
-                        ? "-" + symbol + df.format(rounded.abs())
-                        : symbol + df.format(rounded);
+                        ? "-" + symbol + decimalFormat(pattern).format(rounded.abs())
+                        : symbol + decimalFormat(pattern).format(rounded);
             }
             case PERCENT -> {
                 BigDecimal bd = toNumericOrNull(value);
                 if (bd == null) {
                     yield String.valueOf(value);
                 }
-                int scale = decimals == null ? 1 : decimals;
+                int scale = decimals == null ? 1 : Math.clamp(decimals, 0, 12);
                 String pattern = scale <= 0 ? "#,##0" : "#,##0." + "0".repeat(scale);
-                DecimalFormat df = new DecimalFormat(pattern, DecimalFormatSymbols.getInstance(Locale.US));
-                yield df.format(bd.setScale(scale, RoundingMode.HALF_UP)) + "%";
+                yield decimalFormat(pattern).format(bd.setScale(scale, RoundingMode.HALF_UP)) + "%";
             }
             case BOOLEAN -> {
                 if (value instanceof Boolean b) {
@@ -483,29 +481,26 @@ public final class ReportExpressionEvaluator {
     }
 
     public static String escapeHtml(String raw) {
-        if (raw == null) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder(raw.length());
-        for (int i = 0; i < raw.length(); i++) {
-            char c = raw.charAt(i);
-            switch (c) {
-                case '&' -> sb.append("&amp;");
-                case '<' -> sb.append("&lt;");
-                case '>' -> sb.append("&gt;");
-                case '"' -> sb.append("&quot;");
-                case '\'' -> sb.append("&#39;");
-                default -> sb.append(c);
-            }
-        }
-        return sb.toString();
+        return HtmlXmlEscaper.escapeHtml(raw);
     }
 
     private static String formatInlineMarkdownHtml(String raw) {
         String escaped = escapeHtml(raw);
-        escaped = escaped.replaceAll("\\*\\*([^*]+)\\*\\*", "<strong>$1</strong>");
-        escaped = escaped.replaceAll("\\*([^*]+)\\*", "<em>$1</em>");
-        escaped = escaped.replaceAll("`([^`]+)`", "<code>$1</code>");
-        return escaped;
+        List<String> codeSpans = new ArrayList<>();
+        Matcher codeMatcher = INLINE_CODE_PATTERN.matcher(escaped);
+        StringBuilder protectedBuf = new StringBuilder();
+        while (codeMatcher.find()) {
+            String placeholder = "\0CODE" + codeSpans.size() + "\0";
+            codeSpans.add("<code>" + codeMatcher.group(1) + "</code>");
+            codeMatcher.appendReplacement(protectedBuf, Matcher.quoteReplacement(placeholder));
+        }
+        codeMatcher.appendTail(protectedBuf);
+        String processed = protectedBuf.toString();
+        processed = processed.replaceAll("\\*\\*([^*]+)\\*\\*", "<strong>$1</strong>");
+        processed = processed.replaceAll("\\*([^*]+)\\*", "<em>$1</em>");
+        for (int i = 0; i < codeSpans.size(); i++) {
+            processed = processed.replace("\0CODE" + i + "\0", codeSpans.get(i));
+        }
+        return processed;
     }
 }

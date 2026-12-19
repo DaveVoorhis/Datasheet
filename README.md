@@ -2,6 +2,18 @@
 
 **The Datasheet** is a distributed, database-agnostic, editable grid and polyglot logic platform built on the **Uniform Cell Architecture**.
 
+## Quick Start
+
+```bash
+# 1. Build (skipping tests for fastest first launch)
+mvn -pl engine -am package -DskipTests
+
+# 2. Launch locally (binds 127.0.0.1:8080 by default and opens the Grid UI)
+java -jar engine/target/datasheet-engine-0.1.0-SNAPSHOT-all.jar
+```
+
+Run headless without opening a browser using `--noopen --daemon` (or set `DATASHEET_HOST=0.0.0.0` to accept remote connections; enable `DATASHEET_AUTH_ENABLED=true` whenever exposing a Cell beyond localhost).
+
 It unifies relational databases (accessed via standard JDBC/ODBC drivers with Liquibase-backed schema migrations and foreign-key lookups), **external RESTful APIs mounted as editable virtual datasources**, **programmatic `DatasourcePlugin`-backed datasources** (both read-only and update-able across JVM, Python, Node.js, and Git commits), **file-backed datasources** (`.csv`, `.txt`, `.xls`, and `.xlsx` files in read-only or update-able mode), **Views** (derived datasources authored interchangeably as **SQL**, visual **Relational Graph**, or **Query-by-Example (QBE)**), **grid-based Forms and standalone/deployable Form-Only Applications** (bundled with a Cell Engine or deployed into an existing Cell), **sophisticated Summary Reports** (headers, footers, multi-level breakpoints with subtotals, composable sections, KPI summary bars, 2D & 3D charts, programmatic `reports`/`report:<id>` virtual datasources, and PDF/DOCX/DOC/HTML/JSON export), **`ds://` resource sharing and linking** across Cells, **hosted REST endpoints** (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`) with automatic OpenAPI 3.1 export, version-controlled application logic (hosted in Git and executed in isolated runtimes), **persisted directory-based Datasheet workspaces**, and a modularized ES-module spreadsheet-like Grid UI with **Auto/Light/Dark** theme switching and a `ds://` location bar—with **no conceptual distinction between local and shared hosts**.
 
 ## Core Terminology
@@ -53,7 +65,7 @@ mvn test
 mvn package
 ```
 
-`mvn test` executes the JVM unit/integration tests (including Liquibase schema migration/FK/lookup tests, `.csv`/`.txt`/`.xls`/`.xlsx` file datasource tests, derived SQL/Graph/QBE translation tests, Form/subform predicate evaluation tests, standalone/deployable Application packaging/standalone-guard tests, Summary Report rendering/2D+3D chart/PDF/DOCX/DOC/HTML export tests, Git artifact compilation, polyglot Python/Node.js worker tests, offline IAM RBAC tests, 2PC/XA distributed transaction tests, SSE/WebSocket + CBOR/MessagePack payload tests) and headless Chromium browser UI tests (`WebUiPlaywrightTest`, `FileDatasourcePlaywrightTest`, `FormsIntegrationAndPlaywrightTest`, `ApplicationsIntegrationAndPlaywrightTest`, `ReportsIntegrationAndPlaywrightTest`) via **Playwright for Java**. On a fresh machine where Playwright browsers are not yet cached, install headless Chromium once:
+`mvn test` executes the JVM unit/integration tests (including Liquibase schema migration/FK/lookup tests, `.csv`/`.txt`/`.xls`/`.xlsx` file datasource tests, derived SQL/Graph/QBE translation tests, Form/subform predicate evaluation tests, standalone/deployable Application packaging/standalone-guard tests, Summary Report rendering/2D+3D chart/PDF/DOCX/DOC/HTML export tests, Git artifact compilation, polyglot Python/Node.js worker tests, offline IAM RBAC tests, 2PC/XA distributed transaction tests, SSE/WebSocket + CBOR/MessagePack payload tests) and headless Chromium browser UI tests (`WebUiPlaywrightTest`, `FileDatasourcePlaywrightTest`, `FormsIntegrationAndPlaywrightTest`, `ApplicationsIntegrationAndPlaywrightTest`, `ReportsIntegrationAndPlaywrightTest`, `PwaInstallabilityIntegrationAndPlaywrightTest`, `FrontendLifecycleTest`) via **Playwright for Java**. On a fresh machine where Playwright browsers are not yet cached, install headless Chromium once:
 
 ```bash
 mvn -pl engine test-compile exec:java \
@@ -76,7 +88,7 @@ Start a local Cell Engine (automatically seeds multiple examples across every da
 java -jar engine/target/datasheet-engine-0.1.0-SNAPSHOT-all.jar
 ```
 
-To build standalone distributable archives (with bundled JDK, polyglot workers, and optional `--seed-dir` sample/initial data directory) for Linux, macOS, and Windows:
+To build standalone distributable archives (with bundled custom JRE, shaded Engine JAR, native launchers, and optional `--seed-dir` sample/initial data directory) for Linux, macOS, and Windows:
 
 ```bash
 cd _Deployment && ./buildProduct.sh
@@ -391,7 +403,7 @@ DATASHEET_JS_WORKER_URL=http://localhost:9092 \
 | Variable | Default | Description |
 | --- | --- | --- |
 | `DATASHEET_CELL_ID` | `local-cell` | Unique identifier of this Cell |
-| `DATASHEET_HOST` | `0.0.0.0` | HTTP bind address (`127.0.0.1` when `--mcp-stdio` is active) |
+| `DATASHEET_HOST` | `127.0.0.1` | HTTP bind address (defaults to loopback for safety; set `0.0.0.0` explicitly for remote access) |
 | `DATASHEET_PORT` | `8080` | HTTP listen port (`0` ephemeral when `--mcp-stdio` is active and unset) |
 | `DATASHEET_DATA_DIR` | `.datasheet-data` | Root data directory storing `datasheets/<id>/` directories (`manifest.json`, `db/`, `repos/`, `derived/`, `migrations/`), `datasheets/registry.json`, `iam-policies.json`, and compiled artifact caches |
 | `DATASHEET_BOOTSTRAP_DEMO` | `true` | Seed multi-datasource demo (`inventory`, `finance`, `rest:*`, `ds:*`, `prog:*`, 5 SQL/Graph/QBE/parametric Views, 11 master-detail/code-behind/View/unbound Forms, 5 Applications [`operations-portal`, `finance-console`, `warehouse-kiosk`, `quote-calculator`, `work-notes-desk`], 8 Summary Reports (`inventory-executive-summary`, `finance-budget-analysis`, `stock-3d-analytics`, `warehouse-stock-heatmap`, `orders-fulfillment-trends`, `fx-currency-exposure`, `pricing-distribution-stats`, `system-governance-catalog`), `git:cell-logic` & `git:ops-policies`, and 8 endpoints) on startup |
@@ -405,12 +417,14 @@ DATASHEET_JS_WORKER_URL=http://localhost:9092 \
 | `DATASHEET_JWT_SECRET` | *(empty)* | Shared HMAC secret for `HS256`/`HS384`/`HS512` offline JWT verification |
 | `DATASHEET_JWT_PUBLIC_KEY` / `_FILE` | *(empty)* | PEM public key (inline or path) for `RS*` / `ES*` offline JWT verification |
 | `DATASHEET_JWKS_JSON` / `_FILE` | *(empty)* | Offline JWKS JSON (inline or path; also auto-loads `<dataDir>/jwks.json`) |
+| `DATASHEET_CORS_ORIGINS` | *(empty — same-origin)* | Comma-separated allowed CORS and MCP HTTP `Origin` values (`--cors-origins`) |
+| `DATASHEET_WORKER_SECRET` | *(empty)* | Optional shared secret sent/verified via `X-Worker-Secret` between Cell Engine and polyglot workers |
 | `DATASHEET_JWT_ISSUER` / `_AUDIENCE` | *(empty)* | Expected `iss` / `aud` claim validation when configured |
 | `DATASHEET_MCP_STDIO` | `false` | Run MCP JSON-RPC 2.0 over `stdin`/`stdout` (equivalent to `--mcp-stdio`) |
 | `DATASHEET_OPEN_BROWSER` | `true` | Automatically open the UI URL in the default browser on startup (set to `false` or pass `--noopen` to disable; ignored in `--mcp-stdio` mode) |
 | `DATASHEET_DAEMON` | `false` | Keep the backend running after the frontend closes (equivalent to `--daemon`; by default the backend closes when the frontend closes) |
 
-Worker processes also accept `DATASHEET_WORKER_PORT`, `DATASHEET_PLUGIN_DIR`, `DATASHEET_BUILTIN_PLUGIN_DIR` (Python/JS), `DATASHEET_CELL_ID`, `DATASHEET_CELL_API_URL` (fallback if `X-Cell-Api-Url` header is omitted), and `DATASHEET_AUTH_TOKEN`.
+Worker processes also accept `DATASHEET_WORKER_HOST` (default `127.0.0.1`; `0.0.0.0` inside container Dockerfiles), `DATASHEET_WORKER_PORT`, `DATASHEET_WORKER_SECRET`, `DATASHEET_PLUGIN_DIR`, `DATASHEET_BUILTIN_PLUGIN_DIR` (Python/JS), `DATASHEET_CELL_ID`, `DATASHEET_CELL_API_URL` (fallback if `X-Cell-Api-Url` header is omitted), and `DATASHEET_AUTH_TOKEN`.
 
 JDBC URLs/credentials (including `${DB_URL}`, `${DB_USERNAME}`, `${DB_PASSWORD}`, and datasource-scoped `${<DATASOURCE_ID>_*}` names such as `${ANALYTICS_PG_DB_PASSWORD}`) and external REST tokens/headers support `${ENV_VAR}` and `${ENV_VAR:default}` placeholders resolved from environment variables or JVM system properties.
 

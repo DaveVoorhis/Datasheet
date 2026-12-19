@@ -115,14 +115,18 @@ public class WorkerPoolRegistry {
 
     public Optional<WorkerNode> nextWorker(String runtime) {
         String norm = normalizeRuntime(runtime);
-        List<WorkerNode> list = pools.get(norm);
-        if (list == null || list.isEmpty()) {
+        CopyOnWriteArrayList<WorkerNode> list = pools.get(norm);
+        if (list == null) {
+            return Optional.empty();
+        }
+        WorkerNode[] snapshot = list.toArray(WorkerNode[]::new);
+        if (snapshot.length == 0) {
             return Optional.empty();
         }
         int idx = Math.floorMod(
                 roundRobin.computeIfAbsent(norm, k -> new AtomicInteger()).getAndIncrement(),
-                list.size());
-        return Optional.of(list.get(idx));
+                snapshot.length);
+        return Optional.of(snapshot[idx]);
     }
 
     public boolean isArtifactPushed(String workerBaseUrl, String artifactKey) {

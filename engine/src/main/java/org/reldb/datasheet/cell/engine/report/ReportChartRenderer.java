@@ -78,10 +78,6 @@ public final class ReportChartRenderer {
         }
     }
 
-    private static final List<String> DEFAULT_PALETTE_HEX = List.of(
-            "#2563eb", "#0d9488", "#f59e0b", "#e11d48",
-            "#7c3aed", "#0284c7", "#16a34a", "#ea580c");
-
     // ==================== PNG Rendering (JFreeChart 2D + Java2D 3D) ====================
 
     public static byte[] renderPng(EvaluatedReport.EvaluatedChart evalChart, boolean darkTheme) throws IOException {
@@ -240,9 +236,10 @@ public final class ReportChartRenderer {
     }
 
     private static JFreeChart buildGaugeChart(String title, EvaluatedReport.EvaluatedChart evalChart, boolean darkTheme) {
-        double min = evalChart.gaugeMin();
-        double max = evalChart.gaugeMax() <= min ? min + 100.0 : evalChart.gaugeMax();
-        double val = Math.clamp(evalChart.gaugeValue(), min, max);
+        double min = ReportChartSupport.finiteOrDefault(evalChart.gaugeMin(), 0.0);
+        double rawMax = ReportChartSupport.finiteOrDefault(evalChart.gaugeMax(), min + 100.0);
+        double max = rawMax <= min ? min + 100.0 : rawMax;
+        double val = Math.clamp(ReportChartSupport.finiteOrDefault(evalChart.gaugeValue(), min), min, max);
 
         DefaultValueDataset dataset = new DefaultValueDataset(val);
         DialPlot plot = new DialPlot(dataset);
@@ -565,7 +562,7 @@ public final class ReportChartRenderer {
             EvaluatedReport.EvaluatedChart evalChart,
             boolean darkTheme) {
         ReportChart cfg = evalChart.chart();
-        List<String> palette = cfg.palette().isEmpty() ? DEFAULT_PALETTE_HEX : cfg.palette();
+        List<String> palette = ReportChartSupport.resolvePaletteHex(cfg.palette());
         List<Map<String, Object>> traces = new ArrayList<>();
         String paperBg = darkTheme ? "#111827" : "#ffffff";
         String plotBg = darkTheme ? "#172133" : "#f8fafc";
@@ -624,7 +621,7 @@ public final class ReportChartRenderer {
                     t.put("y", s.values());
                     t.put("line", Map.of("color", palette.get(i % palette.size()), "width", 2.5));
                     if (type == ReportChartType.AREA || type == ReportChartType.STACKED_AREA) {
-                        t.put("fill", i == 0 ? "tozeroy" : "tonexty");
+                        t.put("fill", (type == ReportChartType.STACKED_AREA && i > 0) ? "tonexty" : "tozeroy");
                         if (type == ReportChartType.STACKED_AREA) {
                             t.put("stackgroup", "one");
                         }
@@ -647,10 +644,15 @@ public final class ReportChartRenderer {
             }
             case WATERFALL -> {
                 List<Double> vals = seriesList.isEmpty() ? List.of() : seriesList.getFirst().values();
+                List<String> measures = new ArrayList<>(vals.size());
+                for (int i = 0; i < vals.size(); i++) {
+                    measures.add(i == 0 ? "absolute" : "relative");
+                }
                 Map<String, Object> t = new LinkedHashMap<>();
                 t.put("type", "waterfall");
                 t.put("x", cats);
                 t.put("y", vals);
+                t.put("measure", measures);
                 t.put("connector", Map.of("line", Map.of("color", gridColor)));
                 traces.add(t);
                 layout.put("xaxis", axisMap(cfg.xAxisLabel(), gridColor, fg));
@@ -734,14 +736,17 @@ public final class ReportChartRenderer {
                 layout.put("yaxis", axisMap(cfg.yAxisLabel(), gridColor, fg));
             }
             case GAUGE -> {
-                double max = evalChart.gaugeMax() <= evalChart.gaugeMin() ? evalChart.gaugeMin() + 100.0 : evalChart.gaugeMax();
+                double min = ReportChartSupport.finiteOrDefault(evalChart.gaugeMin(), 0.0);
+                double rawMax = ReportChartSupport.finiteOrDefault(evalChart.gaugeMax(), min + 100.0);
+                double max = rawMax <= min ? min + 100.0 : rawMax;
+                double val = ReportChartSupport.finiteOrDefault(evalChart.gaugeValue(), min);
                 Map<String, Object> t = new LinkedHashMap<>();
                 t.put("type", "indicator");
                 t.put("mode", "gauge+number");
-                t.put("value", evalChart.gaugeValue());
+                t.put("value", val);
                 t.put("title", Map.of("text", cats.isEmpty() ? evalChart.resolvedTitle() : cats.getFirst()));
                 t.put("gauge", Map.of(
-                        "axis", Map.of("range", List.of(evalChart.gaugeMin(), max)),
+                        "axis", Map.of("range", List.of(min, max)),
                         "bar", Map.of("color", palette.getFirst())));
                 traces.add(t);
             }
@@ -775,8 +780,9 @@ public final class ReportChartRenderer {
                     t.put("y", e.getValue().stream().map(EvaluatedReport.EvaluatedPoint3D::z).toList());
                     t.put("z", e.getValue().stream().map(EvaluatedReport.EvaluatedPoint3D::y).toList());
                     t.put("text", e.getValue().stream().map(EvaluatedReport.EvaluatedPoint3D::label).toList());
-                    t.put("hovertemplate", "%{text}<br>" + xLbl + ": %{x}<br>" + yLbl + ": %{z}<br>"
-                            + zLbl + ": %{y}<extra>%{fullData.name}</extra>");
+                    t.put("hovertemplate", "%{text}<br>" + ReportChartSupport.escapePlotlyText(xLbl) + ": %{x}<br>"
+                            + ReportChartSupport.escapePlotlyText(yLbl) + ": %{z}<br>"
+                            + ReportChartSupport.escapePlotlyText(zLbl) + ": %{y}<extra>%{fullData.name}</extra>");
                     t.put("marker", Map.of("size", type == ReportChartType.LINE_3D ? 4 : 6,
                             "color", palette.get(si % palette.size())));
                     if (type == ReportChartType.LINE_3D) {
@@ -834,7 +840,7 @@ public final class ReportChartRenderer {
                 scene.put("zaxis", Map.of("visible", false));
                 scene.put("aspectmode", "manual");
                 scene.put("aspectratio", Map.of("x", 1.15, "y", 1.15, "z", 0.34));
-                double pieElDeg = Math.clamp(cfg.cameraElevation() == null ? 32.0 : cfg.cameraElevation(), 18.0, 60.0);
+                double pieElDeg = Math.clamp(ReportChartSupport.finiteOrDefault(cfg.cameraElevation(), 32.0), 18.0, 60.0);
                 double pieEl = Math.toRadians(pieElDeg);
                 double pieDist = 2.25;
                 scene.put("camera", Map.of("eye", Map.of(
@@ -854,8 +860,8 @@ public final class ReportChartRenderer {
     }
 
     private static Map<String, Object> buildScene3D(ReportChart cfg, String gridColor, String fg) {
-        double elDeg = Math.clamp(cfg.cameraElevation() == null ? 24.0 : cfg.cameraElevation(), 15.0, 55.0);
-        double azDeg = Math.clamp(cfg.cameraAzimuth() == null ? 36.0 : cfg.cameraAzimuth(), 18.0, 58.0);
+        double elDeg = Math.clamp(ReportChartSupport.finiteOrDefault(cfg.cameraElevation(), 24.0), 15.0, 55.0);
+        double azDeg = Math.clamp(ReportChartSupport.finiteOrDefault(cfg.cameraAzimuth(), 36.0), 18.0, 58.0);
         double el = Math.toRadians(elDeg);
         double az = Math.toRadians(azDeg);
         double dist = 2.65;
@@ -906,7 +912,8 @@ public final class ReportChartRenderer {
             List<Integer> tk = new ArrayList<>();
             int vOff = 0;
             for (int ci = 0; ci < cats.size(); ci++) {
-                double val = ci < s.values().size() ? Math.max(0.0, s.values().get(ci)) : 0.0;
+                double val = (ci < s.values().size() && s.values().get(ci) != null && Double.isFinite(s.values().get(ci)))
+                        ? Math.max(0.0, s.values().get(ci)) : 0.0;
                 double z0 = stacked ? stackedBases[ci] : 0.0;
                 double z1 = z0 + val;
                 if (stacked) stackedBases[ci] = z1;
@@ -951,7 +958,8 @@ public final class ReportChartRenderer {
         for (int si = 0; si < seriesList.size(); si++) {
             EvaluatedReport.ChartSeriesData s = seriesList.get(si);
             for (int ci = 0; ci < cats.size(); ci++) {
-                double val = ci < s.values().size() ? Math.max(0.0, s.values().get(ci)) : 0.0;
+                double val = (ci < s.values().size() && s.values().get(ci) != null && Double.isFinite(s.values().get(ci)))
+                        ? Math.max(0.0, s.values().get(ci)) : 0.0;
                 double z = stacked ? (stackedAcc[ci] += val) : val;
                 xs.add((double) ci);
                 ys.add(stacked ? 0.0 : si * 0.9);
@@ -985,7 +993,7 @@ public final class ReportChartRenderer {
         double radius = 1.0;
         double height = 0.32;
         for (int idx = 0; idx < Math.min(cats.size(), vals.size()); idx++) {
-            double v = Math.max(0.0, vals.get(idx));
+            double v = vals.get(idx) == null || !Double.isFinite(vals.get(idx)) ? 0.0 : Math.max(0.0, vals.get(idx));
             if (v <= 0.0) continue;
             double span = (v / total) * Math.PI * 2.0;
             int segs = Math.max(6, (int) Math.ceil((span / (Math.PI * 2.0)) * 48));
@@ -1092,20 +1100,7 @@ public final class ReportChartRenderer {
     }
 
     private static List<Color> resolvePaletteColors(List<String> hexColors) {
-        List<String> source = (hexColors == null || hexColors.isEmpty()) ? DEFAULT_PALETTE_HEX : hexColors;
-        List<Color> out = new ArrayList<>();
-        for (String h : source) {
-            try {
-                out.add(Color.decode(h.startsWith("#") ? h : "#" + h));
-            } catch (Exception ignored) {
-            }
-        }
-        if (out.isEmpty()) {
-            for (String h : DEFAULT_PALETTE_HEX) {
-                out.add(Color.decode(h));
-            }
-        }
-        return out;
+        return ReportChartSupport.resolvePaletteColors(hexColors);
     }
 
     private static Color heatmapGradientColor(double frac) {

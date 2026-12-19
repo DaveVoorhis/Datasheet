@@ -5,7 +5,6 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -33,6 +32,7 @@ public interface FormCodeBehindPlugin extends CellPlugin {
         return FormEventResponse.ok();
     }
 
+    @SuppressWarnings("unused")
     default FormEventResponse onLoad(FormEventRequest request) {
         return FormEventResponse.ok();
     }
@@ -41,18 +41,22 @@ public interface FormCodeBehindPlugin extends CellPlugin {
         return FormEventResponse.ok();
     }
 
+    @SuppressWarnings("unused")
     default FormEventResponse onNewRecord(FormEventRequest request) {
         return FormEventResponse.ok();
     }
 
+    @SuppressWarnings("unused")
     default FormEventResponse onFieldChange(FormEventRequest request) {
         return FormEventResponse.ok();
     }
 
+    @SuppressWarnings("unused")
     default FormEventResponse onFieldBlur(FormEventRequest request) {
         return FormEventResponse.ok();
     }
 
+    @SuppressWarnings("unused")
     default FormEventResponse onWidgetClick(FormEventRequest request) {
         return FormEventResponse.ok();
     }
@@ -61,22 +65,27 @@ public interface FormCodeBehindPlugin extends CellPlugin {
         return FormEventResponse.ok();
     }
 
+    @SuppressWarnings("unused")
     default FormEventResponse onAfterSave(FormEventRequest request) {
         return FormEventResponse.ok();
     }
 
+    @SuppressWarnings("unused")
     default FormEventResponse onBeforeDelete(FormEventRequest request) {
         return FormEventResponse.ok();
     }
 
+    @SuppressWarnings("unused")
     default FormEventResponse onAfterDelete(FormEventRequest request) {
         return FormEventResponse.ok();
     }
 
+    @SuppressWarnings("unused")
     default FormEventResponse onParamsChanged(FormEventRequest request) {
         return FormEventResponse.ok();
     }
 
+    @SuppressWarnings("unused")
     default FormEventResponse onCustomAction(FormEventRequest request) {
         return FormEventResponse.ok();
     }
@@ -91,16 +100,14 @@ public interface FormCodeBehindPlugin extends CellPlugin {
                 ? FormEventRequest.builder().eventType(FormEventRequest.EventType.DESCRIBE).build()
                 : request;
         FormEventRequest.EventType type = effective.getEventType();
-        if (type == FormEventRequest.EventType.DESCRIBE) {
-            return describePlugin();
-        }
-
-        String handlerName = trimToNull(effective.getHandlerName());
-        if (handlerName != null) {
-            FormEventResponse named = invokeFirstMatchingHandler(effective, handlerName,
-                    type == FormEventRequest.EventType.WIDGET_CLICK ? handlerName + "_Click" : null);
-            if (named != null) {
-                return named;
+        if (type != FormEventRequest.EventType.DESCRIBE) {
+            String handlerName = trimToNull(effective.getHandlerName());
+            if (handlerName != null) {
+                FormEventResponse named = invokeFirstMatchingHandler(effective, handlerName,
+                        type == FormEventRequest.EventType.WIDGET_CLICK ? handlerName + "_Click" : null);
+                if (named != null) {
+                    return named;
+                }
             }
         }
 
@@ -277,23 +284,7 @@ public interface FormCodeBehindPlugin extends CellPlugin {
     }
 
     private Method findHandlerMethod(String candidateName) {
-        for (Method m : getClass().getMethods()) {
-            if (m.isSynthetic() || m.isBridge() || Modifier.isStatic(m.getModifiers())) {
-                continue;
-            }
-            if (m.getDeclaringClass() == FormCodeBehindPlugin.class) {
-                continue;
-            }
-            if (m.getParameterCount() != 1
-                    || !FormEventRequest.class.isAssignableFrom(m.getParameterTypes()[0])
-                    || !FormEventResponse.class.isAssignableFrom(m.getReturnType())) {
-                continue;
-            }
-            if (m.getName().equalsIgnoreCase(candidateName)) {
-                return m;
-            }
-        }
-        return null;
+        return FormCodeBehindHandlerCache.find(getClass(), candidateName);
     }
 
     private static String trimToNull(String raw) {

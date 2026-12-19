@@ -131,9 +131,13 @@ public class WorkNotesDatasourcePlugin implements DatasourcePlugin {
         }
         Store store = storeFor(request);
         synchronized (store) {
-            Map<String, Object> found = store.rows.get(request.getPrimaryKey());
+            String pk = request.getPrimaryKey();
+            if (pk == null) {
+                return DatasourceResponse.notFound("WorkNote not found: null");
+            }
+            Map<String, Object> found = store.rows.get(pk);
             if (found == null) {
-                return DatasourceResponse.notFound("WorkNote not found: " + request.getPrimaryKey());
+                return DatasourceResponse.notFound("WorkNote not found: " + pk);
             }
             return DatasourceResponse.row(new LinkedHashMap<>(found));
         }
@@ -150,10 +154,16 @@ public class WorkNotesDatasourcePlugin implements DatasourcePlugin {
         }
         Store store = storeFor(request);
         synchronized (store) {
-            long id = values.get("id") instanceof Number n ? n.longValue() : store.seq.incrementAndGet();
-            if (store.seq.get() < id) {
-                store.seq.set(id);
+            long id;
+            if (values.get("id") instanceof Number n) {
+                id = n.longValue();
+                if (store.rows.containsKey(String.valueOf(id))) {
+                    return DatasourceResponse.error(409, "WorkNote already exists with id: " + id);
+                }
+            } else {
+                id = store.seq.incrementAndGet();
             }
+            store.seq.accumulateAndGet(id, Math::max);
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("id", id);
             row.put("title", String.valueOf(rawTitle).trim());
@@ -174,20 +184,24 @@ public class WorkNotesDatasourcePlugin implements DatasourcePlugin {
         }
         Store store = storeFor(request);
         synchronized (store) {
-            Map<String, Object> existing = store.rows.get(request.getPrimaryKey());
+            String pk = request.getPrimaryKey();
+            Map<String, Object> existing = pk == null ? null : store.rows.get(pk);
             if (existing == null) {
-                return DatasourceResponse.notFound("WorkNote not found: " + request.getPrimaryKey());
+                return DatasourceResponse.notFound("WorkNote not found: " + pk);
             }
             Map<String, Object> updates = request.getValues();
             for (Map.Entry<String, Object> entry : updates.entrySet()) {
                 String k = entry.getKey();
-                if ("id".equalsIgnoreCase(k)) {
+                if (k == null || "id".equalsIgnoreCase(k)) {
                     continue;
                 }
                 if ("completed".equalsIgnoreCase(k)) {
                     existing.put("completed", toBoolean(entry.getValue()));
-                } else if (COLUMNS.contains(k)) {
-                    existing.put(k, entry.getValue());
+                } else {
+                    String lower = k.toLowerCase(Locale.ROOT);
+                    if (COLUMNS.contains(lower)) {
+                        existing.put(lower, entry.getValue());
+                    }
                 }
             }
             if (!updates.containsKey("updated_at")) {
@@ -203,9 +217,10 @@ public class WorkNotesDatasourcePlugin implements DatasourcePlugin {
         }
         Store store = storeFor(request);
         synchronized (store) {
-            Map<String, Object> removed = store.rows.remove(request.getPrimaryKey());
+            String pk = request.getPrimaryKey();
+            Map<String, Object> removed = pk == null ? null : store.rows.remove(pk);
             if (removed == null) {
-                return DatasourceResponse.notFound("WorkNote not found: " + request.getPrimaryKey());
+                return DatasourceResponse.notFound("WorkNote not found: " + pk);
             }
             return DatasourceResponse.affected(1);
         }

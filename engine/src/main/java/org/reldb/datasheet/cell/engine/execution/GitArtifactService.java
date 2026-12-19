@@ -1,8 +1,10 @@
 package org.reldb.datasheet.cell.engine.execution;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
+import org.reldb.datasheet.cell.engine.util.FileTreeSupport;
 import org.reldb.datasheet.cell.sdk.CellPlugin;
 
 import javax.tools.Diagnostic;
@@ -57,6 +59,9 @@ public class GitArtifactService {
     private final Path artifactsRoot;
     private final GitRepositoryManager gitManager;
     private final Map<String, BuiltArtifact> cache = new ConcurrentHashMap<>();
+    private final Map<String, Object> buildLocks = new ConcurrentHashMap<>();
+    @Setter
+    private volatile boolean allowInProcessDiscovery = true;
 
     public GitArtifactService(Path dataDir, GitRepositoryManager gitManager) {
         this.artifactsRoot = dataDir.toAbsolutePath().normalize().resolve("artifacts");
@@ -80,18 +85,20 @@ public class GitArtifactService {
         String runtimeKind = normalizeRuntimeKind(runtime);
         String cacheKey = repo + "@" + commitHash + ":" + runtimeKind;
 
-        BuiltArtifact existing = cache.get(cacheKey);
-        if (existing != null && existing.artifactPaths().stream().allMatch(Files::isRegularFile)) {
-            return existing;
+        Object lock = buildLocks.computeIfAbsent(cacheKey, k -> new Object());
+        synchronized (lock) {
+            BuiltArtifact existing = cache.get(cacheKey);
+            if (existing != null && existing.artifactPaths().stream().allMatch(Files::isRegularFile)) {
+                return existing;
+            }
+            BuiltArtifact built = switch (runtimeKind) {
+                case "python" -> extractScriptArtifact(repo, commitHash, "python", ".py");
+                case "js" -> extractScriptArtifact(repo, commitHash, "js", ".js", ".cjs");
+                default -> buildJvmArtifact(repo, commitHash);
+            };
+            cache.put(cacheKey, built);
+            return built;
         }
-
-        BuiltArtifact built = switch (runtimeKind) {
-            case "python" -> extractScriptArtifact(repo, commitHash, "python", ".py");
-            case "js" -> extractScriptArtifact(repo, commitHash, "js", ".js", ".cjs");
-            default -> buildJvmArtifact(repo, commitHash);
-        };
-        cache.put(cacheKey, built);
-        return built;
     }
 
     public Optional<BuiltArtifact> resolveIfPinned(String gitRepo, String commitOrRef, String runtime) {
@@ -134,14 +141,14 @@ public class GitArtifactService {
         List<Path> prebuiltJars = new ArrayList<>();
         for (Map.Entry<String, byte[]> entry : entries.entrySet()) {
             if (entry.getKey().toLowerCase(Locale.ROOT).endsWith(".jar")) {
-                Path jarDest = commitDir.resolve("prebuilt").resolve(Path.of(entry.getKey()).getFileName().toString());
+                Path jarDest = safeResolveSubpath(commitDir.resolve("prebuilt"), entry.getKey());
                 Files.createDirectories(jarDest.getParent());
                 Files.write(jarDest, entry.getValue());
                 prebuiltJars.add(jarDest);
             }
         }
         if (!prebuiltJars.isEmpty()) {
-            List<String> pluginNames = inspectJarPlugins(prebuiltJars);
+            List<String> pluginNames = allowInProcessDiscovery ? inspectJarPlugins(prebuiltJars) : inspectJarServicesStatic(prebuiltJars);
             log.info("Loaded {} prebuilt JAR(s) for {} -> plugins={}", prebuiltJars.size(), artifactKey, pluginNames);
             return new BuiltArtifact(
                     artifactKey,
@@ -174,6 +181,8 @@ public class GitArtifactService {
 
         Path srcDir = commitDir.resolve("src");
         Path classesDir = commitDir.resolve("classes");
+        FileTreeSupport.deleteDirectoryQuietly(srcDir);
+        FileTreeSupport.deleteDirectoryQuietly(classesDir);
         Files.createDirectories(srcDir);
         Files.createDirectories(classesDir);
 
@@ -223,7 +232,12 @@ public class GitArtifactService {
         // Discover compiled CellPlugin classes & generate META-INF/services registration
         List<String> serviceClasses = new ArrayList<>();
         List<String> pluginNames = new ArrayList<>();
-        discoverCompiledPlugins(classesDir, serviceClasses, pluginNames);
+        if (allowInProcessDiscovery) {
+            discoverCompiledPlugins(classesDir, serviceClasses, pluginNames);
+        } else {
+            // Container mode: avoid executing untrusted static initializers/constructors inside engine JVM.
+            discoverCompiledPluginsStatic(classesDir, javaSources, serviceClasses, pluginNames);
+        }
 
         if (!serviceClasses.isEmpty()) {
             Path servicesFile = classesDir.resolve("META-INF/services/" + CellPlugin.class.getName());
@@ -270,7 +284,8 @@ public class GitArtifactService {
                 }
             }
             if (match) {
-                Path dest = targetDir.resolve(Path.of(entry.getKey()).getFileName().toString());
+                Path dest = safeResolveSubpath(targetDir, entry.getKey());
+                Files.createDirectories(dest.getParent());
                 Files.write(dest, entry.getValue());
                 scriptFiles.add(dest);
                 fileNames.add(entry.getKey());
@@ -291,6 +306,62 @@ public class GitArtifactService {
                 List.copyOf(fileNames),
                 fileNames,
                 Instant.now());
+    }
+
+    private static Path safeResolveSubpath(Path root, String relativeKey) {
+        Path normRoot = root.toAbsolutePath().normalize();
+        Path resolved = normRoot.resolve(relativeKey).normalize();
+        if (!resolved.startsWith(normRoot)) {
+            throw new IllegalArgumentException("Invalid artifact path in Git commit: " + relativeKey);
+        }
+        return resolved;
+    }
+
+    private static List<String> inspectJarServicesStatic(List<Path> jarPaths) {
+        Set<String> names = new LinkedHashSet<>();
+        String serviceEntry = "META-INF/services/" + CellPlugin.class.getName();
+        for (Path jarPath : jarPaths) {
+            try (java.util.jar.JarFile jf = new java.util.jar.JarFile(jarPath.toFile())) {
+                JarEntry je = jf.getJarEntry(serviceEntry);
+                if (je != null) {
+                    String content = new String(jf.getInputStream(je).readAllBytes(), StandardCharsets.UTF_8);
+                    for (String line : content.split("\\R")) {
+                        String trimmed = line.split("#", 2)[0].trim();
+                        if (!trimmed.isEmpty()) {
+                            names.add(trimmed);
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("Could not read services metadata from JAR {}: {}", jarPath.getFileName(), e.getMessage());
+            }
+        }
+        return List.copyOf(names);
+    }
+
+    private static void discoverCompiledPluginsStatic(
+            Path classesDir,
+            Map<String, byte[]> javaSources,
+            List<String> serviceClassesOut,
+            List<String> pluginNamesOut) {
+        for (Map.Entry<String, byte[]> entry : javaSources.entrySet()) {
+            String src = new String(entry.getValue(), StandardCharsets.UTF_8);
+            if (!src.contains("CellPlugin") && !src.contains("RestEndpointPlugin")
+                    && !src.contains("DatasourcePlugin") && !src.contains("DatasheetTypePlugin")
+                    && !src.contains("FormCodeBehindPlugin")) {
+                continue;
+            }
+            java.util.regex.Matcher pkg = java.util.regex.Pattern.compile("\\bpackage\\s+([A-Za-z0-9_.]+)\\s*;").matcher(src);
+            java.util.regex.Matcher cls = java.util.regex.Pattern.compile("\\bclass\\s+([A-Za-z_][A-Za-z0-9_]*)\\b").matcher(src);
+            if (cls.find()) {
+                String simple = cls.group(1);
+                String fqcn = pkg.find() ? pkg.group(1) + "." + simple : simple;
+                if (Files.isRegularFile(classesDir.resolve(fqcn.replace('.', '/') + ".class"))) {
+                    serviceClassesOut.add(fqcn);
+                    pluginNamesOut.add(simple);
+                }
+            }
+        }
     }
 
     private static void discoverCompiledPlugins(

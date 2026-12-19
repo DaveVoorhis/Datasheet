@@ -75,13 +75,23 @@ public final class CellEngineMain {
         Path deployAppPath = CellConfig.resolveDeployAppPath(args, env, sysProps);
 
         if (stdioMode) {
-            if (seedDir != null) {
-                SeedDataInitializer.seedIfNeeded(config.dataDir(), seedDir);
-            }
-            try (CellEngineServer server = new CellEngineServer(config)) {
-                server.setStartupDeployAppPath(deployAppPath);
-                server.start();
-                new McpStdioTransport(server.getMcpService(), protocolIn, protocolOut).run();
+            PrintStream originalOut = System.out;
+            CountDownLatch stdioShutdown = new CountDownLatch(1);
+            Thread shutdownHook = new Thread(stdioShutdown::countDown, "cell-stdio-shutdown");
+            try {
+                if (seedDir != null) {
+                    SeedDataInitializer.seedIfNeeded(config.dataDir(), seedDir);
+                }
+                Runtime.getRuntime().addShutdownHook(shutdownHook);
+                try (CellEngineServer server = new CellEngineServer(config)) {
+                    server.setStartupDeployAppPath(deployAppPath);
+                    server.start();
+                    new McpStdioTransport(server.getMcpService(), protocolIn, protocolOut).run();
+                } finally {
+                    removeShutdownHookQuietly(shutdownHook);
+                }
+            } finally {
+                System.setOut(originalOut);
             }
             return false;
         }
@@ -289,13 +299,17 @@ public final class CellEngineMain {
         if (isStdioMode(args, env)) {
             return false;
         }
-        if (hasAnyFlag(args, "--noopen", "--no-open")) {
-            return false;
+        boolean open = env == null || Boolean.parseBoolean(env.getOrDefault("DATASHEET_OPEN_BROWSER", "true"));
+        if (args != null) {
+            for (String arg : args) {
+                if ("--noopen".equalsIgnoreCase(arg) || "--no-open".equalsIgnoreCase(arg)) {
+                    open = false;
+                } else if ("--open".equalsIgnoreCase(arg)) {
+                    open = true;
+                }
+            }
         }
-        if (hasAnyFlag(args, "--open")) {
-            return true;
-        }
-        return Boolean.parseBoolean(env.getOrDefault("DATASHEET_OPEN_BROWSER", "true"));
+        return open;
     }
 
     private static void registerDesktopLifecycleHandlers(CellEngineServer server, CountDownLatch shutdownLatch) {
@@ -332,22 +346,25 @@ public final class CellEngineMain {
     private static void printUsage() {
         System.out.println("""
                 Usage: CellEngineMain [options]
-                  --data-dir <path>      Root Datasheet data directory (env: DATASHEET_DATA_DIR)
-                  --seed-dir <path>      Bundled seed datasheet/app dir or .dsapp.zip copied on first launch (env: DATASHEET_SEED_DIR)
-                  --app <id>             Run in form-only standalone application mode for app <id> (env: DATASHEET_STANDALONE_APP)
-                  --deploy-app <path>    Deploy a .dsapp.zip bundle on startup (env: DATASHEET_DEPLOY_APP)
-                  --host <addr>          HTTP bind address (default: 0.0.0.0, env: DATASHEET_HOST)
-                  --port <port>          HTTP listen port (default: 8080, env: DATASHEET_PORT)
-                  --cell-id <id>         Cell identifier (default: local-cell, env: DATASHEET_CELL_ID)
-                  --bootstrap            Seed demo Inventory datasheet when empty (default: true)
-                  --no-bootstrap         Do not seed demo Inventory datasheet when empty
-                  --noopen, --no-open    Start without opening the default web browser
-                  --no-splash            Disable native JVM splash screen and early startup page (env: DATASHEET_SPLASH=false)
-                  --open                 Force opening the default web browser on startup
-                  --daemon               Keep backend running after the frontend closes (env: DATASHEET_DAEMON)
-                  --mcp-stdio            Run MCP JSON-RPC 2.0 server over stdin/stdout
-                  --version, -V          Print Datasheet Engine and SDK version and exit
-                  -h, --help, -?         Show this help message
+                  --data-dir <path>         Root Datasheet data directory (env: DATASHEET_DATA_DIR)
+                  --seed-dir <path>         Bundled seed datasheet/app dir or .dsapp.zip copied on first launch (env: DATASHEET_SEED_DIR)
+                  --app, --standalone-app <id>
+                                            Run in form-only standalone application mode for app <id> (env: DATASHEET_STANDALONE_APP)
+                  --deploy-app <path>       Deploy a .dsapp.zip bundle on startup (env: DATASHEET_DEPLOY_APP)
+                  --host <addr>             HTTP bind address (default: 127.0.0.1, env: DATASHEET_HOST)
+                  --port <port>             HTTP listen port (default: 8080, env: DATASHEET_PORT)
+                  --cell-id <id>            Cell identifier (default: local-cell, env: DATASHEET_CELL_ID)
+                  --cors-origins <list>     Comma-separated allowed CORS origins (env: DATASHEET_CORS_ORIGINS)
+                  --bootstrap               Seed demo Inventory datasheet when empty (default: true)
+                  --no-bootstrap            Do not seed demo Inventory datasheet when empty
+                  --noopen, --no-open       Start without opening the default web browser
+                  --no-splash, --nosplash   Disable native JVM splash screen and early startup page (env: DATASHEET_SPLASH=false)
+                  --open                    Force opening the default web browser on startup
+                  --daemon                  Keep backend running after the frontend closes (env: DATASHEET_DAEMON)
+                  --no-daemon, --nodaemon   Shut down backend when the frontend closes
+                  --mcp-stdio               Run MCP JSON-RPC 2.0 server over stdin/stdout
+                  --version, -V             Print Datasheet Engine and SDK version and exit
+                  -h, --help, -?            Show this help message
                 """);
     }
 

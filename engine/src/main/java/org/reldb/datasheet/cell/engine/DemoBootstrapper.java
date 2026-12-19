@@ -120,8 +120,11 @@ public final class DemoBootstrapper {
             import org.reldb.datasheet.cell.sdk.CellPlugin;
             import org.reldb.datasheet.cell.sdk.TriggerEvent;
 
+            import java.util.Locale;
+
             public class PriceGuardPlugin implements CellPlugin {
-                private CellContext ctx;
+                private static final double MAX_INCREASE_FACTOR = 1.20;
+                private volatile CellContext ctx;
 
                 @Override
                 public String getName() {
@@ -135,15 +138,38 @@ public final class DemoBootstrapper {
 
                 @Override
                 public ActionResponse handleTrigger(TriggerEvent event) {
+                    if (event == null || event.getColumnName() == null) {
+                        return ActionResponse.approve();
+                    }
                     if ("Price".equalsIgnoreCase(event.getColumnName())) {
-                        if (event.getNewValue() == null || event.getNewValue().isNull()
-                                || event.getOldValue() == null || event.getOldValue().isNull()) {
-                            return ActionResponse.approve();
+                        if (event.getNewValue() == null || event.getNewValue().isNull()) {
+                            return ActionResponse.reject("Price must not be null.");
                         }
-                        double oldPrice = event.getOldValue().asDouble();
-                        double newPrice = event.getNewValue().asDouble();
-                        if (oldPrice > 0 && newPrice > oldPrice * 1.20) {
-                            return ActionResponse.reject("Price increase exceeds 20% limit.");
+                        double newPrice;
+                        try {
+                            newPrice = event.getNewValue().asDouble();
+                        } catch (NumberFormatException ex) {
+                            return ActionResponse.reject("Price must be a valid number.");
+                        }
+                        if (!Double.isFinite(newPrice)) {
+                            return ActionResponse.reject("Price must be a finite number.");
+                        }
+                        if (newPrice < 0) {
+                            return ActionResponse.reject("Price cannot be negative.");
+                        }
+                        if (event.getOldValue() != null && !event.getOldValue().isNull()) {
+                            double oldPrice;
+                            try {
+                                oldPrice = event.getOldValue().asDouble();
+                            } catch (NumberFormatException ex) {
+                                return ActionResponse.approve();
+                            }
+                            if (Double.isFinite(oldPrice) && oldPrice > 0 && newPrice > oldPrice * MAX_INCREASE_FACTOR) {
+                                return ActionResponse.reject(String.format(
+                                        Locale.ROOT,
+                                        "Price increase exceeds 20%% limit (old: %.2f, proposed: %.2f).",
+                                        oldPrice, newPrice));
+                            }
                         }
                     }
                     return ActionResponse.approve();

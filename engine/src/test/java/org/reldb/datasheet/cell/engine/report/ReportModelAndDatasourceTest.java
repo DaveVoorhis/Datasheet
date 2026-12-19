@@ -12,7 +12,6 @@ import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.pdfbox.util.Matrix;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.junit.jupiter.api.Test;
-import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.provider.DataProviderRegistry;
 import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
 import org.reldb.datasheet.cell.engine.provider.ReportGridDataProvider;
@@ -175,7 +174,7 @@ class ReportModelAndDatasourceTest {
         DataProviderRegistry registry = createSampleRegistry(service);
         service.setProviderRegistry(registry);
 
-        ReportExecutionEngine engine = new ReportExecutionEngine(registry, new DerivedDatasourceCatalog(), null);
+        ReportExecutionEngine engine = new ReportExecutionEngine(registry, null);
         ReportExportService exportService = new ReportExportService(engine);
 
         // Verify expression evaluator basics
@@ -350,7 +349,7 @@ class ReportModelAndDatasourceTest {
         ReportService service = new ReportService("orient-cell", catalog);
         DataProviderRegistry registry = createSampleRegistry(service);
         service.setProviderRegistry(registry);
-        ReportExecutionEngine engine = new ReportExecutionEngine(registry, new DerivedDatasourceCatalog(), null);
+        ReportExecutionEngine engine = new ReportExecutionEngine(registry, null);
         ReportExportService exportService = new ReportExportService(engine);
 
         List<ReportChart> charts3D = List.of(

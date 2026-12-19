@@ -30,7 +30,11 @@ public record FormColumn(
                 validatePositiveFinite("Column width", width);
             }
         } else if (width == null) {
-            width = unit == FormSizeUnit.FR ? 1.0 : 120.0;
+            width = switch (unit) {
+                case FR -> 1.0;
+                case PERCENT -> 25.0;
+                default -> 120.0;
+            };
         } else {
             validatePositiveFinite("Column width", width);
         }

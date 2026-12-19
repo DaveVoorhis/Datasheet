@@ -1,7 +1,9 @@
 package org.reldb.datasheet.cell.engine.config;
 
 import org.reldb.datasheet.cell.engine.app.ApplicationDefinition;
+import org.reldb.datasheet.cell.engine.util.UrlPathSupport;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -27,7 +29,9 @@ public record CellConfig(
         String jwksJson,
         String jwtIssuer,
         String jwtAudience,
-        String standaloneAppId) {
+        String standaloneAppId,
+        String corsOrigins,
+        String workerSecret) {
 
     /**
      * Backward-compatible 6-argument constructor for local/test setup.
@@ -39,22 +43,8 @@ public record CellConfig(
             Path dataDir,
             boolean bootstrapDemo,
             String workerBaseUrl) {
-        this(
-                cellId,
-                host,
-                port,
-                dataDir,
-                bootstrapDemo,
-                workerBaseUrl,
-                null,
-                null,
-                false,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null);
+        this(cellId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
+                null, null, false, null, null, null, null, null, null, null, null);
     }
 
     /**
@@ -75,22 +65,33 @@ public record CellConfig(
             String jwksJson,
             String jwtIssuer,
             String jwtAudience) {
-        this(
-                cellId,
-                host,
-                port,
-                dataDir,
-                bootstrapDemo,
-                workerBaseUrl,
-                pythonWorkerBaseUrl,
-                jsWorkerBaseUrl,
-                authEnabled,
-                jwtSecret,
-                jwtPublicKeyPem,
-                jwksJson,
-                jwtIssuer,
-                jwtAudience,
-                null);
+        this(cellId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
+                pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
+                jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience, null, null, null);
+    }
+
+    /**
+     * Backward-compatible 15-argument constructor prior to CORS/worker-secret config.
+     */
+    public CellConfig(
+            String cellId,
+            String host,
+            int port,
+            Path dataDir,
+            boolean bootstrapDemo,
+            String workerBaseUrl,
+            String pythonWorkerBaseUrl,
+            String jsWorkerBaseUrl,
+            boolean authEnabled,
+            String jwtSecret,
+            String jwtPublicKeyPem,
+            String jwksJson,
+            String jwtIssuer,
+            String jwtAudience,
+            String standaloneAppId) {
+        this(cellId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
+                pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
+                jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience, standaloneAppId, null, null);
     }
 
     public CellConfig withAuth(
@@ -101,60 +102,26 @@ public record CellConfig(
             String jwtIssuer,
             String jwtAudience) {
         return new CellConfig(
-                cellId,
-                host,
-                port,
-                dataDir,
-                bootstrapDemo,
-                workerBaseUrl,
-                pythonWorkerBaseUrl,
-                jsWorkerBaseUrl,
-                authEnabled,
-                jwtSecret,
-                jwtPublicKeyPem,
-                jwksJson,
-                jwtIssuer,
-                jwtAudience,
-                standaloneAppId);
+                cellId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
+                pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
+                jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience, standaloneAppId, corsOrigins, workerSecret);
     }
 
     public CellConfig withHostPort(String newHost, int newPort) {
         return new CellConfig(
-                cellId,
-                newHost,
-                newPort,
-                dataDir,
-                bootstrapDemo,
-                workerBaseUrl,
-                pythonWorkerBaseUrl,
-                jsWorkerBaseUrl,
-                authEnabled,
-                jwtSecret,
-                jwtPublicKeyPem,
-                jwksJson,
-                jwtIssuer,
-                jwtAudience,
-                standaloneAppId);
+                cellId, newHost, newPort, dataDir, bootstrapDemo, workerBaseUrl,
+                pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
+                jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience, standaloneAppId, corsOrigins, workerSecret);
     }
 
     public CellConfig withStandaloneApp(String newStandaloneAppId) {
         String normalized = blankToNull(newStandaloneAppId);
         return new CellConfig(
-                cellId,
-                host,
-                port,
-                dataDir,
-                bootstrapDemo,
-                workerBaseUrl,
-                pythonWorkerBaseUrl,
-                jsWorkerBaseUrl,
-                authEnabled,
-                jwtSecret,
-                jwtPublicKeyPem,
-                jwksJson,
-                jwtIssuer,
-                jwtAudience,
-                normalized == null ? null : ApplicationDefinition.normalizeId(normalized));
+                cellId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
+                pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
+                jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience,
+                normalized == null ? null : ApplicationDefinition.normalizeId(normalized),
+                corsOrigins, workerSecret);
     }
 
     public static CellConfig fromEnvironment() {
@@ -164,8 +131,17 @@ public record CellConfig(
     public static CellConfig from(String[] args, Map<String, String> env, Properties sysProps) {
         Map<String, String> cli = parseCliOptions(args);
         String cellId = resolve(cli.get("cell-id"), env, sysProps, "DATASHEET_CELL_ID", "datasheet.cell.id", "local-cell");
-        String host = resolve(cli.get("host"), env, sysProps, "DATASHEET_HOST", "datasheet.host", "0.0.0.0");
-        int port = Integer.parseInt(resolve(cli.get("port"), env, sysProps, "DATASHEET_PORT", "datasheet.port", "8080"));
+        String host = resolve(cli.get("host"), env, sysProps, "DATASHEET_HOST", "datasheet.host", "127.0.0.1");
+        String rawPort = resolve(cli.get("port"), env, sysProps, "DATASHEET_PORT", "datasheet.port", "8080");
+        int port;
+        try {
+            port = Integer.parseInt(rawPort);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Invalid port value '" + rawPort + "': expected integer between 0 and 65535", e);
+        }
+        if (port < 0 || port > 65535) {
+            throw new IllegalArgumentException("Port out of range (" + port + "): expected integer between 0 and 65535");
+        }
         String explicitDataDir = resolve(
                 cli.get("data-dir"), env, sysProps, "DATASHEET_DATA_DIR", "datasheet.data.dir", null);
         Path dataDir = explicitDataDir != null
@@ -178,11 +154,19 @@ public record CellConfig(
         String jsWorkerUrl = blankToNull(resolve(null, env, sysProps, "DATASHEET_JS_WORKER_URL", "datasheet.js.worker.url", ""));
 
         boolean authEnabled = Boolean.parseBoolean(resolve(null, env, sysProps, "DATASHEET_AUTH_ENABLED", "datasheet.auth.enabled", "false"));
-        String jwtSecret = blankToNull(EnvPlaceholderResolver.resolve(env(env, "DATASHEET_JWT_SECRET")));
-        String jwtPublicKey = readEnvOrFile(env, "DATASHEET_JWT_PUBLIC_KEY", "DATASHEET_JWT_PUBLIC_KEY_FILE");
-        String jwksJson = readEnvOrFile(env, "DATASHEET_JWKS_JSON", "DATASHEET_JWKS_FILE");
-        String jwtIssuer = blankToNull(env(env, "DATASHEET_JWT_ISSUER"));
-        String jwtAudience = blankToNull(env(env, "DATASHEET_JWT_AUDIENCE"));
+        String jwtSecret = blankToNull(resolve(null, env, sysProps, "DATASHEET_JWT_SECRET", "datasheet.jwt.secret", null));
+        String jwtPublicKey = readEnvOrFile(env, sysProps,
+                "DATASHEET_JWT_PUBLIC_KEY", "datasheet.jwt.public.key",
+                "DATASHEET_JWT_PUBLIC_KEY_FILE", "datasheet.jwt.public.key.file");
+        String jwksJson = readEnvOrFile(env, sysProps,
+                "DATASHEET_JWKS_JSON", "datasheet.jwks.json",
+                "DATASHEET_JWKS_FILE", "datasheet.jwks.file");
+        String jwtIssuer = blankToNull(resolve(null, env, sysProps, "DATASHEET_JWT_ISSUER", "datasheet.jwt.issuer", null));
+        String jwtAudience = blankToNull(resolve(null, env, sysProps, "DATASHEET_JWT_AUDIENCE", "datasheet.jwt.audience", null));
+        String corsOrigins = blankToNull(resolve(cli.get("cors-origins"), env, sysProps,
+                "DATASHEET_CORS_ORIGINS", "datasheet.cors.origins", null));
+        String workerSecret = blankToNull(resolve(null, env, sysProps,
+                "DATASHEET_WORKER_SECRET", "datasheet.worker.secret", null));
         String cliApp = cli.get("app") != null ? cli.get("app") : cli.get("standalone-app");
         String rawStandaloneApp = resolve(
                 cliApp, env, sysProps, "DATASHEET_STANDALONE_APP", "datasheet.standalone.app", null);
@@ -203,7 +187,9 @@ public record CellConfig(
                 jwksJson,
                 jwtIssuer,
                 jwtAudience,
-                blankToNull(standaloneAppId));
+                blankToNull(standaloneAppId),
+                corsOrigins,
+                workerSecret);
     }
 
     public static Path resolveSeedDir(String[] args, Map<String, String> env, Properties sysProps) {
@@ -224,8 +210,8 @@ public record CellConfig(
     }
 
     public String selfBaseUrl() {
-        String displayHost = "0.0.0.0".equals(host) ? "localhost" : host;
-        return "http://" + displayHost + ":" + port;
+        String displayHost = "0.0.0.0".equals(host) || "::".equals(host) ? "localhost" : host;
+        return UrlPathSupport.formatHttpUrl(displayHost, port);
     }
 
     private static Path resolveDefaultDataDir(Map<String, String> env, Properties sysProps) {
@@ -252,8 +238,11 @@ public record CellConfig(
     }
 
     private static String sanitizeDirName(String raw) {
-        String cleaned = raw.trim().replaceAll("[^A-Za-z0-9._-]+", "-");
-        return cleaned.isEmpty() ? "app" : cleaned;
+        String cleaned = raw == null ? "" : raw.trim().replaceAll("[^A-Za-z0-9._-]+", "-");
+        if (cleaned.isEmpty() || ".".equals(cleaned) || "..".equals(cleaned)) {
+            return "app";
+        }
+        return cleaned;
     }
 
     private static Map<String, String> parseCliOptions(String[] args) {
@@ -286,10 +275,17 @@ public record CellConfig(
                 continue;
             }
             String key = body.toLowerCase(Locale.ROOT);
-            if (("cell-id".equals(key) || "host".equals(key) || "port".equals(key)
+            if ("cell-id".equals(key) || "host".equals(key) || "port".equals(key)
                     || "data-dir".equals(key) || "seed-dir".equals(key) || "bootstrap".equals(key)
-                    || "app".equals(key) || "standalone-app".equals(key) || "deploy-app".equals(key))
-                    && i + 1 < args.length) {
+                    || "app".equals(key) || "standalone-app".equals(key) || "deploy-app".equals(key)
+                    || "cors-origins".equals(key)) {
+                if (i + 1 >= args.length) {
+                    throw new IllegalArgumentException("Missing value for option --" + key);
+                }
+                String next = args[i + 1];
+                if (next != null && next.startsWith("--") && !"bootstrap".equals(key)) {
+                    throw new IllegalArgumentException("Missing value for option --" + key + " (got flag '" + next + "')");
+                }
                 opts.put(key, args[++i]);
             }
         }
@@ -322,24 +318,27 @@ public record CellConfig(
         return defaultValue;
     }
 
-    private static String readEnvOrFile(Map<String, String> env, String valueKey, String fileKey) {
-        String direct = blankToNull(EnvPlaceholderResolver.resolve(env(env, valueKey)));
+    private static String readEnvOrFile(
+            Map<String, String> env,
+            Properties sysProps,
+            String valueEnvKey,
+            String valuePropKey,
+            String fileEnvKey,
+            String filePropKey) {
+        String direct = blankToNull(resolve(null, env, sysProps, valueEnvKey, valuePropKey, null));
         if (direct != null) {
             return direct;
         }
-        String filePath = blankToNull(env(env, fileKey));
+        String filePath = blankToNull(resolve(null, env, sysProps, fileEnvKey, filePropKey, null));
         if (filePath != null) {
+            Path path = Path.of(filePath);
             try {
-                return Files.readString(Path.of(filePath));
-            } catch (Exception ignored) {
+                return Files.readString(path);
+            } catch (IOException e) {
+                throw new IllegalArgumentException("Failed to read " + fileEnvKey + " file '" + path + "': " + e.getMessage(), e);
             }
         }
         return null;
-    }
-
-    private static String env(Map<String, String> env, String key) {
-        String val = env == null ? null : env.get(key);
-        return (val == null || val.isBlank()) ? "" : val;
     }
 
     private static String blankToNull(String val) {

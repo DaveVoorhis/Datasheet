@@ -68,6 +68,7 @@ import org.reldb.datasheet.cell.engine.stream.GridEventBus;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 import org.reldb.datasheet.cell.engine.tx.TxBranchManager;
 import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
+import org.reldb.datasheet.cell.engine.util.UrlPathSupport;
 import org.reldb.datasheet.cell.sdk.SdkVersion;
 
 import java.nio.file.Path;
@@ -195,6 +196,7 @@ public class CellEngineServer implements AutoCloseable {
     private final EarlyStartupHttpHost earlyHost;
     private final StartupProgress startupProgress;
     private HttpServer httpServer;
+    private CellRouter cellRouter;
     @Getter
     private int actualPort;
     @Getter
@@ -221,167 +223,187 @@ public class CellEngineServer implements AutoCloseable {
         } else {
             this.vertx = Vertx.vertx();
         }
-        this.frontendSessionTracker = new FrontendSessionTracker(vertx);
-        this.eventBus = new GridEventBus(config.cellId());
-        this.iamService = new IamService(config);
-        this.catalog = new DatasourceCatalog();
-        this.restCatalog = new RestDatasourceCatalog();
-        this.externalDsCatalog = new ExternalDsCatalog();
-        this.derivedCatalog = new DerivedDatasourceCatalog();
-        this.programmaticCatalog = new ProgrammaticDatasourceCatalog();
-        this.fileCatalog = new FileDatasourceCatalog();
-        this.formCatalog = new FormCatalog();
-        this.formService = new FormService(formCatalog);
-        this.applicationCatalog = new ApplicationCatalog();
-        this.applicationService = new ApplicationService(config.cellId(), applicationCatalog, formCatalog);
-        this.reportCatalog = new ReportCatalog();
-        this.reportService = new ReportService(config.cellId(), reportCatalog);
-        this.applicationService.setReportCatalog(reportCatalog);
-        this.formService.setOnFormRenamed(applicationService::renameFormReferences);
-        this.formService.setBeforeFormDelete(applicationService::handleFormDeletion);
-        this.reportService.setOnReportRenamed(applicationService::renameReportReferences);
-        this.reportService.setOnReportDeleted(applicationService::handleReportDeletion);
-        this.hookRegistry = new HookRegistry();
-        this.lookupRegistry = new LookupRegistry();
-        this.introspector = new SchemaIntrospector(catalog, hookRegistry);
-        this.dataService = new JdbcDataService(catalog, introspector);
-        this.sqlSessionManager = new SqlSessionManager(catalog);
-        this.sqlSessionManager.setIamService(iamService);
-        this.sqlSessionManager.setEventBus(eventBus);
-        this.migrationService = new LiquibaseMigrationService(
-                catalog,
-                introspector,
-                config.dataDir().toAbsolutePath().normalize().resolve("datasheets").resolve("default").resolve("migrations"));
-        this.dataService.setMigrationService(migrationService);
-        this.txBranchManager = new TxBranchManager(catalog);
-        this.restDataService = new RestDataService(restCatalog, hookRegistry);
-        this.gitManager = new GitRepositoryManager();
-        this.gitArtifactService = new GitArtifactService(config.dataDir(), gitManager);
-        this.workerPool = new WorkerPoolRegistry(
-                config.workerBaseUrl(), config.pythonWorkerBaseUrl(), config.jsWorkerBaseUrl());
-        this.cellRegistry = new CellRegistry();
-        this.externalDsDataService = new ExternalDsDataService(externalDsCatalog, cellRegistry, hookRegistry);
+        try {
+            this.frontendSessionTracker = new FrontendSessionTracker(vertx);
+            this.eventBus = new GridEventBus(config.cellId());
+            this.iamService = new IamService(config);
+            this.catalog = new DatasourceCatalog();
+            this.restCatalog = new RestDatasourceCatalog();
+            this.externalDsCatalog = new ExternalDsCatalog();
+            this.derivedCatalog = new DerivedDatasourceCatalog();
+            this.programmaticCatalog = new ProgrammaticDatasourceCatalog();
+            this.fileCatalog = new FileDatasourceCatalog();
+            this.formCatalog = new FormCatalog();
+            this.formService = new FormService(formCatalog);
+            this.applicationCatalog = new ApplicationCatalog();
+            this.applicationService = new ApplicationService(config.cellId(), applicationCatalog, formCatalog);
+            this.reportCatalog = new ReportCatalog();
+            this.reportService = new ReportService(config.cellId(), reportCatalog);
+            this.applicationService.setReportCatalog(reportCatalog);
+            this.formService.setOnFormRenamed(applicationService::renameFormReferences);
+            this.formService.setBeforeFormDelete(applicationService::handleFormDeletion);
+            this.reportService.setOnReportRenamed(applicationService::renameReportReferences);
+            this.reportService.setOnReportDeleted(applicationService::handleReportDeletion);
+            this.hookRegistry = new HookRegistry();
+            this.lookupRegistry = new LookupRegistry();
+            this.introspector = new SchemaIntrospector(catalog, hookRegistry);
+            this.dataService = new JdbcDataService(catalog, introspector);
+            this.sqlSessionManager = new SqlSessionManager(catalog);
+            this.sqlSessionManager.setIamService(iamService);
+            this.sqlSessionManager.setEventBus(eventBus);
+            this.migrationService = new LiquibaseMigrationService(
+                    catalog,
+                    introspector,
+                    config.dataDir().toAbsolutePath().normalize().resolve("datasheets").resolve("default").resolve("migrations"));
+            this.dataService.setMigrationService(migrationService);
+            this.txBranchManager = new TxBranchManager(catalog);
+            this.restDataService = new RestDataService(restCatalog, hookRegistry);
+            this.gitManager = new GitRepositoryManager();
+            this.gitArtifactService = new GitArtifactService(config.dataDir(), gitManager);
+            this.workerPool = new WorkerPoolRegistry(
+                    config.workerBaseUrl(), config.pythonWorkerBaseUrl(), config.jsWorkerBaseUrl());
+            this.cellRegistry = new CellRegistry();
+            this.externalDsDataService = new ExternalDsDataService(externalDsCatalog, cellRegistry, hookRegistry);
 
-        this.providerRegistry = new DataProviderRegistry();
-        this.derivedDataService = new DerivedDataService(
-                derivedCatalog, providerRegistry, hookRegistry,
-                config.dataDir().toAbsolutePath().normalize().resolve("datasheets").resolve("default").resolve("derived"));
+            this.providerRegistry = new DataProviderRegistry();
+            this.derivedDataService = new DerivedDataService(
+                    derivedCatalog, providerRegistry, hookRegistry,
+                    config.dataDir().toAbsolutePath().normalize().resolve("datasheets").resolve("default").resolve("derived"));
+            this.derivedDataService.setIamService(iamService);
 
-        providerRegistry.register(new DerivedGridDataProvider(derivedCatalog, derivedDataService));
-        providerRegistry.register(new JdbcGridDataProvider(catalog, introspector, dataService));
-        providerRegistry.register(new GitGridDataProvider(gitManager));
-        providerRegistry.register(new RestGridDataProvider(restCatalog, restDataService));
-        providerRegistry.register(new DsGridDataProvider(externalDsCatalog, externalDsDataService));
+            providerRegistry.register(new DerivedGridDataProvider(derivedCatalog, derivedDataService));
+            providerRegistry.register(new JdbcGridDataProvider(catalog, introspector, dataService));
+            providerRegistry.register(new GitGridDataProvider(gitManager));
+            providerRegistry.register(new RestGridDataProvider(restCatalog, restDataService));
+            providerRegistry.register(new DsGridDataProvider(externalDsCatalog, externalDsDataService));
 
-        this.exposedResourceService = new ExposedResourceService(providerRegistry);
-        this.exposedResourceService.setIamService(iamService);
+            this.exposedResourceService = new ExposedResourceService(providerRegistry);
+            this.exposedResourceService.setIamService(iamService);
 
-        this.logicExecutor = new CompositeLogicExecutor(runtimeMode, workerPool, gitArtifactService);
-        this.typeService = new DatasheetTypeService(config.cellId(), logicExecutor, cellRegistry);
-        this.dataService.setTypeService(typeService);
-        this.migrationService.setTypeService(typeService);
-        this.exposedResourceService.setTypeService(typeService);
-        this.programmaticDataService = new ProgrammaticDataService(programmaticCatalog, logicExecutor, hookRegistry);
-        providerRegistry.register(new ProgrammaticGridDataProvider(programmaticCatalog, programmaticDataService));
-        this.fileDataService = new FileDataService(fileCatalog, hookRegistry);
-        providerRegistry.register(new FileGridDataProvider(fileCatalog, fileDataService));
-        providerRegistry.register(new FormGridDataProvider(formService));
-        providerRegistry.register(new ApplicationGridDataProvider(applicationService));
-        this.reportService.setProviderRegistry(providerRegistry);
-        providerRegistry.register(new ReportGridDataProvider(reportService));
-        this.reportExecutionEngine = new ReportExecutionEngine(providerRegistry, derivedCatalog, derivedDataService);
-        this.reportExecutionEngine.setIamService(iamService);
-        this.reportExportService = new ReportExportService(reportExecutionEngine);
-        this.peerClient = new PeerCellClient(cellRegistry, config.cellId(), restDataService);
-        this.mutationService = new GuardedMutationService(
-                config.cellId(), providerRegistry, dataService, hookRegistry, logicExecutor, peerClient, externalDsDataService);
-        this.mutationService.setEventBus(eventBus);
-        this.mutationService.setTypeService(typeService);
-        this.typeService.setMutationService(mutationService);
-        this.programmaticDataService.setMutationService(mutationService);
-        this.lookupService = new LookupService(lookupRegistry, providerRegistry, logicExecutor, mutationService);
-        this.formCodeBehindService = new FormCodeBehindService(
-                formService, logicExecutor, mutationService, gitManager, gitArtifactService, iamService);
-        this.formViewWriteService = new FormViewWriteService(
-                formService, formCodeBehindService, derivedCatalog, derivedDataService,
-                providerRegistry, mutationService, lookupService, iamService);
-        this.subformQueryService = new SubformQueryService(
-                formService, formViewWriteService, derivedCatalog, derivedDataService,
-                providerRegistry, lookupService, iamService);
-        this.subformQueryService.setTypeService(typeService);
+            CompositeLogicExecutor compositeExecutor = new CompositeLogicExecutor(runtimeMode, workerPool, gitArtifactService);
+            compositeExecutor.setWorkerSecret(config.workerSecret());
+            this.logicExecutor = compositeExecutor;
+            this.typeService = new DatasheetTypeService(config.cellId(), logicExecutor, cellRegistry);
+            this.dataService.setTypeService(typeService);
+            this.migrationService.setTypeService(typeService);
+            this.exposedResourceService.setTypeService(typeService);
+            this.programmaticDataService = new ProgrammaticDataService(programmaticCatalog, logicExecutor, hookRegistry);
+            providerRegistry.register(new ProgrammaticGridDataProvider(programmaticCatalog, programmaticDataService));
+            this.fileDataService = new FileDataService(fileCatalog, hookRegistry);
+            providerRegistry.register(new FileGridDataProvider(fileCatalog, fileDataService));
+            providerRegistry.register(new FormGridDataProvider(formService));
+            providerRegistry.register(new ApplicationGridDataProvider(applicationService));
+            this.reportService.setProviderRegistry(providerRegistry);
+            providerRegistry.register(new ReportGridDataProvider(reportService));
+            this.reportExecutionEngine = new ReportExecutionEngine(providerRegistry, derivedDataService);
+            this.reportExecutionEngine.setIamService(iamService);
+            this.reportExportService = new ReportExportService(reportExecutionEngine);
+            this.peerClient = new PeerCellClient(cellRegistry, config.cellId(), restDataService);
+            this.mutationService = new GuardedMutationService(
+                    config.cellId(), providerRegistry, dataService, hookRegistry, logicExecutor, peerClient, externalDsDataService);
+            this.mutationService.setEventBus(eventBus);
+            this.mutationService.setTypeService(typeService);
+            this.typeService.setMutationService(mutationService);
+            this.programmaticDataService.setMutationService(mutationService);
+            this.lookupService = new LookupService(lookupRegistry, providerRegistry, logicExecutor, mutationService);
+            this.lookupService.setIamService(iamService);
+            this.formCodeBehindService = new FormCodeBehindService(
+                    formService, logicExecutor, mutationService, gitManager, gitArtifactService, iamService);
+            this.formViewWriteService = new FormViewWriteService(
+                    formService, formCodeBehindService, derivedCatalog, derivedDataService,
+                    providerRegistry, mutationService, lookupService, iamService);
+            this.subformQueryService = new SubformQueryService(
+                    formService, formViewWriteService, derivedCatalog, derivedDataService,
+                    providerRegistry, lookupService, iamService);
+            this.subformQueryService.setTypeService(typeService);
 
-        this.endpointRegistry = new EndpointRegistry();
-        SqlTemplateExecutor sqlTemplateExecutor = new SqlTemplateExecutor(dataService);
-        this.endpointDispatcher = new EndpointDispatcher(
-                endpointRegistry, logicExecutor, sqlTemplateExecutor, providerRegistry, mutationService);
-        this.endpointDispatcher.setIamService(iamService);
-        this.peerClient.setLocalEndpointDispatcher(this.endpointDispatcher);
-        this.manifestLoader = new GitEndpointManifestLoader(gitManager, endpointRegistry, runtimeMode);
-        this.txCoordinator = new TransactionCoordinator(config.cellId());
-        this.txCoordinator.setPeerClient(peerClient);
-        this.txCoordinator.setBranchManager(txBranchManager);
-        this.txCoordinator.setEventBus(eventBus);
+            this.endpointRegistry = new EndpointRegistry();
+            SqlTemplateExecutor sqlTemplateExecutor = new SqlTemplateExecutor(dataService);
+            this.endpointDispatcher = new EndpointDispatcher(
+                    endpointRegistry, logicExecutor, sqlTemplateExecutor, providerRegistry, mutationService);
+            this.endpointDispatcher.setIamService(iamService);
+            this.peerClient.setLocalEndpointDispatcher(this.endpointDispatcher);
+            this.manifestLoader = new GitEndpointManifestLoader(gitManager, endpointRegistry, runtimeMode);
+            this.txCoordinator = new TransactionCoordinator(config.cellId());
+            this.txCoordinator.setPeerClient(peerClient);
+            this.txCoordinator.setBranchManager(txBranchManager);
+            this.txCoordinator.setEventBus(eventBus);
 
-        this.dataService.setTxBranchManager(txBranchManager);
-        this.dataService.setTransactionCoordinator(txCoordinator);
-        this.externalDsDataService.setTransactionCoordinator(txCoordinator);
-        this.peerClient.setTransactionCoordinator(txCoordinator);
+            this.dataService.setTxBranchManager(txBranchManager);
+            this.dataService.setTransactionCoordinator(txCoordinator);
+            this.externalDsDataService.setTransactionCoordinator(txCoordinator);
+            this.peerClient.setTransactionCoordinator(txCoordinator);
 
-        this.datasheetManager = new DatasheetManager(
-                config, catalog, restCatalog, externalDsCatalog, derivedCatalog, derivedDataService,
-                dataService, gitManager, hookRegistry, endpointRegistry, manifestLoader,
-                exposedResourceService, cellRegistry);
-        this.datasheetManager.setLookupRegistry(lookupRegistry);
-        this.datasheetManager.setMigrationService(migrationService);
-        this.datasheetManager.setProgrammaticCatalog(programmaticCatalog);
-        this.datasheetManager.setProgrammaticDataService(programmaticDataService);
-        this.datasheetManager.setFileCatalog(fileCatalog);
-        this.datasheetManager.setFileDataService(fileDataService);
-        this.datasheetManager.setFormCatalog(formCatalog);
-        this.datasheetManager.setFormService(formService);
-        this.datasheetManager.setApplicationCatalog(applicationCatalog);
-        this.datasheetManager.setApplicationService(applicationService);
-        this.datasheetManager.setReportCatalog(reportCatalog);
-        this.datasheetManager.setReportService(reportService);
-        this.datasheetManager.setTypeService(typeService);
-        this.applicationPackageService = new ApplicationPackageService(
-                config, datasheetManager, applicationCatalog, applicationService, formService);
-        this.applicationPackageService.setReportService(reportService);
-        SystemGridDataProvider sysProvider = new SystemGridDataProvider(
-                config, catalog, restCatalog, externalDsCatalog, derivedCatalog, introspector,
-                restDataService, exposedResourceService, gitManager, hookRegistry,
-                logicExecutor, endpointRegistry, cellRegistry, txCoordinator, datasheetManager);
-        sysProvider.setProgrammaticCatalog(programmaticCatalog);
-        sysProvider.setProgrammaticDataService(programmaticDataService);
-        sysProvider.setFileCatalog(fileCatalog);
-        sysProvider.setFileDataService(fileDataService);
-        sysProvider.setFormCatalog(formCatalog);
-        sysProvider.setApplicationCatalog(applicationCatalog);
-        sysProvider.setReportCatalog(reportCatalog);
-        sysProvider.setTypeService(typeService);
-        this.providerRegistry.register(sysProvider);
-        this.mcpService = new McpServerService(
-                config, catalog, restCatalog, externalDsCatalog, derivedCatalog, introspector,
-                dataService, restDataService, externalDsDataService, derivedDataService, exposedResourceService,
-                providerRegistry, gitManager, hookRegistry, logicExecutor, mutationService,
-                endpointRegistry, endpointDispatcher, manifestLoader, cellRegistry, datasheetManager);
-        this.mcpService.setIamService(iamService);
-        this.mcpService.setArtifactService(gitArtifactService);
-        this.mcpService.setWorkerPool(workerPool);
-        this.mcpService.setTxCoordinator(txCoordinator);
-        this.mcpService.setMigrationService(migrationService);
-        this.mcpService.setLookupRegistry(lookupRegistry);
-        this.mcpService.setLookupService(lookupService);
-        this.mcpService.setProgrammaticServices(programmaticCatalog, programmaticDataService);
-        this.mcpService.setFileServices(fileCatalog, fileDataService);
-        this.mcpService.setTypeService(typeService);
-        this.mcpService.setFormService(formService);
-        this.mcpService.setApplicationService(applicationService);
-        this.mcpService.setApplicationPackageService(applicationPackageService);
-        this.mcpService.setReportServices(reportService, reportExportService);
-        this.mcpService.setFormCodeBehindService(formCodeBehindService);
-        this.mcpService.setFormViewWriteService(formViewWriteService);
-        this.mcpService.setSubformQueryService(subformQueryService);
+            this.datasheetManager = new DatasheetManager(
+                    config, catalog, restCatalog, externalDsCatalog, derivedCatalog, derivedDataService,
+                    dataService, gitManager, hookRegistry, endpointRegistry, manifestLoader,
+                    exposedResourceService, cellRegistry);
+            this.datasheetManager.setLookupRegistry(lookupRegistry);
+            this.datasheetManager.setMigrationService(migrationService);
+            this.datasheetManager.setProgrammaticCatalog(programmaticCatalog);
+            this.datasheetManager.setProgrammaticDataService(programmaticDataService);
+            this.datasheetManager.setFileCatalog(fileCatalog);
+            this.datasheetManager.setFileDataService(fileDataService);
+            this.datasheetManager.setFormCatalog(formCatalog);
+            this.datasheetManager.setFormService(formService);
+            this.datasheetManager.setApplicationCatalog(applicationCatalog);
+            this.datasheetManager.setApplicationService(applicationService);
+            this.datasheetManager.setReportCatalog(reportCatalog);
+            this.datasheetManager.setReportService(reportService);
+            this.datasheetManager.setTypeService(typeService);
+            this.applicationPackageService = new ApplicationPackageService(
+                    config, datasheetManager, applicationCatalog, applicationService, formService);
+            this.applicationPackageService.setReportService(reportService);
+            SystemGridDataProvider sysProvider = new SystemGridDataProvider(
+                    config, catalog, restCatalog, externalDsCatalog, derivedCatalog, introspector,
+                    restDataService, exposedResourceService, gitManager, hookRegistry,
+                    logicExecutor, endpointRegistry, cellRegistry, txCoordinator, datasheetManager);
+            sysProvider.setProgrammaticCatalog(programmaticCatalog);
+            sysProvider.setProgrammaticDataService(programmaticDataService);
+            sysProvider.setFileCatalog(fileCatalog);
+            sysProvider.setFileDataService(fileDataService);
+            sysProvider.setFormCatalog(formCatalog);
+            sysProvider.setApplicationCatalog(applicationCatalog);
+            sysProvider.setReportCatalog(reportCatalog);
+            sysProvider.setTypeService(typeService);
+            this.providerRegistry.register(sysProvider);
+            this.mcpService = new McpServerService(
+                    config, catalog, restCatalog, externalDsCatalog, derivedCatalog, introspector,
+                    dataService, restDataService, externalDsDataService, derivedDataService, exposedResourceService,
+                    providerRegistry, gitManager, hookRegistry, logicExecutor, mutationService,
+                    endpointRegistry, endpointDispatcher, manifestLoader, cellRegistry, datasheetManager);
+            this.mcpService.setIamService(iamService);
+            this.mcpService.setArtifactService(gitArtifactService);
+            this.mcpService.setWorkerPool(workerPool);
+            this.mcpService.setTxCoordinator(txCoordinator);
+            this.mcpService.setMigrationService(migrationService);
+            this.mcpService.setLookupRegistry(lookupRegistry);
+            this.mcpService.setLookupService(lookupService);
+            this.mcpService.setProgrammaticServices(programmaticCatalog, programmaticDataService);
+            this.mcpService.setFileServices(fileCatalog, fileDataService);
+            this.mcpService.setTypeService(typeService);
+            this.mcpService.setFormService(formService);
+            this.mcpService.setApplicationService(applicationService);
+            this.mcpService.setApplicationPackageService(applicationPackageService);
+            this.mcpService.setReportServices(reportService, reportExportService);
+            this.mcpService.setFormCodeBehindService(formCodeBehindService);
+            this.mcpService.setFormViewWriteService(formViewWriteService);
+            this.mcpService.setSubformQueryService(subformQueryService);
+        } catch (Throwable t) {
+            try {
+                if (this.httpServer != null) {
+                    this.httpServer.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                }
+            } catch (Throwable suppressed) {
+                t.addSuppressed(suppressed);
+            }
+            try {
+                this.vertx.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+            } catch (Throwable suppressed) {
+                t.addSuppressed(suppressed);
+            }
+            throw t;
+        }
     }
 
     public void setOnAllFrontendsClosed(Runnable onAllFrontendsClosed) {
@@ -389,7 +411,9 @@ public class CellEngineServer implements AutoCloseable {
     }
 
     public void start() throws Exception {
-        String runtimeMode = config.workerBaseUrl() == null ? "jvm-inprocess" : "jvm-container";
+        String runtimeMode = (config.workerBaseUrl() == null || config.workerBaseUrl().isBlank())
+                ? "jvm-inprocess"
+                : "jvm-container";
         if (startupProgress != null) {
             startupProgress.update(StartupProgress.Phase.LOADING_WORKSPACE, "Loading datasheet workspace…");
         }
@@ -416,7 +440,7 @@ public class CellEngineServer implements AutoCloseable {
             startupProgress.update(StartupProgress.Phase.STARTING_HTTP, "Starting API and web interface…");
         }
 
-        CellRouter cellRouter = new CellRouter(
+        this.cellRouter = new CellRouter(
                 config, catalog, restCatalog, externalDsCatalog, derivedCatalog, introspector,
                 dataService, restDataService, externalDsDataService, derivedDataService, exposedResourceService,
                 providerRegistry, gitManager, hookRegistry, logicExecutor, mutationService,
@@ -468,7 +492,7 @@ public class CellEngineServer implements AutoCloseable {
             this.actualPort = httpServer.actualPort();
 
             String displayHost = "0.0.0.0".equals(config.host()) ? "localhost" : config.host();
-            this.selfUrl = "http://" + displayHost + ":" + actualPort;
+            this.selfUrl = UrlPathSupport.formatHttpUrl(displayHost, actualPort);
             cellRegistry.register(config.cellId(), selfUrl);
             restDataService.setSelfBaseUrl(selfUrl);
             if (logicExecutor instanceof CompositeLogicExecutor composite) {
@@ -512,6 +536,9 @@ public class CellEngineServer implements AutoCloseable {
         for (String className : new String[] {
                 "io.netty.channel.group.ChannelMatchers",
                 "io.netty.channel.group.DefaultChannelGroupFuture",
+                "io.vertx.core.http.impl.HttpServerImpl",
+                "io.vertx.core.net.impl.NetServerImpl",
+                "io.vertx.core.impl.CloseFuture",
                 "ch.qos.logback.classic.spi.ThrowableProxy",
                 "ch.qos.logback.classic.spi.ThrowableProxyUtil",
                 "ch.qos.logback.classic.spi.StackTraceElementProxy"
@@ -520,19 +547,6 @@ public class CellEngineServer implements AutoCloseable {
                 Class.forName(className, true, CellEngineServer.class.getClassLoader());
             } catch (Throwable ignored) {
             }
-        }
-        try {
-            Vertx probe = Vertx.vertx();
-            try {
-                HttpServer s = probe.createHttpServer()
-                        .requestHandler(req -> req.response().end())
-                        .listen(0, "127.0.0.1")
-                        .toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
-                s.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
-            } finally {
-                probe.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
-            }
-        } catch (Throwable ignored) {
         }
     }
 
@@ -555,42 +569,39 @@ public class CellEngineServer implements AutoCloseable {
         } catch (Throwable e) {
             log.warn("Error closing HTTP server", e);
         }
+        closeQuietly("cell router", cellRouter);
         try {
             vertx.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
         } catch (Throwable e) {
             log.warn("Error closing Vert.x instance", e);
         }
+        closeQuietly("transaction coordinator", txCoordinator);
+        closeQuietly("peer client", peerClient);
+        closeQuietly("type service", typeService);
+        if (restDataService instanceof AutoCloseable c) {
+            closeQuietly("REST data service", c);
+        }
+        if (externalDsDataService instanceof AutoCloseable c) {
+            closeQuietly("external ds data service", c);
+        }
         if (logicExecutor instanceof AutoCloseable closeable) {
-            try {
-                closeable.close();
-            } catch (Throwable e) {
-                log.warn("Error closing logic executor on shutdown", e);
-            }
+            closeQuietly("logic executor", closeable);
+        }
+        closeQuietly("transaction branches", txBranchManager);
+        closeQuietly("derived datasources", derivedDataService);
+        closeQuietly("Git repositories", gitManager);
+        closeQuietly("interactive SQL sessions", sqlSessionManager);
+        closeQuietly("SQL datasources", catalog);
+    }
+
+    private static void closeQuietly(String label, AutoCloseable resource) {
+        if (resource == null) {
+            return;
         }
         try {
-            txBranchManager.close();
+            resource.close();
         } catch (Throwable e) {
-            log.warn("Error closing transaction branches on shutdown", e);
-        }
-        try {
-            derivedDataService.close();
-        } catch (Throwable e) {
-            log.warn("Error closing derived datasources on shutdown", e);
-        }
-        try {
-            gitManager.close();
-        } catch (Throwable e) {
-            log.warn("Error closing Git repositories on shutdown", e);
-        }
-        try {
-            sqlSessionManager.close();
-        } catch (Throwable e) {
-            log.warn("Error closing interactive SQL sessions on shutdown", e);
-        }
-        try {
-            catalog.close();
-        } catch (Throwable e) {
-            log.warn("Error closing SQL datasources on shutdown", e);
+            log.warn("Error closing {} on shutdown", label, e);
         }
     }
 }

@@ -1138,6 +1138,9 @@ export async function renderSidebar(info) {
         }));
     }
 
+    // 6.5. Live Code Workspace
+    renderCodeSection(info);
+
     // 7. Active Cell Logic Hooks
     els.hooksList.innerHTML = "";
     const sortedHooks = [...(info.hooks || [])].sort((a, b) => {
@@ -1199,6 +1202,58 @@ export async function renderSidebar(info) {
     highlightActiveNav(false);
     if (typeof appActions.renderLocationDatalist === "function") {
         appActions.renderLocationDatalist(info);
+    }
+}
+
+export function renderCodeSection(info) {
+    const ws = info?.codeWorkspace || state.codeWorkspace || null;
+    if (ws) {
+        state.codeWorkspace = ws;
+    }
+    if (els.codeStatusPill) {
+        if (!ws) {
+            els.codeStatusPill.textContent = "—";
+            els.codeStatusPill.className = "code-status-pill is-idle";
+        } else {
+            const errCount = Number(ws.errorCount || 0);
+            if (errCount > 0 || ws.status === "ERROR") {
+                els.codeStatusPill.textContent = `${errCount || 1} error${errCount === 1 ? "" : "s"}`;
+                els.codeStatusPill.className = "code-status-pill is-error";
+                els.codeStatusPill.title = "Code workspace has build or syntax errors — click Edit to inspect";
+            } else {
+                const compCount = Number(ws.componentCount ?? (ws.components || []).length);
+                els.codeStatusPill.textContent = compCount > 0 ? "OK" : "Idle";
+                els.codeStatusPill.className = compCount > 0 ? "code-status-pill is-ok" : "code-status-pill is-idle";
+                els.codeStatusPill.title = `${compCount} live component(s) in code/`;
+            }
+        }
+    }
+    if (!els.codeNav) return;
+    els.codeNav.innerHTML = "";
+    const comps = Array.isArray(ws?.components) ? ws.components : [];
+    if (comps.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "nav-empty";
+        empty.textContent = "No live code files yet";
+        els.codeNav.appendChild(empty);
+        return;
+    }
+    const sorted = [...comps].sort((a, b) =>
+        String(a.kind || "").localeCompare(String(b.kind || ""))
+        || String(a.pluginName || "").localeCompare(String(b.pluginName || "")));
+    for (const comp of sorted) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "nav-item";
+        btn.dataset.navKey = `code:${comp.pluginName || comp.relativePath}`;
+        btn.dataset.codePath = comp.relativePath || "";
+        const langTag = comp.language === "python" ? "PY" : (comp.language === "js" ? "JS" : "JAVA");
+        btn.title = `${comp.kind || "CODE"} · ${comp.relativePath || ""}`;
+        btn.innerHTML = `<span class="nav-item-text">${escapeHtml(comp.pluginName || comp.relativePath)}</span><span class="nav-item-badges"><span class="col-type">${escapeHtml(langTag)}</span></span>`;
+        btn.addEventListener("click", () => {
+            appActions.openCodeWorkbench?.({ filePath: comp.relativePath || null, pluginName: comp.pluginName || null });
+        });
+        els.codeNav.appendChild(btn);
     }
 }
 
@@ -1326,6 +1381,18 @@ export function wireSidebarEvents() {
     });
     syncTreeSectionsVisibility();
     syncSystemDatasourcesVisibility();
+    if (els.openCodeWorkbenchBtn) {
+        els.openCodeWorkbenchBtn.addEventListener("click", () => appActions.openCodeWorkbench?.({}));
+    }
+    if (els.openCodeIdeBtn) {
+        els.openCodeIdeBtn.addEventListener("click", () => appActions.openIdeForWorkspace?.("reveal"));
+    }
+    if (els.newCodeBtn) {
+        els.newCodeBtn.addEventListener("click", () => appActions.openCodeWorkbench?.({ scaffold: { kind: "HOOK", language: "java" } }));
+    }
+    if (els.addHookBtn) {
+        els.addHookBtn.addEventListener("click", () => appActions.openCodeWorkbench?.({ scaffold: { kind: "HOOK", language: "java" } }));
+    }
     // Sidebar collapse toggle, drag resizer & initial width sync
     if (els.sidebarToggleBtn) {
         els.sidebarToggleBtn.addEventListener("click", () => {

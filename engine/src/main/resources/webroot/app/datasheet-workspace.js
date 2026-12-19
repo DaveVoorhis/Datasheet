@@ -36,6 +36,10 @@ export function renderDatasheetModalList() {
     const active = info.activeDatasheet || {};
     if (els.dsWsEditName) els.dsWsEditName.value = active.name || active.id || "";
     if (els.dsWsEditDesc) els.dsWsEditDesc.value = active.description || "";
+    if (els.dsWsEditCodeDir) {
+        els.dsWsEditCodeDir.value = active.customCodeDir || "";
+        els.dsWsEditCodeDir.placeholder = active.codeDir || "<dataDir>/datasheets/<id>/code";
+    }
 
     els.dsWsList.innerHTML = "";
     const list = info.datasheets || [];
@@ -125,6 +129,7 @@ export async function openDatasheetModal(initialTab = "workspaces") {
     if (els.dsWsCreateName) els.dsWsCreateName.value = "";
     if (els.dsWsCreateDesc) els.dsWsCreateDesc.value = "";
     if (els.dsWsCreateDir) els.dsWsCreateDir.value = "";
+    if (els.dsWsCreateCodeDir) els.dsWsCreateCodeDir.value = "";
     if (els.dsWsCloneActive) els.dsWsCloneActive.checked = false;
     if (els.dsWsImportOverwrite) els.dsWsImportOverwrite.checked = false;
     renderDatasheetModalList();
@@ -170,6 +175,7 @@ export async function submitCreateDatasheet() {
     const name = (els.dsWsCreateName?.value || "").trim() || null;
     const description = (els.dsWsCreateDesc?.value || "").trim() || null;
     const dataDir = (els.dsWsCreateDir?.value || "").trim() || null;
+    const codeDir = (els.dsWsCreateCodeDir?.value || "").trim() || null;
     const cloneActive = Boolean(els.dsWsCloneActive?.checked);
 
     setDsWsError("");
@@ -180,6 +186,7 @@ export async function submitCreateDatasheet() {
 
     const payload = { id, name, description, cloneActive, activate: true };
     if (dataDir) payload.dataDir = dataDir;
+    if (codeDir) payload.codeDir = codeDir;
 
     const res = await apiJson("/api/v1/datasheets", {
         method: "POST",
@@ -203,14 +210,20 @@ export async function submitUpdateDatasheetMeta() {
     const activeId = state.cellInfo?.activeDatasheet?.id || "default";
     const name = (els.dsWsEditName?.value || "").trim();
     const description = els.dsWsEditDesc?.value ?? "";
+    const codeDirVal = els.dsWsEditCodeDir ? els.dsWsEditCodeDir.value.trim() : null;
+    const prevCustomCodeDir = (state.cellInfo?.activeDatasheet?.customCodeDir || "").trim();
     setDsWsError("");
     if (!name) {
         setDsWsError("Datasheet name must not be blank.");
         return;
     }
+    const body = { name, description };
+    if (els.dsWsEditCodeDir && codeDirVal !== prevCustomCodeDir) {
+        body.codeDir = codeDirVal || "";
+    }
     const res = await apiJson(`/api/v1/datasheets/${encodeURIComponent(activeId)}`, {
         method: "PATCH",
-        body: JSON.stringify({ name, description }),
+        body: JSON.stringify(body),
         actionLabel: `Update Datasheet '${activeId}' metadata`,
         retryFn: () => submitUpdateDatasheetMeta(),
         isMutation: true

@@ -12,6 +12,8 @@ import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
 import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
 import org.reldb.datasheet.cell.engine.catalog.SqlSessionManager;
+import org.reldb.datasheet.cell.engine.code.CodeWorkspaceManager;
+import org.reldb.datasheet.cell.engine.code.LocalWorkerManager;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
 import org.reldb.datasheet.cell.engine.datasheet.DatasheetManager;
 import org.reldb.datasheet.cell.engine.derived.DerivedDataService;
@@ -163,6 +165,10 @@ public class CellEngineServer implements AutoCloseable {
     @Getter
     private final WorkerPoolRegistry workerPool;
     @Getter
+    private final LocalWorkerManager localWorkerManager;
+    @Getter
+    private final CodeWorkspaceManager codeWorkspaceManager;
+    @Getter
     private final LogicExecutor logicExecutor;
     @Getter
     private final CellRegistry cellRegistry;
@@ -280,8 +286,18 @@ public class CellEngineServer implements AutoCloseable {
             this.exposedResourceService = new ExposedResourceService(providerRegistry);
             this.exposedResourceService.setIamService(iamService);
 
+            boolean strictContainer = "jvm-container".equals(runtimeMode);
+            this.localWorkerManager = new LocalWorkerManager(
+                    config.dataDir(), config.cellId(), workerPool, config.workerSecret(), strictContainer);
+            this.codeWorkspaceManager = new CodeWorkspaceManager(runtimeMode, strictContainer);
+            this.codeWorkspaceManager.setEventBus(eventBus);
+            this.codeWorkspaceManager.setHookRegistry(hookRegistry);
+            this.codeWorkspaceManager.setFormService(formService);
+
             CompositeLogicExecutor compositeExecutor = new CompositeLogicExecutor(runtimeMode, workerPool, gitArtifactService);
-            compositeExecutor.setWorkerSecret(config.workerSecret());
+            compositeExecutor.setWorkerSecret(this.localWorkerManager.getWorkerSecret());
+            compositeExecutor.setCodeWorkspaceManager(this.codeWorkspaceManager);
+            compositeExecutor.setLocalWorkerManager(this.localWorkerManager);
             this.logicExecutor = compositeExecutor;
             this.typeService = new DatasheetTypeService(config.cellId(), logicExecutor, cellRegistry);
             this.dataService.setTypeService(typeService);
@@ -309,6 +325,7 @@ public class CellEngineServer implements AutoCloseable {
             this.lookupService.setIamService(iamService);
             this.formCodeBehindService = new FormCodeBehindService(
                     formService, logicExecutor, mutationService, gitManager, gitArtifactService, iamService);
+            this.formCodeBehindService.setCodeWorkspaceManager(codeWorkspaceManager);
             this.formViewWriteService = new FormViewWriteService(
                     formService, formCodeBehindService, derivedCatalog, derivedDataService,
                     providerRegistry, mutationService, lookupService, iamService);
@@ -318,6 +335,7 @@ public class CellEngineServer implements AutoCloseable {
             this.subformQueryService.setTypeService(typeService);
 
             this.endpointRegistry = new EndpointRegistry();
+            this.codeWorkspaceManager.setEndpointRegistry(endpointRegistry);
             SqlTemplateExecutor sqlTemplateExecutor = new SqlTemplateExecutor(dataService);
             this.endpointDispatcher = new EndpointDispatcher(
                     endpointRegistry, logicExecutor, sqlTemplateExecutor, providerRegistry, mutationService);
@@ -351,9 +369,12 @@ public class CellEngineServer implements AutoCloseable {
             this.datasheetManager.setReportCatalog(reportCatalog);
             this.datasheetManager.setReportService(reportService);
             this.datasheetManager.setTypeService(typeService);
+            this.datasheetManager.setCodeWorkspaceManager(codeWorkspaceManager);
+            this.codeWorkspaceManager.setOnWorkspaceChanged(datasheetManager::persistActive);
             this.applicationPackageService = new ApplicationPackageService(
                     config, datasheetManager, applicationCatalog, applicationService, formService);
             this.applicationPackageService.setReportService(reportService);
+            this.applicationPackageService.setCodeWorkspaceManager(codeWorkspaceManager);
             SystemGridDataProvider sysProvider = new SystemGridDataProvider(
                     config, catalog, restCatalog, externalDsCatalog, derivedCatalog, introspector,
                     restDataService, exposedResourceService, gitManager, hookRegistry,
@@ -389,6 +410,7 @@ public class CellEngineServer implements AutoCloseable {
             this.mcpService.setFormCodeBehindService(formCodeBehindService);
             this.mcpService.setFormViewWriteService(formViewWriteService);
             this.mcpService.setSubformQueryService(subformQueryService);
+            this.mcpService.setCodeWorkspaceManager(codeWorkspaceManager);
         } catch (Throwable t) {
             try {
                 if (this.httpServer != null) {
@@ -468,11 +490,13 @@ public class CellEngineServer implements AutoCloseable {
         cellRouter.setTypeService(typeService);
         cellRouter.setSqlSessionManager(sqlSessionManager);
         cellRouter.setFrontendTracker(frontendSessionTracker);
+        cellRouter.setCodeWorkspaceManager(codeWorkspaceManager);
 
         io.vertx.ext.web.Router fullRouter = cellRouter.build(vertx);
         if (earlyHost != null) {
             cellRegistry.register(config.cellId(), selfUrl);
             restDataService.setSelfBaseUrl(selfUrl);
+            this.localWorkerManager.setCellApiBaseUrl(selfUrl);
             if (logicExecutor instanceof CompositeLogicExecutor composite) {
                 composite.setCellApiBaseUrl(selfUrl);
             }
@@ -495,6 +519,7 @@ public class CellEngineServer implements AutoCloseable {
             this.selfUrl = UrlPathSupport.formatHttpUrl(displayHost, actualPort);
             cellRegistry.register(config.cellId(), selfUrl);
             restDataService.setSelfBaseUrl(selfUrl);
+            this.localWorkerManager.setCellApiBaseUrl(selfUrl);
             if (logicExecutor instanceof CompositeLogicExecutor composite) {
                 composite.setCellApiBaseUrl(selfUrl);
             }
@@ -584,6 +609,8 @@ public class CellEngineServer implements AutoCloseable {
         if (externalDsDataService instanceof AutoCloseable c) {
             closeQuietly("external ds data service", c);
         }
+        closeQuietly("code workspace manager", codeWorkspaceManager);
+        closeQuietly("local worker manager", localWorkerManager);
         if (logicExecutor instanceof AutoCloseable closeable) {
             closeQuietly("logic executor", closeable);
         }

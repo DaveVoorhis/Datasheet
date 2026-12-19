@@ -1,6 +1,8 @@
 package org.reldb.datasheet.cell.engine.execution;
 
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.cell.engine.code.CodeWorkspaceManager;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.cell.sdk.ActionResponse;
@@ -29,12 +31,14 @@ import java.io.IOException;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.ServiceLoader;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
@@ -47,8 +51,10 @@ import java.util.function.Supplier;
 public class InProcessLogicExecutor implements LogicExecutor, Closeable {
 
     private final GitArtifactService artifactService;
+    @Setter
+    private volatile CodeWorkspaceManager codeWorkspaceManager;
     private final Map<String, CellPlugin> plugins = new ConcurrentHashMap<>();
-    private final Map<CellPlugin, ThreadLocalCellContext> pluginContexts = new ConcurrentHashMap<>();
+    private final Map<CellPlugin, ThreadLocalCellContext> pluginContexts = Collections.synchronizedMap(new WeakHashMap<>());
     private final Map<String, Map<String, CellPlugin>> artifactPlugins = new ConcurrentHashMap<>();
     private final Map<String, URLClassLoader> artifactClassLoaders = new ConcurrentHashMap<>();
 
@@ -83,15 +89,31 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
     }
 
     private ThreadLocalCellContext attachScopedContext(CellPlugin plugin) {
-        return pluginContexts.computeIfAbsent(plugin, p -> {
-            ThreadLocalCellContext scoped = new ThreadLocalCellContext();
-            try {
-                p.onAttach(scoped);
-            } catch (Exception e) {
-                log.debug("Plugin '{}' onAttach skipped: {}", p.getName(), e.getMessage());
+        ThreadLocalCellContext existing = pluginContexts.get(plugin);
+        if (existing != null) {
+            return existing;
+        }
+        ThreadLocalCellContext created = new ThreadLocalCellContext();
+        boolean inserted = false;
+        ThreadLocalCellContext scoped;
+        synchronized (pluginContexts) {
+            existing = pluginContexts.get(plugin);
+            if (existing != null) {
+                scoped = existing;
+            } else {
+                pluginContexts.put(plugin, created);
+                scoped = created;
+                inserted = true;
             }
-            return scoped;
-        });
+        }
+        if (inserted) {
+            try {
+                plugin.onAttach(scoped);
+            } catch (Exception e) {
+                log.debug("Plugin '{}' onAttach skipped: {}", plugin.getName(), e.getMessage());
+            }
+        }
+        return scoped;
     }
 
     private <T> T withContext(CellPlugin plugin, CellContext context, Supplier<T> action) {
@@ -210,9 +232,17 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
 
     @Override
     public List<Map<String, Object>> listDiscoveredFormPlugins() {
-        java.util.ArrayList<Map<String, Object>> out = new java.util.ArrayList<>();
+        java.util.LinkedHashMap<String, Map<String, Object>> byName = new java.util.LinkedHashMap<>();
+        CodeWorkspaceManager cwm = this.codeWorkspaceManager;
+        if (cwm != null) {
+            for (Map<String, Object> m : cwm.listDiscoveredFormPlugins()) {
+                if ("java".equalsIgnoreCase(String.valueOf(m.get("language")))) {
+                    byName.put(String.valueOf(m.get("pluginName")), m);
+                }
+            }
+        }
         for (CellPlugin plugin : plugins.values()) {
-            if (plugin instanceof FormCodeBehindPlugin fp) {
+            if (plugin instanceof FormCodeBehindPlugin fp && !byName.containsKey(fp.getName())) {
                 try {
                     FormEventResponse d = fp.handleFormEvent(
                             FormEventRequest.builder().eventType(FormEventRequest.EventType.DESCRIBE).build());
@@ -225,18 +255,24 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
                     m.put("description", d.getDescription() == null ? "" : d.getDescription());
                     m.put("supportedEvents", d.getSupportedEvents() == null ? List.of() : d.getSupportedEvents());
                     m.put("handlers", d.getHandlers() == null ? List.of() : d.getHandlers());
-                    out.add(m);
+                    byName.put(fp.getName(), m);
                 } catch (Exception e) {
                     log.warn("Failed describing form plugin '{}': {}", fp.getName(), e.getMessage());
                 }
             }
         }
-        return List.copyOf(out);
+        return List.copyOf(byName.values());
     }
 
     @Override
     public List<DatasheetTypeDefinition> listDiscoveredTypeDefinitions() {
-        java.util.ArrayList<DatasheetTypeDefinition> defs = new java.util.ArrayList<>();
+        java.util.LinkedHashMap<String, DatasheetTypeDefinition> byName = new java.util.LinkedHashMap<>();
+        CodeWorkspaceManager cwm = this.codeWorkspaceManager;
+        if (cwm != null) {
+            for (DatasheetTypeDefinition d : cwm.listDiscoveredTypeDefinitions()) {
+                byName.put(d.name(), d);
+            }
+        }
         for (CellPlugin plugin : plugins.values()) {
             if (plugin instanceof DatasheetTypePlugin tp) {
                 try {
@@ -246,7 +282,7 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
                     }
                     for (DatasheetTypeDefinition d : typeDefs) {
                         if (d != null) {
-                            defs.add(new DatasheetTypeDefinition(
+                            byName.putIfAbsent(d.name(), new DatasheetTypeDefinition(
                                     d.name(), d.baseType(), d.description(), d.defaultSqlType(),
                                     d.maxLength(), d.defaultValue(), d.pattern(), d.placeholder(),
                                     d.inputHint(), d.align(), false, true, tp.getName(),
@@ -259,12 +295,20 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
                 }
             }
         }
-        return List.copyOf(defs);
+        return List.copyOf(byName.values());
     }
 
     @Override
     public List<String> listAvailablePlugins() {
         Set<String> names = new LinkedHashSet<>(plugins.keySet());
+        CodeWorkspaceManager cwm = this.codeWorkspaceManager;
+        if (cwm != null) {
+            for (var comp : cwm.listComponents()) {
+                if ("java".equalsIgnoreCase(comp.language())) {
+                    names.add(comp.pluginName());
+                }
+            }
+        }
         if (artifactService != null) {
             for (GitArtifactService.BuiltArtifact artifact : artifactService.listArtifacts()) {
                 if ("jvm".equals(artifact.runtimeKind())) {
@@ -289,7 +333,11 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
             String gitRepo,
             String gitCommitHash,
             String runtime) {
-        if (artifactService != null && gitRepo != null && !gitRepo.isBlank()) {
+        boolean hasPinnedCommit = gitCommitHash != null && !gitCommitHash.isBlank();
+        boolean hasLegacyGitRepo = gitRepo != null && !gitRepo.isBlank()
+                && !"code".equalsIgnoreCase(gitRepo.trim());
+
+        if (artifactService != null && hasLegacyGitRepo) {
             Optional<GitArtifactService.BuiltArtifact> builtOpt =
                     artifactService.resolveIfPinned(gitRepo, gitCommitHash, runtime);
             if (builtOpt.isPresent()) {
@@ -298,6 +346,15 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
                 CellPlugin found = findInScope(scoped, pluginName, className);
                 if (found != null) {
                     return found;
+                }
+            }
+        }
+        if (!hasPinnedCommit) {
+            CodeWorkspaceManager cwm = this.codeWorkspaceManager;
+            if (cwm != null) {
+                CellPlugin live = cwm.resolveJavaPlugin(pluginName, className);
+                if (live != null) {
+                    return live;
                 }
             }
         }

@@ -7,6 +7,7 @@ import org.reldb.datasheet.cell.engine.app.ApplicationService;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
 import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
+import org.reldb.datasheet.cell.engine.code.CodeWorkspaceManager;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
 import org.reldb.datasheet.cell.engine.datasheet.DatasourceRenameRecord;
 import org.reldb.datasheet.cell.engine.datasheet.DatasourceRenamedException;
@@ -144,6 +145,7 @@ public class McpToolRegistry {
     public void setIamService(IamService iamService) { context.setIamService(iamService); }
     public void setArtifactService(GitArtifactService artifactService) { context.setArtifactService(artifactService); }
     public void setWorkerPool(WorkerPoolRegistry workerPool) { context.setWorkerPool(workerPool); }
+    public void setCodeWorkspaceManager(CodeWorkspaceManager codeWorkspaceManager) { context.setCodeWorkspaceManager(codeWorkspaceManager); }
     public void setTxCoordinator(TransactionCoordinator txCoordinator) { context.setTxCoordinator(txCoordinator); }
     public void setMigrationService(LiquibaseMigrationService migrationService) { context.setMigrationService(migrationService); }
     public void setLookupRegistry(LookupRegistry lookupRegistry) { context.setLookupRegistry(lookupRegistry); }

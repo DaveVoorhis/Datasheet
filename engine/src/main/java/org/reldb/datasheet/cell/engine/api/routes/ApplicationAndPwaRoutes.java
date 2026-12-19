@@ -1129,9 +1129,16 @@ public class ApplicationAndPwaRoutes implements RouteModule {
             String channel = RouterSupport.textOrNull(body, "channel");
             String target = RouterSupport.textOrNull(body, "target");
             boolean forceBump = body.path("forceBump").asBoolean(false);
+            boolean pinCode = body.path("pinCode").asBoolean(false);
 
             ApplicationService.ReleaseResult res = s.applicationService.releaseApplication(
                     id, bump, explicitVersion, notes, channel, target, forceBump);
+            String codeCommitHash = null;
+            if (pinCode && s.codeWorkspaceManager != null) {
+                codeCommitHash = s.codeWorkspaceManager
+                        .commitSnapshotIfDirty("Release " + res.version())
+                        .orElse(null);
+            }
             s.datasheetManager.persistActive();
             if (s.eventBus != null) {
                 s.eventBus.publish("APP_SAVED", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID, res.application().id());
@@ -1142,6 +1149,9 @@ public class ApplicationAndPwaRoutes implements RouteModule {
             out.put("version", res.version());
             out.put("versionBumped", res.versionBumped());
             out.put("release", res.release());
+            if (codeCommitHash != null && !codeCommitHash.isBlank()) {
+                out.put("codeCommitHash", codeCommitHash);
+            }
             out.put("application", s.toApplicationSummary(res.application()));
             JsonSupport.sendJson(ctx, 200, out);
         } catch (SecurityException e) {

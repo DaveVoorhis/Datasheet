@@ -1,4 +1,5 @@
 import { closeWorkspacePanel, els, openWorkspacePanel } from "./dom.js";
+import { actions as appActions } from "./actions.js";
 import { state } from "./state.js";
 import { confirmDestructiveAction, formatApiErrorMessage, migrateDatasourceViewStateKeys, showBanner } from "./utils.js";
 import { apiJson } from "./api.js";
@@ -224,4 +225,14 @@ export function wireProgModalEvents() {
     if (els.progSubmit) els.progSubmit.addEventListener("click", () => void submitProgModal());
     if (els.progRenameBtn) els.progRenameBtn.addEventListener("click", () => void renameProgDatasource());
     if (els.progDeleteBtn) els.progDeleteBtn.addEventListener("click", () => void deleteProgDatasource());
+    if (els.progEditCodeBtn) {
+        els.progEditCodeBtn.addEventListener("click", () => {
+            const pluginName = (els.progPlugin?.value || "").trim();
+            appActions.openCodeForPlugin?.(pluginName, {
+                kind: "DATASOURCE",
+                language: (els.progRuntime?.value || "").includes("python") ? "python" : ((els.progRuntime?.value || "") === "js" ? "js" : "java"),
+                pluginName
+            });
+        });
+    }
 }

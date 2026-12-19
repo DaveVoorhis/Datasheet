@@ -11,6 +11,7 @@ import org.reldb.datasheet.cell.engine.app.ApplicationService;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
 import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
+import org.reldb.datasheet.cell.engine.code.CodeWorkspaceManager;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
 import org.reldb.datasheet.cell.engine.datasheet.DatasheetManager;
 import org.reldb.datasheet.cell.engine.derived.DerivedDataService;
@@ -138,6 +139,10 @@ public class McpServerService {
 
     public void setWorkerPool(WorkerPoolRegistry workerPool) {
         this.toolRegistry.setWorkerPool(workerPool);
+    }
+
+    public void setCodeWorkspaceManager(CodeWorkspaceManager codeWorkspaceManager) {
+        this.toolRegistry.setCodeWorkspaceManager(codeWorkspaceManager);
     }
 
     public void setMigrationService(LiquibaseMigrationService migrationService) {

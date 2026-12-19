@@ -102,6 +102,15 @@ import {
     wireSidebarEvents
 } from "./app/sidebar.js";
 import {
+    handleCodeStreamEvent,
+    openCodeForForm,
+    openCodeForHook,
+    openCodeForPlugin,
+    openCodeWorkbench,
+    openIdeForWorkspace,
+    wireCodeWorkbenchEvents
+} from "./app/code-workbench.js";
+import {
     closeLiveStream,
     connectLiveStream,
     openAuthModal,
@@ -199,6 +208,8 @@ function initControllers() {
         openTextCellModal: (opts) => openTextCellModal(opts),
         openViewParamsModal: (viewSummary, opts) => openViewParamsModal(viewSummary, opts),
         openGitFileEditorByPath: (repo, path, content) => openGitFileEditorByPath(repo, path, content),
+        openCodeForForm: (formObj, handlerName) => openCodeForForm(formObj, handlerName),
+        openCodeWorkbench: (opts) => openCodeWorkbench(opts),
         getTextPopupIconSvg: () => TEXT_POPUP_ICON_SVG
     });
 
@@ -483,6 +494,17 @@ function wireWorkspaceToolbarEvents(formsController) {
             }
         });
     }
+    if (els.openHookCodeBtn) {
+        els.openHookCodeBtn.addEventListener("click", () => {
+            if (state.activeView?.kind !== "hook") return;
+            const hook = (state.cellInfo?.hooks || []).find(
+                h => String(h.hookId || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
+            ) || state.activeView.meta;
+            if (hook) {
+                void openCodeForHook(hook);
+            }
+        });
+    }
     if (els.openHooksDsBtn) {
         els.openHooksDsBtn.addEventListener("click", () => {
             void openSystemTable("Hooks");
@@ -524,6 +546,11 @@ function wireWorkspaceToolbarEvents(formsController) {
     els.commitBtn.addEventListener("click", commitDirtyEdits);
     els.openapiBtn.addEventListener("click", openOpenApiModal);
     els.newEndpointBtn.addEventListener("click", openNewEndpointModal);
+    if (els.openEndpointsCodeBtn) {
+        els.openEndpointsCodeBtn.addEventListener("click", () => {
+            void openCodeWorkbench({ filePath: "endpoints.json", tab: "files" });
+        });
+    }
     els.connectSqlBtn.addEventListener("click", openConnectSqlModal);
     els.linkRestBtn.addEventListener("click", openLinkRestModal);
     if (els.linkDsBtn) {
@@ -562,6 +589,17 @@ function wireWorkspaceToolbarEvents(formsController) {
             ) || state.activeView.meta;
             if (formObj) {
                 formsController.openEditor(formObj);
+            }
+        });
+    }
+    if (els.formCodeBtn) {
+        els.formCodeBtn.addEventListener("click", () => {
+            if (state.activeView?.kind !== "form") return;
+            const formObj = (state.cellInfo?.forms || []).find(
+                f => String(f.id || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
+            ) || state.activeView.meta;
+            if (formObj) {
+                void openCodeForForm(formObj);
             }
         });
     }
@@ -881,6 +919,7 @@ registerActions({
     closeLiveStream,
     connectLiveStream,
     getDirtyPendingInserts,
+    handleCodeStreamEvent,
     highlightActiveNav,
     loadCellInfo,
     markConnectionRestored,
@@ -891,6 +930,10 @@ registerActions({
     openAppEditor,
     openAppView,
     openAuthModal,
+    openCodeForForm,
+    openCodeForHook,
+    openCodeForPlugin,
+    openCodeWorkbench,
     openConnectionModal,
     openCreateTableModal,
     openEditSqlModal,
@@ -898,6 +941,7 @@ registerActions({
     openFormView,
     openGitEditor,
     openHostedTryDrawer,
+    openIdeForWorkspace,
     openJsonCellModal,
     openLogicModal,
     openReportDatasourceTable,
@@ -947,6 +991,7 @@ wireSchemaModalEvents();
 wireLocationBarEvents();
 wireApplicationsEvents();
 wireReportsEvents();
+wireCodeWorkbenchEvents();
 initThemeController(els.themeToggle);
 initPwaController({
     swUrl: "/sw.js",

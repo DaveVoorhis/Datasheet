@@ -33,6 +33,8 @@ from cell_context import RestCellContext
 MAX_BODY_BYTES = 25 * 1024 * 1024
 WORKER_PROTOCOL_VERSION = 1
 _SYS_MODULES_LOCK = threading.Lock()
+_LOAD_SEQ = 0
+_LOAD_SEQ_LOCK = threading.Lock()
 _IDENT_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 _RESERVED_HANDLER_NAMES = frozenset({
     "constructor", "__proto__", "prototype", "tostring", "valueof", "hasownproperty",
@@ -240,9 +242,30 @@ def _normalize_form_event_response(result: Any) -> Dict[str, Any]:
     return out
 
 
+def _next_load_seq() -> int:
+    global _LOAD_SEQ
+    with _LOAD_SEQ_LOCK:
+        _LOAD_SEQ += 1
+        return _LOAD_SEQ
+
+
+def _is_test_or_internal_py(rel_path: Path) -> bool:
+    name = rel_path.name
+    if name.startswith("_"):
+        return True
+    if name.startswith("test_") or name.endswith("_test.py"):
+        return True
+    for part in rel_path.parts[:-1]:
+        lower = part.lower()
+        if lower in ("tests", "test", "__pycache__", ".venv", "venv"):
+            return True
+    return False
+
+
 def _discover_plugins_from_file(py_file: Path, namespace_prefix: str) -> Dict[str, PluginEntry]:
     discovered: Dict[str, PluginEntry] = {}
-    safe_mod = re.sub(r"[^A-Za-z0-9_]", "_", f"{namespace_prefix}_{py_file.stem}")
+    seq = _next_load_seq()
+    safe_mod = re.sub(r"[^A-Za-z0-9_]", "_", f"{namespace_prefix}_{seq}_{py_file.stem}")
     with _SYS_MODULES_LOCK:
         spec = importlib.util.spec_from_file_location(safe_mod, str(py_file))
         if spec is None or spec.loader is None:
@@ -410,18 +433,56 @@ def _sanitize_key(raw: str) -> str:
     return cleaned
 
 
-def _resolve_confined_py(target_dir: Path, raw_name: Optional[str], fallback: str) -> Path:
-    base = Path(raw_name or fallback).name
-    if not base.endswith(".py") or ".." in base:
-        base = fallback
-    base = re.sub(r"[^A-Za-z0-9._-]", "_", base)
-    dest = (target_dir / base).resolve()
+def _resolve_confined_relative_py(target_dir: Path, raw_path: Optional[str], fallback: str) -> Path:
+    text = (raw_path or fallback).replace("\\", "/").strip()
+    if "\0" in text or text.startswith("/"):
+        raise ValueError(f"Invalid relative path in artifact payload: {raw_path}")
+    parts = [p for p in text.split("/") if p]
+    if not parts:
+        raise ValueError(f"Empty path in artifact payload: {raw_path}")
+    clean_parts: List[str] = []
+    for i, part in enumerate(parts):
+        if part in (".", "..") or ".." in part:
+            raise ValueError(f"Path traversal rejected in artifact payload: {raw_path}")
+        if part.lower() in (".git", "__pycache__", ".venv"):
+            raise ValueError(f"Disallowed path segment in artifact payload: {raw_path}")
+        seg = re.sub(r"[^A-Za-z0-9._-]", "_", part)
+        if not seg:
+            raise ValueError(f"Invalid path segment in artifact payload: {raw_path}")
+        if i == len(parts) - 1 and not seg.endswith(".py"):
+            seg = fallback
+        clean_parts.append(seg)
     root = target_dir.resolve()
+    dest = (root.joinpath(*clean_parts)).resolve()
     if root not in dest.parents:
-        raise ValueError(f"File path escapes artifact directory: {base}")
-    if dest.is_symlink():
-        raise ValueError(f"Refusing to overwrite symlink: {base}")
+        raise ValueError(f"File path escapes artifact directory: {raw_path}")
+    candidate = root
+    for seg in clean_parts:
+        candidate = candidate / seg
+        if candidate.is_symlink():
+            raise ValueError(f"Refusing to traverse or overwrite symlink: {raw_path}")
     return dest
+
+
+def _resolve_confined_py(target_dir: Path, raw_name: Optional[str], fallback: str) -> Path:
+    return _resolve_confined_relative_py(target_dir, raw_name, fallback)
+
+
+def _clear_directory_py_files(target_dir: Path) -> None:
+    if not target_dir.is_dir():
+        return
+    for entry in list(target_dir.rglob("*")):
+        if entry.is_symlink() or entry.is_file():
+            try:
+                entry.unlink()
+            except OSError:
+                pass
+    for dir_entry in sorted(target_dir.rglob("*"), reverse=True):
+        if dir_entry.is_dir():
+            try:
+                dir_entry.rmdir()
+            except OSError:
+                pass
 
 
 def _decode_b64_or_utf8(encoded: Any) -> bytes:
@@ -583,14 +644,16 @@ def make_handler(state: WorkerState):
                 if artifacts_root not in target_dir.parents:
                     raise ValueError(f"Invalid artifactKey path: {artifact_key}")
                 target_dir.mkdir(parents=True, exist_ok=True)
+                _clear_directory_py_files(target_dir)
 
                 written: List[Path] = []
                 files_map = body.get("files")
                 if isinstance(files_map, dict):
                     for rel_name, encoded in files_map.items():
-                        file_name = Path(rel_name).name
-                        if file_name.endswith(".py"):
-                            dest = _resolve_confined_py(target_dir, file_name, f"{safe_key}.py")
+                        norm_rel = str(rel_name).replace("\\", "/").strip()
+                        if norm_rel.endswith(".py"):
+                            dest = _resolve_confined_relative_py(target_dir, norm_rel, f"{safe_key}.py")
+                            dest.parent.mkdir(parents=True, exist_ok=True)
                             dest.write_bytes(_decode_b64_or_utf8(encoded))
                             written.append(dest)
 
@@ -598,11 +661,13 @@ def make_handler(state: WorkerState):
                 source_text = body.get("source")
                 raw_file_name = body.get("fileName") or f"{safe_key}.py"
                 if content_b64:
-                    dest = _resolve_confined_py(target_dir, raw_file_name, f"{safe_key}.py")
+                    dest = _resolve_confined_relative_py(target_dir, raw_file_name, f"{safe_key}.py")
+                    dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_bytes(base64.b64decode(content_b64, validate=True))
                     written.append(dest)
                 elif source_text is not None:
-                    dest = _resolve_confined_py(target_dir, raw_file_name, f"{safe_key}.py")
+                    dest = _resolve_confined_relative_py(target_dir, raw_file_name, f"{safe_key}.py")
+                    dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_text(str(source_text), encoding="utf-8")
                     written.append(dest)
 
@@ -610,8 +675,19 @@ def make_handler(state: WorkerState):
                     self._send_json(400, {"error": "No .py files provided in artifact payload"})
                     return
 
+                with _SYS_MODULES_LOCK:
+                    sdk_dir = (os.environ.get("DATASHEET_SDK_PYTHON_DIR") or "").strip()
+                    if sdk_dir and sdk_dir not in sys.path:
+                        sys.path.insert(0, sdk_dir)
+                    target_str = str(target_dir)
+                    if target_str not in sys.path:
+                        sys.path.insert(0, target_str)
+
                 loaded: Dict[str, PluginEntry] = {}
-                for p in written:
+                for p in sorted(written):
+                    rel = p.relative_to(target_dir)
+                    if _is_test_or_internal_py(rel):
+                        continue
                     loaded.update(_discover_plugins_from_file(p, f"artifact_{safe_key}"))
                 state.artifact_plugins[artifact_key] = loaded
                 self._send_json(

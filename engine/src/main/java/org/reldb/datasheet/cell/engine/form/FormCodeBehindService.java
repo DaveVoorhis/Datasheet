@@ -1,6 +1,8 @@
 package org.reldb.datasheet.cell.engine.form;
 
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
+import org.reldb.datasheet.cell.engine.code.CodeWorkspaceManager;
 import org.reldb.datasheet.cell.engine.execution.CompositeLogicExecutor;
 import org.reldb.datasheet.cell.engine.execution.GitArtifactService;
 import org.reldb.datasheet.cell.engine.execution.GuardedMutationService;
@@ -32,6 +34,8 @@ public class FormCodeBehindService {
     private final GitRepositoryManager gitManager;
     private final GitArtifactService artifactService;
     private final IamService iamService;
+    @Setter
+    private volatile CodeWorkspaceManager codeWorkspaceManager;
 
     public FormEventResponse dispatchEvent(String formId, FormEventRequest rawRequest) {
         FormDefinition form = formService.getForm(formId);
@@ -131,6 +135,19 @@ public class FormCodeBehindService {
         String pluginName = isNonBlank(requestedPluginName)
                 ? sanitizeIdent(requestedPluginName.trim())
                 : defaultPluginName(form.id());
+
+        boolean useLiveCodeWorkspace = codeWorkspaceManager != null
+                && (!isNonBlank(gitRepo) || "code".equalsIgnoreCase(gitRepo.trim()))
+                && !commitToGit;
+        if (useLiveCodeWorkspace) {
+            if (iamService != null) {
+                iamService.requireAdmin();
+            }
+            Map<String, Object> scaffolded = codeWorkspaceManager.scaffoldComponent(
+                    "FORM", lang, pluginName, Map.of("formId", form.id()), requestedFilePath, true, false);
+            scaffolded.put("formId", form.id());
+            return scaffolded;
+        }
 
         String filePath;
         if (isNonBlank(requestedFilePath)) {

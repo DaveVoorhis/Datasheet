@@ -97,6 +97,7 @@ export const state = {
     dsWsTab: "workspaces",
     datasheetTypes: [],
     typesEditingName: null,
+    codeWorkspace: null,
     appEditingId: null,
     appReleasingId: null,
     appDeployTab: "local",

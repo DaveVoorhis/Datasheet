@@ -1,4 +1,5 @@
 import { closeWorkspacePanel, els, openWorkspacePanel } from "./dom.js";
+import { actions as appActions } from "./actions.js";
 import { state } from "./state.js";
 import { confirmDestructiveAction, escapeHtml, populateDatasheetTypeSelect } from "./utils.js";
 import { apiJson } from "./api.js";
@@ -280,5 +281,18 @@ export function wireTypesModalEvents() {
     }
     if (els.typeLinkBtn) {
         els.typeLinkBtn.addEventListener("click", () => void linkPeerTypeFromUi());
+    }
+    if (els.typeEditCodeBtn) {
+        els.typeEditCodeBtn.addEventListener("click", () => {
+            const raw = (els.typePluginInput?.value || "").trim();
+            const colonIdx = raw.indexOf(":");
+            const runtime = colonIdx > 0 ? raw.slice(0, colonIdx).trim().toLowerCase() : "";
+            const pluginName = colonIdx > 0 ? raw.slice(colonIdx + 1).trim() : raw;
+            appActions.openCodeForPlugin?.(pluginName, {
+                kind: "TYPE",
+                language: runtime.includes("python") ? "python" : (runtime === "js" ? "js" : "java"),
+                pluginName: pluginName || (els.typeNameInput?.value || "").trim()
+            });
+        });
     }
 }

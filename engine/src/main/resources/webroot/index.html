@@ -356,6 +356,24 @@
                 </div>
             </section>
 
+            <section class="nav-section" data-section-key="code">
+                <div class="nav-section-header">
+                    <h2>
+                        <button type="button" class="nav-section-toggle" data-section-key="code" aria-expanded="true" aria-controls="code-nav">
+                            <span class="tree-caret" aria-hidden="true">▾</span>
+                            <span class="nav-section-title">Code</span>
+                        </button>
+                    </h2>
+                    <div class="nav-section-actions">
+                        <span id="code-status-pill" class="code-status-pill is-idle" title="Live code workspace status">—</span>
+                        <button id="open-code-workbench-btn" class="btn-mini" type="button" title="Open the unified Code Workbench">Edit</button>
+                        <button id="open-code-ide-btn" class="btn-mini" type="button" title="Open code folder in your IDE or file manager">IDE</button>
+                        <button id="new-code-btn" class="btn-mini" type="button" title="Scaffold a new Form, Hook, Endpoint, Datasource, Type, or Lookup">+</button>
+                    </div>
+                </div>
+                <div id="code-nav" class="nav-list nav-section-body tree-children"></div>
+            </section>
+
             <section class="nav-section" data-section-key="hooks">
                 <div class="nav-section-header">
                     <h2>
@@ -365,6 +383,7 @@
                         </button>
                     </h2>
                     <div class="nav-section-actions">
+                        <button id="add-hook-btn" class="btn-mini" type="button" title="Scaffold a new cell-logic hook">+ Hook</button>
                         <button id="types-btn" class="btn-mini" type="button" title="Manage extensible and shareable Datasheet types">Types</button>
                         <button id="logic-runtime-btn" class="btn-mini" type="button" title="Inspect polyglot workers and build/load Git plugin artifacts">Runtimes</button>
                     </div>
@@ -454,6 +473,7 @@
                 <button id="refresh-derived-btn" class="btn btn-secondary hidden" title="Recompute view from inputs">Recompute View</button>
                 <button id="edit-derived-btn" class="btn btn-secondary hidden" title="Edit view definition and materialization settings">Edit View</button>
                 <button id="edit-form-btn" class="btn btn-secondary hidden" type="button" title="Edit form layout, widgets, and properties">Edit</button>
+                <button id="form-code-btn" class="btn btn-secondary hidden" type="button" title="Open form code-behind in Code Workbench">&lt;/&gt; Code</button>
                 <button id="launch-app-btn" class="btn btn-primary hidden" type="button" title="Open form-only application player in a new tab">Launch App</button>
                 <button id="edit-app-btn" class="btn btn-secondary hidden" type="button" title="Edit application settings and navigable forms">Edit App</button>
                 <button id="release-app-btn" class="btn btn-secondary hidden" type="button" title="Cut a versioned application release">Release</button>
@@ -476,6 +496,7 @@
                 <button id="toggle-exposed-btn" class="btn btn-secondary hidden" title="Enable or disable ds:// resource">Disable</button>
                 <button id="delete-exposed-btn" class="btn btn-danger hidden" title="Unshare / delete this ds:// resource">Unshare</button>
                 <button id="open-hook-target-btn" class="btn btn-primary hidden" type="button" title="Open the target table in the grid">Open Target</button>
+                <button id="open-hook-code-btn" class="btn btn-secondary hidden" type="button" title="Edit hook plugin in Code Workbench">&lt;/&gt; Edit Code</button>
                 <button id="open-hook-git-btn" class="btn btn-secondary hidden" type="button" title="Browse pinned Git repository source files">Browse Git</button>
                 <button id="open-hooks-ds-btn" class="btn btn-secondary hidden" type="button" title="Inspect all hooks in cell:system / Hooks">Inspect Hooks</button>
                 <button id="delete-hook-btn" class="btn btn-danger hidden" type="button" title="Remove this logic hook">Remove Hook</button>
@@ -485,6 +506,7 @@
                 <button id="add-row-btn" class="btn btn-secondary hidden" title="Insert a new row inline in the grid">+ Add Row</button>
                 <button id="openapi-btn" class="btn btn-secondary hidden">OpenAPI 3.1</button>
                 <button id="new-endpoint-btn" class="btn btn-secondary hidden">+ New Endpoint</button>
+                <button id="open-endpoints-code-btn" class="btn btn-secondary hidden" type="button" title="Edit endpoints.json and endpoint plugins in Code Workbench">&lt;/&gt; Code</button>
                 <button id="refresh-btn" class="btn btn-secondary hidden" title="Reload grid rows and schema">Reload Grid</button>
                 <button id="discard-btn" class="btn btn-secondary hidden" title="Discard all unsaved edits and new rows">Discard</button>
                 <button id="commit-btn" class="btn btn-primary hidden" disabled>Commit Changes (0)</button>
@@ -916,7 +938,10 @@
             <h3 id="modal-file-path">Editor</h3>
             <button id="modal-close" class="btn btn-secondary">Close</button>
         </div>
-        <textarea id="modal-code-editor" aria-label="Code and JSON editor" spellcheck="false"></textarea>
+        <div class="modal-code-editor-frame">
+            <div id="modal-code-editor-toolbar" class="cm-toolbar"></div>
+            <div id="modal-code-editor-host" class="modal-code-editor-host"></div>
+        </div>
         <div id="modal-footer" class="modal-footer">
             <input id="modal-commit-msg" type="text" aria-label="Commit message" placeholder="Commit message…">
             <button id="modal-commit-btn" class="btn btn-primary">Save</button>
@@ -1280,6 +1305,10 @@
                         <input id="ds-ws-edit-desc" type="text" placeholder="Optional description">
                     </label>
                 </div>
+                <label class="form-field">
+                    <span>Code Directory (optional)</span>
+                    <input id="ds-ws-edit-code-dir" type="text" placeholder="<dataDir>/datasheets/<id>/code">
+                </label>
                 <div class="modal-inline-actions">
                     <button type="button" id="ds-ws-save-meta-btn" class="btn btn-secondary">Update Settings</button>
                 </div>
@@ -1314,6 +1343,10 @@
                     <input id="ds-ws-create-dir" type="text" placeholder="<cellDataDir>/datasheets/<id>">
                 </label>
             </div>
+            <label class="form-field">
+                <span>Code Directory (optional)</span>
+                <input id="ds-ws-create-code-dir" type="text" placeholder="<dataDir>/datasheets/<id>/code">
+            </label>
             <label class="form-check">
                 <input id="ds-ws-clone-active" type="checkbox">
                 <span>Clone active Datasheet definitions &amp; local data (SQLite DBs, Git repos, derived, hooks, endpoints)</span>
@@ -1837,6 +1870,7 @@
         </div>
         <div class="modal-footer">
             <button type="button" id="prog-delete-btn" class="btn btn-danger hidden">Unmount</button>
+            <button type="button" id="prog-edit-code-btn" class="btn btn-secondary" title="Open or scaffold this datasource plugin in Code Workbench">&lt;/&gt; Edit Code</button>
             <span class="form-hint">Backed by a JVM, Python, or Node.js DatasourcePlugin.</span>
             <button type="button" id="prog-submit" class="btn btn-primary">Mount Datasource</button>
         </div>
@@ -2038,6 +2072,115 @@
     </div>
 </div>
 
+<!-- Code Workbench Panel -->
+<div id="code-workbench-panel" class="workspace-panel hidden">
+    <div class="modal-card modal-card-xl code-wb-card">
+        <div class="modal-header code-wb-header">
+            <div class="code-wb-title-wrap">
+                <h3>Code Workbench</h3>
+                <code id="code-wb-path" class="code-wb-path" title="Code workspace directory"></code>
+                <button id="code-wb-copy-path-btn" class="btn-mini" type="button" title="Copy workspace path">Copy Path</button>
+            </div>
+            <div class="modal-header-actions code-wb-toolbar">
+                <button id="code-wb-reveal-btn" class="btn btn-secondary" type="button" title="Reveal code folder in OS file manager">Reveal</button>
+                <div class="code-wb-ide-group">
+                    <select id="code-wb-ide-select" class="form-compact-select" aria-label="Target IDE">
+                        <option value="intellij">IntelliJ IDEA</option>
+                        <option value="vscode">VS Code</option>
+                        <option value="eclipse">Eclipse</option>
+                    </select>
+                    <button id="code-wb-open-ide-btn" class="btn btn-secondary" type="button" title="Open workspace in selected IDE">Open in IDE</button>
+                </div>
+                <button id="code-wb-build-btn" class="btn btn-secondary" type="button" title="Build and reload Java, Python, JS, and endpoints">Build All</button>
+                <button id="code-wb-maven-btn" class="btn btn-secondary" type="button" title="Run Maven compile and reload dependencies">Maven</button>
+                <button id="code-wb-git-toggle-btn" class="btn btn-secondary" type="button" title="Commit a Git snapshot of code/">Git <span id="code-wb-git-badge" class="code-wb-git-badge hidden"></span></button>
+                <button id="code-wb-new-btn" class="btn btn-primary" type="button">+ New Code</button>
+                <button id="code-wb-close-btn" class="btn btn-secondary" type="button">Close</button>
+            </div>
+        </div>
+        <div id="code-wb-scaffold-bar" class="code-wb-inline-bar hidden">
+            <span class="ds-section-label">New Code Component</span>
+            <select id="code-wb-scaffold-kind" class="form-compact-select" aria-label="Component kind">
+                <option value="FORM">Form Code-Behind</option>
+                <option value="HOOK">Cell-Logic Hook</option>
+                <option value="ENDPOINT">REST Endpoint</option>
+                <option value="DATASOURCE">Programmatic Datasource</option>
+                <option value="TYPE">Custom Type</option>
+                <option value="LOOKUP">Lookup Provider</option>
+            </select>
+            <select id="code-wb-scaffold-lang" class="form-compact-select" aria-label="Language">
+                <option value="java">Java</option>
+                <option value="python">Python</option>
+                <option value="js">JavaScript</option>
+            </select>
+            <input id="code-wb-scaffold-name" type="text" aria-label="Plugin name" placeholder="PluginName (e.g. PriceCheckPlugin)">
+            <input id="code-wb-scaffold-bind" type="text" aria-label="Bind target" placeholder="Bind target (formId or ds.table.col)">
+            <button id="code-wb-scaffold-submit" class="btn btn-primary" type="button">Create</button>
+            <button id="code-wb-scaffold-cancel" class="btn btn-secondary" type="button">Cancel</button>
+        </div>
+        <div id="code-wb-git-bar" class="code-wb-inline-bar hidden">
+            <span id="code-wb-git-summary" class="form-hint">Clean working tree</span>
+            <input id="code-wb-git-msg" type="text" aria-label="Commit message" placeholder="Commit message (e.g. Add discount guard)">
+            <button id="code-wb-git-commit-btn" class="btn btn-primary" type="button">Commit</button>
+            <button id="code-wb-git-cancel-btn" class="btn btn-secondary" type="button">Cancel</button>
+        </div>
+        <div class="code-wb-body">
+            <aside class="code-wb-sidebar">
+                <div class="code-wb-tabs" role="tablist">
+                    <button id="code-wb-tab-components" class="mode-btn active" type="button" role="tab">Components</button>
+                    <button id="code-wb-tab-files" class="mode-btn" type="button" role="tab">Files</button>
+                    <button id="code-wb-tab-search" class="mode-btn" type="button" role="tab" title="Find in workspace files (Cmd/Ctrl+Shift+F)">Search</button>
+                </div>
+                <div id="code-wb-lang-pills" class="code-wb-lang-pills"></div>
+                <div id="code-wb-search-box" class="code-wb-search-box hidden">
+                    <input id="code-wb-search-input" type="search" placeholder="Find in code/ files…" aria-label="Find in workspace files">
+                    <div class="code-wb-search-controls">
+                        <button id="code-wb-search-case" class="btn-mini" type="button" aria-pressed="false" title="Match case">Aa</button>
+                        <button id="code-wb-search-regex" class="btn-mini" type="button" aria-pressed="false" title="Use regular expression">.*</button>
+                        <select id="code-wb-search-lang" class="form-compact-select" aria-label="Filter by language">
+                            <option value="all">All</option>
+                            <option value="java">Java</option>
+                            <option value="python">Python</option>
+                            <option value="js">JS</option>
+                        </select>
+                    </div>
+                    <div id="code-wb-search-summary" class="code-wb-search-summary" role="status">Type to search across code/</div>
+                </div>
+                <div id="code-wb-list" class="code-wb-list"></div>
+            </aside>
+            <div class="code-wb-main">
+                <div class="code-wb-file-bar">
+                    <div class="code-wb-file-meta">
+                        <span id="code-wb-dirty-dot" class="code-wb-dirty-dot hidden" title="Unsaved changes">●</span>
+                        <code id="code-wb-file-path" class="code-wb-file-path">Select a file or component</code>
+                        <span id="code-wb-file-lang" class="ds-badge hidden"></span>
+                    </div>
+                    <div class="code-wb-file-actions">
+                        <button id="code-wb-delete-btn" class="btn-danger-mini" type="button" disabled>Delete</button>
+                        <button id="code-wb-save-btn" class="btn btn-primary" type="button" disabled>Save &amp; Reload</button>
+                    </div>
+                </div>
+                <div id="code-wb-editor-toolbar" class="cm-toolbar"></div>
+                <div id="code-wb-conflict-banner" class="code-wb-conflict-banner hidden">
+                    <span class="code-wb-conflict-msg">This file was modified on disk.</span>
+                    <div class="code-wb-conflict-actions">
+                        <button id="code-wb-conflict-reload-btn" class="btn-mini" type="button">Reload from Disk</button>
+                        <button id="code-wb-conflict-overwrite-btn" class="btn-danger-mini" type="button">Overwrite</button>
+                    </div>
+                </div>
+                <div id="code-wb-editor-host" class="code-wb-editor-host"></div>
+                <div id="code-wb-problems-drawer" class="code-wb-problems-drawer">
+                    <button id="code-wb-problems-toggle" class="code-wb-problems-toggle" type="button">
+                        <span>Problems &amp; Diagnostics</span>
+                        <span id="code-wb-problems-count" class="code-wb-problems-count">0</span>
+                    </button>
+                    <div id="code-wb-problems-list" class="code-wb-problems-list"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- Form Editor Panel -->
 <div id="form-editor-panel" class="workspace-panel hidden">
     <div class="modal-card modal-card-xl">
@@ -2049,6 +2192,7 @@
                     <button id="form-editor-mode-preview-btn" class="mode-btn" type="button">Live Preview</button>
                     <button id="form-editor-mode-json-btn" class="mode-btn" type="button">JSON Definition</button>
                 </div>
+                <button id="form-editor-open-code-btn" class="btn btn-secondary" type="button" title="Open form code-behind in Code Workbench">&lt;/&gt; Code</button>
                 <button id="form-editor-close" class="btn btn-secondary" type="button">Close</button>
             </div>
         </div>
@@ -2173,7 +2317,7 @@
                                     <button type="button" id="form-editor-cb-refresh-btn" class="btn-mini">Load Plugins</button>
                                     <button type="button" id="form-editor-cb-inspect-btn" class="btn-mini">Inspect Handlers</button>
                                     <button type="button" id="form-editor-cb-scaffold-btn" class="btn-mini">Scaffold Code</button>
-                                    <button type="button" id="form-editor-cb-edit-btn" class="btn-mini">Edit in Git</button>
+                                    <button type="button" id="form-editor-cb-edit-btn" class="btn-mini">Edit Code</button>
                                 </div>
                             </div>
                             <div class="form-grid">
@@ -2446,6 +2590,7 @@
                     </label>
                     <div class="input-action-row">
                         <button type="button" id="type-register-btn" class="btn btn-primary">Register Type</button>
+                        <button type="button" id="type-edit-code-btn" class="btn btn-secondary" title="Open or scaffold custom type plugin in Code Workbench">&lt;/&gt; Edit Code</button>
                     </div>
                 </div>
                 <div class="subpanel">
@@ -2503,11 +2648,10 @@
         <div class="sql-session-body">
             <div class="sql-session-editor-section">
                 <div id="sql-session-tables-strip" class="sql-session-tables-strip"></div>
-                <textarea id="sql-session-editor"
-                          class="sql-session-editor"
-                          aria-label="SQL query editor"
-                          spellcheck="false"
-                          placeholder="SELECT * FROM Inventory LIMIT 50;&#10;-- Supports SELECT, WITH, VALUES, EXPLAIN, PRAGMA, DML, DDL, and multi-statement scripts (Cmd/Ctrl+Enter to run)"></textarea>
+                <div class="sql-session-editor-frame">
+                    <div id="sql-session-editor-toolbar" class="cm-toolbar"></div>
+                    <div id="sql-session-editor-host" class="sql-session-editor-host"></div>
+                </div>
                 <div class="sql-session-actions">
                     <div class="sql-session-actions-left">
                         <button id="sql-session-run-btn" class="btn btn-primary" type="button">Run Query</button>

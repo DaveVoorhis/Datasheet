@@ -3,6 +3,8 @@ package org.reldb.datasheet.cell.engine.execution;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
+import org.reldb.datasheet.cell.engine.code.CodeWorkspaceManager;
+import org.reldb.datasheet.cell.engine.code.LocalWorkerManager;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
 import org.reldb.datasheet.cell.engine.iam.IamContext;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceConfig;
@@ -56,6 +58,10 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
     private volatile String cellApiBaseUrl;
     @lombok.Setter
     private volatile String workerSecret;
+    @lombok.Setter
+    private volatile CodeWorkspaceManager codeWorkspaceManager;
+    @lombok.Setter
+    private volatile LocalWorkerManager localWorkerManager;
 
     public ContainerLogicExecutor(String workerBaseUrl) {
         this("jvm-container", createSinglePool(workerBaseUrl), null);
@@ -397,6 +403,15 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
             Class<T> responseType,
             BiFunction<Integer, String, T> errorFactory,
             boolean rejectOnHttpError) {
+        boolean isLiveWorkspace = (gitCommitHash == null || gitCommitHash.isBlank())
+                && (gitRepo == null || gitRepo.isBlank() || "code".equalsIgnoreCase(gitRepo.trim()));
+        if (isLiveWorkspace && !workerPool.hasWorkers(runtime)) {
+            LocalWorkerManager lwm = this.localWorkerManager;
+            CodeWorkspaceManager cwm = this.codeWorkspaceManager;
+            if (lwm != null && cwm != null && cwm.getLiveWorkerBundle(runtime).isPresent()) {
+                lwm.ensureLocalWorker(runtime, cwm.getActiveCodeDir());
+            }
+        }
         Optional<WorkerPoolRegistry.WorkerNode> nodeOpt = workerPool.nextWorker(runtime);
         if (nodeOpt.isEmpty()) {
             return errorFactory.apply(503, "No worker available for runtime '" + runtime + "'");
@@ -441,6 +456,20 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
             String runtime,
             String gitRepo,
             String gitCommitHash) {
+        boolean isLiveWorkspace = (gitCommitHash == null || gitCommitHash.isBlank())
+                && (gitRepo == null || gitRepo.isBlank() || "code".equalsIgnoreCase(gitRepo.trim()));
+        if (isLiveWorkspace) {
+            CodeWorkspaceManager cwm = this.codeWorkspaceManager;
+            if (cwm != null) {
+                Optional<CodeWorkspaceManager.LiveWorkerBundle> liveOpt = cwm.getLiveWorkerBundle(runtime);
+                if (liveOpt.isPresent()) {
+                    CodeWorkspaceManager.LiveWorkerBundle live = liveOpt.get();
+                    pushRawFilesIfNeeded(workerBaseUrl, live.artifactKey(), live.runtimeKind(), live.filesBase64());
+                    return live.artifactKey();
+                }
+            }
+            return null;
+        }
         if (artifactService == null || gitRepo == null || gitRepo.isBlank()) {
             return null;
         }
@@ -452,6 +481,43 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
         GitArtifactService.BuiltArtifact artifact = artifactOpt.get();
         pushArtifactIfNeeded(workerBaseUrl, artifact);
         return artifact.artifactKey();
+    }
+
+    private void pushRawFilesIfNeeded(
+            String workerBaseUrl,
+            String artifactKey,
+            String runtimeKind,
+            Map<String, String> filesBase64) {
+        if (filesBase64 == null || filesBase64.isEmpty() || workerPool.isArtifactPushed(workerBaseUrl, artifactKey)) {
+            return;
+        }
+        try {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("artifactKey", artifactKey);
+            body.put("repo", "code");
+            body.put("commitHash", "live");
+            body.put("runtime", runtimeKind);
+            body.put("files", filesBase64);
+
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(URI.create(workerBaseUrl + "/artifacts/load"))
+                    .header("Content-Type", "application/json")
+                    .timeout(Duration.ofSeconds(20))
+                    .POST(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(body)));
+            if (workerSecret != null && !workerSecret.isBlank()) {
+                reqBuilder.header("X-Worker-Secret", workerSecret);
+            }
+            HttpResponse<String> resp = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() < 300) {
+                workerPool.markArtifactPushed(workerBaseUrl, artifactKey);
+                log.info("Pushed live workspace artifact {} to worker {}", artifactKey, workerBaseUrl);
+            } else {
+                log.warn("Worker {} rejected live workspace artifact {} (HTTP {}): {}",
+                        workerBaseUrl, artifactKey, resp.statusCode(), resp.body());
+            }
+        } catch (Exception e) {
+            log.warn("Failed pushing live workspace artifact {} to worker {}: {}",
+                    artifactKey, workerBaseUrl, e.getMessage());
+        }
     }
 
     private void pushArtifactIfNeeded(String workerBaseUrl, GitArtifactService.BuiltArtifact artifact) {

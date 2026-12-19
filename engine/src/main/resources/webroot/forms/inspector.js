@@ -396,7 +396,10 @@ export class FormInspector {
                         </div>
                         <label class="form-field">
                             <span>Code-Behind Handler (for CODE_BEHIND)</span>
-                            <input id="cell-insp-btn-handler" type="text" value="${escapeHtmlLocal(wp.handlerName || "")}" placeholder="btnCalculate_Click">
+                            <div class="input-action-row">
+                                <input id="cell-insp-btn-handler" type="text" value="${escapeHtmlLocal(wp.handlerName || "")}" placeholder="btnCalculate_Click">
+                                <button type="button" id="cell-insp-btn-edit-handler" class="btn-mini" title="Jump to this handler in Code Workbench">Edit Handler</button>
+                            </div>
                         </label>
                     </div>
 
@@ -903,6 +906,12 @@ export class FormInspector {
         };
         document.getElementById("cell-insp-lookup-mode")?.addEventListener("change", () => {
             updateLookupPanels();
+        });
+        document.getElementById("cell-insp-btn-edit-handler")?.addEventListener("click", () => {
+            const handlerName = (document.getElementById("cell-insp-btn-handler")?.value || "").trim() || null;
+            if (typeof this.ctrl.deps.openCodeForForm === "function") {
+                void this.ctrl.deps.openCodeForForm(this.ctrl.editorState.draft, handlerName);
+            }
         });
         document.getElementById("cell-insp-lookup-test-btn")?.addEventListener("click", () => {
             void (async () => {

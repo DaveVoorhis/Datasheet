@@ -16,6 +16,7 @@ import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
 import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
 import org.reldb.datasheet.cell.engine.catalog.SqlSessionManager;
+import org.reldb.datasheet.cell.engine.code.CodeWorkspaceManager;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
 import org.reldb.datasheet.cell.engine.datasheet.DatasheetManager;
 import org.reldb.datasheet.cell.engine.derived.DerivedDataService;
@@ -60,6 +61,7 @@ import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
 import org.reldb.datasheet.cell.engine.api.routes.ApplicationAndPwaRoutes;
 import org.reldb.datasheet.cell.engine.api.routes.CellInfoAndDatasheetRoutes;
+import org.reldb.datasheet.cell.engine.api.routes.CodeWorkspaceRoutes;
 import org.reldb.datasheet.cell.engine.api.routes.ExposedAndExternalDsRoutes;
 import org.reldb.datasheet.cell.engine.api.routes.FormRoutes;
 import org.reldb.datasheet.cell.engine.api.routes.HealthAndSessionRoutes;
@@ -143,6 +145,7 @@ public class CellRouter implements AutoCloseable {
     public void setTypeService(DatasheetTypeService v) { support.typeService = v; }
     public void setSqlSessionManager(SqlSessionManager v) { support.sqlSessionManager = v; }
     public void setFrontendTracker(FrontendSessionTracker v) { support.frontendTracker = v; }
+    public void setCodeWorkspaceManager(CodeWorkspaceManager v) { support.codeWorkspaceManager = v; }
 
     public Router build(Vertx vertx) {
         Router router = Router.router(vertx);
@@ -185,6 +188,7 @@ public class CellRouter implements AutoCloseable {
         new ReportRoutes(support).register(router);
         new SystemAndEndpointRoutes(support).register(router);
         new LogicAndGitRoutes(support).register(router);
+        new CodeWorkspaceRoutes(support).register(router);
         new PeerAndTransactionRoutes(support).register(router);
 
         // 5. Model Context Protocol (MCP) Server Surface

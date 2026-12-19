@@ -62,7 +62,7 @@ public class WorkerPoolRegistry {
         }
     }
 
-    public WorkerNode register(String id, String runtime, String baseUrl) {
+    public final WorkerNode register(String id, String runtime, String baseUrl) {
         WorkerNode node = new WorkerNode(id, runtime, baseUrl);
         CopyOnWriteArrayList<WorkerNode> list =
                 pools.computeIfAbsent(node.runtime(), k -> new CopyOnWriteArrayList<>());

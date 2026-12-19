@@ -10,6 +10,7 @@ import org.reldb.datasheet.cell.engine.app.ApplicationService;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceConfig;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
+import org.reldb.datasheet.cell.engine.code.CodeWorkspaceManager;
 import org.reldb.datasheet.cell.engine.derived.DerivedDataService;
 import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceConfig;
@@ -3034,5 +3035,251 @@ public final class DemoBootstrapper {
                 Map.of("category", "Governance"),
                 ts,
                 ts);
+    }
+
+    /**
+     * Seeds editable polyglot starter plugins (Java form code-behind + JUnit test, Python hook + unittest,
+     * JS hook + node:test) directly into the default datasheet's canonical {@code code/} workspace so users
+     * can open, edit, test, and hot-reload them in IntelliJ IDEA, VS Code, Eclipse, or the in-app workbench.
+     */
+    public static void seedDemoCodeWorkspace(CodeWorkspaceManager codeWorkspaceManager) {
+        if (codeWorkspaceManager == null) {
+            return;
+        }
+        Map<String, String> files = new LinkedHashMap<>();
+        files.put("java/src/main/java/org/reldb/datasheet/workspace/forms/InventoryFormCodeBehindPlugin.java", """
+                package org.reldb.datasheet.workspace.forms;
+
+                import org.reldb.datasheet.cell.sdk.ActionResponse;
+                import org.reldb.datasheet.cell.sdk.CellContext;
+                import org.reldb.datasheet.cell.sdk.FormCodeBehindPlugin;
+                import org.reldb.datasheet.cell.sdk.FormEventRequest;
+                import org.reldb.datasheet.cell.sdk.FormEventResponse;
+
+                import java.util.LinkedHashMap;
+                import java.util.List;
+                import java.util.Map;
+
+                /**
+                 * Editable code-behind for the Inventory Manager form.
+                 * Edit here in your IDE or inside Datasheet's Code Workbench to hot-reload live.
+                 */
+                public class InventoryFormCodeBehindPlugin implements FormCodeBehindPlugin {
+
+                    private volatile CellContext ctx;
+
+                    @Override
+                    public String getName() {
+                        return "InventoryFormCodeBehindPlugin";
+                    }
+
+                    @Override
+                    public String getDescription() {
+                        return "Inventory form logic: low-stock highlighting, price validation, discount and restock buttons.";
+                    }
+
+                    @Override
+                    public void onAttach(CellContext context) {
+                        this.ctx = context;
+                    }
+
+                    @Override
+                    public FormEventResponse onOpen(FormEventRequest req) {
+                        return FormEventResponse.message("InventoryFormCodeBehindPlugin attached");
+                    }
+
+                    @Override
+                    public FormEventResponse onCurrent(FormEventRequest req) {
+                        Integer stock = req.getIntValue("stock");
+                        FormEventResponse.WidgetStatePatch patch;
+                        if (stock != null && stock < 50) {
+                            patch = FormEventResponse.WidgetStatePatch.ofStyle("Restock Now!", Map.of("borderColor", "#d97706"));
+                            return FormEventResponse.builder()
+                                    .widgetStates(Map.of("btnRestock", patch))
+                                    .message("Low stock: " + stock)
+                                    .messageLevel("info")
+                                    .build();
+                        }
+                        patch = FormEventResponse.WidgetStatePatch.ofStyle("Restock +10", Map.of());
+                        return FormEventResponse.builder().widgetStates(Map.of("btnRestock", patch)).build();
+                    }
+
+                    public FormEventResponse price_Change(FormEventRequest req) {
+                        Double price = req.getNewValue() instanceof Number n ? Double.valueOf(n.doubleValue()) : req.getDoubleValue("price");
+                        if (price != null && price < 0) {
+                            return FormEventResponse.cancelWithFieldErrors(
+                                    "Price cannot be negative.", Map.of("price", "Price must be >= 0"));
+                        }
+                        return FormEventResponse.builder().clearFieldErrors(List.of("price")).build();
+                    }
+
+                    public FormEventResponse btnApplyDiscount_Click(FormEventRequest req) {
+                        Double price = req.getDoubleValue("price");
+                        if (price == null || !Double.isFinite(price)) {
+                            return FormEventResponse.message("No price to discount", "warn");
+                        }
+                        double pct = 10.0;
+                        Object cfg = req.getConfig().get("discountPct");
+                        if (cfg instanceof Number n) {
+                            pct = n.doubleValue();
+                        }
+                        if (!Double.isFinite(pct) || pct < 0.0 || pct > 100.0) {
+                            return FormEventResponse.message("Discount percentage must be between 0 and 100", "error");
+                        }
+                        double discounted = Math.round(price * (1.0 - pct / 100.0) * 100.0) / 100.0;
+                        return FormEventResponse.builder()
+                                .setValues(Map.of("price", discounted))
+                                .message("Applied " + (pct == Math.rint(pct) ? String.valueOf((long) pct) : String.valueOf(pct)) + "% discount")
+                                .messageLevel("ok")
+                                .build();
+                    }
+
+                    public FormEventResponse btnRestock_Click(FormEventRequest req) {
+                        if (ctx == null) {
+                            return FormEventResponse.message("Form plugin is not attached to a CellContext", "error");
+                        }
+                        Integer stock = req.getIntValue("stock");
+                        String pk = (req.getPrimaryKey() != null && !req.getPrimaryKey().isBlank())
+                                ? req.getPrimaryKey()
+                                : req.getStringValue("id");
+                        if (stock == null || pk == null || pk.isBlank() || req.isNewRecord()) {
+                            return FormEventResponse.message("Save the record before restocking", "warn");
+                        }
+                        int delta = req.getConfig().get("restockDelta") instanceof Number n ? n.intValue() : 10;
+                        int next = stock + delta;
+                        String ds = req.getDatasourceId();
+                        String table = req.getTableName();
+                        ActionResponse res = ds != null && table != null
+                                ? ctx.updateRow(ds, table, pk, Map.of("stock", next))
+                                : ctx.updateRow(table, pk, Map.of("stock", next));
+                        if (res.isRejected()) {
+                            return FormEventResponse.message("Restock rejected: " + res.getReason(), "error");
+                        }
+                        return FormEventResponse.builder()
+                                .setValues(Map.of("stock", next))
+                                .commands(List.of(FormEventResponse.FormCommand.of("REFRESH")))
+                                .message("Restocked to " + next)
+                                .messageLevel("ok")
+                                .build();
+                    }
+
+                    @Override
+                    public FormEventResponse onBeforeSave(FormEventRequest req) {
+                        Double price = req.getDoubleValue("price");
+                        Integer stock = req.getIntValue("stock");
+                        Map<String, String> errors = new LinkedHashMap<>();
+                        if (price != null && price < 0) errors.put("price", "Price must be >= 0");
+                        if (stock != null && stock < 0) errors.put("stock", "Stock must be >= 0");
+                        if (!errors.isEmpty()) {
+                            return FormEventResponse.cancelWithFieldErrors("Invalid inventory values.", errors);
+                        }
+                        Map<String, Object> normalized = new LinkedHashMap<>();
+                        for (String f : List.of("sku", "name")) {
+                            String v = req.getStringValue(f);
+                            if (v != null && !v.equals(v.trim())) {
+                                normalized.put(f, v.trim());
+                            }
+                        }
+                        return normalized.isEmpty()
+                                ? FormEventResponse.ok()
+                                : FormEventResponse.builder().setValues(normalized).build();
+                    }
+                }
+                """);
+        files.put("java/src/test/java/org/reldb/datasheet/workspace/forms/InventoryFormCodeBehindPluginTest.java", """
+                package org.reldb.datasheet.workspace.forms;
+
+                import org.junit.jupiter.api.Test;
+                import org.reldb.datasheet.cell.sdk.FormEventRequest;
+                import org.reldb.datasheet.cell.sdk.FormEventResponse;
+
+                import java.util.Map;
+
+                import static org.junit.jupiter.api.Assertions.assertEquals;
+                import static org.junit.jupiter.api.Assertions.assertTrue;
+
+                class InventoryFormCodeBehindPluginTest {
+
+                    @Test
+                    void rejectsNegativePrice() {
+                        var plugin = new InventoryFormCodeBehindPlugin();
+                        var req = FormEventRequest.builder()
+                                .eventType(FormEventRequest.EventType.FIELD_CHANGE)
+                                .fieldName("price")
+                                .newValue(-5.0)
+                                .build();
+                        FormEventResponse resp = plugin.price_Change(req);
+                        assertTrue(resp.isCancel());
+                        assertTrue(resp.getFieldErrors().containsKey("price"));
+                    }
+
+                    @Test
+                    void appliesConfiguredDiscount() {
+                        var plugin = new InventoryFormCodeBehindPlugin();
+                        var req = FormEventRequest.builder()
+                                .eventType(FormEventRequest.EventType.WIDGET_CLICK)
+                                .values(Map.of("price", 100.0))
+                                .config(Map.of("discountPct", 15))
+                                .build();
+                        FormEventResponse resp = plugin.btnApplyDiscount_Click(req);
+                        assertEquals(85.0, resp.getSetValues().get("price"));
+                    }
+                }
+                """);
+        files.put("python/hooks/promo_guard.py", """
+                \"""Sample Python cell-logic hook inside the live code/ workspace.\"""
+
+                from typing import Any, Dict
+
+
+                class PromoDiscountGuard:
+                    def get_name(self) -> str:
+                        return "PromoDiscountGuard"
+
+                    def handle_trigger(self, event: Dict[str, Any]) -> Dict[str, Any]:
+                        return {"status": "APPROVED"}
+                """);
+        files.put("python/tests/test_promo_guard.py", """
+                import unittest
+                from hooks.promo_guard import PromoDiscountGuard
+
+
+                class TestPromoDiscountGuard(unittest.TestCase):
+                    def test_approves_default(self):
+                        guard = PromoDiscountGuard()
+                        self.assertEqual("APPROVED", guard.handle_trigger({})["status"])
+
+
+                if __name__ == "__main__":
+                    unittest.main()
+                """);
+        files.put("js/hooks/sku-badge.js", """
+                "use strict";
+
+                class SkuBadgeRule {
+                    getName() {
+                        return "SkuBadgeRule";
+                    }
+
+                    handleTrigger() {
+                        return { status: "APPROVED" };
+                    }
+                }
+
+                module.exports = { SkuBadgeRule };
+                """);
+        files.put("js/tests/sku-badge.test.js", """
+                "use strict";
+                const test = require("node:test");
+                const assert = require("node:assert/strict");
+                const { SkuBadgeRule } = require("../hooks/sku-badge");
+
+                test("SkuBadgeRule approves by default", () => {
+                    const rule = new SkuBadgeRule();
+                    assert.equal(rule.handleTrigger().status, "APPROVED");
+                });
+                """);
+        codeWorkspaceManager.seedFilesIfMissingAndCommitInitial(
+                files, "Initial seed: editable Java, Python, and JS demo plugins with unit tests");
     }
 }

@@ -9,6 +9,7 @@ import org.reldb.datasheet.cell.engine.app.ApplicationService;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
 import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
+import org.reldb.datasheet.cell.engine.code.CodeWorkspaceManager;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
 import org.reldb.datasheet.cell.engine.datasheet.DatasheetManager;
 import org.reldb.datasheet.cell.engine.derived.DerivedDataService;
@@ -118,6 +119,7 @@ public class McpServerContext {
     @Setter private volatile SubformQueryService subformQueryService;
     @Setter private volatile ApplicationService applicationService;
     @Setter private volatile ApplicationPackageService applicationPackageService;
+    @Setter private volatile CodeWorkspaceManager codeWorkspaceManager;
     @Setter private volatile ReportService reportService;
     @Setter private volatile ReportExportService reportExportService;
 
@@ -131,6 +133,11 @@ public class McpServerContext {
     public boolean isAuthEnabled() {
         IamService iam = this.iamService;
         return iam != null && iam.isAuthEnabled();
+    }
+
+    public boolean isAdmin() {
+        IamService iam = this.iamService;
+        return iam == null || !iam.isAuthEnabled() || iam.isAdmin(iam.currentPrincipalOrDefault());
     }
 
     public String canonicalizeDatasourceId(String dsId) {

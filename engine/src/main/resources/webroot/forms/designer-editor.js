@@ -108,6 +108,12 @@ export class FormDesignerEditor {
         e.formEditorCbInspectBtn?.addEventListener("click", () => void this.inspectFormCodeBehind());
         e.formEditorCbScaffoldBtn?.addEventListener("click", () => void this.scaffoldFormCodeBehind());
         e.formEditorCbEditBtn?.addEventListener("click", () => void this.editFormCodeBehindInGit());
+        e.formEditorOpenCodeBtn?.addEventListener("click", () => {
+            this.syncDraftMetadataFromInputs();
+            if (typeof this.ctrl.deps.openCodeForForm === "function") {
+                void this.ctrl.deps.openCodeForForm(this.ctrl.editorState.draft);
+            }
+        });
         e.formEditorCbEvents?.addEventListener("change", () => this.syncDraftMetadataFromInputs());
         e.formEditorCbFields?.addEventListener("change", () => this.syncDraftMetadataFromInputs());
         document.getElementById("form-editor-cb-events-all-btn")?.addEventListener("click", () => this.setAllCodeBehindCheckboxes(e.formEditorCbEvents, true));
@@ -702,17 +708,24 @@ export class FormDesignerEditor {
         if (e.formEditorCbInfo) {
             e.formEditorCbInfo.textContent = d.gitCommitHash
                 ? `Scaffolded & committed '${d.pluginName}' to ${d.gitRepo}/${d.filePath} (${d.gitCommitHash.slice(0, 8)}).\n`
-                : `Generated ${d.language} template for '${d.pluginName}' (${d.filePath}):\n${d.code || ""}`;
+                : (d.workspaceLive
+                    ? `Scaffolded live ${d.language} plugin '${d.pluginName}' at code/${d.filePath} (${d.buildStatus || "OK"}). Click Edit Code to open in Code Workbench.`
+                    : `Generated ${d.language} template for '${d.pluginName}' (${d.filePath}):\n${d.code || ""}`);
         }
     }
 
     async editFormCodeBehindInGit() {
         const e = this.ctrl.getEls();
+        this.syncDraftMetadataFromInputs();
         const repo = (e.formEditorCbGitRepo?.value || "").trim();
         const path = (e.formEditorCbSourcePath?.value || "").trim();
+        if (typeof this.ctrl.deps.openCodeForForm === "function" && (!repo || repo.toLowerCase() === "code")) {
+            await this.ctrl.deps.openCodeForForm(this.ctrl.editorState.draft);
+            return;
+        }
         if (!repo || !path) {
             if (e.formEditorCbInfo) {
-                e.formEditorCbInfo.textContent = "Specify both Git Repo and Source File Path first (or click Scaffold Code with a Git Repo).";
+                e.formEditorCbInfo.textContent = "Specify both Git Repo and Source File Path first (or click Scaffold Code to generate in code/).";
             }
             return;
         }

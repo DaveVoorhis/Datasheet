@@ -13,6 +13,7 @@ import org.reldb.datasheet.cell.engine.app.ApplicationService;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceConfig;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
+import org.reldb.datasheet.cell.engine.code.CodeWorkspaceManager;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
 import org.reldb.datasheet.cell.engine.derived.DerivedDataService;
 import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceCatalog;
@@ -126,12 +127,15 @@ public class DatasheetManager {
     private volatile ReportCatalog reportCatalog;
     @Setter
     private volatile ReportService reportService;
+    @Setter
+    private volatile CodeWorkspaceManager codeWorkspaceManager;
 
     @Getter
     private volatile String activeId = DEFAULT_DATASHEET_ID;
     private volatile String activeName = "Default Datasheet";
     private volatile String activeDescription;
     private volatile String activeDefaultDatasourceId;
+    private volatile String activeCodeDir;
     private volatile String activeCreatedAt = Instant.now().toString();
     private final List<DatasourceRenameRecord> activeRenames = new ArrayList<>();
     private volatile Map<String, Path> customDirRegistryCache;
@@ -218,7 +222,13 @@ public class DatasheetManager {
             this.activeName = "Inventory & Finance Demo";
             this.activeDescription = "Multi-datasource demo workspace: SQL FK schemas (inventory, finance), programmatic plugins, loopback REST APIs, linked ds:// feeds, SQL/Graph/QBE/parametric Views, diverse master-detail/code-behind/View/unbound Forms, deployable form-only Applications, and polyglot Git repos";
             this.activeDefaultDatasourceId = DemoBootstrapper.DEMO_DATASOURCE_ID;
+            this.activeCodeDir = null;
             this.activeCreatedAt = Instant.now().toString();
+            if (codeWorkspaceManager != null) {
+                codeWorkspaceManager.activateWorkspace(DEFAULT_DATASHEET_ID, resolveActiveCodeDir(defaultDir), null);
+                DemoBootstrapper.seedDemoCodeWorkspace(codeWorkspaceManager);
+                refreshWorkspaceSchemaStubs();
+            }
             persistActive();
             writeActiveIdPointer(DEFAULT_DATASHEET_ID);
         } else {
@@ -227,8 +237,13 @@ public class DatasheetManager {
             this.activeName = "Default Datasheet";
             this.activeDescription = "Blank workspace datasheet";
             this.activeDefaultDatasourceId = null;
+            this.activeCodeDir = null;
             this.activeCreatedAt = Instant.now().toString();
             manifestLoader.loadAllRepos();
+            if (codeWorkspaceManager != null) {
+                codeWorkspaceManager.activateWorkspace(DEFAULT_DATASHEET_ID, resolveActiveCodeDir(defaultDir), null);
+                refreshWorkspaceSchemaStubs();
+            }
             persistActive();
             writeActiveIdPointer(DEFAULT_DATASHEET_ID);
         }
@@ -246,6 +261,57 @@ public class DatasheetManager {
 
     public Path getDataDir(String id) {
         return dataDirFor(validateId(id));
+    }
+
+    public Path getActiveCodeDir() {
+        return resolveCodeDir(dataDirFor(activeId), activeCodeDir);
+    }
+
+    public Path resolveCodeDir(Path dsDir, String codeDirSpec) {
+        if (codeDirSpec == null || codeDirSpec.isBlank()) {
+            return dsDir.toAbsolutePath().normalize().resolve("code");
+        }
+        Path raw = Path.of(codeDirSpec.trim());
+        Path resolved = raw.isAbsolute()
+                ? raw.toAbsolutePath().normalize()
+                : dsDir.toAbsolutePath().normalize().resolve(raw).normalize();
+        Path cellDir = config.dataDir().toAbsolutePath().normalize();
+        if (resolved.equals(cellDir) || resolved.equals(datasheetsRoot()) || resolved.getParent() == null) {
+            throw new IllegalArgumentException("Invalid custom codeDir: " + codeDirSpec);
+        }
+        return resolved;
+    }
+
+    private Path resolveActiveCodeDir(Path dsDir) {
+        return resolveCodeDir(dsDir, activeCodeDir);
+    }
+
+    public void refreshWorkspaceSchemaStubs() {
+        CodeWorkspaceManager cwm = this.codeWorkspaceManager;
+        if (cwm == null) {
+            return;
+        }
+        try {
+            Map<String, List<String>> dsTables = new LinkedHashMap<>();
+            for (DatasourceConfig cfg : catalog.listConfigs()) {
+                dsTables.put(cfg.id(), List.of());
+            }
+            Map<String, List<String>> formFields = new LinkedHashMap<>();
+            if (formCatalog != null) {
+                for (FormDefinition fm : formCatalog.listForms()) {
+                    List<String> fields = new ArrayList<>();
+                    for (var cell : fm.cells()) {
+                        if (cell.widget() != null && cell.widget().fieldName() != null && !cell.widget().fieldName().isBlank()) {
+                            fields.add(cell.widget().fieldName().trim());
+                        }
+                    }
+                    formFields.put(fm.id(), fields);
+                }
+            }
+            cwm.refreshSchemaStubs(dsTables, formFields);
+        } catch (Exception e) {
+            log.debug("Failed refreshing workspace schema stubs: {}", e.getMessage());
+        }
     }
 
     public synchronized DatasheetManifest persistActive() {
@@ -279,6 +345,10 @@ public class DatasheetManager {
         }
         m.put("createdAt", activeCreatedAt);
         m.put("dataDir", dataDirFor(activeId).toString());
+        m.put("codeDir", getActiveCodeDir().toString());
+        if (activeCodeDir != null) {
+            m.put("customCodeDir", activeCodeDir);
+        }
         m.put("uri", CellUri.forDatasheet(config.cellId(), activeId).toString());
         return m;
     }
@@ -344,6 +414,10 @@ public class DatasheetManager {
                 item.put("name", m.name());
                 item.put("description", m.description());
                 item.put("dataDir", dsDir.toString());
+                item.put("codeDir", resolveCodeDir(dsDir, m.codeDir()).toString());
+                if (m.codeDir() != null) {
+                    item.put("customCodeDir", m.codeDir());
+                }
                 item.put("uri", CellUri.forDatasheet(config.cellId(), m.id()).toString());
                 item.put("active", m.id().equals(activeId));
                 item.put("createdAt", m.createdAt());
@@ -376,6 +450,17 @@ public class DatasheetManager {
             boolean cloneActive,
             boolean activate,
             Path customDataDir) {
+        return createDatasheet(id, name, description, cloneActive, activate, customDataDir, null);
+    }
+
+    public synchronized DatasheetManifest createDatasheet(
+            String id,
+            String name,
+            String description,
+            boolean cloneActive,
+            boolean activate,
+            Path customDataDir,
+            String customCodeDir) {
         String cleanId = validateId(id);
         if (datasheetExists(cleanId)) {
             throw new IllegalArgumentException("Datasheet already exists: " + cleanId);
@@ -387,6 +472,8 @@ public class DatasheetManager {
             throw new IllegalArgumentException(
                     "Directory already contains a datasheet manifest: " + targetManifest + " (use mount to attach it)");
         }
+        String validatedCodeDir = (customCodeDir == null || customCodeDir.isBlank()) ? null : customCodeDir.trim();
+        Path resolvedTargetCodeDir = resolveCodeDir(targetDir, validatedCodeDir);
 
         // Flush current active state before creating/cloning
         DatasheetManifest current = persistActive();
@@ -401,16 +488,18 @@ public class DatasheetManager {
 
         DatasheetManifest created;
         if (cloneActive) {
-            cloneDatasheetFiles(current, sourceDir, targetDir);
+            cloneDatasheetFiles(current, sourceDir, targetDir, resolvedTargetCodeDir);
             created = current.toBuilder()
                     .id(cleanId)
                     .name((name == null || name.isBlank()) ? cleanId : name.trim())
                     .description(description != null ? description : current.description())
+                    .codeDir(validatedCodeDir)
                     .createdAt(now)
                     .updatedAt(now)
                     .build();
         } else {
-            created = DatasheetManifest.empty(cleanId, name, description);
+            DatasheetManifest empty = DatasheetManifest.empty(cleanId, name, description);
+            created = validatedCodeDir == null ? empty : empty.toBuilder().codeDir(validatedCodeDir).build();
         }
 
         writeManifestFile(created, targetDir);
@@ -481,7 +570,16 @@ public class DatasheetManager {
         return next;
     }
 
-    public synchronized DatasheetManifest updateMetadata(String id, String name, String description) {
+    public synchronized void updateMetadata(String id, String name, String description) {
+        updateMetadata(id, name, description, null, false);
+    }
+
+    public synchronized DatasheetManifest updateMetadata(
+            String id,
+            String name,
+            String description,
+            String codeDir,
+            boolean updateCodeDir) {
         String cleanId = validateId(id);
         if (cleanId.equals(activeId)) {
             if (name != null && !name.isBlank()) {
@@ -490,14 +588,28 @@ public class DatasheetManager {
             if (description != null) {
                 this.activeDescription = description.isBlank() ? null : description.trim();
             }
+            if (updateCodeDir) {
+                String cleanCodeDir = (codeDir == null || codeDir.isBlank()) ? null : codeDir.trim();
+                Path nextDir = resolveCodeDir(dataDirFor(activeId), cleanCodeDir);
+                this.activeCodeDir = cleanCodeDir;
+                if (codeWorkspaceManager != null) {
+                    codeWorkspaceManager.activateWorkspace(activeId, nextDir, cleanCodeDir);
+                    refreshWorkspaceSchemaStubs();
+                }
+            }
             return persistActive();
         }
         DatasheetManifest existing = readManifestFile(cleanId);
-        DatasheetManifest updated = existing.toBuilder()
+        DatasheetManifest.DatasheetManifestBuilder builder = existing.toBuilder()
                 .name((name != null && !name.isBlank()) ? name.trim() : existing.name())
                 .description(description != null ? (description.isBlank() ? null : description.trim()) : existing.description())
-                .updatedAt(Instant.now().toString())
-                .build();
+                .updatedAt(Instant.now().toString());
+        if (updateCodeDir) {
+            String cleanCodeDir = (codeDir == null || codeDir.isBlank()) ? null : codeDir.trim();
+            resolveCodeDir(dataDirFor(cleanId), cleanCodeDir);
+            builder.codeDir(cleanCodeDir);
+        }
+        DatasheetManifest updated = builder.build();
         writeManifestFile(updated, dataDirFor(cleanId));
         return updated;
     }
@@ -635,7 +747,8 @@ public class DatasheetManager {
                 fileConfigs,
                 formCatalog != null ? formCatalog.listForms() : List.of(),
                 applicationCatalog != null ? applicationCatalog.listApplications() : List.of(),
-                reportCatalog != null ? reportCatalog.listReports() : List.of());
+                reportCatalog != null ? reportCatalog.listReports() : List.of(),
+                activeCodeDir);
     }
 
     public synchronized void checkpointActiveDatasources() {
@@ -695,6 +808,7 @@ public class DatasheetManager {
         this.activeName = manifest.name();
         this.activeDescription = manifest.description();
         this.activeDefaultDatasourceId = manifest.defaultDatasourceId();
+        this.activeCodeDir = manifest.codeDir();
         this.activeCreatedAt = manifest.createdAt();
         this.activeRenames.clear();
         if (manifest.datasourceRenames() != null) {
@@ -858,6 +972,14 @@ public class DatasheetManager {
                 log.warn("Failed restoring applications in datasheet '{}': {}", manifest.id(), e.getMessage());
             }
         }
+        if (codeWorkspaceManager != null) {
+            try {
+                codeWorkspaceManager.activateWorkspace(manifest.id(), resolveCodeDir(dsDir, manifest.codeDir()), manifest.codeDir());
+                refreshWorkspaceSchemaStubs();
+            } catch (Exception e) {
+                log.warn("Failed activating code workspace for datasheet '{}': {}", manifest.id(), e.getMessage());
+            }
+        }
     }
 
     /**
@@ -967,11 +1089,12 @@ public class DatasheetManager {
 
         Path activeDir = dataDirFor(activeId);
         if (sourceDir != null && Files.isDirectory(sourceDir)) {
-            for (String sub : List.of("db", "files", "repos", "derived", "migrations")) {
+            for (String sub : List.of("db", "files", "repos", "derived", "migrations", "code")) {
                 Path srcSub = sourceDir.resolve(sub);
                 if (Files.isDirectory(srcSub)) {
                     try {
-                        copyDirectoryMerging(srcSub, activeDir.resolve(sub), overwrite);
+                        Path destSub = "code".equals(sub) ? resolveActiveCodeDir(activeDir) : activeDir.resolve(sub);
+                        copyDirectoryMerging(srcSub, destSub, overwrite);
                     } catch (IOException e) {
                         throw new IllegalStateException(
                                 "Failed copying bundle '" + sub + "' assets into active workspace: " + e.getMessage(), e);
@@ -1702,7 +1825,19 @@ public class DatasheetManager {
         }
     }
 
-    private void cloneDatasheetFiles(DatasheetManifest sourceManifest, Path sourceDir, Path targetDir) {
+    private void cloneDatasheetFiles(
+            DatasheetManifest sourceManifest,
+            Path sourceDir,
+            Path targetDir,
+            Path targetCodeDir) {
+        Path srcCodeDir = resolveCodeDir(sourceDir, sourceManifest.codeDir());
+        if (Files.isDirectory(srcCodeDir)) {
+            try {
+                copyCodeDirectoryFiltered(srcCodeDir, targetCodeDir);
+            } catch (IOException e) {
+                throw new IllegalStateException("Failed cloning code workspace: " + e.getMessage(), e);
+            }
+        }
         for (DatasourceConfig sql : sourceManifest.sqlDatasources()) {
             DatasourceCatalog.resolveSqliteFilePath(sql.jdbcUrl(), sourceDir).ifPresent(srcDb -> {
                 if (srcDb.startsWith(sourceDir) && Files.isRegularFile(srcDb)) {
@@ -2035,6 +2170,35 @@ public class DatasheetManager {
 
     private static void copyDirectoryRecursively(Path source, Path target) throws IOException {
         FileTreeSupport.copyDirectoryRecursively(source, target);
+    }
+
+    private static void copyCodeDirectoryFiltered(Path source, Path target) throws IOException {
+        Path normSource = source.toAbsolutePath().normalize();
+        Path normTarget = target.toAbsolutePath().normalize();
+        Files.createDirectories(normTarget);
+        try (Stream<Path> walk = Files.walk(normSource)) {
+            for (Path srcPath : walk.toList()) {
+                if (Files.isSymbolicLink(srcPath) || srcPath.equals(normSource)) {
+                    continue;
+                }
+                if (CodeWorkspaceManager.isExcludedTreePath(normSource, srcPath)) {
+                    continue;
+                }
+                Path rel = normSource.relativize(srcPath);
+                Path destPath = normTarget.resolve(rel).normalize();
+                if (!destPath.startsWith(normTarget)) {
+                    continue;
+                }
+                if (Files.isDirectory(srcPath)) {
+                    Files.createDirectories(destPath);
+                } else if (Files.isRegularFile(srcPath)) {
+                    if (destPath.getParent() != null) {
+                        Files.createDirectories(destPath.getParent());
+                    }
+                    Files.copy(srcPath, destPath, StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+        }
     }
 
     private static String stripJsonExt(String filename) {

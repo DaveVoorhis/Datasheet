@@ -2782,10 +2782,10 @@ class WebUiPlaywrightTest {
     void sidebarHierarchyExpandsContractsAndPersistsAcrossReload() {
         // 0. Top-level and nested sidebar section ordering and headings
         assertEquals(
-                List.of("datasources", "forms", "reports", "applications", "apis-sharing", "hooks"),
+                List.of("datasources", "forms", "reports", "applications", "apis-sharing", "code", "hooks"),
                 page.locator("#sidebar-tree > .nav-section").evaluateAll("els => els.map(el => el.dataset.sectionKey)"));
         assertEquals(
-                List.of("Datasources", "Forms", "Reports", "Applications", "APIs & Sharing", "Logic"),
+                List.of("Datasources", "Forms", "Reports", "Applications", "APIs & Sharing", "Code", "Logic"),
                 page.locator("#sidebar-tree > .nav-section > .nav-section-header .nav-section-title")
                         .evaluateAll("els => els.map(el => el.textContent.trim())"));
         assertEquals(

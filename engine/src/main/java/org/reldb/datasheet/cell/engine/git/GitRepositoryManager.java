@@ -45,8 +45,8 @@ public class GitRepositoryManager implements AutoCloseable {
     public synchronized void registerOrInitRepo(String repoName, Path directory) throws IOException, GitAPIException {
         Files.createDirectories(directory);
         if (!Files.exists(directory.resolve(".git"))) {
-            try (Git ignored = Git.init().setDirectory(directory.toFile()).setInitialBranch("main").call()) {
-                log.info("Initialized Git logic repository '{}' at {}", repoName, directory);
+            try (Git git = Git.init().setDirectory(directory.toFile()).setInitialBranch("main").call()) {
+                log.info("Initialized Git logic repository '{}' at {}", repoName, git.getRepository().getWorkTree());
             }
         } else {
             log.info("Registered existing Git logic repository '{}' at {}", repoName, directory);

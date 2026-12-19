@@ -1,4 +1,5 @@
 import { controllers } from "./controllers.js";
+import { actions as appActions } from "./actions.js";
 import { WS_CLOSE_PROBE_DELAY_MS } from "./constants.js";
 import { writeStorage } from "./storage.js";
 import { closeWorkspacePanel, els, openWorkspacePanel } from "./dom.js";
@@ -154,6 +155,10 @@ export function handleIncomingStreamEvent(evt) {
 
     if (connectionState.disconnected || state.unloading || state.renameInFlight) return;
     const eventType = String(evt.eventType || "");
+    if (eventType === "CODE_RELOADED" || eventType === "CODE_BUILD_ERROR" || eventType === "CODE_FILE_CHANGED") {
+        appActions.handleCodeStreamEvent?.(evt);
+        return;
+    }
     if (eventType === "DATASOURCE_RENAMED") {
         if (state.streamRefreshTimer !== null) {
             window.clearTimeout(state.streamRefreshTimer);
@@ -254,6 +259,9 @@ export function connectSseFallback() {
     es.addEventListener("REPORT_SAVED", onMsg);
     es.addEventListener("REPORT_RENAMED", onMsg);
     es.addEventListener("REPORT_DELETED", onMsg);
+    es.addEventListener("CODE_RELOADED", onMsg);
+    es.addEventListener("CODE_BUILD_ERROR", onMsg);
+    es.addEventListener("CODE_FILE_CHANGED", onMsg);
     es.onerror = () => {
         if (state.unloading || connectionState.disconnected) {
             closeLiveStream();

@@ -7,5 +7,5 @@ import lombok.experimental.StandardException;
  * expired, or fails signature verification (HTTP 401).
  */
 @StandardException
-public class UnauthorizedException extends SecurityException {
+public final class UnauthorizedException extends SecurityException {
 }

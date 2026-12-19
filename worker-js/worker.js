@@ -17,8 +17,24 @@ const { AsyncLocalStorage } = require("node:async_hooks");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const http = require("node:http");
+const Module = require("node:module");
 const path = require("node:path");
 const { RestCellContext } = require("./cell-context");
+
+const SDK_JS_DIR = (process.env.DATASHEET_SDK_JS_DIR || "").trim();
+if (SDK_JS_DIR) {
+    const origResolveFilename = Module._resolveFilename;
+    Module._resolveFilename = function (request, parent, isMain, options) {
+        if (request === "datasheet-sdk") {
+            const candidate = path.join(SDK_JS_DIR, "datasheet-sdk");
+            if (fs.existsSync(candidate)) {
+                return origResolveFilename.call(this, candidate, parent, isMain, options);
+            }
+            return origResolveFilename.call(this, path.join(__dirname, "cell-context.js"), parent, isMain, options);
+        }
+        return origResolveFilename.call(this, request, parent, isMain, options);
+    };
+}
 
 const MAX_BODY_BYTES = 25 * 1024 * 1024;
 const WORKER_PROTOCOL_VERSION = 1;
@@ -414,20 +430,85 @@ function sanitizeKey(raw) {
     return cleaned;
 }
 
-function resolveConfinedFile(rootDir, fileName, allowedExts, fallback) {
-    let base = path.basename(String(fileName || fallback || ""));
-    if (!allowedExts.some((ext) => base.endsWith(ext)) || base.includes("..")) {
-        base = fallback;
+function isTestOrInternalJs(relPath) {
+    const unix = String(relPath || "").replace(/\\/g, "/");
+    const parts = unix.split("/");
+    const base = parts[parts.length - 1] || "";
+    const lowerBase = base.toLowerCase();
+    if (base.startsWith("_") || lowerBase.endsWith(".test.js") || lowerBase.endsWith(".spec.js")
+        || lowerBase === "package.json" || lowerBase === "package-lock.json" || lowerBase === "jsconfig.json") {
+        return true;
     }
-    base = base.replace(/[^A-Za-z0-9._-]/g, "_");
-    const dest = path.resolve(rootDir, base);
-    if (!dest.startsWith(rootDir + path.sep)) {
-        throw new Error(`File path escapes artifact directory: ${base}`);
+    for (let i = 0; i < parts.length - 1; i++) {
+        const seg = parts[i].toLowerCase();
+        if (seg === "tests" || seg === "test" || seg === "node_modules" || seg === ".git") {
+            return true;
+        }
     }
-    if (fs.existsSync(dest) && fs.lstatSync(dest).isSymbolicLink()) {
-        throw new Error(`Refusing to overwrite symlink: ${base}`);
+    return false;
+}
+
+function resolveConfinedRelativeFile(rootDir, rawPath, allowedExts, fallback) {
+    const text = String(rawPath || fallback || "").replace(/\\/g, "/").trim();
+    if (!text || text.includes("\0") || text.startsWith("/") || /^[A-Za-z]:/.test(text)) {
+        throw new Error(`Invalid relative file path: ${rawPath}`);
+    }
+    const rawParts = text.split("/").filter(Boolean);
+    if (rawParts.length === 0) {
+        throw new Error(`Invalid relative file path: ${rawPath}`);
+    }
+    const cleanParts = [];
+    for (let i = 0; i < rawParts.length; i++) {
+        const seg = rawParts[i];
+        if (seg === "." || seg === ".." || seg.includes("..")) {
+            throw new Error(`Invalid path traversal segment: ${rawPath}`);
+        }
+        if (seg.toLowerCase() === ".git" || seg.toLowerCase() === "node_modules") {
+            throw new Error(`Invalid disallowed directory segment: ${rawPath}`);
+        }
+        let cleaned = seg.replace(/[^A-Za-z0-9._-]/g, "_");
+        if (!cleaned) {
+            throw new Error(`Invalid path segment: ${rawPath}`);
+        }
+        if (i === rawParts.length - 1 && !allowedExts.some((ext) => cleaned.endsWith(ext))) {
+            cleaned = fallback;
+        }
+        cleanParts.push(cleaned);
+    }
+    const rootResolved = path.resolve(rootDir);
+    const dest = path.resolve(rootResolved, ...cleanParts);
+    if (!dest.startsWith(rootResolved + path.sep)) {
+        throw new Error(`File path escapes artifact directory: ${rawPath}`);
+    }
+    let cursor = rootResolved;
+    for (const seg of cleanParts) {
+        cursor = path.join(cursor, seg);
+        if (fs.existsSync(cursor) && fs.lstatSync(cursor).isSymbolicLink()) {
+            throw new Error(`Refusing to traverse or overwrite symlink: ${rawPath}`);
+        }
     }
     return dest;
+}
+
+function clearRequireCacheAndDir(targetDir) {
+    const resolvedRoot = path.resolve(targetDir);
+    const prefix = resolvedRoot + path.sep;
+    for (const key of Object.keys(require.cache)) {
+        if (key === resolvedRoot || key.startsWith(prefix)) {
+            delete require.cache[key];
+        }
+    }
+    if (!fs.existsSync(resolvedRoot)) {
+        return;
+    }
+    for (const entry of fs.readdirSync(resolvedRoot, { withFileTypes: true })) {
+        const full = path.join(resolvedRoot, entry.name);
+        if (entry.isDirectory() && !entry.isSymbolicLink()) {
+            fs.rmSync(full, { recursive: true, force: true });
+        } else {
+            fs.rmSync(full, { force: true });
+        }
+    }
 }
 
 function originOf(urlStr) {
@@ -625,24 +706,30 @@ function startWorker() {
                     return;
                 }
                 fs.mkdirSync(targetDir, { recursive: true });
+                clearRequireCacheAndDir(targetDir);
                 const written = [];
 
                 if (body.files && typeof body.files === "object") {
                     for (const [relName, encoded] of Object.entries(body.files)) {
-                        const base = path.basename(relName);
-                        if (base.endsWith(".js") || base.endsWith(".cjs")) {
-                            const dest = resolveConfinedFile(targetDir, base, [".js", ".cjs"], `${safeKey}.js`);
+                        const normRel = String(relName).replace(/\\/g, "/").trim();
+                        if (normRel.endsWith(".js") || normRel.endsWith(".cjs") || normRel.endsWith(".json")) {
+                            const dest = resolveConfinedRelativeFile(targetDir, normRel, [".js", ".cjs", ".json"], `${safeKey}.js`);
+                            fs.mkdirSync(path.dirname(dest), { recursive: true });
                             fs.writeFileSync(dest, decodeBase64OrUtf8(encoded));
-                            written.push(dest);
+                            if (dest.endsWith(".js") || dest.endsWith(".cjs")) {
+                                written.push(dest);
+                            }
                         }
                     }
                 }
                 if (body.contentBase64) {
-                    const dest = resolveConfinedFile(targetDir, body.fileName, [".js", ".cjs"], `${safeKey}.js`);
+                    const dest = resolveConfinedRelativeFile(targetDir, body.fileName, [".js", ".cjs"], `${safeKey}.js`);
+                    fs.mkdirSync(path.dirname(dest), { recursive: true });
                     fs.writeFileSync(dest, Buffer.from(String(body.contentBase64), "base64"));
                     written.push(dest);
                 } else if (body.source !== undefined) {
-                    const dest = resolveConfinedFile(targetDir, body.fileName, [".js", ".cjs"], `${safeKey}.js`);
+                    const dest = resolveConfinedRelativeFile(targetDir, body.fileName, [".js", ".cjs"], `${safeKey}.js`);
+                    fs.mkdirSync(path.dirname(dest), { recursive: true });
                     fs.writeFileSync(dest, String(body.source), "utf8");
                     written.push(dest);
                 }
@@ -653,7 +740,11 @@ function startWorker() {
                 }
 
                 const scoped = new Map();
-                for (const f of written) {
+                for (const f of written.sort()) {
+                    const rel = path.relative(targetDir, f);
+                    if (isTestOrInternalJs(rel)) {
+                        continue;
+                    }
                     loadJsFile(f, scoped);
                 }
                 artifactPlugins.set(artifactKey, scoped);

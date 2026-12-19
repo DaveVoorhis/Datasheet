@@ -32,3 +32,6 @@ _Deployment/nativeLaunchers/binaries/MacOS/launchBinSrc/Datasheet
 _Deployment/nativeLaunchers/binaries/Linux/Datasheet
 _Deployment/nativeLaunchers/binaries/Linux/*/Datasheet
 _Deployment/nativeLaunchers/binaries/Windows/*/Release/
+
+# Frontend build tooling
+node_modules/

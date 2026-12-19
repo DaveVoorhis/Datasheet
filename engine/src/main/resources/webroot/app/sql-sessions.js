@@ -11,6 +11,26 @@ import { createColumnDragController, createColumnDragHandle } from "./grid-col-d
 import { apiJson } from "./api.js";
 import { reloadActiveViewRows } from "./views-loader.js";
 import { loadCellInfo } from "./sidebar.js";
+import { createToolbarCodeEditor } from "./cm-toolbar.js";
+
+/** @type {any} */
+let sqlCodeEditor = null;
+
+function ensureSqlEditor() {
+    if (sqlCodeEditor) return sqlCodeEditor;
+    if (!els.sqlSessionEditorHost) return null;
+    sqlCodeEditor = createToolbarCodeEditor(els.sqlSessionEditorHost, els.sqlSessionEditorToolbar, {
+        language: "sql",
+        contentId: "sql-session-editor",
+        ariaLabel: "SQL query editor",
+        placeholder: "SELECT * FROM Inventory LIMIT 50;\n-- Supports SELECT, WITH, VALUES, EXPLAIN, PRAGMA, DML, DDL, and multi-statement scripts (Cmd/Ctrl+Enter to run)",
+        onRun: () => {
+            const hasSelection = sqlCodeEditor.getSelection().length > 0;
+            void executeSqlSessionQuery({ selectionOnly: hasSelection });
+        }
+    });
+    return sqlCodeEditor;
+}
 
 export const sqlSessionState = {
     /** @type {string|null} */
@@ -107,19 +127,17 @@ export function renderSqlSessionTablesStrip(dbId) {
         chip.textContent = tbl;
         chip.title = `Insert SELECT * FROM "${tbl}" LIMIT 50;`;
         chip.addEventListener("click", () => {
-            if (!els.sqlSessionEditor) return;
+            const editor = ensureSqlEditor();
+            if (!editor) return;
             const quoted = quoteSqlIdentifier(tbl);
             const sample = `SELECT * FROM ${quoted} LIMIT 50;`;
-            const cur = els.sqlSessionEditor.value.trim();
+            const cur = editor.getValue().trim();
             if (!cur || /^SELECT \* FROM .+ LIMIT 50;$/i.test(cur)) {
-                els.sqlSessionEditor.value = sample;
+                editor.setValue(sample, { preserveHistory: true });
             } else {
-                const start = els.sqlSessionEditor.selectionStart;
-                const end = els.sqlSessionEditor.selectionEnd;
-                const val = els.sqlSessionEditor.value;
-                els.sqlSessionEditor.value = val.slice(0, start) + quoted + val.slice(end);
+                editor.replaceSelection(quoted);
             }
-            els.sqlSessionEditor.focus();
+            editor.focus();
         });
         els.sqlSessionTablesStrip.appendChild(chip);
     }
@@ -467,10 +485,11 @@ export async function openSqlSessionPanel(datasourceId = null) {
     syncSqlSessionUiFromCellInfo();
     renderSqlSessionHistorySelect(matched.id);
 
-    if (els.sqlSessionEditor && !els.sqlSessionEditor.value.trim()) {
+    const editor = ensureSqlEditor();
+    if (editor && !editor.getValue().trim()) {
         const firstTable = (matched.tables || [])[0];
         if (firstTable) {
-            els.sqlSessionEditor.value = `SELECT * FROM ${quoteSqlIdentifier(firstTable)} LIMIT 50;`;
+            editor.setValue(`SELECT * FROM ${quoteSqlIdentifier(firstTable)} LIMIT 50;`, { preserveHistory: false });
         }
     }
 
@@ -479,8 +498,8 @@ export async function openSqlSessionPanel(datasourceId = null) {
     const session = await ensureSqlSessionForDb(matched.id);
     appActions.syncLocationBar({ force: true, recordHistory: false });
     renderActiveSqlStatementResult();
-    if (els.sqlSessionEditor) {
-        els.sqlSessionEditor.focus();
+    if (editor) {
+        editor.focus();
     }
     return Boolean(session);
 }
@@ -499,12 +518,12 @@ export async function executeSqlSessionQuery({ selectionOnly = false } = {}) {
     if (sqlSessionState.executing) return;
     const dbId = sqlSessionState.datasourceId;
     if (!dbId) return;
-    let sql = els.sqlSessionEditor?.value || "";
-    if (selectionOnly && els.sqlSessionEditor) {
-        const s = els.sqlSessionEditor.selectionStart;
-        const e = els.sqlSessionEditor.selectionEnd;
-        if (e > s) {
-            sql = sql.slice(s, e);
+    const editor = ensureSqlEditor();
+    let sql = editor ? editor.getValue() : "";
+    if (selectionOnly && editor) {
+        const sel = editor.getSelection();
+        if (sel) {
+            sql = sel;
         }
     }
     sql = sql.trim();
@@ -639,9 +658,10 @@ export function wireSqlSessionsEvents() {
     }
     if (els.sqlSessionClearBtn) {
         els.sqlSessionClearBtn.addEventListener("click", () => {
-            if (els.sqlSessionEditor) {
-                els.sqlSessionEditor.value = "";
-                els.sqlSessionEditor.focus();
+            const editor = ensureSqlEditor();
+            if (editor) {
+                editor.setValue("", { preserveHistory: true });
+                editor.focus();
             }
         });
     }
@@ -689,9 +709,12 @@ export function wireSqlSessionsEvents() {
             const idx = parseInt(els.sqlSessionHistorySelect.value, 10);
             const dbId = sqlSessionState.datasourceId;
             const items = dbId ? (sqlSessionState.historyByDb[dbId] || []) : [];
-            if (!Number.isNaN(idx) && items[idx] && els.sqlSessionEditor) {
-                els.sqlSessionEditor.value = items[idx];
-                els.sqlSessionEditor.focus();
+            if (!Number.isNaN(idx) && items[idx]) {
+                const editor = ensureSqlEditor();
+                if (editor) {
+                    editor.setValue(items[idx], { preserveHistory: true });
+                    editor.focus();
+                }
             }
             els.sqlSessionHistorySelect.value = "";
         });
@@ -718,15 +741,6 @@ export function wireSqlSessionsEvents() {
             ];
             await copyText(csvLines.join("\n"));
             setSqlSessionStatus("ok", `Copied ${rows.length} row(s) as CSV.`);
-        });
-    }
-    if (els.sqlSessionEditor) {
-        els.sqlSessionEditor.addEventListener("keydown", (e) => {
-            if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                e.preventDefault();
-                const hasSelection = els.sqlSessionEditor.selectionEnd > els.sqlSessionEditor.selectionStart;
-                void executeSqlSessionQuery({ selectionOnly: hasSelection });
-            }
         });
     }
 }

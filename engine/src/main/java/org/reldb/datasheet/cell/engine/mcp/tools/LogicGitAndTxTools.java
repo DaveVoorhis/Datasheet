@@ -1,7 +1,10 @@
 package org.reldb.datasheet.cell.engine.mcp.tools;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.RequiredArgsConstructor;
+import org.reldb.datasheet.cell.engine.api.JsonSupport;
+import org.reldb.datasheet.cell.engine.code.CodeWorkspaceManager;
 import org.reldb.datasheet.cell.engine.endpoint.GitEndpointManifestLoader;
 import org.reldb.datasheet.cell.engine.execution.CompositeLogicExecutor;
 import org.reldb.datasheet.cell.engine.execution.GitArtifactService;
@@ -108,6 +111,76 @@ public class LogicGitAndTxTools implements McpToolModule {
                 ), List.of("action")),
                 writeHints(true),
                 this::handleManageTransactions));
+
+        Map<String, Object> codeProps = new LinkedHashMap<>();
+        codeProps.put("action", enumProp("Operation to perform", List.of(
+                "status", "list_files", "read_file", "write_file", "delete_file",
+                "build", "scaffold", "git_status", "git_commit")));
+        codeProps.put("path", prop("string", "Relative file path inside code/ (for read_file/write_file/delete_file/scaffold)"));
+        codeProps.put("content", prop("string", "File contents (for write_file)"));
+        codeProps.put("expectedSha256", prop("string", "Optional SHA-256 guard for write_file"));
+        codeProps.put("language", enumProp("Language for build or scaffold", List.of("java", "python", "js", "all")));
+        codeProps.put("useMaven", prop("boolean", "Use Maven build when building Java"));
+        codeProps.put("kind", enumProp("Component kind for scaffold", List.of("FORM", "HOOK", "ENDPOINT", "DATASOURCE", "TYPE", "LOOKUP")));
+        codeProps.put("pluginName", prop("string", "Plugin class name for scaffold"));
+        codeProps.put("target", prop("object", "Optional binding target map (formId, datasourceId, tableName, columnName)"));
+        codeProps.put("withTest", prop("boolean", "Generate unit test file on scaffold (default: true)"));
+        codeProps.put("bind", prop("boolean", "Bind scaffolded component in live mode (default: true)"));
+        codeProps.put("message", prop("string", "Commit message for git_commit"));
+        registrar.accept(new ToolSpec(
+                "manage_code_workspace",
+                "Manage Buildable Code Workspace",
+                "Inspect, edit, build, scaffold, and commit files inside the datasheet's unified buildable code/ workspace (java/, python/, js/, endpoints.json).",
+                schema(codeProps, List.of("action")),
+                writeHints(false),
+                this::handleManageCodeWorkspace));
+    }
+
+    private Map<String, Object> handleManageCodeWorkspace(JsonNode args) throws Exception {
+        CodeWorkspaceManager cwm = ctx.getCodeWorkspaceManager();
+        if (cwm == null) {
+            throw new IllegalStateException("CodeWorkspaceManager is not configured on this Cell");
+        }
+        String action = requireText(args, "action").toLowerCase(Locale.ROOT);
+        return switch (action) {
+            case "status" -> cwm.getWorkspaceSummary(!ctx.isAuthEnabled() || ctx.isAdmin());
+            case "list_files" -> Map.of("files", cwm.listFiles());
+            case "read_file" -> cwm.readFile(requireText(args, "path"));
+            case "write_file" -> {
+                ctx.requireAdmin();
+                String content = args.has("content") && !args.get("content").isNull() ? args.get("content").asText() : "";
+                yield cwm.writeFile(requireText(args, "path"), content, optText(args, "expectedSha256"), true);
+            }
+            case "delete_file" -> {
+                ctx.requireAdmin();
+                yield cwm.deleteFile(requireText(args, "path"));
+            }
+            case "build" -> {
+                ctx.requireAdmin();
+                yield cwm.build(optText(args, "language"), args.path("useMaven").asBoolean(false));
+            }
+            case "scaffold" -> {
+                ctx.requireAdmin();
+                Map<String, Object> target = args.has("target") && args.get("target").isObject()
+                        ? JsonSupport.MAPPER.convertValue(args.get("target"), new TypeReference<>() {})
+                        : Map.of();
+                boolean withTest = !args.has("withTest") || args.path("withTest").asBoolean(true);
+                boolean bind = !args.has("bind") || args.path("bind").asBoolean(true);
+                Map<String, Object> res = cwm.scaffoldComponent(
+                        optText(args, "kind"), optText(args, "language"), optText(args, "pluginName"),
+                        target, optText(args, "path"), withTest, bind);
+                if (Boolean.TRUE.equals(res.get("bound"))) {
+                    ctx.getDatasheetManager().persistActive();
+                }
+                yield res;
+            }
+            case "git_status" -> cwm.gitStatus();
+            case "git_commit" -> {
+                ctx.requireAdmin();
+                yield cwm.gitCommit(optText(args, "message"), List.of(), null, null);
+            }
+            default -> throw new IllegalArgumentException("Unknown manage_code_workspace action: " + action);
+        };
     }
 
     private Map<String, Object> handleManagePluginHook(JsonNode args) {

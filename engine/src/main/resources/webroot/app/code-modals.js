@@ -10,13 +10,43 @@ import { applyStringValueToCellInput, closeLookupDropdown } from "./grid-lookups
 import { syncTrailingBlankRowDom, updateCommitButton } from "./grid-mutations.js";
 import { openEndpointsGrid, openGitTable } from "./views-loader.js";
 import { loadCellInfo } from "./sidebar.js";
+import { createToolbarCodeEditor, langFromPath } from "./cm-toolbar.js";
+
+/** @type {any} */
+let modalCodeEditor = null;
+
+function ensureModalCodeEditor() {
+    if (modalCodeEditor) return modalCodeEditor;
+    if (!els.modalCodeEditorHost) return null;
+    modalCodeEditor = createToolbarCodeEditor(els.modalCodeEditorHost, els.modalCodeEditorToolbar, {
+        contentId: "modal-code-editor",
+        ariaLabel: "Code and JSON editor",
+        onSave: () => {
+            if (!modalCodeEditor.isReadOnly()) {
+                void handleModalSave();
+            }
+        }
+    });
+    return modalCodeEditor;
+}
+
+function setModalCodeContent(text, { language = "plain", readOnly = false } = {}) {
+    const editor = ensureModalCodeEditor();
+    if (!editor) return;
+    editor.setLanguage(language);
+    editor.setReadOnly(Boolean(readOnly));
+    editor.setValue(text ?? "", { preserveHistory: false });
+}
+
+function getModalCodeValue() {
+    return modalCodeEditor ? modalCodeEditor.getValue() : "";
+}
 
 export function openGitEditor(filePath, content) {
     state.modalMode = "git";
     state.modalContext = { repo: state.activeView.id, path: filePath };
     els.modalFilePath.textContent = `${state.activeView.id} :: ${filePath}`;
-    els.modalCodeEditor.value = content;
-    els.modalCodeEditor.readOnly = false;
+    setModalCodeContent(content, { language: langFromPath(filePath), readOnly: false });
     els.modalCommitMsg.classList.remove("hidden");
     els.modalCommitMsg.value = `Update ${filePath} via Datasheet Grid`;
     els.modalCommitBtn.textContent = "Commit to Git";
@@ -42,8 +72,7 @@ export async function openGitFileEditorByPath(repoName, filePath, initialContent
     state.modalMode = "git";
     state.modalContext = { repo: repoName, path: filePath };
     els.modalFilePath.textContent = `${repoName} :: ${filePath}`;
-    els.modalCodeEditor.value = content;
-    els.modalCodeEditor.readOnly = false;
+    setModalCodeContent(content, { language: langFromPath(filePath), readOnly: false });
     els.modalCommitMsg.classList.remove("hidden");
     els.modalCommitMsg.value = `Update ${filePath} via Datasheet Form Editor`;
     els.modalCommitBtn.textContent = "Commit to Git";
@@ -59,8 +88,10 @@ export function openJsonCellModal(pkVal, col, val, td, chip, pendingInsert = nul
     els.modalFilePath.textContent = pendingInsert
         ? `${col.name} (JSON · New Row)`
         : `${col.name} (JSON · Row ${pkVal ?? "-"})`;
-    els.modalCodeEditor.value = val == null ? "{}" : (typeof val === "string" ? val : JSON.stringify(val, null, 2));
-    els.modalCodeEditor.readOnly = !editable;
+    setModalCodeContent(
+        val == null ? "{}" : (typeof val === "string" ? val : JSON.stringify(val, null, 2)),
+        { language: "json", readOnly: !editable }
+    );
     els.modalCommitMsg.classList.add("hidden");
     els.modalCommitBtn.textContent = "Stage JSON Edit";
     els.modalCommitBtn.classList.toggle("hidden", !editable);
@@ -250,8 +281,7 @@ export async function openOpenApiModal() {
     state.modalMode = "openapi";
     state.modalContext = null;
     els.modalFilePath.textContent = "OpenAPI 3.1.0 Specification (/api/v1/endpoints/openapi.json)";
-    els.modalCodeEditor.value = JSON.stringify(res.data, null, 2);
-    els.modalCodeEditor.readOnly = true;
+    setModalCodeContent(JSON.stringify(res.data, null, 2), { language: "json", readOnly: true });
     els.modalCommitMsg.classList.add("hidden");
     els.modalCommitBtn.classList.add("hidden");
     openWorkspacePanel(els.codeModal);
@@ -261,12 +291,11 @@ export function openNewEndpointModal() {
     state.modalMode = "new-endpoint";
     state.modalContext = null;
     els.modalFilePath.textContent = "Register New Hosted REST Endpoint";
-    els.modalCodeEditor.readOnly = false;
     const activeDs = getActiveDatasourceId() || state.cellInfo?.datasources?.[0]?.id || "datasource-id";
     const activeTable = (state.activeView?.kind === "sql" && state.activeView?.table)
         ? state.activeView.table
         : "TableName";
-    els.modalCodeEditor.value = JSON.stringify({
+    setModalCodeContent(JSON.stringify({
         endpointId: "ep-example",
         method: "GET",
         pathTemplate: "/items/:id",
@@ -274,7 +303,7 @@ export function openNewEndpointModal() {
         datasourceId: activeDs,
         sqlTemplate: `SELECT * FROM ${activeTable} WHERE id = :id`,
         description: `Query ${activeTable} by id`
-    }, null, 2);
+    }, null, 2), { language: "json", readOnly: false });
     els.modalCommitMsg.classList.add("hidden");
     els.modalCommitBtn.textContent = "Register Endpoint";
     els.modalCommitBtn.classList.remove("hidden");
@@ -288,7 +317,7 @@ export async function handleModalSave() {
         const res = await apiJson(`/api/v1/logic/repos/${encodeURIComponent(repo)}/files/${encodedPath}`, {
             method: "PUT",
             body: JSON.stringify({
-                content: els.modalCodeEditor.value,
+                content: getModalCodeValue(),
                 message: els.modalCommitMsg.value
             }),
             actionLabel: `Commit ${path} to Git`,
@@ -309,7 +338,7 @@ export async function handleModalSave() {
     } else if (state.modalMode === "json-cell") {
         const { pkVal, col, td, chip, pendingInsert } = state.modalContext;
         try {
-            const parsed = JSON.parse(els.modalCodeEditor.value);
+            const parsed = JSON.parse(getModalCodeValue());
             if (pendingInsert) {
                 pendingInsert.values[col.name] = parsed;
                 pendingInsert.touched.add(col.name);
@@ -331,7 +360,7 @@ export async function handleModalSave() {
         }
     } else if (state.modalMode === "new-endpoint") {
         try {
-            const payload = JSON.parse(els.modalCodeEditor.value);
+            const payload = JSON.parse(getModalCodeValue());
             const res = await apiJson("/api/v1/endpoints", {
                 method: "POST",
                 body: JSON.stringify(payload),

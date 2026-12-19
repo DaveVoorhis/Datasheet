@@ -1,5 +1,7 @@
 package org.reldb.datasheet.cell.engine.execution;
 
+import org.reldb.datasheet.cell.engine.code.CodeWorkspaceManager;
+import org.reldb.datasheet.cell.engine.code.LocalWorkerManager;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.cell.sdk.ActionResponse;
@@ -36,6 +38,7 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
     private final WorkerPoolRegistry workerPool;
     private final InProcessLogicExecutor inProcessExecutor;
     private final ContainerLogicExecutor containerExecutor;
+    private volatile CodeWorkspaceManager codeWorkspaceManager;
 
     public CompositeLogicExecutor(
             String defaultJvmRuntime,
@@ -61,6 +64,16 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
         this.containerExecutor.setCellApiBaseUrl(cellApiBaseUrl);
     }
 
+    public void setCodeWorkspaceManager(CodeWorkspaceManager codeWorkspaceManager) {
+        this.codeWorkspaceManager = codeWorkspaceManager;
+        this.inProcessExecutor.setCodeWorkspaceManager(codeWorkspaceManager);
+        this.containerExecutor.setCodeWorkspaceManager(codeWorkspaceManager);
+    }
+
+    public void setLocalWorkerManager(LocalWorkerManager localWorkerManager) {
+        this.containerExecutor.setLocalWorkerManager(localWorkerManager);
+    }
+
     @Override
     public ActionResponse execute(String pluginName, TriggerEvent event, CellContext context) {
         return executeWithRuntime(null, null, null, pluginName, event, context);
@@ -68,7 +81,7 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
 
     @Override
     public ActionResponse executeHook(PluginHook hook, TriggerEvent event, CellContext context) {
-        String runtime = normalizeTargetRuntime(hook.runtime());
+        String runtime = normalizeHookOrBindingRuntime(hook.runtime(), hook.pluginName(), hook.gitRepo(), hook.gitCommitHash());
         if ("python".equals(runtime) || "js".equals(runtime) || "jvm-container".equals(runtime)) {
             return containerExecutor.executeHook(hook, event, context);
         }
@@ -102,7 +115,8 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
             EndpointDefinition definition,
             EndpointRequest request,
             CellContext context) {
-        String runtime = normalizeTargetRuntime(definition.runtime());
+        String runtime = normalizeHookOrBindingRuntime(
+                definition.runtime(), definition.pluginName(), definition.gitRepo(), definition.gitCommitHash());
         if ("python".equals(runtime) || "js".equals(runtime) || "jvm-container".equals(runtime)) {
             return containerExecutor.executeEndpoint(definition, request, context);
         }
@@ -136,11 +150,12 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
             ProgrammaticDatasourceConfig config,
             DatasourceRequest request,
             CellContext context) {
-        String runtime = normalizeTargetRuntime(config.runtime());
+        String runtime = normalizeHookOrBindingRuntime(
+                config.runtime(), config.pluginName(), config.gitRepo(), config.gitCommitHash());
         if ("python".equals(runtime) || "js".equals(runtime) || "jvm-container".equals(runtime)) {
             return containerExecutor.executeDatasource(config, request, context);
         }
-        if (config.gitRepo() != null && !config.gitRepo().isBlank()) {
+        if (config.gitRepo() != null && !config.gitRepo().isBlank() && !"code".equalsIgnoreCase(config.gitRepo().trim())) {
             return inProcessExecutor.executeDatasource(config, request, context);
         }
         DatasourceResponse inProc = inProcessExecutor.executeDatasource(config, request, context);
@@ -170,18 +185,18 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
             String columnName,
             Map<String, Object> params,
             CellContext context) {
-        String norm = normalizeTargetRuntime(runtime);
+        String norm = normalizeHookOrBindingRuntime(runtime, pluginName, gitRepo, gitCommitHash);
         if ("python".equals(norm) || "js".equals(norm) || "jvm-container".equals(norm)) {
             return containerExecutor.executeLookup(
                     pluginName, norm, gitRepo, gitCommitHash, datasourceId, tableName, columnName, params, context);
         }
-        if (gitRepo != null && !gitRepo.isBlank()) {
+        if (gitRepo != null && !gitRepo.isBlank() && !"code".equalsIgnoreCase(gitRepo.trim())) {
             return inProcessExecutor.executeLookup(
                     pluginName, norm, gitRepo, gitCommitHash, datasourceId, tableName, columnName, params, context);
         }
         try {
             return inProcessExecutor.executeLookup(
-                    pluginName, norm, null, null, datasourceId, tableName, columnName, params, context);
+                    pluginName, norm, gitRepo, gitCommitHash, datasourceId, tableName, columnName, params, context);
         } catch (IllegalArgumentException notFoundInProc) {
             for (String rt : List.of("python", "js", "jvm-container")) {
                 if (workerPool.hasWorkers(rt) && containerExecutor.listPluginsForRuntime(rt).contains(pluginName)) {
@@ -200,12 +215,12 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
             String pluginName,
             TriggerEvent event,
             CellContext context) {
-        String runtime = normalizeTargetRuntime(requestedRuntime);
+        String runtime = normalizeHookOrBindingRuntime(requestedRuntime, pluginName, gitRepo, gitCommitHash);
         if ("python".equals(runtime) || "js".equals(runtime) || "jvm-container".equals(runtime)) {
             return containerExecutor.executeHook(
                     createSyntheticHook(event, pluginName, gitRepo, gitCommitHash, runtime), event, context);
         }
-        if (gitRepo != null && !gitRepo.isBlank()) {
+        if (gitRepo != null && !gitRepo.isBlank() && !"code".equalsIgnoreCase(gitRepo.trim())) {
             return inProcessExecutor.executeHook(
                     createSyntheticHook(event, pluginName, gitRepo, gitCommitHash, runtime), event, context);
         }
@@ -263,6 +278,12 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
                 all.addAll(containerExecutor.listPluginsForRuntime(rt));
             }
         }
+        CodeWorkspaceManager cwm = this.codeWorkspaceManager;
+        if (cwm != null) {
+            for (var comp : cwm.listComponents()) {
+                all.add(comp.pluginName());
+            }
+        }
         return all.stream().sorted(String::compareToIgnoreCase).toList();
     }
 
@@ -290,6 +311,12 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
                 }
             }
         }
+        CodeWorkspaceManager cwm = this.codeWorkspaceManager;
+        if (cwm != null) {
+            for (var comp : cwm.listComponents()) {
+                byName.put(comp.pluginName(), comp.runtime());
+            }
+        }
         List<Map<String, Object>> out = new ArrayList<>();
         byName.entrySet().stream()
                 .sorted(Map.Entry.comparingByKey(String::compareToIgnoreCase))
@@ -305,14 +332,14 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
             String gitCommitHash,
             DatasheetTypeRequest request,
             CellContext context) {
-        String norm = normalizeTargetRuntime(runtime);
+        String norm = normalizeHookOrBindingRuntime(runtime, pluginName, gitRepo, gitCommitHash);
         if ("python".equals(norm) || "js".equals(norm) || "jvm-container".equals(norm)) {
             return containerExecutor.executeType(pluginName, norm, gitRepo, gitCommitHash, request, context);
         }
-        if (gitRepo != null && !gitRepo.isBlank()) {
+        if (gitRepo != null && !gitRepo.isBlank() && !"code".equalsIgnoreCase(gitRepo.trim())) {
             return inProcessExecutor.executeType(pluginName, norm, gitRepo, gitCommitHash, request, context);
         }
-        DatasheetTypeResponse inProc = inProcessExecutor.executeType(pluginName, norm, null, null, request, context);
+        DatasheetTypeResponse inProc = inProcessExecutor.executeType(pluginName, norm, gitRepo, gitCommitHash, request, context);
         if (inProc.getStatusCode() != 404) {
             return inProc;
         }
@@ -332,14 +359,14 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
             String gitCommitHash,
             FormEventRequest request,
             CellContext context) {
-        String norm = normalizeTargetRuntime(runtime);
+        String norm = normalizeHookOrBindingRuntime(runtime, pluginName, gitRepo, gitCommitHash);
         if ("python".equals(norm) || "js".equals(norm) || "jvm-container".equals(norm)) {
             return containerExecutor.executeFormEvent(pluginName, norm, gitRepo, gitCommitHash, request, context);
         }
-        if (gitRepo != null && !gitRepo.isBlank()) {
+        if (gitRepo != null && !gitRepo.isBlank() && !"code".equalsIgnoreCase(gitRepo.trim())) {
             return inProcessExecutor.executeFormEvent(pluginName, norm, gitRepo, gitCommitHash, request, context);
         }
-        FormEventResponse inProc = inProcessExecutor.executeFormEvent(pluginName, norm, null, null, request, context);
+        FormEventResponse inProc = inProcessExecutor.executeFormEvent(pluginName, norm, gitRepo, gitCommitHash, request, context);
         if (inProc.getStatusCode() != 404) {
             return inProc;
         }
@@ -354,8 +381,14 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
     @Override
     public List<Map<String, Object>> listDiscoveredFormPlugins() {
         Map<String, Map<String, Object>> byName = new LinkedHashMap<>();
+        CodeWorkspaceManager cwm = this.codeWorkspaceManager;
+        if (cwm != null) {
+            for (Map<String, Object> m : cwm.listDiscoveredFormPlugins()) {
+                byName.put(String.valueOf(m.get("pluginName")), m);
+            }
+        }
         for (Map<String, Object> m : inProcessExecutor.listDiscoveredFormPlugins()) {
-            byName.put(String.valueOf(m.get("pluginName")), m);
+            byName.putIfAbsent(String.valueOf(m.get("pluginName")), m);
         }
         for (Map<String, Object> m : containerExecutor.listDiscoveredFormPlugins()) {
             byName.putIfAbsent(String.valueOf(m.get("pluginName")), m);
@@ -375,6 +408,21 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
             byName.putIfAbsent(def.name(), def);
         }
         return List.copyOf(byName.values());
+    }
+
+    private String normalizeHookOrBindingRuntime(String requested, String pluginName, String gitRepo, String gitCommitHash) {
+        if ((requested == null || requested.isBlank())
+                && (gitCommitHash == null || gitCommitHash.isBlank())
+                && (gitRepo == null || gitRepo.isBlank() || "code".equalsIgnoreCase(gitRepo.trim()))) {
+            CodeWorkspaceManager cwm = this.codeWorkspaceManager;
+            if (cwm != null) {
+                var liveRt = cwm.resolveRuntimeForPlugin(pluginName);
+                if (liveRt.isPresent()) {
+                    return liveRt.get();
+                }
+            }
+        }
+        return normalizeTargetRuntime(requested);
     }
 
     private String normalizeTargetRuntime(String requested) {

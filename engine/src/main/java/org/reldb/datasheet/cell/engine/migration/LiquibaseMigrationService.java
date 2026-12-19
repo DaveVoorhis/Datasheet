@@ -23,6 +23,7 @@ import org.reldb.datasheet.cell.sdk.DatasheetType;
 import org.reldb.datasheet.cell.sdk.ForeignKeyMetadata;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -1278,7 +1279,7 @@ public class LiquibaseMigrationService {
 
     private void runLiquibaseUpdate(String datasourceId, Path changelogDir) throws SQLException {
         try (Connection conn = catalog.getConnection(datasourceId);
-             DirectoryResourceAccessor accessor = new DirectoryResourceAccessor(changelogDir)) {
+             QuietDirectoryResourceAccessor accessor = new QuietDirectoryResourceAccessor(changelogDir)) {
             boolean isSqlite = isSqlite(resolveProductName(datasourceId));
             boolean failed = false;
             Database database = null;
@@ -1330,6 +1331,22 @@ public class LiquibaseMigrationService {
                 throw sqlEx;
             }
             throw new SQLException("Liquibase execution error: " + e.getMessage(), e);
+        }
+    }
+
+    private static final class QuietDirectoryResourceAccessor extends DirectoryResourceAccessor {
+        QuietDirectoryResourceAccessor(Path directory) throws FileNotFoundException {
+            super(directory);
+        }
+
+        @Override
+        public void close() {
+            try {
+                super.close();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (Exception ignored) {
+            }
         }
     }
 

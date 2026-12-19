@@ -145,6 +145,9 @@ export function updateContextualControls() {
     }
     els.openapiBtn.classList.toggle("hidden", !isEndpoints);
     els.newEndpointBtn.classList.toggle("hidden", !isEndpoints);
+    if (els.openEndpointsCodeBtn) {
+        els.openEndpointsCodeBtn.classList.toggle("hidden", !isEndpoints);
+    }
     if (els.refreshDerivedBtn) {
         els.refreshDerivedBtn.classList.toggle("hidden", !isDerived);
     }
@@ -153,6 +156,9 @@ export function updateContextualControls() {
     }
     if (els.editFormBtn) {
         els.editFormBtn.classList.toggle("hidden", !isForm);
+    }
+    if (els.formCodeBtn) {
+        els.formCodeBtn.classList.toggle("hidden", !isForm);
     }
     if (els.launchAppBtn) els.launchAppBtn.classList.toggle("hidden", !isApp);
     if (els.editAppBtn) els.editAppBtn.classList.toggle("hidden", !isApp);
@@ -195,6 +201,9 @@ export function updateContextualControls() {
     }
     if (els.openHookGitBtn) {
         els.openHookGitBtn.classList.toggle("hidden", !(isHook && Boolean(state.activeView?.meta?.gitRepo)));
+    }
+    if (els.openHookCodeBtn) {
+        els.openHookCodeBtn.classList.toggle("hidden", !isHook);
     }
     if (els.openHooksDsBtn) {
         els.openHooksDsBtn.classList.toggle("hidden", !isHook);

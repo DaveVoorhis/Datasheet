@@ -64,6 +64,8 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
         List<Map<String, Object>> fileSummaries = s.buildFileSummaries();
         if (!isAdmin) {
             activeDs.remove("dataDir");
+            activeDs.remove("codeDir");
+            activeDs.remove("customCodeDir");
             dsSummaries = stripPathKeys(dsSummaries);
             fileSummaries = stripPathKeys(fileSummaries);
         }
@@ -101,6 +103,9 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
         info.put("hooks", s.hookRegistry.listAll());
         info.put("workers", s.workerPool.listAll());
         info.put("artifacts", s.artifactService.listArtifacts());
+        if (s.codeWorkspaceManager != null) {
+            info.put("codeWorkspace", s.codeWorkspaceManager.getWorkspaceSummary(isAdmin));
+        }
         info.put("peers", s.cellRegistry.listPeers());
         if (s.typeService != null) {
             info.put("datasheetTypes", s.typeService.listAllTypes());
@@ -134,6 +139,7 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
             String name = RouterSupport.textOrNull(body, "name");
             String description = RouterSupport.textOrNull(body, "description");
             String customDataDir = RouterSupport.textOrNull(body, "dataDir");
+            String customCodeDir = RouterSupport.textOrNull(body, "codeDir");
             boolean cloneActive = body.path("cloneActive").asBoolean(false);
             boolean activate = !body.has("activate") || body.path("activate").asBoolean(true);
             DatasheetManifest created = s.datasheetManager.createDatasheet(
@@ -142,7 +148,8 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
                     description,
                     cloneActive,
                     activate,
-                    customDataDir == null ? null : Path.of(customDataDir));
+                    customDataDir == null ? null : Path.of(customDataDir),
+                    customCodeDir);
             s.eventBus.publish("DATASHEET_CREATED", null, created.id());
             JsonSupport.sendJson(ctx, 201, Map.of(
                     "status", "created",
@@ -206,7 +213,9 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
             JsonNode body = JsonSupport.readBodyTree(ctx);
             String name = RouterSupport.textOrNull(body, "name");
             String description = body.has("description") ? body.get("description").asText("") : null;
-            DatasheetManifest updated = s.datasheetManager.updateMetadata(id, name, description);
+            boolean hasCodeDir = body.has("codeDir");
+            String codeDir = hasCodeDir ? (body.get("codeDir").isNull() ? null : body.get("codeDir").asText("")) : null;
+            DatasheetManifest updated = s.datasheetManager.updateMetadata(id, name, description, codeDir, hasCodeDir);
             JsonSupport.sendJson(ctx, 200, Map.of("status", "updated", "datasheet", updated.redactedCopy()));
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 404, e.getMessage());
@@ -285,6 +294,8 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
         for (Map<String, Object> item : items) {
             Map<String, Object> copy = new LinkedHashMap<>(item);
             copy.remove("dataDir");
+            copy.remove("codeDir");
+            copy.remove("customCodeDir");
             copy.remove("resolvedPath");
             copy.remove("filePath");
             out.add(copy);

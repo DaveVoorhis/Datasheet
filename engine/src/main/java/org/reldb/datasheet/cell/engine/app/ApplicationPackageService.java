@@ -6,6 +6,7 @@ import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.engine.CellEngineServer;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
+import org.reldb.datasheet.cell.engine.code.CodeWorkspaceManager;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
 import org.reldb.datasheet.cell.engine.datasheet.DatasheetManager;
 import org.reldb.datasheet.cell.engine.datasheet.DatasheetManifest;
@@ -95,6 +96,8 @@ public class ApplicationPackageService {
     private final FormService formService;
     @Setter
     private volatile ReportService reportService;
+    @Setter
+    private volatile CodeWorkspaceManager codeWorkspaceManager;
 
     public BundlePackage exportBundleZip(String appId, boolean redactSecrets) throws IOException {
         return exportBundleZip(appId, redactSecrets, null, null, false);
@@ -129,8 +132,20 @@ public class ApplicationPackageService {
             ApplicationDefinition app,
             boolean redactSecrets) throws IOException {
         datasheetManager.checkpointActiveDatasources();
+        CodeWorkspaceManager cwm = this.codeWorkspaceManager;
+        if (cwm != null) {
+            cwm.ensurePrebuiltJavaArtifact();
+        }
         DatasheetManifest activeManifest = datasheetManager.persistActive();
         DatasheetManifest exportedManifest = redactSecrets ? activeManifest.redactedCopy() : activeManifest;
+        // Always export custom codeDir portably inside datasheet/code/
+        Path activeDataDir = datasheetManager.getActiveDataDir().toAbsolutePath().normalize();
+        Path activeCodeDir = datasheetManager.getActiveCodeDir().toAbsolutePath().normalize();
+        boolean externalCodeDir = activeManifest.codeDir() != null
+                && !activeCodeDir.startsWith(activeDataDir);
+        if (exportedManifest.codeDir() != null) {
+            exportedManifest = exportedManifest.toBuilder().codeDir(null).build();
+        }
         List<ApplicationDefinition> exportedApps = exportedManifest.applications().stream()
                 .map(existing -> existing.id().equalsIgnoreCase(app.id()) ? app : existing)
                 .toList();
@@ -150,7 +165,6 @@ public class ApplicationPackageService {
                 resolved.allowedReportIds(),
                 app);
 
-        Path activeDataDir = datasheetManager.getActiveDataDir().toAbsolutePath().normalize();
         String bundleJson = JsonSupport.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(bundleManifest);
         String datasheetJson = JsonSupport.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(exportedManifest);
 
@@ -183,7 +197,10 @@ public class ApplicationPackageService {
                 writeZipBytes(zos, "splash@2x.png", SplashSupport.renderSplashPng(
                         splashCfg, SplashSupport.RETINA_WIDTH, SplashSupport.RETINA_HEIGHT));
             }
-            copyDirectoryIntoZip(activeDataDir, zos);
+            copyDirectoryIntoZip(activeDataDir, zos, externalCodeDir);
+            if (externalCodeDir && Files.isDirectory(activeCodeDir)) {
+                copyCodeDirectoryIntoZip(activeCodeDir, zos);
+            }
         }
 
         String fileName = sanitizeSlug(app.id()) + "-" + sanitizeSlug(app.version()) + ".dsapp.zip";
@@ -650,7 +667,43 @@ public class ApplicationPackageService {
         return extractDir;
     }
 
-    private static void copyDirectoryIntoZip(Path rootDir, ZipOutputStream zos) throws IOException {
+    private static final java.util.Set<String> CODE_EXCLUDED_SEGMENTS = java.util.Set.of(
+            ".sdk", "target", "build", "node_modules", "__pycache__", ".venv", "venv",
+            ".idea", ".eclipse", ".settings");
+
+    private static boolean shouldExcludeCodeRelativePath(String codeRelUnix) {
+        String[] parts = codeRelUnix.split("/");
+        for (String part : parts) {
+            if (CODE_EXCLUDED_SEGMENTS.contains(part) || ".DS_Store".equals(part)) {
+                return true;
+            }
+        }
+        // Keep canonical .built/java-workspace.jar for fast standalone startup; skip transient revision jars/classes
+        if (codeRelUnix.startsWith(".built/")) {
+            return !".built/java-workspace.jar".equals(codeRelUnix);
+        }
+        return false;
+    }
+
+    private static void copyCodeDirectoryIntoZip(Path codeRoot, ZipOutputStream zos) throws IOException {
+        try (Stream<Path> walk = Files.walk(codeRoot)) {
+            for (Path p : walk.sorted().toList()) {
+                if (Files.isSymbolicLink(p) || Files.isDirectory(p) || !Files.isRegularFile(p)) {
+                    continue;
+                }
+                String relUnix = codeRoot.relativize(p).toString().replace('\\', '/');
+                String fileName = p.getFileName().toString();
+                if (shouldExcludeCodeRelativePath(relUnix)
+                        || fileName.endsWith(".lock")
+                        || fileName.endsWith(".lck")) {
+                    continue;
+                }
+                writeZipFile(zos, "datasheet/code/" + relUnix, p);
+            }
+        }
+    }
+
+    private static void copyDirectoryIntoZip(Path rootDir, ZipOutputStream zos, boolean skipEmbeddedCodeDir) throws IOException {
         if (!Files.isDirectory(rootDir)) {
             return;
         }
@@ -668,6 +721,15 @@ public class ApplicationPackageService {
                         || fileName.endsWith(".lock")
                         || fileName.endsWith(".lck")) {
                     continue;
+                }
+                if (relUnix.startsWith("code/")) {
+                    if (skipEmbeddedCodeDir) {
+                        continue;
+                    }
+                    String codeRel = relUnix.substring("code/".length());
+                    if (shouldExcludeCodeRelativePath(codeRel)) {
+                        continue;
+                    }
                 }
                 writeZipFile(zos, "datasheet/" + relUnix, p);
             }

@@ -15,7 +15,7 @@ See the [root README](../README.md) and [Module Boundaries & Polyglot Runtime Ar
   - `JsTodoDatasourcePlugin` (update-able datasource)
   - `JsHexColorTypePlugin` (custom type)
   - `JsInventoryFormCodeBehindPlugin` (form code-behind)
-- `Dockerfile` — Runs `worker.js` on `node:22-alpine` exposing port `9092` with a `/plugins` volume and healthcheck.
+- `Dockerfile` — Runs `worker.js` on a Node.js Alpine base image exposing port `9092` with a `/plugins` volume and healthcheck.
 
 ## Environment Variables
 
@@ -34,7 +34,7 @@ See the [root README](../README.md) and [Module Boundaries & Polyglot Runtime Ar
 ## Run
 
 ```bash
-# Run locally with Node.js 18+
+# Run locally with Node.js
 node worker-js/worker.js
 
 # Build and run with Docker

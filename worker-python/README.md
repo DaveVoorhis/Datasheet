@@ -1,6 +1,6 @@
 # ds-runtime-python
 
-Zero-external-dependency Python 3 worker implementing the uniform Datasheet Cell Logic worker HTTP contract. It can run standalone, inside Docker, or be spawned automatically on loopback by the engine's `LocalWorkerManager`.
+Zero-external-dependency Python worker implementing the uniform Datasheet Cell Logic worker HTTP contract. It can run standalone, inside Docker, or be spawned automatically on loopback by the engine's `LocalWorkerManager`.
 
 See the [root README](../README.md) and [Module Boundaries & Polyglot Runtime Architecture](../README.md#module-boundaries--polyglot-runtime-architecture) for details.
 
@@ -15,7 +15,7 @@ See the [root README](../README.md) and [Module Boundaries & Polyglot Runtime Ar
   - `PythonScratchpadDatasourcePlugin` (update-able datasource)
   - `PythonSemverTypePlugin` (custom type)
   - `PythonInventoryFormCodeBehindPlugin` (form code-behind)
-- `Dockerfile` — Runs `worker.py` on `python:3.12-slim` exposing port `9091` with a `/plugins` volume and healthcheck.
+- `Dockerfile` — Runs `worker.py` on a slim Python base image exposing port `9091` with a `/plugins` volume and healthcheck.
 
 ## Environment Variables
 
@@ -34,7 +34,7 @@ See the [root README](../README.md) and [Module Boundaries & Polyglot Runtime Ar
 ## Run
 
 ```bash
-# Run locally with Python 3.9+
+# Run locally with Python
 python3 worker-python/worker.py
 
 # Build and run with Docker

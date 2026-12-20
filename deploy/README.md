@@ -6,7 +6,7 @@ standalone applications built as datasheets.
 
 ## Scripts
 
-- `fetchJDKs.sh`: Downloads and SHA-256 verifies Eclipse Temurin JDK 25 binaries from the Adoptium v3 API into `~/Documents/OpenJDKs/<os>-<arch>/` in one command (handling JEP 493 separate `jmods` archives automatically and falling back to Azul Zulu Community JDK 25 when Adoptium has no asset for a target, such as `windows-aarch64`).
+- `fetchJDKs.sh`: Downloads and SHA-256 verifies Eclipse Temurin JDK binaries (matching `<maven.compiler.release>` in `pom.xml`) from the Adoptium API into `~/Documents/OpenJDKs/<os>-<arch>/` in one command (handling JEP 493 separate `jmods` archives automatically and falling back to Azul Zulu Community JDK when Adoptium has no asset for a target, such as `windows-aarch64`).
 - `buildProduct.sh`: Builds the shaded engine JAR, generates stripped custom JREs
   via `MakeJRE` (`jlink`), compiles/bundles native launchers, and packages per-target
   `<os>-<arch>` distributions:
@@ -20,9 +20,9 @@ standalone applications built as datasheets.
 - `clearProduct.sh`: Deletes previously generated packages in `product/`.
 - `updateVersion.sh <new-version>`: Validates strict SemVer 2.0.0 syntax and updates the Maven project version across all modules (propagating into Engine & SDK runtime/UI version metadata).
 
-## Fetching JDK 25 Targets (`fetchJDKs.sh`)
+## Fetching JDK Targets (`fetchJDKs.sh`)
 
-To populate `~/Documents/OpenJDKs/<os>-<arch>/` with matching JDK 25 builds for all 6 core targets (`macos-aarch64`, `macos-x64`, `linux-x64`, `linux-aarch64`, `windows-x64`, `windows-aarch64`):
+To populate `~/Documents/OpenJDKs/<os>-<arch>/` with matching JDK builds (using the release configured in `pom.xml`) for all 6 core targets (`macos-aarch64`, `macos-x64`, `linux-x64`, `linux-aarch64`, `windows-x64`, `windows-aarch64`):
 
 ```bash
 cd deploy

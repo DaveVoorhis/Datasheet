@@ -11,7 +11,7 @@ See the [root README](../README.md) and [Module Boundaries & Polyglot Runtime Ar
   - `POST /artifacts/load` (base64 `.jar` bundles keyed by `<repo>@<commitHash>`)
   - `POST /invoke/{plugin}`, `/endpoint/{plugin}`, `/datasource/{plugin}`, `/type/{plugin}`, `/form/{plugin}`
 - `PluginJarLoader` — Discovers and loads `CellPlugin` implementations from plugin JARs using commit-scoped `URLClassLoader` isolation.
-- `Dockerfile` — Packages the shaded JAR on `eclipse-temurin:25-jre-alpine` exposing port `9090` with a `/plugins` volume and healthcheck.
+- `Dockerfile` — Packages the shaded JAR on an Eclipse Temurin Alpine JRE base image exposing port `9090` with a `/plugins` volume and healthcheck.
 
 ## Environment Variables
 
@@ -32,7 +32,7 @@ See the [root README](../README.md) and [Module Boundaries & Polyglot Runtime Ar
 mvn -pl worker -am package -DskipTests
 
 # Run directly
-java -jar worker/target/datasheet-worker-0.1.0-SNAPSHOT-all.jar
+java -jar worker/target/datasheet-worker-<version>-all.jar
 
 # Build and run with Docker
 docker build -t ds-runtime-jvm:latest worker

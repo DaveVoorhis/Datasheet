@@ -1,6 +1,6 @@
 # datasheet-engine
 
-`org.reldb.datasheet:datasheet-engine` is the core host server for **The Datasheet**—a Java 25 / Vert.x application implementing the Uniform Cell Architecture.
+`org.reldb.datasheet:datasheet-engine` is the core host server for **The Datasheet**—a Java / Vert.x application implementing the Uniform Cell Architecture.
 
 See the [root README](../README.md) and [Architecture](../README.md#architecture) for full platform documentation.
 
@@ -27,7 +27,7 @@ See the [root README](../README.md) and [Architecture](../README.md#architecture
 ## Frontend Assets
 
 - `src/main/resources/webroot/` — Modular ES-module Grid UI (`app.js`, `app/*`), Forms runtime & designer (`forms-ui.js`, `forms/*`), shared utilities (`shared/*`), and Application Player (`app.html`, `app-runner.js`).
-- `tools/codemirror-bundle/` — Build source for the bundled CodeMirror 6 editor under `webroot/vendor/codemirror/`.
+- `tools/codemirror-bundle/` — Build source for the bundled CodeMirror editor under `webroot/vendor/codemirror/`.
 
 ## Build, Test & Run
 
@@ -39,5 +39,5 @@ mvn -pl engine -am package -DskipTests
 mvn -pl engine test
 
 # Run locally (binds 127.0.0.1:8080 and opens the browser)
-java -jar engine/target/datasheet-engine-0.1.0-SNAPSHOT-all.jar
+java -jar engine/target/datasheet-engine-<version>-all.jar
 ```

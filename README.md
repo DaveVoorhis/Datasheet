@@ -15,7 +15,7 @@ Three governing principles shape the design:
 mvn -pl engine -am package -DskipTests
 
 # 2. Launch locally (binds 127.0.0.1:8080 and opens the Grid UI)
-java -jar engine/target/datasheet-engine-0.1.0-SNAPSHOT-all.jar
+java -jar engine/target/datasheet-engine-<version>-all.jar
 ```
 
 Run headless without opening a browser using `--noopen --daemon`. Set `DATASHEET_HOST=0.0.0.0` to accept remote connections, and enable `DATASHEET_AUTH_ENABLED=true` whenever exposing a Cell beyond localhost.
@@ -26,7 +26,7 @@ Run headless without opening a browser using `--noopen --daemon`. Set `DATASHEET
 | --- | --- |
 | **Cell** | An autonomous instance of The Datasheet—identical whether running locally on a laptop or on a shared server. |
 | **Datasheet** | A persisted workspace directory (`<dataDir>/datasheets/<id>/manifest.json` or a mounted external directory) bundling datasources, Views, Forms, Applications, Reports, `code/`, hooks, lookups, endpoints, and migrations. |
-| **Cell Engine** | The Java 25 / Vert.x host server (`engine` / `datasheet-engine`, versioned via `EngineVersion`) managing providers, migrations, execution, routing, security, transactions, and the Web/MCP APIs. |
+| **Cell Engine** | The Java / Vert.x host server (`engine` / `datasheet-engine`, versioned via `EngineVersion`) managing providers, migrations, execution, routing, security, transactions, and the Web/MCP APIs. |
 | **Cell API** | The uniform HTTP/WebSocket/SSE surface exposed by every Cell (`/api/v1/*`, `/endpoints/*`, `/apps/<appId>`, `/mcp`, and `/api/v1/version`). |
 | **Cell SDK** | The minimal contract library (`sdk` / `org.reldb.datasheet.cell.sdk`, versioned via `SdkVersion`) defining plugin SPIs, DTOs, `CellUri`, SemVer helpers, and the `CellContext` membrane. |
 | **Cell Logic** | Version-controlled hooks, dynamic lookups, custom column types, programmatic datasources, form code-behind, and REST endpoint handlers running in Java, Python, or Node.js. |
@@ -51,7 +51,7 @@ Examples of `ds://` URIs:
 Datasheet/
 ├── sdk/             # Plugin SPIs, DTOs, SemVer utilities, CellContext, CellUri, RestCellContext
 ├── worker/          # Isolated JVM worker (ds-runtime-jvm + Dockerfile)
-├── worker-python/   # Zero-dependency Python 3 worker (ds-runtime-python + Dockerfile)
+├── worker-python/   # Zero-dependency Python worker (ds-runtime-python + Dockerfile)
 ├── worker-js/       # Zero-dependency Node.js worker (ds-runtime-js + Dockerfile)
 ├── deploy/          # Multi-arch distribution builders, fetchJDKs.sh, updateVersion.sh, native launchers
 └── engine/          # Vert.x Cell Engine, 11 GridDataProviders, Code Workbench, ERD, Forms/Apps/Reports, MCP & Web UI
@@ -62,7 +62,7 @@ Datasheet/
 - [engine/README.md](engine/README.md) — Core Vert.x Cell Engine, packages, and web frontend.
 - [sdk/README.md](sdk/README.md) — Plugin contract library, `CellContext`, and SemVer helpers.
 - [worker/README.md](worker/README.md) — Isolated JVM worker (`ds-runtime-jvm`).
-- [worker-python/README.md](worker-python/README.md) — Python 3 worker (`ds-runtime-python`).
+- [worker-python/README.md](worker-python/README.md) — Python worker (`ds-runtime-python`).
 - [worker-js/README.md](worker-js/README.md) — Node.js worker (`ds-runtime-js`).
 - [deploy/README.md](deploy/README.md) — Multi-platform packaging, JDK fetching, and standalone app bundles.
 
@@ -70,9 +70,9 @@ See [Module Boundaries & Polyglot Runtime Architecture](#module-boundaries--poly
 
 ## Prerequisites
 
-- **Java 25+** (LTS, compiled with `--release 25`)
-- **Apache Maven 3.9+**
-- **Python 3.9+** and **Node.js 18+** *(optional)* — for running `ds-runtime-python` and `ds-runtime-js` locally (auto-spawned on loopback when available) or in integration tests.
+- **Java JDK** (matching `<maven.compiler.release>` in [pom.xml](pom.xml))
+- **Apache Maven**
+- **Python** and **Node.js** *(optional)* — for running `ds-runtime-python` and `ds-runtime-js` locally (auto-spawned on loopback when available) or in integration tests.
 - **Docker** *(optional)* — only required when running Cell Logic workers in isolated containers.
 
 ## Build & Test
@@ -106,7 +106,7 @@ mvn -pl engine test -Dtest=WebUiPlaywrightTest
 Start a local Cell Engine (auto-seeding demo resources when `--data-dir` is empty):
 
 ```bash
-java -jar engine/target/datasheet-engine-0.1.0-SNAPSHOT-all.jar
+java -jar engine/target/datasheet-engine-<version>-all.jar
 ```
 
 By default, `CellEngineMain`:
@@ -144,7 +144,7 @@ For building standalone distributable archives and packaged applications (custom
 ### Datasources & Views
 
 - **Datasheet Workspaces:** Switch, create (blank or cloned), rename, mount external directories, export (secret-redacted), import, or delete persisted workspaces.
-- **External REST Datasources (`rest:<id>`):** Mount JSON REST APIs manually or by importing OpenAPI 3.0/3.1 JSON/YAML specs, with parameterized query filters, JSON cell editing, RPC actions, and hook guards.
+- **External REST Datasources (`rest:<id>`):** Mount JSON REST APIs manually or by importing OpenAPI JSON/YAML specs, with parameterized query filters, JSON cell editing, RPC actions, and hook guards.
 - **Programmatic Datasources (`prog:<id>`):** Bind JVM (built-in or Git commit-pinned), Python, or Node.js `DatasourcePlugin` implementations in read-only or update-able mode, with optional `QUERY` execution, Views, and `ds://` sharing.
 - **File Datasources (`file:<id>`):** Browse, upload, or create `.csv` (custom delimiter/charset/BOM/type inference), `.txt` (1:1 line rows plus full **Text Editor** with regex Find/Replace, Go to Line, and line transforms), and `.xls`/`.xlsx` files (formula evaluation, style preservation, `WORKBOOK`/`SINGLE`/`SPLIT` modes, and global or per-tab `startRow`/`startColumn`/`hasHeader` offsets).
 - **Views (`ds://<cell-id>/views/<name>`):** Single-source or cross-source SQLite Views authored interchangeably in **SQL**, visual **Relational Graph** (with Tutorial D readout and node previews), or **QBE**, warning before lossy mode switches. Supports typed `:paramName` parameters (`#view-params-modal`, inline parameter bar, `ds://...?param=value`, `POST /api/v1/views/:id/invoke`), live evaluation, and editable materializations.
@@ -171,9 +171,9 @@ For building standalone distributable archives and packaged applications (custom
 
 ### Code Workspace, Logic & Hosted APIs
 
-- **Unified `code/` Workspace & CodeMirror 6 Workbench:** All executable datasheet logic (`java/`, `python/`, `js/`, tests, and `endpoints.json`) lives in one canonical IDE-buildable `code/` Git repository (`git:code`) with offline-materialized `.sdk/` assets, `LIVE` file watching and hot-reload, conflict-safe CRUD, two-gear Java builds (fast SDK-only `javac` + Maven/IDE deps), scaffolding, deliberate Git commits, and loopback-only **Open in IDE**.
+- **Unified `code/` Workspace & CodeMirror Workbench:** All executable datasheet logic (`java/`, `python/`, `js/`, tests, and `endpoints.json`) lives in one canonical IDE-buildable `code/` Git repository (`git:code`) with offline-materialized `.sdk/` assets, `LIVE` file watching and hot-reload, conflict-safe CRUD, two-gear Java builds (fast SDK-only `javac` + Maven/IDE deps), scaffolding, deliberate Git commits, and loopback-only **Open in IDE**.
 - **Polyglot Runtimes & Local Workers:** Run Java (`jvm-inprocess` or `jvm-container`), Python, and Node.js plugins pinned to Git commits (`<repo>@<commitHash>`). Local Python and Node.js workers launch automatically on loopback when installed (`DATASHEET_LOCAL_WORKERS=true`) and no external worker pool is configured.
-- **Hosted REST Endpoints & Try Drawer:** Manage `PLUGIN`, `SQL`, and `TABLE_RESOURCE` routes under `/endpoints/*` (hot-reloaded from `endpoints.json`), generate live **OpenAPI 3.1.0** specs at `/api/v1/endpoints/openapi.json`, test endpoints or generate callable forms from the enhanced inline **Try** drawer, and inspect internal registries via `cell:system` (`Endpoints`, `Hooks`, `Plugins`, `Types`, `Datasources`, `Datasheets`, `Rest_Operations`, `Exposed_Resources`, `Peers`, `Transactions`).
+- **Hosted REST Endpoints & Try Drawer:** Manage `PLUGIN`, `SQL`, and `TABLE_RESOURCE` routes under `/endpoints/*` (hot-reloaded from `endpoints.json`), generate live **OpenAPI** specs at `/api/v1/endpoints/openapi.json`, test endpoints or generate callable forms from the enhanced inline **Try** drawer, and inspect internal registries via `cell:system` (`Endpoints`, `Hooks`, `Plugins`, `Types`, `Datasources`, `Datasheets`, `Rest_Operations`, `Exposed_Resources`, `Peers`, `Transactions`).
 
 ### Realtime Sync, Security & Transactions
 
@@ -200,7 +200,7 @@ curl -i -X PATCH http://localhost:8080/api/v1/datasources/inventory/tables/Inven
 curl -s "http://localhost:8080/api/v1/datasources/inventory/tables/Inventory/rows?format=cbor" --output rows.cbor
 curl -s -H "Accept: application/msgpack" http://localhost:8080/api/v1/datasources/inventory/tables/Inventory/rows --output rows.mpk
 
-# Hosted REST endpoints (PLUGIN, SQL, TABLE_RESOURCE) and OpenAPI 3.1.0 spec
+# Hosted REST endpoints (PLUGIN, SQL, TABLE_RESOURCE) and OpenAPI spec
 curl "http://localhost:8080/endpoints/quotes/SKU-1001?qty=4&discount=0.10"
 curl -i -X PATCH http://localhost:8080/endpoints/quotes/SKU-1001/price \
   -H "Content-Type: application/json" \
@@ -311,7 +311,7 @@ curl http://localhost:8080/api/v1/reports/tables/Reports/rows
 
 ## MCP Server (AI Integration)
 
-Every Cell Engine includes a built-in **Model Context Protocol (MCP)** server (`2024-11-05`, `2025-03-26`, `2025-06-18`) enforcing IAM RBAC (HTTP `401` or JSON-RPC `-32003` when denied) and `GuardedMutationService` plugin hooks.
+Every Cell Engine includes a built-in **Model Context Protocol (MCP)** server enforcing IAM RBAC (HTTP `401` or JSON-RPC `-32003` when denied) and `GuardedMutationService` plugin hooks.
 
 ### Transports & Endpoints
 
@@ -320,7 +320,7 @@ Every Cell Engine includes a built-in **Model Context Protocol (MCP)** server (`
 - **Local Stdio (`--mcp-stdio`):** Runs JSON-RPC 2.0 over `stdin`/`stdout` with logs routed strictly to `stderr`:
 
 ```bash
-java -jar engine/target/datasheet-engine-0.1.0-SNAPSHOT-all.jar --mcp-stdio
+java -jar engine/target/datasheet-engine-<version>-all.jar --mcp-stdio
 ```
 
 #### Example Client Configurations
@@ -334,7 +334,7 @@ java -jar engine/target/datasheet-engine-0.1.0-SNAPSHOT-all.jar --mcp-stdio
       "command": "java",
       "args": [
         "-jar",
-        "/absolute/path/to/engine/target/datasheet-engine-0.1.0-SNAPSHOT-all.jar",
+        "/absolute/path/to/engine/target/datasheet-engine-<version>-all.jar",
         "--mcp-stdio"
       ],
       "env": {
@@ -385,7 +385,7 @@ docker run --rm -p 9090:9090 \
   -v "$(pwd)/.datasheet-data/datasheets/default/code/.built:/plugins:ro" \
   ds-runtime-jvm:latest
 
-# Python 3 worker (ds-runtime-python, default port 9091)
+# Python worker (ds-runtime-python, default port 9091)
 python3 worker-python/worker.py
 
 # Node.js worker (ds-runtime-js, default port 9092)
@@ -395,7 +395,7 @@ node worker-js/worker.js
 DATASHEET_WORKER_URL=http://localhost:9090 \
 DATASHEET_PYTHON_WORKER_URL=http://localhost:9091 \
 DATASHEET_JS_WORKER_URL=http://localhost:9092 \
-  java -jar engine/target/datasheet-engine-0.1.0-SNAPSHOT-all.jar --noopen --daemon
+  java -jar engine/target/datasheet-engine-<version>-all.jar --noopen --daemon
 ```
 
 ## Configuration (Environment Variables)
@@ -459,14 +459,14 @@ JDBC URLs/credentials (`${DB_URL}`, `${DB_USERNAME}`, `${DB_PASSWORD}`, and data
 |  +---------+----------+                                |   & GitArtifactService         |  |
 |  | EndpointDispatcher |   +------------------------+   +---------------+----------------+  |
 |  | PLUGIN/SQL/TABLE   |   | TransactionCoordinator |                   | HTTP + Headers    |
-|  | + OpenAPI 3.1      |   | & TxBranchManager      |                   | (Artifact/Auth)   |
+|  | + OpenAPI          |   | & TxBranchManager      |                   | (Artifact/Auth)   |
 |  | + ErdService       |   | (2PC + XAResource      |                   v                   |
 |  +---------+----------+   |  + Peer Callbacks)     |   +--------------------------------+  |
 |            |              +-----------+------------+   | Polyglot Worker Pools          |  |
 |            |                          |                | (WorkerPoolRegistry +          |  |
 |            |                          |                |  LocalWorkerManager)           |  |
-|            |                          |                | - ds-runtime-jvm (Java 25)     |  |
-|            |                          |                | - ds-runtime-python (Python 3) |  |
+|            |                          |                | - ds-runtime-jvm (Java)        |  |
+|            |                          |                | - ds-runtime-python (Python)   |  |
 |            |                          |                | - ds-runtime-js (Node.js)      |  |
 |            v                          v                +--------------------------------+  |
 |       +----------------------------------------------------------------------------+       |
@@ -487,7 +487,7 @@ JDBC URLs/credentials (`${DB_URL}`, `${DB_USERNAME}`, `${DB_PASSWORD}`, and data
 | --- | --- | --- |
 | `JdbcGridDataProvider` | `<db>` | `DatasourceCatalog`, `SchemaIntrospector`, `JdbcDataService`, `SqlSessionManager`, `LiquibaseMigrationService`. Handles JDBC/ODBC/XA pools, auto or selective table inclusion, interactive SQL sessions, implicit Liquibase DDL with archival, and `${ENV_VAR}` placeholders (`EnvPlaceholderResolver`). |
 | `GitGridDataProvider` | `git:<repo>` | `GitRepositoryManager`. Projects JGit repositories as `Commits`, `Branches`, and `Source_Files` grids. |
-| `RestGridDataProvider` | `rest:<id>` | `RestDatasourceCatalog`, `RestDataService`, `JsonPointerExtractor`, `OpenApiImporter`. Projects external JSON REST APIs and OpenAPI 3.0/3.1 imports into editable tables and RPC `Rest_Operations`. |
+| `RestGridDataProvider` | `rest:<id>` | `RestDatasourceCatalog`, `RestDataService`, `JsonPointerExtractor`, `OpenApiImporter`. Projects external JSON REST APIs and OpenAPI imports into editable tables and RPC `Rest_Operations`. |
 | `DsGridDataProvider` | `ds:<id>` | `ExternalDsCatalog`, `ExternalDsDataService`, `ExposedResourceService`. Exposes local datasources as `ds://<cell-id>/resources/<name>` feeds and links remote/local feeds with Bearer JWT forwarding. |
 | `ProgrammaticGridDataProvider` | `prog:<id>` | `ProgrammaticDatasourceCatalog`, `ProgrammaticDataService`. Runs `DatasourcePlugin` connectors (read-only or update-able, optional `QUERY`) across JVM, Python, Node.js, and Git commits. |
 | `FileGridDataProvider` | `file:<id>` | `FileDatasourceCatalog`, `FileDataService`. Serves `.csv`, `.txt` (line-oriented `line` attribute), and `.xls`/`.xlsx` (formula evaluation, style preservation, `WORKBOOK`/`SINGLE`/`SPLIT`, per-tab `sheetOffsets` and `hasHeader`) with `ReentrantReadWriteLock` synchronization and atomic file replacement. |
@@ -504,7 +504,7 @@ The Maven build and sibling worker directories separate **the plugin contract**,
 ```text
 worker         ──┼──▶ sdk
 engine         ──┘
-worker-python  (standalone Python 3 stdlib HTTP worker + RestCellContext)
+worker-python  (standalone Python stdlib HTTP worker + RestCellContext)
 worker-js      (standalone Node.js HTTP worker + RestCellContext)
 ```
 
@@ -516,7 +516,7 @@ All executable datasheet code (hooks, `endpoints.json`, endpoint handlers, progr
   - `POST /artifacts/load` — base64-encoded `.jar`, `.py`, or `.js` bundles keyed by `<repo>@<commitHash>` into isolated loaders/namespaces.
   - `POST /invoke/{plugin}`, `/endpoint/{plugin}`, `/datasource/{plugin}`, `/type/{plugin}`, `/form/{plugin}` — honors `X-Plugin-Artifact`, resolves `X-Cell-Api-Url` callbacks, checks optional `X-Worker-Secret`, and forwards `X-Cell-Auth` / `Authorization` Bearer JWTs and `transactionId`.
   - **`worker`:** JDK `HttpServer` + Virtual Threads fat JAR (`cell-worker.jar`) with commit-scoped `URLClassLoader` isolation (`PluginJarLoader`).
-  - **`worker-python`:** Zero-dependency Python 3 `ThreadingHTTPServer` (`worker.py`, `cell_context.py`) using `importlib` commit isolation and `contextvars` context proxies.
+  - **`worker-python`:** Zero-dependency Python `ThreadingHTTPServer` (`worker.py`, `cell_context.py`) using `importlib` commit isolation and `contextvars` context proxies.
   - **`worker-js`:** Zero-dependency Node.js `http` server (`worker.js`, `cell-context.js`) using isolated module loading and `AsyncLocalStorage` context proxies.
 - **`engine` (`datasheet-engine`):** Stateful host owning `EngineVersion`, Vert.x routing, the 11 `GridDataProvider`s, service subsystems, SLF4J/Logback logging (`log4j-to-slf4j`, `jcl-over-slf4j`, `openhtmltopdf-slf4j`), and the modular ES web frontend. `CompositeLogicExecutor` dispatches across `InProcessLogicExecutor` (`ServiceLoader` + commit-pinned `URLClassLoader`s), `ContainerLogicExecutor`, and round-robin `WorkerPoolRegistry` pools, while `GitArtifactService` caches immutable commit artifacts (`javax.tools.ToolProvider` `.java` compilation with generated `META-INF/services`, prebuilt `.jar`, or `.py`/`.js` scripts). `LocalWorkerManager` lazily spawns loopback-only Python/Node.js workers when no external worker pool is configured (outside `jvm-container` strict mode).
 
@@ -529,13 +529,13 @@ All executable datasheet code (hooks, `endpoints.json`, endpoint handlers, progr
 | --- | --- | --- |
 | **Transactions (2PC / XA)** | `TransactionCoordinator`, `TxBranchManager` | Coordinates `XADataSource` (`XAResource`) and non-XA JDBC branches plus peer callbacks; Phase 1 abort rolls back all branches (`409`). |
 | **Streaming & Codecs** | `GridEventBus`, `PayloadCodec` | Dual SSE (`/stream/events`) + WebSocket (`/ws/grid`) push, `204` `/heartbeat`, and symmetric JSON/CBOR/MessagePack encoding. |
-| **Code Workspace & Endpoints** | `CodeWorkspaceManager`, `CodeWorkspaceWatcher`, `SdkBundleMaterializer`, `LocalIdeLauncher`, `EndpointDispatcher` | Manages `code/`, offline `.sdk/`, `LIVE` hot-reload, SHA-256 conflict checks, `javac`/Maven builds, loopback Open-in-IDE, `/endpoints/*` dispatch, and OpenAPI 3.1. |
+| **Code Workspace & Endpoints** | `CodeWorkspaceManager`, `CodeWorkspaceWatcher`, `SdkBundleMaterializer`, `LocalIdeLauncher`, `EndpointDispatcher` | Manages `code/`, offline `.sdk/`, `LIVE` hot-reload, SHA-256 conflict checks, `javac`/Maven builds, loopback Open-in-IDE, `/endpoints/*` dispatch, and OpenAPI. |
 | **Schemas, Migrations & SQL** | `LiquibaseMigrationService`, `LookupService`, `DatasheetTypeService`, `SqlSessionManager` | Liquibase DDL with pre-drop archival, FK/manual lookups, custom `DatasheetTypePlugin`s & auto-UUID PKs, and non-pooled SQL sessions. |
 | **Views & ERDs** | `DerivedDefinitionTranslator`, `ViewParameterSupport`, `ErdService`, `ErdLayoutEngine`, `ErdExportService` | Loss-aware SQL/Graph/QBE translation with positional `?` bindings; database ERD layout and HTML/PDF/DOCX/DOC/SVG export. |
 | **Forms, Apps & Reports** | `FormService`, `SubformQueryService`, `FormViewWriteService`, `EndpointFormGenerator`, `ApplicationService`, `PwaSupport`, `ApplicationPackageService`, `ReportExecutionEngine`, `ReportExportService` | Grid forms, zero-eval subform predicates (`FormPredicateEvaluator` / `form-expr.js`), View write-back, endpoint-calling forms, PWA/icon/bundle packaging, and 2D/3D report IR exported to HTML/PDF/DOCX/DOC/JSON. |
 | **Datasource Renaming** | `DatasheetManager`, `DatasourceRenameSupport` | Atomic cascading renames across all 7 datasource kinds with transitive rename history returning HTTP `410 Gone`. |
 | **MCP Server** | `McpServerService`, `McpHttpTransport`, `McpStdioTransport`, `McpToolRegistry` | Transport-agnostic JSON-RPC 2.0 over HTTP/SSE/stdio; 50 tools across 9 `McpToolModule`s, `McpResourceProvider`, and `McpPromptProvider`. |
-| **Modular Web Frontend** | `webroot/{shared,app,forms}/*`, `theme-init.js`, `txt-editor-tools.js` | Native ES modules, bundled CodeMirror 6 (`engine/tools/codemirror-bundle/`), Light/Dark theming, and inline workspace panels. |
+| **Modular Web Frontend** | `webroot/{shared,app,forms}/*`, `theme-init.js`, `txt-editor-tools.js` | Native ES modules, bundled CodeMirror (`engine/tools/codemirror-bundle/`), Light/Dark theming, and inline workspace panels. |
 
 ## Future Roadmap
 

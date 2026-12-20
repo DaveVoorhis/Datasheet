@@ -40,6 +40,10 @@ import java.util.function.Consumer;
 @Slf4j
 public final class EarlyStartupHttpHost implements AutoCloseable {
 
+    static {
+        VertxRuntimeDefaults.configure();
+    }
+
     private final SplashSupport.SplashConfig branding;
     private final StartupProgress progress;
     private final Runnable onFirstBrowserHit;

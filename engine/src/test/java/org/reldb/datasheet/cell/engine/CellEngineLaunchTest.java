@@ -2,12 +2,16 @@ package org.reldb.datasheet.cell.engine;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.reldb.datasheet.cell.engine.app.SplashSupport;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -141,5 +145,48 @@ class CellEngineLaunchTest {
         Properties sys = new Properties();
         sys.setProperty("datasheet.splash", "false");
         assertFalse(CellEngineMain.isSplashEnabled(new String[0], Map.of(), sys));
+    }
+
+    @Test
+    void earlyStartupHostSuppressesNettyUnsafeAndDnsWarningsInCleanJvm() throws Exception {
+        boolean isWindows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+        Path javaBin = Path.of(System.getProperty("java.home"), "bin", isWindows ? "java.exe" : "java");
+        String classpath = System.getProperty("java.class.path");
+
+        ProcessBuilder pb = new ProcessBuilder(
+                javaBin.toString(),
+                "--enable-native-access=ALL-UNNAMED",
+                "-cp",
+                classpath,
+                EarlyStartupWarningProbe.class.getName());
+        pb.redirectErrorStream(true);
+
+        Process process = pb.start();
+        String output;
+        try (var in = process.getInputStream()) {
+            output = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        boolean finished = process.waitFor(30, TimeUnit.SECONDS);
+        if (!finished) {
+            process.destroyForcibly();
+            throw new AssertionError("EarlyStartupWarningProbe timed out. Output:\n" + output);
+        }
+        assertEquals(0, process.exitValue(), "Probe exited abnormally. Output:\n" + output);
+        assertFalse(output.contains("sun.misc.Unsafe"), "Unexpected Unsafe warning:\n" + output);
+        assertFalse(output.contains("MacOSDnsServerAddressStreamProvider"), "Unexpected DNS warning:\n" + output);
+        assertFalse(output.contains("DnsServerAddressStreamProviders"), "Unexpected DNS provider warning:\n" + output);
+    }
+
+    public static final class EarlyStartupWarningProbe {
+        static void main() throws Exception {
+            StartupProgress progress = new StartupProgress(false, "Probing startup warnings…");
+            try (EarlyStartupHttpHost earlyHost = new EarlyStartupHttpHost(
+                    SplashSupport.resolveForDatasheet(), progress, null)) {
+                earlyHost.start("127.0.0.1", 0);
+                if (earlyHost.getActualPort() <= 0) {
+                    throw new IllegalStateException("Expected bound ephemeral port > 0");
+                }
+            }
+        }
     }
 }

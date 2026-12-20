@@ -33,6 +33,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class CellEngineMain {
 
+    static {
+        VertxRuntimeDefaults.configure();
+    }
+
     public static void main(String[] args) throws Exception {
         if (hasAnyFlag(args, "--version", "-V")) {
             System.out.println(formatVersionBanner());
@@ -322,13 +326,13 @@ public final class CellEngineMain {
             }
             Desktop desktop = Desktop.getDesktop();
             if (desktop.isSupported(Desktop.Action.APP_QUIT_HANDLER)) {
-                desktop.setQuitHandler((event, response) -> {
+                desktop.setQuitHandler((_, response) -> {
                     shutdownLatch.countDown();
                     response.performQuit();
                 });
             }
             if (desktop.isSupported(Desktop.Action.APP_EVENT_REOPENED)) {
-                desktop.addAppEventListener((AppReopenedListener) event -> {
+                desktop.addAppEventListener((AppReopenedListener) _ -> {
                     server.getFrontendSessionTracker().notePageLoad();
                     BrowserLauncher.openAsync(server.getSelfUrl());
                 });

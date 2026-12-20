@@ -163,7 +163,9 @@ public final class SystemSchemas {
                             new ColumnMetadata("method", "HTTP_METHOD", DatasheetType.STRING, false, false, false, 16, null),
                             new ColumnMetadata("pathTemplate", "URI_TEMPLATE", DatasheetType.STRING, false, false, false, 255, null),
                             new ColumnMetadata("description", "STRING", DatasheetType.STRING, true, false, false, 255, null),
+                            new ColumnMetadata("pathParams", "JSON", DatasheetType.JSON, true, false, false, null, null),
                             new ColumnMetadata("queryParams", "JSON", DatasheetType.JSON, true, false, false, null, null),
+                            new ColumnMetadata("requestSchema", "JSON", DatasheetType.JSON, true, false, false, null, null),
                             new ColumnMetadata("sampleBody", "JSON", DatasheetType.JSON, true, false, false, null, null)),
                     plugins,
                     false);

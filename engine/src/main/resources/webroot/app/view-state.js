@@ -250,7 +250,15 @@ export function updateContextualControls() {
     }
     if (els.createFormFromGridBtn) {
         const bindable = getActiveBindableTarget();
-        els.createFormFromGridBtn.classList.toggle("hidden", !bindable || isTxtEditor);
+        const isEndpointGrid = isEndpoints || isRestOps;
+        els.createFormFromGridBtn.classList.toggle("hidden", (!bindable && !isEndpointGrid) || isTxtEditor);
+        if (isEndpoints) {
+            els.createFormFromGridBtn.title = "Generate a form from the selected hosted endpoint (or first row)";
+        } else if (isRestOps) {
+            els.createFormFromGridBtn.title = "Generate a form from the selected REST operation (or first row)";
+        } else {
+            els.createFormFromGridBtn.title = "Create a new form bound to this table";
+        }
     }
     if (els.createReportFromGridBtn) {
         const bindable = getActiveBindableTarget();

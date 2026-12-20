@@ -1342,17 +1342,36 @@ td.dirty {
     display: flex;
     flex-direction: column;
     gap: 10px;
-    max-height: 42vh;
+    max-height: 52vh;
+    overflow: hidden;
+}
+
+.try-header {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
 }
 
 .try-title-row {
     display: flex;
     align-items: center;
     gap: 8px;
+    flex-wrap: wrap;
+}
+
+.try-mode-toggle {
+    flex-shrink: 0;
+}
+
+.try-endpoint-desc {
+    font-size: 12px;
+    color: var(--muted);
+    padding-left: 2px;
 }
 
 .try-url-input {
     flex: 1;
+    min-width: 180px;
     background: var(--bg);
     border: 1px solid var(--border);
     color: var(--text);
@@ -1366,7 +1385,8 @@ td.dirty {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 12px;
-    min-height: 150px;
+    min-height: 170px;
+    overflow: hidden;
 }
 
 .try-pane {
@@ -1374,6 +1394,154 @@ td.dirty {
     flex-direction: column;
     gap: 6px;
     min-height: 0;
+    overflow: hidden;
+}
+
+.try-req-pane {
+    overflow: auto;
+}
+
+.try-form-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow: auto;
+    max-height: 34vh;
+    padding-right: 4px;
+}
+
+.try-raw-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-height: 0;
+    flex: 1;
+}
+
+.try-form-section {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.try-form-section-title {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+}
+
+.try-form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 8px 10px;
+}
+
+.try-form-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.try-form-field.is-wide {
+    grid-column: 1 / -1;
+}
+
+.try-form-field-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.try-form-field-header label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text);
+    text-transform: none;
+}
+
+.try-req-star {
+    color: var(--err-text);
+}
+
+.try-type-pill {
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.try-form-field input[type="text"],
+.try-form-field input[type="number"],
+.try-form-field input[type="date"],
+.try-form-field input[type="datetime-local"],
+.try-form-field select,
+.try-form-field textarea {
+    width: 100%;
+    box-sizing: border-box;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 5px;
+    padding: 5px 8px;
+    font-size: 12px;
+}
+
+.try-form-field.is-invalid input,
+.try-form-field.is-invalid select,
+.try-form-field.is-invalid textarea {
+    border-color: var(--err-text);
+}
+
+.try-form-json-input {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    resize: vertical;
+}
+
+.try-form-json-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.try-form-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text);
+    text-transform: none;
+    cursor: pointer;
+}
+
+.try-field-hint {
+    font-size: 11px;
+    color: var(--muted);
+}
+
+.try-field-error {
+    font-size: 11px;
+    color: var(--err-text);
+}
+
+.try-form-empty {
+    font-size: 12px;
+    color: var(--muted);
+    padding: 14px 10px;
+    background: var(--panel);
+    border: 1px dashed var(--border);
+    border-radius: 6px;
 }
 
 .try-pane label {
@@ -1386,6 +1554,13 @@ td.dirty {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 8px;
+}
+
+.try-resp-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
 }
 
 .status-badge {
@@ -1412,7 +1587,43 @@ td.dirty {
     font-size: 12px;
     overflow: auto;
     resize: none;
-    max-height: 220px;
+    max-height: 30vh;
+}
+
+.try-response-table,
+.form-action-result-table {
+    flex: 1;
+    overflow: auto;
+    max-height: 30vh;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+}
+
+.try-resp-grid {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+}
+
+.try-resp-grid th,
+.try-resp-grid td {
+    padding: 5px 8px;
+    border-bottom: 1px solid var(--border);
+    border-right: 1px solid var(--border);
+    text-align: left;
+    white-space: nowrap;
+}
+
+.try-resp-grid th {
+    background: var(--panel);
+    position: sticky;
+    top: 0;
+    font-weight: 600;
+}
+
+.form-endpoint-gen-row {
+    margin-top: 6px;
 }
 
 .modal {

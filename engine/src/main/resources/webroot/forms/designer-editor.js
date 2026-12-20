@@ -168,6 +168,7 @@ export class FormDesignerEditor {
             void this.refreshBoundColumns();
         });
         e.formEditorPopulateBtn?.addEventListener("click", () => void this.populateGridFromBoundTable());
+        e.formEditorPopulateEndpointBtn?.addEventListener("click", () => void this.populateGridFromSelectedEndpoint());
         e.formEditorDetectTargetsBtn?.addEventListener("click", () => void this.autoDetectViewWriteTargets({ quiet: false }));
         e.formEditorAddTargetBtn?.addEventListener("click", () => {
             this.syncDraftMetadataFromInputs();
@@ -870,6 +871,7 @@ export class FormDesignerEditor {
         }
 
         this.populateDatasourceSelect(d.datasourceId, d.tableName);
+        this.populateEndpointSelect();
         this.ctrl.editorState.activeTrack = null;
         this.ctrl.designerCanvas.setSingleSelection(0, 0);
         void this.refreshBoundColumns();
@@ -888,6 +890,163 @@ export class FormDesignerEditor {
         }
         await this.refreshBoundColumns();
         await this.populateGridFromBoundTable();
+    }
+
+    populateEndpointSelect() {
+        const sel = this.ctrl.getEls().formEditorEndpointSelect;
+        if (!sel) return;
+        const prev = sel.value;
+        sel.innerHTML = "";
+        const blank = document.createElement("option");
+        blank.value = "";
+        blank.textContent = "— Select endpoint or operation —";
+        sel.appendChild(blank);
+
+        const info = this.ctrl.deps.getCellInfo() || {};
+        const endpoints = Array.isArray(info.endpoints) ? info.endpoints : [];
+        if (endpoints.length > 0) {
+            const grp = document.createElement("optgroup");
+            grp.label = "Hosted REST Endpoints";
+            for (const ep of endpoints) {
+                const opt = document.createElement("option");
+                opt.value = JSON.stringify({ scope: "HOSTED", endpointId: ep.endpointId });
+                opt.textContent = `${ep.method || "GET"} ${ep.pathTemplate || "/"} (${ep.endpointId})`;
+                grp.appendChild(opt);
+            }
+            sel.appendChild(grp);
+        }
+
+        const restSources = Array.isArray(info.restDatasources) ? info.restDatasources : [];
+        const restOpsGroup = document.createElement("optgroup");
+        restOpsGroup.label = "External REST Operations";
+        let restOpCount = 0;
+        for (const rs of restSources) {
+            for (const op of rs.operations || []) {
+                if (!op?.name) continue;
+                const opt = document.createElement("option");
+                opt.value = JSON.stringify({ scope: "REST_OPERATION", restId: rs.id, operationName: op.name });
+                opt.textContent = `rest:${rs.id} · ${op.name} (${op.method || "POST"} ${op.pathTemplate || "/"})`;
+                restOpsGroup.appendChild(opt);
+                restOpCount++;
+            }
+        }
+        if (restOpCount > 0) {
+            sel.appendChild(restOpsGroup);
+        }
+        if (prev) sel.value = prev;
+    }
+
+    disambiguateFormId(baseId) {
+        const existing = new Set(
+            (this.ctrl.deps.getCellInfo()?.forms || []).map(f => String(f.id || "").toLowerCase())
+        );
+        const clean = String(baseId || "endpoint-form").trim() || "endpoint-form";
+        if (!existing.has(clean.toLowerCase())) return clean;
+        let idx = 2;
+        while (existing.has(`${clean}-${idx}`.toLowerCase())) idx++;
+        return `${clean}-${idx}`;
+    }
+
+    openEditorWithGeneratedForm(formDef) {
+        const e = this.ctrl.getEls();
+        this.openEditor(null);
+        const nextForm = cloneFormDef(formDef);
+        nextForm.id = this.disambiguateFormId(nextForm.id);
+        this.ctrl.editorState.draft = nextForm;
+        this.applyDraftMetadataToInputs(nextForm);
+        this.populateDatasourceSelect(nextForm.datasourceId || null, nextForm.tableName || null);
+        this.populateEndpointSelect();
+        const binding = nextForm.properties?.endpointBinding;
+        if (binding && e.formEditorEndpointSelect) {
+            e.formEditorEndpointSelect.value = binding.scope === "REST_OPERATION"
+                ? JSON.stringify({ scope: "REST_OPERATION", restId: binding.restId, operationName: binding.operationName })
+                : JSON.stringify({ scope: "HOSTED", endpointId: binding.endpointId });
+        }
+        this.ctrl.editorState.activeTrack = null;
+        this.ctrl.designerCanvas.setSingleSelection(0, 0);
+        this.ctrl.designerCanvas.renderDesigner();
+    }
+
+    async populateGridFromSelectedEndpoint() {
+        const e = this.ctrl.getEls();
+        const raw = e.formEditorEndpointSelect?.value || "";
+        if (!raw) {
+            this.setEditorError("Select a hosted REST endpoint or external REST operation first.");
+            return;
+        }
+        let selObj;
+        try {
+            selObj = JSON.parse(raw);
+        } catch {
+            this.setEditorError("Invalid endpoint selection.");
+            return;
+        }
+        const rawLayout = e.formEditorPopulateLayout?.value || "TABLE_2COL";
+        const layout = rawLayout === "MASTER_DETAIL" ? "TABLE_2COL" : rawLayout;
+        const payload = selObj.scope === "REST_OPERATION"
+            ? { restId: selObj.restId, operationName: selObj.operationName, layout, save: false }
+            : { endpointId: selObj.endpointId, layout, save: false };
+
+        this.setEditorError(null);
+        const res = await this.ctrl.deps.apiJson("/api/v1/forms/generate", {
+            method: "POST",
+            body: JSON.stringify(payload),
+            actionLabel: "Generate form from endpoint",
+            isMutation: false
+        });
+        if (!res.ok || !res.data?.form) {
+            this.setEditorError(this.ctrl.deps.formatApiErrorMessage(res.data, res.status));
+            return;
+        }
+        this.pushUndoSnapshot();
+        const gen = cloneFormDef(res.data.form);
+        const existingId = e.formEditorId?.value?.trim();
+        if (this.ctrl.editorState.editingId) {
+            gen.id = this.ctrl.editorState.editingId;
+        } else {
+            gen.id = existingId || this.disambiguateFormId(gen.id);
+        }
+        this.ctrl.editorState.draft = gen;
+        this.applyDraftMetadataToInputs(gen);
+        this.populateDatasourceSelect(gen.datasourceId || null, gen.tableName || null);
+        this.ctrl.editorState.activeTrack = null;
+        this.ctrl.designerCanvas.setSingleSelection(0, 0);
+        this.ctrl.designerCanvas.renderDesigner();
+    }
+
+    async openEditorForEndpoint(target, initialValues = null) {
+        if (!target) return;
+        const e = this.ctrl.getEls();
+        const rawLayout = e.formEditorPopulateLayout?.value || "TABLE_2COL";
+        const layout = rawLayout === "MASTER_DETAIL" ? "TABLE_2COL" : rawLayout;
+        const isRestProxy = target.mode === "rest-proxy" || target.scope === "REST_OPERATION";
+        const reqBody = isRestProxy
+            ? {
+                restId: target.restId,
+                operationName: target.operation?.name || target.operationName,
+                layout,
+                save: false,
+                initialValues: initialValues && typeof initialValues === "object" ? initialValues : undefined
+            }
+            : {
+                endpointId: target.row?.endpointId || target.endpointId,
+                layout,
+                save: false,
+                initialValues: initialValues && typeof initialValues === "object" ? initialValues : undefined
+            };
+        const res = await this.ctrl.deps.apiJson("/api/v1/forms/generate", {
+            method: "POST",
+            body: JSON.stringify(reqBody),
+            actionLabel: "Generate form from endpoint",
+            isMutation: false
+        });
+        if (!res.ok || !res.data?.form) {
+            this.ctrl.deps.showBanner?.("error", this.ctrl.deps.formatApiErrorMessage(res.data, res.status));
+            return;
+        }
+        const tryDrawer = document.getElementById("try-drawer");
+        tryDrawer?.classList.add("hidden");
+        this.openEditorWithGeneratedForm(res.data.form);
     }
 
     closeEditor() {

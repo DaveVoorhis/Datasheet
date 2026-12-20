@@ -568,8 +568,12 @@ public final class DemoBootstrapper {
                             "/quotes/{sku}",
                             "Calculate an Inventory quote via InventoryQuotePlugin",
                             List.of(
-                                    new RestQueryParamSpec("qty", "2", "Requested unit quantity", false),
-                                    new RestQueryParamSpec("discount", "0.05", "Fractional discount rate", false)),
+                                    new RestQueryParamSpec("qty", "2", "Requested unit quantity", false, "integer", null, null),
+                                    new RestQueryParamSpec("discount", "0.05", "Fractional discount rate", false, "number", null, null)),
+                            null,
+                            List.of(
+                                    new RestQueryParamSpec("sku", "SKU-1001", "Inventory item SKU", true, "string", null, null)),
+                            null,
                             null),
                     new RestActionMapping(
                             "adjustSkuPrice",
@@ -577,7 +581,18 @@ public final class DemoBootstrapper {
                             "/quotes/{sku}/price",
                             "Update unit price through hook-guarded PriceGuardPlugin endpoint",
                             List.of(),
-                            Map.of("price", 48.00)));
+                            Map.of("price", 48.00),
+                            List.of(
+                                    new RestQueryParamSpec("sku", "SKU-1001", "Inventory item SKU", true, "string", null, null)),
+                            Map.of(
+                                    "type", "object",
+                                    "required", List.of("price"),
+                                    "properties", Map.of(
+                                            "price", Map.of(
+                                                    "type", "number",
+                                                    "minimum", 0.01,
+                                                    "description", "Updated unit price"))),
+                            null));
             restCatalog.register(new RestDatasourceConfig(
                     "inventory-api",
                     "${DATASHEET_SELF_URL:http://127.0.0.1:8080}/endpoints",
@@ -772,7 +787,7 @@ public final class DemoBootstrapper {
         }
 
         if (!derivedCatalog.contains("orders-pipeline")) {
-            DerivedDefinitionTranslator.SchemaResolver schemaResolver = (ds, tbl) -> switch (tbl) {
+            DerivedDefinitionTranslator.SchemaResolver schemaResolver = (_, tbl) -> switch (tbl) {
                 case "Orders" -> List.of("id", "order_number", "order_type", "location_id", "supplier_id", "status", "order_date");
                 case "Locations" -> List.of("id", "code", "name", "region", "kind");
                 default -> List.of();

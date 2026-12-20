@@ -9,12 +9,17 @@ import io.vertx.ext.web.RoutingContext;
 import lombok.RequiredArgsConstructor;
 import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceConfig;
 import org.reldb.datasheet.cell.engine.derived.MissingViewParametersException;
+import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
+import org.reldb.datasheet.cell.engine.form.EndpointFormGenerator;
 import org.reldb.datasheet.cell.engine.form.FormDefinition;
 import org.reldb.datasheet.cell.engine.form.FormSchemas;
 import org.reldb.datasheet.cell.engine.form.FormWriteTarget;
 import org.reldb.datasheet.cell.engine.form.SubformQueryService;
 import org.reldb.datasheet.cell.engine.form.SubformRef;
 import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
+import org.reldb.datasheet.cell.engine.rest.RestActionMapping;
+import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
+import org.reldb.datasheet.cell.engine.rest.RestDatasourceConfig;
 import org.reldb.datasheet.cell.sdk.FormEventRequest;
 import org.reldb.datasheet.cell.sdk.FormEventResponse;
 import org.reldb.datasheet.cell.sdk.QueryResult;
@@ -38,6 +43,7 @@ public class FormRoutes implements RouteModule {
         router.get("/api/v1/forms").blockingHandler(s.blocking(this::handleListForms), false);
         router.post("/api/v1/forms").blockingHandler(s.blocking(this::handleCreateForm), false);
         router.post("/api/v1/forms/generate").blockingHandler(s.blocking(this::handleGenerateForm), false);
+        router.post("/api/v1/forms/generate-endpoint").blockingHandler(s.blocking(this::handleGenerateForm), false);
         router.get("/api/v1/forms/related-tables").blockingHandler(s.blocking(this::handleFormRelatedTables), false);
         router.post("/api/v1/forms/subforms/query").blockingHandler(s.blocking(this::handleQuerySubform), false);
         router.get("/api/v1/forms/code-behind/plugins").blockingHandler(s.blocking(this::handleListFormCodeBehindPlugins), false);
@@ -203,10 +209,16 @@ public class FormRoutes implements RouteModule {
         }
         try {
             JsonNode body = JsonSupport.readBodyTree(ctx);
+            String endpointId = RouterSupport.textOrNull(body, "endpointId");
+            String operationName = RouterSupport.firstText(body, "operationName", "operation");
+            if ((endpointId != null && !endpointId.isBlank()) || (operationName != null && !operationName.isBlank())) {
+                handleGenerateEndpointForm(ctx, body, endpointId, operationName);
+                return;
+            }
             String dsId = RouterSupport.textOrNull(body, "datasourceId");
             String tableName = RouterSupport.textOrNull(body, "tableName");
             if (dsId == null || dsId.isBlank() || tableName == null || tableName.isBlank()) {
-                JsonSupport.sendError(ctx, 400, "Both 'datasourceId' and 'tableName' are required");
+                JsonSupport.sendError(ctx, 400, "Provide 'datasourceId' + 'tableName', 'endpointId', or 'restId' + 'operationName'");
                 return;
             }
             s.iamService.requireTablePermission(dsId, tableName, "read");
@@ -262,6 +274,89 @@ public class FormRoutes implements RouteModule {
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         }
+    }
+
+    private void handleGenerateEndpointForm(
+            RoutingContext ctx, JsonNode body, String endpointId, String operationName) {
+        EndpointFormGenerator.EndpointFormDescriptor descriptor;
+        if (endpointId != null && !endpointId.isBlank()) {
+            var opt = s.endpointRegistry.findById(endpointId.trim());
+            if (opt.isEmpty()) {
+                JsonSupport.sendError(ctx, 404, "Endpoint not found: " + endpointId);
+                return;
+            }
+            EndpointDefinition ep = opt.get();
+            TableMetadata tableMeta = null;
+            if (ep.handlerKind() == EndpointDefinition.HandlerKind.TABLE_RESOURCE
+                    && ep.datasourceId() != null && !ep.datasourceId().isBlank()
+                    && ep.tableName() != null && !ep.tableName().isBlank()) {
+                try {
+                    s.iamService.requireTablePermission(ep.datasourceId(), ep.tableName(), "read");
+                    GridDataProvider provider = s.providerRegistry.resolve(ep.datasourceId());
+                    String canonicalDs = provider.canonicalizeDatasourceId(ep.datasourceId());
+                    tableMeta = s.enrichSchema(provider.inspectTable(canonicalDs, ep.tableName()));
+                } catch (Exception ignored) {
+                    // Proceed without table metadata enrichment
+                }
+            }
+            descriptor = EndpointFormGenerator.describeHostedEndpoint(ep, tableMeta);
+        } else {
+            String rawRestId = RouterSupport.firstText(body, "restId", "restDatasourceId", "datasourceId");
+            if (rawRestId == null || rawRestId.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "'restId' is required when generating a form from an external REST operation");
+                return;
+            }
+            String normRestId = RestDatasourceCatalog.normalizeId(rawRestId);
+            RestDatasourceConfig cfg;
+            RestActionMapping op;
+            try {
+                s.iamService.requireTablePermission("rest:" + normRestId, "Operations", "read");
+                cfg = s.restCatalog.get(normRestId);
+                op = s.restDataService.findOperation(normRestId, operationName)
+                        .orElseThrow(() -> new IllegalArgumentException(
+                                "REST operation '" + operationName + "' not found on rest:" + normRestId));
+            } catch (IllegalArgumentException e) {
+                s.sendMissingOrRenamedError(ctx, "REST", normRestId, 404, e.getMessage());
+                return;
+            }
+            descriptor = EndpointFormGenerator.describeRestOperation(
+                    cfg, s.restCatalog.resolveDisplayBaseUrl(cfg.baseUrl()), op);
+        }
+
+        String formId = RouterSupport.textOrNull(body, "id");
+        String title = RouterSupport.textOrNull(body, "title");
+        String layout = RouterSupport.textOrNull(body, "layout");
+        boolean save = body.path("save").asBoolean(false);
+        boolean overwrite = body.path("overwrite").asBoolean(false);
+        Map<String, Object> initialValues = body.has("initialValues") && body.get("initialValues").isObject()
+                ? JsonSupport.MAPPER.convertValue(body.get("initialValues"), new TypeReference<>() {})
+                : Map.of();
+
+        FormDefinition generated = s.formService.generateFromEndpoint(descriptor, formId, title, layout, initialValues);
+        if (!save) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("status", "generated");
+            out.put("form", generated);
+            out.put("descriptor", descriptor);
+            JsonSupport.sendJson(ctx, 200, out);
+            return;
+        }
+
+        s.iamService.requireAdmin();
+        if (s.formService.findForm(generated.id()).isPresent() && !overwrite) {
+            JsonSupport.sendError(ctx, 400, "Form already exists: " + generated.id());
+            return;
+        }
+        FormDefinition saved = s.formService.saveForm(generated);
+        s.datasheetManager.persistActive();
+        if (s.eventBus != null) {
+            s.eventBus.publish("FORM_SAVED", FormSchemas.FORMS_DATASOURCE_ID, saved.id());
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("status", "created");
+        out.put("form", saved);
+        out.put("descriptor", descriptor);
+        JsonSupport.sendJson(ctx, 201, out);
     }
 
     private void handleFormRelatedTables(RoutingContext ctx) {

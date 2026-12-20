@@ -233,6 +233,7 @@
  * @property {(...args: any[]) => any} openConnectionModal
  * @property {(...args: any[]) => any} openCreateTableModal
  * @property {(...args: any[]) => any} openEditSqlModal
+ * @property {(...args: any[]) => any} openEndpointFormGenerator
  * @property {(...args: any[]) => any} openFileModal
  * @property {(...args: any[]) => any} openGitEditor
  * @property {(...args: any[]) => any} openGitFileInWorkbench

@@ -364,17 +364,64 @@ public class FormService {
                 nextTargets.add(wt);
             }
 
+            Map<String, Object> nextFormProps = form.properties();
+            if (!isView && oldTarget.toLowerCase(Locale.ROOT).startsWith("rest:")) {
+                String oldRestBare = oldTarget.substring("rest:".length()).trim();
+                String newRestBare = newTarget.toLowerCase(Locale.ROOT).startsWith("rest:")
+                        ? newTarget.substring("rest:".length()).trim()
+                        : newTarget.trim();
+                if (nextFormProps.get("endpointBinding") instanceof Map<?, ?> bindingMap) {
+                    Object rawRestId = bindingMap.get("restId");
+                    if (rawRestId instanceof String s && s.trim().equalsIgnoreCase(oldRestBare)) {
+                        Map<String, Object> updatedFormProps = new LinkedHashMap<>(nextFormProps);
+                        Map<String, Object> updatedBinding = new LinkedHashMap<>();
+                        bindingMap.forEach((k, v) -> updatedBinding.put(String.valueOf(k), v));
+                        updatedBinding.put("restId", newRestBare);
+                        updatedFormProps.put("endpointBinding", updatedBinding);
+                        nextFormProps = updatedFormProps;
+                        formChanged = true;
+                    }
+                }
+                for (int i = 0; i < nextCells.size(); i++) {
+                    FormCell cell = nextCells.get(i);
+                    if (cell.contentKind() == FormCellContentKind.WIDGET && cell.widget() != null
+                            && cell.widget().properties().get("endpointCall") instanceof Map<?, ?> callMap) {
+                        Object rawRestId = callMap.get("restId");
+                        if (rawRestId instanceof String s && s.trim().equalsIgnoreCase(oldRestBare)) {
+                            Map<String, Object> updatedWidgetProps = new LinkedHashMap<>(cell.widget().properties());
+                            Map<String, Object> updatedCall = new LinkedHashMap<>();
+                            callMap.forEach((k, v) -> updatedCall.put(String.valueOf(k), v));
+                            updatedCall.put("restId", newRestBare);
+                            updatedWidgetProps.put("endpointCall", updatedCall);
+                            nextCells.set(i, FormCell.widget(
+                                    cell.row(), cell.column(), cell.effectiveRowSpan(), cell.effectiveColSpan(),
+                                    cell.widget().withPropertiesAndLookup(updatedWidgetProps, cell.widget().lookup())));
+                            formChanged = true;
+                        }
+                    }
+                }
+            }
+
             if (formChanged) {
                 FormDefinition updated = new FormDefinition(
                         form.id(), form.title(), form.description(), nextDsId, nextTable,
                         form.readOnly(), form.allowFilter(), form.allowSort(),
-                        form.columns(), form.rows(), nextCells, form.properties(),
+                        form.columns(), form.rows(), nextCells, nextFormProps,
                         form.viewParameters(), nextTargets, form.codeBehind());
                 catalog.register(updated);
                 updatedCount++;
             }
         }
         return updatedCount;
+    }
+
+    public FormDefinition generateFromEndpoint(
+            EndpointFormGenerator.EndpointFormDescriptor descriptor,
+            String formId,
+            String title,
+            String layout,
+            Map<String, Object> initialValues) {
+        return EndpointFormGenerator.generateForm(descriptor, formId, title, layout, initialValues);
     }
 
     public FormDefinition generateFromTable(

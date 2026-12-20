@@ -51,6 +51,7 @@ import {
     clearAllFilters,
     clearSelectedRows,
     compareGridValues,
+    getProcessedRows,
     isEditableView,
     matchesColumnFilter,
     resetColumnOrder,
@@ -587,6 +588,34 @@ function wireWorkspaceToolbarEvents(formsController) {
     }
     if (els.createFormFromGridBtn) {
         els.createFormFromGridBtn.addEventListener("click", () => {
+            if (state.activeView?.kind === "endpoints") {
+                const visibleRows = getProcessedRows();
+                const row = (state.selectedRowIdx != null && visibleRows[state.selectedRowIdx])
+                    ? visibleRows[state.selectedRowIdx]
+                    : visibleRows[0];
+                if (row?.endpointId) {
+                    void formsController.openEditorForEndpoint({ mode: "hosted", row });
+                } else {
+                    formsController.openEditor(null);
+                }
+                return;
+            }
+            if (state.activeView?.kind === "rest-ops") {
+                const visibleRows = getProcessedRows();
+                const op = (state.selectedRowIdx != null && visibleRows[state.selectedRowIdx])
+                    ? visibleRows[state.selectedRowIdx]
+                    : visibleRows[0];
+                if (op?.name && state.activeView.id) {
+                    void formsController.openEditorForEndpoint({
+                        mode: "rest-proxy",
+                        restId: state.activeView.id,
+                        operation: op
+                    });
+                } else {
+                    formsController.openEditor(null);
+                }
+                return;
+            }
             const target = getActiveBindableTarget();
             if (target) {
                 void formsController.openEditorForTable(target.datasourceId, target.tableName);
@@ -952,6 +981,7 @@ registerActions({
     openConnectionModal,
     openCreateTableModal,
     openEditSqlModal,
+    openEndpointFormGenerator: (target, initialValues = null) => formsController.openEditorForEndpoint(target, initialValues),
     openErdView,
     openFileModal,
     openFormView,

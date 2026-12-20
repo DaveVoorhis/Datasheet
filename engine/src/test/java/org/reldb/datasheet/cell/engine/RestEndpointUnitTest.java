@@ -7,11 +7,17 @@ import org.reldb.datasheet.cell.engine.config.EnvPlaceholderResolver;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
 import org.reldb.datasheet.cell.engine.endpoint.OpenApiGenerator;
 import org.reldb.datasheet.cell.engine.endpoint.PathTemplateMatcher;
+import org.reldb.datasheet.cell.engine.form.EndpointFormGenerator;
+import org.reldb.datasheet.cell.engine.form.FormDefinition;
+import org.reldb.datasheet.cell.engine.form.FormWidgetType;
 import org.reldb.datasheet.cell.engine.rest.JsonPointerExtractor;
 import org.reldb.datasheet.cell.engine.rest.OpenApiImporter;
 import org.reldb.datasheet.cell.engine.rest.RestActionMapping;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceConfig;
+import org.reldb.datasheet.cell.engine.rest.RestQueryParamSpec;
+import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
+import org.reldb.datasheet.cell.sdk.TableMetadata;
 
 import java.util.List;
 import java.util.Map;
@@ -293,5 +299,177 @@ class RestEndpointUnitTest {
                 .orElseThrow();
         Map<?, ?> sampleBody = assertInstanceOf(Map.class, createOp.sampleBody());
         assertEquals("00000000-0000-4000-8000-000000000000", sampleBody.get("id"));
+    }
+
+    @Test
+    void openApiImporterExtractsPathParamsTypedQueryParamsAndResolvedSchemas() {
+        String yaml = """
+                openapi: 3.1.0
+                info:
+                  title: Orders RPC API
+                  version: "1.0"
+                servers:
+                  - url: https://orders.example.com/v1
+                components:
+                  schemas:
+                    BaseRequest:
+                      type: object
+                      required: [reason]
+                      properties:
+                        reason:
+                          type: string
+                          minLength: 3
+                          description: Refund reason
+                    RefundRequest:
+                      allOf:
+                        - $ref: '#/components/schemas/BaseRequest'
+                        - type: object
+                          properties:
+                            amount:
+                              type: number
+                              minimum: 0.01
+                            mode:
+                              type: string
+                              enum: [FULL, PARTIAL]
+                            notify:
+                              type: boolean
+                              default: true
+                paths:
+                  /orders/{orderId}/refund:
+                    post:
+                      operationId: refundOrder
+                      summary: Issue refund for order
+                      parameters:
+                        - name: orderId
+                          in: path
+                          required: true
+                          schema:
+                            type: string
+                            format: uuid
+                        - name: dryRun
+                          in: query
+                          required: false
+                          schema:
+                            type: boolean
+                            default: false
+                        - name: priority
+                          in: query
+                          schema:
+                            type: [string, "null"]
+                            enum: [normal, urgent]
+                      requestBody:
+                        required: true
+                        content:
+                          application/json:
+                            schema:
+                              $ref: '#/components/schemas/RefundRequest'
+                      responses:
+                        "200":
+                          description: OK
+                """;
+        JsonNode spec = OpenApiImporter.parseSpec(yaml);
+        RestDatasourceConfig cfg = OpenApiImporter.fromOpenApi("orders-api", null, "NONE", null, null, spec);
+        RestActionMapping op = cfg.operations().stream()
+                .filter(o -> "refundOrder".equals(o.name()))
+                .findFirst()
+                .orElseThrow();
+
+        assertEquals(1, op.pathParams().size());
+        assertEquals("orderId", op.pathParams().getFirst().name());
+        assertEquals("string", op.pathParams().getFirst().type());
+        assertEquals("uuid", op.pathParams().getFirst().format());
+        assertTrue(op.pathParams().getFirst().required());
+
+        assertEquals(2, op.queryParams().size());
+        RestQueryParamSpec dryRun = op.queryParams().stream().filter(q -> "dryRun".equals(q.name())).findFirst().orElseThrow();
+        assertEquals("boolean", dryRun.type());
+        assertEquals("false", dryRun.defaultValue());
+        RestQueryParamSpec priority = op.queryParams().stream().filter(q -> "priority".equals(q.name())).findFirst().orElseThrow();
+        assertEquals("string", priority.type());
+        assertEquals(List.of("normal", "urgent"), priority.enumValues());
+
+        assertNotNull(op.requestSchema());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> props = (Map<String, Object>) op.requestSchema().get("properties");
+        assertTrue(props.containsKey("reason"));
+        assertTrue(props.containsKey("amount"));
+        assertTrue(props.containsKey("mode"));
+        assertTrue(props.containsKey("notify"));
+        @SuppressWarnings("unchecked")
+        List<String> req = (List<String>) op.requestSchema().get("required");
+        assertTrue(req.contains("reason"));
+    }
+
+    @Test
+    void endpointFormGeneratorCoversHostedAndRestOperationsAndLayouts() {
+        // 1. Hosted SQL endpoint with path, query, and :body.* params
+        EndpointDefinition sqlEp = new EndpointDefinition(
+                "ep-sql-update", "POST", "/items/:id/adjust", EndpointDefinition.HandlerKind.SQL,
+                null, "inventory", null,
+                "UPDATE Inventory SET stock = :body.delta WHERE id = :id AND status = :status",
+                Map.of("status", "Active"), null, null, null, "Adjust stock",
+                null, null, true, false);
+        var sqlDesc = EndpointFormGenerator.describeHostedEndpoint(sqlEp, null);
+        assertEquals("HOSTED", sqlDesc.scope());
+        assertEquals("FIELDS", sqlDesc.bodyMode());
+        assertEquals(List.of("id"), sqlDesc.pathParams().stream().map(EndpointFormGenerator.FieldSpec::name).toList());
+        assertEquals(List.of("status"), sqlDesc.queryParams().stream().map(EndpointFormGenerator.FieldSpec::name).toList());
+        assertEquals(List.of("delta"), sqlDesc.bodyFields().stream().map(EndpointFormGenerator.FieldSpec::name).toList());
+
+        // 2. Hosted TABLE_RESOURCE POST uses table columns
+        EndpointDefinition tablePost = new EndpointDefinition(
+                "ep-inv-post", "POST", "/inventory/items", EndpointDefinition.HandlerKind.TABLE_RESOURCE,
+                null, "inventory", "Inventory", null, Map.of(), null, null, null, "Create item",
+                null, null, true, false);
+        TableMetadata meta = new TableMetadata(
+                "inventory", "Inventory", "TABLE", List.of("id"),
+                List.of(
+                        new ColumnMetadata("id", "INTEGER", DatasheetType.INTEGER, false, true, false, null, null, null, true),
+                        new ColumnMetadata("sku", "TEXT", DatasheetType.STRING, false, false, true, 64, null),
+                        new ColumnMetadata("price", "REAL", DatasheetType.DECIMAL, false, false, true, null, null)),
+                List.of());
+        var tableDesc = EndpointFormGenerator.describeHostedEndpoint(tablePost, meta);
+        assertEquals("FIELDS", tableDesc.bodyMode());
+        assertEquals(List.of("sku", "price"), tableDesc.bodyFields().stream().map(EndpointFormGenerator.FieldSpec::name).toList());
+        assertTrue(tableDesc.bodyFields().getFirst().required());
+
+        // 3. External REST operation with colliding param names across path/query/body + nested object & array + layouts
+        RestDatasourceConfig restCfg = new RestDatasourceConfig(
+                "partner", "https://api.example.com", "NONE", null, null, Map.of(), List.of(), List.of(), false);
+        RestActionMapping op = new RestActionMapping(
+                "updateItem", "PATCH", "/items/{id}", "Update partner item",
+                List.of(new RestQueryParamSpec("id", "q-1", "Filter id", false, "string", null, null)),
+                Map.of("id", "b-1", "meta", Map.of("source", "ui"), "tags", List.of("a", "b")),
+                List.of(new RestQueryParamSpec("id", "p-1", "Path id", true, "string", null, null)),
+                Map.of(
+                        "type", "object",
+                        "properties", Map.of(
+                                "id", Map.of("type", "string"),
+                                "mode", Map.of("type", "string", "enum", List.of("fast", "safe")),
+                                "meta", Map.of("type", "object", "properties", Map.of("source", Map.of("type", "string"))),
+                                "tags", Map.of("type", "array", "items", Map.of("type", "string")))),
+                null);
+        var restDesc = EndpointFormGenerator.describeRestOperation(restCfg, "https://api.example.com", op);
+        assertEquals("REST_OPERATION", restDesc.scope());
+        assertEquals("id", restDesc.pathParams().getFirst().fieldName());
+        assertEquals("query_id", restDesc.queryParams().getFirst().fieldName());
+        assertEquals("body_id", restDesc.bodyFields().stream().filter(f -> "id".equals(f.name())).findFirst().orElseThrow().fieldName());
+        assertEquals("SELECT", restDesc.bodyFields().stream().filter(f -> "mode".equals(f.name())).findFirst().orElseThrow().widgetType());
+        assertEquals("JSON_EDITOR", restDesc.bodyFields().stream().filter(f -> "tags".equals(f.name())).findFirst().orElseThrow().widgetType());
+        assertEquals("meta.source", restDesc.bodyFields().stream().filter(f -> "source".equals(f.name())).findFirst().orElseThrow().jsonPath());
+
+        for (String layout : List.of("TABLE_2COL", "COMPACT_2COL", "STACKED_1COL")) {
+            FormDefinition form = EndpointFormGenerator.generateForm(restDesc, null, null, layout, Map.of("query_id", "override"));
+            assertTrue(form.datasourceId() == null && form.tableName() == null);
+            assertTrue(form.properties().containsKey("endpointBinding"));
+            var sendBtn = form.cells().stream()
+                    .filter(c -> c.widget() != null && c.widget().type() == FormWidgetType.BUTTON
+                            && "CALL_ENDPOINT".equals(c.widget().properties().get("action")))
+                    .findFirst().orElseThrow().widget();
+            assertNotNull(sendBtn.properties().get("endpointCall"));
+            assertEquals("override", form.cells().stream()
+                    .filter(c -> c.widget() != null && "query_id".equals(c.widget().fieldName()))
+                    .findFirst().orElseThrow().widget().defaultValue());
+        }
     }
 }

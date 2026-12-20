@@ -1,6 +1,7 @@
 import {
     interpolateFormTemplate
 } from "../form-expr.js";
+import { extractTabularResponseRows } from "../shared/endpoint-form-utils.js";
 import {
     setElementClass,
     escapeHtmlLocal,
@@ -371,7 +372,9 @@ export class FormRuntime {
             if (cell.contentKind === "WIDGET" && cell.widget?.fieldName) {
                 const w = cell.widget;
                 if (w.defaultValue !== undefined && w.defaultValue !== null) {
-                    vals[w.fieldName] = w.defaultValue;
+                    vals[w.fieldName] = (typeof w.defaultValue === "object")
+                        ? cloneFormDef(w.defaultValue)
+                        : w.defaultValue;
                 } else if (forNewRecord && String(w.type).toUpperCase() === "UUID_INPUT" && w.properties?.autoGenerate) {
                     vals[w.fieldName] = generateUuidV4();
                 }
@@ -653,17 +656,88 @@ export class FormRuntime {
             return;
         }
         el.classList.remove("hidden");
+        const formattedJson = typeof out.payload === "string"
+            ? out.payload
+            : JSON.stringify(out.payload, null, 2);
+        const tabular = extractTabularResponseRows(out.payload);
+        const statusHtml = out.statusCode != null
+            ? `<span class="status-badge ${out.ok === false ? "err" : "ok"}">HTTP ${escapeHtmlLocal(String(out.statusCode))}</span>`
+            : "";
+        const toggleHtml = tabular
+            ? `<div class="mode-toggle form-action-result-toggle" role="group" aria-label="Result view mode">
+                    <button type="button" class="mode-btn active" id="form-action-result-json-btn">JSON</button>
+                    <button type="button" class="mode-btn" id="form-action-result-table-btn">Table</button>
+               </div>`
+            : "";
         el.innerHTML = `
-            <div class="subpanel-header-row" style="margin-bottom:6px;">
+            <div class="subpanel-header-row" style="margin-bottom:6px; gap:8px;">
                 <span class="ds-section-label">${escapeHtmlLocal(out.title || "Action Result")}</span>
-                <button type="button" class="btn-mini" id="form-action-result-close">Dismiss</button>
+                <div class="form-grid-toolbar" style="gap:6px;">
+                    ${toggleHtml}
+                    ${statusHtml}
+                    <button type="button" class="btn-mini" id="form-action-result-copy">Copy</button>
+                    <button type="button" class="btn-mini" id="form-action-result-close">Dismiss</button>
+                </div>
             </div>
-            <pre class="form-action-result-pre">${escapeHtmlLocal(typeof out.payload === "string" ? out.payload : JSON.stringify(out.payload, null, 2))}</pre>
+            <pre class="form-action-result-pre" id="form-action-result-pre">${escapeHtmlLocal(formattedJson)}</pre>
+            <div class="form-action-result-table hidden" id="form-action-result-table"></div>
         `;
+        document.getElementById("form-action-result-copy")?.addEventListener("click", async () => {
+            try {
+                await navigator.clipboard.writeText(formattedJson);
+                this.ctrl.actions.setRuntimeStatus("ok", "Copied response to clipboard.");
+            } catch {
+                // ignore clipboard failure
+            }
+        });
         document.getElementById("form-action-result-close")?.addEventListener("click", () => {
             this.ctrl.runtimeState.actionOutput = null;
             this.renderActionResultDrawer();
         });
+        if (tabular) {
+            const jsonBtn = document.getElementById("form-action-result-json-btn");
+            const tableBtn = document.getElementById("form-action-result-table-btn");
+            const preEl = document.getElementById("form-action-result-pre");
+            const tableWrap = document.getElementById("form-action-result-table");
+            if (tableWrap) {
+                const table = document.createElement("table");
+                table.className = "try-resp-grid";
+                const thead = document.createElement("thead");
+                const hr = document.createElement("tr");
+                for (const col of tabular.columns) {
+                    const th = document.createElement("th");
+                    th.textContent = col;
+                    hr.appendChild(th);
+                }
+                thead.appendChild(hr);
+                table.appendChild(thead);
+                const tbody = document.createElement("tbody");
+                for (const row of tabular.rows) {
+                    const tr = document.createElement("tr");
+                    for (const col of tabular.columns) {
+                        const td = document.createElement("td");
+                        const val = row[col];
+                        td.textContent = val == null ? "" : (typeof val === "object" ? JSON.stringify(val) : String(val));
+                        tr.appendChild(td);
+                    }
+                    tbody.appendChild(tr);
+                }
+                table.appendChild(tbody);
+                tableWrap.appendChild(table);
+            }
+            jsonBtn?.addEventListener("click", () => {
+                jsonBtn.classList.add("active");
+                tableBtn?.classList.remove("active");
+                preEl?.classList.remove("hidden");
+                tableWrap?.classList.add("hidden");
+            });
+            tableBtn?.addEventListener("click", () => {
+                tableBtn.classList.add("active");
+                jsonBtn?.classList.remove("active");
+                preEl?.classList.add("hidden");
+                tableWrap?.classList.remove("hidden");
+            });
+        }
     }
 
     navigateRecord(nextIndex) {

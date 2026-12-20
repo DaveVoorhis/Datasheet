@@ -150,6 +150,16 @@ export class FormsController {
         return this.designerEditor.openEditorForTable(dsId, tableName);
     }
 
+    async openEditorForEndpoint(target, initialValues = null) {
+        if (this.isAppMode() || !this.designerEditor) return;
+        return this.designerEditor.openEditorForEndpoint(target, initialValues);
+    }
+
+    openEditorWithGeneratedForm(formDef) {
+        if (this.isAppMode() || !this.designerEditor) return;
+        return this.designerEditor.openEditorWithGeneratedForm(formDef);
+    }
+
     closeEditor() {
         if (this.isAppMode() || !this.designerEditor) return;
         return this.designerEditor.closeEditor();

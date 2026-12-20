@@ -2,6 +2,7 @@ import {
     evaluateFormCondition,
     interpolateFormTemplate
 } from "../form-expr.js";
+import { buildStructuredEndpointRequest } from "../shared/endpoint-form-utils.js";
 import {
     cloneFormDef,
     resolveDatasourceApiPaths,
@@ -278,6 +279,126 @@ export class FormActions {
             return;
         }
         if (action === "CALL_ENDPOINT") {
+            if (wProps.endpointCall && typeof wProps.endpointCall === "object") {
+                const callCfg = wProps.endpointCall;
+                const method = String(callCfg.method || wProps.httpMethod || "GET").toUpperCase();
+                if (this.ctrl.isAppReadOnly?.() && method !== "GET" && method !== "HEAD") {
+                    this.setRuntimeStatus("error", "This application is read-only.");
+                    return;
+                }
+                const vRes = await this.validateRuntimeValues(form);
+                if (!vRes.valid) {
+                    this.paintRuntimeValidationErrors(vRes.errors, vRes.firstField);
+                    this.setRuntimeStatus("error", Object.values(vRes.errors)[0]);
+                    return;
+                }
+                const built = buildStructuredEndpointRequest(callCfg, this.ctrl.runtimeState.values);
+                if (!built.ok) {
+                    this.paintRuntimeValidationErrors(built.errors, built.firstField);
+                    this.setRuntimeStatus("error", Object.values(built.errors)[0]);
+                    return;
+                }
+                this.paintRuntimeValidationErrors({}, null);
+
+                const scope = String(callCfg.scope || "HOSTED").toUpperCase();
+                if (scope === "REST_OPERATION") {
+                    const restId = String(callCfg.restId || "").trim();
+                    if (!restId) {
+                        this.setRuntimeStatus("error", "REST_OPERATION endpointCall requires restId.");
+                        return;
+                    }
+                    const opName = callCfg.operationName ? String(callCfg.operationName).trim() : "";
+                    const apiPath = opName
+                        ? `/api/v1/rest/${encodeURIComponent(restId)}/operations/${encodeURIComponent(opName)}/invoke`
+                        : `/api/v1/rest/${encodeURIComponent(restId)}/proxy`;
+                    const reqPayload = opName
+                        ? {
+                            pathParams: built.pathParams,
+                            queryParams: built.queryParams,
+                            body: built.hasBody ? built.body : null
+                        }
+                        : {
+                            method,
+                            path: built.resolvedPath,
+                            queryParams: built.queryParams,
+                            body: built.hasBody ? built.body : null
+                        };
+                    const res = await this.ctrl.deps.apiJson(apiPath, {
+                        method: "POST",
+                        body: JSON.stringify(reqPayload),
+                        actionLabel: `Call ${method} rest:${restId}${built.resolvedPath}`,
+                        isMutation: method !== "GET" && method !== "HEAD"
+                    });
+                    const upstreamStatus = res.data?.statusCode ?? res.status;
+                    const ok = Boolean(res.ok && (res.data?.success !== false));
+                    const payload = res.data && Object.prototype.hasOwnProperty.call(res.data, "body")
+                        ? res.data.body
+                        : res.data;
+                    const title = `${method} rest:${restId}${built.resolvedPath}${built.queryString}`;
+                    this.ctrl.runtimeState.actionOutput = {
+                        title,
+                        statusCode: upstreamStatus,
+                        ok,
+                        payload
+                    };
+                    if (ok && wProps.responseMappings && typeof wProps.responseMappings === "object" && payload && typeof payload === "object") {
+                        for (const [respKey, targetField] of Object.entries(wProps.responseMappings)) {
+                            const val = respKey.split(".").reduce((acc, part) => (acc && typeof acc === "object" ? acc[part] : undefined), payload);
+                            if (val !== undefined) {
+                                this.ctrl.runtimeState.values[targetField] = val;
+                            }
+                        }
+                        this.ctrl.recomputeDirtyFlag();
+                        this.ctrl.runtime.refreshRuntimeRecordsAndCard();
+                    }
+                    this.ctrl.runtime.renderActionResultDrawer();
+                    if (ok) {
+                        this.setRuntimeStatus("ok", `${method} rest:${restId}${built.resolvedPath} succeeded (HTTP ${upstreamStatus}).`);
+                    } else {
+                        this.setRuntimeStatus("error", res.data?.error || payload?.reason || payload?.error || `HTTP ${upstreamStatus}`);
+                    }
+                    return;
+                }
+
+                // HOSTED structured call
+                const rawPath = built.resolvedPath.startsWith("/") ? `/endpoints${built.resolvedPath}` : `/endpoints/${built.resolvedPath}`;
+                if (/(^|\/)\.\.(\/|$)/.test(rawPath)) {
+                    this.setRuntimeStatus("error", "Button CALL_ENDPOINT path must not contain path traversal.");
+                    return;
+                }
+                const url = `${rawPath}${built.queryString}`;
+                const res = await this.ctrl.deps.apiJson(url, {
+                    method,
+                    body: built.hasBody ? JSON.stringify(built.body) : undefined,
+                    actionLabel: `Call ${method} ${url}`,
+                    isMutation: method !== "GET" && method !== "HEAD"
+                });
+                const title = `${method} ${url}`;
+                this.ctrl.runtimeState.actionOutput = {
+                    title,
+                    statusCode: res.status,
+                    ok: res.ok,
+                    payload: res.data
+                };
+                if (res.ok && wProps.responseMappings && typeof wProps.responseMappings === "object" && res.data && typeof res.data === "object") {
+                    for (const [respKey, targetField] of Object.entries(wProps.responseMappings)) {
+                        const val = respKey.split(".").reduce((acc, part) => (acc && typeof acc === "object" ? acc[part] : undefined), res.data);
+                        if (val !== undefined) {
+                            this.ctrl.runtimeState.values[targetField] = val;
+                        }
+                    }
+                    this.ctrl.recomputeDirtyFlag();
+                    this.ctrl.runtime.refreshRuntimeRecordsAndCard();
+                }
+                this.ctrl.runtime.renderActionResultDrawer();
+                if (res.ok) {
+                    this.setRuntimeStatus("ok", `Endpoint ${method} ${url} succeeded (HTTP ${res.status}).`);
+                } else {
+                    this.setRuntimeStatus("error", res.data?.reason || this.ctrl.deps.formatApiErrorMessage(res.data, res.status));
+                }
+                return;
+            }
+
             const exprCtx = {
                 values: this.ctrl.runtimeState.values,
                 subforms: this.ctrl.runtimeState.subformData,

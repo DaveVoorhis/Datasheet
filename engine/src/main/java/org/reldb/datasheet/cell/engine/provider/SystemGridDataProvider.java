@@ -658,22 +658,18 @@ public class SystemGridDataProvider implements GridDataProvider {
                 continue;
             }
             for (Object item : ops) {
-                if (item instanceof RestActionMapping(
-                        String name,
-                        String method,
-                        String pathTemplate,
-                        String description,
-                        var queryParams,
-                        Object sampleBody)) {
+                if (item instanceof RestActionMapping action) {
                     Map<String, Object> row = new LinkedHashMap<>();
-                    row.put("operationId", dsId + ":" + method + ":" + name);
+                    row.put("operationId", dsId + ":" + action.method() + ":" + action.name());
                     row.put("datasourceId", dsId);
-                    row.put("name", name);
-                    row.put("method", method);
-                    row.put("pathTemplate", pathTemplate);
-                    row.put("description", description);
-                    row.put("queryParams", queryParams.isEmpty() ? null : queryParams);
-                    row.put("sampleBody", sampleBody);
+                    row.put("name", action.name());
+                    row.put("method", action.method());
+                    row.put("pathTemplate", action.pathTemplate());
+                    row.put("description", action.description());
+                    row.put("pathParams", action.pathParams().isEmpty() ? null : action.pathParams());
+                    row.put("queryParams", action.queryParams().isEmpty() ? null : action.queryParams());
+                    row.put("requestSchema", action.requestSchema());
+                    row.put("sampleBody", action.sampleBody());
                     rows.add(row);
                 }
             }

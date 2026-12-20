@@ -7,6 +7,7 @@ import lombok.RequiredArgsConstructor;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointRegistry;
 import org.reldb.datasheet.cell.engine.endpoint.OpenApiGenerator;
+import org.reldb.datasheet.cell.engine.form.EndpointFormGenerator;
 import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
 import org.reldb.datasheet.cell.engine.system.SystemSchemas;
 import org.reldb.datasheet.cell.sdk.EndpointResponse;
@@ -43,6 +44,7 @@ public class SystemAndEndpointRoutes implements RouteModule {
         router.get("/api/v1/endpoints/openapi.json").blockingHandler(s.blocking(this::handleOpenApi), false);
         router.post("/api/v1/endpoints/reload/:repo").blockingHandler(s.blocking(this::handleReloadEndpointsManifest), false);
         router.post("/api/v1/endpoints").blockingHandler(s.blocking(this::handleRegisterEndpoint), false);
+        router.get("/api/v1/endpoints/:endpointId/form-spec").blockingHandler(s.blocking(this::handleEndpointFormSpec), false);
         router.patch("/api/v1/endpoints/:endpointId").blockingHandler(s.blocking(this::handlePatchEndpoint), false);
         router.delete("/api/v1/endpoints/:endpointId").blockingHandler(s.blocking(this::handleDeleteEndpoint), false);
         router.route("/endpoints").blockingHandler(s.blocking(this::handleHostedEndpoint), false);
@@ -190,6 +192,30 @@ public class SystemAndEndpointRoutes implements RouteModule {
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
+    }
+
+    private void handleEndpointFormSpec(RoutingContext ctx) {
+        String endpointId = ctx.pathParam("endpointId");
+        var opt = s.endpointRegistry.findById(endpointId);
+        if (opt.isEmpty()) {
+            JsonSupport.sendError(ctx, 404, "Endpoint not found: " + endpointId);
+            return;
+        }
+        EndpointDefinition ep = opt.get();
+        TableMetadata tableMeta = null;
+        if (ep.handlerKind() == EndpointDefinition.HandlerKind.TABLE_RESOURCE
+                && ep.datasourceId() != null && !ep.datasourceId().isBlank()
+                && ep.tableName() != null && !ep.tableName().isBlank()) {
+            try {
+                s.iamService.requireTablePermission(ep.datasourceId(), ep.tableName(), "read");
+                GridDataProvider provider = s.providerRegistry.resolve(ep.datasourceId());
+                String canonicalDs = provider.canonicalizeDatasourceId(ep.datasourceId());
+                tableMeta = s.enrichSchema(provider.inspectTable(canonicalDs, ep.tableName()));
+            } catch (Exception ignored) {
+                // Return descriptor without table column enrichment if table is inaccessible
+            }
+        }
+        JsonSupport.sendJson(ctx, 200, EndpointFormGenerator.describeHostedEndpoint(ep, tableMeta));
     }
 
     private void handleOpenApi(RoutingContext ctx) {

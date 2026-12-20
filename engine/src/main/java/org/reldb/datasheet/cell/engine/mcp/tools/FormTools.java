@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.RequiredArgsConstructor;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceConfig;
+import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
+import org.reldb.datasheet.cell.engine.form.EndpointFormGenerator;
 import org.reldb.datasheet.cell.engine.form.FormDefinition;
 import org.reldb.datasheet.cell.engine.form.FormWriteTarget;
 import org.reldb.datasheet.cell.engine.form.SubformQueryService;
@@ -14,6 +16,9 @@ import org.reldb.datasheet.cell.engine.mcp.McpServerContext;
 import org.reldb.datasheet.cell.engine.mcp.McpToolModule;
 import org.reldb.datasheet.cell.engine.mcp.McpToolRegistry.ToolSpec;
 import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
+import org.reldb.datasheet.cell.engine.rest.RestActionMapping;
+import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
+import org.reldb.datasheet.cell.engine.rest.RestDatasourceConfig;
 import org.reldb.datasheet.cell.sdk.FormEventRequest;
 import org.reldb.datasheet.cell.sdk.FormEventResponse;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
@@ -51,15 +56,19 @@ public class FormTools implements McpToolModule {
                 schema(Map.ofEntries(
                         Map.entry("action", enumProp("Form operation to perform", List.of(
                                 "list", "get", "create", "update", "duplicate", "rename", "delete",
-                                "generate_from_table", "related_tables", "query_subform",
+                                "generate_from_table", "generate_from_endpoint", "related_tables", "query_subform",
                                 "suggest_write_targets", "list_code_behind_plugins",
                                 "invoke_event", "scaffold_code_behind", "save_record", "delete_record"))),
                         Map.entry("id", prop("string", "Form ID (or View name for suggest_write_targets)")),
                         Map.entry("newId", prop("string", "Target form ID for duplicate or rename")),
-                        Map.entry("title", prop("string", "Form title (optional for create/duplicate/generate_from_table)")),
+                        Map.entry("title", prop("string", "Form title (optional for create/duplicate/generate_from_table/generate_from_endpoint)")),
                         Map.entry("definition", prop("object", "Full or partial FormDefinition JSON object (for create/update)")),
                         Map.entry("datasourceId", prop("string", "Source datasource ID for generate_from_table or related_tables")),
                         Map.entry("tableName", prop("string", "Source table or View name for generate_from_table / related_tables / suggest_write_targets")),
+                        Map.entry("endpointId", prop("string", "Hosted endpoint ID for generate_from_endpoint")),
+                        Map.entry("restId", prop("string", "External REST datasource ID for generate_from_endpoint")),
+                        Map.entry("operationName", prop("string", "External REST operation name for generate_from_endpoint")),
+                        Map.entry("initialValues", prop("object", "Optional initial field values for generate_from_endpoint")),
                         Map.entry("parentFormId", prop("string", "Parent form ID (for query_subform)")),
                         Map.entry("parentDatasourceId", prop("string", "Parent datasource ID (for query_subform)")),
                         Map.entry("parentTableName", prop("string", "Parent table or View name (for query_subform)")),
@@ -211,6 +220,61 @@ public class FormTools implements McpToolModule {
                 FormDefinition saved = formService.saveForm(generated);
                 ctx.getDatasheetManager().persistActive();
                 yield Map.of("status", "created", "form", saved);
+            }
+            case "generate_from_endpoint" -> {
+                String endpointId = optText(args, "endpointId");
+                String operationName = optText(args, "operationName");
+                EndpointFormGenerator.EndpointFormDescriptor descriptor;
+                if (endpointId != null && !endpointId.isBlank()) {
+                    EndpointDefinition ep = ctx.getEndpointRegistry().findById(endpointId.trim())
+                            .orElseThrow(() -> new IllegalArgumentException("Endpoint not found: " + endpointId));
+                    TableMetadata tableMeta = null;
+                    if (ep.handlerKind() == EndpointDefinition.HandlerKind.TABLE_RESOURCE
+                            && ep.datasourceId() != null && !ep.datasourceId().isBlank()
+                            && ep.tableName() != null && !ep.tableName().isBlank()) {
+                        try {
+                            ctx.requireTablePermission(ep.datasourceId(), ep.tableName(), "read");
+                            GridDataProvider provider = ctx.getProviderRegistry().resolve(ep.datasourceId());
+                            String canonicalDs = provider.canonicalizeDatasourceId(ep.datasourceId());
+                            tableMeta = ctx.enrichSchema(provider.inspectTable(canonicalDs, ep.tableName()));
+                        } catch (Exception ignored) {
+                            // Proceed without table metadata enrichment
+                        }
+                    }
+                    descriptor = EndpointFormGenerator.describeHostedEndpoint(ep, tableMeta);
+                } else if (operationName != null && !operationName.isBlank()) {
+                    String rawRestId = optText(args, "restId");
+                    if (rawRestId == null || rawRestId.isBlank()) {
+                        rawRestId = requireText(args, "datasourceId");
+                    }
+                    String normRestId = RestDatasourceCatalog.normalizeId(rawRestId);
+                    ctx.requireTablePermission("rest:" + normRestId, "Operations", "read");
+                    RestDatasourceConfig cfg = ctx.getRestCatalog().get(normRestId);
+                    RestActionMapping op = ctx.getRestDataService().findOperation(normRestId, operationName)
+                            .orElseThrow(() -> new IllegalArgumentException(
+                                    "REST operation '" + operationName + "' not found on rest:" + normRestId));
+                    descriptor = EndpointFormGenerator.describeRestOperation(
+                            cfg, ctx.getRestCatalog().resolveDisplayBaseUrl(cfg.baseUrl()), op);
+                } else {
+                    throw new IllegalArgumentException("Provide either 'endpointId' or 'restId' + 'operationName'");
+                }
+                String id = optText(args, "id");
+                String title = optText(args, "title");
+                String layout = optText(args, "layout");
+                boolean save = !args.has("save") || args.get("save").asBoolean(true);
+                boolean overwrite = args.path("overwrite").asBoolean(false);
+                Map<String, Object> initialValues = readObjectMap(args, "initialValues");
+                FormDefinition generated = formService.generateFromEndpoint(descriptor, id, title, layout, initialValues);
+                if (!save) {
+                    yield Map.of("status", "generated", "form", generated, "descriptor", descriptor);
+                }
+                ctx.requireAdmin();
+                if (formService.findForm(generated.id()).isPresent() && !overwrite) {
+                    throw new IllegalArgumentException("Form already exists: " + generated.id());
+                }
+                FormDefinition saved = formService.saveForm(generated);
+                ctx.getDatasheetManager().persistActive();
+                yield Map.of("status", "created", "form", saved, "descriptor", descriptor);
             }
             case "related_tables" -> {
                 var subformQueryService = ctx.getSubformQueryService();

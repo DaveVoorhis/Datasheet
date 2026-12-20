@@ -6,6 +6,7 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import org.reldb.datasheet.cell.engine.config.EnvPlaceholderResolver;
+import org.reldb.datasheet.cell.engine.endpoint.PathTemplateMatcher;
 import org.reldb.datasheet.cell.engine.util.UrlPathSupport;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
@@ -248,8 +249,8 @@ public final class OpenApiImporter {
                     ResourceBuilder rb = grouped.computeIfAbsent(collectionPath, ResourceBuilder::new);
                     rb.hasListGet = true;
                     JsonNode getOp = pathItem.get("get");
-                    extractQueryParams(pathItem, spec, rb.queryParams);
-                    extractQueryParams(getOp, spec, rb.queryParams);
+                    extractParamsByLocation(pathItem, spec, "query", rb.queryParams);
+                    extractParamsByLocation(getOp, spec, "query", rb.queryParams);
                     extractResponseSchemaAndEnvelope(getOp, spec, rb);
                     if (hasPost) {
                         rb.hasWrite = true;
@@ -313,14 +314,34 @@ public final class OpenApiImporter {
         if (desc.isBlank()) {
             desc = operation.path("description").asText("");
         }
+        List<RestQueryParamSpec> pathParams = new ArrayList<>();
+        extractParamsByLocation(pathItem, spec, "path", pathParams);
+        extractParamsByLocation(operation, spec, "path", pathParams);
+        for (String pathParamName : PathTemplateMatcher.extractParamNames(path)) {
+            if (pathParams.stream().noneMatch(p -> p.name().equals(pathParamName))) {
+                pathParams.add(new RestQueryParamSpec(pathParamName, null, null, true, "string", null, null));
+            }
+        }
         List<RestQueryParamSpec> queryParams = new ArrayList<>();
-        extractQueryParams(pathItem, spec, queryParams);
-        extractQueryParams(operation, spec, queryParams);
+        extractParamsByLocation(pathItem, spec, "query", queryParams);
+        extractParamsByLocation(operation, spec, "query", queryParams);
+        Map<String, Object> requestSchema = extractResolvedRequestSchema(operation, spec);
+        Map<String, Object> responseSchema = extractResolvedResponseSchema(operation, spec);
         Object sampleBody = extractSampleRequestBody(operation, spec);
-        return new RestActionMapping(name, method, path, desc.isBlank() ? null : desc, queryParams, sampleBody);
+        return new RestActionMapping(
+                name,
+                method,
+                path,
+                desc.isBlank() ? null : desc,
+                queryParams,
+                sampleBody,
+                pathParams,
+                requestSchema,
+                responseSchema);
     }
 
-    private static void extractQueryParams(JsonNode container, JsonNode spec, List<RestQueryParamSpec> out) {
+    private static void extractParamsByLocation(
+            JsonNode container, JsonNode spec, String location, List<RestQueryParamSpec> out) {
         if (container == null || container.isMissingNode()) {
             return;
         }
@@ -328,21 +349,72 @@ public final class OpenApiImporter {
         if (params == null || !params.isArray()) {
             return;
         }
+        boolean isPath = "path".equalsIgnoreCase(location);
         for (JsonNode rawParam : params) {
             JsonNode p = resolveRef(rawParam, spec);
-            if (p != null && "query".equalsIgnoreCase(p.path("in").asText())) {
+            if (p != null && location.equalsIgnoreCase(p.path("in").asText())) {
                 String name = p.path("name").asText();
                 if (!name.isBlank() && out.stream().noneMatch(q -> q.name().equals(name))) {
                     JsonNode schema = resolveRef(p.path("schema"), spec);
-                    String def = schema != null && schema.has("default") ? schema.get("default").asText() : null;
-                    out.add(new RestQueryParamSpec(
-                            name,
-                            def,
-                            p.path("description").asText(null),
-                            p.path("required").asBoolean(false)));
+                    String def = extractParamDefault(p, schema);
+                    String type = extractSchemaType(schema);
+                    String format = schema != null && schema.has("format") && schema.get("format").isTextual()
+                            ? schema.get("format").asText()
+                            : null;
+                    List<String> enumValues = extractEnumValues(schema);
+                    String desc = p.path("description").asText(null);
+                    if ((desc == null || desc.isBlank()) && schema != null && schema.has("description")) {
+                        desc = schema.get("description").asText(null);
+                    }
+                    boolean required = isPath || p.path("required").asBoolean(false);
+                    out.add(new RestQueryParamSpec(name, def, desc, required, type, format, enumValues));
                 }
             }
         }
+    }
+
+    private static String extractParamDefault(JsonNode param, JsonNode schema) {
+        if (schema != null && schema.has("default") && !schema.get("default").isNull()) {
+            return schema.get("default").asText();
+        }
+        if (param != null && param.has("example") && !param.get("example").isNull() && !param.get("example").isContainerNode()) {
+            return param.get("example").asText();
+        }
+        if (schema != null && schema.has("example") && !schema.get("example").isNull() && !schema.get("example").isContainerNode()) {
+            return schema.get("example").asText();
+        }
+        return null;
+    }
+
+    private static String extractSchemaType(JsonNode schema) {
+        if (schema == null || schema.isMissingNode() || !schema.has("type")) {
+            return null;
+        }
+        JsonNode typeNode = schema.get("type");
+        if (typeNode.isTextual()) {
+            return typeNode.asText();
+        }
+        if (typeNode.isArray()) {
+            for (JsonNode item : typeNode) {
+                if (item.isTextual() && !"null".equalsIgnoreCase(item.asText())) {
+                    return item.asText();
+                }
+            }
+        }
+        return null;
+    }
+
+    private static List<String> extractEnumValues(JsonNode schema) {
+        if (schema == null || !schema.has("enum") || !schema.get("enum").isArray()) {
+            return null;
+        }
+        List<String> vals = new ArrayList<>();
+        for (JsonNode item : schema.get("enum")) {
+            if (!item.isNull()) {
+                vals.add(item.isContainerNode() ? item.toString() : item.asText());
+            }
+        }
+        return vals.isEmpty() ? null : vals;
     }
 
     private static void extractResponseSchemaAndEnvelope(JsonNode operation, JsonNode spec, ResourceBuilder rb) {
@@ -465,13 +537,186 @@ public final class OpenApiImporter {
         return merged;
     }
 
+    private static Map<String, Object> extractResolvedRequestSchema(JsonNode operation, JsonNode spec) {
+        JsonNode reqBody = resolveRef(operation.path("requestBody"), spec);
+        if (reqBody == null || reqBody.isMissingNode()) {
+            return null;
+        }
+        JsonNode media = findJsonMediaNode(reqBody.path("content"));
+        if (media == null || media.isMissingNode()) {
+            return null;
+        }
+        JsonNode schema = resolveRef(media.path("schema"), spec);
+        if (schema == null || schema.isMissingNode()) {
+            return null;
+        }
+        Map<String, Object> resolved = resolveSchemaToMap(schema, spec, 0, new HashSet<>());
+        return resolved.isEmpty() ? null : resolved;
+    }
+
+    private static Map<String, Object> extractResolvedResponseSchema(JsonNode operation, JsonNode spec) {
+        JsonNode responses = operation.path("responses");
+        if (responses == null || responses.isMissingNode()) {
+            return null;
+        }
+        JsonNode okResp = responses.has("200") ? responses.get("200")
+                : (responses.has("201") ? responses.get("201") : responses.path("default"));
+        okResp = resolveRef(okResp, spec);
+        if (okResp == null || okResp.isMissingNode()) {
+            return null;
+        }
+        JsonNode media = findJsonMediaNode(okResp.path("content"));
+        if (media == null || media.isMissingNode()) {
+            return null;
+        }
+        JsonNode schema = resolveRef(media.path("schema"), spec);
+        if (schema == null || schema.isMissingNode()) {
+            return null;
+        }
+        Map<String, Object> resolved = resolveSchemaToMap(schema, spec, 0, new HashSet<>());
+        return resolved.isEmpty() ? null : resolved;
+    }
+
+    private static JsonNode findJsonMediaNode(JsonNode content) {
+        if (content == null || content.isMissingNode() || !content.isObject()) {
+            return null;
+        }
+        if (content.has("application/json")) {
+            return content.get("application/json");
+        }
+        for (Map.Entry<String, JsonNode> entry : content.properties()) {
+            String key = entry.getKey().toLowerCase(Locale.ROOT);
+            if (key.endsWith("+json")) {
+                return entry.getValue();
+            }
+        }
+        if (content.has("*/*")) {
+            return content.get("*/*");
+        }
+        return null;
+    }
+
+    private static Map<String, Object> resolveSchemaToMap(
+            JsonNode node, JsonNode spec, int depth, Set<String> seenRefs) {
+        if (node == null || node.isMissingNode() || !node.isObject() || depth > 6) {
+            return Map.of();
+        }
+        String addedRef = null;
+        if (node.has("$ref")) {
+            String ref = node.get("$ref").asText();
+            if (!ref.startsWith("#/") || !seenRefs.add(ref)) {
+                return Map.of();
+            }
+            addedRef = ref;
+            node = JsonPointerExtractor.extract(spec, ref.substring(1));
+            if (node == null || node.isMissingNode() || !node.isObject()) {
+                seenRefs.remove(addedRef);
+                return Map.of();
+            }
+        }
+        try {
+            Map<String, Object> out = new LinkedHashMap<>();
+            if (node.has("allOf") && node.get("allOf").isArray()) {
+                Map<String, Object> mergedProps = new LinkedHashMap<>();
+                Set<String> mergedRequired = new LinkedHashSet<>();
+                for (JsonNode sub : node.get("allOf")) {
+                    Map<String, Object> part = resolveSchemaToMap(sub, spec, depth + 1, seenRefs);
+                    for (Map.Entry<String, Object> e : part.entrySet()) {
+                        if ("properties".equals(e.getKey()) && e.getValue() instanceof Map<?, ?> pm) {
+                            pm.forEach((pk, pv) -> mergedProps.put(String.valueOf(pk), pv));
+                        } else if ("required".equals(e.getKey()) && e.getValue() instanceof List<?> rl) {
+                            rl.forEach(rv -> mergedRequired.add(String.valueOf(rv)));
+                        } else {
+                            out.putIfAbsent(e.getKey(), e.getValue());
+                        }
+                    }
+                }
+                if (!mergedProps.isEmpty()) {
+                    out.put("properties", mergedProps);
+                }
+                if (!mergedRequired.isEmpty()) {
+                    out.put("required", new ArrayList<>(mergedRequired));
+                }
+            } else if (node.has("oneOf") && node.get("oneOf").isArray() && !node.get("oneOf").isEmpty()) {
+                out.putAll(resolveSchemaToMap(node.get("oneOf").get(0), spec, depth + 1, seenRefs));
+            } else if (node.has("anyOf") && node.get("anyOf").isArray() && !node.get("anyOf").isEmpty()) {
+                out.putAll(resolveSchemaToMap(node.get("anyOf").get(0), spec, depth + 1, seenRefs));
+            }
+
+            String type = extractSchemaType(node);
+            if (type != null) {
+                out.put("type", type);
+            }
+            for (String scalarKey : List.of("format", "title", "description", "pattern", "nullable")) {
+                if (node.has(scalarKey) && !node.get(scalarKey).isNull()) {
+                    out.put(scalarKey, JSON_MAPPER.convertValue(node.get(scalarKey), Object.class));
+                }
+            }
+            for (String valKey : List.of("default", "example", "minimum", "maximum", "minLength", "maxLength")) {
+                if (node.has(valKey) && !node.get(valKey).isNull()) {
+                    out.put(valKey, JSON_MAPPER.convertValue(node.get(valKey), Object.class));
+                }
+            }
+            if (node.has("enum") && node.get("enum").isArray()) {
+                out.put("enum", JSON_MAPPER.convertValue(node.get("enum"), List.class));
+            }
+            if (node.has("additionalProperties") && !node.get("additionalProperties").isNull()) {
+                JsonNode ap = node.get("additionalProperties");
+                if (ap.isBoolean()) {
+                    out.put("additionalProperties", ap.asBoolean());
+                } else if (ap.isObject()) {
+                    out.put("additionalProperties", resolveSchemaToMap(ap, spec, depth + 1, seenRefs));
+                }
+            }
+            if (node.has("required") && node.get("required").isArray()) {
+                Set<String> reqs = new LinkedHashSet<>();
+                if (out.get("required") instanceof List<?> existingReq) {
+                    existingReq.forEach(r -> reqs.add(String.valueOf(r)));
+                }
+                for (JsonNode r : node.get("required")) {
+                    if (r.isTextual()) {
+                        reqs.add(r.asText());
+                    }
+                }
+                if (!reqs.isEmpty()) {
+                    out.put("required", new ArrayList<>(reqs));
+                }
+            }
+            if (node.has("properties") && node.get("properties").isObject()) {
+                Map<String, Object> props = new LinkedHashMap<>();
+                if (out.get("properties") instanceof Map<?, ?> existingProps) {
+                    existingProps.forEach((pk, pv) -> props.put(String.valueOf(pk), pv));
+                }
+                for (Map.Entry<String, JsonNode> entry : node.get("properties").properties()) {
+                    Map<String, Object> resolvedProp = resolveSchemaToMap(entry.getValue(), spec, depth + 1, seenRefs);
+                    if (!resolvedProp.isEmpty()) {
+                        props.put(entry.getKey(), resolvedProp);
+                    }
+                }
+                out.put("properties", props);
+                out.putIfAbsent("type", "object");
+            }
+            if (node.has("items") && node.get("items").isObject()) {
+                Map<String, Object> items = resolveSchemaToMap(node.get("items"), spec, depth + 1, seenRefs);
+                if (!items.isEmpty()) {
+                    out.put("items", items);
+                }
+            }
+            return out;
+        } finally {
+            if (addedRef != null) {
+                seenRefs.remove(addedRef);
+            }
+        }
+    }
+
     private static Object extractSampleRequestBody(JsonNode operation, JsonNode spec) {
         JsonNode reqBody = resolveRef(operation.path("requestBody"), spec);
         if (reqBody == null || reqBody.isMissingNode()) {
             return null;
         }
-        JsonNode media = reqBody.path("content").path("application/json");
-        if (media.isMissingNode()) {
+        JsonNode media = findJsonMediaNode(reqBody.path("content"));
+        if (media == null || media.isMissingNode()) {
             return null;
         }
         if (media.has("example")) {

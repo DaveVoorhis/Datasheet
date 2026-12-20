@@ -17,10 +17,15 @@ import org.reldb.datasheet.cell.engine.app.ApplicationService;
 import org.reldb.datasheet.cell.engine.app.ApplicationVersionSupport;
 import org.reldb.datasheet.cell.engine.app.PwaSupport;
 import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceCatalog;
+import org.reldb.datasheet.cell.engine.endpoint.PathTemplateMatcher;
+import org.reldb.datasheet.cell.engine.form.FormCell;
+import org.reldb.datasheet.cell.engine.form.FormCellContentKind;
 import org.reldb.datasheet.cell.engine.form.FormDefinition;
 import org.reldb.datasheet.cell.engine.form.FormWriteTarget;
 import org.reldb.datasheet.cell.engine.lookup.ColumnLookupConfig;
 import org.reldb.datasheet.cell.engine.report.ReportDefinition;
+import org.reldb.datasheet.cell.engine.rest.RestActionMapping;
+import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.cell.sdk.DatasheetTypeDefinition;
 import java.io.IOException;
 import java.net.URLEncoder;
@@ -366,6 +371,9 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private boolean isStandaloneApiAllowed(String path, HttpMethod method, String standaloneAppId) {
+        if ("/endpoints".equals(path) || path.startsWith("/endpoints/")) {
+            return isHostedEndpointAllowedInStandalone(path, method, standaloneAppId);
+        }
         String[] segs = java.util.Arrays.stream(path.split("/"))
                 .filter(s -> !s.isEmpty())
                 .toArray(String[]::new);
@@ -488,9 +496,154 @@ public class ApplicationAndPwaRoutes implements RouteModule {
             case "ds" -> isBoundTableRouteAllowed(segs, "tables", "ds:", method, ro, standaloneAppId);
             case "programmatic" -> isBoundTableRouteAllowed(segs, "tables", "prog:", method, ro, standaloneAppId);
             case "files" -> isBoundTableRouteAllowed(segs, "tables", "file:", method, ro, standaloneAppId);
-            case "rest" -> isBoundTableRouteAllowed(segs, "resources", "rest:", method, ro, standaloneAppId);
+            case "rest" -> {
+                if (segs.length == 7 && isPost
+                        && "operations".equalsIgnoreCase(segs[4])
+                        && "invoke".equalsIgnoreCase(segs[6])) {
+                    String restId = RestDatasourceCatalog.normalizeId(UrlPathSupport.decodePathSegment(segs[3]));
+                    String opName = UrlPathSupport.decodePathSegment(segs[5]);
+                    yield isRestOperationAllowedInStandalone(standaloneAppId, restId, opName, ro);
+                }
+                yield isBoundTableRouteAllowed(segs, "resources", "rest:", method, ro, standaloneAppId);
+            }
             default -> false;
         };
+    }
+
+    private boolean isHostedEndpointAllowedInStandalone(String fullPath, HttpMethod method, String standaloneAppId) {
+        if (s.applicationService == null || s.applicationCatalog == null) {
+            return false;
+        }
+        boolean isRead = HttpMethod.GET.equals(method) || HttpMethod.HEAD.equals(method);
+        if (isStandaloneAppReadOnly(standaloneAppId) && !isRead) {
+            return false;
+        }
+        Optional<ApplicationDefinition> appOpt = s.applicationCatalog.find(standaloneAppId);
+        if (appOpt.isEmpty()) {
+            return false;
+        }
+        String relativePath = fullPath.length() > "/endpoints".length()
+                ? fullPath.substring("/endpoints".length())
+                : "/";
+        String reqMethod = method == null ? "GET" : method.name().toUpperCase(java.util.Locale.ROOT);
+        ApplicationService.ResolvedApplicationForms resolved = s.applicationService.resolveApplicationForms(appOpt.get());
+        for (FormDefinition form : resolved.forms()) {
+            if (form.cells() == null) {
+                continue;
+            }
+            for (FormCell cell : form.cells()) {
+                if (cell == null || cell.contentKind() != FormCellContentKind.WIDGET || cell.widget() == null) {
+                    continue;
+                }
+                Map<String, Object> props = cell.widget().properties();
+                if (props == null || !"CALL_ENDPOINT".equalsIgnoreCase(String.valueOf(props.getOrDefault("action", "")))) {
+                    continue;
+                }
+                Object rawCall = props.get("endpointCall");
+                if (rawCall instanceof Map<?, ?> callMap) {
+                    Object rawScope = callMap.get("scope");
+                    String scope = rawScope == null ? "HOSTED" : String.valueOf(rawScope);
+                    if ("HOSTED".equalsIgnoreCase(scope)) {
+                        Object rawTmpl = callMap.get("pathTemplate");
+                        Object rawMethod = callMap.get("method");
+                        String allowedMethod = rawMethod == null ? String.valueOf(props.getOrDefault("httpMethod", "*")) : String.valueOf(rawMethod);
+                        if (methodMatchesStandalone(allowedMethod, reqMethod)
+                                && rawTmpl != null
+                                && PathTemplateMatcher.match(String.valueOf(rawTmpl), relativePath).isPresent()) {
+                            return true;
+                        }
+                    }
+                    continue;
+                }
+                Object rawPath = props.get("endpointPath");
+                if (rawPath != null) {
+                    String allowedMethod = String.valueOf(props.getOrDefault("httpMethod", "GET"));
+                    String tmpl = normalizeLegacyEndpointPathToTemplate(String.valueOf(rawPath));
+                    if (tmpl != null
+                            && methodMatchesStandalone(allowedMethod, reqMethod)
+                            && PathTemplateMatcher.match(tmpl, relativePath).isPresent()) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean isRestOperationAllowedInStandalone(String standaloneAppId, String restId, String opName, boolean ro) {
+        if (restId == null || restId.isBlank() || opName == null || opName.isBlank()
+                || s.applicationService == null || s.applicationCatalog == null) {
+            return false;
+        }
+        Optional<ApplicationDefinition> appOpt = s.applicationCatalog.find(standaloneAppId);
+        if (appOpt.isEmpty()) {
+            return false;
+        }
+        ApplicationService.ResolvedApplicationForms resolved = s.applicationService.resolveApplicationForms(appOpt.get());
+        for (FormDefinition form : resolved.forms()) {
+            if (form.cells() == null) {
+                continue;
+            }
+            for (FormCell cell : form.cells()) {
+                if (cell == null || cell.contentKind() != FormCellContentKind.WIDGET || cell.widget() == null) {
+                    continue;
+                }
+                Map<String, Object> props = cell.widget().properties();
+                if (props == null || !"CALL_ENDPOINT".equalsIgnoreCase(String.valueOf(props.getOrDefault("action", "")))) {
+                    continue;
+                }
+                if (!(props.get("endpointCall") instanceof Map<?, ?> callMap)) {
+                    continue;
+                }
+                Object rawScope = callMap.get("scope");
+                String scope = rawScope == null ? "" : String.valueOf(rawScope);
+                if (!"REST_OPERATION".equalsIgnoreCase(scope)) {
+                    continue;
+                }
+                String callRestId = callMap.get("restId") == null ? "" : RestDatasourceCatalog.normalizeId(String.valueOf(callMap.get("restId")));
+                String callOpName = callMap.get("operationName") == null ? "" : String.valueOf(callMap.get("operationName")).trim();
+                if (callRestId.equalsIgnoreCase(restId) && callOpName.equalsIgnoreCase(opName)) {
+                    if (!ro) {
+                        return true;
+                    }
+                    String opMethod = null;
+                    try {
+                        Optional<RestActionMapping> op = s.restDataService.findOperation(restId, opName);
+                        if (op.isPresent()) {
+                            opMethod = op.get().method();
+                        }
+                    } catch (Exception ignored) {
+                        // Fall back to declared method in form definition
+                    }
+                    if (opMethod == null && callMap.get("method") != null) {
+                        opMethod = String.valueOf(callMap.get("method"));
+                    }
+                    return "GET".equalsIgnoreCase(opMethod) || "HEAD".equalsIgnoreCase(opMethod);
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean methodMatchesStandalone(String allowedMethod, String reqMethod) {
+        if (allowedMethod == null || allowedMethod.isBlank() || "*".equals(allowedMethod.trim())) {
+            return true;
+        }
+        return allowedMethod.trim().equalsIgnoreCase(reqMethod);
+    }
+
+    private static String normalizeLegacyEndpointPathToTemplate(String rawPath) {
+        String trimmed = rawPath.trim();
+        if (trimmed.isEmpty() || trimmed.startsWith("//") || trimmed.matches("^[a-zA-Z][a-zA-Z0-9+.-]*:.*")) {
+            return null;
+        }
+        String withoutQuery = trimmed.split("\\?", 2)[0];
+        String normalized = withoutQuery.startsWith("/") ? withoutQuery : "/endpoints/" + withoutQuery;
+        if (!normalized.startsWith("/endpoints/")) {
+            return null;
+        }
+        String relative = normalized.substring("/endpoints".length());
+        return relative.replaceAll("\\{\\{([^}]+)}}", ":p");
     }
 
     private boolean isBoundTableRouteAllowed(

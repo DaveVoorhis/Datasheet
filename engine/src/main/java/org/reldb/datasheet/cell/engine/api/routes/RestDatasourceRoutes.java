@@ -6,6 +6,7 @@ import io.vertx.core.http.HttpMethod;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
 import lombok.RequiredArgsConstructor;
+import org.reldb.datasheet.cell.engine.form.EndpointFormGenerator;
 import org.reldb.datasheet.cell.engine.rest.OpenApiImporter;
 import org.reldb.datasheet.cell.engine.rest.RestActionMapping;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
@@ -46,6 +47,8 @@ public class RestDatasourceRoutes implements RouteModule {
         router.put("/api/v1/rest/:id/resources/:resource/rows/:pk").blockingHandler(s.blocking(this::handleUpdateRestRow), false);
         router.delete("/api/v1/rest/:id/resources/:resource/rows/:pk").blockingHandler(s.blocking(this::handleDeleteRestRow), false);
         router.post("/api/v1/rest/:id/resources/:resource/actions/:action").blockingHandler(s.blocking(this::handleInvokeRestAction), false);
+        router.get("/api/v1/rest/:id/operations/:operation/form-spec").blockingHandler(s.blocking(this::handleRestOperationFormSpec), false);
+        router.post("/api/v1/rest/:id/operations/:operation/invoke").blockingHandler(s.blocking(this::handleInvokeRestOperation), false);
         router.post("/api/v1/rest/:id/proxy").blockingHandler(s.blocking(this::handleProxyRestRequest), false);
     }
 
@@ -387,6 +390,62 @@ public class RestDatasourceRoutes implements RouteModule {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
             s.sendMissingOrRenamedError(ctx, "REST", id, 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 502, e.getMessage());
+        }
+    }
+
+    private void handleRestOperationFormSpec(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String operation = ctx.pathParam("operation");
+        String normId = RestDatasourceCatalog.normalizeId(id);
+        try {
+            s.iamService.requireTablePermission("rest:" + normId, "Operations", "read");
+            RestDatasourceConfig cfg = s.restCatalog.get(id);
+            RestActionMapping op = s.restDataService.findOperation(id, operation)
+                    .orElseThrow(() -> new IllegalArgumentException(
+                            "REST operation '" + operation + "' not found on rest:" + normId));
+            String displayBaseUrl = s.restCatalog.resolveDisplayBaseUrl(cfg.baseUrl());
+            JsonSupport.sendJson(ctx, 200, EndpointFormGenerator.describeRestOperation(cfg, displayBaseUrl, op));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            s.sendMissingOrRenamedError(ctx, "REST", id, 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleInvokeRestOperation(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String operation = ctx.pathParam("operation");
+        String normId = RestDatasourceCatalog.normalizeId(id);
+        String txId = ctx.request().getHeader("X-Datasheet-Tx");
+        try {
+            RestActionMapping op;
+            try {
+                op = s.restDataService.findOperation(id, operation)
+                        .orElseThrow(() -> new IllegalArgumentException(
+                                "REST operation '" + operation + "' not found on rest:" + normId));
+            } catch (IllegalArgumentException notFound) {
+                s.sendMissingOrRenamedError(ctx, "REST", id, 404, notFound.getMessage());
+                return;
+            }
+            String verb = op.method() == null ? "POST" : op.method().toUpperCase(java.util.Locale.ROOT);
+            String permAction = ("GET".equals(verb) || "HEAD".equals(verb) || "OPTIONS".equals(verb)) ? "read" : "write";
+            s.iamService.requireTablePermission("rest:" + normId, "Operations", permAction);
+            Map<String, Object> reqBody = RouterSupport.readOptionalJsonMap(ctx);
+            @SuppressWarnings("unchecked")
+            Map<String, String> pathParams = RouterSupport.toStringMap((Map<String, Object>) reqBody.get("pathParams"));
+            @SuppressWarnings("unchecked")
+            Map<String, String> queryParams = RouterSupport.toStringMap((Map<String, Object>) reqBody.get("queryParams"));
+            Object payload = reqBody.containsKey("body") ? reqBody.get("body") : reqBody.get("payload");
+            CellResponse response = s.restDataService.invokeOperation(id, operation, pathParams, queryParams, payload, txId);
+            JsonSupport.sendJson(ctx, response.statusCode(), response);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 502, e.getMessage());
         }

@@ -1021,9 +1021,16 @@ export async function renderSidebar(info) {
                 btn.dataset.navKey = `forms:${f.id}`;
                 const isBound = Boolean(f.datasourceId && f.tableName);
                 const isReadOnly = Boolean(f.readOnly);
+                const epBinding = f.properties?.endpointBinding || null;
                 const hasCodeBehind = Boolean(f.codeBehind && f.codeBehind.enabled !== false && f.codeBehind.pluginName);
                 const hasSubforms = Array.isArray(f.cells) && f.cells.some(c => c && (c.contentKind === "SUBFORM" || c.subform));
-                const bindingHint = isBound ? `${f.datasourceId}.${f.tableName}` : "Unbound";
+                const bindingHint = isBound
+                    ? `${f.datasourceId}.${f.tableName}`
+                    : (epBinding
+                        ? (epBinding.scope === "REST_OPERATION"
+                            ? `REST Operation: rest:${epBinding.restId} ${epBinding.operationName || epBinding.pathTemplate}`
+                            : `Endpoint: ${epBinding.method || "GET"} /endpoints${epBinding.pathTemplate || ""}`)
+                        : "Unbound");
                 btn.title = [
                     f.title || f.id,
                     f.description,
@@ -1034,7 +1041,10 @@ export async function renderSidebar(info) {
                 if (hasCodeBehind) badges.push(`<span class="ds-badge">CB</span>`);
                 if (hasSubforms) badges.push(`<span class="ds-badge sys">SUB</span>`);
                 if (isReadOnly) badges.push(`<span class="ds-badge ro">RO</span>`);
-                if (!isBound) badges.push(`<span class="ds-badge off">UNBOUND</span>`);
+                if (!isBound) {
+                    if (epBinding) badges.push(`<span class="ds-badge">API</span>`);
+                    else badges.push(`<span class="ds-badge off">UNBOUND</span>`);
+                }
                 const badgesHtml = badges.length > 0 ? `<span class="nav-item-badges">${badges.join("")}</span>` : "";
                 const displayText = f.title && f.title !== f.id ? f.title : f.id;
                 btn.innerHTML = `<span class="nav-item-text">${escapeHtml(displayText)}</span>${badgesHtml}`;

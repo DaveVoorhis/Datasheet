@@ -8,6 +8,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.catalog.PageCursor;
 import org.reldb.datasheet.cell.engine.config.EnvPlaceholderResolver;
+import org.reldb.datasheet.cell.engine.endpoint.PathTemplateMatcher;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.engine.execution.PluginHook;
 import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
@@ -373,6 +374,57 @@ public class RestDataService implements AutoCloseable {
                         "Unknown REST action '" + actionName + "' on " + restId + "/" + resourceName));
         String resolvedPath = substituteTemplate(action.pathTemplate(), pathParams);
         return rawRequest(restId, action.method(), resolvedPath, queryParams, payload, txId);
+    }
+
+    public Optional<RestActionMapping> findOperation(String restId, String operationName) {
+        if (operationName == null || operationName.isBlank()) {
+            return Optional.empty();
+        }
+        RestDatasourceConfig cfg = catalog.get(restId);
+        Optional<RestActionMapping> topLevel = cfg.operations().stream()
+                .filter(op -> op.name() != null && op.name().equalsIgnoreCase(operationName))
+                .findFirst();
+        if (topLevel.isPresent()) {
+            return topLevel;
+        }
+        for (RestResourceMapping resource : cfg.resources()) {
+            Optional<RestActionMapping> nested = resource.actions().stream()
+                    .filter(op -> op.name() != null && op.name().equalsIgnoreCase(operationName))
+                    .findFirst();
+            if (nested.isPresent()) {
+                return nested;
+            }
+        }
+        return Optional.empty();
+    }
+
+    public CellResponse invokeOperation(
+            String restId,
+            String operationName,
+            Map<String, String> pathParams,
+            Map<String, String> queryParams,
+            Object payload,
+            String txId) {
+        RestActionMapping action = findOperation(restId, operationName)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Unknown REST operation '" + operationName + "' on rest:" + RestDatasourceCatalog.normalizeId(restId)));
+        Map<String, String> safePath = pathParams == null ? Collections.emptyMap() : pathParams;
+        for (String paramName : PathTemplateMatcher.extractParamNames(action.pathTemplate())) {
+            String val = safePath.get(paramName);
+            if (val == null || val.isBlank()) {
+                throw new IllegalArgumentException("Missing required path parameter: " + paramName);
+            }
+        }
+        String resolvedPath = substituteTemplate(action.pathTemplate(), safePath);
+        Map<String, String> filteredQuery = new LinkedHashMap<>();
+        if (queryParams != null) {
+            queryParams.forEach((k, v) -> {
+                if (k != null && !k.isBlank() && v != null && !v.isEmpty()) {
+                    filteredQuery.put(k, v);
+                }
+            });
+        }
+        return rawRequest(restId, action.method(), resolvedPath, filteredQuery, payload, txId);
     }
 
     public CellResponse rawRequest(

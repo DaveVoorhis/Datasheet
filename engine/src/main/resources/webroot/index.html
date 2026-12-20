@@ -974,21 +974,37 @@
                 <div class="try-title-row">
                     <span id="try-method-badge" class="method-badge">GET</span>
                     <input id="try-url-input" class="try-url-input" type="text" aria-label="Endpoint request URL" placeholder="/endpoints/quotes/SKU-1001?qty=2">
-                    <button id="try-send-btn" class="btn btn-primary">Send Request</button>
-                    <button id="try-close-btn" class="btn btn-secondary">Close</button>
+                    <div class="mode-toggle try-mode-toggle" role="group" aria-label="Try drawer request mode">
+                        <button id="try-mode-form-btn" class="mode-btn active" type="button">Form</button>
+                        <button id="try-mode-raw-btn" class="mode-btn" type="button">Raw</button>
+                    </div>
+                    <button id="try-generate-form-btn" class="btn btn-secondary" type="button" title="Generate a persistent form from this endpoint">Create Form</button>
+                    <button id="try-send-btn" class="btn btn-primary" type="button">Send Request</button>
+                    <button id="try-close-btn" class="btn btn-secondary" type="button">Close</button>
                 </div>
+                <div id="try-endpoint-desc" class="try-endpoint-desc hidden"></div>
             </div>
             <div class="try-body">
-                <div class="try-pane">
-                    <span class="try-pane-label">Request JSON Body</span>
-                    <textarea id="try-request-body" aria-label="Request JSON Body" spellcheck="false" placeholder="{}"></textarea>
+                <div class="try-pane try-req-pane">
+                    <div id="try-form-pane" class="try-form-pane"></div>
+                    <div id="try-raw-pane" class="try-raw-pane hidden">
+                        <span class="try-pane-label">Request JSON Body</span>
+                        <textarea id="try-request-body" aria-label="Request JSON Body" spellcheck="false" placeholder="{}"></textarea>
+                    </div>
                 </div>
                 <div class="try-pane">
                     <div class="try-resp-header">
                         <label>Response</label>
-                        <span id="try-status-badge" class="status-badge">Ready</span>
+                        <div class="try-resp-controls">
+                            <div id="try-resp-view-toggle" class="mode-toggle try-resp-view-toggle hidden" role="group" aria-label="Response view mode">
+                                <button id="try-resp-json-btn" class="mode-btn active" type="button">JSON</button>
+                                <button id="try-resp-table-btn" class="mode-btn" type="button">Table</button>
+                            </div>
+                            <span id="try-status-badge" class="status-badge">Ready</span>
+                        </div>
                     </div>
                     <pre id="try-response-body" class="try-response-pre">Click "Send Request" to invoke this endpoint.</pre>
+                    <div id="try-response-table" class="try-response-table hidden"></div>
                 </div>
             </div>
         </section>
@@ -2295,6 +2311,15 @@
                             <span>Table</span>
                             <select id="form-editor-table"></select>
                         </label>
+                    </div>
+                    <div class="form-endpoint-gen-row">
+                        <div class="form-field">
+                            <label for="form-editor-endpoint-select">Or Auto-Generate from REST Endpoint / Operation</label>
+                            <div class="input-action-row">
+                                <select id="form-editor-endpoint-select" aria-label="Select REST endpoint or operation"></select>
+                                <button id="form-editor-populate-endpoint-btn" class="btn-mini" type="button" title="Generate grid rows and widgets from selected REST endpoint or operation">Populate from Endpoint</button>
+                            </div>
+                        </div>
                     </div>
                     <div id="form-editor-view-options" class="hidden" style="padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:var(--surface-subtle);">
                         <div class="subpanel-header-row" style="margin-bottom:6px;">

@@ -414,6 +414,15 @@ export class FormInspector {
                                 <input id="cell-insp-btn-target" type="text" value="${escapeHtmlLocal(wp.endpointPath || wp.targetFormId || wp.targetUri || "")}" placeholder="/endpoints/quotes/{{sku}} or formId">
                             </label>
                             <label class="form-field">
+                                <span>HTTP Method (for CALL_ENDPOINT)</span>
+                                <select id="cell-insp-btn-method">
+                                    ${["GET", "POST", "PUT", "PATCH", "DELETE"].map(m => `<option value="${m}"${String(wp.endpointCall?.method || wp.httpMethod || "GET").toUpperCase() === m ? " selected" : ""}>${m}</option>`).join("")}
+                                </select>
+                            </label>
+                        </div>
+                        ${wp.endpointCall ? `<div class="form-hint">Bound endpoint call: <code>${escapeHtmlLocal(wp.endpointCall.scope === "REST_OPERATION" ? `rest:${wp.endpointCall.restId} · ${wp.endpointCall.operationName || wp.endpointCall.pathTemplate}` : `/endpoints${wp.endpointCall.pathTemplate || ""}`)}</code> (${escapeHtmlLocal(wp.endpointCall.bodyMode || "NONE")})</div>` : ""}
+                        <div class="form-grid">
+                            <label class="form-field">
                                 <span>Set Fields JSON (for SET_FIELDS)</span>
                                 <input id="cell-insp-btn-setfields" type="text" value="${escapeHtmlLocal(wp.setFields ? JSON.stringify(wp.setFields) : "")}" placeholder='{"status":"APPROVED"}'>
                             </label>
@@ -1454,7 +1463,26 @@ export class FormInspector {
                 properties.action = act;
                 setOptStr("cell-insp-btn-variant", "variant");
                 const tgt = document.getElementById("cell-insp-btn-target")?.value.trim() || "";
-                if (act === "CALL_ENDPOINT") { if (tgt) properties.endpointPath = tgt; }
+                const btnMethod = document.getElementById("cell-insp-btn-method")?.value?.toUpperCase() || "";
+                if (act === "CALL_ENDPOINT") {
+                    const existingWidget = (d.cells || []).find(cell => cell.row === r && cell.column === c)?.widget || null;
+                    if (tgt) properties.endpointPath = tgt;
+                    if (btnMethod) {
+                        properties.httpMethod = btnMethod;
+                        if (properties.endpointCall && typeof properties.endpointCall === "object") {
+                            properties.endpointCall = { ...properties.endpointCall, method: btnMethod };
+                        }
+                    }
+                    if (existingWidget?.properties?.endpointCall && !properties.endpointCall) {
+                        properties.endpointCall = existingWidget.properties.endpointCall;
+                    }
+                    if (existingWidget?.properties?.requestBody !== undefined && properties.requestBody === undefined) {
+                        properties.requestBody = existingWidget.properties.requestBody;
+                    }
+                    if (existingWidget?.properties?.responseMappings !== undefined && properties.responseMappings === undefined) {
+                        properties.responseMappings = existingWidget.properties.responseMappings;
+                    }
+                }
                 else if (act === "OPEN_FORM") { if (tgt) properties.targetFormId = tgt; }
                 else if (act === "OPEN_URI") { if (tgt) properties.targetUri = tgt; }
                 setOptStr("cell-insp-btn-handler", "handlerName");

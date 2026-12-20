@@ -27,6 +27,7 @@ import org.reldb.datasheet.cell.sdk.TableMetadata;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.reldb.datasheet.cell.engine.api.HttpEtagSupport;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.api.RouterSupport;
 
@@ -90,7 +91,7 @@ public class FormRoutes implements RouteModule {
         }
         String id = ctx.pathParam("id");
         s.formService.findForm(id).ifPresentOrElse(
-                form -> JsonSupport.sendJson(ctx, 200, form),
+                form -> JsonSupport.sendJsonWithEtag(ctx, 200, form, "no-cache"),
                 () -> JsonSupport.sendError(ctx, 404, "Form not found: " + id));
     }
 
@@ -116,6 +117,7 @@ public class FormRoutes implements RouteModule {
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("status", "created");
             out.put("form", saved);
+            ctx.response().putHeader("ETag", HttpEtagSupport.strongEtagForJson(saved));
             JsonSupport.sendJson(ctx, 201, out);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
@@ -132,7 +134,14 @@ public class FormRoutes implements RouteModule {
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireAdmin();
-            FormDefinition existing = s.formService.getForm(id);
+            java.util.Optional<FormDefinition> existingOpt = s.formService.findForm(id);
+            if (HttpEtagSupport.hasIfMatch(ctx)) {
+                String currentEtag = existingOpt.map(HttpEtagSupport::strongEtagForJson).orElse(null);
+                if (HttpEtagSupport.sendPreconditionFailedIfMismatch(ctx, currentEtag, "form '" + id + "'")) {
+                    return;
+                }
+            }
+            FormDefinition existing = existingOpt.orElseGet(() -> s.formService.getForm(id));
             JsonNode body = JsonSupport.readBodyTree(ctx);
             ObjectNode obj;
             if (HttpMethod.PATCH.equals(ctx.request().method()) && body != null && body.isObject()) {
@@ -157,6 +166,7 @@ public class FormRoutes implements RouteModule {
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("status", "updated");
             out.put("form", saved);
+            ctx.response().putHeader("ETag", HttpEtagSupport.strongEtagForJson(saved));
             JsonSupport.sendJson(ctx, 200, out);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
@@ -268,6 +278,7 @@ public class FormRoutes implements RouteModule {
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("status", "created");
             out.put("form", saved);
+            ctx.response().putHeader("ETag", HttpEtagSupport.strongEtagForJson(saved));
             JsonSupport.sendJson(ctx, 201, out);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
@@ -475,6 +486,14 @@ public class FormRoutes implements RouteModule {
         boolean force = "true".equalsIgnoreCase(ctx.queryParams().get("force"));
         try {
             s.iamService.requireAdmin();
+            if (HttpEtagSupport.hasIfMatch(ctx)) {
+                String currentEtag = s.formService.findForm(id)
+                        .map(HttpEtagSupport::strongEtagForJson)
+                        .orElse(null);
+                if (HttpEtagSupport.sendPreconditionFailedIfMismatch(ctx, currentEtag, "form '" + id + "'")) {
+                    return;
+                }
+            }
             if (!s.formService.deleteForm(id, force)) {
                 JsonSupport.sendError(ctx, 404, "Form not found: " + id);
                 return;
@@ -637,10 +656,10 @@ public class FormRoutes implements RouteModule {
             }
             TableMetadata schema = s.formViewWriteService.resolveEffectiveFormSchema(id, RouterSupport.extractViewParamValues(ctx));
             if (schema == null) {
-                JsonSupport.sendJson(ctx, 200, Map.of("unbound", true, "columns", List.of(), "lookups", List.of()));
+                JsonSupport.sendJsonWithEtag(ctx, 200, Map.of("unbound", true, "columns", List.of(), "lookups", List.of()), "no-cache");
                 return;
             }
-            JsonSupport.sendJson(ctx, 200, s.enrichSchema(schema));
+            JsonSupport.sendJsonWithEtag(ctx, 200, s.enrichSchema(schema), "no-cache");
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (MissingViewParametersException e) {

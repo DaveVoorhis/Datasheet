@@ -137,6 +137,7 @@ public class DatasheetManager {
     private volatile String activeDefaultDatasourceId;
     private volatile String activeCodeDir;
     private volatile String activeCreatedAt = Instant.now().toString();
+    private volatile String activeUpdatedAt = activeCreatedAt;
     private final List<DatasourceRenameRecord> activeRenames = new ArrayList<>();
     private volatile Map<String, Path> customDirRegistryCache;
 
@@ -237,6 +238,7 @@ public class DatasheetManager {
             this.activeDefaultDatasourceId = DemoBootstrapper.DEMO_DATASOURCE_ID;
             this.activeCodeDir = null;
             this.activeCreatedAt = Instant.now().toString();
+            this.activeUpdatedAt = this.activeCreatedAt;
             if (codeWorkspaceManager != null) {
                 refreshWorkspaceSchemaStubs();
             }
@@ -250,6 +252,7 @@ public class DatasheetManager {
             this.activeDefaultDatasourceId = null;
             this.activeCodeDir = null;
             this.activeCreatedAt = Instant.now().toString();
+            this.activeUpdatedAt = this.activeCreatedAt;
             if (codeWorkspaceManager != null) {
                 codeWorkspaceManager.activateWorkspace(DEFAULT_DATASHEET_ID, resolveActiveCodeDir(defaultDir), null);
                 registerCanonicalCodeGitRepo();
@@ -341,6 +344,7 @@ public class DatasheetManager {
     }
 
     public synchronized DatasheetManifest persistActive() {
+        this.activeUpdatedAt = Instant.now().toString();
         DatasheetManifest manifest = captureActiveManifest();
         writeManifestFile(manifest, dataDirFor(manifest.id()));
         writeActiveIdPointer(manifest.id());
@@ -755,7 +759,7 @@ public class DatasheetManager {
                 activeName,
                 activeDescription,
                 activeCreatedAt,
-                Instant.now().toString(),
+                activeUpdatedAt,
                 sqlConfigs,
                 restCatalog.listConfigs(),
                 externalDsCatalog.listAll(),
@@ -838,6 +842,9 @@ public class DatasheetManager {
         this.activeDefaultDatasourceId = manifest.defaultDatasourceId();
         this.activeCodeDir = manifest.codeDir();
         this.activeCreatedAt = manifest.createdAt();
+        this.activeUpdatedAt = (manifest.updatedAt() != null && !manifest.updatedAt().isBlank())
+                ? manifest.updatedAt()
+                : manifest.createdAt();
         this.activeRenames.clear();
         if (manifest.datasourceRenames() != null) {
             this.activeRenames.addAll(manifest.datasourceRenames());

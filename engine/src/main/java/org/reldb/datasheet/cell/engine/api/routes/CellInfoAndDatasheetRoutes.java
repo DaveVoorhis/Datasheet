@@ -113,7 +113,7 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
         }
         info.put("systemDatasource", s.buildSystemDatasourceSummary());
         info.put("systemDatasources", s.buildSystemDatasourcesSummary());
-        JsonSupport.sendJson(ctx, 200, info);
+        JsonSupport.sendJsonWithEtag(ctx, 200, info, "no-cache", "Authorization");
     }
 
     private void handleListDatasheets(RoutingContext ctx) {

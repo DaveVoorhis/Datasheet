@@ -2,12 +2,13 @@
 REST/HTTP-backed CellContext membrane client for Python Cell Logic plugins (ds-runtime-python).
 """
 
+import collections
 import json
 import os
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 
 _UNSET: Any = object()
@@ -26,6 +27,8 @@ class RestCellContext:
         self.default_datasource_id = default_datasource_id
         self.auth_token = os.environ.get("DATASHEET_AUTH_TOKEN") if auth_token is _UNSET else auth_token
         self.active_transaction_id: Optional[str] = None
+        self._etag_cache: collections.OrderedDict[str, Tuple[str, Any, Dict[str, str]]] = collections.OrderedDict()
+        self._max_cache_entries = 256
 
     def get_cell_id(self) -> str:
         return self.cell_id
@@ -80,9 +83,25 @@ class RestCellContext:
             path = f"/api/v1/views/{self._encode(table_name)}/schema"
         else:
             path = f"/api/v1/datasources/{self._encode(ds_id)}/tables/{self._encode(table_name)}/schema"
-        status, data = self._request("GET", path)
+        cache_key = f"{path}|{self.auth_token or 'anon'}"
+        cached = self._etag_cache.get(cache_key)
+        extra_headers = {"If-None-Match": cached[0]} if cached else None
+        status, data, resp_headers = self._request_with_headers("GET", path, None, extra_headers)
+        if status == 304:
+            if cached is not None:
+                self._etag_cache.move_to_end(cache_key)
+                refreshed_etag = self._find_etag(resp_headers) or cached[0]
+                if not self._is_no_store(resp_headers):
+                    self._store_cached(cache_key, refreshed_etag, cached[1], cached[2])
+                return cached[1]
+            status, data, resp_headers = self._request_with_headers("GET", path)
+            if status == 304:
+                raise RuntimeError("Cell API schema lookup returned 304 Not Modified without cached representation")
         if status >= 400:
             raise RuntimeError(f"Cell API schema lookup failed ({status}): {data}")
+        etag = self._find_etag(resp_headers)
+        if etag and not self._is_no_store(resp_headers):
+            self._store_cached(cache_key, etag, data, resp_headers)
         return data
 
     def insert_row(
@@ -140,6 +159,7 @@ class RestCellContext:
         cell_uri: str,
         query_params: Optional[Dict[str, str]] = None,
         payload: Any = None,
+        headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         body: Dict[str, Any] = {
             "method": (method or "GET").upper(),
@@ -147,14 +167,23 @@ class RestCellContext:
         }
         if query_params:
             body["queryParams"] = query_params
+        if headers:
+            body["headers"] = headers
         if payload is not None:
             body["payload"] = payload
         if self.active_transaction_id:
             body["transactionId"] = self.active_transaction_id
-        status, data = self._request("POST", "/api/v1/peers/request", body)
-        if isinstance(data, dict):
+        status, data, resp_headers = self._request_with_headers("POST", "/api/v1/peers/request", body)
+        if isinstance(data, dict) and data:
+            if "headers" not in data and resp_headers:
+                return {**data, "headers": resp_headers}
             return data
-        return {"statusCode": status, "success": status < 400, "body": data}
+        return {
+            "statusCode": status,
+            "success": status < 400,
+            "body": None if status == 304 else data,
+            "headers": resp_headers,
+        }
 
     def _send_guarded_mutation(
         self,
@@ -200,7 +229,54 @@ class RestCellContext:
             raise ValueError("No default datasource configured for this execution context")
         return resolved
 
+    def _store_cached(self, key: str, etag: str, data: Any, headers: Dict[str, str]) -> None:
+        if not etag:
+            return
+        self._etag_cache[key] = (etag, data, dict(headers))
+        self._etag_cache.move_to_end(key)
+        while len(self._etag_cache) > self._max_cache_entries:
+            self._etag_cache.popitem(last=False)
+
+    @staticmethod
+    def _find_etag(headers: Dict[str, str]) -> Optional[str]:
+        for k, v in headers.items():
+            if k.lower() == "etag" and v:
+                return v
+        return None
+
+    @staticmethod
+    def _is_no_store(headers: Dict[str, str]) -> bool:
+        for k, v in headers.items():
+            if k.lower() == "cache-control":
+                for directive in v.split(","):
+                    d = directive.strip().lower()
+                    if d == "no-store" or d.startswith("no-store="):
+                        return True
+        return False
+
+    @staticmethod
+    def _extract_headers(raw_headers: Any) -> Dict[str, str]:
+        out: Dict[str, str] = {}
+        if not raw_headers:
+            return out
+        for k, v in raw_headers.items():
+            if not k or k.lower() == "set-cookie":
+                continue
+            canon = "ETag" if k.lower() == "etag" else k
+            out[canon] = f"{out[canon]}, {v}" if canon in out else v
+        return out
+
     def _request(self, method: str, path: str, payload: Any = None) -> tuple[int, Any]:
+        status, data, _ = self._request_with_headers(method, path, payload)
+        return status, data
+
+    def _request_with_headers(
+        self,
+        method: str,
+        path: str,
+        payload: Any = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> tuple[int, Any, Dict[str, str]]:
         url = self.cell_api_base_url + path
         headers = {"Accept": "application/json"}
         data_bytes = None
@@ -211,18 +287,28 @@ class RestCellContext:
             headers["X-Datasheet-Tx"] = self.active_transaction_id
         if self.auth_token:
             headers["Authorization"] = f"Bearer {self.auth_token}"
+        if extra_headers:
+            for k, v in extra_headers.items():
+                if k and v is not None:
+                    headers[k] = str(v)
         req = urllib.request.Request(url, data=data_bytes, headers=headers, method=method)
         try:
             with urllib.request.urlopen(req, timeout=15) as resp:
+                resp_headers = self._extract_headers(resp.headers)
+                if resp.status == 304:
+                    return 304, None, resp_headers
                 raw = resp.read().decode("utf-8")
-                return resp.status, json.loads(raw) if raw else {}
+                return resp.status, (json.loads(raw) if raw else {}), resp_headers
         except urllib.error.HTTPError as err:
+            resp_headers = self._extract_headers(err.headers)
+            if err.code == 304:
+                return 304, None, resp_headers
             raw = err.read().decode("utf-8")
             try:
                 parsed = json.loads(raw) if raw else {}
             except Exception:
                 parsed = {"error": raw}
-            return err.code, parsed
+            return err.code, parsed, resp_headers
 
     @staticmethod
     def _encode(value: str) -> str:

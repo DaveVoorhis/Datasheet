@@ -330,18 +330,30 @@ export class FormActions {
                         isMutation: method !== "GET" && method !== "HEAD"
                     });
                     const upstreamStatus = res.data?.statusCode ?? res.status;
-                    const ok = Boolean(res.ok && (res.data?.success !== false));
-                    const payload = res.data && Object.prototype.hasOwnProperty.call(res.data, "body")
-                        ? res.data.body
-                        : res.data;
+                    const ok = Boolean((res.ok && (res.data?.success !== false)) || upstreamStatus === 304);
+                    const etagHeader = (() => {
+                        const h = res.data?.headers;
+                        if (h && typeof h === "object") {
+                            for (const [k, v] of Object.entries(h)) {
+                                if (k.toLowerCase() === "etag" && v) return String(v);
+                            }
+                        }
+                        return res.etag || null;
+                    })();
+                    const payload = upstreamStatus === 304
+                        ? (etagHeader ? `Not Modified (ETag ${etagHeader} matched).` : "Not Modified.")
+                        : (res.data && Object.prototype.hasOwnProperty.call(res.data, "body")
+                            ? res.data.body
+                            : res.data);
                     const title = `${method} rest:${restId}${built.resolvedPath}${built.queryString}`;
                     this.ctrl.runtimeState.actionOutput = {
                         title,
                         statusCode: upstreamStatus,
+                        etag: etagHeader,
                         ok,
                         payload
                     };
-                    if (ok && wProps.responseMappings && typeof wProps.responseMappings === "object" && payload && typeof payload === "object") {
+                    if (ok && upstreamStatus !== 304 && wProps.responseMappings && typeof wProps.responseMappings === "object" && payload && typeof payload === "object") {
                         for (const [respKey, targetField] of Object.entries(wProps.responseMappings)) {
                             const val = respKey.split(".").reduce((acc, part) => (acc && typeof acc === "object" ? acc[part] : undefined), payload);
                             if (val !== undefined) {
@@ -373,14 +385,20 @@ export class FormActions {
                     actionLabel: `Call ${method} ${url}`,
                     isMutation: method !== "GET" && method !== "HEAD"
                 });
+                const hostedOk = Boolean(res.ok || res.status === 304);
+                const hostedEtag = res.etag || null;
+                const hostedPayload = res.status === 304
+                    ? (hostedEtag ? `Not Modified (ETag ${hostedEtag} matched).` : "Not Modified.")
+                    : res.data;
                 const title = `${method} ${url}`;
                 this.ctrl.runtimeState.actionOutput = {
                     title,
                     statusCode: res.status,
-                    ok: res.ok,
-                    payload: res.data
+                    etag: hostedEtag,
+                    ok: hostedOk,
+                    payload: hostedPayload
                 };
-                if (res.ok && wProps.responseMappings && typeof wProps.responseMappings === "object" && res.data && typeof res.data === "object") {
+                if (hostedOk && res.status !== 304 && wProps.responseMappings && typeof wProps.responseMappings === "object" && res.data && typeof res.data === "object") {
                     for (const [respKey, targetField] of Object.entries(wProps.responseMappings)) {
                         const val = respKey.split(".").reduce((acc, part) => (acc && typeof acc === "object" ? acc[part] : undefined), res.data);
                         if (val !== undefined) {
@@ -391,7 +409,7 @@ export class FormActions {
                     this.ctrl.runtime.refreshRuntimeRecordsAndCard();
                 }
                 this.ctrl.runtime.renderActionResultDrawer();
-                if (res.ok) {
+                if (hostedOk) {
                     this.setRuntimeStatus("ok", `Endpoint ${method} ${url} succeeded (HTTP ${res.status}).`);
                 } else {
                     this.setRuntimeStatus("error", res.data?.reason || this.ctrl.deps.formatApiErrorMessage(res.data, res.status));
@@ -434,15 +452,21 @@ export class FormActions {
                 actionLabel: `Call ${method} ${url}`,
                 isMutation: method !== "GET"
             });
-            if (!res.ok) {
+            if (!res.ok && res.status !== 304) {
                 this.setRuntimeStatus("error", res.data?.reason || this.ctrl.deps.formatApiErrorMessage(res.data, res.status));
                 return;
             }
+            const rawEtag = res.etag || null;
             this.ctrl.runtimeState.actionOutput = {
                 title: `${method} ${url}`,
-                payload: res.data
+                statusCode: res.status,
+                etag: rawEtag,
+                ok: true,
+                payload: res.status === 304
+                    ? (rawEtag ? `Not Modified (ETag ${rawEtag} matched).` : "Not Modified.")
+                    : res.data
             };
-            if (wProps.responseMappings && typeof wProps.responseMappings === "object" && res.data && typeof res.data === "object") {
+            if (res.status !== 304 && wProps.responseMappings && typeof wProps.responseMappings === "object" && res.data && typeof res.data === "object") {
                 for (const [respKey, targetField] of Object.entries(wProps.responseMappings)) {
                     const val = respKey.split(".").reduce((acc, part) => (acc && typeof acc === "object" ? acc[part] : undefined), res.data);
                     if (val !== undefined) {

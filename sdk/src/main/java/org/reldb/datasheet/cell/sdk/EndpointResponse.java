@@ -53,10 +53,55 @@ public final class EndpointResponse {
         return new EndpointResponse(statusCode, Collections.emptyMap(), Map.of("error", message == null ? "" : message));
     }
 
+    public static EndpointResponse notModified(String etag) {
+        Map<String, String> headers = (etag != null && !etag.isBlank())
+                ? Map.of("ETag", etag)
+                : Collections.emptyMap();
+        return new EndpointResponse(304, headers, null);
+    }
+
+    public static EndpointResponse preconditionFailed(String message) {
+        return error(412, message == null || message.isBlank() ? "Precondition Failed" : message);
+    }
+
     public EndpointResponse withHeader(String name, String value) {
         Map<String, String> updated = new LinkedHashMap<>(this.headers);
         updated.put(name, value);
         return new EndpointResponse(this.statusCode, updated, this.body);
+    }
+
+    public EndpointResponse withEtag(String etag) {
+        if (etag == null || etag.isBlank()) {
+            return this;
+        }
+        return withHeader("ETag", etag);
+    }
+
+    @JsonIgnore
+    public String header(String name) {
+        if (name == null || headers.isEmpty()) {
+            return null;
+        }
+        String direct = headers.get(name);
+        if (direct != null) {
+            return direct;
+        }
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if (entry.getKey().equalsIgnoreCase(name)) {
+                return entry.getValue();
+            }
+        }
+        return null;
+    }
+
+    @JsonIgnore
+    public String getEtag() {
+        return header("ETag");
+    }
+
+    @JsonIgnore
+    public boolean isNotModified() {
+        return statusCode == 304;
     }
 
     @JsonIgnore

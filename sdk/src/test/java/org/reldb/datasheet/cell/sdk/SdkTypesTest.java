@@ -65,6 +65,53 @@ class SdkTypesTest {
 
         EndpointResponse error = EndpointResponse.error(400, "Bad input");
         assertFalse(error.isSuccess());
+
+        EndpointResponse withEtag = EndpointResponse.ok(Map.of("ok", true)).withEtag("\"abc123\"");
+        assertEquals("\"abc123\"", withEtag.getEtag());
+        assertEquals("\"abc123\"", withEtag.header("etag"));
+        assertFalse(withEtag.isNotModified());
+
+        EndpointResponse notMod = EndpointResponse.notModified("\"abc123\"");
+        assertEquals(304, notMod.getStatusCode());
+        assertTrue(notMod.isNotModified());
+        assertEquals("\"abc123\"", notMod.getEtag());
+        assertNull(notMod.getBody());
+
+        EndpointResponse precond = EndpointResponse.preconditionFailed("Stale ETag");
+        assertEquals(412, precond.getStatusCode());
+        assertFalse(precond.isSuccess());
+
+        CellResponse crPlain = CellResponse.ok(Map.of("v", 1));
+        assertNull(crPlain.headers());
+        assertNull(crPlain.etag());
+
+        CellResponse crHeaders = crPlain.withHeaders(Map.of("ETag", "\"tag-1\"", "X-Custom", "yes"));
+        assertEquals("\"tag-1\"", crHeaders.etag());
+        assertEquals("yes", crHeaders.header("x-custom"));
+
+        CellResponse crNotMod = CellResponse.notModified("\"tag-1\"");
+        assertEquals(304, crNotMod.statusCode());
+        assertTrue(crNotMod.success());
+        assertNull(crNotMod.body());
+        assertEquals("\"tag-1\"", crNotMod.etag());
+    }
+
+    @Test
+    void cellResponseJacksonRoundTripAndBackwardCompat() throws Exception {
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        CellResponse legacy = new CellResponse(200, true, Map.of("k", "v"), null);
+        String legacyJson = mapper.writeValueAsString(legacy);
+        assertFalse(legacyJson.contains("headers"));
+        CellResponse decodedLegacy = mapper.readValue(legacyJson, CellResponse.class);
+        assertEquals(200, decodedLegacy.statusCode());
+        assertNull(decodedLegacy.headers());
+
+        CellResponse withHeaders = new CellResponse(304, true, null, null, Map.of("ETag", "\"xyz\""));
+        String headersJson = mapper.writeValueAsString(withHeaders);
+        assertTrue(headersJson.contains("\"headers\""));
+        CellResponse decodedHeaders = mapper.readValue(headersJson, CellResponse.class);
+        assertEquals(304, decodedHeaders.statusCode());
+        assertEquals("\"xyz\"", decodedHeaders.etag());
     }
 
     @Test

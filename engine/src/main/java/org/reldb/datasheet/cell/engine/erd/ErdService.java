@@ -2,6 +2,7 @@ package org.reldb.datasheet.cell.engine.erd;
 
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
+import org.reldb.datasheet.cell.engine.api.HttpEtagSupport;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceCatalog;
 import org.reldb.datasheet.cell.engine.catalog.DatasourceConfig;
 import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
@@ -19,6 +20,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -36,8 +38,17 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class ErdService {
 
+    private static final int MAX_GENERATED_AT_CACHE = 256;
+
     private final DatasourceCatalog catalog;
     private final SchemaIntrospector introspector;
+    private final Map<String, String> generatedAtByFingerprint = Collections.synchronizedMap(
+            new LinkedHashMap<>(32, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+                    return size() > MAX_GENERATED_AT_CACHE;
+                }
+            });
     @Setter
     private volatile DatasheetTypeService typeService;
     @Setter
@@ -188,11 +199,28 @@ public class ErdService {
         ErdModel.ErdLayout overviewLayout = ErdLayoutEngine.computeLayout(entities, relationships, ErdMode.OVERVIEW, null);
         ErdModel.ErdStats stats = new ErdModel.ErdStats(tableCount, viewCount, columnCount, pkCount, relationships.size());
 
+        ErdModel structural = new ErdModel(
+                datasourceId,
+                databaseProduct,
+                cfg.readOnly(),
+                "",
+                entities,
+                relationships,
+                detailedLayout,
+                overviewLayout,
+                stats);
+        String generatedAt;
+        try {
+            String fingerprint = HttpEtagSupport.strongEtagForJson(structural);
+            generatedAt = generatedAtByFingerprint.computeIfAbsent(fingerprint, _ -> Instant.now().toString());
+        } catch (RuntimeException e) {
+            generatedAt = Instant.now().toString();
+        }
         return new ErdModel(
                 datasourceId,
                 databaseProduct,
                 cfg.readOnly(),
-                Instant.now().toString(),
+                generatedAt,
                 entities,
                 relationships,
                 detailedLayout,
@@ -262,7 +290,7 @@ public class ErdService {
                 if (indexName == null || indexName.isBlank() || colName == null || colName.isBlank()) {
                     continue;
                 }
-                byIndex.computeIfAbsent(indexName.toLowerCase(Locale.ROOT), k -> new LinkedHashSet<>())
+                byIndex.computeIfAbsent(indexName.toLowerCase(Locale.ROOT), _ -> new LinkedHashSet<>())
                         .add(colName.toLowerCase(Locale.ROOT));
             }
         } catch (SQLException ignored) {

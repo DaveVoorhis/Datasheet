@@ -19,6 +19,8 @@ import java.io.InputStream;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import org.reldb.datasheet.cell.engine.api.HttpEtagSupport;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.api.RouterSupport;
 
@@ -72,11 +74,12 @@ public class ReportRoutes implements RouteModule {
                 JsonSupport.sendError(ctx, 404, "Plotly bundle not found");
                 return;
             }
-            ctx.response()
-                    .setStatusCode(200)
-                    .putHeader("Content-Type", "application/javascript; charset=utf-8")
-                    .putHeader("Cache-Control", "public, max-age=86400")
-                    .end(Buffer.buffer(bytes));
+            String etag = s.cachedPlotlyEtag;
+            if (etag == null) {
+                etag = HttpEtagSupport.strongEtagFromBytes(bytes);
+                s.cachedPlotlyEtag = etag;
+            }
+            HttpEtagSupport.sendBytesWithEtag(ctx, "application/javascript; charset=utf-8", bytes, etag, "public, max-age=86400");
         } catch (IOException e) {
             JsonSupport.sendError(ctx, 500, "Failed serving plotly bundle: " + e.getMessage());
         }
@@ -112,7 +115,7 @@ public class ReportRoutes implements RouteModule {
         }
         String id = ctx.pathParam("id");
         s.reportService.findReport(id).ifPresentOrElse(
-                report -> JsonSupport.sendJson(ctx, 200, s.toReportSummary(report)),
+                report -> JsonSupport.sendJsonWithEtag(ctx, 200, s.toReportSummary(report), "no-cache"),
                 () -> JsonSupport.sendError(ctx, 404, "Report not found: " + id));
     }
 
@@ -135,7 +138,9 @@ public class ReportRoutes implements RouteModule {
             if (s.eventBus != null) {
                 s.eventBus.publish("REPORT_SAVED", ReportSchemas.REPORTS_DATASOURCE_ID, saved.id());
             }
-            JsonSupport.sendJson(ctx, 201, Map.of("status", "created", "report", s.toReportSummary(saved)));
+            Map<String, Object> summary = s.toReportSummary(saved);
+            ctx.response().putHeader("ETag", HttpEtagSupport.strongEtagForJson(summary));
+            JsonSupport.sendJson(ctx, 201, Map.of("status", "created", "report", summary));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (Exception e) {
@@ -151,7 +156,16 @@ public class ReportRoutes implements RouteModule {
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireAdmin();
-            ReportDefinition existing = s.reportService.getReport(id);
+            Optional<ReportDefinition> existingOpt = s.reportService.findReport(id);
+            if (HttpEtagSupport.hasIfMatch(ctx)) {
+                String currentEtag = existingOpt
+                        .map(r -> HttpEtagSupport.strongEtagForJson(s.toReportSummary(r)))
+                        .orElse(null);
+                if (HttpEtagSupport.sendPreconditionFailedIfMismatch(ctx, currentEtag, "report '" + id + "'")) {
+                    return;
+                }
+            }
+            ReportDefinition existing = existingOpt.orElseGet(() -> s.reportService.getReport(id));
             JsonNode body = JsonSupport.readBodyTree(ctx);
             ObjectNode merged = JsonSupport.MAPPER.valueToTree(existing);
             if (body.isObject()) {
@@ -174,7 +188,9 @@ public class ReportRoutes implements RouteModule {
             if (s.eventBus != null) {
                 s.eventBus.publish("REPORT_SAVED", ReportSchemas.REPORTS_DATASOURCE_ID, saved.id());
             }
-            JsonSupport.sendJson(ctx, 200, Map.of("status", "updated", "report", s.toReportSummary(saved)));
+            Map<String, Object> summary = s.toReportSummary(saved);
+            ctx.response().putHeader("ETag", HttpEtagSupport.strongEtagForJson(summary));
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "updated", "report", summary));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
@@ -193,6 +209,14 @@ public class ReportRoutes implements RouteModule {
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireAdmin();
+            if (HttpEtagSupport.hasIfMatch(ctx)) {
+                String currentEtag = s.reportService.findReport(id)
+                        .map(r -> HttpEtagSupport.strongEtagForJson(s.toReportSummary(r)))
+                        .orElse(null);
+                if (HttpEtagSupport.sendPreconditionFailedIfMismatch(ctx, currentEtag, "report '" + id + "'")) {
+                    return;
+                }
+            }
             if (!s.reportService.deleteReport(id)) {
                 JsonSupport.sendError(ctx, 404, "Report not found: " + id);
                 return;
@@ -309,7 +333,9 @@ public class ReportRoutes implements RouteModule {
             if (s.eventBus != null) {
                 s.eventBus.publish("REPORT_SAVED", ReportSchemas.REPORTS_DATASOURCE_ID, saved.id());
             }
-            JsonSupport.sendJson(ctx, 201, Map.of("status", "created", "report", s.toReportSummary(saved)));
+            Map<String, Object> summary = s.toReportSummary(saved);
+            ctx.response().putHeader("ETag", HttpEtagSupport.strongEtagForJson(summary));
+            JsonSupport.sendJson(ctx, 201, Map.of("status", "created", "report", summary));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
@@ -438,12 +464,13 @@ public class ReportRoutes implements RouteModule {
             return;
         }
         String dispositionType = (download || format != ReportOutputFormat.HTML) ? "attachment" : "inline";
+        byte[] bytes = rendered.bytes();
         ctx.response()
                 .setStatusCode(200)
                 .putHeader("Content-Type", rendered.contentType())
-                .putHeader("Content-Disposition", dispositionType + "; filename=\"" + rendered.filename() + "\"")
-                .putHeader("Access-Control-Expose-Headers", "Content-Disposition")
-                .end(Buffer.buffer(rendered.bytes()));
+                .putHeader("Content-Disposition", dispositionType + "; filename=\"" + rendered.filename() + "\"");
+        HttpEtagSupport.appendExposeHeaders(ctx, "Content-Disposition", "Mcp-Session-Id");
+        ctx.response().end(Buffer.buffer(bytes));
     }
 
     private void handleRenderReportChartPng(RoutingContext ctx) {
@@ -459,10 +486,7 @@ public class ReportRoutes implements RouteModule {
             String filter = ctx.queryParams().get("filter");
             boolean dark = parseDarkFlag(ctx, null);
             byte[] png = s.reportExportService.renderChartPng(report, chartId, viewParams, filter, dark);
-            ctx.response()
-                    .setStatusCode(200)
-                    .putHeader("Content-Type", "image/png")
-                    .end(Buffer.buffer(png));
+            HttpEtagSupport.sendBytesWithEtag(ctx, "image/png", png, null, "no-cache");
         } catch (MissingViewParametersException e) {
             RouterSupport.sendMissingViewParametersError(ctx, e);
         } catch (SecurityException e) {

@@ -16,7 +16,9 @@ import org.reldb.datasheet.cell.sdk.TableMetadata;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import org.reldb.datasheet.cell.engine.api.HttpEtagSupport;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.api.PayloadCodec;
 import org.reldb.datasheet.cell.engine.api.RouterSupport;
@@ -73,7 +75,7 @@ public class SystemAndEndpointRoutes implements RouteModule {
             s.iamService.requireTablePermission(SystemSchemas.SYSTEM_DATASOURCE_ID, table, "read");
             GridDataProvider provider = s.providerRegistry.resolve(SystemSchemas.SYSTEM_DATASOURCE_ID);
             TableMetadata meta = s.enrichSchema(provider.inspectTable(SystemSchemas.SYSTEM_DATASOURCE_ID, table));
-            JsonSupport.sendJson(ctx, 200, meta);
+            JsonSupport.sendJsonWithEtag(ctx, 200, meta, "no-cache");
         } catch (Exception e) {
             RouterSupport.sendResourceException(ctx, e, 500);
         }
@@ -113,7 +115,7 @@ public class SystemAndEndpointRoutes implements RouteModule {
     }
 
     private void handleEndpointsSchema(RoutingContext ctx) {
-        JsonSupport.sendJson(ctx, 200, s.enrichSchema(EndpointRegistry.gridSchema()));
+        JsonSupport.sendJsonWithEtag(ctx, 200, s.enrichSchema(EndpointRegistry.gridSchema()), "no-cache");
     }
 
     private void handleEndpointsRows(RoutingContext ctx) {
@@ -215,13 +217,13 @@ public class SystemAndEndpointRoutes implements RouteModule {
                 // Return descriptor without table column enrichment if table is inaccessible
             }
         }
-        JsonSupport.sendJson(ctx, 200, EndpointFormGenerator.describeHostedEndpoint(ep, tableMeta));
+        JsonSupport.sendJsonWithEtag(ctx, 200, EndpointFormGenerator.describeHostedEndpoint(ep, tableMeta), "no-cache");
     }
 
     private void handleOpenApi(RoutingContext ctx) {
         Map<String, Object> spec = OpenApiGenerator.generate(
                 s.config.cellId(), s.resolveRequestBaseUrl(ctx), s.endpointRegistry.listAll());
-        JsonSupport.sendJson(ctx, 200, spec);
+        JsonSupport.sendJsonWithEtag(ctx, 200, spec, "no-cache");
     }
 
     private void handleHostedEndpoint(RoutingContext ctx) {
@@ -234,6 +236,7 @@ public class SystemAndEndpointRoutes implements RouteModule {
 
         byte[] rawBytes = PayloadCodec.readRawBytes(ctx);
         PayloadCodec.Format reqFormat = PayloadCodec.detectRequestFormat(ctx);
+        PayloadCodec.Format respFormat = PayloadCodec.detectResponseFormat(ctx);
         String rawBody = null;
         Object parsedBody = null;
         if (rawBytes.length > 0) {
@@ -254,16 +257,62 @@ public class SystemAndEndpointRoutes implements RouteModule {
         }
 
         Map<String, String> headers = new LinkedHashMap<>();
-        ctx.request().headers().forEach(entry -> headers.put(entry.getKey(), entry.getValue()));
+        Map<String, String> canonicalKeys = new LinkedHashMap<>();
+        ctx.request().headers().forEach(entry -> {
+            String key = entry.getKey();
+            String val = entry.getValue();
+            if (key == null || val == null) {
+                return;
+            }
+            String lower = key.toLowerCase(Locale.ROOT);
+            String firstKey = canonicalKeys.get(lower);
+            if (firstKey == null) {
+                canonicalKeys.put(lower, key);
+                headers.put(key, val);
+            } else {
+                headers.put(firstKey, headers.get(firstKey) + ", " + val);
+            }
+        });
+
+        Map<String, String> dispatchHeaders = respFormat == PayloadCodec.Format.JSON
+                ? headers
+                : HttpEtagSupport.copyWithoutHeader(headers, "If-None-Match");
 
         EndpointResponse response = s.endpointDispatcher.dispatch(
-                method, relativePath, RouterSupport.collectQueryParams(ctx), headers, parsedBody, rawBody, txId);
+                method, relativePath, RouterSupport.collectQueryParams(ctx), dispatchHeaders, parsedBody, rawBody, txId);
 
-        response.getHeaders().forEach((k, v) -> ctx.response().putHeader(k, v));
-        if (response.getStatusCode() == 204 || response.getBody() == null) {
-            ctx.response().setStatusCode(response.getStatusCode()).end();
+        boolean isGetOrHead = "GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method);
+        String respEtag = response.getEtag();
+        if (response.getStatusCode() == 200 && isGetOrHead && respEtag != null && !respEtag.isBlank()) {
+            String effectiveEtag = respFormat == PayloadCodec.Format.JSON
+                    ? respEtag
+                    : HttpEtagSupport.suffixStrongEtag(respEtag, "-" + respFormat.formatName());
+            HttpEtagSupport.appendVary(ctx, "Accept");
+            if (HttpEtagSupport.matchesIfNoneMatch(ctx, effectiveEtag)) {
+                response.getHeaders().forEach((k, v) -> {
+                    if (!"ETag".equalsIgnoreCase(k) && !"Content-Length".equalsIgnoreCase(k)) {
+                        ctx.response().putHeader(k, v);
+                    }
+                });
+                ctx.response().putHeader("ETag", effectiveEtag).setStatusCode(304).end();
+                return;
+            }
+            response.getHeaders().forEach((k, v) -> {
+                if (!"ETag".equalsIgnoreCase(k)) {
+                    ctx.response().putHeader(k, v);
+                }
+            });
+            ctx.response().putHeader("ETag", effectiveEtag);
         } else {
-            JsonSupport.sendJson(ctx, response.getStatusCode(), response.getBody());
+            response.getHeaders().forEach((k, v) -> ctx.response().putHeader(k, v));
+        }
+
+        int status = response.getStatusCode();
+        if (status == 204 || status == 304 || (status >= 100 && status < 200)
+                || "HEAD".equalsIgnoreCase(method) || response.getBody() == null) {
+            ctx.response().setStatusCode(status).end();
+        } else {
+            JsonSupport.sendJson(ctx, status, response.getBody());
         }
     }
 }

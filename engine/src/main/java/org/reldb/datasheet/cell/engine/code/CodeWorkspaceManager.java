@@ -7,6 +7,8 @@ import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.Status;
 import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.revwalk.RevCommit;
+import org.reldb.datasheet.cell.engine.api.HttpEtagSupport;
+import org.reldb.datasheet.cell.engine.api.PreconditionFailedException;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDefinition;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointRegistry;
 import org.reldb.datasheet.cell.engine.endpoint.GitEndpointManifestLoader;
@@ -1574,13 +1576,50 @@ public class CodeWorkspaceManager implements AutoCloseable {
             String content,
             String expectedSha256,
             boolean autoBuild) throws IOException {
+        return writeFileWithPrecondition(relativePath, content, expectedSha256, null, autoBuild);
+    }
+
+    public Map<String, Object> writeFileWithPrecondition(
+            String relativePath,
+            String content,
+            String expectedSha256,
+            java.util.Collection<String> ifMatchHeaders,
+            boolean autoBuild) throws IOException {
         Path root = requireActiveCodeDir();
         String normRel = normalizeRel(relativePath);
         Path target = resolveSafeUserPath(root, normRel);
         String nextContent = content == null ? "" : content;
 
         synchronized (lifecycleLock) {
-            if (Files.isRegularFile(target) && expectedSha256 != null && !expectedSha256.isBlank()) {
+            if (HttpEtagSupport.hasIfMatch(ifMatchHeaders)) {
+                if (!Files.isRegularFile(target)) {
+                    Map<String, Object> details = new LinkedHashMap<>();
+                    details.put("conflict", true);
+                    details.put("path", normRel);
+                    details.put("diskSha256", null);
+                    details.put("diskContent", null);
+                    throw new PreconditionFailedException(
+                            412,
+                            null,
+                            "Precondition failed (If-Match): file does not exist: " + normRel,
+                            details);
+                }
+                String diskContent = Files.readString(target, StandardCharsets.UTF_8);
+                String diskSha = sha256Hex(diskContent);
+                String diskEtag = HttpEtagSupport.strongEtagForSha256(diskSha);
+                if (!HttpEtagSupport.matchesIfMatch(ifMatchHeaders, diskEtag)) {
+                    Map<String, Object> details = new LinkedHashMap<>();
+                    details.put("conflict", true);
+                    details.put("path", normRel);
+                    details.put("diskSha256", diskSha);
+                    details.put("diskContent", diskContent);
+                    throw new PreconditionFailedException(
+                            412,
+                            diskEtag,
+                            "Precondition failed (If-Match mismatch) for code file: " + normRel,
+                            details);
+                }
+            } else if (Files.isRegularFile(target) && expectedSha256 != null && !expectedSha256.isBlank()) {
                 String diskContent = Files.readString(target, StandardCharsets.UTF_8);
                 String diskSha = sha256Hex(diskContent);
                 if (!diskSha.equalsIgnoreCase(expectedSha256.trim())) {
@@ -1605,10 +1644,45 @@ public class CodeWorkspaceManager implements AutoCloseable {
     }
 
     public Map<String, Object> deleteFile(String relativePath) throws IOException {
+        return deleteFileWithPrecondition(relativePath, null);
+    }
+
+    public Map<String, Object> deleteFileWithPrecondition(
+            String relativePath,
+            java.util.Collection<String> ifMatchHeaders) throws IOException {
         Path root = requireActiveCodeDir();
         String normRel = normalizeRel(relativePath);
         Path target = resolveSafeUserPath(root, normRel);
         synchronized (lifecycleLock) {
+            if (HttpEtagSupport.hasIfMatch(ifMatchHeaders)) {
+                if (!Files.isRegularFile(target)) {
+                    Map<String, Object> details = new LinkedHashMap<>();
+                    details.put("conflict", true);
+                    details.put("path", normRel);
+                    details.put("diskSha256", null);
+                    details.put("diskContent", null);
+                    throw new PreconditionFailedException(
+                            412,
+                            null,
+                            "Precondition failed (If-Match): file does not exist: " + normRel,
+                            details);
+                }
+                String diskContent = Files.readString(target, StandardCharsets.UTF_8);
+                String diskSha = sha256Hex(diskContent);
+                String diskEtag = HttpEtagSupport.strongEtagForSha256(diskSha);
+                if (!HttpEtagSupport.matchesIfMatch(ifMatchHeaders, diskEtag)) {
+                    Map<String, Object> details = new LinkedHashMap<>();
+                    details.put("conflict", true);
+                    details.put("path", normRel);
+                    details.put("diskSha256", diskSha);
+                    details.put("diskContent", diskContent);
+                    throw new PreconditionFailedException(
+                            412,
+                            diskEtag,
+                            "Precondition failed (If-Match mismatch) for code file: " + normRel,
+                            details);
+                }
+            }
             if (!Files.isRegularFile(target)) {
                 throw new IllegalArgumentException("Code file not found: " + normRel);
             }

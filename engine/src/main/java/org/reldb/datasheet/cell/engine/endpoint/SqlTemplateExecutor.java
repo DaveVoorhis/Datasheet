@@ -1,6 +1,7 @@
 package org.reldb.datasheet.cell.engine.endpoint;
 
 import lombok.RequiredArgsConstructor;
+import org.reldb.datasheet.cell.engine.api.HttpEtagSupport;
 import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
 import org.reldb.datasheet.cell.engine.derived.ViewParameterSupport;
 import org.reldb.datasheet.cell.engine.util.SqlReadOnlyGuard;
@@ -32,7 +33,7 @@ public class SqlTemplateExecutor {
         }
 
         List<Object> boundParams = new ArrayList<>();
-        String finalSql = ViewParameterSupport.scanSql(def.sqlTemplate(), (paramName, start, end) -> {
+        String finalSql = ViewParameterSupport.scanSql(def.sqlTemplate(), (paramName, _, _) -> {
             boundParams.add(resolveParam(paramName, def, request));
             return "?";
         }, true).trim();
@@ -62,6 +63,13 @@ public class SqlTemplateExecutor {
                 payload.put("columns", result.getColumns());
                 payload.put("rows", result.getRows());
                 payload.put("count", result.rowCount());
+                if (isGetOrHead) {
+                    String etag = HttpEtagSupport.strongEtagForJson(payload);
+                    if (HttpEtagSupport.matchesIfNoneMatch(request.getHeaders(), etag)) {
+                        return EndpointResponse.notModified(etag).withHeader("Cache-Control", "no-cache");
+                    }
+                    return EndpointResponse.ok(payload).withEtag(etag).withHeader("Cache-Control", "no-cache");
+                }
                 return EndpointResponse.ok(payload);
             } else {
                 int affected = jdbcDataService.executeUpdateWithTx(
@@ -81,7 +89,7 @@ public class SqlTemplateExecutor {
             return List.of();
         }
         List<String> names = new ArrayList<>();
-        ViewParameterSupport.scanSql(sqlTemplate, (name, start, end) -> {
+        ViewParameterSupport.scanSql(sqlTemplate, (name, _, _) -> {
             if (!names.contains(name)) {
                 names.add(name);
             }

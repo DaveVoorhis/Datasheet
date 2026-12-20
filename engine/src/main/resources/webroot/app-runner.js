@@ -229,8 +229,11 @@ async function apiJson(url, options = {}) {
         actionLabel = url,
         method = "GET",
         headers = {},
-        body
+        body,
+        cache
     } = options;
+    const upperMethod = String(method || "GET").toUpperCase();
+    const effectiveCache = cache ?? ((upperMethod === "GET" || upperMethod === "HEAD") ? "no-cache" : "no-store");
     const tok = readToken();
     const mergedHeaders = { ...headers };
     if (body !== undefined && !mergedHeaders["Content-Type"]) {
@@ -241,11 +244,32 @@ async function apiJson(url, options = {}) {
     }
     try {
         const res = await fetch(url, {
-            method,
+            method: upperMethod,
             headers: mergedHeaders,
             body,
-            cache: "no-store"
+            cache: effectiveCache
         });
+        const respHeaders = {};
+        if (res.headers && typeof res.headers.forEach === "function") {
+            res.headers.forEach((v, k) => {
+                if (k && k.toLowerCase() !== "set-cookie") {
+                    respHeaders[k.toLowerCase() === "etag" ? "ETag" : k] = v;
+                }
+            });
+        }
+        const etag = res.headers?.get?.("ETag") || respHeaders.ETag || null;
+        if (res.status === 304) {
+            closeConnectionModal();
+            return {
+                ok: true,
+                status: 304,
+                notModified: true,
+                etag,
+                headers: respHeaders,
+                data: null,
+                networkError: false
+            };
+        }
         const text = await res.text();
         let data = null;
         if (text) {
@@ -261,14 +285,30 @@ async function apiJson(url, options = {}) {
         if (res.ok) {
             closeConnectionModal();
         }
-        return { ok: res.ok, status: res.status, data, networkError: false };
+        return {
+            ok: res.ok,
+            status: res.status,
+            notModified: false,
+            etag,
+            headers: respHeaders,
+            data,
+            networkError: false
+        };
     } catch (err) {
         const reason = err?.message || "Network error";
         if (!skipDisconnectModal) {
             openConnectionModal(actionLabel, reason);
         }
         showBanner("error", `Connection error: ${reason}`);
-        return { ok: false, status: 0, data: { error: reason }, networkError: true };
+        return {
+            ok: false,
+            status: 0,
+            notModified: false,
+            etag: null,
+            headers: {},
+            data: { error: reason },
+            networkError: true
+        };
     }
 }
 

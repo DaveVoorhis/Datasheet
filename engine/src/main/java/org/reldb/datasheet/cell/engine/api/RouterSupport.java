@@ -83,6 +83,7 @@ import org.reldb.datasheet.cell.engine.stream.GridEventBus;
 import org.reldb.datasheet.cell.engine.system.SystemSchemas;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
+import org.reldb.datasheet.cell.sdk.CellResponse;
 import org.reldb.datasheet.cell.sdk.CellUri;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
@@ -171,7 +172,11 @@ public class RouterSupport implements AutoCloseable {
     public volatile ErdService erdService;
     @Setter
     public volatile ErdExportService erdExportService;
+    public record StaticAssetEtagEntry(long mtimeMillis, String etag) {
+    }
+
     public volatile byte[] cachedPlotlyJs;
+    public volatile String cachedPlotlyEtag;
     @Setter
     public volatile FormCodeBehindService formCodeBehindService;
     @Setter
@@ -191,6 +196,8 @@ public class RouterSupport implements AutoCloseable {
     public volatile String cachedAppPlayerHtml;
     public final Set<String> staticAssetExistsCache = java.util.concurrent.ConcurrentHashMap.newKeySet();
     public final Set<String> staticAssetMissingCache = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    public final java.util.concurrent.ConcurrentHashMap<String, StaticAssetEtagEntry> staticAssetEtagCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     private static final Set<String> RESERVED_VIEW_QUERY_PARAMS = Set.of(
             "limit", "offset", "cursor", "sortBy", "sortDir", "filter", "filterColumn", "includeTotal", "format", "token");
@@ -225,9 +232,11 @@ public class RouterSupport implements AutoCloseable {
                         HttpMethod.PATCH, HttpMethod.DELETE, HttpMethod.OPTIONS))
                 .allowedHeaders(Set.of(
                         "Content-Type", "Authorization", "X-Datasheet-Tx", "X-API-Key",
-                        "Accept", "Mcp-Session-Id", "MCP-Protocol-Version", "Last-Event-ID",
+                        "Accept", "If-None-Match", "If-Match",
+                        "Mcp-Session-Id", "MCP-Protocol-Version", "Last-Event-ID",
                         "X-Plugin-Artifact", "X-Cell-Api-Url"))
-                .exposedHeader("Mcp-Session-Id");
+                .exposedHeader("Mcp-Session-Id")
+                .exposedHeader("ETag");
         boolean allowAll = false;
         String rawConfigured = config.corsOrigins();
         if (rawConfigured != null && !rawConfigured.isBlank()) {
@@ -351,6 +360,11 @@ public class RouterSupport implements AutoCloseable {
             } catch (SecurityException se) {
                 if (!ctx.response().ended()) {
                     JsonSupport.sendError(ctx, 403, se.getMessage());
+                }
+            } catch (PreconditionFailedException pfe) {
+                if (!ctx.response().ended()) {
+                    HttpEtagSupport.sendPreconditionFailed(
+                            ctx, pfe.getStatusCode(), pfe.getCurrentEtag(), pfe.getMessage(), pfe.getDetails());
                 }
             } catch (DatasourceRenamedException dre) {
                 if (!ctx.response().ended()) {
@@ -801,6 +815,11 @@ public class RouterSupport implements AutoCloseable {
     }
 
     public static void sendResourceException(RoutingContext ctx, Exception e, int defaultStatus) {
+        if (e instanceof PreconditionFailedException pfe) {
+            HttpEtagSupport.sendPreconditionFailed(
+                    ctx, pfe.getStatusCode(), pfe.getCurrentEtag(), pfe.getMessage(), pfe.getDetails());
+            return;
+        }
         if (e instanceof DatasourceRenamedException ren) {
             DatasourceRenameRecord rec = ren.getRenameRecord();
             Map<String, Object> payload = new LinkedHashMap<>();
@@ -913,6 +932,9 @@ public class RouterSupport implements AutoCloseable {
                     "status", "APPROVED",
                     "updated", res.affected(),
                     "row", res.row()));
+        } catch (PreconditionFailedException pfe) {
+            HttpEtagSupport.sendPreconditionFailed(
+                    ctx, pfe.getStatusCode(), pfe.getCurrentEtag(), pfe.getMessage(), pfe.getDetails());
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalStateException e) {
@@ -948,6 +970,9 @@ public class RouterSupport implements AutoCloseable {
                 datasheetManager.persistActive();
             }
             JsonSupport.sendJson(ctx, 200, Map.of("status", "APPROVED", "deleted", res.affected()));
+        } catch (PreconditionFailedException pfe) {
+            HttpEtagSupport.sendPreconditionFailed(
+                    ctx, pfe.getStatusCode(), pfe.getCurrentEtag(), pfe.getMessage(), pfe.getDetails());
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalStateException e) {
@@ -1078,12 +1103,28 @@ public class RouterSupport implements AutoCloseable {
         return item;
     }
 
+    public static void sendCellResponseEnvelope(RoutingContext ctx, CellResponse response) {
+        if (response == null) {
+            JsonSupport.sendError(ctx, 502, "Empty response");
+            return;
+        }
+        String etag = response.etag();
+        if (etag != null && !etag.isBlank()) {
+            ctx.response().putHeader("ETag", etag);
+        }
+        int upstream = response.statusCode();
+        int outerStatus = (upstream == 204 || upstream == 304 || (upstream >= 100 && upstream < 200))
+                ? 200
+                : upstream;
+        JsonSupport.sendJson(ctx, outerStatus, response);
+    }
+
     public void handleVirtualSchema(RoutingContext ctx, String dsId, String table) {
         try {
             iamService.requireTablePermission(dsId, table, "read");
             GridDataProvider provider = providerRegistry.resolve(dsId);
             TableMetadata meta = enrichSchema(provider.inspectTable(dsId, table));
-            JsonSupport.sendJson(ctx, 200, meta);
+            JsonSupport.sendJsonWithEtag(ctx, 200, meta, "no-cache");
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {

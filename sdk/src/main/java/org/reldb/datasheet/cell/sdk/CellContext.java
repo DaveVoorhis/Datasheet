@@ -118,6 +118,15 @@ public interface CellContext {
         throw new UnsupportedOperationException("callEndpoint not supported by this CellContext");
     }
 
+    default CellResponse callEndpoint(
+            String method,
+            String cellUri,
+            Map<String, String> queryParams,
+            Map<String, String> headers,
+            Object payload) {
+        return callEndpoint(method, cellUri, queryParams, payload);
+    }
+
     default CellResponse callEndpoint(String method, String cellUri, Object payload) {
         return callEndpoint(method, cellUri, Collections.emptyMap(), payload);
     }

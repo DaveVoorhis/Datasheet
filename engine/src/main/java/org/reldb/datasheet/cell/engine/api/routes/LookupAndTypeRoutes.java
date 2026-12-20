@@ -208,12 +208,12 @@ public class LookupAndTypeRoutes implements RouteModule {
 
     private void handleListTypes(RoutingContext ctx) {
         List<DatasheetTypeDefinition> types = s.typeService != null ? s.typeService.listAllTypes() : List.of();
-        JsonSupport.sendJson(ctx, 200, Map.of("types", types));
+        JsonSupport.sendJsonWithEtag(ctx, 200, Map.of("types", types), "no-cache");
     }
 
     private void handleListSharedTypes(RoutingContext ctx) {
         List<DatasheetTypeDefinition> types = s.typeService != null ? s.typeService.listSharedTypes() : List.of();
-        JsonSupport.sendJson(ctx, 200, Map.of("cellId", s.config.cellId(), "types", types));
+        JsonSupport.sendJsonWithEtag(ctx, 200, Map.of("cellId", s.config.cellId(), "types", types), "no-cache");
     }
 
     private void handleGetType(RoutingContext ctx) {
@@ -227,7 +227,7 @@ public class LookupAndTypeRoutes implements RouteModule {
             JsonSupport.sendError(ctx, 404, "Unknown datasheet type: " + name);
             return;
         }
-        JsonSupport.sendJson(ctx, 200, Map.of("type", def.get()));
+        JsonSupport.sendJsonWithEtag(ctx, 200, Map.of("type", def.get()), "no-cache");
     }
 
     private void handleRegisterType(RoutingContext ctx) {

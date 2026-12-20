@@ -133,7 +133,17 @@ public class LocalCellContext implements CellContext {
 
     @Override
     public CellResponse callEndpoint(String method, String cellUri, Map<String, String> queryParams, Object payload) {
-        return peerClient.callEndpoint(method, cellUri, queryParams, payload, activeTransactionId);
+        return peerClient.callEndpoint(method, cellUri, queryParams, null, payload, activeTransactionId);
+    }
+
+    @Override
+    public CellResponse callEndpoint(
+            String method,
+            String cellUri,
+            Map<String, String> queryParams,
+            Map<String, String> headers,
+            Object payload) {
+        return peerClient.callEndpoint(method, cellUri, queryParams, headers, payload, activeTransactionId);
     }
 
     @Override

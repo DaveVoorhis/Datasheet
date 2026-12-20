@@ -10,6 +10,7 @@ import org.reldb.datasheet.cell.engine.execution.GuardedMutationService;
 import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
 import org.reldb.datasheet.cell.engine.iam.IamContext;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
+import org.reldb.datasheet.cell.engine.util.HttpEtagCache;
 import org.reldb.datasheet.cell.engine.util.UrlPathSupport;
 import org.reldb.datasheet.cell.sdk.CellContext;
 import org.reldb.datasheet.cell.sdk.CellUri;
@@ -83,6 +84,7 @@ public class DatasheetTypeService implements AutoCloseable {
     private volatile List<DatasheetTypeDefinition> discoveredTypesCache = List.of();
     private volatile long discoveredTypesCachedAtNanos = 0L;
 
+    private final HttpEtagCache etagCache = new HttpEtagCache(128, 1024 * 1024);
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
             .build();
@@ -979,7 +981,7 @@ public class DatasheetTypeService implements AutoCloseable {
                     def.name() + " exceeds max length of " + def.maxLength() + " character(s)");
         }
         if (def.pattern() != null && !def.pattern().isBlank()) {
-            Pattern compiled = compiledPatterns.computeIfAbsent(def.name(), k -> compilePatternOrNull(def.pattern()));
+            Pattern compiled = compiledPatterns.computeIfAbsent(def.name(), _ -> compilePatternOrNull(def.pattern()));
             if (compiled == null || !compiled.matcher(str).matches()) {
                 return DatasheetTypeResponse.invalid(
                         "Value '" + value + "' does not match " + def.name() + " pattern");
@@ -1134,17 +1136,45 @@ public class DatasheetTypeService implements AutoCloseable {
     private JsonNode getJson(String url, boolean sendAuth) {
         try {
             UrlPathSupport.assertSafeOutboundUrl(url);
+            String token = sendAuth ? IamContext.currentBearerToken() : null;
+            String authHash = (token != null && !token.isBlank()) ? HttpEtagCache.sha256Short(token) : "anon";
+            String cacheKey = url + "|" + authHash;
+            HttpEtagCache.CachedEntry cached = etagCache.get(cacheKey);
             HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(url))
                     .timeout(Duration.ofSeconds(10))
                     .header("Accept", "application/json")
                     .GET();
-            if (sendAuth) {
-                applyAuth(req);
+            if (sendAuth && token != null && !token.isBlank()) {
+                req.header("Authorization", "Bearer " + token);
+            }
+            if (cached != null) {
+                req.header("If-None-Match", cached.etag());
             }
             HttpResponse<String> resp = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() == 304) {
+                if (cached != null) {
+                    String refreshedEtag = resp.headers().firstValue("ETag").orElse(cached.etag());
+                    if (!HttpEtagCache.isNoStore(resp.headers())) {
+                        etagCache.put(cacheKey, refreshedEtag, cached.body(), cached.headers());
+                    }
+                    return mapper.readTree(cached.body());
+                }
+                HttpRequest.Builder retryReq = HttpRequest.newBuilder(URI.create(url))
+                        .timeout(Duration.ofSeconds(10))
+                        .header("Accept", "application/json")
+                        .GET();
+                if (sendAuth && token != null && !token.isBlank()) {
+                    retryReq.header("Authorization", "Bearer " + token);
+                }
+                resp = httpClient.send(retryReq.build(), HttpResponse.BodyHandlers.ofString());
+                if (resp.statusCode() == 304) {
+                    throw new IllegalStateException("Peer Cell returned 304 Not Modified without cached representation: " + url);
+                }
+            }
             if (resp.statusCode() >= 400) {
                 throw new IllegalStateException("Peer Cell returned HTTP " + resp.statusCode() + ": " + resp.body());
             }
+            etagCache.putIfNotNoStore(cacheKey, resp.headers(), resp.body());
             return mapper.readTree(resp.body());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

@@ -18,6 +18,7 @@ import org.reldb.datasheet.cell.sdk.TableMetadata;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.reldb.datasheet.cell.engine.api.HttpEtagSupport;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.api.RouterSupport;
 
@@ -320,7 +321,7 @@ public class RestDatasourceRoutes implements RouteModule {
         try {
             s.iamService.requireTablePermission("rest:" + RestDatasourceCatalog.normalizeId(id), resource, "read");
             TableMetadata meta = s.enrichSchema(s.restDataService.inspectResource(id, resource));
-            JsonSupport.sendJson(ctx, 200, meta);
+            JsonSupport.sendJsonWithEtag(ctx, 200, meta, "no-cache");
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
@@ -383,9 +384,10 @@ public class RestDatasourceRoutes implements RouteModule {
             Map<String, String> pathParams = RouterSupport.toStringMap((Map<String, Object>) reqBody.get("pathParams"));
             @SuppressWarnings("unchecked")
             Map<String, String> queryParams = RouterSupport.toStringMap((Map<String, Object>) reqBody.get("queryParams"));
+            Map<String, String> headers = collectForwardHeaders(ctx, reqBody);
             Object payload = reqBody.containsKey("body") ? reqBody.get("body") : reqBody.get("payload");
-            CellResponse response = s.restDataService.invokeAction(id, resource, action, pathParams, queryParams, payload, txId);
-            JsonSupport.sendJson(ctx, response.statusCode(), response);
+            CellResponse response = s.restDataService.invokeAction(id, resource, action, pathParams, queryParams, headers, payload, txId);
+            RouterSupport.sendCellResponseEnvelope(ctx, response);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
@@ -406,7 +408,7 @@ public class RestDatasourceRoutes implements RouteModule {
                     .orElseThrow(() -> new IllegalArgumentException(
                             "REST operation '" + operation + "' not found on rest:" + normId));
             String displayBaseUrl = s.restCatalog.resolveDisplayBaseUrl(cfg.baseUrl());
-            JsonSupport.sendJson(ctx, 200, EndpointFormGenerator.describeRestOperation(cfg, displayBaseUrl, op));
+            JsonSupport.sendJsonWithEtag(ctx, 200, EndpointFormGenerator.describeRestOperation(cfg, displayBaseUrl, op), "no-cache");
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
@@ -439,9 +441,10 @@ public class RestDatasourceRoutes implements RouteModule {
             Map<String, String> pathParams = RouterSupport.toStringMap((Map<String, Object>) reqBody.get("pathParams"));
             @SuppressWarnings("unchecked")
             Map<String, String> queryParams = RouterSupport.toStringMap((Map<String, Object>) reqBody.get("queryParams"));
+            Map<String, String> headers = collectForwardHeaders(ctx, reqBody);
             Object payload = reqBody.containsKey("body") ? reqBody.get("body") : reqBody.get("payload");
-            CellResponse response = s.restDataService.invokeOperation(id, operation, pathParams, queryParams, payload, txId);
-            JsonSupport.sendJson(ctx, response.statusCode(), response);
+            CellResponse response = s.restDataService.invokeOperation(id, operation, pathParams, queryParams, headers, payload, txId);
+            RouterSupport.sendCellResponseEnvelope(ctx, response);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
@@ -461,9 +464,10 @@ public class RestDatasourceRoutes implements RouteModule {
             String path = String.valueOf(reqBody.getOrDefault("path", "/"));
             @SuppressWarnings("unchecked")
             Map<String, String> queryParams = RouterSupport.toStringMap((Map<String, Object>) reqBody.get("queryParams"));
+            Map<String, String> headers = collectForwardHeaders(ctx, reqBody);
             Object payload = reqBody.containsKey("body") ? reqBody.get("body") : reqBody.get("payload");
-            CellResponse response = s.restDataService.rawRequest(id, method, path, queryParams, payload, txId);
-            JsonSupport.sendJson(ctx, response.statusCode(), response);
+            CellResponse response = s.restDataService.rawRequest(id, method, path, queryParams, headers, payload, txId);
+            RouterSupport.sendCellResponseEnvelope(ctx, response);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
@@ -471,5 +475,22 @@ public class RestDatasourceRoutes implements RouteModule {
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 502, e.getMessage());
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, String> collectForwardHeaders(RoutingContext ctx, Map<String, Object> reqBody) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        if (reqBody != null && reqBody.get("headers") instanceof Map<?, ?> rawMap) {
+            headers.putAll(RouterSupport.toStringMap((Map<String, Object>) rawMap));
+        }
+        for (String name : List.of("If-None-Match", "If-Match")) {
+            if (HttpEtagSupport.firstHeaderIgnoreCase(headers, name) == null) {
+                List<String> values = ctx.request().headers().getAll(name);
+                if (values != null && !values.isEmpty()) {
+                    headers.put(name, String.join(", ", values));
+                }
+            }
+        }
+        return headers;
     }
 }

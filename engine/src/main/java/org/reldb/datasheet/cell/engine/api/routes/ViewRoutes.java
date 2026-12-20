@@ -18,6 +18,7 @@ import org.reldb.datasheet.cell.sdk.TableMetadata;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.reldb.datasheet.cell.engine.api.HttpEtagSupport;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.api.RouterSupport;
 
@@ -125,8 +126,9 @@ public class ViewRoutes implements RouteModule {
             DerivedDatasourceConfig saved = s.derivedDataService.createOrUpdate(cfg, refresh, paramValues);
             s.datasheetManager.clearRenameRecord("VIEW", saved.id());
             s.datasheetManager.persistActive();
-            Map<String, Object> out = new LinkedHashMap<>(
-                    DerivedDatasourceCatalog.summaryMap(s.derivedCatalog.findEntry(saved.id()).orElseThrow()));
+            Map<String, Object> summary = DerivedDatasourceCatalog.summaryMap(s.derivedCatalog.findEntry(saved.id()).orElseThrow());
+            ctx.response().putHeader("ETag", HttpEtagSupport.strongEtagForJson(summary));
+            Map<String, Object> out = new LinkedHashMap<>(summary);
             out.put("status", "created");
             JsonSupport.sendJson(ctx, 201, out);
         } catch (SecurityException e) {
@@ -142,7 +144,7 @@ public class ViewRoutes implements RouteModule {
         String id = ctx.pathParam("id");
         s.derivedCatalog.findEntry(id)
                 .ifPresentOrElse(
-                        entry -> JsonSupport.sendJson(ctx, 200, DerivedDatasourceCatalog.summaryMap(entry)),
+                        entry -> JsonSupport.sendJsonWithEtag(ctx, 200, DerivedDatasourceCatalog.summaryMap(entry), "no-cache"),
                         () -> s.sendMissingOrRenamedError(ctx, "VIEW", id, 404, "View not found: " + id));
     }
 
@@ -150,7 +152,18 @@ public class ViewRoutes implements RouteModule {
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireAdmin();
-            DerivedDatasourceConfig existing = s.derivedCatalog.get(id);
+            java.util.Optional<DerivedDatasourceCatalog.Entry> existingEntryOpt = s.derivedCatalog.findEntry(id);
+            if (HttpEtagSupport.hasIfMatch(ctx)) {
+                String currentEtag = existingEntryOpt
+                        .map(e -> HttpEtagSupport.strongEtagForJson(DerivedDatasourceCatalog.summaryMap(e)))
+                        .orElse(null);
+                if (HttpEtagSupport.sendPreconditionFailedIfMismatch(ctx, currentEtag, "view '" + id + "'")) {
+                    return;
+                }
+            }
+            DerivedDatasourceConfig existing = existingEntryOpt
+                    .map(DerivedDatasourceCatalog.Entry::config)
+                    .orElseGet(() -> s.derivedCatalog.get(id));
             JsonNode body = JsonSupport.readBodyTree(ctx);
 
             DerivedDatasourceConfig.DerivationKind kind = body.has("kind") && !body.get("kind").isNull() && !body.get("kind").asText().isBlank()
@@ -219,8 +232,9 @@ public class ViewRoutes implements RouteModule {
             }
             s.datasheetManager.persistActive();
 
-            Map<String, Object> out = new LinkedHashMap<>(
-                    DerivedDatasourceCatalog.summaryMap(s.derivedCatalog.findEntry(updated.id()).orElseThrow()));
+            Map<String, Object> summary = DerivedDatasourceCatalog.summaryMap(s.derivedCatalog.findEntry(updated.id()).orElseThrow());
+            ctx.response().putHeader("ETag", HttpEtagSupport.strongEtagForJson(summary));
+            Map<String, Object> out = new LinkedHashMap<>(summary);
             out.put("status", "updated");
             JsonSupport.sendJson(ctx, 200, out);
         } catch (SecurityException e) {
@@ -237,6 +251,14 @@ public class ViewRoutes implements RouteModule {
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireAdmin();
+            if (HttpEtagSupport.hasIfMatch(ctx)) {
+                String currentEtag = s.derivedCatalog.findEntry(id)
+                        .map(e -> HttpEtagSupport.strongEtagForJson(DerivedDatasourceCatalog.summaryMap(e)))
+                        .orElse(null);
+                if (HttpEtagSupport.sendPreconditionFailedIfMismatch(ctx, currentEtag, "view '" + id + "'")) {
+                    return;
+                }
+            }
             if (!s.derivedDataService.delete(id)) {
                 s.sendMissingOrRenamedError(ctx, "VIEW", id, 404, "View not found: " + id);
                 return;
@@ -332,7 +354,7 @@ public class ViewRoutes implements RouteModule {
         try {
             s.iamService.requireTablePermission(DerivedDatasourceConfig.DATASOURCE_ID, id, "read");
             TableMetadata meta = s.enrichSchema(s.derivedDataService.inspectTable(id, RouterSupport.extractViewParamValues(ctx)));
-            JsonSupport.sendJson(ctx, 200, meta);
+            JsonSupport.sendJsonWithEtag(ctx, 200, meta, "no-cache");
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {

@@ -246,7 +246,7 @@ public class LogicAndGitRoutes implements RouteModule {
                 return;
             }
             s.iamService.requireTablePermission("git:" + repo, table, "read");
-            JsonSupport.sendJson(ctx, 200, s.enrichSchema(GitGridSchemas.schemaFor(repo, table)));
+            JsonSupport.sendJsonWithEtag(ctx, 200, s.enrichSchema(GitGridSchemas.schemaFor(repo, table)), "no-cache");
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
@@ -364,7 +364,7 @@ public class LogicAndGitRoutes implements RouteModule {
         for (PluginHook hook : s.hookRegistry.listAll()) {
             if (hook.gitRepo() != null && hook.gitRepo().equalsIgnoreCase(repo)) {
                 String rt = (hook.runtime() == null || hook.runtime().isBlank()) ? "jvm-inprocess" : hook.runtime();
-                hooksByRuntime.computeIfAbsent(rt, k -> new ArrayList<>()).add(hook);
+                hooksByRuntime.computeIfAbsent(rt, _ -> new ArrayList<>()).add(hook);
             }
         }
         List<String> updatedHookIds = new ArrayList<>();

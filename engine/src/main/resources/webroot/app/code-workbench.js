@@ -29,6 +29,7 @@ const wbState = {
     searchTimer: null,
     currentPath: null,
     currentSha256: null,
+    currentEtag: null,
     originalContent: "",
     currentLang: "",
     currentReadOnly: false,
@@ -760,6 +761,7 @@ async function openFileInWorkbench(relPath, { line = null, column = null, search
     wbState.bufferTarget = null;
     wbState.currentPath = data.path || relPath;
     wbState.currentSha256 = data.sha256 || null;
+    wbState.currentEtag = res.etag || (data.sha256 ? `"${String(data.sha256).toLowerCase()}"` : null);
     wbState.originalContent = typeof data.content === "string" ? data.content : "";
     wbState.currentLang = data.language || langFromPath(wbState.currentPath);
     wbState.currentReadOnly = Boolean(data.readOnly);
@@ -911,19 +913,24 @@ export async function saveCurrentCodeFile({ force = false } = {}) {
         content,
         autoBuild: true
     };
-    if (!force && wbState.currentSha256) {
+    const reqHeaders = {};
+    if (!force && wbState.currentEtag) {
+        reqHeaders["If-Match"] = wbState.currentEtag;
+    } else if (!force && wbState.currentSha256) {
         body.expectedSha256 = wbState.currentSha256;
     }
     const res = await apiJson(`/api/v1/code/files/${encodeFilePath(wbState.currentPath)}`, {
         method: "PUT",
+        headers: reqHeaders,
         body: JSON.stringify(body),
         actionLabel: `Save ${wbState.currentPath}`,
         isMutation: true,
         skipDisconnectModal: true
     });
-    if (res.status === 409) {
+    if (res.status === 409 || res.status === 412) {
         wbState.externalConflict = {
             diskSha256: res.data?.diskSha256 || null,
+            diskEtag: res.etag || res.data?.currentEtag || (res.data?.diskSha256 ? `"${String(res.data.diskSha256).toLowerCase()}"` : null),
             diskContent: typeof res.data?.diskContent === "string" ? res.data.diskContent : "",
             reason: res.data?.error || "File changed on disk before save."
         };
@@ -935,6 +942,7 @@ export async function saveCurrentCodeFile({ force = false } = {}) {
         return false;
     }
     wbState.currentSha256 = res.data?.sha256 || wbState.currentSha256;
+    wbState.currentEtag = res.etag || (wbState.currentSha256 ? `"${String(wbState.currentSha256).toLowerCase()}"` : null);
     wbState.originalContent = content;
     wbState.dirty = false;
     wbState.externalConflict = null;
@@ -975,6 +983,7 @@ async function deleteCurrentCodeFile() {
     }
     wbState.currentPath = null;
     wbState.currentSha256 = null;
+    wbState.currentEtag = null;
     wbState.originalContent = "";
     wbState.dirty = false;
     wbState.externalConflict = null;
@@ -1258,6 +1267,7 @@ export async function openGitFileInWorkbench(repoName, filePath, opts = {}) {
     wbState.bufferTarget = null;
     wbState.currentPath = null;
     wbState.currentSha256 = null;
+    wbState.currentEtag = null;
     wbState.gitTarget = {
         repo: repoName,
         path: filePath,
@@ -1314,6 +1324,7 @@ export async function openCodeBufferInWorkbench(opts = {}) {
     wbState.gitTarget = null;
     wbState.currentPath = null;
     wbState.currentSha256 = null;
+    wbState.currentEtag = null;
     wbState.bufferTarget = {
         title: opts.title || "Editor",
         language: opts.language || "plain",
@@ -1470,19 +1481,27 @@ async function processCodeStreamRefresh(evtType, changedPath) {
     if (!isCodeWorkbenchOpen()) return;
     if (evtType === "CODE_FILE_CHANGED" && wbState.currentPath) {
         if (!changedPath || changedPath === wbState.currentPath) {
+            const reqHeaders = wbState.currentEtag ? { "If-None-Match": wbState.currentEtag } : {};
             const res = await apiJson(`/api/v1/code/files/${encodeFilePath(wbState.currentPath)}`, {
+                headers: reqHeaders,
                 isMutation: false,
                 skipDisconnectModal: true
             });
+            if (res.notModified) {
+                return;
+            }
             if (res.ok && res.data && res.data.sha256 && res.data.sha256 !== wbState.currentSha256) {
+                const nextEtag = res.etag || `"${String(res.data.sha256).toLowerCase()}"`;
                 if (!wbState.dirty) {
                     wbState.currentSha256 = res.data.sha256;
+                    wbState.currentEtag = nextEtag;
                     wbState.originalContent = typeof res.data.content === "string" ? res.data.content : "";
                     setEditorValue(wbState.originalContent, { preserveHistory: true });
                     applyDiagnosticsToEditor();
                 } else {
                     wbState.externalConflict = {
                         diskSha256: res.data.sha256,
+                        diskEtag: nextEtag,
                         diskContent: typeof res.data.content === "string" ? res.data.content : "",
                         reason: "This file changed on disk outside the editor while you have unsaved edits."
                     };
@@ -1613,6 +1632,7 @@ export function wireCodeWorkbenchEvents() {
         const c = wbState.externalConflict;
         if (!c) return;
         wbState.currentSha256 = c.diskSha256;
+        wbState.currentEtag = c.diskEtag || (c.diskSha256 ? `"${String(c.diskSha256).toLowerCase()}"` : null);
         wbState.originalContent = c.diskContent;
         wbState.dirty = false;
         wbState.externalConflict = null;

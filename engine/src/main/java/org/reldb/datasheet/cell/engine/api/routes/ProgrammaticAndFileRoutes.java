@@ -18,7 +18,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.reldb.datasheet.cell.engine.api.HttpEtagSupport;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
+import org.reldb.datasheet.cell.engine.api.PreconditionFailedException;
 import org.reldb.datasheet.cell.engine.api.RouterSupport;
 
 /**
@@ -227,7 +229,7 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
         try {
             s.iamService.requireTablePermission(normDs, table, "read");
             TableMetadata meta = s.enrichSchema(s.programmaticDataService.inspectTable(id, table));
-            JsonSupport.sendJson(ctx, 200, meta);
+            JsonSupport.sendJsonWithEtag(ctx, 200, meta, "no-cache");
         } catch (IllegalArgumentException e) {
             s.sendMissingOrRenamedError(ctx, "PROGRAMMATIC", id, 404, e.getMessage());
         } catch (Exception e) {
@@ -619,7 +621,16 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
             List<String> tables = s.fileDataService.listTables(id);
             String table = tables.isEmpty() ? id : tables.getFirst();
             s.iamService.requireTablePermission(normDs, table, "read");
-            JsonSupport.sendJson(ctx, 200, s.fileDataService.readRawText(id));
+            Map<String, Object> data = s.fileDataService.readRawText(id);
+            String etag = HttpEtagSupport.strongEtagFromBytes(
+                    String.valueOf(data.getOrDefault("content", "")).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            if (HttpEtagSupport.sendNotModifiedIfMatches(ctx, etag, "no-cache")) {
+                return;
+            }
+            ctx.response()
+                    .putHeader("ETag", etag)
+                    .putHeader("Cache-Control", "no-cache");
+            JsonSupport.sendJson(ctx, 200, data);
         } catch (IllegalArgumentException e) {
             s.sendMissingOrRenamedError(ctx, "FILE", id, s.fileCatalog != null && s.fileCatalog.contains(id) ? 400 : 404, e.getMessage());
         } catch (Exception e) {
@@ -638,9 +649,18 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
             String content = body.has("content") && !body.get("content").isNull()
                     ? body.get("content").asText()
                     : "";
-            Map<String, Object> result = s.fileDataService.writeRawText(id, content);
+            List<String> ifMatchHeaders = ctx.request().headers().getAll("If-Match");
+            Map<String, Object> result = s.fileDataService.writeRawTextWithPrecondition(id, content, ifMatchHeaders);
             s.eventBus.publish("ROW_UPDATED", normDs, table);
+            Object newEtag = result.get("etag");
+            if (newEtag != null) {
+                ctx.response().putHeader("ETag", String.valueOf(newEtag));
+            }
+            ctx.response().putHeader("Cache-Control", "no-cache");
             JsonSupport.sendJson(ctx, 200, result);
+        } catch (PreconditionFailedException e) {
+            HttpEtagSupport.sendPreconditionFailed(
+                    ctx, e.getStatusCode(), e.getCurrentEtag(), e.getMessage(), e.getDetails());
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
@@ -676,7 +696,7 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
         try {
             s.iamService.requireTablePermission(normDs, table, "read");
             TableMetadata meta = s.enrichSchema(s.fileDataService.inspectTable(id, table));
-            JsonSupport.sendJson(ctx, 200, meta);
+            JsonSupport.sendJsonWithEtag(ctx, 200, meta, "no-cache");
         } catch (IllegalArgumentException e) {
             s.sendMissingOrRenamedError(ctx, "FILE", id, 404, e.getMessage());
         } catch (Exception e) {

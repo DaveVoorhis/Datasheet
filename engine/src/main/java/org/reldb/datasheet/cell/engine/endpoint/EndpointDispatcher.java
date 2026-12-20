@@ -2,6 +2,8 @@ package org.reldb.datasheet.cell.engine.endpoint;
 
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
+import org.reldb.datasheet.cell.engine.api.HttpEtagSupport;
+import org.reldb.datasheet.cell.engine.api.PreconditionFailedException;
 import org.reldb.datasheet.cell.engine.execution.GuardedMutationService;
 import org.reldb.datasheet.cell.engine.execution.LogicExecutor;
 import org.reldb.datasheet.cell.engine.iam.IamService;
@@ -66,11 +68,28 @@ public class EndpointDispatcher {
                 .transactionId(txId)
                 .build();
 
-        return switch (def.handlerKind()) {
+        EndpointResponse resp = switch (def.handlerKind()) {
             case PLUGIN -> dispatchPlugin(def, request);
             case SQL -> sqlTemplateExecutor.execute(def, request);
             case TABLE_RESOURCE -> dispatchTableResource(def, request);
         };
+        if (def.handlerKind() == EndpointDefinition.HandlerKind.PLUGIN
+                && resp.getStatusCode() == 200
+                && ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method))
+                && resp.getEtag() != null
+                && HttpEtagSupport.matchesIfNoneMatch(request.getHeaders(), resp.getEtag())) {
+            EndpointResponse notMod = EndpointResponse.notModified(resp.getEtag());
+            String cacheControl = resp.header("Cache-Control");
+            if (cacheControl != null && !cacheControl.isBlank()) {
+                notMod = notMod.withHeader("Cache-Control", cacheControl);
+            }
+            String vary = resp.header("Vary");
+            if (vary != null && !vary.isBlank()) {
+                notMod = notMod.withHeader("Vary", vary);
+            }
+            return notMod;
+        }
+        return resp;
     }
 
     private EndpointResponse dispatchPlugin(EndpointDefinition def, EndpointRequest request) {
@@ -97,9 +116,16 @@ public class EndpointDispatcher {
             return switch (verb) {
                 case "GET" -> {
                     if (pk != null) {
-                        Optional<Map<String, Object>> row = provider.findByPrimaryKey(canonicalDsId, table, pk);
-                        yield row.map(EndpointResponse::ok)
-                                .orElseGet(() -> EndpointResponse.error(404, "Row not found: " + pk));
+                        Optional<Map<String, Object>> rowOpt = provider.findByPrimaryKey(canonicalDsId, table, pk);
+                        if (rowOpt.isEmpty()) {
+                            yield EndpointResponse.error(404, "Row not found: " + pk);
+                        }
+                        Map<String, Object> row = rowOpt.get();
+                        String etag = HttpEtagSupport.strongEtagForJson(row);
+                        if (HttpEtagSupport.matchesIfNoneMatch(request.getHeaders(), etag)) {
+                            yield EndpointResponse.notModified(etag).withHeader("Cache-Control", "no-cache");
+                        }
+                        yield EndpointResponse.ok(row).withEtag(etag).withHeader("Cache-Control", "no-cache");
                     }
                     int limit = parseInt(request.queryParam("limit"), 100);
                     int offset = parseInt(request.queryParam("offset"), 0);
@@ -118,7 +144,11 @@ public class EndpointDispatcher {
                     if (qr.getPageInfo() != null) {
                         out.put("pageInfo", qr.getPageInfo());
                     }
-                    yield EndpointResponse.ok(out);
+                    String etag = HttpEtagSupport.strongEtagForJson(out);
+                    if (HttpEtagSupport.matchesIfNoneMatch(request.getHeaders(), etag)) {
+                        yield EndpointResponse.notModified(etag).withHeader("Cache-Control", "no-cache");
+                    }
+                    yield EndpointResponse.ok(out).withEtag(etag).withHeader("Cache-Control", "no-cache");
                 }
                 case "POST" -> {
                     Map<String, Object> values = request.bodyAsMap();
@@ -129,11 +159,22 @@ public class EndpointDispatcher {
                     Map<String, Object> out = new LinkedHashMap<>();
                     out.put("status", "APPROVED");
                     out.put("row", res.row());
-                    yield EndpointResponse.created(out);
+                    EndpointResponse created = EndpointResponse.created(out);
+                    yield res.row() != null ? created.withEtag(HttpEtagSupport.strongEtagForJson(res.row())) : created;
                 }
                 case "PUT", "PATCH" -> {
                     if (pk == null) {
                         yield EndpointResponse.error(400, verb + " TABLE_RESOURCE requires a path parameter such as :id or :pk");
+                    }
+                    if (HttpEtagSupport.hasIfMatch(request.getHeaders())) {
+                        String currentEtag = provider.findByPrimaryKey(canonicalDsId, table, pk)
+                                .map(HttpEtagSupport::strongEtagForJson)
+                                .orElse(null);
+                        if (!HttpEtagSupport.matchesIfMatch(request.getHeaders(), currentEtag)) {
+                            EndpointResponse failed = EndpointResponse.preconditionFailed(
+                                    "Precondition failed (If-Match mismatch) for row: " + pk);
+                            yield currentEtag != null ? failed.withEtag(currentEtag) : failed;
+                        }
                     }
                     Map<String, Object> updates = request.bodyAsMap();
                     var res = mutationService.updateRow(canonicalDsId, table, pk, updates, verb, request.getTransactionId());
@@ -147,11 +188,22 @@ public class EndpointDispatcher {
                     out.put("status", "APPROVED");
                     out.put("updated", res.affected());
                     out.put("row", res.row());
-                    yield EndpointResponse.ok(out);
+                    EndpointResponse ok = EndpointResponse.ok(out);
+                    yield res.row() != null ? ok.withEtag(HttpEtagSupport.strongEtagForJson(res.row())) : ok;
                 }
                 case "DELETE" -> {
                     if (pk == null) {
                         yield EndpointResponse.error(400, "DELETE TABLE_RESOURCE requires a path parameter such as :id or :pk");
+                    }
+                    if (HttpEtagSupport.hasIfMatch(request.getHeaders())) {
+                        String currentEtag = provider.findByPrimaryKey(canonicalDsId, table, pk)
+                                .map(HttpEtagSupport::strongEtagForJson)
+                                .orElse(null);
+                        if (!HttpEtagSupport.matchesIfMatch(request.getHeaders(), currentEtag)) {
+                            EndpointResponse failed = EndpointResponse.preconditionFailed(
+                                    "Precondition failed (If-Match mismatch) for row: " + pk);
+                            yield currentEtag != null ? failed.withEtag(currentEtag) : failed;
+                        }
                     }
                     var res = mutationService.deleteRow(canonicalDsId, table, pk, request.getTransactionId());
                     if (res.notFound()) {
@@ -164,6 +216,16 @@ public class EndpointDispatcher {
                 }
                 default -> EndpointResponse.error(405, "Unsupported method for TABLE_RESOURCE: " + verb);
             };
+        } catch (PreconditionFailedException pfe) {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("error", pfe.getMessage());
+            body.put("status", pfe.getStatusCode());
+            body.put("code", "PRECONDITION_FAILED");
+            if (pfe.getCurrentEtag() != null) {
+                body.put("currentEtag", pfe.getCurrentEtag());
+            }
+            EndpointResponse resp = EndpointResponse.status(pfe.getStatusCode(), body);
+            return pfe.getCurrentEtag() != null ? resp.withEtag(pfe.getCurrentEtag()) : resp;
         } catch (SecurityException e) {
             return EndpointResponse.error(403, e.getMessage());
         } catch (IllegalArgumentException e) {

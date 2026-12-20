@@ -313,10 +313,10 @@ public class SqlDatasourceRoutes implements RouteModule {
                 out.put("allTables", allTables);
                 out.put("autoIncludeTables", cfg.effectiveAutoIncludeTables());
                 out.put("includedTables", cfg.includedTables());
-                JsonSupport.sendJson(ctx, 200, out);
+                JsonSupport.sendJsonWithEtag(ctx, 200, out, "no-cache", "Authorization");
                 return;
             }
-            JsonSupport.sendJson(ctx, 200, Map.of("datasourceId", id, "tables", tables));
+            JsonSupport.sendJsonWithEtag(ctx, 200, Map.of("datasourceId", id, "tables", tables), "no-cache", "Authorization");
         } catch (IllegalArgumentException e) {
             s.sendMissingOrRenamedError(ctx, "SQL", id, 404, e.getMessage());
         } catch (Exception e) {
@@ -458,7 +458,7 @@ public class SqlDatasourceRoutes implements RouteModule {
         s.iamService.requireTablePermission(id, table, "read");
         try {
             TableMetadata metadata = s.enrichSchema(s.introspector.inspectTable(id, table));
-            JsonSupport.sendJson(ctx, 200, metadata);
+            JsonSupport.sendJsonWithEtag(ctx, 200, metadata, "no-cache");
         } catch (IllegalArgumentException e) {
             s.sendMissingOrRenamedError(ctx, "SQL", id, 404, e.getMessage());
         } catch (Exception e) {

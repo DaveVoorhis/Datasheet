@@ -5,13 +5,16 @@ import com.fasterxml.jackson.databind.JsonNode;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.cell.engine.api.HttpEtagSupport;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
+import org.reldb.datasheet.cell.engine.api.PreconditionFailedException;
 import org.reldb.datasheet.cell.engine.catalog.PageCursor;
 import org.reldb.datasheet.cell.engine.config.EnvPlaceholderResolver;
 import org.reldb.datasheet.cell.engine.endpoint.PathTemplateMatcher;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.engine.execution.PluginHook;
 import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
+import org.reldb.datasheet.cell.engine.util.HttpEtagCache;
 import org.reldb.datasheet.cell.engine.util.InMemoryGridQueryEngine;
 import org.reldb.datasheet.cell.engine.util.UrlPathSupport;
 import org.reldb.datasheet.cell.sdk.CellResponse;
@@ -58,6 +61,7 @@ public class RestDataService implements AutoCloseable {
 
     private final RestDatasourceCatalog catalog;
     private final HookRegistry hookRegistry;
+    private final HttpEtagCache etagCache = new HttpEtagCache(512, 2 * 1024 * 1024);
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
             .build();
@@ -176,7 +180,7 @@ public class RestDataService implements AutoCloseable {
             effectiveParams.put("limit", String.valueOf(boundedLimit));
         }
 
-        HttpResponse<String> response = send(cfg, "GET", mapping.listPath(), effectiveParams, null, null);
+        HttpResponse<String> response = send(cfg, "GET", mapping.listPath(), effectiveParams, null, null, null, true);
         if (response.statusCode() >= 400) {
             throw new IllegalStateException("External REST GET failed (" + response.statusCode() + "): " + response.body());
         }
@@ -262,15 +266,22 @@ public class RestDataService implements AutoCloseable {
         return null;
     }
 
+    private record RowWithEtag(Map<String, Object> row, String etag) {
+    }
+
     public Optional<Map<String, Object>> findByPrimaryKey(String restId, String resourceName, String pk) {
         return findByPrimaryKey(restId, resourceName, pk, null);
     }
 
     public Optional<Map<String, Object>> findByPrimaryKey(String restId, String resourceName, String pk, String txId) {
+        return findByPrimaryKeyWithEtag(restId, resourceName, pk, txId).map(RowWithEtag::row);
+    }
+
+    private Optional<RowWithEtag> findByPrimaryKeyWithEtag(String restId, String resourceName, String pk, String txId) {
         RestDatasourceConfig cfg = catalog.get(restId);
         RestResourceMapping mapping = requireResource(cfg, resourceName);
         String resolvedPath = resolveItemPath(mapping.itemPath(), mapping.primaryKeyField(), pk);
-        HttpResponse<String> response = send(cfg, "GET", resolvedPath, Collections.emptyMap(), null, txId);
+        HttpResponse<String> response = send(cfg, "GET", resolvedPath, Collections.emptyMap(), null, null, txId, true);
         if (response.statusCode() == 404) {
             return Optional.empty();
         }
@@ -279,12 +290,14 @@ public class RestDataService implements AutoCloseable {
             QueryResult all = listRows(restId, resourceName, Collections.emptyMap(), 1000, 0, null, null);
             return all.getRows().stream()
                     .filter(r -> pk.equals(String.valueOf(r.get(mapping.primaryKeyField()))))
-                    .findFirst();
+                    .findFirst()
+                    .map(r -> new RowWithEtag(r, null));
         }
         if (response.statusCode() >= 400) {
             throw new IllegalStateException("External REST GET item failed (" + response.statusCode() + "): " + response.body());
         }
-        return extractSingleRow(response.body(), mapping.itemPointer());
+        String etag = response.headers().firstValue("ETag").orElse(null);
+        return extractSingleRow(response.body(), mapping.itemPointer()).map(r -> new RowWithEtag(r, etag));
     }
 
     public Map<String, Object> insertRow(String restId, String resourceName, Map<String, Object> values, String txId) {
@@ -318,19 +331,31 @@ public class RestDataService implements AutoCloseable {
                 : mapping.updateMethod();
 
         Map<String, Object> payload = updates;
+        Map<String, String> conditionalHeaders = null;
         if ("PUT".equalsIgnoreCase(verb)) {
-            Optional<Map<String, Object>> existing = findByPrimaryKey(restId, resourceName, pk, txId);
+            Optional<RowWithEtag> existing = findByPrimaryKeyWithEtag(restId, resourceName, pk, txId);
             if (existing.isPresent()) {
-                Map<String, Object> merged = new LinkedHashMap<>(existing.get());
+                Map<String, Object> merged = new LinkedHashMap<>(existing.get().row());
                 merged.putAll(updates);
                 payload = merged;
+                String etag = existing.get().etag();
+                if (HttpEtagSupport.isStrongEtag(etag)) {
+                    conditionalHeaders = Map.of("If-Match", etag);
+                }
             }
         }
 
         String resolvedPath = resolveItemPath(mapping.itemPath(), mapping.primaryKeyField(), pk);
-        HttpResponse<String> response = send(cfg, verb, resolvedPath, Collections.emptyMap(), payload, txId);
+        HttpResponse<String> response = send(cfg, verb, resolvedPath, Collections.emptyMap(), conditionalHeaders, payload, txId, false);
         if (response.statusCode() == 404) {
             return 0;
+        }
+        if (response.statusCode() == 412 || response.statusCode() == 428) {
+            String respEtag = response.headers().firstValue("ETag").orElse(null);
+            throw new PreconditionFailedException(
+                    response.statusCode(),
+                    respEtag,
+                    "External REST " + verb + " precondition failed (" + response.statusCode() + "): " + response.body());
         }
         if (response.statusCode() >= 400) {
             throw new IllegalStateException("External REST " + verb + " failed ("
@@ -346,9 +371,17 @@ public class RestDataService implements AutoCloseable {
             throw new IllegalArgumentException("REST resource is read-only: " + restId + "/" + resourceName);
         }
         String resolvedPath = resolveItemPath(mapping.itemPath(), mapping.primaryKeyField(), pk);
-        HttpResponse<String> response = send(cfg, mapping.deleteMethod(), resolvedPath, Collections.emptyMap(), null, txId);
+        HttpResponse<String> response = send(cfg, mapping.deleteMethod(), resolvedPath, Collections.emptyMap(), null, null, txId, false);
         if (response.statusCode() == 404) {
             return 0;
+        }
+        if (response.statusCode() == 412 || response.statusCode() == 428) {
+            String respEtag = response.headers().firstValue("ETag").orElse(null);
+            throw new PreconditionFailedException(
+                    response.statusCode(),
+                    respEtag,
+                    "External REST " + mapping.deleteMethod() + " precondition failed ("
+                            + response.statusCode() + "): " + response.body());
         }
         if (response.statusCode() >= 400) {
             throw new IllegalStateException("External REST " + mapping.deleteMethod() + " failed ("
@@ -365,6 +398,18 @@ public class RestDataService implements AutoCloseable {
             Map<String, String> queryParams,
             Object payload,
             String txId) {
+        return invokeAction(restId, resourceName, actionName, pathParams, queryParams, null, payload, txId);
+    }
+
+    public CellResponse invokeAction(
+            String restId,
+            String resourceName,
+            String actionName,
+            Map<String, String> pathParams,
+            Map<String, String> queryParams,
+            Map<String, String> headers,
+            Object payload,
+            String txId) {
         RestDatasourceConfig cfg = catalog.get(restId);
         RestResourceMapping mapping = requireResource(cfg, resourceName);
         RestActionMapping action = mapping.actions().stream()
@@ -373,7 +418,7 @@ public class RestDataService implements AutoCloseable {
                 .orElseThrow(() -> new IllegalArgumentException(
                         "Unknown REST action '" + actionName + "' on " + restId + "/" + resourceName));
         String resolvedPath = substituteTemplate(action.pathTemplate(), pathParams);
-        return rawRequest(restId, action.method(), resolvedPath, queryParams, payload, txId);
+        return rawRequest(restId, action.method(), resolvedPath, queryParams, headers, payload, txId);
     }
 
     public Optional<RestActionMapping> findOperation(String restId, String operationName) {
@@ -403,6 +448,7 @@ public class RestDataService implements AutoCloseable {
             String operationName,
             Map<String, String> pathParams,
             Map<String, String> queryParams,
+            Map<String, String> headers,
             Object payload,
             String txId) {
         RestActionMapping action = findOperation(restId, operationName)
@@ -424,7 +470,7 @@ public class RestDataService implements AutoCloseable {
                 }
             });
         }
-        return rawRequest(restId, action.method(), resolvedPath, filteredQuery, payload, txId);
+        return rawRequest(restId, action.method(), resolvedPath, filteredQuery, headers, payload, txId);
     }
 
     public CellResponse rawRequest(
@@ -432,6 +478,7 @@ public class RestDataService implements AutoCloseable {
             String method,
             String relativePath,
             Map<String, String> queryParams,
+            Map<String, String> headers,
             Object payload,
             String txId) {
         RestDatasourceConfig cfg = catalog.get(restId);
@@ -443,12 +490,16 @@ public class RestDataService implements AutoCloseable {
                 ? "/"
                 : (relativePath.startsWith("/") ? relativePath : "/" + relativePath);
         try {
-            HttpResponse<String> response = send(cfg, upperMethod, normalizedPath, queryParams, payload, txId);
+            HttpResponse<String> response = send(cfg, upperMethod, normalizedPath, queryParams, headers, payload, txId, false);
+            Map<String, String> respHeaders = HttpEtagCache.extractSafeHeaders(response.headers());
+            if (response.statusCode() == 304) {
+                return new CellResponse(304, true, null, null, respHeaders);
+            }
             Object parsed = parseJsonOrString(response.body());
             if (response.statusCode() >= 400) {
-                return new CellResponse(response.statusCode(), false, parsed, response.body());
+                return new CellResponse(response.statusCode(), false, parsed, response.body(), respHeaders);
             }
-            return new CellResponse(response.statusCode(), true, parsed, null);
+            return new CellResponse(response.statusCode(), true, parsed, null, respHeaders);
         } catch (Exception e) {
             return CellResponse.failure(502, "External REST request failed: " + e.getMessage());
         }
@@ -510,8 +561,67 @@ public class RestDataService implements AutoCloseable {
             Map<String, String> queryParams,
             Object body,
             String txId) {
+        return send(cfg, method, path, queryParams, null, body, txId, false);
+    }
+
+    private HttpResponse<String> send(
+            RestDatasourceConfig cfg,
+            String method,
+            String path,
+            Map<String, String> queryParams,
+            Map<String, String> extraHeaders,
+            Object body,
+            String txId,
+            boolean useEtagCache) {
+        String upperMethod = (method == null || method.isBlank()) ? "GET" : method.toUpperCase(Locale.ROOT);
+        String fullUrl = buildUrl(resolveBaseUrl(cfg), path, queryParams);
+        boolean explicitIfNoneMatch = hasIfNoneMatchHeader(extraHeaders)
+                || hasIfNoneMatchHeader(cfg.defaultHeaders());
+        boolean cacheableGet = "GET".equals(upperMethod) && useEtagCache && !explicitIfNoneMatch;
+        String cacheKey = cacheableGet ? (cfg.id() + "|" + authFingerprint(cfg) + "|" + fullUrl) : null;
+        HttpEtagCache.CachedEntry cached = cacheableGet ? etagCache.get(cacheKey) : null;
+
+        HttpResponse<String> response = sendSingle(
+                cfg, upperMethod, fullUrl, extraHeaders, body, txId, cached != null ? cached.etag() : null);
+        int status = response.statusCode();
+
+        if (status == 304 && cacheableGet) {
+            if (cached != null) {
+                Map<String, String> mergedHeaders = new LinkedHashMap<>(cached.headers());
+                mergedHeaders.putAll(HttpEtagCache.extractSafeHeaders(response.headers()));
+                String refreshedEtag = HttpEtagSupport.firstHeaderIgnoreCase(mergedHeaders, "ETag");
+                if (refreshedEtag != null && !HttpEtagCache.isNoStore(response.headers())) {
+                    etagCache.put(cacheKey, refreshedEtag, cached.body(), mergedHeaders);
+                }
+                return new CachedStringResponse(response, 200, cached.body(), toHttpHeaders(mergedHeaders));
+            }
+            HttpResponse<String> retry = sendSingle(cfg, upperMethod, fullUrl, extraHeaders, body, txId, null);
+            if (retry.statusCode() == 304) {
+                throw new IllegalStateException("External REST endpoint returned 304 Not Modified with no cached representation");
+            }
+            if (retry.statusCode() >= 200 && retry.statusCode() < 300) {
+                etagCache.putIfNotNoStore(cacheKey, retry.headers(), retry.body());
+            }
+            return retry;
+        }
+
+        if (cacheableGet && status >= 200 && status < 300) {
+            etagCache.putIfNotNoStore(cacheKey, response.headers(), response.body());
+        } else if (status < 400 && isMutatingMethod(upperMethod)) {
+            etagCache.invalidateByPrefix(cfg.id() + "|");
+        }
+        return response;
+    }
+
+    private HttpResponse<String> sendSingle(
+            RestDatasourceConfig cfg,
+            String upperMethod,
+            String fullUrl,
+            Map<String, String> extraHeaders,
+            Object body,
+            String txId,
+            String cachedIfNoneMatch) {
         try {
-            String fullUrl = buildUrl(resolveBaseUrl(cfg), path, queryParams);
             URI safeUri = UrlPathSupport.assertSafeOutboundUrl(fullUrl);
             HttpRequest.Builder req = HttpRequest.newBuilder(safeUri)
                     .timeout(Duration.ofSeconds(15))
@@ -519,11 +629,22 @@ public class RestDataService implements AutoCloseable {
 
             cfg.defaultHeaders().forEach((k, v) -> req.setHeader(k, EnvPlaceholderResolver.resolve(v)));
             applyAuth(cfg, req);
+            if (extraHeaders != null) {
+                extraHeaders.forEach((k, v) -> {
+                    if (k != null && !k.isBlank() && v != null
+                            && !"host".equalsIgnoreCase(k)
+                            && !"content-length".equalsIgnoreCase(k)) {
+                        req.setHeader(k, v);
+                    }
+                });
+            }
+            if (cachedIfNoneMatch != null && !cachedIfNoneMatch.isBlank()) {
+                req.setHeader("If-None-Match", cachedIfNoneMatch);
+            }
             if (txId != null && !txId.isBlank()) {
                 req.setHeader("X-Datasheet-Tx", txId);
             }
 
-            String upperMethod = (method == null || method.isBlank()) ? "GET" : method.toUpperCase(Locale.ROOT);
             if (body != null && !"GET".equals(upperMethod) && !"HEAD".equals(upperMethod)) {
                 String json = JsonSupport.MAPPER.writeValueAsString(body);
                 req.setHeader("Content-Type", "application/json");
@@ -541,6 +662,51 @@ public class RestDataService implements AutoCloseable {
             }
             throw new IllegalStateException("External REST HTTP call failed: " + e.getMessage(), e);
         }
+    }
+
+    private static boolean hasIfNoneMatchHeader(Map<String, String> headers) {
+        String val = HttpEtagSupport.firstHeaderIgnoreCase(headers, "If-None-Match");
+        return val != null && !val.isBlank();
+    }
+
+    private static boolean isMutatingMethod(String upperMethod) {
+        return "POST".equals(upperMethod) || "PUT".equals(upperMethod)
+                || "PATCH".equals(upperMethod) || "DELETE".equals(upperMethod);
+    }
+
+    private static String authFingerprint(RestDatasourceConfig cfg) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(cfg.authType() == null ? "" : cfg.authType()).append('|');
+        sb.append(cfg.authHeader() == null ? "" : cfg.authHeader()).append('|');
+        sb.append(cfg.authToken() == null ? "" : EnvPlaceholderResolver.resolve(cfg.authToken())).append('|');
+        if (cfg.defaultHeaders() != null && !cfg.defaultHeaders().isEmpty()) {
+            cfg.defaultHeaders().entrySet().stream()
+                    .sorted(Map.Entry.comparingByKey(String.CASE_INSENSITIVE_ORDER))
+                    .forEach(e -> sb.append(e.getKey()).append('=').append(EnvPlaceholderResolver.resolve(e.getValue())).append(';'));
+        }
+        return HttpEtagCache.sha256Short(sb.toString());
+    }
+
+    private static java.net.http.HttpHeaders toHttpHeaders(Map<String, String> headers) {
+        Map<String, List<String>> multi = new LinkedHashMap<>();
+        headers.forEach((k, v) -> {
+            if (k != null && !k.isBlank() && v != null) {
+                multi.put(k, List.of(v));
+            }
+        });
+        return java.net.http.HttpHeaders.of(multi, (_, _) -> true);
+    }
+
+    private record CachedStringResponse(
+            HttpResponse<String> delegate,
+            int statusCode,
+            String body,
+            java.net.http.HttpHeaders headers) implements HttpResponse<String> {
+        @Override public HttpRequest request() { return delegate.request(); }
+        @Override public Optional<HttpResponse<String>> previousResponse() { return Optional.of(delegate); }
+        @Override public Optional<javax.net.ssl.SSLSession> sslSession() { return delegate.sslSession(); }
+        @Override public URI uri() { return delegate.uri(); }
+        @Override public HttpClient.Version version() { return delegate.version(); }
     }
 
     private static String readBoundedUtf8(InputStream in) throws IOException {

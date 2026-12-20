@@ -8,6 +8,7 @@ import org.reldb.datasheet.cell.engine.endpoint.EndpointDispatcher;
 import org.reldb.datasheet.cell.engine.iam.IamContext;
 import org.reldb.datasheet.cell.engine.rest.RestDataService;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
+import org.reldb.datasheet.cell.engine.util.HttpEtagCache;
 import org.reldb.datasheet.cell.engine.util.UrlPathSupport;
 import org.reldb.datasheet.cell.sdk.CellResponse;
 import org.reldb.datasheet.cell.sdk.CellUri;
@@ -97,6 +98,16 @@ public class PeerCellClient implements Closeable {
             Map<String, String> queryParams,
             Object payload,
             String txId) {
+        return callEndpoint(method, rawCellUri, queryParams, null, payload, txId);
+    }
+
+    public CellResponse callEndpoint(
+            String method,
+            String rawCellUri,
+            Map<String, String> queryParams,
+            Map<String, String> headers,
+            Object payload,
+            String txId) {
         CellUri uri = CellUri.parse(rawCellUri);
         String verb = (method == null || method.isBlank()) ? "GET" : method.toUpperCase(Locale.ROOT);
 
@@ -104,13 +115,14 @@ public class PeerCellClient implements Closeable {
         if (queryParams != null) {
             mergedQuery.putAll(queryParams);
         }
+        Map<String, String> safeHeaders = filterAllowedOutboundHeaders(headers);
 
         boolean isLocalCell = localCellId != null && localCellId.equalsIgnoreCase(uri.getCellId());
 
         // Direct in-process fast-path for local external REST connectors
         if (uri.isRestResourceUri() && localRestDataService != null && isLocalCell) {
             return localRestDataService.rawRequest(
-                    uri.getRestDatasourceId(), verb, uri.getRestRelativePath(), mergedQuery, payload, txId);
+                    uri.getRestDatasourceId(), verb, uri.getRestRelativePath(), mergedQuery, safeHeaders, payload, txId);
         }
 
         // Direct in-process fast-path for local hosted REST endpoints
@@ -124,11 +136,12 @@ public class PeerCellClient implements Closeable {
                 }
             }
             var epRes = localEndpointDispatcher.dispatch(
-                    verb, uri.getEndpointPath(), mergedQuery, Collections.emptyMap(), payload, rawBody, txId);
+                    verb, uri.getEndpointPath(), mergedQuery, safeHeaders, payload, rawBody, txId);
+            Map<String, String> epHeaders = epRes.getHeaders().isEmpty() ? null : epRes.getHeaders();
             if (epRes.getStatusCode() >= 400) {
-                return new CellResponse(epRes.getStatusCode(), false, epRes.getBody(), String.valueOf(epRes.getBody()));
+                return new CellResponse(epRes.getStatusCode(), false, epRes.getBody(), String.valueOf(epRes.getBody()), epHeaders);
             }
-            return new CellResponse(epRes.getStatusCode(), true, epRes.getBody(), null);
+            return new CellResponse(epRes.getStatusCode(), true, epRes.getBody(), null, epHeaders);
         }
 
         Optional<String> baseUrl = registry.resolveBaseUrl(uri.getCellId());
@@ -151,6 +164,9 @@ public class PeerCellClient implements Closeable {
                 proxyBody.put("method", verb);
                 proxyBody.put("path", uri.getRestRelativePath());
                 proxyBody.put("queryParams", mergedQuery);
+                if (!safeHeaders.isEmpty()) {
+                    proxyBody.put("headers", safeHeaders);
+                }
                 proxyBody.put("body", payload);
                 URI target = URI.create(baseUrl.get() + "/api/v1/rest/"
                         + UrlPathSupport.encodePathSegment(restDsId) + "/proxy");
@@ -163,14 +179,24 @@ public class PeerCellClient implements Closeable {
                     req.header("X-Datasheet-Tx", txId);
                 }
                 HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
+                Map<String, String> respHeaders = HttpEtagCache.extractSafeHeaders(response.headers());
                 if (response.body() != null && !response.body().isBlank()) {
                     try {
-                        return JsonSupport.MAPPER.readValue(response.body(), CellResponse.class);
+                        CellResponse parsedResp = JsonSupport.MAPPER.readValue(response.body(), CellResponse.class);
+                        if (parsedResp.headers() == null && !respHeaders.isEmpty()) {
+                            return parsedResp.withHeaders(respHeaders);
+                        }
+                        return parsedResp;
                     } catch (Exception ignored) {
                         // Fall through
                     }
                 }
-                return new CellResponse(response.statusCode(), response.statusCode() < 400, parseBody(response.body()), null);
+                return new CellResponse(
+                        response.statusCode(),
+                        response.statusCode() < 400,
+                        response.statusCode() == 304 ? null : parseBody(response.body()),
+                        null,
+                        respHeaders);
             }
 
             String targetPath;
@@ -196,6 +222,7 @@ public class PeerCellClient implements Closeable {
             HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(fullUrl))
                     .timeout(Duration.ofSeconds(15))
                     .header("Accept", "application/json");
+            safeHeaders.forEach(req::setHeader);
             applyAuth(req);
             if (txId != null && !txId.isBlank()) {
                 req.header("X-Datasheet-Tx", txId);
@@ -208,17 +235,42 @@ public class PeerCellClient implements Closeable {
             }
 
             HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
+            Map<String, String> respHeaders = HttpEtagCache.extractSafeHeaders(response.headers());
+            if (response.statusCode() == 304) {
+                return new CellResponse(304, true, null, null, respHeaders);
+            }
             Object body = parseBody(response.body());
             if (response.statusCode() >= 400) {
-                return new CellResponse(response.statusCode(), false, body, response.body());
+                return new CellResponse(response.statusCode(), false, body, response.body(), respHeaders);
             }
-            return new CellResponse(response.statusCode(), true, body, null);
+            return new CellResponse(response.statusCode(), true, body, null, respHeaders);
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
             return CellResponse.failure(502, "Peer Cell endpoint communication error: " + e.getMessage());
         }
+    }
+
+    private static Map<String, String> filterAllowedOutboundHeaders(Map<String, String> headers) {
+        if (headers == null || headers.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<String, String> out = new LinkedHashMap<>();
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            String key = entry.getKey();
+            String val = entry.getValue();
+            if (key == null || val == null || val.isBlank()) {
+                continue;
+            }
+            if ("If-None-Match".equalsIgnoreCase(key)
+                    || "If-Match".equalsIgnoreCase(key)
+                    || "Accept".equalsIgnoreCase(key)
+                    || "Cache-Control".equalsIgnoreCase(key)) {
+                out.put(key, val);
+            }
+        }
+        return out;
     }
 
     /**

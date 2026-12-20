@@ -24,6 +24,8 @@ let formValues = {};
 let touchedFields = new Set();
 /** @type {any} */
 let lastResponsePayload = null;
+/** @type {string | null} */
+let lastResponseEtag = null;
 /** @type {"json" | "table"} */
 let respViewMode = "json";
 let specFetchSeq = 0;
@@ -601,6 +603,7 @@ export function openHostedTryDrawer(endpointRow) {
     const seq = ++specFetchSeq;
     touchedFields = new Set();
     lastResponsePayload = null;
+    resetTryEtagUi();
     setRespViewMode("json");
     if (els.tryRespViewToggle) els.tryRespViewToggle.classList.add("hidden");
 
@@ -630,6 +633,7 @@ export function openRestProxyTryDrawer(restId, operation) {
     const seq = ++specFetchSeq;
     touchedFields = new Set();
     lastResponsePayload = null;
+    resetTryEtagUi();
     setRespViewMode("json");
     if (els.tryRespViewToggle) els.tryRespViewToggle.classList.add("hidden");
 
@@ -708,16 +712,21 @@ export async function sendTryRequest() {
                 }
             }
         }
+        const conditionalHeaders = buildConditionalHeaders(method);
         els.tryStatusBadge.textContent = "Sending…";
         els.tryStatusBadge.className = "status-badge";
+        const proxyReq = {
+            method,
+            path: pathPart || "/",
+            queryParams,
+            body: bodyPayload
+        };
+        if (Object.keys(conditionalHeaders).length > 0) {
+            proxyReq.headers = conditionalHeaders;
+        }
         const res = await apiJson(`/api/v1/rest/${encodeURIComponent(state.tryTarget.restId)}/proxy`, {
             method: "POST",
-            body: JSON.stringify({
-                method,
-                path: pathPart || "/",
-                queryParams,
-                body: bodyPayload
-            }),
+            body: JSON.stringify(proxyReq),
             actionLabel: `Proxy ${method} ${pathPart || "/"}`,
             retryFn: () => sendTryRequest(),
             isMutation: method !== "GET" && method !== "HEAD"
@@ -730,7 +739,18 @@ export async function sendTryRequest() {
             return;
         }
         const upstreamStatus = res.data?.statusCode ?? res.status;
-        const ok = res.data?.success ?? res.ok;
+        const ok = Boolean((res.data?.success ?? res.ok) || upstreamStatus === 304);
+        const respEtag = findHeaderIgnoreCase(res.data?.headers, "ETag") || res.etag || null;
+        setTryResponseEtag(respEtag);
+        if (upstreamStatus === 304) {
+            els.tryStatusBadge.textContent = "HTTP 304 (Not Modified)";
+            els.tryStatusBadge.className = "status-badge ok";
+            els.tryResponseBody.textContent = respEtag
+                ? `Not Modified (ETag ${respEtag} matched).`
+                : "Not Modified (cached representation is still current).";
+            updateResponseDisplay(null);
+            return;
+        }
         const payload = res.data?.body ?? res.data;
         els.tryStatusBadge.textContent = `HTTP ${upstreamStatus}`;
         els.tryStatusBadge.className = `status-badge ${ok ? "ok" : "err"}`;
@@ -741,6 +761,7 @@ export async function sendTryRequest() {
 
     const opts = {
         method,
+        headers: buildConditionalHeaders(method),
         actionLabel: `Invoke ${method} ${rawInput}`,
         retryFn: () => sendTryRequest(),
         isMutation: method !== "GET" && method !== "HEAD"
@@ -760,10 +781,63 @@ export async function sendTryRequest() {
         updateResponseDisplay(null);
         return;
     }
+    setTryResponseEtag(res.etag || null);
+    if (res.status === 304 || res.notModified) {
+        els.tryStatusBadge.textContent = "HTTP 304 (Not Modified)";
+        els.tryStatusBadge.className = "status-badge ok";
+        els.tryResponseBody.textContent = res.etag
+            ? `Not Modified (ETag ${res.etag} matched).`
+            : "Not Modified (cached representation is still current).";
+        updateResponseDisplay(null);
+        return;
+    }
     els.tryStatusBadge.textContent = `HTTP ${res.status}`;
     els.tryStatusBadge.className = `status-badge ${res.ok ? "ok" : "err"}`;
     els.tryResponseBody.textContent = JSON.stringify(res.data, null, 2);
     updateResponseDisplay(res.data);
+}
+
+function findHeaderIgnoreCase(headers, targetName) {
+    if (!headers || typeof headers !== "object") return null;
+    const lower = String(targetName).toLowerCase();
+    for (const [k, v] of Object.entries(headers)) {
+        if (k.toLowerCase() === lower) return v || null;
+    }
+    return null;
+}
+
+function buildConditionalHeaders(method) {
+    const raw = (els.tryEtagInput?.value || "").trim();
+    if (!raw) return {};
+    const upper = String(method || "GET").toUpperCase();
+    if (upper === "GET" || upper === "HEAD") {
+        return { "If-None-Match": raw };
+    }
+    if (upper === "PUT" || upper === "PATCH" || upper === "DELETE") {
+        return { "If-Match": raw };
+    }
+    return {};
+}
+
+function setTryResponseEtag(etag) {
+    lastResponseEtag = etag ? String(etag).trim() : null;
+    if (els.tryEtagBadge) {
+        if (lastResponseEtag) {
+            els.tryEtagBadge.textContent = `ETag ${lastResponseEtag}`;
+            els.tryEtagBadge.classList.remove("hidden");
+        } else {
+            els.tryEtagBadge.textContent = "";
+            els.tryEtagBadge.classList.add("hidden");
+        }
+    }
+    if (els.tryUseLastEtagBtn) {
+        els.tryUseLastEtagBtn.classList.toggle("hidden", !lastResponseEtag);
+    }
+}
+
+function resetTryEtagUi() {
+    setTryResponseEtag(null);
+    if (els.tryEtagInput) els.tryEtagInput.value = "";
 }
 
 export function wireTryDrawerEvents() {
@@ -771,6 +845,11 @@ export function wireTryDrawerEvents() {
     // Try drawer events
     els.tryCloseBtn.addEventListener("click", () => els.tryDrawer.classList.add("hidden"));
     els.trySendBtn.addEventListener("click", () => void sendTryRequest());
+    els.tryUseLastEtagBtn?.addEventListener("click", () => {
+        if (els.tryEtagInput && lastResponseEtag) {
+            els.tryEtagInput.value = lastResponseEtag;
+        }
+    });
     els.tryModeFormBtn?.addEventListener("click", () => setTryMode("form"));
     els.tryModeRawBtn?.addEventListener("click", () => setTryMode("raw"));
     els.tryRespJsonBtn?.addEventListener("click", () => setRespViewMode("json"));

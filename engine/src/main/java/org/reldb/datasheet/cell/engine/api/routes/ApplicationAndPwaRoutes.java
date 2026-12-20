@@ -38,6 +38,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import org.reldb.datasheet.cell.engine.api.HttpEtagSupport;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.api.RouterSupport;
 import org.reldb.datasheet.cell.engine.util.UrlPathSupport;
@@ -137,10 +138,11 @@ public class ApplicationAndPwaRoutes implements RouteModule {
                 ApplicationDefinition app = appOpt.get();
                 ApplicationService.ResolvedApplicationForms resolved = s.applicationService.resolveApplicationForms(app);
                 boolean includeShortcuts = isOptionallyAuthenticatedForManifest(ctx);
-                sendManifestJson(ctx, PwaSupport.buildApplicationManifest(app, resolved, true, includeShortcuts));
+                sendManifestJson(ctx, PwaSupport.buildApplicationManifest(app, resolved, true, includeShortcuts),
+                        s.iamService != null && s.iamService.isAuthEnabled());
                 return;
             }
-            sendManifestJson(ctx, PwaSupport.buildDatasheetManifest());
+            sendManifestJson(ctx, PwaSupport.buildDatasheetManifest(), false);
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, "Failed generating web app manifest: " + e.getMessage());
         }
@@ -175,7 +177,8 @@ public class ApplicationAndPwaRoutes implements RouteModule {
             boolean rootScope = s.config.standaloneAppId() != null;
             ApplicationService.ResolvedApplicationForms resolved = s.applicationService.resolveApplicationForms(app);
             boolean includeShortcuts = isOptionallyAuthenticatedForManifest(ctx);
-            sendManifestJson(ctx, PwaSupport.buildApplicationManifest(app, resolved, rootScope, includeShortcuts));
+            sendManifestJson(ctx, PwaSupport.buildApplicationManifest(app, resolved, rootScope, includeShortcuts),
+                    s.iamService != null && s.iamService.isAuthEnabled());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, "Failed generating application manifest: " + e.getMessage());
         }
@@ -207,8 +210,11 @@ public class ApplicationAndPwaRoutes implements RouteModule {
             return;
         }
         ApplicationDefinition app = appOpt.get();
-        byte[] svgBytes = null;
         String etag = "\"" + PwaSupport.iconVersionToken(app) + "-svg\"";
+        if (HttpEtagSupport.sendNotModifiedIfMatches(ctx, etag, "no-cache")) {
+            return;
+        }
+        byte[] svgBytes = null;
         if (app.hasIcon()) {
             try {
                 ApplicationIconSupport.ParsedIcon parsed = ApplicationIconSupport.parseDataUri(app.icon());
@@ -278,9 +284,12 @@ public class ApplicationAndPwaRoutes implements RouteModule {
             return;
         }
         ApplicationDefinition app = appOpt.get();
+        String etag = "\"" + PwaSupport.iconVersionToken(app) + "-" + fileName + "\"";
+        if (HttpEtagSupport.sendNotModifiedIfMatches(ctx, etag, "no-cache")) {
+            return;
+        }
         byte[] defaultBytes = RouterSupport.loadWebResourceBytes(fallbackResource);
         byte[] pngBytes = ApplicationIconSupport.rasterizeAppIconForPwa(app, size, maskable, defaultBytes);
-        String etag = "\"" + PwaSupport.iconVersionToken(app) + "-" + fileName + "\"";
         ctx.response()
                 .setStatusCode(200)
                 .putHeader("Content-Type", ApplicationIconSupport.MIME_PNG)
@@ -331,13 +340,22 @@ public class ApplicationAndPwaRoutes implements RouteModule {
         }
     }
 
-    private static void sendManifestJson(RoutingContext ctx, Map<String, Object> manifest) throws IOException {
+    private static void sendManifestJson(RoutingContext ctx, Map<String, Object> manifest, boolean varyAuth) throws IOException {
         byte[] bytes = JsonSupport.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsBytes(manifest);
-        ctx.response()
+        String etag = HttpEtagSupport.strongEtagFromBytes(bytes);
+        String[] varyHeaders = varyAuth ? new String[]{"Authorization"} : new String[0];
+        if (HttpEtagSupport.sendNotModifiedIfMatches(ctx, etag, "no-cache", varyHeaders)) {
+            return;
+        }
+        var resp = ctx.response()
                 .setStatusCode(200)
                 .putHeader("Content-Type", "application/manifest+json; charset=utf-8")
                 .putHeader("Cache-Control", "no-cache")
-                .end(Buffer.buffer(bytes));
+                .putHeader("ETag", etag);
+        if (varyAuth) {
+            HttpEtagSupport.appendVary(ctx, "Authorization");
+        }
+        resp.end(Buffer.buffer(bytes));
     }
 
     private static void sendServiceWorkerJs(RoutingContext ctx, String script, String scope) {
@@ -850,7 +868,7 @@ public class ApplicationAndPwaRoutes implements RouteModule {
         }
         String id = ctx.pathParam("id");
         s.applicationService.findApplication(id).ifPresentOrElse(
-                app -> JsonSupport.sendJson(ctx, 200, s.toApplicationSummary(app)),
+                app -> JsonSupport.sendJsonWithEtag(ctx, 200, s.toApplicationSummary(app), "no-cache"),
                 () -> JsonSupport.sendError(ctx, 404, "Application not found: " + id));
     }
 
@@ -873,7 +891,9 @@ public class ApplicationAndPwaRoutes implements RouteModule {
             if (s.eventBus != null) {
                 s.eventBus.publish("APP_SAVED", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID, saved.id());
             }
-            JsonSupport.sendJson(ctx, 201, Map.of("status", "created", "application", s.toApplicationSummary(saved)));
+            Map<String, Object> summary = s.toApplicationSummary(saved);
+            ctx.response().putHeader("ETag", HttpEtagSupport.strongEtagForJson(summary));
+            JsonSupport.sendJson(ctx, 201, Map.of("status", "created", "application", summary));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (Exception e) {
@@ -889,7 +909,16 @@ public class ApplicationAndPwaRoutes implements RouteModule {
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireAdmin();
-            ApplicationDefinition existing = s.applicationService.getApplication(id);
+            Optional<ApplicationDefinition> existingOpt = s.applicationService.findApplication(id);
+            if (HttpEtagSupport.hasIfMatch(ctx)) {
+                String currentEtag = existingOpt
+                        .map(app -> HttpEtagSupport.strongEtagForJson(s.toApplicationSummary(app)))
+                        .orElse(null);
+                if (HttpEtagSupport.sendPreconditionFailedIfMismatch(ctx, currentEtag, "application '" + id + "'")) {
+                    return;
+                }
+            }
+            ApplicationDefinition existing = existingOpt.orElseGet(() -> s.applicationService.getApplication(id));
             JsonNode body = JsonSupport.readBodyTree(ctx);
             ObjectNode merged = JsonSupport.MAPPER.valueToTree(existing);
             if (body.isObject()) {
@@ -910,7 +939,9 @@ public class ApplicationAndPwaRoutes implements RouteModule {
             if (s.eventBus != null) {
                 s.eventBus.publish("APP_SAVED", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID, saved.id());
             }
-            JsonSupport.sendJson(ctx, 200, Map.of("status", "updated", "application", s.toApplicationSummary(saved)));
+            Map<String, Object> summary = s.toApplicationSummary(saved);
+            ctx.response().putHeader("ETag", HttpEtagSupport.strongEtagForJson(summary));
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "updated", "application", summary));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
@@ -994,6 +1025,14 @@ public class ApplicationAndPwaRoutes implements RouteModule {
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireAdmin();
+            if (HttpEtagSupport.hasIfMatch(ctx)) {
+                String currentEtag = s.applicationService.findApplication(id)
+                        .map(app -> HttpEtagSupport.strongEtagForJson(s.toApplicationSummary(app)))
+                        .orElse(null);
+                if (HttpEtagSupport.sendPreconditionFailedIfMismatch(ctx, currentEtag, "application '" + id + "'")) {
+                    return;
+                }
+            }
             if (!s.applicationService.deleteApplication(id)) {
                 JsonSupport.sendError(ctx, 404, "Application not found: " + id);
                 return;
@@ -1042,6 +1081,11 @@ public class ApplicationAndPwaRoutes implements RouteModule {
                     }
                 }
                 int clamped = Math.clamp(size, 16, 1024);
+                etagSuffix = "-png-" + clamped;
+                String etag = "\"" + ApplicationIconSupport.shortHash(effectiveUri) + etagSuffix + "\"";
+                if (HttpEtagSupport.sendNotModifiedIfMatches(ctx, etag, "no-cache")) {
+                    return;
+                }
                 Optional<byte[]> pngOpt = ApplicationIconSupport.rasterizeToPng(effectiveUri, clamped);
                 if (pngOpt.isEmpty()) {
                     JsonSupport.sendError(ctx, 400,
@@ -1050,8 +1094,12 @@ public class ApplicationAndPwaRoutes implements RouteModule {
                 }
                 outBytes = pngOpt.get();
                 outMime = ApplicationIconSupport.MIME_PNG;
-                etagSuffix = "-png-" + clamped;
             } else if ("ico".equals(format)) {
+                etagSuffix = "-ico";
+                String etag = "\"" + ApplicationIconSupport.shortHash(effectiveUri) + etagSuffix + "\"";
+                if (HttpEtagSupport.sendNotModifiedIfMatches(ctx, etag, "no-cache")) {
+                    return;
+                }
                 Optional<byte[]> icoOpt = ApplicationIconSupport.rasterizeToIco(effectiveUri);
                 if (icoOpt.isEmpty()) {
                     JsonSupport.sendError(ctx, 400,
@@ -1060,11 +1108,14 @@ public class ApplicationAndPwaRoutes implements RouteModule {
                 }
                 outBytes = icoOpt.get();
                 outMime = ApplicationIconSupport.MIME_ICO;
-                etagSuffix = "-ico";
             } else {
+                etagSuffix = "";
+                String etag = "\"" + ApplicationIconSupport.shortHash(effectiveUri) + etagSuffix + "\"";
+                if (HttpEtagSupport.sendNotModifiedIfMatches(ctx, etag, "no-cache")) {
+                    return;
+                }
                 outBytes = parsed.bytes();
                 outMime = parsed.mimeType();
-                etagSuffix = "";
             }
 
             var resp = ctx.response()
@@ -1258,7 +1309,7 @@ public class ApplicationAndPwaRoutes implements RouteModule {
             out.put("types", types);
             out.put("datasheetTypes", types);
             out.put("iam", s.iamService.statusSummary(s.iamService.currentPrincipalOrDefault()));
-            JsonSupport.sendJson(ctx, 200, out);
+            JsonSupport.sendJsonWithEtag(ctx, 200, out, "no-cache", "Authorization");
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 404, e.getMessage());
         }
@@ -1383,10 +1434,10 @@ public class ApplicationAndPwaRoutes implements RouteModule {
                 .putHeader("Content-Type", "application/zip")
                 .putHeader("Content-Disposition", "attachment; filename=\"" + fileName + "\"")
                 .putHeader("X-Application-Version", version != null ? version : "")
-                .putHeader("X-Application-Version-Bumped", Boolean.toString(bumped))
-                .putHeader("Access-Control-Expose-Headers",
-                        "Content-Disposition, X-Application-Version, X-Application-Version-Bumped")
-                .end(Buffer.buffer(zipBytes));
+                .putHeader("X-Application-Version-Bumped", Boolean.toString(bumped));
+        HttpEtagSupport.appendExposeHeaders(ctx,
+                "Content-Disposition", "X-Application-Version", "X-Application-Version-Bumped", "ETag", "Mcp-Session-Id");
+        ctx.response().end(Buffer.buffer(zipBytes));
     }
 
     private void handleExportAppBundle(RoutingContext ctx) {

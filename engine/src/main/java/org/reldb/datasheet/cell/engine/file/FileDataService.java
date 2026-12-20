@@ -21,6 +21,8 @@ import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.apache.poi.ss.util.NumberToTextConverter;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.reldb.datasheet.cell.engine.api.HttpEtagSupport;
+import org.reldb.datasheet.cell.engine.api.PreconditionFailedException;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
 import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
 import org.reldb.datasheet.cell.engine.util.FileTreeSupport;
@@ -840,7 +842,10 @@ public class FileDataService {
     /**
      * Atomically replaces the plain-text content of an update-able {@code .txt} file datasource.
      */
-    public Map<String, Object> writeRawText(String dsId, String content) throws IOException {
+    public Map<String, Object> writeRawTextWithPrecondition(
+            String dsId,
+            String content,
+            java.util.Collection<String> ifMatchHeaders) throws IOException {
         FileDatasourceConfig cfg = catalog.get(dsId);
         assertWritable(cfg);
         Path path = requireExistingFile(cfg);
@@ -854,6 +859,17 @@ public class FileDataService {
         ReentrantReadWriteLock lock = lockFor(path);
         lock.writeLock().lock();
         try {
+            if (HttpEtagSupport.hasIfMatch(ifMatchHeaders)) {
+                String currentContent = stripBom(Files.readString(path, cfg.effectiveCharset()));
+                String currentEtag = HttpEtagSupport.strongEtagFromBytes(
+                        currentContent.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                if (!HttpEtagSupport.matchesIfMatch(ifMatchHeaders, currentEtag)) {
+                    throw new PreconditionFailedException(
+                            412,
+                            currentEtag,
+                            "Precondition failed (If-Match mismatch) for file datasource '" + cfg.id() + "'");
+                }
+            }
             FileTreeSupport.writeStringAtomically(path, normalized, cfg.effectiveCharset());
             invalidateCacheForPath(path);
             Map<String, Object> out = new LinkedHashMap<>();
@@ -864,6 +880,8 @@ public class FileDataService {
             out.put("readOnly", isReadOnly(dsId));
             out.put("txtMode", cfg.effectiveTxtMode());
             out.put("lineCount", countLines(normalized));
+            out.put("etag", HttpEtagSupport.strongEtagFromBytes(
+                    normalized.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
             return out;
         } finally {
             lock.writeLock().unlock();

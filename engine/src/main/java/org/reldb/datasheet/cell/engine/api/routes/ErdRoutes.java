@@ -2,9 +2,11 @@ package org.reldb.datasheet.cell.engine.api.routes;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.buffer.Buffer;
+import io.vertx.core.http.HttpMethod;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
 import lombok.RequiredArgsConstructor;
+import org.reldb.datasheet.cell.engine.api.HttpEtagSupport;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.api.RouterSupport;
 import org.reldb.datasheet.cell.engine.erd.ErdExportService;
@@ -38,7 +40,7 @@ public class ErdRoutes implements RouteModule {
         String id = ctx.pathParam("id");
         try {
             ErdModel model = s.erdService.buildErd(id);
-            JsonSupport.sendJson(ctx, 200, model);
+            JsonSupport.sendJsonWithEtag(ctx, 200, model, "no-cache", "Authorization");
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
@@ -68,12 +70,23 @@ public class ErdRoutes implements RouteModule {
                     id, format, mode, darkTheme, customPositions);
 
             String disposition = download ? "attachment" : "inline";
+            byte[] bytes = rendered.bytes();
+            if (HttpMethod.GET.equals(ctx.request().method())) {
+                String etag = HttpEtagSupport.strongEtagFromBytes(bytes);
+                if (HttpEtagSupport.sendNotModifiedIfMatches(ctx, etag, "no-cache", "Authorization")) {
+                    return;
+                }
+                ctx.response()
+                        .putHeader("ETag", etag)
+                        .putHeader("Cache-Control", "no-cache");
+                HttpEtagSupport.appendVary(ctx, "Authorization");
+            }
             ctx.response()
                     .setStatusCode(200)
                     .putHeader("Content-Type", rendered.contentType())
-                    .putHeader("Content-Disposition", disposition + "; filename=\"" + rendered.filename() + "\"")
-                    .putHeader("Access-Control-Expose-Headers", "Content-Disposition")
-                    .end(Buffer.buffer(rendered.bytes()));
+                    .putHeader("Content-Disposition", disposition + "; filename=\"" + rendered.filename() + "\"");
+            HttpEtagSupport.appendExposeHeaders(ctx, "Content-Disposition", "ETag", "Mcp-Session-Id");
+            ctx.response().end(Buffer.buffer(bytes));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {

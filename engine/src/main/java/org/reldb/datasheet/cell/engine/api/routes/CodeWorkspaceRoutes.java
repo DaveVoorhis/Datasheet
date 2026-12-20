@@ -5,7 +5,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
 import lombok.RequiredArgsConstructor;
+import org.reldb.datasheet.cell.engine.api.HttpEtagSupport;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
+import org.reldb.datasheet.cell.engine.api.PreconditionFailedException;
 import org.reldb.datasheet.cell.engine.api.RouterSupport;
 import org.reldb.datasheet.cell.engine.code.CodeConflictException;
 import org.reldb.datasheet.cell.engine.iam.IamPrincipal;
@@ -64,7 +66,7 @@ public class CodeWorkspaceRoutes implements RouteModule {
 
     private void handleGetWorkspace(RoutingContext ctx) {
         if (isManagerUnavailable(ctx)) return;
-        JsonSupport.sendJson(ctx, 200, s.codeWorkspaceManager.getWorkspaceSummary(isAdmin()));
+        JsonSupport.sendJsonWithEtag(ctx, 200, s.codeWorkspaceManager.getWorkspaceSummary(isAdmin()), "no-cache", "Authorization");
     }
 
     private void handleUpdateSettings(RoutingContext ctx) {
@@ -92,9 +94,9 @@ public class CodeWorkspaceRoutes implements RouteModule {
     private void handleListFiles(RoutingContext ctx) {
         if (isManagerUnavailable(ctx)) return;
         try {
-            JsonSupport.sendJson(ctx, 200, Map.of(
+            JsonSupport.sendJsonWithEtag(ctx, 200, Map.of(
                     "files", s.codeWorkspaceManager.listFiles(),
-                    "workspace", s.codeWorkspaceManager.getWorkspaceSummary(isAdmin())));
+                    "workspace", s.codeWorkspaceManager.getWorkspaceSummary(isAdmin())), "no-cache", "Authorization");
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
@@ -129,7 +131,16 @@ public class CodeWorkspaceRoutes implements RouteModule {
         if (isManagerUnavailable(ctx)) return;
         String relPath = decodeWildcard(ctx);
         try {
-            JsonSupport.sendJson(ctx, 200, s.codeWorkspaceManager.readFile(relPath));
+            Map<String, Object> file = s.codeWorkspaceManager.readFile(relPath);
+            String etag = HttpEtagSupport.strongEtagForSha256(String.valueOf(file.get("sha256")));
+            if (HttpEtagSupport.sendNotModifiedIfMatches(ctx, etag, "no-cache")) {
+                return;
+            }
+            if (etag != null) {
+                ctx.response().putHeader("ETag", etag);
+            }
+            ctx.response().putHeader("Cache-Control", "no-cache");
+            JsonSupport.sendJson(ctx, 200, file);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
@@ -150,12 +161,24 @@ public class CodeWorkspaceRoutes implements RouteModule {
                     ? body.get("content").asText()
                     : "";
             String expectedSha = RouterSupport.textOrNull(body, "expectedSha256");
-            if (expectedSha == null) {
-                expectedSha = ctx.request().getHeader("If-Match");
-            }
+            List<String> ifMatchHeaders = ctx.request().headers().getAll("If-Match");
             boolean autoBuild = !body.has("autoBuild") || body.path("autoBuild").asBoolean(true);
-            JsonSupport.sendJson(ctx, 200, s.codeWorkspaceManager.writeFile(relPath, content, expectedSha, autoBuild));
+            Map<String, Object> result = s.codeWorkspaceManager.writeFileWithPrecondition(
+                    relPath, content, expectedSha, ifMatchHeaders, autoBuild);
+            String newEtag = HttpEtagSupport.strongEtagForSha256(String.valueOf(result.get("sha256")));
+            if (newEtag != null) {
+                ctx.response().putHeader("ETag", newEtag);
+            }
+            ctx.response().putHeader("Cache-Control", "no-cache");
+            JsonSupport.sendJson(ctx, 200, result);
+        } catch (PreconditionFailedException e) {
+            HttpEtagSupport.sendPreconditionFailed(
+                    ctx, e.getStatusCode(), e.getCurrentEtag(), e.getMessage(), e.getDetails());
         } catch (CodeConflictException e) {
+            String diskEtag = HttpEtagSupport.strongEtagForSha256(e.getDiskSha256());
+            if (diskEtag != null) {
+                ctx.response().putHeader("ETag", diskEtag);
+            }
             Map<String, Object> conflictBody = new LinkedHashMap<>();
             conflictBody.put("error", e.getMessage());
             conflictBody.put("conflict", true);
@@ -177,7 +200,11 @@ public class CodeWorkspaceRoutes implements RouteModule {
         String relPath = decodeWildcard(ctx);
         try {
             s.iamService.requireAdmin();
-            JsonSupport.sendJson(ctx, 200, s.codeWorkspaceManager.deleteFile(relPath));
+            List<String> ifMatchHeaders = ctx.request().headers().getAll("If-Match");
+            JsonSupport.sendJson(ctx, 200, s.codeWorkspaceManager.deleteFileWithPrecondition(relPath, ifMatchHeaders));
+        } catch (PreconditionFailedException e) {
+            HttpEtagSupport.sendPreconditionFailed(
+                    ctx, e.getStatusCode(), e.getCurrentEtag(), e.getMessage(), e.getDetails());
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {

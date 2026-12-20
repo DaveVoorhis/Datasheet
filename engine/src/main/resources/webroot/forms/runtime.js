@@ -663,6 +663,9 @@ export class FormRuntime {
         const statusHtml = out.statusCode != null
             ? `<span class="status-badge ${out.ok === false ? "err" : "ok"}">HTTP ${escapeHtmlLocal(String(out.statusCode))}</span>`
             : "";
+        const etagHtml = out.etag
+            ? `<span class="status-badge etag-badge" title="Response ETag header">ETag ${escapeHtmlLocal(String(out.etag))}</span>`
+            : "";
         const toggleHtml = tabular
             ? `<div class="mode-toggle form-action-result-toggle" role="group" aria-label="Result view mode">
                     <button type="button" class="mode-btn active" id="form-action-result-json-btn">JSON</button>
@@ -674,6 +677,7 @@ export class FormRuntime {
                 <span class="ds-section-label">${escapeHtmlLocal(out.title || "Action Result")}</span>
                 <div class="form-grid-toolbar" style="gap:6px;">
                     ${toggleHtml}
+                    ${etagHtml}
                     ${statusHtml}
                     <button type="button" class="btn-mini" id="form-action-result-copy">Copy</button>
                     <button type="button" class="btn-mini" id="form-action-result-close">Dismiss</button>

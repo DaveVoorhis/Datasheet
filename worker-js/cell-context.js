@@ -12,6 +12,8 @@ class RestCellContext {
             ? (process.env.DATASHEET_AUTH_TOKEN || null)
             : (authToken || null);
         this.activeTransactionId = null;
+        this._etagCache = new Map();
+        this._maxCacheEntries = 256;
     }
 
     getCellId() {
@@ -68,11 +70,29 @@ class RestCellContext {
         } else {
             path = `/api/v1/datasources/${encodeURIComponent(dsId)}/tables/${encodeURIComponent(tableName)}/schema`;
         }
-        const { status, data } = await this._request("GET", path);
-        if (status >= 400) {
-            throw new Error(`Cell API schema lookup failed (${status}): ${JSON.stringify(data)}`);
+        const cacheKey = `${path}|${this.authToken || "anon"}`;
+        const cached = this._etagCache.get(cacheKey);
+        const reqHeaders = cached ? { "If-None-Match": cached.etag } : {};
+        let res = await this._request("GET", path, null, reqHeaders);
+        if (res.status === 304) {
+            if (cached) {
+                if (res.etag && !this._isNoStore(res.headers)) {
+                    this._storeCached(cacheKey, res.etag, cached.data, res.headers);
+                }
+                return cached.data;
+            }
+            res = await this._request("GET", path);
+            if (res.status === 304) {
+                throw new Error("Cell API schema lookup returned 304 Not Modified without cached representation");
+            }
         }
-        return data;
+        if (res.status >= 400) {
+            throw new Error(`Cell API schema lookup failed (${res.status}): ${JSON.stringify(res.data)}`);
+        }
+        if (res.etag && !this._isNoStore(res.headers)) {
+            this._storeCached(cacheKey, res.etag, res.data, res.headers);
+        }
+        return res.data;
     }
 
     async insertRow(tableName, values, datasourceId = null) {
@@ -101,7 +121,7 @@ class RestCellContext {
         return (data && typeof data === "object") ? data : { statusCode: status, success: status < 400, body: data };
     }
 
-    async callEndpoint(method, cellUri, queryParams = null, payload = null) {
+    async callEndpoint(method, cellUri, queryParams = null, payload = null, headers = null) {
         const body = {
             method: (method || "GET").toUpperCase(),
             cellUri
@@ -109,14 +129,20 @@ class RestCellContext {
         if (queryParams && Object.keys(queryParams).length > 0) {
             body.queryParams = queryParams;
         }
+        if (headers && Object.keys(headers).length > 0) {
+            body.headers = headers;
+        }
         if (payload !== undefined && payload !== null) {
             body.payload = payload;
         }
         if (this.activeTransactionId) {
             body.transactionId = this.activeTransactionId;
         }
-        const { status, data } = await this._request("POST", "/api/v1/peers/request", body);
-        return (data && typeof data === "object") ? data : { statusCode: status, success: status < 400, body: data };
+        const { status, data, headers: respHeaders } = await this._request("POST", "/api/v1/peers/request", body);
+        if (data && typeof data === "object" && Object.keys(data).length > 0) {
+            return data.headers || !respHeaders ? data : { ...data, headers: respHeaders };
+        }
+        return { statusCode: status, success: status < 400, body: status === 304 ? null : data, headers: respHeaders };
     }
 
     async _sendGuardedMutation(method, path, payload = null) {
@@ -168,7 +194,28 @@ class RestCellContext {
         return resolved;
     }
 
-    async _request(method, path, payload = null) {
+    _storeCached(key, etag, data, headers) {
+        if (!etag) return;
+        if (this._etagCache.has(key)) {
+            this._etagCache.delete(key);
+        }
+        this._etagCache.set(key, { etag, data, headers: headers || {} });
+        while (this._etagCache.size > this._maxCacheEntries) {
+            const oldestKey = this._etagCache.keys().next().value;
+            this._etagCache.delete(oldestKey);
+        }
+    }
+
+    _isNoStore(headers) {
+        const cc = headers && (headers["cache-control"] || headers["Cache-Control"]);
+        if (!cc) return false;
+        return String(cc).split(",").some(p => {
+            const d = p.trim().toLowerCase();
+            return d === "no-store" || d.startsWith("no-store=");
+        });
+    }
+
+    async _request(method, path, payload = null, extraHeaders = null) {
         const headers = { Accept: "application/json" };
         if (this.activeTransactionId) {
             headers["X-Datasheet-Tx"] = this.activeTransactionId;
@@ -176,12 +223,31 @@ class RestCellContext {
         if (this.authToken) {
             headers.Authorization = `Bearer ${this.authToken}`;
         }
+        if (extraHeaders && typeof extraHeaders === "object") {
+            for (const [k, v] of Object.entries(extraHeaders)) {
+                if (k && v !== undefined && v !== null) {
+                    headers[k] = String(v);
+                }
+            }
+        }
         const opts = { method, headers, signal: AbortSignal.timeout(15000) };
         if (payload !== null && payload !== undefined) {
             headers["Content-Type"] = "application/json";
             opts.body = JSON.stringify(payload);
         }
         const resp = await fetch(this.cellApiBaseUrl + path, opts);
+        const respHeaders = {};
+        if (resp.headers && typeof resp.headers.forEach === "function") {
+            resp.headers.forEach((v, k) => {
+                if (k && k.toLowerCase() !== "set-cookie") {
+                    respHeaders[k.toLowerCase() === "etag" ? "ETag" : k] = v;
+                }
+            });
+        }
+        const etag = resp.headers?.get?.("ETag") || respHeaders.ETag || null;
+        if (resp.status === 304) {
+            return { status: 304, data: null, headers: respHeaders, etag };
+        }
         const raw = await resp.text();
         let data;
         try {
@@ -189,7 +255,7 @@ class RestCellContext {
         } catch {
             data = { raw };
         }
-        return { status: resp.status, data };
+        return { status: resp.status, data, headers: respHeaders, etag };
     }
 }
 

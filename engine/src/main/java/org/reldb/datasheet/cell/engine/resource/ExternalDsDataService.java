@@ -4,7 +4,9 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
+import org.reldb.datasheet.cell.engine.api.HttpEtagSupport;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
+import org.reldb.datasheet.cell.engine.api.PreconditionFailedException;
 import org.reldb.datasheet.cell.engine.datasheet.DatasourceRenameRecord;
 import org.reldb.datasheet.cell.engine.datasheet.DatasourceRenamedException;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
@@ -13,6 +15,7 @@ import org.reldb.datasheet.cell.engine.git.GitGridSchemas;
 import org.reldb.datasheet.cell.engine.iam.IamContext;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
+import org.reldb.datasheet.cell.engine.util.HttpEtagCache;
 import org.reldb.datasheet.cell.engine.util.UrlPathSupport;
 import org.reldb.datasheet.cell.sdk.CellUri;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
@@ -70,6 +73,7 @@ public class ExternalDsDataService implements AutoCloseable {
     private final ExternalDsCatalog catalog;
     private final CellRegistry cellRegistry;
     private final HookRegistry hookRegistry;
+    private final HttpEtagCache etagCache = new HttpEtagCache(512, 2 * 1024 * 1024);
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
             .build();
@@ -711,29 +715,102 @@ public class ExternalDsDataService implements AutoCloseable {
     private HttpResponse<String> sendHttp(String method, String url, Object body, String txId) {
         try {
             URI safeUri = UrlPathSupport.assertSafeOutboundUrl(url);
-            HttpRequest.Builder req = HttpRequest.newBuilder(safeUri)
-                    .timeout(Duration.ofSeconds(15))
-                    .header("Accept", "application/json");
             String bearer = IamContext.currentBearerToken();
-            if (bearer != null && !bearer.isBlank() && isRegisteredPeerOrigin(safeUri)) {
-                req.header("Authorization", "Bearer " + bearer);
+            boolean sendBearer = bearer != null && !bearer.isBlank() && isRegisteredPeerOrigin(safeUri);
+            boolean isGet = "GET".equalsIgnoreCase(method);
+            String originPrefix = safeUri.getScheme() + "://" + safeUri.getAuthority();
+            String cacheKey = isGet ? (url + "|" + (sendBearer ? HttpEtagCache.sha256Short(bearer) : "anon")) : null;
+            HttpEtagCache.CachedEntry cached = isGet ? etagCache.get(cacheKey) : null;
+
+            HttpResponse<String> resp = sendSingleHttp(
+                    method, safeUri, sendBearer ? bearer : null, body, txId, cached != null ? cached.etag() : null);
+            int status = resp.statusCode();
+            if (isGet && status == 304) {
+                if (cached != null) {
+                    Map<String, String> merged = new LinkedHashMap<>(cached.headers());
+                    merged.putAll(HttpEtagCache.extractSafeHeaders(resp.headers()));
+                    String refreshedEtag = HttpEtagSupport.firstHeaderIgnoreCase(merged, "ETag");
+                    if (refreshedEtag != null && !HttpEtagCache.isNoStore(resp.headers())) {
+                        etagCache.put(cacheKey, refreshedEtag, cached.body(), merged);
+                    }
+                    return new CachedHttpResponse(resp, 200, cached.body(), toHttpHeaders(merged));
+                }
+                HttpResponse<String> retry = sendSingleHttp(method, safeUri, sendBearer ? bearer : null, body, txId, null);
+                if (retry.statusCode() == 304) {
+                    throw new IllegalStateException("Remote Cell returned 304 Not Modified with no cached representation: " + url);
+                }
+                if (retry.statusCode() >= 200 && retry.statusCode() < 300) {
+                    etagCache.putIfNotNoStore(cacheKey, retry.headers(), retry.body());
+                }
+                return retry;
             }
-            if (txId != null && !txId.isBlank()) {
-                req.header("X-Datasheet-Tx", txId);
+            if (isGet && status >= 200 && status < 300) {
+                etagCache.putIfNotNoStore(cacheKey, resp.headers(), resp.body());
+            } else if (!isGet && status < 400 && isMutatingMethod(method)) {
+                etagCache.invalidateByPrefix(originPrefix);
             }
-            if (body != null && !"GET".equals(method) && !"HEAD".equals(method) && !"DELETE".equals(method)) {
-                req.header("Content-Type", "application/json");
-                req.method(method, HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(body)));
-            } else {
-                req.method(method, HttpRequest.BodyPublishers.noBody());
-            }
-            return httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
+            return resp;
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
             throw new IllegalStateException("Remote Cell ds:// call failed (" + url + "): " + e.getMessage(), e);
         }
+    }
+
+    private HttpResponse<String> sendSingleHttp(
+            String method,
+            URI safeUri,
+            String bearer,
+            Object body,
+            String txId,
+            String cachedIfNoneMatch) throws IOException, InterruptedException {
+        HttpRequest.Builder req = HttpRequest.newBuilder(safeUri)
+                .timeout(Duration.ofSeconds(15))
+                .header("Accept", "application/json");
+        if (bearer != null && !bearer.isBlank()) {
+            req.header("Authorization", "Bearer " + bearer);
+        }
+        if (cachedIfNoneMatch != null && !cachedIfNoneMatch.isBlank()) {
+            req.header("If-None-Match", cachedIfNoneMatch);
+        }
+        if (txId != null && !txId.isBlank()) {
+            req.header("X-Datasheet-Tx", txId);
+        }
+        if (body != null && !"GET".equals(method) && !"HEAD".equals(method) && !"DELETE".equals(method)) {
+            req.header("Content-Type", "application/json");
+            req.method(method, HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(body)));
+        } else {
+            req.method(method, HttpRequest.BodyPublishers.noBody());
+        }
+        return httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static boolean isMutatingMethod(String method) {
+        return "POST".equalsIgnoreCase(method) || "PUT".equalsIgnoreCase(method)
+                || "PATCH".equalsIgnoreCase(method) || "DELETE".equalsIgnoreCase(method);
+    }
+
+    private static java.net.http.HttpHeaders toHttpHeaders(Map<String, String> headers) {
+        Map<String, List<String>> multi = new LinkedHashMap<>();
+        headers.forEach((k, v) -> {
+            if (k != null && !k.isBlank() && v != null) {
+                multi.put(k, List.of(v));
+            }
+        });
+        return java.net.http.HttpHeaders.of(multi, (_, _) -> true);
+    }
+
+    private record CachedHttpResponse(
+            HttpResponse<String> delegate,
+            int statusCode,
+            String body,
+            java.net.http.HttpHeaders headers) implements HttpResponse<String> {
+        @Override public HttpRequest request() { return delegate.request(); }
+        @Override public Optional<HttpResponse<String>> previousResponse() { return Optional.of(delegate); }
+        @Override public Optional<javax.net.ssl.SSLSession> sslSession() { return delegate.sslSession(); }
+        @Override public URI uri() { return delegate.uri(); }
+        @Override public HttpClient.Version version() { return delegate.version(); }
     }
 
     private boolean isRegisteredPeerOrigin(URI target) {
@@ -752,12 +829,20 @@ public class ExternalDsDataService implements AutoCloseable {
 
     private void throwIfError(HttpResponse<String> response) {
         int status = response.statusCode();
+        if (status == 304) {
+            throw new IllegalStateException("Remote Cell returned unexpected 304 Not Modified without cached representation");
+        }
         if (status < 400) {
             return;
         }
         Map<String, Object> parsed = parseJsonMap(response.body());
         String statusFlag = parsed.get("status") != null ? String.valueOf(parsed.get("status")) : null;
         String message = firstNonBlank(parsed.get("reason"), parsed.get("error"), parsed.get("message"), response.body());
+        if (status == 412 || status == 428) {
+            String currentEtag = response.headers().firstValue("ETag")
+                    .orElseGet(() -> parsed.get("currentEtag") != null ? String.valueOf(parsed.get("currentEtag")) : null);
+            throw new PreconditionFailedException(status, currentEtag, message);
+        }
         if (status == 422 || "REJECTED".equalsIgnoreCase(statusFlag)) {
             String column = parsed.get("column") != null ? String.valueOf(parsed.get("column")) : null;
             throw new RemoteRejectionException(422, column, message);

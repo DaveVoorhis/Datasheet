@@ -986,6 +986,11 @@
             </div>
             <div class="try-body">
                 <div class="try-pane try-req-pane">
+                    <div class="try-etag-row">
+                        <label class="try-etag-label" for="try-etag-input">ETag</label>
+                        <input id="try-etag-input" class="try-etag-input" type="text" placeholder="Optional If-None-Match / If-Match ETag" spellcheck="false">
+                        <button id="try-use-last-etag-btn" class="btn-mini hidden" type="button" title="Copy last response ETag into conditional header">Use Last ETag</button>
+                    </div>
                     <div id="try-form-pane" class="try-form-pane"></div>
                     <div id="try-raw-pane" class="try-raw-pane hidden">
                         <span class="try-pane-label">Request JSON Body</span>
@@ -1000,6 +1005,7 @@
                                 <button id="try-resp-json-btn" class="mode-btn active" type="button">JSON</button>
                                 <button id="try-resp-table-btn" class="mode-btn" type="button">Table</button>
                             </div>
+                            <span id="try-etag-badge" class="status-badge etag-badge hidden" title="Response ETag header"></span>
                             <span id="try-status-badge" class="status-badge">Ready</span>
                         </div>
                     </div>

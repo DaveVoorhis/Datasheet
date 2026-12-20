@@ -65,7 +65,7 @@ public class HealthAndSessionRoutes implements RouteModule {
     }
 
     private void handleVersion(RoutingContext ctx) {
-        JsonSupport.sendJson(ctx, 200, EngineVersion.toMetadataMap());
+        JsonSupport.sendJsonWithEtag(ctx, 200, EngineVersion.toMetadataMap(), "public, max-age=300");
     }
 
     private void handleHeartbeat(RoutingContext ctx) {

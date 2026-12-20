@@ -7,6 +7,7 @@ import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import org.reldb.datasheet.cell.engine.config.EnvPlaceholderResolver;
 import org.reldb.datasheet.cell.engine.endpoint.PathTemplateMatcher;
+import org.reldb.datasheet.cell.engine.util.HttpEtagCache;
 import org.reldb.datasheet.cell.engine.util.UrlPathSupport;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
@@ -39,6 +40,7 @@ public final class OpenApiImporter {
 
     private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
     private static final ObjectMapper YAML_MAPPER = new ObjectMapper(new YAMLFactory());
+    private static final HttpEtagCache SPEC_ETAG_CACHE = new HttpEtagCache(64, 5 * 1024 * 1024);
     private static final List<String> HTTP_METHODS = List.of("get", "post", "put", "patch", "delete");
     private static final List<String> COMMON_ENVELOPE_FIELDS = List.of(
             "data", "items", "rows", "results", "records", "values", "entries", "models");
@@ -80,6 +82,12 @@ public final class OpenApiImporter {
             throw new IllegalArgumentException("specUrl must not be blank");
         }
         URI uri = UrlPathSupport.assertSafeOutboundUrl(specUrl.trim());
+        String authHash = HttpEtagCache.sha256Short(
+                (authType == null ? "" : authType) + "|"
+                        + (authHeader == null ? "" : authHeader) + "|"
+                        + (authToken == null ? "" : EnvPlaceholderResolver.resolve(authToken)));
+        String cacheKey = specUrl.trim() + "|" + authHash;
+        HttpEtagCache.CachedEntry cached = SPEC_ETAG_CACHE.get(cacheKey);
         try (HttpClient client = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .followRedirects(HttpClient.Redirect.NEVER)
@@ -89,10 +97,32 @@ public final class OpenApiImporter {
                     .header("Accept", "application/json, application/yaml, text/yaml, */*")
                     .GET();
             applyOptionalAuth(req, authType, authToken, authHeader);
+            if (cached != null) {
+                req.header("If-None-Match", cached.etag());
+            }
             HttpResponse<String> response = client.send(req.build(), HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() == 304) {
+                if (cached != null) {
+                    String refreshedEtag = response.headers().firstValue("ETag").orElse(cached.etag());
+                    if (!HttpEtagCache.isNoStore(response.headers())) {
+                        SPEC_ETAG_CACHE.put(cacheKey, refreshedEtag, cached.body(), cached.headers());
+                    }
+                    return parseSpec(cached.body());
+                }
+                HttpRequest.Builder retryReq = HttpRequest.newBuilder(uri)
+                        .timeout(Duration.ofSeconds(20))
+                        .header("Accept", "application/json, application/yaml, text/yaml, */*")
+                        .GET();
+                applyOptionalAuth(retryReq, authType, authToken, authHeader);
+                response = client.send(retryReq.build(), HttpResponse.BodyHandlers.ofString());
+                if (response.statusCode() == 304) {
+                    throw new IllegalStateException("OpenAPI endpoint returned 304 Not Modified with no cached spec: " + specUrl);
+                }
+            }
             if (response.statusCode() >= 400) {
                 throw new IllegalStateException("Failed to fetch OpenAPI spec (" + response.statusCode() + "): " + specUrl);
             }
+            SPEC_ETAG_CACHE.putIfNotNoStore(cacheKey, response.headers(), response.body());
             return parseSpec(response.body());
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) {

@@ -2,6 +2,7 @@ package org.reldb.datasheet.cell.engine.api;
 
 import io.vertx.core.Handler;
 import io.vertx.core.Vertx;
+import io.vertx.core.http.HttpMethod;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
 import io.vertx.ext.web.handler.BodyHandler;
@@ -261,6 +262,7 @@ public class CellRouter implements AutoCloseable {
             router.get("/apps/:appId/forms/:formId").handler(serveAppShell);
             router.get("/apps/:appId/reports/:reportId").handler(serveAppShell);
         }
+        router.route("/*").handler(this::handleStaticAssetEtag);
         router.route("/*").handler(StaticHandler.create("webroot").setCachingEnabled(false));
 
         router.errorHandler(500, ctx -> {
@@ -270,6 +272,85 @@ public class CellRouter implements AutoCloseable {
         });
 
         return router;
+    }
+
+    private void handleStaticAssetEtag(RoutingContext ctx) {
+        HttpMethod method = ctx.request().method();
+        if (!HttpMethod.GET.equals(method) && !HttpMethod.HEAD.equals(method)) {
+            ctx.next();
+            return;
+        }
+        String normPath = ctx.normalizedPath();
+        if (normPath == null || normPath.isBlank() || normPath.contains("..") || normPath.contains("\\")) {
+            ctx.next();
+            return;
+        }
+        if ("/".equals(normPath)) {
+            normPath = "/index.html";
+        } else if (normPath.endsWith("/")) {
+            ctx.next();
+            return;
+        }
+        String etag = resolveStaticAssetEtag(normPath);
+        if (etag == null) {
+            ctx.next();
+            return;
+        }
+        if (HttpEtagSupport.sendNotModifiedIfMatches(ctx, etag, "no-cache")) {
+            return;
+        }
+        ctx.response()
+                .putHeader("ETag", etag)
+                .putHeader("Cache-Control", "no-cache");
+        ctx.next();
+    }
+
+    private String resolveStaticAssetEtag(String normPath) {
+        String resourcePath = "webroot" + (normPath.startsWith("/") ? normPath : "/" + normPath);
+        java.net.URL resource = RouterSupport.class.getClassLoader().getResource(resourcePath);
+        if (resource == null) {
+            return null;
+        }
+        try {
+            String protocol = resource.getProtocol();
+            if ("file".equalsIgnoreCase(protocol)) {
+                java.nio.file.Path filePath = java.nio.file.Paths.get(resource.toURI());
+                if (!java.nio.file.Files.isRegularFile(filePath)) {
+                    return null;
+                }
+                long mtime = java.nio.file.Files.getLastModifiedTime(filePath).toMillis();
+                RouterSupport.StaticAssetEtagEntry cached = support.staticAssetEtagCache.get(normPath);
+                if (cached != null && cached.mtimeMillis() == mtime) {
+                    return cached.etag();
+                }
+                String computed = HttpEtagSupport.strongEtagFromBytes(java.nio.file.Files.readAllBytes(filePath));
+                if (support.staticAssetEtagCache.size() < 4096) {
+                    support.staticAssetEtagCache.put(normPath, new RouterSupport.StaticAssetEtagEntry(mtime, computed));
+                }
+                return computed;
+            }
+            if (resource.toString().endsWith("/")) {
+                return null;
+            }
+            RouterSupport.StaticAssetEtagEntry cached = support.staticAssetEtagCache.get(normPath);
+            if (cached != null) {
+                return cached.etag();
+            }
+            try (java.io.InputStream in = resource.openStream()) {
+                if (in == null) {
+                    return null;
+                }
+                byte[] bytes = in.readAllBytes();
+                String computed = HttpEtagSupport.strongEtagFromBytes(bytes);
+                if (support.staticAssetEtagCache.size() < 4096) {
+                    support.staticAssetEtagCache.put(normPath, new RouterSupport.StaticAssetEtagEntry(0L, computed));
+                }
+                return computed;
+            }
+        } catch (Exception e) {
+            log.debug("Skipping ETag computation for static asset {}: {}", normPath, e.getMessage());
+            return null;
+        }
     }
 
     @Override

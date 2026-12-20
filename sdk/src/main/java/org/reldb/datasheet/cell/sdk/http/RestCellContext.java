@@ -18,10 +18,13 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -35,10 +38,14 @@ import java.util.Optional;
  */
 public class RestCellContext implements CellContext {
 
+    private static final int MAX_CACHE_ENTRIES = 256;
     private static final HttpClient SHARED_HTTP_CLIENT = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
             .build();
     private static final ObjectMapper SHARED_OBJECT_MAPPER = new ObjectMapper().registerModule(new JavaTimeModule());
+
+    private record CachedEntity(String etag, String body) {
+    }
 
     @Getter
     private final String cellId;
@@ -46,6 +53,12 @@ public class RestCellContext implements CellContext {
     private final String defaultDatasourceId;
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
+    private final LinkedHashMap<String, CachedEntity> schemaCache = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, CachedEntity> eldest) {
+            return size() > MAX_CACHE_ENTRIES;
+        }
+    };
     private volatile String activeTransactionId;
     private volatile String authToken;
     private volatile SemanticVersion cachedEngineVersion;
@@ -84,7 +97,8 @@ public class RestCellContext implements CellContext {
                     .GET();
             applyAuthHeader(req);
             HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() >= 400 || response.body() == null || response.body().isBlank()) {
+            if (response.statusCode() == 304 || response.statusCode() >= 400
+                    || response.body() == null || response.body().isBlank()) {
                 return Optional.empty();
             }
             Map<String, Object> parsed = objectMapper.readValue(response.body(), new TypeReference<>() {});
@@ -174,15 +188,43 @@ public class RestCellContext implements CellContext {
                 uri = URI.create(cellApiBaseUrl + "/api/v1/datasources/" + encode(datasourceId)
                         + "/tables/" + encode(tableName) + "/schema");
             }
+            String cacheKey = uri + "|" + authHash();
+            CachedEntity cached = getCachedSchema(cacheKey);
             HttpRequest.Builder req = HttpRequest.newBuilder(uri)
                     .timeout(Duration.ofSeconds(10))
                     .GET();
             applyAuthHeader(req);
+            if (cached != null) {
+                req.header("If-None-Match", cached.etag());
+            }
             HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() == 304) {
+                if (cached != null) {
+                    String refreshedEtag = response.headers().firstValue("ETag").orElse(cached.etag());
+                    if (isCacheable(response.headers())) {
+                        putCachedSchema(cacheKey, refreshedEtag, cached.body());
+                    }
+                    return objectMapper.readValue(cached.body(), TableMetadata.class);
+                }
+                HttpRequest.Builder retryReq = HttpRequest.newBuilder(uri)
+                        .timeout(Duration.ofSeconds(10))
+                        .GET();
+                applyAuthHeader(retryReq);
+                response = httpClient.send(retryReq.build(), HttpResponse.BodyHandlers.ofString());
+                if (response.statusCode() == 304) {
+                    throw new RuntimeException("Cell API schema lookup returned 304 Not Modified without cached representation");
+                }
+            }
             if (response.statusCode() >= 400) {
                 throw new RuntimeException("Cell API schema lookup failed (" + response.statusCode() + "): " + response.body());
             }
-            return objectMapper.readValue(response.body(), TableMetadata.class);
+            String body = response.body();
+            if (isCacheable(response.headers())) {
+                response.headers().firstValue("ETag")
+                        .filter(e -> !e.isBlank())
+                        .ifPresent(etag -> putCachedSchema(cacheKey, etag, body));
+            }
+            return objectMapper.readValue(body, TableMetadata.class);
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
@@ -257,12 +299,25 @@ public class RestCellContext implements CellContext {
 
     @Override
     public CellResponse callEndpoint(String method, String cellUri, Map<String, String> queryParams, Object payload) {
+        return callEndpoint(method, cellUri, queryParams, null, payload);
+    }
+
+    @Override
+    public CellResponse callEndpoint(
+            String method,
+            String cellUri,
+            Map<String, String> queryParams,
+            Map<String, String> headers,
+            Object payload) {
         try {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("method", method == null ? "GET" : method.toUpperCase(Locale.ROOT));
             body.put("cellUri", cellUri);
             if (queryParams != null && !queryParams.isEmpty()) {
                 body.put("queryParams", queryParams);
+            }
+            if (headers != null && !headers.isEmpty()) {
+                body.put("headers", headers);
             }
             if (payload != null) {
                 body.put("payload", payload);
@@ -279,23 +334,92 @@ public class RestCellContext implements CellContext {
             applyTxHeader(req);
             applyAuthHeader(req);
             HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
+            Map<String, String> respHeaders = extractSafeHeaders(response.headers());
+            if (response.statusCode() == 304) {
+                return new CellResponse(304, true, null, null, respHeaders);
+            }
             if (response.body() != null && !response.body().isBlank()) {
                 try {
-                    return objectMapper.readValue(response.body(), CellResponse.class);
+                    CellResponse parsed = objectMapper.readValue(response.body(), CellResponse.class);
+                    if (parsed.headers() == null && !respHeaders.isEmpty()) {
+                        return parsed.withHeaders(respHeaders);
+                    }
+                    return parsed;
                 } catch (Exception ignored) {
                     // Fall through to status-based wrapping
                 }
             }
             if (response.statusCode() >= 400) {
-                return CellResponse.failure(response.statusCode(), response.body());
+                return new CellResponse(response.statusCode(), false, null, response.body(), respHeaders);
             }
-            return CellResponse.ok(null);
+            return new CellResponse(response.statusCode(), true, null, null, respHeaders);
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
             return CellResponse.failure(500, "Failed calling Cell endpoint: " + e.getMessage());
         }
+    }
+
+    private CachedEntity getCachedSchema(String key) {
+        synchronized (schemaCache) {
+            return schemaCache.get(key);
+        }
+    }
+
+    private void putCachedSchema(String key, String etag, String body) {
+        if (etag == null || etag.isBlank() || body == null || body.length() > 1024 * 1024) {
+            return;
+        }
+        synchronized (schemaCache) {
+            schemaCache.put(key, new CachedEntity(etag.trim(), body));
+        }
+    }
+
+    private String authHash() {
+        String token = authToken;
+        if (token == null || token.isBlank()) {
+            return "anon";
+        }
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(md.digest(token.getBytes(StandardCharsets.UTF_8)), 0, 8);
+        } catch (Exception e) {
+            return Integer.toHexString(token.hashCode());
+        }
+    }
+
+    private static boolean isCacheable(java.net.http.HttpHeaders headers) {
+        if (headers == null) {
+            return true;
+        }
+        for (String val : headers.allValues("Cache-Control")) {
+            for (String directive : val.split(",")) {
+                String d = directive.trim().toLowerCase(Locale.ROOT);
+                if ("no-store".equals(d) || d.startsWith("no-store=")) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static Map<String, String> extractSafeHeaders(java.net.http.HttpHeaders headers) {
+        if (headers == null) {
+            return Collections.emptyMap();
+        }
+        Map<String, String> out = new LinkedHashMap<>();
+        for (Map.Entry<String, List<String>> entry : headers.map().entrySet()) {
+            String key = entry.getKey();
+            if (key == null || key.isBlank() || key.startsWith(":") || "set-cookie".equalsIgnoreCase(key)) {
+                continue;
+            }
+            if (entry.getValue() != null && !entry.getValue().isEmpty()) {
+                String canonical = "etag".equalsIgnoreCase(key) ? "ETag" : key;
+                out.put(canonical, String.join(", ", entry.getValue()));
+            }
+        }
+        return out;
     }
 
     @Override

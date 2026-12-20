@@ -7,8 +7,10 @@ import org.reldb.datasheet.cell.engine.iam.IamPrincipal;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.tx.DistributedTransaction;
 import org.reldb.datasheet.cell.sdk.CellResponse;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.reldb.datasheet.cell.engine.api.HttpEtagSupport;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.api.RouterSupport;
 
@@ -85,12 +87,26 @@ public class PeerAndTransactionRoutes implements RouteModule {
             String cellUri = (String) body.get("cellUri");
             @SuppressWarnings("unchecked")
             Map<String, String> queryParams = RouterSupport.toStringMap((Map<String, Object>) body.get("queryParams"));
+            Map<String, String> headers = new LinkedHashMap<>();
+            if (body.get("headers") instanceof Map<?, ?> rawHeaders) {
+                @SuppressWarnings("unchecked")
+                Map<String, String> parsedHeaders = RouterSupport.toStringMap((Map<String, Object>) rawHeaders);
+                headers.putAll(parsedHeaders);
+            }
+            for (String hName : List.of("If-None-Match", "If-Match")) {
+                if (HttpEtagSupport.firstHeaderIgnoreCase(headers, hName) == null) {
+                    List<String> values = ctx.request().headers().getAll(hName);
+                    if (values != null && !values.isEmpty()) {
+                        headers.put(hName, String.join(", ", values));
+                    }
+                }
+            }
             Object payload = body.get("payload");
             String txId = body.get("transactionId") != null
                     ? String.valueOf(body.get("transactionId"))
                     : ctx.request().getHeader("X-Datasheet-Tx");
-            CellResponse response = s.peerClient.callEndpoint(method, cellUri, queryParams, payload, txId);
-            JsonSupport.sendJson(ctx, response.statusCode(), response);
+            CellResponse response = s.peerClient.callEndpoint(method, cellUri, queryParams, headers, payload, txId);
+            RouterSupport.sendCellResponseEnvelope(ctx, response);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (Exception e) {

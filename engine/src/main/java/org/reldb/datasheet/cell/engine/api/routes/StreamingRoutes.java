@@ -3,6 +3,7 @@ package org.reldb.datasheet.cell.engine.api.routes;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpServerResponse;
+import io.vertx.core.http.HttpVersion;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
 import lombok.RequiredArgsConstructor;
@@ -48,8 +49,10 @@ public class StreamingRoutes implements RouteModule {
         resp.setChunked(true)
                 .setStatusCode(200)
                 .putHeader("Content-Type", "text/event-stream; charset=utf-8")
-                .putHeader("Cache-Control", "no-cache")
-                .putHeader("Connection", "keep-alive");
+                .putHeader("Cache-Control", "no-cache");
+        if (ctx.request().version() != HttpVersion.HTTP_2) {
+            resp.putHeader("Connection", "keep-alive");
+        }
         try {
             String connectedJson = JsonSupport.MAPPER.writeValueAsString(Map.of(
                     "cellId", s.config.cellId(),
@@ -69,7 +72,7 @@ public class StreamingRoutes implements RouteModule {
                 if (isEventBlocked(principal, event)) {
                     return;
                 }
-                vertxCtx.runOnContext(v -> {
+                vertxCtx.runOnContext(_ -> {
                     if (!resp.closed()) {
                         try {
                             String json = JsonSupport.MAPPER.writeValueAsString(event);
@@ -83,7 +86,7 @@ public class StreamingRoutes implements RouteModule {
             }
         });
 
-        long keepaliveId = ctx.vertx().setPeriodic(20_000L, id -> {
+        long keepaliveId = ctx.vertx().setPeriodic(20_000L, _ -> {
             if (!resp.closed()) {
                 resp.write(": keepalive\n\n");
             }
@@ -96,8 +99,8 @@ public class StreamingRoutes implements RouteModule {
                 s.frontendTracker.socketDisconnected(clientId);
             }
         };
-        resp.closeHandler(v -> cleanup.run());
-        resp.exceptionHandler(err -> cleanup.run());
+        resp.closeHandler(_ -> cleanup.run());
+        resp.exceptionHandler(_ -> cleanup.run());
     }
 
     private boolean isEventBlocked(IamPrincipal principal, GridChangeEvent event) {
@@ -150,7 +153,7 @@ public class StreamingRoutes implements RouteModule {
                     if (isEventBlocked(principal, event)) {
                         return;
                     }
-                    vertxCtx.runOnContext(v -> {
+                    vertxCtx.runOnContext(_ -> {
                         if (!ws.isClosed()) {
                             sendWsFrame(ws, formatRef.get(), event);
                         }
@@ -158,7 +161,7 @@ public class StreamingRoutes implements RouteModule {
                 }
             });
 
-            ws.pongHandler(buf -> lastActivityMs.set(System.currentTimeMillis()));
+            ws.pongHandler(_ -> lastActivityMs.set(System.currentTimeMillis()));
             long pingTimerId = ctx.vertx().setPeriodic(25_000L, tid -> {
                 if (ws.isClosed()) {
                     ctx.vertx().cancelTimer(tid);
@@ -186,8 +189,8 @@ public class StreamingRoutes implements RouteModule {
                     s.frontendTracker.socketDisconnected(clientId);
                 }
             };
-            ws.closeHandler(v -> onWsClose.run());
-            ws.exceptionHandler(err -> onWsClose.run());
+            ws.closeHandler(_ -> onWsClose.run());
+            ws.exceptionHandler(_ -> onWsClose.run());
         }).onFailure(err -> {
             if (!ctx.response().ended()) {
                 JsonSupport.sendError(ctx, 400, "WebSocket upgrade failed: " + err.getMessage());

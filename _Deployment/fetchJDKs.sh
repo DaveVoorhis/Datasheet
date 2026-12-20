@@ -1,6 +1,8 @@
 #!/bin/bash
 
 # Downloads and verifies Eclipse Temurin JDK binaries from the Adoptium v3 API
+# (with JEP 493 separate jmods support and Azul Zulu Community fallback when
+# Adoptium has no asset for a target, e.g. windows-aarch64 on JDK 25)
 # into ~/Documents/OpenJDKs/<os>-<arch>/ (or --openjdks-dir).
 #
 # Default targets: macos-aarch64, macos-x64, linux-x64, linux-aarch64,
@@ -27,7 +29,7 @@ read_pom_java_release() {
 
 DEFAULT_FEATURE_VERSION="$(read_pom_java_release)"
 if [ -z "$DEFAULT_FEATURE_VERSION" ]; then
-    DEFAULT_FEATURE_VERSION="21"
+    DEFAULT_FEATURE_VERSION="25"
 fi
 
 OPENJDKS_DIR="${JRE_DIR:-$HOME/Documents/OpenJDKs}"
@@ -42,8 +44,10 @@ usage() {
     cat <<EOF
 Usage: $(basename "$0") [options]
 
-Downloads Eclipse Temurin JDK binaries via the Adoptium v3 API and extracts
-them under <openjdks-dir>/<os>-<arch>/ for cross-platform jlink builds.
+Downloads Eclipse Temurin JDK binaries via the Adoptium v3 API (handling
+JEP 493 separate jmods archives automatically and falling back to Azul Zulu
+Community JDK when Adoptium has no asset for a target) and extracts them under
+<openjdks-dir>/<os>-<arch>/ for cross-platform jlink builds.
 
 Options:
   --openjdks-dir <path>      Destination directory (default: $OPENJDKS_DIR)
@@ -124,6 +128,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -159,6 +164,28 @@ TARGET_TO_ADOPTIUM = {
     "windows-aarch64": ("windows", "aarch64"),
     "linux-musl-x64": ("alpine-linux", "x64"),
     "linux-musl-aarch64": ("alpine-linux", "aarch64"),
+}
+
+TARGET_TO_ZULU = {
+    "macos-aarch64": ("macos", "aarch64", "tar.gz", None),
+    "macos-x64": ("macos", "x64", "tar.gz", None),
+    "linux-x64": ("linux", "x64", "tar.gz", "glibc"),
+    "linux-aarch64": ("linux", "aarch64", "tar.gz", "glibc"),
+    "windows-x64": ("windows", "x64", "zip", None),
+    "windows-aarch64": ("windows", "aarch64", "zip", None),
+    "linux-musl-x64": ("linux", "x64", "tar.gz", "musl"),
+    "linux-musl-aarch64": ("linux", "aarch64", "tar.gz", "musl"),
+}
+
+TARGET_RELEASE_META = {
+    "macos-aarch64": ("Darwin", "aarch64", None),
+    "macos-x64": ("Darwin", "x86_64", None),
+    "linux-x64": ("Linux", "amd64", "gnu"),
+    "linux-aarch64": ("Linux", "aarch64", "gnu"),
+    "linux-musl-x64": ("Linux", "amd64", "musl"),
+    "linux-musl-aarch64": ("Linux", "aarch64", "musl"),
+    "windows-x64": ("Windows", "amd64", None),
+    "windows-aarch64": ("Windows", "aarch64", None),
 }
 
 METADATA_FILENAME = ".adoptium-release.json"
@@ -282,6 +309,73 @@ def find_jmods_dir(base_dir: str) -> Optional[str]:
     return None
 
 
+def find_jmod_files_dir(base_dir: str) -> Optional[str]:
+    """Locate any directory containing java.base.jmod (handles JEP 493 *-jmods/ archives)."""
+    for root, dirs, files in os.walk(base_dir):
+        if "java.base.jmod" in files:
+            return root
+        rel = os.path.relpath(root, base_dir)
+        depth = 0 if rel == "." else rel.count(os.sep) + 1
+        if depth >= 4:
+            dirs[:] = []
+    return None
+
+
+def find_jdk_home_in_extracted(base_dir: str) -> Optional[str]:
+    for root, dirs, _files in os.walk(base_dir):
+        if "bin" in dirs:
+            for rel_bin in (os.path.join("bin", "javac"), os.path.join("bin", "javac.exe")):
+                path = os.path.join(root, rel_bin)
+                if os.path.isfile(path) and (rel_bin.endswith(".exe") or os.access(path, os.X_OK)):
+                    return root
+        rel = os.path.relpath(root, base_dir)
+        depth = 0 if rel == "." else rel.count(os.sep) + 1
+        if depth >= 4:
+            dirs[:] = []
+    return None
+
+
+def extract_java_version_from_release(release_name: str) -> str:
+    m = re.search(r"jdk-([0-9][0-9.]*)", release_name)
+    if m:
+        return m.group(1)
+    m2 = re.search(r"([0-9]+(?:\.[0-9]+)*)", release_name)
+    return m2.group(1) if m2 else release_name
+
+
+def write_synthetic_release_file(dest_jdk_dir: str, target: str, release_name: str, vendor: str) -> None:
+    os_name, os_arch, libc = TARGET_RELEASE_META[target]
+    java_ver = extract_java_version_from_release(release_name)
+    implementor = "Eclipse Adoptium" if vendor == "eclipse" else "Azul Systems, Inc." if vendor == "zulu" else vendor
+    lines = [
+        f'IMPLEMENTOR="{implementor}"',
+        f'JAVA_VERSION="{java_ver}"',
+        f'JAVA_RUNTIME_VERSION="{release_name}"',
+        f'OS_NAME="{os_name}"',
+        f'OS_ARCH="{os_arch}"',
+    ]
+    if libc:
+        lines.append(f'LIBC="{libc}"')
+    with open(os.path.join(dest_jdk_dir, "release"), "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def compute_effective_plan(asset: dict, mode: str) -> Tuple[str, str, str, int]:
+    jmods_asset = asset.get("jmods_asset")
+    if mode == "jmods-only" and jmods_asset:
+        return (
+            jmods_asset["checksum"],
+            "",
+            jmods_asset["name"],
+            int(jmods_asset["size"]),
+        )
+    if mode == "full":
+        jmods_sha = jmods_asset["checksum"] if jmods_asset else ""
+        total_size = int(asset["size"]) + (int(jmods_asset["size"]) if jmods_asset else 0)
+        return asset["checksum"], jmods_sha, asset["name"], total_size
+    return asset["checksum"], "", asset["name"], int(asset["size"])
+
+
 def has_jlink_binary(jdk_home: str) -> bool:
     for rel in (os.path.join("bin", "jlink"), os.path.join("bin", "jlink.exe")):
         path = os.path.join(jdk_home, rel)
@@ -294,7 +388,9 @@ def check_target_status(
     openjdks_dir: str,
     target: str,
     release_name: str,
+    vendor: str,
     checksum: str,
+    jmods_checksum: str,
     required_mode: str,
     is_host: bool,
 ) -> Tuple[bool, str]:
@@ -310,10 +406,17 @@ def check_target_status(
         return False, "corrupt metadata"
 
     installed_rel = str(meta.get("release_name") or "")
+    installed_vendor = str(meta.get("vendor") or "eclipse")
     installed_sha = str(meta.get("checksum") or "").lower()
+    installed_jmods_sha = str(meta.get("jmods_checksum") or "").lower()
     installed_mode = str(meta.get("mode") or "")
 
-    if installed_rel != release_name or installed_sha != checksum.lower():
+    if (
+        installed_rel != release_name
+        or installed_vendor != vendor
+        or installed_sha != checksum.lower()
+        or installed_jmods_sha != jmods_checksum.lower()
+    ):
         if installed_rel:
             return False, f"update {installed_rel} -> {release_name}"
         return False, "outdated"
@@ -331,6 +434,52 @@ def check_target_status(
             return False, "missing jlink"
 
     return True, f"up to date ({installed_rel}, {installed_mode})"
+
+
+def fetch_jmods_assets(curl_bin: str, feature_version: str) -> Dict[Tuple[str, str], dict]:
+    url = (
+        f"https://api.adoptium.net/v3/assets/latest/{feature_version}/hotspot"
+        f"?image_type=jmods&vendor=eclipse"
+    )
+    proc = subprocess.run(
+        [curl_bin, "-fsSL", "--proto", "=https", "--tlsv1.2", "--connect-timeout", "30", "--max-time", "120", "--retry", "2", "--retry-delay", "2", url],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return {}
+
+    try:
+        items = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return {}
+
+    assets: Dict[Tuple[str, str], dict] = {}
+    for item in items:
+        binary = item.get("binary") or {}
+        if binary.get("heap_size") != "normal":
+            continue
+        if binary.get("image_type") != "jmods":
+            continue
+        os_name = binary.get("os")
+        arch = binary.get("architecture")
+        pkg = binary.get("package") or {}
+        if not os_name or not arch or not pkg.get("link") or not pkg.get("checksum"):
+            continue
+        key = (os_name, arch)
+        if key not in assets:
+            assets[key] = {
+                "release_name": str(item.get("release_name") or ""),
+                "os": str(os_name),
+                "arch": str(arch),
+                "name": str(pkg.get("name") or ""),
+                "link": str(pkg.get("link") or ""),
+                "size": int(pkg.get("size") or 0),
+                "checksum": str(pkg.get("checksum") or "").lower(),
+            }
+    return assets
 
 
 def fetch_assets(curl_bin: str, feature_version: str) -> Dict[Tuple[str, str], dict]:
@@ -354,6 +503,8 @@ def fetch_assets(curl_bin: str, feature_version: str) -> Dict[Tuple[str, str], d
     except json.JSONDecodeError as exc:
         raise RuntimeError(f"Invalid JSON returned by Adoptium API: {exc}")
 
+    jmods_assets = fetch_jmods_assets(curl_bin, feature_version)
+
     assets: Dict[Tuple[str, str], dict] = {}
     for item in items:
         binary = item.get("binary") or {}
@@ -368,16 +519,115 @@ def fetch_assets(curl_bin: str, feature_version: str) -> Dict[Tuple[str, str], d
             continue
         key = (os_name, arch)
         if key not in assets:
+            rel_name = str(item.get("release_name") or "")
+            jmods_match = jmods_assets.get(key)
+            if jmods_match and jmods_match.get("release_name") and jmods_match["release_name"] != rel_name:
+                jmods_match = None
             assets[key] = {
-                "release_name": str(item.get("release_name") or ""),
+                "vendor": "eclipse",
+                "release_name": rel_name,
                 "os": str(os_name),
                 "arch": str(arch),
                 "name": str(pkg.get("name") or ""),
                 "link": str(pkg.get("link") or ""),
                 "size": int(pkg.get("size") or 0),
                 "checksum": str(pkg.get("checksum") or "").lower(),
+                "jmods_asset": jmods_match,
             }
     return assets
+
+
+def curl_json(curl_bin: str, url: str) -> object:
+    proc = subprocess.run(
+        [curl_bin, "-fsSL", "--proto", "=https", "--tlsv1.2", "--connect-timeout", "30", "--max-time", "120", "--retry", "3", "--retry-delay", "2", url],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        err = (proc.stderr or "").strip()
+        raise RuntimeError(f"Failed to query API ({url}): {err}")
+    try:
+        return json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"Invalid JSON returned by API ({url}): {exc}")
+
+
+def fetch_zulu_fallback_asset(curl_bin: str, feature_version: str, target: str) -> Optional[dict]:
+    if target not in TARGET_TO_ZULU:
+        return None
+    os_name, arch, ext, libc = TARGET_TO_ZULU[target]
+    url = (
+        f"https://api.azul.com/metadata/v1/zulu/packages/"
+        f"?java_version={feature_version}&os={os_name}&arch={arch}"
+        f"&archive_type={ext}&java_package_type=jdk&javafx_bundled=false"
+        f"&crac_supported=false&latest=true&release_status=ga"
+    )
+    if libc is not None:
+        url += f"&lib_c_type={libc}"
+
+    try:
+        items = curl_json(curl_bin, url)
+    except RuntimeError:
+        return None
+    if not isinstance(items, list):
+        return None
+
+    target_major = int(feature_version)
+    candidates = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        jv = item.get("java_version") or []
+        if not isinstance(jv, list) or not jv or int(jv[0]) != target_major:
+            continue
+        if item.get("crac_supported") is True:
+            continue
+        pkg_name = str(item.get("name") or "")
+        if "-crac-" in pkg_name.lower() or "-fx-" in pkg_name.lower():
+            continue
+        if not item.get("package_uuid"):
+            continue
+        build_num = int(item.get("openjdk_build_number") or 0)
+        candidates.append((tuple(int(x) for x in jv), build_num, item))
+
+    if not candidates:
+        return None
+
+    candidates.sort(key=lambda entry: (entry[0], entry[1]), reverse=True)
+    for _jv_tuple, _build_num, cand in candidates:
+        detail_url = f"https://api.azul.com/metadata/v1/zulu/packages/{cand['package_uuid']}"
+        try:
+            detail = curl_json(curl_bin, detail_url)
+        except RuntimeError:
+            continue
+        if not isinstance(detail, dict):
+            continue
+        if detail.get("crac_supported") is True:
+            continue
+        sha = str(detail.get("sha256_hash") or "").strip().lower()
+        dl_url = str(detail.get("download_url") or cand.get("download_url") or "").strip()
+        pkg_name = str(detail.get("name") or cand.get("name") or "").strip()
+        size = int(detail.get("size") or 0)
+        jv = detail.get("java_version") or cand.get("java_version") or []
+        build = detail.get("openjdk_build_number") or cand.get("openjdk_build_number")
+        if not sha or not dl_url or not pkg_name or not jv:
+            continue
+        ver_str = ".".join(str(x) for x in jv)
+        rel_name = f"zulu-jdk-{ver_str}+{build}" if build else f"zulu-jdk-{ver_str}"
+        return {
+            "vendor": "zulu",
+            "release_name": rel_name,
+            "os": os_name,
+            "arch": arch,
+            "name": pkg_name,
+            "link": dl_url,
+            "size": size,
+            "checksum": sha,
+            "jmods_asset": None,
+        }
+    return None
 
 
 def sha256_file(path: str) -> str:
@@ -450,6 +700,30 @@ def safe_dir_slug(name: str) -> str:
     return cleaned or "jdk"
 
 
+def download_and_verify(
+    curl_bin: str,
+    url: str,
+    archive_path: str,
+    expected_sha: str,
+    archive_name: str,
+) -> None:
+    proc = subprocess.run(
+        [curl_bin, "-fSL", "--proto", "=https", "--tlsv1.2", "--connect-timeout", "30", "--max-time", "600", "--retry", "3", "--retry-delay", "2", "-o", archive_path, url],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"Download failed for {archive_name}: {(proc.stderr or '').strip()}")
+
+    actual_sha = sha256_file(archive_path)
+    if actual_sha != expected_sha.lower():
+        raise RuntimeError(
+            f"SHA-256 mismatch for {archive_name}: expected {expected_sha}, got {actual_sha}"
+        )
+
+
 def install_target(
     curl_bin: str,
     openjdks_dir: str,
@@ -459,10 +733,10 @@ def install_target(
     print_lock: threading.Lock,
 ) -> Tuple[str, bool, str]:
     release_name = asset["release_name"]
-    archive_name = asset["name"]
-    link = asset["link"]
-    expected_sha = asset["checksum"]
-    size_str = human_size(asset["size"])
+    vendor = asset.get("vendor", "eclipse")
+    jmods_asset = asset.get("jmods_asset")
+    expected_sha, expected_jmods_sha, effective_archive_name, effective_size = compute_effective_plan(asset, mode)
+    size_str = human_size(effective_size)
 
     def log(msg: str) -> None:
         with print_lock:
@@ -470,57 +744,102 @@ def install_target(
 
     os.makedirs(openjdks_dir, exist_ok=True)
     staging_parent = tempfile.mkdtemp(prefix=f".fetch-{target}-", dir=openjdks_dir)
-    archive_path = os.path.join(staging_parent, archive_name)
     extract_dir = os.path.join(staging_parent, "extracted")
+    extract_jmods_dir = os.path.join(staging_parent, "extracted-jmods")
     content_dir = os.path.join(staging_parent, "content")
     target_dir = os.path.join(openjdks_dir, target)
     backup_dir = None
 
     try:
-        log(f"[{target}] Downloading {release_name} ({size_str})...")
-        proc = subprocess.run(
-            [curl_bin, "-fSL", "--proto", "=https", "--tlsv1.2", "--connect-timeout", "30", "--max-time", "600", "--retry", "3", "--retry-delay", "2", "-o", archive_path, link],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            check=False,
-        )
-        if proc.returncode != 0:
-            raise RuntimeError(f"Download failed: {(proc.stderr or '').strip()}")
-
-        actual_sha = sha256_file(archive_path)
-        if actual_sha != expected_sha:
-            raise RuntimeError(
-                f"SHA-256 mismatch for {archive_name}: expected {expected_sha}, got {actual_sha}"
-            )
-
-        log(f"[{target}] Verified SHA-256. Extracting ({mode})...")
-        os.makedirs(extract_dir, exist_ok=True)
-        extract_archive(archive_path, extract_dir)
-
-        jmods_dir = find_jmods_dir(extract_dir)
-        if not jmods_dir:
-            raise RuntimeError(f"Extracted archive for {target} does not contain jmods/java.base.jmod")
-
         os.makedirs(content_dir, exist_ok=True)
-        if mode == "jmods-only":
-            jdk_home = os.path.dirname(jmods_dir)
+
+        if mode == "jmods-only" and jmods_asset:
+            jmods_archive_path = os.path.join(staging_parent, jmods_asset["name"])
+            log(f"[{target}] Downloading {release_name} jmods ({size_str})...")
+            download_and_verify(
+                curl_bin,
+                jmods_asset["link"],
+                jmods_archive_path,
+                jmods_asset["checksum"],
+                jmods_asset["name"],
+            )
+            log(f"[{target}] Verified SHA-256. Extracting (jmods-only)...")
+            os.makedirs(extract_jmods_dir, exist_ok=True)
+            extract_archive(jmods_archive_path, extract_jmods_dir)
+
+            jmod_files_dir = find_jmod_files_dir(extract_jmods_dir)
+            if not jmod_files_dir:
+                raise RuntimeError(f"Extracted jmods archive for {target} does not contain java.base.jmod")
+
             dest_jdk_dir = os.path.join(content_dir, safe_dir_slug(release_name))
             os.makedirs(dest_jdk_dir, exist_ok=True)
-            shutil.move(jmods_dir, os.path.join(dest_jdk_dir, "jmods"))
-            release_file = os.path.join(jdk_home, "release")
-            if os.path.isfile(release_file):
-                shutil.copy2(release_file, os.path.join(dest_jdk_dir, "release"))
+            shutil.move(jmod_files_dir, os.path.join(dest_jdk_dir, "jmods"))
+            write_synthetic_release_file(dest_jdk_dir, target, release_name, vendor)
         else:
-            for entry in os.listdir(extract_dir):
-                shutil.move(os.path.join(extract_dir, entry), os.path.join(content_dir, entry))
+            archive_path = os.path.join(staging_parent, asset["name"])
+            log(f"[{target}] Downloading {release_name} ({size_str}, {vendor})...")
+            download_and_verify(
+                curl_bin,
+                asset["link"],
+                archive_path,
+                asset["checksum"],
+                asset["name"],
+            )
+            log(f"[{target}] Verified SHA-256. Extracting ({mode})...")
+            os.makedirs(extract_dir, exist_ok=True)
+            extract_archive(archive_path, extract_dir)
+
+            if mode == "jmods-only":
+                jmods_dir = find_jmods_dir(extract_dir)
+                if not jmods_dir:
+                    raise RuntimeError(f"Extracted archive for {target} does not contain jmods/java.base.jmod")
+                jdk_home = os.path.dirname(jmods_dir)
+                dest_jdk_dir = os.path.join(content_dir, safe_dir_slug(release_name))
+                os.makedirs(dest_jdk_dir, exist_ok=True)
+                shutil.move(jmods_dir, os.path.join(dest_jdk_dir, "jmods"))
+                release_file = os.path.join(jdk_home, "release")
+                if os.path.isfile(release_file):
+                    shutil.copy2(release_file, os.path.join(dest_jdk_dir, "release"))
+                else:
+                    write_synthetic_release_file(dest_jdk_dir, target, release_name, vendor)
+            else:
+                jmods_dir = find_jmods_dir(extract_dir)
+                if not jmods_dir:
+                    if not jmods_asset:
+                        raise RuntimeError(
+                            f"Extracted archive for {target} does not contain jmods/java.base.jmod "
+                            f"and no separate jmods archive is available"
+                        )
+                    jdk_home = find_jdk_home_in_extracted(extract_dir)
+                    if not jdk_home:
+                        raise RuntimeError(f"Extracted archive for {target} does not contain bin/javac")
+                    jmods_archive_path = os.path.join(staging_parent, jmods_asset["name"])
+                    log(f"[{target}] Downloading {release_name} separate jmods ({human_size(jmods_asset['size'])})...")
+                    download_and_verify(
+                        curl_bin,
+                        jmods_asset["link"],
+                        jmods_archive_path,
+                        jmods_asset["checksum"],
+                        jmods_asset["name"],
+                    )
+                    log(f"[{target}] Verified jmods SHA-256. Merging into JDK home...")
+                    os.makedirs(extract_jmods_dir, exist_ok=True)
+                    extract_archive(jmods_archive_path, extract_jmods_dir)
+                    jmod_files_dir = find_jmod_files_dir(extract_jmods_dir)
+                    if not jmod_files_dir:
+                        raise RuntimeError(f"Extracted jmods archive for {target} does not contain java.base.jmod")
+                    shutil.move(jmod_files_dir, os.path.join(jdk_home, "jmods"))
+                for entry in os.listdir(extract_dir):
+                    shutil.move(os.path.join(extract_dir, entry), os.path.join(content_dir, entry))
 
         metadata = {
             "target": target,
+            "vendor": vendor,
             "release_name": release_name,
             "checksum": expected_sha,
+            "jmods_checksum": expected_jmods_sha,
             "mode": mode,
-            "archive_name": archive_name,
+            "archive_name": effective_archive_name,
         }
         meta_path = os.path.join(content_dir, METADATA_FILENAME)
         with open(meta_path, "w", encoding="utf-8") as f:
@@ -586,33 +905,44 @@ def main() -> int:
         api_key = TARGET_TO_ADOPTIUM[target]
         asset = assets.get(api_key)
         if not asset:
+            print(f"[{target}] No Adoptium JDK {feature_version} asset; checking Azul Zulu fallback...")
+            asset = fetch_zulu_fallback_asset(curl_bin, feature_version, target)
+        if not asset:
             missing_targets.append(target)
             continue
         is_host = (target == host_target)
         mode = "jmods-only" if (jmods_only and not is_host) else "full"
+        expected_sha, expected_jmods_sha, _eff_name, eff_size = compute_effective_plan(asset, mode)
         up_to_date, status_msg = check_target_status(
-            openjdks_dir, target, asset["release_name"], asset["checksum"], mode, is_host
+            openjdks_dir,
+            target,
+            asset["release_name"],
+            asset.get("vendor", "eclipse"),
+            expected_sha,
+            expected_jmods_sha,
+            mode,
+            is_host,
         )
-        plan.append((target, asset, mode, is_host, up_to_date, status_msg))
+        plan.append((target, asset, mode, is_host, eff_size, up_to_date, status_msg))
 
     if list_only:
-        print(f"\n{'TARGET':<20} {'RELEASE':<18} {'SIZE':>10} {'MODE':<11} STATUS")
-        print("-" * 86)
-        for target, asset, mode, _is_host, _up_to_date, status_msg in plan:
+        print(f"\n{'TARGET':<20} {'RELEASE':<24} {'SIZE':>10} {'MODE':<11} STATUS")
+        print("-" * 92)
+        for target, asset, mode, _is_host, eff_size, _up_to_date, status_msg in plan:
             print(
-                f"{target:<20} {asset['release_name']:<18} "
-                f"{human_size(asset['size']):>10} {mode:<11} {status_msg}"
+                f"{target:<20} {asset['release_name']:<24} "
+                f"{human_size(eff_size):>10} {mode:<11} {status_msg}"
             )
         for target in missing_targets:
             api_os, api_arch = TARGET_TO_ADOPTIUM[target]
-            print(f"{target:<20} {'<unavailable>':<18} {'-':>10} {'-':<11} no asset for {api_os}/{api_arch}")
+            print(f"{target:<20} {'<unavailable>':<24} {'-':>10} {'-':<11} no asset for {api_os}/{api_arch}")
         if missing_targets:
             return 1
         return 0
 
     if missing_targets:
         print(
-            f"Error: Adoptium API did not return JDK {feature_version} assets for: "
+            f"Error: No JDK {feature_version} assets found (Adoptium or Azul Zulu) for: "
             f"{', '.join(missing_targets)}",
             file=sys.stderr,
         )
@@ -622,7 +952,7 @@ def main() -> int:
     to_download = []
     skipped = []
     for entry in plan:
-        target, asset, mode, _is_host, up_to_date, status_msg = entry
+        target, asset, mode, _is_host, _eff_size, up_to_date, status_msg = entry
         if up_to_date and not force:
             skipped.append((target, status_msg))
             print(f"[{target}] Up to date: {status_msg}")

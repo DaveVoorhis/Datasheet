@@ -49,7 +49,7 @@ read_pom_java_release() {
 POM_VERSION="$(read_pom_version)"
 TARGET_JAVA_MAJOR="$(read_pom_java_release)"
 if [ -z "$TARGET_JAVA_MAJOR" ]; then
-    TARGET_JAVA_MAJOR="21"
+    TARGET_JAVA_MAJOR="25"
 fi
 
 DEFAULT_TARGETS="macos-aarch64 macos-x64 linux-x64 linux-aarch64 windows-x64 windows-aarch64"
@@ -728,12 +728,18 @@ EOF
     fi
 
     # Host JDK fallback when target matches the running host
-    if [ "$target" = "$HOST_TARGET" ] && [ -d "$HOST_JDK/jmods" ]; then
-        local host_info host_det
-        host_info="$(inspect_release_target "$HOST_JDK/jmods")"
-        host_det="${host_info%% *}"
-        if [ -z "$host_det" ] || [ "$host_det" = "$HOST_TARGET" ]; then
-            echo "$HOST_JDK/jmods"
+    if [ "$target" = "$HOST_TARGET" ]; then
+        if [ -d "$HOST_JDK/jmods" ]; then
+            local host_info host_det
+            host_info="$(inspect_release_target "$HOST_JDK/jmods")"
+            host_det="${host_info%% *}"
+            if [ -z "$host_det" ] || [ "$host_det" = "$HOST_TARGET" ]; then
+                echo "$HOST_JDK/jmods"
+                return 0
+            fi
+        elif [ -n "${HOST_JDK_MAJOR:-}" ] && [ "$HOST_JDK_MAJOR" -ge 24 ] 2>/dev/null; then
+            # JEP 493: JDK 24+ distributions may omit jmods/ and link directly from the host runtime image.
+            echo "__HOST_RUNTIME_IMAGE__"
             return 0
         fi
     fi
@@ -744,6 +750,9 @@ EOF
 validate_jmods_target() {
     local target="$1"
     local jmods_dir="$2"
+    if [ "$jmods_dir" = "__HOST_RUNTIME_IMAGE__" ]; then
+        return 0
+    fi
     local info
     info="$(inspect_release_target "$jmods_dir")"
     if [ -z "$info" ]; then
@@ -873,9 +882,9 @@ find "$SCRIPT_DIR" -name .DS_Store -delete 2>/dev/null || true
 if [ "$SKIP_BUILD" != "true" ]; then
     pushd "$REPO_ROOT"
     if [ "$WITH_TESTS" = "true" ]; then
-        mvn clean install
+        JAVA_HOME="$HOST_JDK" PATH="$HOST_JDK/bin:$PATH" mvn clean install
     else
-        mvn -pl engine -am clean package -DskipTests
+        JAVA_HOME="$HOST_JDK" PATH="$HOST_JDK/bin:$PATH" mvn -pl engine -am clean package -DskipTests
     fi
     popd
 fi
@@ -923,7 +932,11 @@ while [ "$idx" -lt "${#ACTIVE_TARGETS[@]}" ]; do
     mods="${ACTIVE_MODS[$idx]}"
     echo "  Building JRE for $t from $mods..."
     mkdir -p "stage/$t"
-    "$JLINK" --module-path "$mods:out" --add-modules "$MODULES" $JLINK_OPTIONS --output "stage/$t/jre"
+    if [ "$mods" = "__HOST_RUNTIME_IMAGE__" ]; then
+        "$JLINK" --module-path "out" --add-modules "$MODULES" $JLINK_OPTIONS --output "stage/$t/jre"
+    else
+        "$JLINK" --module-path "$mods:out" --add-modules "$MODULES" $JLINK_OPTIONS --output "stage/$t/jre"
+    fi
     idx=$((idx + 1))
 done
 

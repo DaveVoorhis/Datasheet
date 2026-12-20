@@ -7,6 +7,7 @@ import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpServer;
 import io.vertx.core.http.HttpServerRequest;
 import io.vertx.core.http.HttpServerResponse;
+import io.vertx.core.http.HttpVersion;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
 import lombok.Getter;
@@ -80,7 +81,7 @@ public final class EarlyStartupHttpHost implements AutoCloseable {
         this.activeHandler.set(earlyRouter);
 
         this.progress.addListener(progressListener);
-        this.heartbeatTimerId = vertx.setPeriodic(1000L, id -> {
+        this.heartbeatTimerId = vertx.setPeriodic(1000L, _ -> {
             if (!sseClients.isEmpty()) {
                 StartupProgress.Snapshot snap = progress.snapshot();
                 broadcastSse(snap, snap.ready());
@@ -209,13 +210,15 @@ public final class EarlyStartupHttpHost implements AutoCloseable {
         resp.setChunked(true)
                 .putHeader("Content-Type", "text/event-stream; charset=utf-8")
                 .putHeader("Cache-Control", "no-cache, no-store")
-                .putHeader("Connection", "keep-alive")
                 .putHeader("X-Accel-Buffering", "no");
+        if (ctx.request().version() != HttpVersion.HTTP_2) {
+            resp.putHeader("Connection", "keep-alive");
+        }
 
         Context sockCtx = ctx.vertx().getOrCreateContext();
         sseClients.put(resp, sockCtx);
-        resp.closeHandler(v -> sseClients.remove(resp));
-        resp.exceptionHandler(err -> sseClients.remove(resp));
+        resp.closeHandler(_ -> sseClients.remove(resp));
+        resp.exceptionHandler(_ -> sseClients.remove(resp));
 
         StartupProgress.Snapshot snap = progress.snapshot();
         writeSseEvent(resp, snap, snap.ready());
@@ -228,7 +231,7 @@ public final class EarlyStartupHttpHost implements AutoCloseable {
         for (Map.Entry<HttpServerResponse, Context> entry : sseClients.entrySet()) {
             HttpServerResponse resp = entry.getKey();
             Context sockCtx = entry.getValue();
-            sockCtx.runOnContext(v -> writeSseEvent(resp, snap, closeAfter));
+            sockCtx.runOnContext(_ -> writeSseEvent(resp, snap, closeAfter));
         }
     }
 
@@ -603,7 +606,7 @@ public final class EarlyStartupHttpHost implements AutoCloseable {
         cancelHeartbeatTimer();
         for (Map.Entry<HttpServerResponse, Context> entry : sseClients.entrySet()) {
             HttpServerResponse resp = entry.getKey();
-            entry.getValue().runOnContext(v -> {
+            entry.getValue().runOnContext(_ -> {
                 try {
                     if (!resp.closed() && !resp.ended()) {
                         resp.end();

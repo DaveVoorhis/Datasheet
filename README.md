@@ -52,7 +52,7 @@ See [Module Boundaries & Polyglot Runtime Architecture](docs/ARCHITECTURE.md#3-m
 
 ## Prerequisites
 
-- **Java 21+** (tested with OpenJDK 24 / `--release 21`)
+- **Java 25+** (LTS, tested with OpenJDK 25 / `--release 25`)
 - **Apache Maven 3.9+**
 - **Python 3.9+** and **Node.js 18+** (optional—for running `ds-runtime-python` and `ds-runtime-js` polyglot workers locally or in integration tests)
 - **Docker** (optional—only required when running Cell Logic workers in isolated containers)

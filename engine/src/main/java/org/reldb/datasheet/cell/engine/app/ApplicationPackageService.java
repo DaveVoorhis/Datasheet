@@ -879,7 +879,7 @@ public class ApplicationPackageService {
                   standalone desktop/mobile web app via /manifest.webmanifest and /sw.js
                   (requires HTTPS or localhost).
 
-                Requires Java 21 or newer on PATH.
+                Requires Java 25 or newer on PATH.
                 """.formatted(
                 app.name(),
                 app.id(),

@@ -56,7 +56,7 @@ Three design principles govern the codebase:
 |           |            |  + Peer Callbacks)   |   +----------------------------+                     |
 |           |            +----------+-----------+   | Polyglot Worker Pools      |                     |
 |           v                       v               | (WorkerPoolRegistry)       |                     |
-|  +-----------------------------------------------+  | - ds-runtime-jvm (Java 21) |                     |
+|  +-----------------------------------------------+  | - ds-runtime-jvm (Java 25) |                     |
 |  |             DataProviderRegistry              |  | - ds-runtime-python (Py 3) |                     |
 |  |Jdbc|Git|Rest|ds://|Prog|File|Drv|Frm|App|Rpt|Sys| | - ds-runtime-js (Node.js)  |                     |
 |  +--+----+---+----+----+----+---+---+---+---+--+  +----------------------------+                     |

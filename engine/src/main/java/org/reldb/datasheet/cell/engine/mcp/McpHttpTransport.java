@@ -3,6 +3,7 @@ package org.reldb.datasheet.cell.engine.mcp;
 import io.vertx.core.Context;
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpServerResponse;
+import io.vertx.core.http.HttpVersion;
 import io.vertx.ext.web.RoutingContext;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
@@ -154,8 +155,8 @@ public class McpHttpTransport implements AutoCloseable {
                     streamableSseStreams.remove(sessionId, resp);
                 }
             };
-            resp.closeHandler(v -> cleanup.run());
-            resp.exceptionHandler(err -> cleanup.run());
+            resp.closeHandler(_ -> cleanup.run());
+            resp.exceptionHandler(_ -> cleanup.run());
         });
     }
 
@@ -199,8 +200,8 @@ public class McpHttpTransport implements AutoCloseable {
                 ctx.vertx().cancelTimer(timerId);
                 legacySseStreams.remove(sessionId, stream);
             };
-            resp.closeHandler(v -> cleanup.run());
-            resp.exceptionHandler(err -> cleanup.run());
+            resp.closeHandler(_ -> cleanup.run());
+            resp.exceptionHandler(_ -> cleanup.run());
         });
     }
 
@@ -225,7 +226,7 @@ public class McpHttpTransport implements AutoCloseable {
             McpServerService.DispatchResult result = mcpService.handleJsonRpc(rawBody);
             if (!result.notificationOnly()) {
                 String payload = "event: message\ndata: " + result.responseJson() + "\n\n";
-                stream.context().runOnContext(v -> {
+                stream.context().runOnContext(_ -> {
                     if (!stream.response().closed() && !stream.response().ended()) {
                         stream.response().write(payload);
                     }
@@ -395,12 +396,15 @@ public class McpHttpTransport implements AutoCloseable {
     }
 
     private static HttpServerResponse initSseResponse(RoutingContext ctx) {
-        return ctx.response()
+        HttpServerResponse resp = ctx.response()
                 .setStatusCode(200)
                 .setChunked(true)
                 .putHeader("Content-Type", "text/event-stream; charset=utf-8")
-                .putHeader("Cache-Control", "no-cache")
-                .putHeader("Connection", "keep-alive");
+                .putHeader("Cache-Control", "no-cache");
+        if (ctx.request().version() != HttpVersion.HTTP_2) {
+            resp.putHeader("Connection", "keep-alive");
+        }
+        return resp;
     }
 
     private static long startKeepalive(Vertx vertx, HttpServerResponse resp) {

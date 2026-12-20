@@ -2768,7 +2768,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
 
                     <properties>
                         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-                        <maven.compiler.release>21</maven.compiler.release>
+                        <maven.compiler.release>25</maven.compiler.release>
                         <junit.version>5.11.4</junit.version>
                     </properties>
 
@@ -2800,12 +2800,12 @@ public class CodeWorkspaceManager implements AutoCloseable {
                             <plugin>
                                 <groupId>org.apache.maven.plugins</groupId>
                                 <artifactId>maven-compiler-plugin</artifactId>
-                                <version>3.13.0</version>
+                                <version>3.14.1</version>
                             </plugin>
                             <plugin>
                                 <groupId>org.apache.maven.plugins</groupId>
                                 <artifactId>maven-surefire-plugin</artifactId>
-                                <version>3.5.2</version>
+                                <version>3.5.6</version>
                             </plugin>
                         </plugins>
                     </build>

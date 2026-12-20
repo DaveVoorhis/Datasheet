@@ -1,5 +1,5 @@
 # Standard JVM Runtime Image for Datasheet Cell Logic (ds-runtime-jvm)
-FROM eclipse-temurin:21-jre-alpine
+FROM eclipse-temurin:25-jre-alpine
 
 RUN addgroup -S datasheet && adduser -S datasheet -G datasheet \
     && mkdir -p /app /plugins \

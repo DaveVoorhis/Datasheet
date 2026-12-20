@@ -2767,6 +2767,22 @@ class WebUiPlaywrightTest {
             assertThat(page.locator("#grid-title")).hasText("rest:inventory-api / Items");
             assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(4);
 
+            page.locator("#rest-nav .nav-item[data-nav-key=\"rest-ops:cell-directory:Operations\"]").click();
+            assertThat(page.locator("#grid-title")).hasText("rest:cell-directory / Operations");
+            assertThat(page.locator("#grid-subtitle .subtitle-uri-chip")).isVisible();
+            String opsSubtitle = page.locator("#grid-subtitle").innerText();
+            assertTrue(opsSubtitle.contains("http://127.0.0.1:") && opsSubtitle.contains("/api/v1"),
+                    "Expected resolved REST baseUrl in subtitle, got: " + opsSubtitle);
+            assertFalse(opsSubtitle.contains("${DATASHEET_SELF_URL"),
+                    "Expected placeholder to be resolved in subtitle, got: " + opsSubtitle);
+            page.locator("#refresh-btn").click();
+            assertThat(page.locator("#grid-subtitle .subtitle-uri-chip")).isVisible();
+            String opsSubtitleAfterReload = page.locator("#grid-subtitle").innerText();
+            assertTrue(opsSubtitleAfterReload.contains("http://127.0.0.1:") && opsSubtitleAfterReload.contains("/api/v1"),
+                    "Expected resolved REST baseUrl after reload, got: " + opsSubtitleAfterReload);
+            assertFalse(opsSubtitleAfterReload.contains("${DATASHEET_SELF_URL"),
+                    "Expected placeholder to remain resolved after reload, got: " + opsSubtitleAfterReload);
+
             page.locator("#derived-nav .nav-item[data-nav-key=\"views:inventory-eur-rates\"]").click();
             assertThat(page.locator("#grid-title")).hasText("View: inventory-eur-rates");
             assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(4);

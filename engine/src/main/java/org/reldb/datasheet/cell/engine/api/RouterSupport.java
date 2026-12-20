@@ -34,6 +34,8 @@ import org.reldb.datasheet.cell.engine.derived.MissingViewParametersException;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDispatcher;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointRegistry;
 import org.reldb.datasheet.cell.engine.endpoint.GitEndpointManifestLoader;
+import org.reldb.datasheet.cell.engine.erd.ErdExportService;
+import org.reldb.datasheet.cell.engine.erd.ErdService;
 import org.reldb.datasheet.cell.engine.execution.GitArtifactService;
 import org.reldb.datasheet.cell.engine.execution.GuardedMutationService;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
@@ -165,6 +167,10 @@ public class RouterSupport implements AutoCloseable {
     public volatile ReportService reportService;
     @Setter
     public volatile ReportExportService reportExportService;
+    @Setter
+    public volatile ErdService erdService;
+    @Setter
+    public volatile ErdExportService erdExportService;
     public volatile byte[] cachedPlotlyJs;
     @Setter
     public volatile FormCodeBehindService formCodeBehindService;

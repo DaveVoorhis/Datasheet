@@ -184,6 +184,13 @@ export function handleIncomingStreamEvent(evt) {
         eventType === "REPORT_SAVED" ||
         eventType === "REPORT_RENAMED" ||
         eventType === "REPORT_DELETED";
+    const isSchemaEvent =
+        eventType === "SCHEMA_CREATED" ||
+        eventType === "SCHEMA_ALTERED" ||
+        eventType === "SCHEMA_RENAMED" ||
+        eventType === "SCHEMA_DROPPED" ||
+        eventType === "SCHEMA_SYNCED" ||
+        eventType === "DATASOURCE_REMOVED";
     const shouldRefreshGrid =
         matchesActiveDs ||
         eventType === "TX_COMMITTED" ||
@@ -194,7 +201,8 @@ export function handleIncomingStreamEvent(evt) {
         eventType === "ENDPOINTS_UPDATED" ||
         eventType === "GIT_COMMIT" ||
         isAppEvent ||
-        isReportEvent;
+        isReportEvent ||
+        isSchemaEvent;
 
     if (!shouldRefreshGrid && !shouldRefreshMeta) return;
     if (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || state.activeLookupDropdown || isTxtEditorDirty() || controllers.formsController.isRuntimeDirty()) return;
@@ -218,7 +226,13 @@ async function runDebouncedStreamRefresh(shouldRefreshMeta, shouldRefreshGrid) {
         return;
     }
     if (shouldRefreshGrid && state.activeView) {
-        await reloadActiveViewRows({ preserveSchema: true, skipIfEditing: true, preserveScroll: true });
+        if (state.activeView.kind === "erd") {
+            if (!shouldRefreshMeta) {
+                await appActions.refreshActiveErdView?.({ preserveView: true });
+            }
+        } else {
+            await reloadActiveViewRows({ preserveSchema: true, skipIfEditing: true, preserveScroll: true });
+        }
     }
 }
 
@@ -259,6 +273,12 @@ export function connectSseFallback() {
     es.addEventListener("REPORT_SAVED", onMsg);
     es.addEventListener("REPORT_RENAMED", onMsg);
     es.addEventListener("REPORT_DELETED", onMsg);
+    es.addEventListener("SCHEMA_CREATED", onMsg);
+    es.addEventListener("SCHEMA_ALTERED", onMsg);
+    es.addEventListener("SCHEMA_RENAMED", onMsg);
+    es.addEventListener("SCHEMA_DROPPED", onMsg);
+    es.addEventListener("SCHEMA_SYNCED", onMsg);
+    es.addEventListener("DATASOURCE_REMOVED", onMsg);
     es.addEventListener("CODE_RELOADED", onMsg);
     es.addEventListener("CODE_BUILD_ERROR", onMsg);
     es.addEventListener("CODE_FILE_CHANGED", onMsg);

@@ -154,6 +154,11 @@ async function restoreLastDisplayedView(data, candidate) {
         if (!matchedTable) return false;
         return Boolean(await openSqlTable(ds.id, matchedTable, { revealNav: false, suppressErrorBanner: true }));
     }
+    if (kind === "erd") {
+        const ds = (data.datasources || []).find(d => String(d.id || "").toLowerCase() === idLower);
+        if (!ds) return false;
+        return Boolean(await appActions.openErdView?.(ds.id, { revealNav: false }));
+    }
     if (kind === "derived") {
         const derived = (data.derivedDatasources || []).find(d => String(d.id || "").toLowerCase() === idLower);
         if (!derived) return false;
@@ -358,6 +363,18 @@ export async function loadCellInfo(options = {}) {
             clearWorkspaceGrid({ clearLastDisplayed: true });
         }
     }
+    if (state.activeView && state.activeView.kind === "erd") {
+        const updated = (data.datasources || []).find(
+            d => String(d.id || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
+        );
+        if (updated) {
+            state.activeView.meta = updated;
+            void appActions.refreshActiveErdView?.({ preserveView: true });
+        } else {
+            clearWorkspaceGrid({ clearLastDisplayed: true });
+        }
+    }
+    appActions.syncErdDbSelectFromCellInfo?.();
     if (state.activeView && state.activeView.kind === "exposed") {
         const updated = (data.exposedResources || []).find(
             r => String(r.resourceName || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
@@ -473,7 +490,8 @@ export function buildCollapsibleNavGroup({
     badges = [],
     actions = [],
     children = [],
-    defaultCollapsed = false
+    defaultCollapsed = false,
+    actionsBelowTitle = false
 }) {
     const group = document.createElement("div");
     group.className = "tree-group";
@@ -483,7 +501,7 @@ export function buildCollapsibleNavGroup({
     }
 
     const header = document.createElement("div");
-    header.className = "nav-group-header";
+    header.className = actionsBelowTitle ? "nav-group-header is-stacked" : "nav-group-header";
 
     const toggleBtn = document.createElement("button");
     toggleBtn.type = "button";
@@ -646,7 +664,16 @@ export async function renderSidebar(info) {
     }
     for (const ds of sqlSources) {
         const actions = [];
+        const erdBtn = document.createElement("button");
+        erdBtn.type = "button";
+        erdBtn.className = "btn-mini sql-erd-open-btn";
+        erdBtn.dataset.navKey = `erd:${ds.id}:ERD`;
+        erdBtn.textContent = "ERD";
+        erdBtn.title = `View graphical Entity-Relationship Diagram for ${ds.id}`;
+        erdBtn.addEventListener("click", () => void appActions.openErdView?.(ds.id));
+        actions.push(erdBtn);
         const sqlBtn = document.createElement("button");
+        sqlBtn.type = "button";
         sqlBtn.className = "btn-mini sql-session-open-btn";
         sqlBtn.textContent = "SQL";
         sqlBtn.title = `Open interactive SQL session for ${ds.id}`;
@@ -654,6 +681,7 @@ export async function renderSidebar(info) {
         actions.push(sqlBtn);
         if (!ds.readOnly) {
             const addTableBtn = document.createElement("button");
+            addTableBtn.type = "button";
             addTableBtn.className = "btn-mini";
             addTableBtn.textContent = "+ Table";
             addTableBtn.title = `Create a new table in ${ds.id}`;
@@ -661,6 +689,7 @@ export async function renderSidebar(info) {
             actions.push(addTableBtn);
         }
         const editDbBtn = document.createElement("button");
+        editDbBtn.type = "button";
         editDbBtn.className = "btn-mini sql-edit-btn";
         editDbBtn.textContent = "Edit";
         editDbBtn.title = `Edit SQL connection, tables, or remove ${ds.id}`;
@@ -695,7 +724,8 @@ export async function renderSidebar(info) {
             titleText: `${ds.id} (${ds.databaseProduct})`,
             titleAttr: `${ds.id} (${ds.databaseProduct})`,
             actions,
-            children
+            children,
+            actionsBelowTitle: true
         }));
     }
 
@@ -1301,8 +1331,15 @@ export function highlightActiveNav(reveal = false) {
             }
         }
     });
+    document.querySelectorAll(".sql-erd-open-btn").forEach(btn => {
+        const isActive = Boolean(key) && btn.dataset.navKey === key;
+        btn.classList.toggle("active", isActive);
+        if (isActive && !matchedBtn) {
+            matchedBtn = btn;
+        }
+    });
     if (reveal && matchedBtn) {
-        let groupEl = matchedBtn.closest(".tree-group[data-group-key]");
+        let groupEl = matchedBtn.closest(".nav-group-children")?.closest(".tree-group[data-group-key]") || null;
         while (groupEl) {
             if (groupEl.classList.contains("is-collapsed")) {
                 const gKey = groupEl.dataset.groupKey;

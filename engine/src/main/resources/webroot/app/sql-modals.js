@@ -208,8 +208,10 @@ export async function renameSqlDatasource() {
         els.sqlTestResult.textContent = "Enter a new datasource ID before renaming.";
         return;
     }
-    const wasActive = state.activeView && state.activeView.kind === "sql" && state.activeView.id === editingId;
-    const activeTable = wasActive ? state.activeView.table : null;
+    const wasActiveSql = state.activeView && state.activeView.kind === "sql" && state.activeView.id === editingId;
+    const wasActiveErd = state.activeView && state.activeView.kind === "erd" && state.activeView.id === editingId;
+    const wasActive = wasActiveSql || wasActiveErd;
+    const activeTable = wasActiveSql ? state.activeView.table : null;
     const res = await runWithRenameLiveGuard(() => apiJson(`/api/v1/datasources/${encodeURIComponent(editingId)}/rename`, {
         method: "POST",
         body: JSON.stringify({ newId }),
@@ -226,8 +228,10 @@ export async function renameSqlDatasource() {
     migrateDatasourceViewStateKeys(["sql"], editingId, finalId);
     closeWorkspacePanel(els.sqlModal);
     await loadCellInfo({ autoOpenDefault: !wasActive });
-    if (wasActive && activeTable) {
+    if (wasActiveSql && activeTable) {
         await openSqlTable(finalId, activeTable);
+    } else if (wasActiveErd) {
+        await appActions.openErdView?.(finalId);
     }
     const refsTotal = res.data.updatedReferences?.total || 0;
     showBanner("ok", `Renamed SQL datasource '${editingId}' to '${finalId}' (${refsTotal} internal reference(s) updated).`);
@@ -306,6 +310,8 @@ export async function submitConnectSql() {
     await loadCellInfo();
     if (editingId && state.activeView && state.activeView.kind === "sql" && state.activeView.id === editingId) {
         await reloadActiveViewRows();
+    } else if (editingId && state.activeView && state.activeView.kind === "erd" && state.activeView.id === editingId) {
+        await appActions.refreshActiveErdView?.({ preserveView: true });
     }
     showBanner("ok", editingId
         ? `Updated SQL database '${editingId}'.`
@@ -331,7 +337,7 @@ export async function disconnectSqlDatasource() {
             return;
         }
         closeWorkspacePanel(els.sqlModal);
-        if (state.activeView && state.activeView.kind === "sql" && state.activeView.id === editingId) {
+        if (state.activeView && (state.activeView.kind === "sql" || state.activeView.kind === "erd") && state.activeView.id === editingId) {
             clearWorkspaceGrid({ clearLastDisplayed: true });
         }
         await loadCellInfo({ autoOpenDefault: false });

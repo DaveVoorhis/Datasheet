@@ -1,3 +1,4 @@
+import { actions as appActions } from "./actions.js";
 import { els } from "./dom.js";
 import { state } from "./state.js";
 import { clearBanner, copyText, findExposedForDatasource, formatApiErrorMessage, showBanner } from "./utils.js";
@@ -91,6 +92,9 @@ export function getCurrentResourceUri() {
     if (kind === "sql") {
         const exposed = findExposedForDatasource(id, table).find(r => r.enabled);
         return exposed ? `${exposed.resourceUri}/${table}` : `ds://${cellId}/${id}/${table}`;
+    }
+    if (kind === "erd") {
+        return `ds://${cellId}/${id}/erd`;
     }
     if (kind === "derived") {
         const exposed = findExposedForDatasource("views", id).find(r => r.enabled);
@@ -232,6 +236,7 @@ export function renderLocationDatalist(info) {
     }
     for (const ds of info.datasources || []) {
         addOption(`ds://${cellId}/${ds.id}/sql`, `SQL Session: ${ds.id}`);
+        addOption(`ds://${cellId}/${ds.id}/erd`, `ERD Diagram: ${ds.id}`);
         for (const table of ds.tables || []) {
             addOption(`ds://${cellId}/${ds.id}/${table}`, `SQL: ${ds.id} / ${table}`);
         }
@@ -680,6 +685,10 @@ export async function openDatasourceTarget(dsIdArg, tableArg = null, options = {
             : tables[0];
         if (!matched && table && table.toLowerCase() === "sql") {
             const opened = await openSqlSessionPanel(sqlDs.id);
+            return { ok: Boolean(opened) };
+        }
+        if (!matched && table && table.toLowerCase() === "erd") {
+            const opened = await appActions.openErdView?.(sqlDs.id, { displayUri });
             return { ok: Boolean(opened) };
         }
         if (!matched) {

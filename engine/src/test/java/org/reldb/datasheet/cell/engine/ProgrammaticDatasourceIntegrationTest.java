@@ -501,6 +501,27 @@ class ProgrammaticDatasourceIntegrationTest {
             assertEquals(200, restEndpointsRes.statusCode(), restEndpointsRes.body());
             assertEquals(8, JsonSupport.MAPPER.readTree(restEndpointsRes.body()).path("rows").size());
 
+            // 8b. REST summaries expose resolved live self-URL while raw config keeps portable template
+            JsonNode cellInfoNode = JsonSupport.MAPPER.readTree(get(http, baseUrl + "/api/v1/cell/info").body());
+            String cellDirSummaryUrl = null;
+            String invApiSummaryUrl = null;
+            for (JsonNode rs : cellInfoNode.path("restDatasources")) {
+                if ("cell-directory".equals(rs.path("id").asText())) {
+                    cellDirSummaryUrl = rs.path("baseUrl").asText();
+                } else if ("inventory-api".equals(rs.path("id").asText())) {
+                    invApiSummaryUrl = rs.path("baseUrl").asText();
+                }
+            }
+            assertNotNull(cellDirSummaryUrl);
+            assertNotNull(invApiSummaryUrl);
+            assertEquals(baseUrl + "/api/v1", cellDirSummaryUrl);
+            assertEquals(baseUrl + "/endpoints", invApiSummaryUrl);
+            assertFalse(cellDirSummaryUrl.contains("${DATASHEET_SELF_URL"));
+            assertFalse(invApiSummaryUrl.contains("${DATASHEET_SELF_URL"));
+
+            JsonNode cellDirCfgNode = JsonSupport.MAPPER.readTree(get(http, baseUrl + "/api/v1/rest/cell-directory/config").body());
+            assertEquals("${DATASHEET_SELF_URL:http://127.0.0.1:8080}/api/v1", cellDirCfgNode.path("baseUrl").asText());
+
             // 9. Seeded linked ds:// datasources (ds:shared-finance RO, ds:shared-notes RW)
             HttpResponse<String> dsFinRes = get(http, baseUrl + "/api/v1/ds/shared-finance/tables/Budgets/rows");
             assertEquals(200, dsFinRes.statusCode(), dsFinRes.body());

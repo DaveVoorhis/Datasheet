@@ -24,6 +24,8 @@ import org.reldb.datasheet.cell.engine.derived.DerivedDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointDispatcher;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointRegistry;
 import org.reldb.datasheet.cell.engine.endpoint.GitEndpointManifestLoader;
+import org.reldb.datasheet.cell.engine.erd.ErdExportService;
+import org.reldb.datasheet.cell.engine.erd.ErdService;
 import org.reldb.datasheet.cell.engine.execution.GitArtifactService;
 import org.reldb.datasheet.cell.engine.execution.GuardedMutationService;
 import org.reldb.datasheet.cell.engine.execution.HookRegistry;
@@ -62,6 +64,7 @@ import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
 import org.reldb.datasheet.cell.engine.api.routes.ApplicationAndPwaRoutes;
 import org.reldb.datasheet.cell.engine.api.routes.CellInfoAndDatasheetRoutes;
 import org.reldb.datasheet.cell.engine.api.routes.CodeWorkspaceRoutes;
+import org.reldb.datasheet.cell.engine.api.routes.ErdRoutes;
 import org.reldb.datasheet.cell.engine.api.routes.ExposedAndExternalDsRoutes;
 import org.reldb.datasheet.cell.engine.api.routes.FormRoutes;
 import org.reldb.datasheet.cell.engine.api.routes.HealthAndSessionRoutes;
@@ -139,6 +142,8 @@ public class CellRouter implements AutoCloseable {
     public void setReportCatalog(ReportCatalog v) { support.reportCatalog = v; }
     public void setReportService(ReportService v) { support.reportService = v; }
     public void setReportExportService(ReportExportService v) { support.reportExportService = v; }
+    public void setErdService(ErdService v) { support.erdService = v; }
+    public void setErdExportService(ErdExportService v) { support.erdExportService = v; }
     public void setFormCodeBehindService(FormCodeBehindService v) { support.formCodeBehindService = v; }
     public void setFormViewWriteService(FormViewWriteService v) { support.formViewWriteService = v; }
     public void setSubformQueryService(SubformQueryService v) { support.subformQueryService = v; }
@@ -178,6 +183,7 @@ public class CellRouter implements AutoCloseable {
         new StreamingRoutes(support).register(router);
         new CellInfoAndDatasheetRoutes(support).register(router);
         new SqlDatasourceRoutes(support).register(router);
+        new ErdRoutes(support).register(router);
         new LookupAndTypeRoutes(support).register(router);
         new RestDatasourceRoutes(support).register(router);
         new ViewRoutes(support).register(router);

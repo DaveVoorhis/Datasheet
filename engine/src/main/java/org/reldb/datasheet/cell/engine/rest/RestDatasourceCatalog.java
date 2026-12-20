@@ -7,12 +7,57 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Thread-safe catalog of external RESTful APIs linked as virtual Datasheet datasources.
  */
 @Slf4j
 public class RestDatasourceCatalog extends AbstractNamedCatalog<RestDatasourceConfig> {
+
+    private static final Pattern SELF_URL_PLACEHOLDER = Pattern.compile("\\$\\{DATASHEET_SELF_URL(?::([^}]*))?}");
+    private volatile String selfBaseUrl;
+
+    public void setSelfBaseUrl(String selfBaseUrl) {
+        if (selfBaseUrl == null || selfBaseUrl.isBlank()) {
+            this.selfBaseUrl = null;
+            return;
+        }
+        String trimmed = selfBaseUrl.trim();
+        this.selfBaseUrl = trimmed.endsWith("/") ? trimmed.substring(0, trimmed.length() - 1) : trimmed;
+    }
+
+    public String resolveDisplayBaseUrl(String rawBaseUrl) {
+        if (rawBaseUrl == null || rawBaseUrl.isBlank()) {
+            return rawBaseUrl;
+        }
+        String self = this.selfBaseUrl;
+        String resolved = rawBaseUrl;
+        if (rawBaseUrl.contains("${DATASHEET_SELF_URL")) {
+            Matcher matcher = SELF_URL_PLACEHOLDER.matcher(rawBaseUrl);
+            StringBuilder out = new StringBuilder();
+            while (matcher.find()) {
+                String replacement = self;
+                if (replacement == null || replacement.isBlank()) {
+                    replacement = System.getenv("DATASHEET_SELF_URL");
+                }
+                if (replacement == null || replacement.isBlank()) {
+                    replacement = System.getProperty("DATASHEET_SELF_URL");
+                }
+                if (replacement == null || replacement.isBlank()) {
+                    replacement = matcher.group(1) != null ? matcher.group(1) : matcher.group(0);
+                }
+                matcher.appendReplacement(out, Matcher.quoteReplacement(replacement));
+            }
+            matcher.appendTail(out);
+            resolved = out.toString();
+        }
+        if (resolved.startsWith("/") && self != null && !self.isBlank()) {
+            resolved = self + resolved;
+        }
+        return resolved.endsWith("/") ? resolved.substring(0, resolved.length() - 1) : resolved;
+    }
 
     @Override
     protected String idOf(RestDatasourceConfig item) {
@@ -63,7 +108,7 @@ public class RestDatasourceCatalog extends AbstractNamedCatalog<RestDatasourceCo
                     Map<String, Object> summary = new LinkedHashMap<>();
                     summary.put("id", cfg.id());
                     summary.put("datasourceId", "rest:" + cfg.id());
-                    summary.put("baseUrl", cfg.baseUrl());
+                    summary.put("baseUrl", resolveDisplayBaseUrl(cfg.baseUrl()));
                     summary.put("authType", cfg.authType());
                     summary.put("readOnly", cfg.readOnly());
                     summary.put("resources", cfg.resources().stream().map(r -> {

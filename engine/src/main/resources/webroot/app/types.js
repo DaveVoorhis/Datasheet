@@ -82,6 +82,7 @@
  *   | {kind: "app-ds", id: string, table: string, meta?: any}
  *   | {kind: "report", id: string, table: string, meta?: any}
  *   | {kind: "report-ds", id: string, table: string, meta?: any}
+ *   | {kind: "erd", id: string, table: string, meta?: any}
  * } ActiveView
  */
 

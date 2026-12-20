@@ -514,7 +514,14 @@
                 <button id="open-hooks-ds-btn" class="btn btn-secondary hidden" type="button" title="Inspect all hooks in cell:system / Hooks">Inspect Hooks</button>
                 <button id="delete-hook-btn" class="btn btn-danger hidden" type="button" title="Remove this logic hook">Remove Hook</button>
                 <button id="manage-schema-btn" class="btn btn-secondary hidden" title="Rename/drop table or rename/drop columns">Schema</button>
+                <button id="sql-erd-btn" class="btn btn-secondary hidden" type="button" title="View entity-relationship diagram for this database">ERD</button>
                 <button id="sql-session-btn" class="btn btn-secondary hidden" title="Open an interactive SQL session for ad-hoc queries">SQL Session</button>
+                <button id="refresh-erd-btn" class="btn btn-secondary hidden" type="button" title="Refresh entity-relationship diagram from live schema">Refresh ERD</button>
+                <button id="open-erd-sql-btn" class="btn btn-secondary hidden" type="button" title="Open interactive SQL session for this database">SQL Session</button>
+                <button id="export-erd-pdf-btn" class="btn btn-secondary hidden" type="button" title="Download ERD as PDF">PDF</button>
+                <button id="export-erd-docx-btn" class="btn btn-secondary hidden" type="button" title="Download ERD as Microsoft Word (.docx)">DOCX</button>
+                <button id="export-erd-doc-btn" class="btn btn-secondary hidden" type="button" title="Download ERD as Word-compatible (.doc)">DOC</button>
+                <button id="export-erd-html-btn" class="btn btn-primary hidden" type="button" title="Download standalone interactive HTML ERD">HTML</button>
                 <button id="add-column-btn" class="btn btn-secondary hidden" title="Add a new column">+ Add Column</button>
                 <button id="add-row-btn" class="btn btn-secondary hidden" title="Insert a new row inline in the grid">+ Add Row</button>
                 <button id="openapi-btn" class="btn btn-secondary hidden">OpenAPI 3.1</button>
@@ -800,6 +807,48 @@
                 <span id="report-viewer-meta" class="rpt-viewer-meta"></span>
             </div>
             <div id="report-viewer-body" class="rpt-viewer-body"></div>
+        </section>
+
+        <section id="erd-viewer-view" class="erd-viewer-view hidden" aria-label="Entity-Relationship Diagram Viewer">
+            <div class="erd-controls-bar">
+                <div class="erd-controls-group">
+                    <label class="erd-db-label" for="erd-db-select">Database</label>
+                    <select id="erd-db-select" class="erd-db-select" aria-label="ERD Database"></select>
+                    <div class="mode-toggle" role="group" aria-label="ERD detail mode">
+                        <button id="erd-mode-detailed-btn" class="mode-btn active" type="button" aria-pressed="true" title="Show entity attributes, types, and key constraints">Detailed</button>
+                        <button id="erd-mode-overview-btn" class="mode-btn" type="button" aria-pressed="false" title="Show entities and relationships without attributes">Overview</button>
+                    </div>
+                </div>
+                <div class="erd-controls-group">
+                    <input id="erd-search-input" class="erd-search-input" type="search" placeholder="Find table or column…" aria-label="Filter ERD tables or columns">
+                    <div class="erd-zoom-controls" role="group" aria-label="Zoom controls">
+                        <button id="erd-zoom-out-btn" class="btn-mini" type="button" title="Zoom out (-)">−</button>
+                        <button id="erd-zoom-label" class="btn-mini erd-zoom-label" type="button" title="Reset zoom to 100% (0)">100%</button>
+                        <button id="erd-zoom-in-btn" class="btn-mini" type="button" title="Zoom in (+)">+</button>
+                        <button id="erd-zoom-fit-btn" class="btn-mini" type="button" title="Fit diagram to view (F)">Fit</button>
+                    </div>
+                    <button id="erd-reset-layout-btn" class="btn-mini" type="button" title="Restore automatic layered layout">Auto-Layout</button>
+                    <span id="erd-stats" class="erd-stats-meta"></span>
+                </div>
+            </div>
+            <div id="erd-canvas-host" class="erd-canvas-host">
+                <svg id="erd-svg" class="erd-svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Entity-Relationship Diagram"></svg>
+                <div id="erd-empty-state" class="erd-empty-state hidden"></div>
+            </div>
+            <div class="erd-footer-bar">
+                <div class="erd-legend" aria-label="ERD Legend">
+                    <span class="erd-legend-item"><span class="erd-pill is-pk">PK</span>Primary</span>
+                    <span class="erd-legend-item"><span class="erd-pill is-pfk">PFK</span>PK+FK</span>
+                    <span class="erd-legend-item"><span class="erd-pill is-fk">FK</span>Foreign</span>
+                    <span class="erd-legend-item"><span class="erd-pill is-uq">UQ</span>Unique</span>
+                    <span class="erd-legend-item"><span class="erd-nn-mark">NN</span>Not Null</span>
+                    <span class="erd-legend-sep">|</span>
+                    <span class="erd-legend-item">Solid: Identifying</span>
+                    <span class="erd-legend-item">Dashed: Non-identifying</span>
+                    <span class="erd-legend-item">|| 1 · o| 0..1 · o&lt; 0..N</span>
+                </div>
+                <span id="erd-selection-info" class="erd-selection-info"></span>
+            </div>
         </section>
 
         <section id="txt-editor-view" class="txt-editor-view hidden" aria-label="Plain Text File Editor">

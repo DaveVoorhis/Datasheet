@@ -125,6 +125,7 @@ export function getActiveDatasourceId() {
     if (!state.activeView) return null;
     const { kind, id } = state.activeView;
     if (kind === "sql") return id;
+    if (kind === "erd") return id;
     if (kind === "rest" || kind === "rest-ops") return `rest:${id}`;
     if (kind === "ds") return `ds:${id}`;
     if (kind === "prog") return `prog:${id}`;

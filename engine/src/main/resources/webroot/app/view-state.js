@@ -114,11 +114,12 @@ export function updateContextualControls() {
     const isForm = Boolean(state.activeView && state.activeView.kind === "form");
     const isApp = Boolean(state.activeView && state.activeView.kind === "app");
     const isReport = Boolean(state.activeView && state.activeView.kind === "report");
+    const isErd = Boolean(state.activeView && state.activeView.kind === "erd");
     const isGit = Boolean(state.activeView && state.activeView.kind === "git");
     const isExposed = Boolean(state.activeView && state.activeView.kind === "exposed");
     const isHook = Boolean(state.activeView && state.activeView.kind === "hook");
     const hasNoView = !state.activeView;
-    const hidesGrid = hasNoView || isExposed || isHook || isTxtEditor || isForm || isApp || isReport;
+    const hidesGrid = hasNoView || isExposed || isHook || isTxtEditor || isForm || isApp || isReport || isErd;
     if (els.editRestBtn) {
         els.editRestBtn.classList.toggle("hidden", !(isRest || isRestOps));
     }
@@ -226,6 +227,15 @@ export function updateContextualControls() {
     if (els.reportViewerView) {
         els.reportViewerView.classList.toggle("hidden", !isReport);
     }
+    if (els.erdViewerView) {
+        els.erdViewerView.classList.toggle("hidden", !isErd);
+    }
+    if (els.refreshErdBtn) els.refreshErdBtn.classList.toggle("hidden", !isErd);
+    if (els.openErdSqlBtn) els.openErdSqlBtn.classList.toggle("hidden", !isErd);
+    if (els.exportErdPdfBtn) els.exportErdPdfBtn.classList.toggle("hidden", !isErd);
+    if (els.exportErdDocxBtn) els.exportErdDocxBtn.classList.toggle("hidden", !isErd);
+    if (els.exportErdDocBtn) els.exportErdDocBtn.classList.toggle("hidden", !isErd);
+    if (els.exportErdHtmlBtn) els.exportErdHtmlBtn.classList.toggle("hidden", !isErd);
     if (els.txtEditorView) {
         els.txtEditorView.classList.toggle("hidden", !isTxtEditor);
     }
@@ -250,14 +260,17 @@ export function updateContextualControls() {
         els.paginationBar.classList.add("hidden");
     }
     if (els.refreshBtn) {
-        els.refreshBtn.classList.toggle("hidden", hasNoView || isExposed || isHook || isForm || isApp || isReport);
+        els.refreshBtn.classList.toggle("hidden", hasNoView || isExposed || isHook || isForm || isApp || isReport || isErd);
     }
     if (els.commitBtn) {
-        els.commitBtn.classList.toggle("hidden", hasNoView || isExposed || isHook || isForm || isApp || isReport);
+        els.commitBtn.classList.toggle("hidden", hasNoView || isExposed || isHook || isForm || isApp || isReport || isErd);
     }
     const isSql = Boolean(state.activeView && state.activeView.kind === "sql");
     if (els.manageSchemaBtn) {
         els.manageSchemaBtn.classList.toggle("hidden", !(isSql && canAddColumns()));
+    }
+    if (els.sqlErdBtn) {
+        els.sqlErdBtn.classList.toggle("hidden", !isSql);
     }
     if (els.sqlSessionBtn) {
         els.sqlSessionBtn.classList.toggle("hidden", !isSql);
@@ -796,6 +809,18 @@ export function updateActiveSubtitle() {
         statusBadge.className = `ds-badge ${res.enabled ? "ok" : "ro"}`;
         statusBadge.textContent = res.enabled ? "Active" : "Disabled";
         els.gridSubtitle.appendChild(statusBadge);
+    } else if (kind === "erd") {
+        const directUri = `ds://${state.cellInfo.cellId}/${id}/erd`;
+        els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
+        const ds = (state.cellInfo?.datasources || []).find(d => d.id === id);
+        const product = ds?.databaseProduct || meta?.databaseProduct || "SQL";
+        appendText(`· Entity-Relationship Diagram · ${product}`);
+        if (ds?.readOnly) {
+            const ro = document.createElement("span");
+            ro.className = "ds-badge ro";
+            ro.textContent = "Read-Only";
+            els.gridSubtitle.appendChild(ro);
+        }
     } else if (kind === "hook") {
         const hook = meta || {};
         const uri = `ds://${state.cellInfo.cellId}/logic/${id}`;

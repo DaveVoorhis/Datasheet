@@ -1056,6 +1056,9 @@ export async function reloadActiveViewRows(options = {}) {
     const retryAction = () => reloadActiveViewRows(options);
     const reqMeta = (label) => ({ actionLabel: label, retryFn: retryAction, isMutation: false });
 
+    if (kind === "erd") {
+        return Boolean(await appActions.refreshActiveErdView?.({ preserveView: true }));
+    }
     if (kind === "sql") {
         const qs = buildServerRowsQuery(cursor, true);
         const rowsPromise = apiJson(`/api/v1/datasources/${encodeURIComponent(id)}/tables/${encodeURIComponent(table)}/rows${qs}`, reqMeta(`Load ${id} / ${table}`));

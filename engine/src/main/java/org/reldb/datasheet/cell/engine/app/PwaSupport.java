@@ -79,6 +79,7 @@ public final class PwaSupport {
             "/app/datasheet-workspace.js",
             "/app/derived-modal.js",
             "/app/ds-sharing.js",
+            "/app/erd-viewer.js",
             "/app/file-modal.js",
             "/app/filter-utils.js",
             "/app/git-modal.js",

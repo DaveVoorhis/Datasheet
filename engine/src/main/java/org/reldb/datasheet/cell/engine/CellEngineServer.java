@@ -22,6 +22,8 @@ import org.reldb.datasheet.cell.engine.endpoint.EndpointDispatcher;
 import org.reldb.datasheet.cell.engine.endpoint.EndpointRegistry;
 import org.reldb.datasheet.cell.engine.endpoint.GitEndpointManifestLoader;
 import org.reldb.datasheet.cell.engine.endpoint.SqlTemplateExecutor;
+import org.reldb.datasheet.cell.engine.erd.ErdExportService;
+import org.reldb.datasheet.cell.engine.erd.ErdService;
 import org.reldb.datasheet.cell.engine.execution.CompositeLogicExecutor;
 import org.reldb.datasheet.cell.engine.execution.GitArtifactService;
 import org.reldb.datasheet.cell.engine.execution.GuardedMutationService;
@@ -148,6 +150,10 @@ public class CellEngineServer implements AutoCloseable {
     private final ReportExecutionEngine reportExecutionEngine;
     @Getter
     private final ReportExportService reportExportService;
+    @Getter
+    private final ErdService erdService;
+    @Getter
+    private final ErdExportService erdExportService;
     @Getter
     private final FormCodeBehindService formCodeBehindService;
     @Getter
@@ -314,6 +320,10 @@ public class CellEngineServer implements AutoCloseable {
             this.reportExecutionEngine = new ReportExecutionEngine(providerRegistry, derivedDataService);
             this.reportExecutionEngine.setIamService(iamService);
             this.reportExportService = new ReportExportService(reportExecutionEngine);
+            this.erdService = new ErdService(catalog, introspector);
+            this.erdService.setTypeService(typeService);
+            this.erdService.setIamService(iamService);
+            this.erdExportService = new ErdExportService(erdService);
             this.peerClient = new PeerCellClient(cellRegistry, config.cellId(), restDataService);
             this.mutationService = new GuardedMutationService(
                     config.cellId(), providerRegistry, dataService, hookRegistry, logicExecutor, peerClient, externalDsDataService);
@@ -485,6 +495,8 @@ public class CellEngineServer implements AutoCloseable {
         cellRouter.setReportCatalog(reportCatalog);
         cellRouter.setReportService(reportService);
         cellRouter.setReportExportService(reportExportService);
+        cellRouter.setErdService(erdService);
+        cellRouter.setErdExportService(erdExportService);
         cellRouter.setFormCodeBehindService(formCodeBehindService);
         cellRouter.setFormViewWriteService(formViewWriteService);
         cellRouter.setSubformQueryService(subformQueryService);
@@ -496,6 +508,7 @@ public class CellEngineServer implements AutoCloseable {
         io.vertx.ext.web.Router fullRouter = cellRouter.build(vertx);
         if (earlyHost != null) {
             cellRegistry.register(config.cellId(), selfUrl);
+            restCatalog.setSelfBaseUrl(selfUrl);
             restDataService.setSelfBaseUrl(selfUrl);
             this.localWorkerManager.setCellApiBaseUrl(selfUrl);
             if (logicExecutor instanceof CompositeLogicExecutor composite) {
@@ -519,6 +532,7 @@ public class CellEngineServer implements AutoCloseable {
             String displayHost = "0.0.0.0".equals(config.host()) ? "localhost" : config.host();
             this.selfUrl = UrlPathSupport.formatHttpUrl(displayHost, actualPort);
             cellRegistry.register(config.cellId(), selfUrl);
+            restCatalog.setSelfBaseUrl(selfUrl);
             restDataService.setSelfBaseUrl(selfUrl);
             this.localWorkerManager.setCellApiBaseUrl(selfUrl);
             if (logicExecutor instanceof CompositeLogicExecutor composite) {

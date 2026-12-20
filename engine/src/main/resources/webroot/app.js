@@ -43,6 +43,7 @@ import {
     resetPaginationState,
     resetPendingChanges,
     scheduleServerFilterReload,
+    updateActiveSubtitle,
     updateTxtEditorControls
 } from "./app/view-state.js";
 import {
@@ -74,6 +75,7 @@ import {
     openGitTable,
     openReportDatasourceTable,
     openReportView,
+    openSqlTable,
     openSystemTable,
     openViewParamsModal,
     reloadActiveViewRows,
@@ -94,6 +96,12 @@ import {
     renderReportViewer,
     wireReportsEvents
 } from "./app/reports-panel.js";
+import {
+    openErdView,
+    refreshActiveErdView,
+    syncErdDbSelectFromCellInfo,
+    wireErdViewerEvents
+} from "./app/erd-viewer.js";
 import {
     clearWorkspaceGrid,
     highlightActiveNav,
@@ -320,7 +328,7 @@ function wireWorkspaceToolbarEvents(formsController) {
             if (updated) {
                 state.activeView.meta = updated;
                 state.rows = updated.operations || [];
-                els.gridSubtitle.textContent = `${updated.baseUrl} · ${state.rows.length} callable operation(s) (${updated.authType})`;
+                updateActiveSubtitle();
             }
             renderGrid();
             return;
@@ -944,6 +952,7 @@ registerActions({
     openConnectionModal,
     openCreateTableModal,
     openEditSqlModal,
+    openErdView,
     openFileModal,
     openFormView,
     openGitEditor,
@@ -957,7 +966,9 @@ registerActions({
     openRestProxyTryDrawer,
     openSqlSessionPanel,
     openSqlSessionWithQuery,
+    openSqlTable,
     openTextCellModal,
+    refreshActiveErdView,
     refreshDerivedDatasource,
     reloadActiveViewRows,
     renderAppDetailView,
@@ -969,6 +980,7 @@ registerActions({
     reportConnectionFailure,
     retryConnection,
     saveTxtEditorContent,
+    syncErdDbSelectFromCellInfo,
     syncLocationBar,
     syncSqlSessionUiFromCellInfo,
     updateCommitButton,
@@ -999,6 +1011,7 @@ wireSchemaModalEvents();
 wireLocationBarEvents();
 wireApplicationsEvents();
 wireReportsEvents();
+wireErdViewerEvents();
 wireCodeWorkbenchEvents();
 initThemeController(els.themeToggle);
 initPwaController({

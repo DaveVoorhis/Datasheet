@@ -487,7 +487,7 @@ public class JdbcDataService {
             params.add(coerceValue(col, entry.getValue()));
         }
 
-        String placeholders = String.join(", ", colNames.stream().map(c -> "?").toList());
+        String placeholders = String.join(", ", colNames.stream().map(_ -> "?").toList());
         String sql = "INSERT INTO " + quoteId(meta.tableName(), mysql)
                 + " (" + String.join(", ", colNames) + ") VALUES (" + placeholders + ")";
 
@@ -726,6 +726,7 @@ public class JdbcDataService {
         boolean sqlite = product.contains("sqlite");
         boolean postgres = product.contains("postgresql");
         boolean mysql = product.contains("mysql") || product.contains("mariadb");
+        boolean h2 = product.contains("h2");
 
         List<String> pkCols = request.columns().stream()
                 .filter(CreateTableRequest.ColumnSpec::primaryKey)
@@ -758,8 +759,8 @@ public class JdbcDataService {
                 }
             } else {
                 String sqlType = typeService != null
-                        ? typeService.resolveSqlColumnType(col.customType(), resolvedBase, sqlite, postgres)
-                        : mapSqlType(resolvedBase, sqlite, postgres);
+                        ? typeService.resolveSqlColumnType(col.customType(), resolvedBase, sqlite, postgres, h2)
+                        : mapSqlType(resolvedBase, sqlite, postgres, h2);
                 def.append(sqlType);
                 if (!Boolean.TRUE.equals(col.nullable())) {
                     def.append(" NOT NULL");
@@ -867,13 +868,14 @@ public class JdbcDataService {
         boolean sqlite = product.contains("sqlite");
         boolean postgres = product.contains("postgresql");
         boolean mysql = product.contains("mysql") || product.contains("mariadb");
+        boolean h2 = product.contains("h2");
 
         DatasheetType resolvedBase = (request.customType() != null && !request.customType().isBlank() && typeService != null)
                 ? typeService.resolveBaseType(request.customType())
                 : request.datasheetType();
         String sqlType = typeService != null
-                ? typeService.resolveSqlColumnType(request.customType(), resolvedBase, sqlite, postgres)
-                : mapSqlType(resolvedBase, sqlite, postgres);
+                ? typeService.resolveSqlColumnType(request.customType(), resolvedBase, sqlite, postgres, h2)
+                : mapSqlType(resolvedBase, sqlite, postgres, h2);
 
         StringBuilder ddl = new StringBuilder("ALTER TABLE ")
                 .append(quoteId(schema.tableName(), mysql))
@@ -1021,8 +1023,8 @@ public class JdbcDataService {
         return migrationService.dropForeignKey(datasourceId, tableName, fkName);
     }
 
-    private static String mapSqlType(DatasheetType type, boolean sqlite, boolean postgres) {
-        return DatasheetTypeService.mapBaseSqlType(type, sqlite, postgres);
+    private static String mapSqlType(DatasheetType type, boolean sqlite, boolean postgres, boolean h2) {
+        return DatasheetTypeService.mapBaseSqlType(type, sqlite, postgres, h2);
     }
 
     private static void appendReferentialAction(StringBuilder fk, String clause, String rawAction) {

@@ -549,6 +549,7 @@
                 <button id="reset-col-order-btn" class="btn-mini hidden" type="button" title="Restore default column order">Reset columns</button>
                 <button id="create-form-from-grid-btn" class="btn-mini hidden" type="button" title="Create a new form bound to this table">Create Form</button>
                 <button id="create-report-from-grid-btn" class="btn-mini hidden" type="button" title="Generate a summary report from this table or view">Create Report</button>
+                <button id="migrate-table-from-grid-btn" class="btn-mini hidden" type="button" title="Copy or migrate this table to another SQL database">Migrate Table</button>
                 <div id="row-selection-controls" class="row-selection-controls hidden">
                     <button id="select-all-rows-btn" class="btn-mini" type="button" title="Select all visible rows">Select all</button>
                     <button id="clear-selected-rows-btn" class="btn-mini" type="button" disabled title="Clear selected rows">Clear selected</button>
@@ -1122,6 +1123,155 @@
         <div class="modal-footer">
             <span class="form-hint">Generates portable Liquibase DDL and introspects the new table immediately.</span>
             <button id="table-create-submit" class="btn btn-primary">Create Table</button>
+        </div>
+    </div>
+</div>
+
+<!-- Database & Table Migrator Panel -->
+<div id="migrator-panel" class="workspace-panel hidden" aria-label="Database and Table Migrator">
+    <div class="modal-card modal-card-xl">
+        <div class="modal-header">
+            <div class="migrator-header-left">
+                <h3 id="migrator-title">Database Migrator</h3>
+                <div class="mode-toggle" role="group" aria-label="Migration scope">
+                    <button id="migrator-scope-db-btn" class="mode-btn active" type="button" aria-pressed="true">Whole Database</button>
+                    <button id="migrator-scope-table-btn" class="mode-btn" type="button" aria-pressed="false">Single Table</button>
+                </div>
+            </div>
+            <button id="migrator-close-btn" class="btn btn-secondary" type="button">Close</button>
+        </div>
+        <div class="modal-form modal-scroll migrator-body">
+            <div class="subpanel migrator-mode-bar">
+                <div class="mode-toggle" role="group" aria-label="Operation mode">
+                    <button id="migrator-mode-copy-btn" class="mode-btn active" type="button" aria-pressed="true">Copy</button>
+                    <button id="migrator-mode-migrate-btn" class="mode-btn" type="button" aria-pressed="false">Migrate</button>
+                </div>
+                <span id="migrator-mode-hint" class="form-hint">Copies schema &amp; data to the target while leaving the source database and existing references untouched.</span>
+            </div>
+
+            <div class="form-grid migrator-endpoints">
+                <label class="form-field">
+                    <span>Source Database</span>
+                    <select id="migrator-source-ds"></select>
+                </label>
+                <div class="form-field">
+                    <label for="migrator-target-ds">Target Database</label>
+                    <div class="input-action-row">
+                        <select id="migrator-target-ds"></select>
+                        <button type="button" id="migrator-connect-target-btn" class="btn btn-secondary" title="Connect another SQL/JDBC database">+ Connect DB</button>
+                    </div>
+                </div>
+            </div>
+
+            <div id="migrator-table-fields" class="form-grid hidden">
+                <label class="form-field">
+                    <span>Source Table</span>
+                    <select id="migrator-source-table"></select>
+                </label>
+                <label class="form-field">
+                    <span>Target Table Name</span>
+                    <input id="migrator-target-table" type="text" placeholder="TableName" spellcheck="false">
+                </label>
+            </div>
+
+            <div id="migrator-db-tables-wrap" class="subpanel">
+                <div class="nav-section-header">
+                    <span class="ds-section-label">Tables to Include</span>
+                    <div class="migrator-picker-actions">
+                        <span id="migrator-tables-count" class="form-hint">0 / 0 selected</span>
+                        <button type="button" id="migrator-select-all-btn" class="btn-mini">Select All</button>
+                        <button type="button" id="migrator-select-none-btn" class="btn-mini">Select None</button>
+                    </div>
+                </div>
+                <div id="migrator-db-tables-list" class="migrator-tables-picker"></div>
+            </div>
+
+            <div class="subpanel">
+                <span class="ds-section-label">Transfer Options</span>
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>If Target Table Exists</span>
+                        <select id="migrator-if-exists">
+                            <option value="FAIL">Fail on conflict</option>
+                            <option value="SKIP">Skip existing tables</option>
+                            <option value="REPLACE">Drop and replace target table</option>
+                            <option value="APPEND">Append rows into target table</option>
+                            <option value="TRUNCATE_AND_LOAD">Delete target rows and reload</option>
+                        </select>
+                    </label>
+                    <label class="form-field">
+                        <span>Batch Size</span>
+                        <input id="migrator-batch-size" type="number" min="1" max="5000" value="500">
+                    </label>
+                </div>
+                <div class="migrator-checks">
+                    <label class="form-check">
+                        <input id="migrator-copy-data" type="checkbox" checked>
+                        <span>Copy table rows</span>
+                    </label>
+                    <label class="form-check">
+                        <input id="migrator-include-fks" type="checkbox" checked>
+                        <span>Include foreign keys</span>
+                    </label>
+                    <label class="form-check">
+                        <input id="migrator-include-indexes" type="checkbox" checked>
+                        <span>Include secondary indexes</span>
+                    </label>
+                    <label class="form-check">
+                        <input id="migrator-copy-metadata" type="checkbox" checked>
+                        <span>Copy custom types, UUID auto-gen &amp; lookups</span>
+                    </label>
+                </div>
+                <div id="migrator-migrate-options" class="migrator-migrate-options hidden">
+                    <div class="form-grid">
+                        <label class="form-check" style="align-self:center;">
+                            <input id="migrator-update-refs" type="checkbox" checked>
+                            <span>Update Views, Forms, Reports, Hooks, Lookups, Endpoints &amp; Shared ds:// references</span>
+                        </label>
+                        <label class="form-field">
+                            <span>Source Cleanup Action</span>
+                            <select id="migrator-source-action">
+                                <option value="KEEP">Keep source database &amp; tables</option>
+                                <option value="DROP_TABLES">Drop migrated source table(s)</option>
+                                <option value="DISCONNECT_SOURCE" data-db-only="true">Disconnect source database</option>
+                                <option value="DROP_TABLES_AND_DISCONNECT" data-db-only="true">Drop source tables &amp; disconnect</option>
+                            </select>
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            <div id="migrator-preview-section" class="subpanel">
+                <div class="nav-section-header">
+                    <span class="ds-section-label">Plan Preview</span>
+                    <div id="migrator-plan-summary" class="migrator-plan-summary">Select source and target databases to preview the migration plan.</div>
+                </div>
+                <div id="migrator-messages" class="migrator-messages hidden"></div>
+                <div id="migrator-plan-tables" class="migrator-plan-tables"></div>
+                <details class="migrator-ddl-details">
+                    <summary>
+                        <span>Target DDL Preview</span>
+                        <button type="button" id="migrator-copy-ddl-btn" class="btn-mini">Copy DDL</button>
+                    </summary>
+                    <pre id="migrator-ddl-preview" class="migrator-ddl-pre"></pre>
+                </details>
+            </div>
+
+            <div id="migrator-result-section" class="subpanel migrator-result-section hidden">
+                <div class="nav-section-header">
+                    <span class="ds-section-label">Execution Summary</span>
+                    <button type="button" id="migrator-open-target-btn" class="btn btn-secondary hidden">Open Target</button>
+                </div>
+                <div id="migrator-result-summary" class="inline-status ok"></div>
+                <div id="migrator-result-tables" class="migrator-result-tables"></div>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <span id="migrator-status" class="migrator-status"></span>
+            <div class="modal-footer-actions">
+                <button type="button" id="migrator-plan-btn" class="btn btn-secondary">Preview Plan</button>
+                <button type="button" id="migrator-execute-btn" class="btn btn-primary" disabled>Copy Database</button>
+            </div>
         </div>
     </div>
 </div>

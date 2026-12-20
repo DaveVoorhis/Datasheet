@@ -171,6 +171,12 @@ import {
     openEditSqlModal,
     wireSqlModalsEvents
 } from "./app/sql-modals.js";
+import {
+    openDatabaseMigratorModal,
+    openTableMigratorModal,
+    syncMigratorUiFromCellInfo,
+    wireMigratorEvents
+} from "./app/migrator-modal.js";
 import { openSqlSessionPanel, openSqlSessionWithQuery, syncSqlSessionUiFromCellInfo, wireSqlSessionsEvents } from "./app/sql-sessions.js";
 import { openHostedTryDrawer, openRestProxyTryDrawer, wireTryDrawerEvents } from "./app/try-drawer.js";
 import { wireTypesModalEvents } from "./app/types-modal.js";
@@ -788,6 +794,13 @@ function wireGridBarEvents() {
     if (els.deleteSelectedBtn) {
         els.deleteSelectedBtn.addEventListener("click", () => void deleteSelectedRows());
     }
+    if (els.migrateTableFromGridBtn) {
+        els.migrateTableFromGridBtn.addEventListener("click", () => {
+            if (state.activeView?.kind === "sql" && state.activeView.id && state.activeView.table) {
+                void openTableMigratorModal(state.activeView.id, state.activeView.table);
+            }
+        });
+    }
 }
 
 function wireGlobalShortcuts({ txtEditor, textCellEditor }) {
@@ -979,7 +992,9 @@ registerActions({
     openCodeWorkbench,
     openGitFileInWorkbench,
     openConnectionModal,
+    openConnectSqlModal,
     openCreateTableModal,
+    openDatabaseMigratorModal,
     openEditSqlModal,
     openEndpointFormGenerator: (target, initialValues = null) => formsController.openEditorForEndpoint(target, initialValues),
     openErdView,
@@ -997,6 +1012,7 @@ registerActions({
     openSqlSessionPanel,
     openSqlSessionWithQuery,
     openSqlTable,
+    openTableMigratorModal,
     openTextCellModal,
     refreshActiveErdView,
     refreshDerivedDatasource,
@@ -1012,6 +1028,7 @@ registerActions({
     saveTxtEditorContent,
     syncErdDbSelectFromCellInfo,
     syncLocationBar,
+    syncMigratorUiFromCellInfo,
     syncSqlSessionUiFromCellInfo,
     updateCommitButton,
     updateFilterBarControls
@@ -1043,6 +1060,7 @@ wireApplicationsEvents();
 wireReportsEvents();
 wireErdViewerEvents();
 wireCodeWorkbenchEvents();
+wireMigratorEvents();
 initThemeController(els.themeToggle);
 initPwaController({
     swUrl: "/sw.js",

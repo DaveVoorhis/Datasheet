@@ -85,12 +85,14 @@ export function renderEngineVersionBadge(info) {
 }
 
 export function clearWorkspaceGrid(options = {}) {
-    const { syncLocation = true, clearLastDisplayed = false } = options;
+    const { syncLocation = true, clearLastDisplayed = false, closePanels = true } = options;
     if (state.streamRefreshTimer !== null) {
         window.clearTimeout(state.streamRefreshTimer);
         state.streamRefreshTimer = null;
     }
-    closeAllWorkspacePanels();
+    if (closePanels) {
+        closeAllWorkspacePanels();
+    }
     if (typeof closeLookupDropdown === "function") closeLookupDropdown();
     state.activeView = null;
     state.schema = null;
@@ -319,6 +321,9 @@ export async function loadCellInfo(options = {}) {
     await renderSidebar(data);
     if (els.sqlSessionPanel && !els.sqlSessionPanel.classList.contains("hidden")) {
         appActions.syncSqlSessionUiFromCellInfo();
+    }
+    if (els.migratorPanel && !els.migratorPanel.classList.contains("hidden")) {
+        appActions.syncMigratorUiFromCellInfo?.();
     }
 
     if (state.activeView && state.activeView.kind === "derived") {
@@ -679,6 +684,14 @@ export async function renderSidebar(info) {
         sqlBtn.title = `Open interactive SQL session for ${ds.id}`;
         sqlBtn.addEventListener("click", () => void appActions.openSqlSessionPanel(ds.id));
         actions.push(sqlBtn);
+        const migrateBtn = document.createElement("button");
+        migrateBtn.type = "button";
+        migrateBtn.className = "btn-mini sql-migrate-open-btn";
+        migrateBtn.dataset.datasourceId = ds.id;
+        migrateBtn.textContent = "Migrate";
+        migrateBtn.title = `Copy or migrate database ${ds.id} to another SQL database or DBMS`;
+        migrateBtn.addEventListener("click", () => void appActions.openDatabaseMigratorModal?.(ds.id));
+        actions.push(migrateBtn);
         if (!ds.readOnly) {
             const addTableBtn = document.createElement("button");
             addTableBtn.type = "button";

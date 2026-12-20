@@ -498,6 +498,11 @@ public class SchemaIntrospector {
                     || upper.contains("DEC") || upper.contains("NUM")) {
                 return DatasheetType.DECIMAL;
             }
+            if (upper.contains("BLOB") || upper.contains("BYTEA") || upper.contains("BINARY")
+                    || upper.contains("IMAGE") || upper.equals("RAW")
+                    || upper.startsWith("RAW(") || upper.equals("LONG RAW")) {
+                return DatasheetType.BINARY;
+            }
             if (upper.contains("TEXT") || upper.contains("CLOB")) return DatasheetType.TEXT;
             if (upper.contains("TIMESTAMP") || upper.contains("DATETIME")) return DatasheetType.TIMESTAMP;
             if (upper.contains("DATE")) return DatasheetType.DATE;

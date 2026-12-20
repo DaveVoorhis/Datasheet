@@ -4,7 +4,13 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
+import org.reldb.datasheet.cell.engine.catalog.AddColumnRequest;
+import org.reldb.datasheet.cell.engine.catalog.CreateTableRequest;
+import org.reldb.datasheet.cell.engine.catalog.JdbcDataService;
+import org.reldb.datasheet.cell.engine.catalog.SchemaIntrospector;
 import org.reldb.datasheet.cell.engine.config.CellConfig;
+import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
+import org.reldb.datasheet.cell.sdk.DatasheetType;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 
 import java.net.URI;
@@ -611,6 +617,120 @@ class SchemaFkMigrationLookupTest {
                     "pruneReversions", true));
             assertFalse(migExport.path("isError").asBoolean());
             assertTrue(migExport.path("structuredContent").path("changelogXml").asText().contains("databaseChangeLog"));
+        }
+    }
+
+    @Test
+    void createTableAndAddBinaryColumnOnH2PostgreSqlMode(@TempDir Path tempDir) throws Exception {
+        // Direct unit assertions for H2 / PostgreSQL / SQLite base SQL mapping
+        assertEquals("BINARY LARGE OBJECT", DatasheetTypeService.mapBaseSqlType(DatasheetType.BINARY, false, false, true));
+        assertEquals("BYTEA", DatasheetTypeService.mapBaseSqlType(DatasheetType.BINARY, false, true, false));
+        assertEquals("BLOB", DatasheetTypeService.mapBaseSqlType(DatasheetType.BINARY, true, false, false));
+
+        CellConfig config = new CellConfig("h2-bin-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (CellEngineServer server = new CellEngineServer(config);
+             HttpClient http = HttpClient.newHttpClient()) {
+            server.start();
+            String baseUrl = "http://127.0.0.1:" + server.getActualPort();
+
+            HttpResponse<String> typeRes = postJson(http, baseUrl + "/api/v1/types", Map.of(
+                    "name", "AVATAR_BLOB",
+                    "baseType", "BINARY",
+                    "defaultSqlType", "BLOB",
+                    "description", "Binary avatar payload"));
+            assertEquals(201, typeRes.statusCode(), typeRes.body());
+
+            DatasheetTypeService types = server.getTypeService();
+            assertEquals("BINARY LARGE OBJECT", types.resolveSqlColumnType("BINARY", DatasheetType.BINARY, false, false, true));
+            assertEquals("BYTEA", types.resolveSqlColumnType("BINARY", DatasheetType.BINARY, false, true, false));
+            assertEquals("BLOB", types.resolveSqlColumnType("BINARY", DatasheetType.BINARY, true, false, false));
+            assertEquals("BINARY LARGE OBJECT", types.resolveSqlColumnType("AVATAR_BLOB", DatasheetType.BINARY, false, false, true));
+            assertEquals("BYTEA", types.resolveSqlColumnType("AVATAR_BLOB", DatasheetType.BINARY, false, true, false));
+            assertEquals("BLOB", types.resolveSqlColumnType("AVATAR_BLOB", DatasheetType.BINARY, true, false, false));
+
+            Path h2PgPath = tempDir.resolve("h2-pg");
+            Path h2DefaultPath = tempDir.resolve("h2-default");
+            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources", Map.of(
+                    "id", "h2-pg",
+                    "jdbcUrl", "jdbc:h2:file:" + h2PgPath.toAbsolutePath() + ";MODE=PostgreSQL",
+                    "username", "sa",
+                    "password", "",
+                    "driverClassName", "org.h2.Driver",
+                    "readOnly", false)).statusCode());
+            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources", Map.of(
+                    "id", "h2-default",
+                    "jdbcUrl", "jdbc:h2:file:" + h2DefaultPath.toAbsolutePath(),
+                    "username", "sa",
+                    "password", "",
+                    "driverClassName", "org.h2.Driver",
+                    "readOnly", false)).statusCode());
+
+            // Liquibase + REST path on both H2 MODE=PostgreSQL and H2 default mode
+            for (String dsId : List.of("h2-pg", "h2-default")) {
+                HttpResponse<String> createRes = postJson(http, baseUrl + "/api/v1/datasources/" + dsId + "/tables", Map.of(
+                        "tableName", "media",
+                        "columns", List.of(
+                                Map.of("name", "id", "datasheetType", "INTEGER", "primaryKey", true, "autoIncrement", true, "nullable", false),
+                                Map.of("name", "raw_bin", "datasheetType", "BINARY", "nullable", true),
+                                Map.of("name", "builtin_bin", "datasheetType", "BINARY", "customType", "BINARY", "nullable", true),
+                                Map.of("name", "custom_bin", "datasheetType", "BINARY", "customType", "AVATAR_BLOB", "nullable", true)
+                        )));
+                assertEquals(201, createRes.statusCode(), dsId + ": " + createRes.body());
+                TableMetadata created = JsonSupport.MAPPER.readValue(createRes.body(), TableMetadata.class);
+                assertEquals(DatasheetType.BINARY, created.findColumn("raw_bin").orElseThrow().datasheetType());
+                assertEquals(DatasheetType.BINARY, created.findColumn("builtin_bin").orElseThrow().datasheetType());
+                assertEquals(DatasheetType.BINARY, created.findColumn("custom_bin").orElseThrow().datasheetType());
+
+                HttpResponse<String> addRawRes = postJson(http, baseUrl + "/api/v1/datasources/" + dsId + "/tables/media/columns", Map.of(
+                        "name", "extra_bin",
+                        "datasheetType", "BINARY",
+                        "nullable", true));
+                assertEquals(201, addRawRes.statusCode(), dsId + ": " + addRawRes.body());
+                TableMetadata afterRaw = JsonSupport.MAPPER.readValue(addRawRes.body(), TableMetadata.class);
+                assertEquals(DatasheetType.BINARY, afterRaw.findColumn("extra_bin").orElseThrow().datasheetType());
+
+                HttpResponse<String> addCustomRes = postJson(http, baseUrl + "/api/v1/datasources/" + dsId + "/tables/media/columns", Map.of(
+                        "name", "extra_custom_bin",
+                        "datasheetType", "BINARY",
+                        "customType", "AVATAR_BLOB",
+                        "nullable", true));
+                assertEquals(201, addCustomRes.statusCode(), dsId + ": " + addCustomRes.body());
+                TableMetadata afterCustom = JsonSupport.MAPPER.readValue(addCustomRes.body(), TableMetadata.class);
+                assertEquals(DatasheetType.BINARY, afterCustom.findColumn("extra_custom_bin").orElseThrow().datasheetType());
+            }
+
+            // Verify exported Liquibase XML for H2 uses BINARY LARGE OBJECT instead of BLOB
+            HttpResponse<String> exportRes = get(http,
+                    baseUrl + "/api/v1/datasources/h2-pg/migrations/export?targetDbms=h2&pruneReversions=true");
+            assertEquals(200, exportRes.statusCode(), exportRes.body());
+            String h2Xml = JsonSupport.MAPPER.readTree(exportRes.body()).path("changelogXml").asText();
+            assertTrue(h2Xml.contains("type=\"BINARY LARGE OBJECT\""), h2Xml);
+            assertFalse(h2Xml.contains("type=\"BLOB\""), h2Xml);
+
+            // Direct JdbcDataService fallback path (no LiquibaseMigrationService) on H2 MODE=PostgreSQL
+            SchemaIntrospector introspector = new SchemaIntrospector(server.getCatalog(), server.getHookRegistry());
+            JdbcDataService fallback = new JdbcDataService(server.getCatalog(), introspector);
+            fallback.setTypeService(types);
+
+            TableMetadata directCreated = fallback.createTable("h2-pg", new CreateTableRequest(
+                    "media_direct",
+                    List.of(
+                            new CreateTableRequest.ColumnSpec("id", DatasheetType.INTEGER, true, true, false, null, null, null),
+                            new CreateTableRequest.ColumnSpec("raw_bin", DatasheetType.BINARY, false, false, true, null, null, null),
+                            new CreateTableRequest.ColumnSpec("builtin_bin", DatasheetType.BINARY, false, false, true, null, null, "BINARY"),
+                            new CreateTableRequest.ColumnSpec("custom_bin", DatasheetType.BINARY, false, false, true, null, null, "AVATAR_BLOB")),
+                    List.of()));
+            assertEquals(DatasheetType.BINARY, directCreated.findColumn("raw_bin").orElseThrow().datasheetType());
+            assertEquals(DatasheetType.BINARY, directCreated.findColumn("builtin_bin").orElseThrow().datasheetType());
+            assertEquals(DatasheetType.BINARY, directCreated.findColumn("custom_bin").orElseThrow().datasheetType());
+
+            TableMetadata directAfterRaw = fallback.addColumn("h2-pg", "media_direct",
+                    new AddColumnRequest("extra_bin", DatasheetType.BINARY, true, null, null, null));
+            assertEquals(DatasheetType.BINARY, directAfterRaw.findColumn("extra_bin").orElseThrow().datasheetType());
+
+            TableMetadata directAfterCustom = fallback.addColumn("h2-pg", "media_direct",
+                    new AddColumnRequest("extra_custom_bin", DatasheetType.BINARY, true, null, null, "AVATAR_BLOB"));
+            assertEquals(DatasheetType.BINARY, directAfterCustom.findColumn("extra_custom_bin").orElseThrow().datasheetType());
         }
     }
 

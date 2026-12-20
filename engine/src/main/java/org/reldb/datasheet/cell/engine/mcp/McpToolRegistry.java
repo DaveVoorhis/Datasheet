@@ -42,6 +42,7 @@ import org.reldb.datasheet.cell.engine.mcp.tools.LogicGitAndTxTools;
 import org.reldb.datasheet.cell.engine.mcp.tools.ResourceAndEndpointTools;
 import org.reldb.datasheet.cell.engine.mcp.tools.SchemaAndMigrationTools;
 import org.reldb.datasheet.cell.engine.migration.LiquibaseMigrationService;
+import org.reldb.datasheet.cell.engine.migrator.DatabaseMigratorService;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDataService;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceCatalog;
@@ -148,6 +149,7 @@ public class McpToolRegistry {
     public void setCodeWorkspaceManager(CodeWorkspaceManager codeWorkspaceManager) { context.setCodeWorkspaceManager(codeWorkspaceManager); }
     public void setTxCoordinator(TransactionCoordinator txCoordinator) { context.setTxCoordinator(txCoordinator); }
     public void setMigrationService(LiquibaseMigrationService migrationService) { context.setMigrationService(migrationService); }
+    public void setDatabaseMigratorService(DatabaseMigratorService databaseMigratorService) { context.setDatabaseMigratorService(databaseMigratorService); }
     public void setLookupRegistry(LookupRegistry lookupRegistry) { context.setLookupRegistry(lookupRegistry); }
     public void setLookupService(LookupService lookupService) { context.setLookupService(lookupService); }
     public void setProgrammaticCatalog(ProgrammaticDatasourceCatalog programmaticCatalog) { context.setProgrammaticCatalog(programmaticCatalog); }

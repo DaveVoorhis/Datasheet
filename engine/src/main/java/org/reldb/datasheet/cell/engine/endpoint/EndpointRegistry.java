@@ -172,6 +172,32 @@ public class EndpointRegistry {
         return count;
     }
 
+    public int migrateTableReferences(
+            String sourceDs,
+            String targetDs,
+            Map<String, String> migratedTableMapLower,
+            boolean wholeDatabase) {
+        int count = 0;
+        for (EndpointDefinition ep : List.copyOf(endpoints.values())) {
+            if (ep.datasourceId() == null || !ep.datasourceId().equalsIgnoreCase(sourceDs)) {
+                continue;
+            }
+            String tblLower = ep.tableName() == null ? "" : ep.tableName().trim().toLowerCase(java.util.Locale.ROOT);
+            String mapped = migratedTableMapLower.get(tblLower);
+            if (wholeDatabase || mapped != null) {
+                endpoints.put(ep.endpointId(), new EndpointDefinition(
+                        ep.endpointId(), ep.method(), ep.pathTemplate(), ep.handlerKind(), ep.pluginName(),
+                        targetDs,
+                        mapped != null ? mapped : ep.tableName(),
+                        ep.sqlTemplate(), ep.defaultParams(),
+                        ep.gitRepo(), ep.gitCommitHash(), ep.runtime(), ep.description(),
+                        ep.requestSchema(), ep.responseSchema(), ep.enabled(), ep.managedByGit()));
+                count++;
+            }
+        }
+        return count;
+    }
+
     public List<EndpointDefinition> listNonGitManaged() {
         return listAll().stream()
                 .filter(ep -> !ep.isManagedByGit())

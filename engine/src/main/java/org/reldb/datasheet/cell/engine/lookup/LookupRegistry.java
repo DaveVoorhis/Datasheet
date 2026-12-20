@@ -86,6 +86,80 @@ public class LookupRegistry {
         }
     }
 
+    public int copyTableLookups(
+            String sourceDs,
+            String sourceTable,
+            String targetDs,
+            String targetTable,
+            Map<String, String> migratedTableMapLower) {
+        int copied = 0;
+        for (ColumnLookupConfig old : findForTable(sourceDs, sourceTable)) {
+            String nextTargetDs = old.targetDatasourceId();
+            String nextTargetTable = old.targetTable();
+            if ("TABLE".equalsIgnoreCase(old.sourceType()) && old.targetTable() != null) {
+                String effectiveTargetDs = (nextTargetDs == null || nextTargetDs.isBlank()) ? sourceDs : nextTargetDs;
+                if (effectiveTargetDs.equalsIgnoreCase(sourceDs)) {
+                    String mapped = migratedTableMapLower.get(normalize(old.targetTable()));
+                    if (mapped != null) {
+                        nextTargetDs = targetDs;
+                        nextTargetTable = mapped;
+                    }
+                }
+            }
+            register(old.withRefs(
+                    targetDs,
+                    targetTable,
+                    old.columnName(),
+                    nextTargetDs,
+                    nextTargetTable,
+                    old.valueColumn(),
+                    old.displayColumns(),
+                    old.gitRepo()));
+            copied++;
+        }
+        return copied;
+    }
+
+    public int migrateTableReferences(
+            String sourceDs,
+            String targetDs,
+            Map<String, String> migratedTableMapLower,
+            boolean wholeDatabase) {
+        int count = 0;
+        for (ColumnLookupConfig old : List.copyOf(entries.values())) {
+            boolean srcDsMatch = normalize(old.datasourceId()).equals(normalize(sourceDs));
+            String mappedSrcTable = srcDsMatch ? migratedTableMapLower.get(normalize(old.tableName())) : null;
+            boolean ownerMigrated = srcDsMatch && (wholeDatabase || mappedSrcTable != null);
+
+            String effectiveTargetDs = (old.targetDatasourceId() == null || old.targetDatasourceId().isBlank())
+                    ? old.datasourceId()
+                    : old.targetDatasourceId();
+            boolean targetDsMatch = old.targetTable() != null
+                    && normalize(effectiveTargetDs).equals(normalize(sourceDs));
+            String mappedTargetTable = targetDsMatch ? migratedTableMapLower.get(normalize(old.targetTable())) : null;
+            boolean targetMigrated = targetDsMatch && (wholeDatabase || mappedTargetTable != null);
+
+            if (ownerMigrated || targetMigrated) {
+                entries.remove(key(old.datasourceId(), old.tableName(), old.columnName()));
+                String nextOwnerDs = ownerMigrated ? targetDs : old.datasourceId();
+                String nextOwnerTable = mappedSrcTable != null ? mappedSrcTable : old.tableName();
+                String nextTargetDs = targetMigrated ? targetDs : old.targetDatasourceId();
+                String nextTargetTable = mappedTargetTable != null ? mappedTargetTable : old.targetTable();
+                register(old.withRefs(
+                        nextOwnerDs,
+                        nextOwnerTable,
+                        old.columnName(),
+                        nextTargetDs,
+                        nextTargetTable,
+                        old.valueColumn(),
+                        old.displayColumns(),
+                        old.gitRepo()));
+                count++;
+            }
+        }
+        return count;
+    }
+
     public void renameColumn(String datasourceId, String tableName, String oldColName, String newColName) {
         for (ColumnLookupConfig old : List.copyOf(entries.values())) {
             boolean srcMatch = normalize(old.datasourceId()).equals(normalize(datasourceId))

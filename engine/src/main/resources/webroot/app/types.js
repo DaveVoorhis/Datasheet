@@ -230,8 +230,11 @@
  * @property {(...args: any[]) => any} openCodeForHook
  * @property {(...args: any[]) => any} openCodeForPlugin
  * @property {(...args: any[]) => any} openCodeWorkbench
+ * @property {(...args: any[]) => any} openConnectSqlModal
  * @property {(...args: any[]) => any} openConnectionModal
  * @property {(...args: any[]) => any} openCreateTableModal
+ * @property {(...args: any[]) => any} openDatabaseMigratorModal
+ * @property {(...args: any[]) => any} openTableMigratorModal
  * @property {(...args: any[]) => any} openEditSqlModal
  * @property {(...args: any[]) => any} openEndpointFormGenerator
  * @property {(...args: any[]) => any} openFileModal

@@ -11,6 +11,9 @@ import org.reldb.datasheet.cell.engine.lookup.ColumnLookupConfig;
 import org.reldb.datasheet.cell.engine.mcp.McpServerContext;
 import org.reldb.datasheet.cell.engine.mcp.McpToolModule;
 import org.reldb.datasheet.cell.engine.mcp.McpToolRegistry.ToolSpec;
+import org.reldb.datasheet.cell.engine.migrator.MigrationPlan;
+import org.reldb.datasheet.cell.engine.migrator.MigrationRequest;
+import org.reldb.datasheet.cell.engine.migrator.MigrationResult;
 import org.reldb.datasheet.cell.engine.provider.GridDataProvider;
 import org.reldb.datasheet.cell.engine.type.CustomDatasheetTypeConfig;
 import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
@@ -213,6 +216,31 @@ public class SchemaAndMigrationTools implements McpToolModule {
                 ), List.of("action")),
                 writeHints(true),
                 this::handleManageDatasheetTypes));
+
+        registrar.accept(new ToolSpec(
+                "migrate_database_or_table",
+                "Migrate or Copy Database / Table",
+                "Plan or execute a cross-DBMS copy or migration of a single SQL table or whole SQL database (schema, data, foreign keys, indexes, Datasheet metadata, reference rewriting, and optional source cleanup).",
+                schema(Map.ofEntries(
+                        Map.entry("action", enumProp("Operation to run", List.of("plan", "execute"))),
+                        Map.entry("scope", enumProp("Copy/migrate scope", List.of("TABLE", "DATABASE"))),
+                        Map.entry("mode", enumProp("COPY preserves source; MIGRATE updates references and can clean up source", List.of("COPY", "MIGRATE"))),
+                        Map.entry("sourceDatasourceId", prop("string", "Source SQL datasource ID")),
+                        Map.entry("targetDatasourceId", prop("string", "Target writable SQL datasource ID")),
+                        Map.entry("sourceTable", prop("string", "Source table name (for scope=TABLE)")),
+                        Map.entry("targetTable", prop("string", "Optional target table name (for scope=TABLE)")),
+                        Map.entry("tables", stringArrayProp("Optional subset of source table names (for scope=DATABASE)")),
+                        Map.entry("ifTableExists", enumProp("Target table conflict policy", List.of("FAIL", "SKIP", "REPLACE", "APPEND", "TRUNCATE_AND_LOAD"))),
+                        Map.entry("copyData", prop("boolean", "Copy table rows (default: true)")),
+                        Map.entry("includeForeignKeys", prop("boolean", "Recreate foreign keys (default: true)")),
+                        Map.entry("includeIndexes", prop("boolean", "Recreate secondary indexes (default: true)")),
+                        Map.entry("copyMetadata", prop("boolean", "Copy custom types, UUID auto-gen, and column lookups (default: true)")),
+                        Map.entry("updateReferences", prop("boolean", "In MIGRATE mode, update Views/Forms/Reports/Hooks/Lookups/Endpoints/Shared ds:// references (default: true)")),
+                        Map.entry("sourceAction", enumProp("Source cleanup in MIGRATE mode", List.of("KEEP", "DROP_TABLES", "DISCONNECT_SOURCE", "DROP_TABLES_AND_DISCONNECT"))),
+                        Map.entry("batchSize", prop("integer", "JDBC insert batch size (1..5000, default: 500)"))
+                ), List.of("action", "sourceDatasourceId", "targetDatasourceId")),
+                writeHints(true),
+                this::handleMigrateDatabaseOrTable));
     }
 
     private Map<String, Object> handleListTables(JsonNode args) throws Exception {
@@ -611,5 +639,41 @@ public class SchemaAndMigrationTools implements McpToolModule {
             }
             default -> throw new IllegalArgumentException("Unknown manage_datasheet_types action: " + action);
         };
+    }
+
+    private Map<String, Object> handleMigrateDatabaseOrTable(JsonNode args) throws Exception {
+        var migrator = ctx.getDatabaseMigratorService();
+        if (migrator == null) {
+            throw new IllegalStateException("DatabaseMigratorService is unavailable");
+        }
+        String action = requireText(args, "action").toLowerCase(Locale.ROOT);
+        List<String> tables = args.has("tables") && args.get("tables").isArray() ? readStringList(args, "tables") : null;
+        MigrationRequest req = new MigrationRequest(
+                optText(args, "scope"),
+                optText(args, "mode"),
+                requireText(args, "sourceDatasourceId"),
+                requireText(args, "targetDatasourceId"),
+                optText(args, "sourceTable"),
+                optText(args, "targetTable"),
+                tables,
+                optText(args, "ifTableExists"),
+                args.has("copyData") && !args.get("copyData").isNull() ? args.get("copyData").asBoolean() : null,
+                args.has("includeForeignKeys") && !args.get("includeForeignKeys").isNull() ? args.get("includeForeignKeys").asBoolean() : null,
+                args.has("includeIndexes") && !args.get("includeIndexes").isNull() ? args.get("includeIndexes").asBoolean() : null,
+                args.has("copyMetadata") && !args.get("copyMetadata").isNull() ? args.get("copyMetadata").asBoolean() : null,
+                args.has("updateReferences") && !args.get("updateReferences").isNull() ? args.get("updateReferences").asBoolean() : null,
+                optText(args, "sourceAction"),
+                args.has("batchSize") && args.get("batchSize").isNumber() ? args.get("batchSize").asInt() : null);
+
+        if ("plan".equals(action)) {
+            MigrationPlan plan = migrator.plan(req);
+            return JsonSupport.MAPPER.convertValue(plan, new TypeReference<>() {});
+        }
+        if ("execute".equals(action)) {
+            ctx.requireAdmin();
+            MigrationResult result = migrator.execute(req);
+            return JsonSupport.MAPPER.convertValue(result, new TypeReference<>() {});
+        }
+        throw new IllegalArgumentException("Unknown migrate_database_or_table action: " + action);
     }
 }

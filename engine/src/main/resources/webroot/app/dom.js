@@ -214,6 +214,7 @@ export const els = {
     resetColOrderBtn: document.getElementById("reset-col-order-btn"),
     createFormFromGridBtn: document.getElementById("create-form-from-grid-btn"),
     createReportFromGridBtn: document.getElementById("create-report-from-grid-btn"),
+    migrateTableFromGridBtn: document.getElementById("migrate-table-from-grid-btn"),
     rowSelectionControls: document.getElementById("row-selection-controls"),
     selectAllRowsBtn: document.getElementById("select-all-rows-btn"),
     clearSelectedRowsBtn: document.getElementById("clear-selected-rows-btn"),
@@ -1036,7 +1037,49 @@ export const els = {
     codeWbProblemsDrawer: document.getElementById("code-wb-problems-drawer"),
     codeWbProblemsToggle: document.getElementById("code-wb-problems-toggle"),
     codeWbProblemsCount: document.getElementById("code-wb-problems-count"),
-    codeWbProblemsList: document.getElementById("code-wb-problems-list")
+    codeWbProblemsList: document.getElementById("code-wb-problems-list"),
+    // Database & Table Migrator Panel
+    migratorPanel: document.getElementById("migrator-panel"),
+    migratorTitle: document.getElementById("migrator-title"),
+    migratorScopeDbBtn: document.getElementById("migrator-scope-db-btn"),
+    migratorScopeTableBtn: document.getElementById("migrator-scope-table-btn"),
+    migratorCloseBtn: document.getElementById("migrator-close-btn"),
+    migratorModeCopyBtn: document.getElementById("migrator-mode-copy-btn"),
+    migratorModeMigrateBtn: document.getElementById("migrator-mode-migrate-btn"),
+    migratorModeHint: document.getElementById("migrator-mode-hint"),
+    migratorSourceDs: document.getElementById("migrator-source-ds"),
+    migratorTargetDs: document.getElementById("migrator-target-ds"),
+    migratorConnectTargetBtn: document.getElementById("migrator-connect-target-btn"),
+    migratorTableFields: document.getElementById("migrator-table-fields"),
+    migratorSourceTable: document.getElementById("migrator-source-table"),
+    migratorTargetTable: document.getElementById("migrator-target-table"),
+    migratorDbTablesWrap: document.getElementById("migrator-db-tables-wrap"),
+    migratorTablesCount: document.getElementById("migrator-tables-count"),
+    migratorSelectAllBtn: document.getElementById("migrator-select-all-btn"),
+    migratorSelectNoneBtn: document.getElementById("migrator-select-none-btn"),
+    migratorDbTablesList: document.getElementById("migrator-db-tables-list"),
+    migratorIfExists: document.getElementById("migrator-if-exists"),
+    migratorBatchSize: document.getElementById("migrator-batch-size"),
+    migratorCopyData: document.getElementById("migrator-copy-data"),
+    migratorIncludeFks: document.getElementById("migrator-include-fks"),
+    migratorIncludeIndexes: document.getElementById("migrator-include-indexes"),
+    migratorCopyMetadata: document.getElementById("migrator-copy-metadata"),
+    migratorMigrateOptions: document.getElementById("migrator-migrate-options"),
+    migratorUpdateRefs: document.getElementById("migrator-update-refs"),
+    migratorSourceAction: document.getElementById("migrator-source-action"),
+    migratorPreviewSection: document.getElementById("migrator-preview-section"),
+    migratorPlanSummary: document.getElementById("migrator-plan-summary"),
+    migratorMessages: document.getElementById("migrator-messages"),
+    migratorPlanTables: document.getElementById("migrator-plan-tables"),
+    migratorCopyDdlBtn: document.getElementById("migrator-copy-ddl-btn"),
+    migratorDdlPreview: document.getElementById("migrator-ddl-preview"),
+    migratorResultSection: document.getElementById("migrator-result-section"),
+    migratorOpenTargetBtn: document.getElementById("migrator-open-target-btn"),
+    migratorResultSummary: document.getElementById("migrator-result-summary"),
+    migratorResultTables: document.getElementById("migrator-result-tables"),
+    migratorStatus: document.getElementById("migrator-status"),
+    migratorPlanBtn: document.getElementById("migrator-plan-btn"),
+    migratorExecuteBtn: document.getElementById("migrator-execute-btn")
 };
 
 export function getWorkspacePanels() {
@@ -1047,7 +1090,7 @@ export function getWorkspacePanels() {
         els.editRestModal, els.editDsModal, els.progModal, els.fileModal, els.editGitModal,
         els.logicModal, els.typesModal, els.sqlSessionPanel, els.formEditorPanel,
         els.appEditorPanel, els.appDeployPanel, els.appReleasePanel, els.reportEditorPanel,
-        els.codeWorkbenchPanel
+        els.codeWorkbenchPanel, els.migratorPanel
     ].filter(Boolean);
 }
 

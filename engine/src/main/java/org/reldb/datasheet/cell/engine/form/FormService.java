@@ -415,6 +415,120 @@ public class FormService {
         return updatedCount;
     }
 
+    public synchronized int migrateTableReferences(
+            String sourceDs,
+            String targetDs,
+            Map<String, String> migratedTableMapLower,
+            boolean wholeDatabase) {
+        if (sourceDs == null || sourceDs.isBlank() || targetDs == null || targetDs.isBlank()) {
+            return 0;
+        }
+        String src = sourceDs.trim();
+        String tgt = targetDs.trim();
+        int updatedCount = 0;
+
+        for (FormDefinition form : catalog.listForms()) {
+            boolean formChanged = false;
+            String nextDsId = form.datasourceId();
+            String nextTable = form.tableName();
+
+            if (nextDsId != null && nextDsId.equalsIgnoreCase(src)) {
+                String mapped = nextTable == null ? null : migratedTableMapLower.get(nextTable.trim().toLowerCase(Locale.ROOT));
+                if (wholeDatabase || mapped != null) {
+                    nextDsId = tgt;
+                    if (mapped != null) {
+                        nextTable = mapped;
+                    }
+                    formChanged = true;
+                }
+            }
+
+            List<FormCell> nextCells = new ArrayList<>(form.cells().size());
+            for (FormCell cell : form.cells()) {
+                if (cell.contentKind() == FormCellContentKind.SUBFORM && cell.subform() != null) {
+                    SubformRef sf = cell.subform();
+                    if (sf.datasourceId() != null && sf.datasourceId().equalsIgnoreCase(src)) {
+                        String mapped = sf.tableName() == null ? null
+                                : migratedTableMapLower.get(sf.tableName().trim().toLowerCase(Locale.ROOT));
+                        if (wholeDatabase || mapped != null) {
+                            formChanged = true;
+                            SubformRef updatedSf = sf.withTarget(tgt, mapped != null ? mapped : sf.tableName());
+                            nextCells.add(FormCell.subform(
+                                    cell.row(), cell.column(), cell.effectiveRowSpan(), cell.effectiveColSpan(), updatedSf));
+                            continue;
+                        }
+                    }
+                } else if (cell.contentKind() == FormCellContentKind.WIDGET && cell.widget() != null) {
+                    FormWidget w = cell.widget();
+                    Map<String, Object> props = w.properties();
+                    boolean wChanged = false;
+                    Map<String, Object> nextProps = props;
+                    if (!props.isEmpty() && props.containsKey("lookupDatasourceId")) {
+                        Object rawLkpDs = props.get("lookupDatasourceId");
+                        String lkpDs = rawLkpDs == null ? null : String.valueOf(rawLkpDs);
+                        Object rawLkpTbl = props.get("lookupTableName");
+                        String lkpTbl = rawLkpTbl == null ? null : String.valueOf(rawLkpTbl);
+                        if (lkpDs != null && lkpDs.equalsIgnoreCase(src)) {
+                            String mapped = lkpTbl == null ? null
+                                    : migratedTableMapLower.get(lkpTbl.trim().toLowerCase(Locale.ROOT));
+                            if (wholeDatabase || mapped != null) {
+                                nextProps = new LinkedHashMap<>(props);
+                                nextProps.put("lookupDatasourceId", tgt);
+                                if (mapped != null) {
+                                    nextProps.put("lookupTableName", mapped);
+                                }
+                                wChanged = true;
+                            }
+                        }
+                    }
+                    FormFieldLookup lkp = w.lookup();
+                    FormFieldLookup nextLkp = lkp;
+                    if (lkp != null && lkp.targetDatasourceId() != null && lkp.targetDatasourceId().equalsIgnoreCase(src)) {
+                        String mapped = lkp.targetTable() == null ? null
+                                : migratedTableMapLower.get(lkp.targetTable().trim().toLowerCase(Locale.ROOT));
+                        if (wholeDatabase || mapped != null) {
+                            nextLkp = lkp.withTarget(tgt, mapped != null ? mapped : lkp.targetTable());
+                            wChanged = true;
+                        }
+                    }
+                    if (wChanged) {
+                        formChanged = true;
+                        FormWidget updatedW = w.withPropertiesAndLookup(nextProps, nextLkp);
+                        nextCells.add(FormCell.widget(
+                                cell.row(), cell.column(), cell.effectiveRowSpan(), cell.effectiveColSpan(), updatedW));
+                        continue;
+                    }
+                }
+                nextCells.add(cell);
+            }
+
+            List<FormWriteTarget> nextTargets = new ArrayList<>(form.writeTargets().size());
+            for (FormWriteTarget wt : form.writeTargets()) {
+                if (wt.datasourceId() != null && wt.datasourceId().equalsIgnoreCase(src)) {
+                    String mapped = wt.tableName() == null ? null
+                            : migratedTableMapLower.get(wt.tableName().trim().toLowerCase(Locale.ROOT));
+                    if (wholeDatabase || mapped != null) {
+                        nextTargets.add(wt.withTarget(tgt, mapped != null ? mapped : wt.tableName()));
+                        formChanged = true;
+                        continue;
+                    }
+                }
+                nextTargets.add(wt);
+            }
+
+            if (formChanged) {
+                FormDefinition updated = new FormDefinition(
+                        form.id(), form.title(), form.description(), nextDsId, nextTable,
+                        form.readOnly(), form.allowFilter(), form.allowSort(),
+                        form.columns(), form.rows(), nextCells, form.properties(),
+                        form.viewParameters(), nextTargets, form.codeBehind());
+                catalog.register(updated);
+                updatedCount++;
+            }
+        }
+        return updatedCount;
+    }
+
     public FormDefinition generateFromEndpoint(
             EndpointFormGenerator.EndpointFormDescriptor descriptor,
             String formId,

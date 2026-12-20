@@ -1626,6 +1626,13 @@ public class DatasheetManager {
         return out;
     }
 
+    public synchronized void updateDefaultDatasourceIfMatches(String oldDatasourceId, String newDatasourceId) {
+        if (activeDefaultDatasourceId != null && oldDatasourceId != null
+                && activeDefaultDatasourceId.equalsIgnoreCase(oldDatasourceId.trim())) {
+            activeDefaultDatasourceId = newDatasourceId;
+        }
+    }
+
     public synchronized List<DatasourceRenameRecord> listDatasourceRenames() {
         return List.copyOf(activeRenames);
     }

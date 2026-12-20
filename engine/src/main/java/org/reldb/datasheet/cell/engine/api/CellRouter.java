@@ -46,6 +46,7 @@ import org.reldb.datasheet.cell.engine.lookup.LookupService;
 import org.reldb.datasheet.cell.engine.mcp.McpHttpTransport;
 import org.reldb.datasheet.cell.engine.mcp.McpServerService;
 import org.reldb.datasheet.cell.engine.migration.LiquibaseMigrationService;
+import org.reldb.datasheet.cell.engine.migrator.DatabaseMigratorService;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.peer.PeerCellClient;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDataService;
@@ -65,6 +66,7 @@ import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
 import org.reldb.datasheet.cell.engine.api.routes.ApplicationAndPwaRoutes;
 import org.reldb.datasheet.cell.engine.api.routes.CellInfoAndDatasheetRoutes;
 import org.reldb.datasheet.cell.engine.api.routes.CodeWorkspaceRoutes;
+import org.reldb.datasheet.cell.engine.api.routes.DatabaseMigratorRoutes;
 import org.reldb.datasheet.cell.engine.api.routes.ErdRoutes;
 import org.reldb.datasheet.cell.engine.api.routes.ExposedAndExternalDsRoutes;
 import org.reldb.datasheet.cell.engine.api.routes.FormRoutes;
@@ -145,6 +147,7 @@ public class CellRouter implements AutoCloseable {
     public void setReportExportService(ReportExportService v) { support.reportExportService = v; }
     public void setErdService(ErdService v) { support.erdService = v; }
     public void setErdExportService(ErdExportService v) { support.erdExportService = v; }
+    public void setDatabaseMigratorService(DatabaseMigratorService v) { support.databaseMigratorService = v; }
     public void setFormCodeBehindService(FormCodeBehindService v) { support.formCodeBehindService = v; }
     public void setFormViewWriteService(FormViewWriteService v) { support.formViewWriteService = v; }
     public void setSubformQueryService(SubformQueryService v) { support.subformQueryService = v; }
@@ -185,6 +188,7 @@ public class CellRouter implements AutoCloseable {
         new CellInfoAndDatasheetRoutes(support).register(router);
         new SqlDatasourceRoutes(support).register(router);
         new ErdRoutes(support).register(router);
+        new DatabaseMigratorRoutes(support).register(router);
         new LookupAndTypeRoutes(support).register(router);
         new RestDatasourceRoutes(support).register(router);
         new ViewRoutes(support).register(router);

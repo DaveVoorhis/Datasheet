@@ -1353,6 +1353,7 @@ public class LiquibaseMigrationService {
     String renderChangelogXmlForRecords(List<SchemaChangeRecord> records, String dialectKey) {
         boolean sqlite = "sqlite".equals(dialectKey);
         boolean postgres = "postgresql".equals(dialectKey);
+        boolean h2 = "h2".equals(dialectKey);
 
         StringBuilder sb = new StringBuilder();
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
@@ -1365,7 +1366,7 @@ public class LiquibaseMigrationService {
         sb.append("        objectQuotingStrategy=\"QUOTE_ALL_OBJECTS\">\n\n");
 
         for (SchemaChangeRecord rec : records) {
-            appendChangeSetXml(sb, rec, sqlite, postgres);
+            appendChangeSetXml(sb, rec, sqlite, postgres, h2);
         }
 
         sb.append("</databaseChangeLog>\n");
@@ -1376,7 +1377,8 @@ public class LiquibaseMigrationService {
             StringBuilder sb,
             SchemaChangeRecord rec,
             boolean sqlite,
-            boolean postgres) {
+            boolean postgres,
+            boolean h2) {
         boolean needsNoTx = sqlite && rec.details().containsKey("sqliteRebuildSql");
         sb.append("    <changeSet id=\"").append(escapeXml(rec.id()))
                 .append("\" author=\"").append(escapeXml(rec.author())).append("\"");
@@ -1396,7 +1398,7 @@ public class LiquibaseMigrationService {
                     sb.append("        <sql splitStatements=\"false\" stripComments=\"false\">\n")
                             .append(escapeXml(ddl)).append("\n        </sql>\n");
                 } else {
-                    appendStandardCreateTable(sb, req, postgres);
+                    appendStandardCreateTable(sb, req, postgres, h2);
                 }
             }
             case "ADD_COLUMN" -> {
@@ -1406,7 +1408,7 @@ public class LiquibaseMigrationService {
                     sb.append("        <sql splitStatements=\"false\" stripComments=\"false\">\n")
                             .append(escapeXml(ddl)).append("\n        </sql>\n");
                 } else {
-                    appendStandardAddColumn(sb, rec.tableName(), req, postgres);
+                    appendStandardAddColumn(sb, rec.tableName(), req, postgres, h2);
                 }
             }
             case "RENAME_TABLE" -> sb.append("        <renameTable oldTableName=\"")
@@ -1477,7 +1479,8 @@ public class LiquibaseMigrationService {
     private void appendStandardCreateTable(
             StringBuilder sb,
             CreateTableRequest req,
-            boolean postgres) {
+            boolean postgres,
+            boolean h2) {
         List<String> pkCols = req.columns().stream()
                 .filter(CreateTableRequest.ColumnSpec::primaryKey)
                 .map(CreateTableRequest.ColumnSpec::name)
@@ -1488,8 +1491,8 @@ public class LiquibaseMigrationService {
         sb.append("        <createTable tableName=\"").append(escapeXml(req.tableName())).append("\">\n");
         for (CreateTableRequest.ColumnSpec col : req.columns()) {
             String sqlType = typeService != null
-                    ? typeService.resolveSqlColumnType(col.customType(), col.datasheetType(), false, postgres)
-                    : mapSqlType(col.datasheetType(), false, postgres);
+                    ? typeService.resolveSqlColumnType(col.customType(), col.datasheetType(), false, postgres, h2)
+                    : mapSqlType(col.datasheetType(), false, postgres, h2);
             sb.append("            <column name=\"").append(escapeXml(col.name()))
                     .append("\" type=\"").append(escapeXml(sqlType)).append("\"");
             if (singleAutoIncPk && col.primaryKey() && col.autoIncrement()) {
@@ -1526,10 +1529,11 @@ public class LiquibaseMigrationService {
             StringBuilder sb,
             String tableName,
             AddColumnRequest req,
-            boolean postgres) {
+            boolean postgres,
+            boolean h2) {
         String sqlType = typeService != null
-                ? typeService.resolveSqlColumnType(req.customType(), req.datasheetType(), false, postgres)
-                : mapSqlType(req.datasheetType(), false, postgres);
+                ? typeService.resolveSqlColumnType(req.customType(), req.datasheetType(), false, postgres, h2)
+                : mapSqlType(req.datasheetType(), false, postgres, h2);
         sb.append("        <addColumn tableName=\"").append(escapeXml(tableName)).append("\">\n");
         sb.append("            <column name=\"").append(escapeXml(req.name()))
                 .append("\" type=\"").append(escapeXml(sqlType)).append("\"");
@@ -1599,8 +1603,8 @@ public class LiquibaseMigrationService {
                 inlinePkUsed = true;
             } else {
                 String sqlType = typeService != null
-                        ? typeService.resolveSqlColumnType(col.customType(), col.datasheetType(), true, false)
-                        : mapSqlType(col.datasheetType(), true, false);
+                        ? typeService.resolveSqlColumnType(col.customType(), col.datasheetType(), true, false, false)
+                        : mapSqlType(col.datasheetType(), true, false, false);
                 def.append(sqlType);
                 if (!Boolean.TRUE.equals(col.nullable())) {
                     def.append(" NOT NULL");
@@ -1648,8 +1652,8 @@ public class LiquibaseMigrationService {
 
     private String buildAddColumnSql(String tableName, AddColumnRequest req) {
         String sqlType = typeService != null
-                ? typeService.resolveSqlColumnType(req.customType(), req.datasheetType(), true, false)
-                : mapSqlType(req.datasheetType(), true, false);
+                ? typeService.resolveSqlColumnType(req.customType(), req.datasheetType(), true, false, false)
+                : mapSqlType(req.datasheetType(), true, false, false);
         StringBuilder ddl = new StringBuilder("ALTER TABLE ")
                 .append(quoteId(tableName))
                 .append(" ADD COLUMN ")
@@ -1969,7 +1973,7 @@ public class LiquibaseMigrationService {
             return 0;
         }
         String quotedCols = String.join(", ", colNames.stream().map(LiquibaseMigrationService::quoteId).toList());
-        String placeholders = String.join(", ", colNames.stream().map(c -> "?").toList());
+        String placeholders = String.join(", ", colNames.stream().map(_ -> "?").toList());
         String insertSql = "INSERT INTO " + quoteId(archivedSchema.tableName())
                 + " (" + quotedCols + ") VALUES (" + placeholders + ")";
 
@@ -2195,7 +2199,7 @@ public class LiquibaseMigrationService {
     }
 
     private Object lockFor(String datasourceId) {
-        return locks.computeIfAbsent(sanitizeSlug(datasourceId), k -> new Object());
+        return locks.computeIfAbsent(sanitizeSlug(datasourceId), _ -> new Object());
     }
 
     private Path dsMigrationDir(String datasourceId) {
@@ -2309,8 +2313,8 @@ public class LiquibaseMigrationService {
         return val;
     }
 
-    static String mapSqlType(DatasheetType type, boolean sqlite, boolean postgres) {
-        return DatasheetTypeService.mapBaseSqlType(type, sqlite, postgres);
+    static String mapSqlType(DatasheetType type, boolean sqlite, boolean postgres, boolean h2) {
+        return DatasheetTypeService.mapBaseSqlType(type, sqlite, postgres, h2);
     }
 
     static String formatDefaultLiteral(DatasheetType type, String raw) {

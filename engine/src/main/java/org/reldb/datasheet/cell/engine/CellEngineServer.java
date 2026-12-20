@@ -43,6 +43,7 @@ import org.reldb.datasheet.cell.engine.lookup.LookupRegistry;
 import org.reldb.datasheet.cell.engine.lookup.LookupService;
 import org.reldb.datasheet.cell.engine.mcp.McpServerService;
 import org.reldb.datasheet.cell.engine.migration.LiquibaseMigrationService;
+import org.reldb.datasheet.cell.engine.migrator.DatabaseMigratorService;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.peer.PeerCellClient;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDataService;
@@ -148,6 +149,8 @@ public class CellEngineServer implements AutoCloseable {
     private final ErdService erdService;
     @Getter
     private final ErdExportService erdExportService;
+    @Getter
+    private final DatabaseMigratorService databaseMigratorService;
     @Getter
     private final FormCodeBehindService formCodeBehindService;
     @Getter
@@ -318,6 +321,16 @@ public class CellEngineServer implements AutoCloseable {
             this.erdService.setTypeService(typeService);
             this.erdService.setIamService(iamService);
             this.erdExportService = new ErdExportService(erdService);
+            this.databaseMigratorService = new DatabaseMigratorService(catalog, introspector);
+            this.databaseMigratorService.setTypeService(typeService);
+            this.databaseMigratorService.setLookupRegistry(lookupRegistry);
+            this.databaseMigratorService.setDerivedCatalog(derivedCatalog);
+            this.databaseMigratorService.setFormService(formService);
+            this.databaseMigratorService.setReportService(reportService);
+            this.databaseMigratorService.setHookRegistry(hookRegistry);
+            this.databaseMigratorService.setExposedResourceService(exposedResourceService);
+            this.databaseMigratorService.setEventBus(eventBus);
+            this.databaseMigratorService.setIamService(iamService);
             this.peerClient = new PeerCellClient(cellRegistry, config.cellId(), restDataService);
             this.mutationService = new GuardedMutationService(
                     config.cellId(), providerRegistry, dataService, hookRegistry, logicExecutor, peerClient, externalDsDataService);
@@ -339,6 +352,8 @@ public class CellEngineServer implements AutoCloseable {
             this.subformQueryService.setTypeService(typeService);
 
             this.endpointRegistry = new EndpointRegistry();
+            this.databaseMigratorService.setEndpointRegistry(endpointRegistry);
+            this.databaseMigratorService.setGitManager(gitManager);
             this.codeWorkspaceManager.setEndpointRegistry(endpointRegistry);
             SqlTemplateExecutor sqlTemplateExecutor = new SqlTemplateExecutor(dataService);
             this.endpointDispatcher = new EndpointDispatcher(
@@ -346,6 +361,7 @@ public class CellEngineServer implements AutoCloseable {
             this.endpointDispatcher.setIamService(iamService);
             this.peerClient.setLocalEndpointDispatcher(this.endpointDispatcher);
             this.manifestLoader = new GitEndpointManifestLoader(gitManager, endpointRegistry, runtimeMode);
+            this.databaseMigratorService.setManifestLoader(manifestLoader);
             this.manifestLoader.setCodeWorkspaceManager(codeWorkspaceManager);
             Path txWalDir = config.dataDir().toAbsolutePath().normalize().resolve("tx-wal");
             this.txCoordinator = new TransactionCoordinator(config.cellId(), txWalDir);
@@ -376,6 +392,7 @@ public class CellEngineServer implements AutoCloseable {
             this.datasheetManager.setReportService(reportService);
             this.datasheetManager.setTypeService(typeService);
             this.datasheetManager.setCodeWorkspaceManager(codeWorkspaceManager);
+            this.databaseMigratorService.setDatasheetManager(datasheetManager);
             this.codeWorkspaceManager.setOnWorkspaceChanged(datasheetManager::persistActive);
             this.applicationPackageService = new ApplicationPackageService(
                     config, datasheetManager, applicationCatalog, applicationService, formService);
@@ -404,6 +421,7 @@ public class CellEngineServer implements AutoCloseable {
             this.mcpService.setWorkerPool(workerPool);
             this.mcpService.setTxCoordinator(txCoordinator);
             this.mcpService.setMigrationService(migrationService);
+            this.mcpService.setDatabaseMigratorService(databaseMigratorService);
             this.mcpService.setLookupRegistry(lookupRegistry);
             this.mcpService.setLookupService(lookupService);
             this.mcpService.setProgrammaticServices(programmaticCatalog, programmaticDataService);
@@ -493,6 +511,7 @@ public class CellEngineServer implements AutoCloseable {
         cellRouter.setReportExportService(reportExportService);
         cellRouter.setErdService(erdService);
         cellRouter.setErdExportService(erdExportService);
+        cellRouter.setDatabaseMigratorService(databaseMigratorService);
         cellRouter.setFormCodeBehindService(formCodeBehindService);
         cellRouter.setFormViewWriteService(formViewWriteService);
         cellRouter.setSubformQueryService(subformQueryService);

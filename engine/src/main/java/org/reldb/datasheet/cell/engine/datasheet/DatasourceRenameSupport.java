@@ -201,6 +201,209 @@ public final class DatasourceRenameSupport {
         return updatedRepos;
     }
 
+    public static int migrateDerivedTableReferences(
+            DerivedDatasourceCatalog derivedCatalog,
+            String sourceDs,
+            String targetDs,
+            Map<String, String> migratedTableMapLower,
+            boolean wholeDatabase) {
+        if (derivedCatalog == null) {
+            return 0;
+        }
+        int updatedCount = 0;
+        for (DerivedDatasourceConfig cfg : derivedCatalog.listConfigs()) {
+            boolean changed = false;
+            boolean usesSourceDs = cfg.sourceDatasourceId() != null
+                    && cfg.sourceDatasourceId().equalsIgnoreCase(sourceDs);
+
+            boolean allInputsMigratedOrMatch = false;
+            int matchedInputCount = 0;
+            List<DerivedDatasourceConfig.DerivedInput> nextInputs = new ArrayList<>(cfg.inputs().size());
+            Map<String, String> renamedTables = new LinkedHashMap<>();
+            for (DerivedDatasourceConfig.DerivedInput inp : cfg.inputs()) {
+                if (inp.datasourceId().equalsIgnoreCase(sourceDs)) {
+                    String mapped = inp.tableName() == null ? null
+                            : migratedTableMapLower.get(inp.tableName().trim().toLowerCase(java.util.Locale.ROOT));
+                    if (wholeDatabase || mapped != null) {
+                        matchedInputCount++;
+                        String nextTable = mapped != null ? mapped : inp.tableName();
+                        if (mapped != null && !mapped.equals(inp.tableName())) {
+                            renamedTables.put(inp.tableName(), mapped);
+                        }
+                        nextInputs.add(new DerivedDatasourceConfig.DerivedInput(
+                                inp.alias(), targetDs, nextTable, inp.queryParams()));
+                        changed = true;
+                        continue;
+                    }
+                }
+                nextInputs.add(inp);
+            }
+            if (wholeDatabase && usesSourceDs) {
+                allInputsMigratedOrMatch = true;
+            } else if (usesSourceDs && matchedInputCount == cfg.inputs().stream()
+                    .filter(i -> i.datasourceId().equalsIgnoreCase(sourceDs)).count() && matchedInputCount > 0) {
+                allInputsMigratedOrMatch = true;
+            }
+
+            String nextSourceDs = cfg.sourceDatasourceId();
+            if (allInputsMigratedOrMatch && usesSourceDs) {
+                nextSourceDs = targetDs;
+                changed = true;
+            }
+
+            String nextSql = cfg.sql();
+            if (nextSql != null && !renamedTables.isEmpty() && allInputsMigratedOrMatch) {
+                for (Map.Entry<String, String> ren : renamedTables.entrySet()) {
+                    String replaced = replaceIdentifierOutsideQuotes(nextSql, ren.getKey(), ren.getValue());
+                    if (!replaced.equals(nextSql)) {
+                        nextSql = replaced;
+                        changed = true;
+                    }
+                }
+            }
+
+            DerivedGraphSpec nextGraph = cfg.graph();
+            if (nextGraph != null) {
+                boolean gChanged = false;
+                List<DerivedGraphSpec.GraphNode> nextNodes = new ArrayList<>(nextGraph.nodes().size());
+                for (DerivedGraphSpec.GraphNode node : nextGraph.nodes()) {
+                    if (node.op() == DerivedGraphSpec.NodeOp.RELATION && node.params() != null && !node.params().isEmpty()) {
+                        Map<String, Object> nextParams = new LinkedHashMap<>(node.params());
+                        String dsVal = nextParams.get("datasourceId") == null ? null : String.valueOf(nextParams.get("datasourceId"));
+                        String tblVal = nextParams.get("tableName") == null ? null : String.valueOf(nextParams.get("tableName"));
+                        if (dsVal != null && dsVal.equalsIgnoreCase(sourceDs)) {
+                            String mapped = tblVal == null ? null
+                                    : migratedTableMapLower.get(tblVal.trim().toLowerCase(java.util.Locale.ROOT));
+                            if (wholeDatabase || mapped != null) {
+                                nextParams.put("datasourceId", targetDs);
+                                if (mapped != null) {
+                                    nextParams.put("tableName", mapped);
+                                }
+                                gChanged = true;
+                                nextNodes.add(new DerivedGraphSpec.GraphNode(
+                                        node.id(), node.op(), node.label(), node.x(), node.y(), nextParams));
+                                continue;
+                            }
+                        }
+                    }
+                    nextNodes.add(node);
+                }
+                if (gChanged) {
+                    nextGraph = new DerivedGraphSpec(nextNodes, nextGraph.edges(), nextGraph.outputNodeId());
+                    changed = true;
+                }
+            }
+
+            DerivedQbeSpec nextQbe = cfg.qbe();
+            if (nextQbe != null) {
+                boolean qChanged = false;
+                List<DerivedQbeSpec.QbeTable> nextTables = new ArrayList<>(nextQbe.tables().size());
+                for (DerivedQbeSpec.QbeTable t : nextQbe.tables()) {
+                    if (t.datasourceId().equalsIgnoreCase(sourceDs)) {
+                        String mapped = t.tableName() == null ? null
+                                : migratedTableMapLower.get(t.tableName().trim().toLowerCase(java.util.Locale.ROOT));
+                        if (wholeDatabase || mapped != null) {
+                            qChanged = true;
+                            nextTables.add(new DerivedQbeSpec.QbeTable(
+                                    t.id(), t.alias(), targetDs,
+                                    mapped != null ? mapped : t.tableName(),
+                                    t.columns(), t.outerJoin(), t.rows()));
+                            continue;
+                        }
+                    }
+                    nextTables.add(t);
+                }
+                if (qChanged) {
+                    nextQbe = new DerivedQbeSpec(
+                            nextTables, nextQbe.computedColumns(), nextQbe.conditionBox(), nextQbe.distinct(), nextQbe.limit());
+                    changed = true;
+                }
+            }
+
+            if (changed) {
+                derivedCatalog.register(new DerivedDatasourceConfig(
+                        cfg.id(), cfg.kind(), nextSourceDs, nextInputs, nextSql,
+                        cfg.primaryKeyColumn(), cfg.materialized(), cfg.editable(), cfg.readOnly(),
+                        cfg.description(), cfg.definitionMode(), nextGraph, nextQbe, cfg.parameters()));
+                updatedCount++;
+            }
+        }
+        return updatedCount;
+    }
+
+    public static int migrateGitEndpointTableReferences(
+            GitRepositoryManager gitManager,
+            GitEndpointManifestLoader manifestLoader,
+            String sourceDs,
+            String targetDs,
+            Map<String, String> migratedTableMapLower,
+            boolean wholeDatabase) {
+        if (gitManager == null) {
+            return 0;
+        }
+        int updatedRepos = 0;
+        for (String repo : gitManager.listRepositories()) {
+            try {
+                Optional<String> rawOpt = gitManager.readFile(repo, GitEndpointManifestLoader.DEFAULT_MANIFEST_PATH);
+                if (rawOpt.isEmpty()) {
+                    continue;
+                }
+                JsonNode root = JsonSupport.MAPPER.readTree(rawOpt.get());
+                if (root == null || root.isNull()) {
+                    continue;
+                }
+                ArrayNode endpointsArr;
+                if (root.isArray()) {
+                    endpointsArr = (ArrayNode) root;
+                } else if (root.isObject() && root.has("endpoints") && root.get("endpoints").isArray()) {
+                    endpointsArr = (ArrayNode) root.get("endpoints");
+                } else {
+                    continue;
+                }
+
+                boolean repoChanged = false;
+                for (JsonNode item : endpointsArr) {
+                    if (!item.isObject()) {
+                        continue;
+                    }
+                    ObjectNode obj = (ObjectNode) item;
+                    String epDsId = obj.path("datasourceId").asText("");
+                    if (!epDsId.equalsIgnoreCase(sourceDs)) {
+                        continue;
+                    }
+                    String epTbl = obj.path("tableName").asText("");
+                    String mapped = epTbl.isBlank() ? null
+                            : migratedTableMapLower.get(epTbl.trim().toLowerCase(java.util.Locale.ROOT));
+                    if (wholeDatabase || mapped != null) {
+                        obj.put("datasourceId", targetDs);
+                        if (mapped != null) {
+                            obj.put("tableName", mapped);
+                        }
+                        repoChanged = true;
+                    }
+                }
+
+                if (repoChanged) {
+                    String nextJson = JsonSupport.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(root) + "\n";
+                    gitManager.upsertFileAndCommit(
+                            repo,
+                            GitEndpointManifestLoader.DEFAULT_MANIFEST_PATH,
+                            nextJson,
+                            "Migrate datasource references '" + sourceDs + "' -> '" + targetDs + "' in endpoints.json",
+                            "Datasheet System",
+                            "system@datasheet.local");
+                    if (manifestLoader != null) {
+                        manifestLoader.reloadRepo(repo);
+                    }
+                    updatedRepos++;
+                }
+            } catch (Exception e) {
+                log.warn("Failed updating endpoints.json in repo '{}' after migration: {}", repo, e.getMessage());
+            }
+        }
+        return updatedRepos;
+    }
+
     private static DerivedGraphSpec updateGraphSpec(
             DerivedGraphSpec spec,
             boolean isViewRename,

@@ -105,4 +105,33 @@ public class HookRegistry {
         }
         return count;
     }
+
+    public int migrateTableReferences(
+            String sourceDs,
+            String targetDs,
+            Map<String, String> migratedTableMapLower,
+            boolean wholeDatabase) {
+        int count = 0;
+        for (PluginHook h : List.copyOf(hooks.values())) {
+            if (h.datasourceId() == null || !h.datasourceId().equalsIgnoreCase(sourceDs)) {
+                continue;
+            }
+            String tblLower = h.tableName() == null ? "" : h.tableName().trim().toLowerCase(java.util.Locale.ROOT);
+            String mapped = migratedTableMapLower.get(tblLower);
+            if (wholeDatabase || mapped != null) {
+                hooks.put(h.hookId(), new PluginHook(
+                        h.hookId(),
+                        targetDs,
+                        mapped != null ? mapped : h.tableName(),
+                        h.columnName(),
+                        h.pluginName(),
+                        h.className(),
+                        h.gitRepo(),
+                        h.gitCommitHash(),
+                        h.runtime()));
+                count++;
+            }
+        }
+        return count;
+    }
 }

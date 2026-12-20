@@ -274,6 +274,9 @@ export function updateContextualControls() {
         els.commitBtn.classList.toggle("hidden", hasNoView || isExposed || isHook || isForm || isApp || isReport || isErd);
     }
     const isSql = Boolean(state.activeView && state.activeView.kind === "sql");
+    if (els.migrateTableFromGridBtn) {
+        els.migrateTableFromGridBtn.classList.toggle("hidden", !isSql || isTxtEditor);
+    }
     if (els.manageSchemaBtn) {
         els.manageSchemaBtn.classList.toggle("hidden", !(isSql && canAddColumns()));
     }

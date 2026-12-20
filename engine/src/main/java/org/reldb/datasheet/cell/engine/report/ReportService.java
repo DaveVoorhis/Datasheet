@@ -459,6 +459,73 @@ public class ReportService {
         return updatedCount;
     }
 
+    public synchronized int migrateTableReferences(
+            String sourceDs,
+            String targetDs,
+            Map<String, String> migratedTableMapLower,
+            boolean wholeDatabase) {
+        if (sourceDs == null || sourceDs.isBlank() || targetDs == null || targetDs.isBlank()) {
+            return 0;
+        }
+        String src = sourceDs.trim();
+        String tgt = targetDs.trim();
+        int updatedCount = 0;
+
+        for (ReportDefinition r : catalog.listReports()) {
+            boolean changed = false;
+            String nextDs = r.datasourceId();
+            String nextTbl = r.tableName();
+            if (nextDs != null && nextDs.equalsIgnoreCase(src)) {
+                String mapped = nextTbl == null ? null : migratedTableMapLower.get(nextTbl.trim().toLowerCase(Locale.ROOT));
+                if (wholeDatabase || mapped != null) {
+                    nextDs = tgt;
+                    if (mapped != null) {
+                        nextTbl = mapped;
+                    }
+                    changed = true;
+                }
+            }
+
+            List<ReportSection> nextSections = new ArrayList<>(r.sections().size());
+            for (ReportSection sec : r.sections()) {
+                if (sec.datasourceId() != null && sec.datasourceId().equalsIgnoreCase(src)) {
+                    String mapped = sec.tableName() == null ? null
+                            : migratedTableMapLower.get(sec.tableName().trim().toLowerCase(Locale.ROOT));
+                    if (wholeDatabase || mapped != null) {
+                        changed = true;
+                        nextSections.add(sec.withTarget(tgt, mapped != null ? mapped : sec.tableName()));
+                        continue;
+                    }
+                }
+                nextSections.add(sec);
+            }
+
+            List<ReportChart> nextCharts = new ArrayList<>(r.charts().size());
+            for (ReportChart ch : r.charts()) {
+                if (ch.datasourceId() != null && ch.datasourceId().equalsIgnoreCase(src)) {
+                    String mapped = ch.tableName() == null ? null
+                            : migratedTableMapLower.get(ch.tableName().trim().toLowerCase(Locale.ROOT));
+                    if (wholeDatabase || mapped != null) {
+                        changed = true;
+                        nextCharts.add(ch.withTarget(tgt, mapped != null ? mapped : ch.tableName()));
+                        continue;
+                    }
+                }
+                nextCharts.add(ch);
+            }
+
+            if (changed) {
+                catalog.register(new ReportDefinition(
+                        r.id(), r.title(), r.subtitle(), r.description(), nextDs, nextTbl,
+                        r.viewParameters(), r.filter(), r.pageSetup(), r.header(), r.footer(),
+                        r.columns(), r.breakpoints(), nextSections, nextCharts, r.summaryBar(),
+                        r.properties(), r.createdAt(), Instant.now().toString()));
+                updatedCount++;
+            }
+        }
+        return updatedCount;
+    }
+
     // ==================== GridDataProvider Datasource Surface ====================
 
     public boolean supportsDatasource(String datasourceId) {

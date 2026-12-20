@@ -35,6 +35,7 @@ import org.reldb.datasheet.cell.engine.iam.IamService;
 import org.reldb.datasheet.cell.engine.lookup.LookupRegistry;
 import org.reldb.datasheet.cell.engine.lookup.LookupService;
 import org.reldb.datasheet.cell.engine.migration.LiquibaseMigrationService;
+import org.reldb.datasheet.cell.engine.migrator.DatabaseMigratorService;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDataService;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceCatalog;
@@ -147,6 +148,10 @@ public class McpServerService {
 
     public void setMigrationService(LiquibaseMigrationService migrationService) {
         this.toolRegistry.setMigrationService(migrationService);
+    }
+
+    public void setDatabaseMigratorService(DatabaseMigratorService databaseMigratorService) {
+        this.toolRegistry.setDatabaseMigratorService(databaseMigratorService);
     }
 
     public void setLookupRegistry(LookupRegistry lookupRegistry) {

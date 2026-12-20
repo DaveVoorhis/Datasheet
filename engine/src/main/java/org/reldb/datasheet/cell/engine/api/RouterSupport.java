@@ -61,6 +61,7 @@ import org.reldb.datasheet.cell.engine.lookup.LookupService;
 import org.reldb.datasheet.cell.engine.mcp.McpHttpTransport;
 import org.reldb.datasheet.cell.engine.mcp.McpServerService;
 import org.reldb.datasheet.cell.engine.migration.LiquibaseMigrationService;
+import org.reldb.datasheet.cell.engine.migrator.DatabaseMigratorService;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.peer.PeerCellClient;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDataService;
@@ -172,6 +173,8 @@ public class RouterSupport implements AutoCloseable {
     public volatile ErdService erdService;
     @Setter
     public volatile ErdExportService erdExportService;
+    @Setter
+    public volatile DatabaseMigratorService databaseMigratorService;
     public record StaticAssetEtagEntry(long mtimeMillis, String etag) {
     }
 

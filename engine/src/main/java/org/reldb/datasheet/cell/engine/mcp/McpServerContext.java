@@ -34,6 +34,7 @@ import org.reldb.datasheet.cell.engine.iam.IamService;
 import org.reldb.datasheet.cell.engine.lookup.LookupRegistry;
 import org.reldb.datasheet.cell.engine.lookup.LookupService;
 import org.reldb.datasheet.cell.engine.migration.LiquibaseMigrationService;
+import org.reldb.datasheet.cell.engine.migrator.DatabaseMigratorService;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDataService;
 import org.reldb.datasheet.cell.engine.programmatic.ProgrammaticDatasourceCatalog;
@@ -106,6 +107,7 @@ public class McpServerContext {
     @Setter private volatile WorkerPoolRegistry workerPool;
     @Setter private volatile TransactionCoordinator txCoordinator;
     @Setter private volatile LiquibaseMigrationService migrationService;
+    @Setter private volatile DatabaseMigratorService databaseMigratorService;
     @Setter private volatile LookupRegistry lookupRegistry;
     @Setter private volatile LookupService lookupService;
     @Setter private volatile ProgrammaticDatasourceCatalog programmaticCatalog;

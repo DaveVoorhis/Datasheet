@@ -201,6 +201,43 @@ public class ExposedResourceService {
         return count;
     }
 
+    public int migrateTableReferences(
+            String sourceDs,
+            String targetDs,
+            Map<String, String> migratedTableMapLower,
+            boolean wholeDatabase) {
+        if (wholeDatabase) {
+            return renameDatasourceReferences(sourceDs, targetDs);
+        }
+        int count = 0;
+        for (ExposedDatasourceResource res : List.copyOf(resources.values())) {
+            if (res.datasourceId() == null || !res.datasourceId().equalsIgnoreCase(sourceDs)) {
+                continue;
+            }
+            List<String> included = res.includedTables();
+            if (included == null || included.isEmpty()) {
+                continue;
+            }
+            boolean allMigrated = true;
+            List<String> nextIncluded = new ArrayList<>(included.size());
+            for (String tbl : included) {
+                String mapped = tbl == null ? null : migratedTableMapLower.get(tbl.trim().toLowerCase(java.util.Locale.ROOT));
+                if (mapped == null) {
+                    allMigrated = false;
+                    break;
+                }
+                nextIncluded.add(mapped);
+            }
+            if (allMigrated) {
+                resources.put(res.resourceName(), new ExposedDatasourceResource(
+                        res.resourceName(), targetDs, res.sourceKind(), res.description(),
+                        nextIncluded, res.readOnly(), res.allowQuery(), res.enabled(), res.createdAt()));
+                count++;
+            }
+        }
+        return count;
+    }
+
     public List<Map<String, Object>> listSummaries(String cellId) {
         return resources.values().stream()
                 .sorted((a, b) -> a.resourceName().compareToIgnoreCase(b.resourceName()))

@@ -27,11 +27,11 @@ out/
 skills/
 
 # Deployment build outputs
-_Deployment/product/
-_Deployment/nativeLaunchers/binaries/MacOS/launchBinSrc/Datasheet
-_Deployment/nativeLaunchers/binaries/Linux/Datasheet
-_Deployment/nativeLaunchers/binaries/Linux/*/Datasheet
-_Deployment/nativeLaunchers/binaries/Windows/*/Release/
+deploy/product/
+deploy/nativeLaunchers/binaries/MacOS/launchBinSrc/Datasheet
+deploy/nativeLaunchers/binaries/Linux/Datasheet
+deploy/nativeLaunchers/binaries/Linux/*/Datasheet
+deploy/nativeLaunchers/binaries/Windows/*/Release/
 
 # Frontend build tooling
 node_modules/

@@ -1,4 +1,4 @@
-# _Deployment
+# deploy
 
 This directory contains documentation and packaging scripts 
 for building standalone, launchable `CellEngineMain` Datasheet applications and
@@ -25,7 +25,7 @@ standalone applications built as datasheets.
 To populate `~/Documents/OpenJDKs/<os>-<arch>/` with matching JDK 25 builds for all 6 core targets (`macos-aarch64`, `macos-x64`, `linux-x64`, `linux-aarch64`, `windows-x64`, `windows-aarch64`):
 
 ```bash
-cd _Deployment
+cd deploy
 ./fetchJDKs.sh
 ```
 
@@ -42,7 +42,7 @@ Subsequent runs skip targets whose installed release name, SHA-256 checksum, and
 ## Building Default Datasheet Packages
 
 ```bash
-cd _Deployment
+cd deploy
 ./buildProduct.sh
 ```
 

@@ -486,7 +486,7 @@ public final class SplashSupport {
     }
 
     /**
-     * CLI used by {@code _Deployment/buildProduct.sh} to generate {@code splash.png} and
+     * CLI used by {@code deploy/buildProduct.sh} to generate {@code splash.png} and
      * {@code splash@2x.png} directly from the shaded engine JAR without external image tools.
      */
     public static void main(String[] args) throws Exception {

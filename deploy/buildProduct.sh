@@ -2,7 +2,7 @@
 
 # Constructs distributable Datasheet (or standalone datasheet-based) application packages.
 #
-# Output archives are written to $PROD_DIR (default: _Deployment/product).
+# Output archives are written to $PROD_DIR (default: deploy/product).
 # Run `./buildProduct.sh --help` for options, including packaging custom standalone
 # applications built as datasheets (`--app-name`, `--seed-dir`, `--icon-icns`, etc.).
 
@@ -127,7 +127,7 @@ Options:
   --splash-png <path>     Custom splash screen PNG (auto-uses sibling @2x PNG if present)
   --jvm-opts <opts>       Additional JVM options to include in .ini files
   --app-args <args>       Additional CellEngineMain CLI arguments
-  --product-dir <path>    Output directory (default: _Deployment/product)
+  --product-dir <path>    Output directory (default: deploy/product)
   --openjdks-dir <path>   Directory with <os>-<arch>/ JDKs for cross-platform jlink
                           (populate with ./fetchJDKs.sh; default: ~/Documents/OpenJDKs)
   --java-version <dir>    Specific JDK folder name inside <openjdks-dir>/<target>/ (optional)

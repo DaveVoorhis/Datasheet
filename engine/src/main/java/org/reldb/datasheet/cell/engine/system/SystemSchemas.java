@@ -225,7 +225,11 @@ public final class SystemSchemas {
                             new ColumnMetadata("coordinatorCellId", "STRING", DatasheetType.STRING, false, false, false, 128, null),
                             new ColumnMetadata("state", "ENUM", DatasheetType.STRING, false, false, false, 32, null),
                             new ColumnMetadata("participants", "JSON", DatasheetType.JSON, true, false, false, null, null),
-                            new ColumnMetadata("createdAt", "STRING", DatasheetType.STRING, false, false, false, 64, null)),
+                            new ColumnMetadata("createdAt", "STRING", DatasheetType.STRING, false, false, false, 64, null),
+                            new ColumnMetadata("role", "ENUM", DatasheetType.STRING, false, false, false, 32, null),
+                            new ColumnMetadata("recoveredFromWal", "BOOLEAN", DatasheetType.BOOLEAN, false, false, false, null, null),
+                            new ColumnMetadata("recoveryAttempts", "INTEGER", DatasheetType.INTEGER, false, false, false, null, null),
+                            new ColumnMetadata("failureReason", "STRING", DatasheetType.STRING, true, false, false, 512, null)),
                     plugins,
                     false);
         };

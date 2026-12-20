@@ -717,6 +717,10 @@ public class SystemGridDataProvider implements GridDataProvider {
                     row.put("state", tx.getState().name());
                     row.put("participants", List.copyOf(tx.getParticipants()));
                     row.put("createdAt", tx.getCreatedAt().toString());
+                    row.put("role", tx.getRole() == null ? "COORDINATOR" : tx.getRole().name());
+                    row.put("recoveredFromWal", tx.isRecoveredFromWal());
+                    row.put("recoveryAttempts", tx.getRecoveryAttempts());
+                    row.put("failureReason", tx.getFailureReason());
                     return row;
                 })
                 .toList();

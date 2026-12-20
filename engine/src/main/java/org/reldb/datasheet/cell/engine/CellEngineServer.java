@@ -347,7 +347,8 @@ public class CellEngineServer implements AutoCloseable {
             this.peerClient.setLocalEndpointDispatcher(this.endpointDispatcher);
             this.manifestLoader = new GitEndpointManifestLoader(gitManager, endpointRegistry, runtimeMode);
             this.manifestLoader.setCodeWorkspaceManager(codeWorkspaceManager);
-            this.txCoordinator = new TransactionCoordinator(config.cellId());
+            Path txWalDir = config.dataDir().toAbsolutePath().normalize().resolve("tx-wal");
+            this.txCoordinator = new TransactionCoordinator(config.cellId(), txWalDir);
             this.txCoordinator.setPeerClient(peerClient);
             this.txCoordinator.setBranchManager(txBranchManager);
             this.txCoordinator.setEventBus(eventBus);
@@ -449,6 +450,7 @@ public class CellEngineServer implements AutoCloseable {
                 startupProgress != null
                         ? msg -> startupProgress.update(StartupProgress.Phase.LOADING_WORKSPACE, msg)
                         : null);
+        txCoordinator.loadWal();
         if (startupDeployAppPath != null) {
             if (startupProgress != null) {
                 startupProgress.update(StartupProgress.Phase.DEPLOYING_APP, "Deploying application bundle…");
@@ -533,6 +535,7 @@ public class CellEngineServer implements AutoCloseable {
                 composite.setCellApiBaseUrl(selfUrl);
             }
         }
+        txCoordinator.recoverInDoubt();
         Thread.ofPlatform()
                 .daemon(true)
                 .name("cell-shutdown-preload")

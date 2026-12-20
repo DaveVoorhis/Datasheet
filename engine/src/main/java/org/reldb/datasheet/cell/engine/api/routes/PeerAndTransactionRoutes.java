@@ -28,6 +28,10 @@ public class PeerAndTransactionRoutes implements RouteModule {
         router.post("/api/v1/peers/request").blockingHandler(s.blocking(this::handlePeerRequest), false);
         router.get("/api/v1/transactions").blockingHandler(s.blocking(this::handleListTransactions), false);
         router.post("/api/v1/transactions").blockingHandler(s.blocking(this::handleBeginTransaction), false);
+        router.get("/api/v1/transactions/wal").blockingHandler(s.blocking(this::handleWalStatus), false);
+        router.post("/api/v1/transactions/wal/compact").blockingHandler(s.blocking(this::handleWalCompact), false);
+        router.post("/api/v1/transactions/recover").blockingHandler(s.blocking(this::handleRecoverTransactions), false);
+        router.get("/api/v1/transactions/:txId").blockingHandler(s.blocking(this::handleGetTransaction), false);
         router.post("/api/v1/transactions/:txId/enlist").blockingHandler(s.blocking(this::handleEnlistTransaction), false);
         router.post("/api/v1/transactions/:txId/prepare").blockingHandler(s.blocking(this::handlePrepareTransaction), false);
         router.post("/api/v1/transactions/:txId/commit").blockingHandler(s.blocking(this::handleCommitTransaction), false);
@@ -108,6 +112,49 @@ public class PeerAndTransactionRoutes implements RouteModule {
         JsonSupport.sendJson(ctx, 201, tx);
     }
 
+    private void handleGetTransaction(RoutingContext ctx) {
+        String txId = ctx.pathParam("txId");
+        try {
+            requireTxOwnerOrAdmin(txId);
+            JsonSupport.sendJson(ctx, 200, s.txCoordinator.get(txId));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
+        }
+    }
+
+    private void handleWalStatus(RoutingContext ctx) {
+        try {
+            s.iamService.requireAdmin();
+            JsonSupport.sendJson(ctx, 200, s.txCoordinator.getWalStatusResponse());
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        }
+    }
+
+    private void handleWalCompact(RoutingContext ctx) {
+        try {
+            s.iamService.requireAdmin();
+            JsonSupport.sendJson(ctx, 200, s.txCoordinator.compactWal());
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalStateException e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleRecoverTransactions(RoutingContext ctx) {
+        try {
+            s.iamService.requireAdmin();
+            JsonSupport.sendJson(ctx, 200, s.txCoordinator.recoverInDoubt());
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalStateException e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
     private void handleEnlistTransaction(RoutingContext ctx) {
         String txId = ctx.pathParam("txId");
         try {
@@ -175,7 +222,18 @@ public class PeerAndTransactionRoutes implements RouteModule {
         s.iamService.requireAdmin();
         String txId = ctx.pathParam("txId");
         try {
-            JsonSupport.sendJson(ctx, 200, s.txCoordinator.prepareParticipant(txId));
+            String coordinatorCellId = ctx.request().getHeader("X-Datasheet-Coordinator");
+            if (coordinatorCellId == null || coordinatorCellId.isBlank()) {
+                try {
+                    Map<String, Object> body = RouterSupport.readOptionalJsonMap(ctx);
+                    if (body.get("coordinatorCellId") != null) {
+                        coordinatorCellId = String.valueOf(body.get("coordinatorCellId"));
+                    }
+                } catch (Exception ignored) {
+                    // Body is optional for participant prepare callbacks
+                }
+            }
+            JsonSupport.sendJson(ctx, 200, s.txCoordinator.prepareParticipant(txId, coordinatorCellId));
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 404, e.getMessage());
         } catch (IllegalStateException e) {

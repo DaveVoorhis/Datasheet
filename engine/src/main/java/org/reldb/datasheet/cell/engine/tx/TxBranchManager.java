@@ -12,9 +12,12 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -27,7 +30,15 @@ import java.util.concurrent.ConcurrentHashMap;
 @RequiredArgsConstructor
 public class TxBranchManager implements AutoCloseable {
 
-    private static final int FORMAT_ID = 0x44535458; // "DSTX"
+    static final int FORMAT_ID = 0x44535458; // "DSTX"
+
+    public record RecoveryBranchOutcome(
+            List<String> resolvedDatasources,
+            Map<String, String> failedDatasources) {
+        public boolean hasFailures() {
+            return !failedDatasources.isEmpty();
+        }
+    }
 
     private static final class Branch {
         final String datasourceId;
@@ -56,7 +67,7 @@ public class TxBranchManager implements AutoCloseable {
         }
     }
 
-    private record SimpleXid(int formatId, byte[] globalTransactionId, byte[] branchQualifier) implements Xid {
+    record SimpleXid(int formatId, byte[] globalTransactionId, byte[] branchQualifier) implements Xid {
         @Override
         public int getFormatId() {
             return formatId;
@@ -71,6 +82,31 @@ public class TxBranchManager implements AutoCloseable {
         public byte[] getBranchQualifier() {
             return branchQualifier.clone();
         }
+
+        @Override
+        public boolean equals(Object obj) {
+            return obj instanceof Xid other && xidEquals(this, other);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Integer.hashCode(formatId);
+            result = 31 * result + Arrays.hashCode(globalTransactionId);
+            result = 31 * result + Arrays.hashCode(branchQualifier);
+            return result;
+        }
+    }
+
+    static boolean xidEquals(Xid a, Xid b) {
+        if (a == b) {
+            return true;
+        }
+        if (a == null || b == null) {
+            return false;
+        }
+        return a.getFormatId() == b.getFormatId()
+                && Arrays.equals(a.getGlobalTransactionId(), b.getGlobalTransactionId())
+                && Arrays.equals(a.getBranchQualifier(), b.getBranchQualifier());
     }
 
     private final DatasourceCatalog catalog;
@@ -94,6 +130,10 @@ public class TxBranchManager implements AutoCloseable {
             Map<String, Branch> txBranches = activeBranches.computeIfAbsent(txId, ignored -> new LinkedHashMap<>());
             Branch existing = txBranches.get(datasourceId);
             if (existing != null) {
+                if (existing.prepared) {
+                    throw new IllegalStateException(
+                            "Transaction '" + txId + "' is already prepared and cannot accept further operations");
+                }
                 if (forWrite) {
                     existing.writePerformed = true;
                 }
@@ -153,6 +193,227 @@ public class TxBranchManager implements AutoCloseable {
         synchronized (lockFor(txId)) {
             Map<String, Branch> branches = activeBranches.get(txId);
             return branches != null && !branches.isEmpty();
+        }
+    }
+
+    public List<String> listActiveDatasourceIds(String txId) {
+        if (txId == null || txId.isBlank()) {
+            return List.of();
+        }
+        synchronized (lockFor(txId)) {
+            Map<String, Branch> branches = activeBranches.get(txId);
+            if (branches == null || branches.isEmpty()) {
+                return List.of();
+            }
+            return List.copyOf(branches.keySet());
+        }
+    }
+
+    public List<XaBranchRecord> snapshotXaBranches(String txId) {
+        if (txId == null || txId.isBlank()) {
+            return List.of();
+        }
+        synchronized (lockFor(txId)) {
+            Map<String, Branch> branches = activeBranches.get(txId);
+            if (branches == null || branches.isEmpty()) {
+                return List.of();
+            }
+            List<XaBranchRecord> out = new ArrayList<>();
+            for (Branch branch : branches.values()) {
+                if (branch.xaResource != null && branch.xid != null) {
+                    out.add(XaBranchRecord.from(branch.datasourceId, branch.xid, branch.xaReadOnly, branch.prepared));
+                }
+            }
+            return List.copyOf(out);
+        }
+    }
+
+    public RecoveryBranchOutcome commitRecoveredXaBranches(String txId, List<XaBranchRecord> xaBranches) {
+        List<String> resolved = new ArrayList<>();
+        Map<String, String> failed = new LinkedHashMap<>();
+        if (xaBranches == null || xaBranches.isEmpty()) {
+            return new RecoveryBranchOutcome(resolved, failed);
+        }
+        for (XaBranchRecord rec : xaBranches) {
+            if (rec == null || rec.datasourceId() == null || rec.datasourceId().isBlank()) {
+                continue;
+            }
+            String dsId = rec.datasourceId();
+            if (rec.readOnly()) {
+                resolved.add(dsId);
+                continue;
+            }
+            if (!catalog.exists(dsId)) {
+                failed.put(dsId, "Datasource not currently registered: " + dsId);
+                continue;
+            }
+            XAConnection xaConn = null;
+            try {
+                Optional<XAConnection> xaOpt = catalog.openXAConnection(dsId);
+                if (xaOpt.isEmpty()) {
+                    failed.put(dsId, "Datasource is not configured with an XADataSource: " + dsId);
+                    continue;
+                }
+                xaConn = xaOpt.get();
+                XAResource xaRes = xaConn.getXAResource();
+                Xid targetXid = rec.toXid();
+                // Fresh recover() scan per branch so drivers like H2 recognize prepared state before commit.
+                Xid[] inDoubt = xaRes.recover(XAResource.TMSTARTRSCAN | XAResource.TMENDRSCAN);
+                Xid matched = findMatchingXid(inDoubt, targetXid);
+                if (matched == null) {
+                    log.debug("Recovered XA commit for tx '{}' on datasource '{}': Xid already resolved in RM", txId, dsId);
+                    resolved.add(dsId);
+                    continue;
+                }
+                try {
+                    xaRes.commit(matched, false);
+                    resolved.add(dsId);
+                } catch (XAException e) {
+                    if (e.errorCode == XAException.XAER_NOTA) {
+                        resolved.add(dsId);
+                    } else if (e.errorCode == XAException.XA_HEURCOM) {
+                        forgetQuietly(xaRes, matched, dsId, txId);
+                        resolved.add(dsId);
+                    } else {
+                        failed.put(dsId, "XA commit recovery failed (code=" + e.errorCode + "): " + e.getMessage());
+                    }
+                }
+            } catch (Exception e) {
+                failed.put(dsId, Objects.requireNonNullElse(e.getMessage(), e.getClass().getSimpleName()));
+            } finally {
+                if (xaConn != null) {
+                    try {
+                        xaConn.close();
+                    } catch (SQLException ignored) {
+                    }
+                }
+            }
+        }
+        return new RecoveryBranchOutcome(List.copyOf(resolved), Map.copyOf(failed));
+    }
+
+    public RecoveryBranchOutcome rollbackRecoveredXaBranches(String txId, List<XaBranchRecord> xaBranches) {
+        List<String> resolved = new ArrayList<>();
+        Map<String, String> failed = new LinkedHashMap<>();
+        if (xaBranches == null || xaBranches.isEmpty()) {
+            return new RecoveryBranchOutcome(resolved, failed);
+        }
+        for (XaBranchRecord rec : xaBranches) {
+            if (rec == null || rec.datasourceId() == null || rec.datasourceId().isBlank()) {
+                continue;
+            }
+            String dsId = rec.datasourceId();
+            if (rec.readOnly()) {
+                resolved.add(dsId);
+                continue;
+            }
+            if (!catalog.exists(dsId)) {
+                failed.put(dsId, "Datasource not currently registered: " + dsId);
+                continue;
+            }
+            XAConnection xaConn = null;
+            try {
+                Optional<XAConnection> xaOpt = catalog.openXAConnection(dsId);
+                if (xaOpt.isEmpty()) {
+                    failed.put(dsId, "Datasource is not configured with an XADataSource: " + dsId);
+                    continue;
+                }
+                xaConn = xaOpt.get();
+                XAResource xaRes = xaConn.getXAResource();
+                Xid targetXid = rec.toXid();
+                // Fresh recover() scan per branch so drivers like H2 set internal prepared=true before rollback.
+                Xid[] inDoubt = xaRes.recover(XAResource.TMSTARTRSCAN | XAResource.TMENDRSCAN);
+                Xid matched = findMatchingXid(inDoubt, targetXid);
+                if (matched == null) {
+                    log.debug("Recovered XA rollback for tx '{}' on datasource '{}': Xid not in-doubt in RM", txId, dsId);
+                    resolved.add(dsId);
+                    continue;
+                }
+                try {
+                    xaRes.rollback(matched);
+                    resolved.add(dsId);
+                } catch (XAException e) {
+                    if (e.errorCode == XAException.XAER_NOTA) {
+                        resolved.add(dsId);
+                    } else if (e.errorCode == XAException.XA_HEURRB) {
+                        forgetQuietly(xaRes, matched, dsId, txId);
+                        resolved.add(dsId);
+                    } else {
+                        failed.put(dsId, "XA rollback recovery failed (code=" + e.errorCode + "): " + e.getMessage());
+                    }
+                }
+            } catch (Exception e) {
+                failed.put(dsId, Objects.requireNonNullElse(e.getMessage(), e.getClass().getSimpleName()));
+            } finally {
+                if (xaConn != null) {
+                    try {
+                        xaConn.close();
+                    } catch (SQLException ignored) {
+                    }
+                }
+            }
+        }
+        return new RecoveryBranchOutcome(List.copyOf(resolved), Map.copyOf(failed));
+    }
+
+    public Map<String, List<Xid>> scanInDoubtXaBranches() {
+        Map<String, List<Xid>> out = new LinkedHashMap<>();
+        for (var cfg : catalog.listConfigs()) {
+            if (cfg.xaDataSourceClassName() == null || cfg.xaDataSourceClassName().isBlank()) {
+                continue;
+            }
+            String dsId = cfg.id();
+            XAConnection xaConn = null;
+            try {
+                Optional<XAConnection> xaOpt = catalog.openXAConnection(dsId);
+                if (xaOpt.isEmpty()) {
+                    continue;
+                }
+                xaConn = xaOpt.get();
+                Xid[] inDoubt = xaConn.getXAResource().recover(XAResource.TMSTARTRSCAN | XAResource.TMENDRSCAN);
+                if (inDoubt == null || inDoubt.length == 0) {
+                    continue;
+                }
+                List<Xid> matching = new ArrayList<>();
+                for (Xid xid : inDoubt) {
+                    if (xid != null && xid.getFormatId() == FORMAT_ID) {
+                        matching.add(xid);
+                    }
+                }
+                if (!matching.isEmpty()) {
+                    out.put(dsId, List.copyOf(matching));
+                }
+            } catch (Exception e) {
+                log.debug("Skipping in-doubt XA scan on datasource '{}': {}", dsId, e.getMessage());
+            } finally {
+                if (xaConn != null) {
+                    try {
+                        xaConn.close();
+                    } catch (SQLException ignored) {
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    private static Xid findMatchingXid(Xid[] candidates, Xid target) {
+        if (candidates == null || target == null) {
+            return null;
+        }
+        for (Xid candidate : candidates) {
+            if (xidEquals(candidate, target)) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private static void forgetQuietly(XAResource xaRes, Xid xid, String dsId, String txId) {
+        try {
+            xaRes.forget(xid);
+        } catch (XAException ignored) {
+            log.debug("Best-effort xa forget ignored for tx '{}' on '{}'", txId, dsId);
         }
     }
 
@@ -296,12 +557,52 @@ public class TxBranchManager implements AutoCloseable {
 
     @Override
     public void close() {
-        for (String txId : java.util.List.copyOf(activeBranches.keySet())) {
-            rollback(txId);
+        for (String txId : List.copyOf(activeBranches.keySet())) {
+            closeTxBranchesOnShutdown(txId);
         }
         activeBranches.clear();
         failedTransactions.clear();
         txLocks.clear();
+    }
+
+    private void closeTxBranchesOnShutdown(String txId) {
+        synchronized (lockFor(txId)) {
+            Map<String, Branch> branches = activeBranches.remove(txId);
+            failedTransactions.remove(txId);
+            txLocks.remove(txId);
+            if (branches == null || branches.isEmpty()) {
+                return;
+            }
+            for (Branch branch : branches.values()) {
+                try {
+                    if (branch.xaResource != null) {
+                        if (branch.prepared && !branch.xaReadOnly) {
+                            // Leave prepared XA branches in-doubt in the resource manager for WAL recovery on restart.
+                            log.debug("Leaving prepared XA branch '{}' for tx '{}' in-doubt on shutdown",
+                                    branch.datasourceId, txId);
+                        } else {
+                            if (!branch.xaEnded) {
+                                try {
+                                    branch.xaResource.end(branch.xid, XAResource.TMFAIL);
+                                } catch (XAException ignored) {
+                                }
+                                branch.xaEnded = true;
+                            }
+                            if (!branch.xaReadOnly) {
+                                branch.xaResource.rollback(branch.xid);
+                            }
+                        }
+                    } else {
+                        branch.connection.rollback();
+                    }
+                } catch (Exception e) {
+                    log.debug("Error cleaning up branch '{}' for tx '{}' on shutdown: {}",
+                            branch.datasourceId, txId, e.getMessage());
+                } finally {
+                    closeBranchQuietly(branch);
+                }
+            }
+        }
     }
 
     private static void closeBranchQuietly(Branch branch) {
@@ -325,7 +626,7 @@ public class TxBranchManager implements AutoCloseable {
         }
     }
 
-    private static Xid createXid(String txId, String datasourceId) {
+    static Xid createXid(String txId, String datasourceId) {
         return new SimpleXid(
                 FORMAT_ID,
                 toXidBytes(txId),

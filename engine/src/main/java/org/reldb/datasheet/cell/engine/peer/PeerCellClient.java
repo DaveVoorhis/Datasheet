@@ -37,6 +37,9 @@ public class PeerCellClient implements Closeable {
     public record ParticipantPhaseResponse(boolean ok, String vote, String message) {
     }
 
+    public record TxDecisionResponse(boolean reachable, String state, String message) {
+    }
+
     private final CellRegistry registry;
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
@@ -253,6 +256,9 @@ public class PeerCellClient implements Closeable {
                     .timeout(Duration.ofSeconds(15))
                     .header("Accept", "application/json")
                     .POST(HttpRequest.BodyPublishers.noBody());
+            if (localCellId != null && !localCellId.isBlank()) {
+                req.header("X-Datasheet-Coordinator", localCellId);
+            }
             applyAuth(req);
             HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() >= 400) {
@@ -281,6 +287,48 @@ public class PeerCellClient implements Closeable {
                 Thread.currentThread().interrupt();
             }
             return new ParticipantPhaseResponse(false, "FAILED", "Participant callback error: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Queries a remote coordinator Cell for the authoritative decision state of {@code txId}
+     * during participant crash recovery.
+     */
+    public TxDecisionResponse queryTxDecision(String coordinatorCellId, String txId) {
+        if (coordinatorCellId == null || coordinatorCellId.isBlank() || txId == null || txId.isBlank()) {
+            return new TxDecisionResponse(false, "UNKNOWN", "Blank coordinatorCellId or txId");
+        }
+        String cleanCoord = coordinatorCellId.trim();
+        Optional<String> resolved = registry.resolveBaseUrl(cleanCoord);
+        if (resolved.isEmpty()) {
+            return new TxDecisionResponse(false, "UNKNOWN", "Unknown coordinator Cell: " + cleanCoord);
+        }
+        try {
+            String url = resolved.get() + "/api/v1/transactions/" + UrlPathSupport.encodePathSegment(txId);
+            HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(url))
+                    .timeout(Duration.ofSeconds(5))
+                    .header("Accept", "application/json")
+                    .GET();
+            applyAuth(req);
+            HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() == 404) {
+                return new TxDecisionResponse(true, "NOT_FOUND", "Coordinator has no record of transaction");
+            }
+            if (response.statusCode() != 200) {
+                String msg = extractErrorMessage(response.body(), "HTTP " + response.statusCode());
+                return new TxDecisionResponse(false, "UNKNOWN", msg);
+            }
+            JsonNode node = JsonSupport.MAPPER.readTree(response.body());
+            String state = node.hasNonNull("state") ? node.get("state").asText() : "";
+            if (state.isBlank()) {
+                return new TxDecisionResponse(false, "UNKNOWN", "Missing state in coordinator response");
+            }
+            return new TxDecisionResponse(true, state, null);
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            return new TxDecisionResponse(false, "UNKNOWN", "Coordinator query error: " + e.getMessage());
         }
     }
 

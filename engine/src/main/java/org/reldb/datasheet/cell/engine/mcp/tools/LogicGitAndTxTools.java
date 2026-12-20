@@ -103,9 +103,11 @@ public class LogicGitAndTxTools implements McpToolModule {
         registrar.accept(new ToolSpec(
                 "manage_transactions",
                 "Manage 2PC Distributed Transactions",
-                "Begin, enlist participants, prepare, commit, rollback, inspect, or list Two-Phase Commit (2PC) distributed transactions.",
+                "Begin, enlist participants, prepare, commit, rollback, inspect, list, recover in-doubt transactions, or inspect/compact the persistent 2PC Write-Ahead Recovery Log (WAL).",
                 schema(Map.of(
-                        "action", enumProp("2PC coordinator operation", List.of("begin", "enlist", "prepare", "commit", "rollback", "get", "list")),
+                        "action", enumProp("2PC coordinator operation", List.of(
+                                "begin", "enlist", "prepare", "commit", "rollback", "get", "list",
+                                "recover", "wal_status", "compact_wal")),
                         "txId", prop("string", "Transaction ID (required for enlist/prepare/commit/rollback/get)"),
                         "participantUri", prop("string", "Participant Cell base URL or local:<dsId> branch (required for enlist)")
                 ), List.of("action")),
@@ -351,6 +353,9 @@ public class LogicGitAndTxTools implements McpToolModule {
                 DistributedTransaction tx = txCoordinator.rollback(requireText(args, "txId"));
                 yield Map.of("status", tx.getState().name(), "transaction", tx);
             }
+            case "recover" -> Map.of("status", "RECOVERED", "report", txCoordinator.recoverInDoubt());
+            case "wal_status" -> txCoordinator.getWalStatusResponse();
+            case "compact_wal" -> Map.of("status", "COMPACTED", "wal", txCoordinator.compactWal());
             default -> throw new IllegalArgumentException("Unknown manage_transactions action: " + action);
         };
     }

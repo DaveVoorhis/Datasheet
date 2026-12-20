@@ -180,7 +180,7 @@ For building standalone distributable archives and packaged applications (custom
 - **Live Streaming & Heartbeat:** Changes push over WebSocket `/api/v1/ws/grid` (with SSE `/api/v1/stream/events` fallback) alongside a lightweight `ping`/`PONG` and `204` `GET /api/v1/heartbeat` monitor that preserves unsaved edits during disconnects.
 - **Binary Wire Protocols:** Data, query, and endpoint routes negotiate JSON, **CBOR** (`application/cbor`), and **MessagePack** (`application/msgpack`) via `Content-Type`, `Accept`, or `?format=cbor|msgpack`.
 - **Offline IAM / JWT & RBAC:** When `DATASHEET_AUTH_ENABLED=true`, requests require verified Bearer JWTs (`HS*`, `RS*`, `ES*` via shared secret, PEM, or offline JWKS) evaluated against `<dataDir>/iam-policies.json` across REST, `/endpoints/*`, `ds://`, WS/SSE, worker callbacks, and MCP.
-- **Distributed 2PC / XA:** Coordinate multi-branch transactions (`X-Datasheet-Tx`) across local `XADataSource` / JDBC connections and remote peer Cells with automatic Phase 1 abort rollback.
+- **Distributed 2PC / XA:** Coordinate multi-branch transactions (`X-Datasheet-Tx`) across local `XADataSource` / JDBC connections and remote peer Cells with automatic Phase 1 abort rollback, a durable CRC32-verified Write-Ahead Recovery Log (`<dataDir>/tx-wal/2pc-wal.log`), automatic startup and periodic in-doubt recovery (`XAResource.recover()` replay and presumed abort across coordinator and participant crashes), and WAL inspection/recovery/compaction endpoints (`/api/v1/transactions/wal`, `/api/v1/transactions/recover`, `/api/v1/transactions/wal/compact`).
 
 ## Example `curl` Commands
 
@@ -405,7 +405,7 @@ DATASHEET_JS_WORKER_URL=http://localhost:9092 \
 | `DATASHEET_CELL_ID` | `local-cell` | Unique identifier of this Cell. |
 | `DATASHEET_HOST` | `127.0.0.1` | HTTP bind address (set `0.0.0.0` explicitly for remote access). |
 | `DATASHEET_PORT` | `8080` | HTTP listen port (`0` ephemeral in `--mcp-stdio` mode when unset). |
-| `DATASHEET_DATA_DIR` | `.datasheet-data` | Root data directory storing `datasheets/<id>/`, `datasheets/registry.json`, `iam-policies.json`, and artifact caches. |
+| `DATASHEET_DATA_DIR` | `.datasheet-data` | Root data directory storing `datasheets/<id>/`, `datasheets/registry.json`, `iam-policies.json`, `tx-wal/`, and artifact caches. |
 | `DATASHEET_BOOTSTRAP_DEMO` | `true` | Seed the demo workspace (`inventory`, `finance`, REST/`ds://`/`prog:*`, 5 Views, 11 Forms, 5 Applications, 8 Reports, `git:code`, `git:ops-policies`, and 8 endpoints) when empty. |
 | `DATASHEET_SEED_DIR` | *(empty)* | Bundled seed directory, extracted app bundle, or `.dsapp.zip` copied when `--data-dir` is empty (`--seed-dir`). |
 | `DATASHEET_STANDALONE_APP` | *(empty)* | Lock the engine into form-only standalone mode for `<appId>` at `/` (`--app` / `--standalone-app`). |
@@ -527,7 +527,7 @@ All executable datasheet code (hooks, `endpoints.json`, endpoint handlers, progr
 
 | Subsystem | Key Classes / Modules | Core Mechanism |
 | --- | --- | --- |
-| **Transactions (2PC / XA)** | `TransactionCoordinator`, `TxBranchManager` | Coordinates `XADataSource` (`XAResource`) and non-XA JDBC branches plus peer callbacks; Phase 1 abort rolls back all branches (`409`). |
+| **Transactions (2PC / XA)** | `TransactionCoordinator`, `TxBranchManager`, `TxWriteAheadLog` | Coordinates `XADataSource` (`XAResource`) and non-XA JDBC branches plus peer callbacks; Phase 1 abort rolls back all branches (`409`), backed by an fsynced CRC32 WAL (`tx-wal/2pc-wal.log`) with startup/periodic in-doubt recovery and atomic compaction. |
 | **Streaming & Codecs** | `GridEventBus`, `PayloadCodec` | Dual SSE (`/stream/events`) + WebSocket (`/ws/grid`) push, `204` `/heartbeat`, and symmetric JSON/CBOR/MessagePack encoding. |
 | **Code Workspace & Endpoints** | `CodeWorkspaceManager`, `CodeWorkspaceWatcher`, `SdkBundleMaterializer`, `LocalIdeLauncher`, `EndpointDispatcher` | Manages `code/`, offline `.sdk/`, `LIVE` hot-reload, SHA-256 conflict checks, `javac`/Maven builds, loopback Open-in-IDE, `/endpoints/*` dispatch, and OpenAPI. |
 | **Schemas, Migrations & SQL** | `LiquibaseMigrationService`, `LookupService`, `DatasheetTypeService`, `SqlSessionManager` | Liquibase DDL with pre-drop archival, FK/manual lookups, custom `DatasheetTypePlugin`s & auto-UUID PKs, and non-pooled SQL sessions. |
@@ -539,7 +539,6 @@ All executable datasheet code (hooks, `endpoints.json`, endpoint handlers, progr
 
 ## Future Roadmap
 
-- **Persistent Write-Ahead Recovery Log (WAL) for 2PC:** Durable in-doubt recovery journal across coordinator crashes between Phase 1 and Phase 2.
 - **Live Multi-User Presence & Optimistic Concurrency:** Cell-level presence cursors and optimistic conflict detection for collaborative editing across hook-guarded relational tables.
 
 ## License

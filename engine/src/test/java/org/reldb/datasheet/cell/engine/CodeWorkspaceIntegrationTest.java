@@ -136,18 +136,21 @@ class CodeWorkspaceIntegrationTest {
     }
 
     @Test
-    void isolatesWorkspaceComponentsFromBuiltinPluginsPersistsAcrossRestartAndSupportsJavadocAndMaven() throws Exception {
+    void unifiesAllDemoPluginsInCodeWorkspacePersistsAcrossRestartAndLeavesBlankDatasheetClean() throws Exception {
         Path dataDir = tempDir.resolve("isolation-cell");
         CellConfig cfg = new CellConfig("code-isolation-cell", "127.0.0.1", 0, dataDir, true, null);
         HttpClient http = HttpClient.newHttpClient();
 
-        Set<String> builtinOnlyPlugins = Set.of(
-                "InventoryQuotePlugin",
-                "FxRatesDatasourcePlugin",
-                "WorkNotesDatasourcePlugin",
-                "EmailTypePlugin",
+        Set<String> expectedDemoComponents = Set.of(
                 "CurrencyTypePlugin",
-                "PriceGuardPlugin");
+                "EmailTypePlugin",
+                "FxRatesDatasourcePlugin",
+                "InventoryFormCodeBehindPlugin",
+                "InventoryQuotePlugin",
+                "PriceGuardPlugin",
+                "PromoDiscountGuard",
+                "SkuBadgeRule",
+                "WorkNotesDatasourcePlugin");
 
         try (CellEngineServer server = new CellEngineServer(cfg)) {
             server.start();
@@ -155,10 +158,9 @@ class CodeWorkspaceIntegrationTest {
 
             JsonNode ws = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/code/workspace", null).body());
             Path codeDir = server.getCodeWorkspaceManager().getActiveCodeDir();
-            assertWorkspaceComponentsOnlyLocal(ws, codeDir, builtinOnlyPlugins,
-                    Set.of("InventoryFormCodeBehindPlugin", "PromoDiscountGuard", "SkuBadgeRule"));
+            assertWorkspaceComponentsOnlyLocal(ws, codeDir, Set.of(), expectedDemoComponents);
 
-            // Built-in PriceGuardPlugin still executes through InProcessLogicExecutor even though excluded from codeWorkspace
+            // Live workspace PriceGuardPlugin executes through InProcessLogicExecutor
             HttpResponse<String> builtinInvoke = sendJson(http, "POST", base + "/api/v1/logic/invoke/PriceGuardPlugin", Map.of(
                     "eventType", "INSERT",
                     "datasourceId", "inventory",
@@ -230,8 +232,21 @@ class CodeWorkspaceIntegrationTest {
             String base = "http://127.0.0.1:" + restarted.getActualPort();
             JsonNode ws = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/code/workspace", null).body());
             Path codeDir = restarted.getCodeWorkspaceManager().getActiveCodeDir();
-            assertWorkspaceComponentsOnlyLocal(ws, codeDir, builtinOnlyPlugins,
-                    Set.of("InventoryFormCodeBehindPlugin", "DocCommentHook", "PromoDiscountGuard", "SkuBadgeRule"));
+            Set<String> expectedAfterDoc = new LinkedHashSet<>(expectedDemoComponents);
+            expectedAfterDoc.add("DocCommentHook");
+            assertWorkspaceComponentsOnlyLocal(ws, codeDir, Set.of(), expectedAfterDoc);
+        }
+
+        // Verify a blank datasheet (bootstrapDemo=false) has zero hidden classpath plugins
+        Path blankDir = tempDir.resolve("blank-cell");
+        CellConfig blankCfg = new CellConfig("code-blank-cell", "127.0.0.1", 0, blankDir, false, null);
+        try (CellEngineServer blank = new CellEngineServer(blankCfg)) {
+            blank.start();
+            String base = "http://127.0.0.1:" + blank.getActualPort();
+            JsonNode blankWs = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/code/workspace", null).body());
+            assertEquals(0, blankWs.path("components").size(), "Blank datasheet must have zero code components");
+            JsonNode blankPlugins = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/logic/plugins", null).body());
+            assertEquals(0, blankPlugins.path("plugins").size(), "Blank datasheet must have zero hidden plugins");
         }
     }
 

@@ -12,6 +12,128 @@ import { apiJson } from "./api.js";
 import { openRestOperationsGrid, openRestResource, reloadActiveViewRows } from "./views-loader.js";
 import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
 import { runWithRenameLiveGuard } from "./iam-stream-logic.js";
+import { actions as appActions } from "./actions.js";
+import { upgradeTextareaToCodeEditor } from "./cm-toolbar.js";
+
+/** @type {any} */
+let oaSpecEditor = null;
+/** @type {any} */
+let restConfigCmEditor = null;
+/** @type {any} */
+let editRestResourcesEditor = null;
+
+function detectSpecLang(text) {
+    return String(text || "").trimStart().startsWith("{") ? "json" : "plain";
+}
+
+function ensureOaSpecEditor() {
+    if (oaSpecEditor) return oaSpecEditor;
+    if (!els.oaSpecText) return null;
+    oaSpecEditor = upgradeTextareaToCodeEditor(els.oaSpecText, {
+        language: detectSpecLang(els.oaSpecText.value),
+        onChange: (nextVal) => {
+            oaSpecEditor?.setLanguage(detectSpecLang(nextVal));
+        },
+        onOpenWorkbench: (ed) => {
+            const val = ed.getValue();
+            void appActions.openCodeBufferInWorkbench?.({
+                title: "OpenAPI 3.x Spec",
+                content: val,
+                language: detectSpecLang(val),
+                saveLabel: "Apply to OpenAPI Spec",
+                returnPanelEl: els.restModal,
+                onSave: (next) => {
+                    setOaSpecTextValue(next);
+                    return true;
+                }
+            });
+        }
+    });
+    return oaSpecEditor;
+}
+
+function getOaSpecTextValue() {
+    const ed = ensureOaSpecEditor();
+    return ed ? ed.getValue() : (els.oaSpecText?.value || "");
+}
+
+function setOaSpecTextValue(val) {
+    const str = String(val ?? "");
+    const ed = ensureOaSpecEditor();
+    if (ed) {
+        ed.setLanguage(detectSpecLang(str));
+        ed.setValue(str, { preserveHistory: false });
+    } else if (els.oaSpecText) {
+        els.oaSpecText.value = str;
+    }
+}
+
+function ensureRestConfigCmEditor() {
+    if (restConfigCmEditor) return restConfigCmEditor;
+    if (!els.restConfigEditor) return null;
+    restConfigCmEditor = upgradeTextareaToCodeEditor(els.restConfigEditor, {
+        language: "json",
+        tall: true,
+        onOpenWorkbench: (ed) => {
+            void appActions.openCodeBufferInWorkbench?.({
+                title: "REST Datasource Config JSON",
+                content: ed.getValue(),
+                language: "json",
+                saveLabel: "Apply to REST Config",
+                returnPanelEl: els.restModal,
+                onSave: (next) => {
+                    setRestConfigValue(next);
+                    return true;
+                }
+            });
+        }
+    });
+    return restConfigCmEditor;
+}
+
+function getRestConfigValue() {
+    const ed = ensureRestConfigCmEditor();
+    return ed ? ed.getValue() : (els.restConfigEditor?.value || "");
+}
+
+function setRestConfigValue(val) {
+    const ed = ensureRestConfigCmEditor();
+    if (ed) ed.setValue(String(val ?? ""), { preserveHistory: false });
+    else if (els.restConfigEditor) els.restConfigEditor.value = String(val ?? "");
+}
+
+function ensureEditRestResourcesEditor() {
+    if (editRestResourcesEditor) return editRestResourcesEditor;
+    if (!els.editRestResourcesJson) return null;
+    editRestResourcesEditor = upgradeTextareaToCodeEditor(els.editRestResourcesJson, {
+        language: "json",
+        onOpenWorkbench: (ed) => {
+            void appActions.openCodeBufferInWorkbench?.({
+                title: `REST Resources JSON · rest:${state.restEditingId || ""}`,
+                content: ed.getValue(),
+                language: "json",
+                saveLabel: "Apply to REST Config",
+                returnPanelEl: els.editRestModal,
+                onSave: (next) => {
+                    setEditRestResourcesValue(next);
+                    return true;
+                }
+            });
+        }
+    });
+    return editRestResourcesEditor;
+}
+
+function getEditRestResourcesValue() {
+    const ed = ensureEditRestResourcesEditor();
+    return ed ? ed.getValue() : (els.editRestResourcesJson?.value || "");
+}
+
+function setEditRestResourcesValue(val) {
+    const ed = ensureEditRestResourcesEditor();
+    if (ed) ed.setValue(String(val ?? ""), { preserveHistory: false });
+    else if (els.editRestResourcesJson) els.editRestResourcesJson.value = String(val ?? "");
+}
 
 export function switchRestModalTab(tab) {
     state.restModalTab = tab;
@@ -25,7 +147,7 @@ export function switchRestModalTab(tab) {
 }
 
 export function openLinkRestModal() {
-    els.restConfigEditor.value = JSON.stringify({
+    setRestConfigValue(JSON.stringify({
         id: "partner-api",
         baseUrl: "https://api.example.com/v1",
         authType: "NONE",
@@ -39,7 +161,7 @@ export function openLinkRestModal() {
                 updateMethod: "PUT"
             }
         ]
-    }, null, 2);
+    }, null, 2));
     els.oaPreviewBox.classList.add("hidden");
     els.oaPreviewBox.innerHTML = "";
     if (els.oaAuthToken) {
@@ -63,7 +185,7 @@ export function buildOpenApiRequestPayload() {
         includeTags: parseCommaList(els.oaIncludeTags.value),
         includePaths
     };
-    const specText = els.oaSpecText.value.trim();
+    const specText = getOaSpecTextValue().trim();
     const specUrl = els.oaSpecUrl.value.trim();
     if (specText) {
         payload.specText = specText;
@@ -165,7 +287,7 @@ export async function submitLinkRest() {
     }
 
     try {
-        const cfg = JSON.parse(els.restConfigEditor.value);
+        const cfg = JSON.parse(getRestConfigValue());
         const res = await apiJson("/api/v1/rest", {
             method: "POST",
             body: JSON.stringify(cfg),
@@ -220,10 +342,10 @@ export async function openEditRestModal(restId) {
     els.editRestAuthToken.value = cfg.hasAuthToken ? "***" : "";
     els.editRestAuthHeader.value = cfg.authHeader || "";
     els.editRestReadonly.checked = Boolean(cfg.readOnly);
-    els.editRestResourcesJson.value = JSON.stringify({
+    setEditRestResourcesValue(JSON.stringify({
         resources: cfg.resources || [],
         operations: cfg.operations || []
-    }, null, 2);
+    }, null, 2));
     setEditRestError("");
     openWorkspacePanel(els.editRestModal);
 }
@@ -281,7 +403,7 @@ export async function submitEditRest() {
 
     let parsed;
     try {
-        parsed = JSON.parse(els.editRestResourcesJson.value);
+        parsed = JSON.parse(getEditRestResourcesValue());
     } catch (err) {
         setEditRestError(`Invalid JSON: ${err.message}`);
         return;
@@ -361,6 +483,9 @@ export async function deleteRestDatasource() {
 }
 
 export function wireRestModalsEvents() {
+    ensureOaSpecEditor();
+    ensureRestConfigCmEditor();
+    ensureEditRestResourcesEditor();
     // Edit REST modal events
     if (els.editRestClose) els.editRestClose.addEventListener("click", () => closeWorkspacePanel(els.editRestModal));
     if (els.editRestRenameBtn) els.editRestRenameBtn.addEventListener("click", () => void renameRestDatasource());
@@ -376,7 +501,7 @@ export function wireRestModalsEvents() {
         els.oaAuthType.value = "BEARER";
         els.oaAuthToken.value = "${OPENAI_API_KEY}";
         els.oaSpecUrl.value = "";
-        els.oaSpecText.value = OPENAI_OPENAPI_PRESET_YAML;
+        setOaSpecTextValue(OPENAI_OPENAPI_PRESET_YAML);
         els.oaIncludeTags.value = "";
         els.oaIncludePaths.value = "";
         state.selectedPreviewPaths = null;
@@ -386,7 +511,7 @@ export function wireRestModalsEvents() {
         els.oaBaseUrl.value = "";
         els.oaAuthType.value = "NONE";
         els.oaAuthToken.value = "";
-        els.oaSpecText.value = "";
+        setOaSpecTextValue("");
         els.oaSpecUrl.value = `${window.location.origin}/api/v1/endpoints/openapi.json`;
         els.oaIncludeTags.value = "";
         els.oaIncludePaths.value = "";
@@ -395,7 +520,7 @@ export function wireRestModalsEvents() {
     els.oaFileInput.addEventListener("change", async () => {
         const file = els.oaFileInput.files && els.oaFileInput.files[0];
         if (!file) return;
-        els.oaSpecText.value = await file.text();
+        setOaSpecTextValue(await file.text());
         els.oaSpecUrl.value = "";
         if (!els.oaId.value.trim()) {
             els.oaId.value = file.name.replace(/\.(json|ya?ml)$/i, "").replace(/[^a-zA-Z0-9_-]/g, "-");

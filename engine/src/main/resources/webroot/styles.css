@@ -1477,7 +1477,6 @@ td.dirty {
     color: var(--muted);
 }
 
-textarea#modal-code-editor,
 #rest-config-editor {
     flex: 1;
     background: var(--bg);
@@ -4585,6 +4584,14 @@ tr.virtual-spacer td {
     display: inline-flex;
     align-items: center;
     gap: 4px;
+}
+
+.code-section-tools {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding-top: 2px;
 }
 
 .sql-tables-header {
@@ -8470,6 +8477,16 @@ a:focus-visible,
     margin: 0 3px;
 }
 
+.cm-toolbar-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.cm-toolbar-wb-btn {
+    white-space: nowrap;
+}
+
 .cm-toolbar-cursor {
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     font-size: 11px;
@@ -8478,6 +8495,48 @@ a:focus-visible,
     cursor: default;
     user-select: none;
     white-space: nowrap;
+}
+
+.cm-inline-frame {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--bg);
+    width: 100%;
+    min-width: 0;
+}
+
+.cm-inline-frame.hidden {
+    display: none;
+}
+
+.cm-inline-frame:focus-within {
+    border-color: var(--accent);
+}
+
+.cm-inline-host {
+    min-height: 120px;
+    height: 150px;
+    resize: vertical;
+    overflow: hidden;
+    width: 100%;
+}
+
+.cm-inline-frame.is-compact .cm-inline-host {
+    min-height: 76px;
+    height: 96px;
+}
+
+.cm-inline-frame.is-tall .cm-inline-host {
+    min-height: 320px;
+    height: 420px;
+}
+
+.cm-inline-host .cm-editor {
+    height: 100%;
+    width: 100%;
 }
 
 .sql-session-editor-frame {
@@ -8506,26 +8565,31 @@ a:focus-visible,
     width: 100%;
 }
 
-.modal-code-editor-frame {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-height: 240px;
-    overflow: hidden;
-    border-top: 1px solid var(--border);
-    border-bottom: 1px solid var(--border);
-    background: var(--bg);
+/* Deep almost-black dark blue surface for all CodeMirror 6 editors in dark mode */
+:root:not([data-theme="light"]) .cm-editor,
+:root:not([data-theme="light"]) .code-wb-editor-host,
+:root:not([data-theme="light"]) .cm-inline-host,
+:root:not([data-theme="light"]) .sql-session-editor-host {
+    background-color: #060b16;
 }
 
-.modal-code-editor-host {
-    flex: 1;
-    min-height: 200px;
-    overflow: hidden;
+:root:not([data-theme="light"]) .cm-editor .cm-gutters {
+    background-color: #09101f;
+    border-right: 1px solid var(--border-subtle);
+    color: #64748b;
 }
 
-.modal-code-editor-host .cm-editor {
-    height: 100%;
-    width: 100%;
+:root:not([data-theme="light"]) .cm-editor .cm-activeLine {
+    background-color: rgba(56, 189, 248, 0.08);
+}
+
+:root:not([data-theme="light"]) .cm-editor .cm-activeLineGutter {
+    background-color: #0f1c33;
+}
+
+:root:not([data-theme="light"]) .cm-editor .cm-tooltip {
+    background-color: #0b1220;
+    border-color: var(--border);
 }
 
 /* Theme CodeMirror 6 search / goto-line panels to match Datasheet dark & light modes */
@@ -8884,6 +8948,31 @@ a:focus-visible,
     align-items: center;
     gap: 8px;
     flex-shrink: 0;
+}
+
+.code-wb-file-commit-msg {
+    width: 220px;
+    max-width: 30vw;
+    padding: 5px 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 12px;
+}
+
+.code-wb-file-commit-msg:focus {
+    outline: none;
+    border-color: var(--accent);
+}
+
+.code-wb-file-group-title {
+    padding: 6px 8px 3px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
 }
 
 .code-wb-conflict-banner {

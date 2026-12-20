@@ -1,7 +1,7 @@
 import { controllers } from "./controllers.js";
 import { TEXT_CELL_HEIGHT_STORAGE_KEY, TEXT_CELL_MODAL_MIN_H, TEXT_CELL_MODAL_MIN_W, TEXT_CELL_WIDTH_STORAGE_KEY } from "./constants.js";
 import { readStorage, writeStorage } from "./storage.js";
-import { closeWorkspacePanel, els, openWorkspacePanel } from "./dom.js";
+import { els } from "./dom.js";
 import { state } from "./state.js";
 import { formatApiErrorMessage, getActiveDatasourceId, isTextCellModalOpen, showBanner } from "./utils.js";
 import { apiJson } from "./api.js";
@@ -10,48 +10,22 @@ import { applyStringValueToCellInput, closeLookupDropdown } from "./grid-lookups
 import { syncTrailingBlankRowDom, updateCommitButton } from "./grid-mutations.js";
 import { openEndpointsGrid, openGitTable } from "./views-loader.js";
 import { loadCellInfo } from "./sidebar.js";
-import { createToolbarCodeEditor, langFromPath } from "./cm-toolbar.js";
+import { openCodeBufferInWorkbench, openGitFileInWorkbench } from "./code-workbench.js";
 
-/** @type {any} */
-let modalCodeEditor = null;
-
-function ensureModalCodeEditor() {
-    if (modalCodeEditor) return modalCodeEditor;
-    if (!els.modalCodeEditorHost) return null;
-    modalCodeEditor = createToolbarCodeEditor(els.modalCodeEditorHost, els.modalCodeEditorToolbar, {
-        contentId: "modal-code-editor",
-        ariaLabel: "Code and JSON editor",
-        onSave: () => {
-            if (!modalCodeEditor.isReadOnly()) {
-                void handleModalSave();
+export function openGitEditor(filePath, content) {
+    const repo = state.activeView?.id;
+    if (!repo || !filePath) return;
+    void openGitFileInWorkbench(repo, filePath, {
+        initialContent: typeof content === "string" ? content : "",
+        commitMessage: `Update ${filePath} via Code Workbench`,
+        repinHooks: true,
+        tab: "files",
+        onCommitted: async () => {
+            if (state.activeView?.kind === "git") {
+                await openGitTable(repo, "Source_Files");
             }
         }
     });
-    return modalCodeEditor;
-}
-
-function setModalCodeContent(text, { language = "plain", readOnly = false } = {}) {
-    const editor = ensureModalCodeEditor();
-    if (!editor) return;
-    editor.setLanguage(language);
-    editor.setReadOnly(Boolean(readOnly));
-    editor.setValue(text ?? "", { preserveHistory: false });
-}
-
-function getModalCodeValue() {
-    return modalCodeEditor ? modalCodeEditor.getValue() : "";
-}
-
-export function openGitEditor(filePath, content) {
-    state.modalMode = "git";
-    state.modalContext = { repo: state.activeView.id, path: filePath };
-    els.modalFilePath.textContent = `${state.activeView.id} :: ${filePath}`;
-    setModalCodeContent(content, { language: langFromPath(filePath), readOnly: false });
-    els.modalCommitMsg.classList.remove("hidden");
-    els.modalCommitMsg.value = `Update ${filePath} via Datasheet Grid`;
-    els.modalCommitBtn.textContent = "Commit to Git";
-    els.modalCommitBtn.classList.remove("hidden");
-    openWorkspacePanel(els.codeModal);
 }
 
 export async function openGitFileEditorByPath(repoName, filePath, initialContent = null) {
@@ -59,43 +33,51 @@ export async function openGitFileEditorByPath(repoName, filePath, initialContent
         showBanner("error", "Git repo and source file path are required.");
         return false;
     }
-    let content = initialContent;
-    if (content == null) {
-        const res = await apiJson(`/api/v1/logic/repos/${encodeURIComponent(repoName)}/files`, {
-            actionLabel: `Open ${repoName}/${filePath}`,
-            isMutation: false
-        });
-        const rows = Array.isArray(res.data?.rows) ? res.data.rows : (Array.isArray(res.data) ? res.data : []);
-        const match = rows.find(r => String(r?.path || "") === String(filePath));
-        content = match && typeof match.content === "string" ? match.content : "";
-    }
-    state.modalMode = "git";
-    state.modalContext = { repo: repoName, path: filePath };
-    els.modalFilePath.textContent = `${repoName} :: ${filePath}`;
-    setModalCodeContent(content, { language: langFromPath(filePath), readOnly: false });
-    els.modalCommitMsg.classList.remove("hidden");
-    els.modalCommitMsg.value = `Update ${filePath} via Datasheet Form Editor`;
-    els.modalCommitBtn.textContent = "Commit to Git";
-    els.modalCommitBtn.classList.remove("hidden");
-    openWorkspacePanel(els.codeModal);
-    return true;
+    return await openGitFileInWorkbench(repoName, filePath, {
+        initialContent: typeof initialContent === "string" ? initialContent : undefined,
+        commitMessage: `Update ${filePath} via Code Workbench`,
+        repinHooks: true,
+        tab: "files"
+    });
 }
 
 export function openJsonCellModal(pkVal, col, val, td, chip, pendingInsert = null) {
-    state.modalMode = "json-cell";
-    state.modalContext = { pkVal, col, td, chip, pendingInsert };
     const editable = pendingInsert ? true : (col.editable && isEditableView() && pkVal !== null);
-    els.modalFilePath.textContent = pendingInsert
+    const title = pendingInsert
         ? `${col.name} (JSON · New Row)`
         : `${col.name} (JSON · Row ${pkVal ?? "-"})`;
-    setModalCodeContent(
-        val == null ? "{}" : (typeof val === "string" ? val : JSON.stringify(val, null, 2)),
-        { language: "json", readOnly: !editable }
-    );
-    els.modalCommitMsg.classList.add("hidden");
-    els.modalCommitBtn.textContent = "Stage JSON Edit";
-    els.modalCommitBtn.classList.toggle("hidden", !editable);
-    openWorkspacePanel(els.codeModal);
+    const content = val == null ? "{}" : (typeof val === "string" ? val : JSON.stringify(val, null, 2));
+    void openCodeBufferInWorkbench({
+        title,
+        content,
+        language: "json",
+        readOnly: !editable,
+        saveLabel: "Stage JSON Edit",
+        onSave: (text) => {
+            try {
+                const parsed = JSON.parse(text);
+                if (pendingInsert) {
+                    pendingInsert.values[col.name] = parsed;
+                    pendingInsert.touched.add(col.name);
+                } else {
+                    const key = `${pkVal}::${col.name}`;
+                    state.dirtyEdits.set(key, { pk: pkVal, col: col.name, value: parsed });
+                }
+                td.classList.add("dirty");
+                const summary = JSON.stringify(parsed);
+                chip.textContent = summary.length > 60 ? summary.slice(0, 60) + "…" : summary;
+                updateCommitButton();
+                updateGridStats(getProcessedRows());
+                if (pendingInsert) {
+                    syncTrailingBlankRowDom(pendingInsert);
+                }
+                return true;
+            } catch (err) {
+                showBanner("error", `Invalid JSON: ${err.message}`);
+                return false;
+            }
+        }
+    });
 }
 
 export function updateTextCellModalStats() {
@@ -278,116 +260,62 @@ export async function openOpenApiModal() {
         }
         return;
     }
-    state.modalMode = "openapi";
-    state.modalContext = null;
-    els.modalFilePath.textContent = "OpenAPI 3.1.0 Specification (/api/v1/endpoints/openapi.json)";
-    setModalCodeContent(JSON.stringify(res.data, null, 2), { language: "json", readOnly: true });
-    els.modalCommitMsg.classList.add("hidden");
-    els.modalCommitBtn.classList.add("hidden");
-    openWorkspacePanel(els.codeModal);
+    await openCodeBufferInWorkbench({
+        title: "OpenAPI 3.1.0 Specification (/api/v1/endpoints/openapi.json)",
+        content: JSON.stringify(res.data, null, 2),
+        language: "json",
+        readOnly: true
+    });
 }
 
 export function openNewEndpointModal() {
-    state.modalMode = "new-endpoint";
-    state.modalContext = null;
-    els.modalFilePath.textContent = "Register New Hosted REST Endpoint";
     const activeDs = getActiveDatasourceId() || state.cellInfo?.datasources?.[0]?.id || "datasource-id";
     const activeTable = (state.activeView?.kind === "sql" && state.activeView?.table)
         ? state.activeView.table
         : "TableName";
-    setModalCodeContent(JSON.stringify({
-        endpointId: "ep-example",
-        method: "GET",
-        pathTemplate: "/items/:id",
-        handlerKind: "SQL",
-        datasourceId: activeDs,
-        sqlTemplate: `SELECT * FROM ${activeTable} WHERE id = :id`,
-        description: `Query ${activeTable} by id`
-    }, null, 2), { language: "json", readOnly: false });
-    els.modalCommitMsg.classList.add("hidden");
-    els.modalCommitBtn.textContent = "Register Endpoint";
-    els.modalCommitBtn.classList.remove("hidden");
-    openWorkspacePanel(els.codeModal);
-}
-
-export async function handleModalSave() {
-    if (state.modalMode === "git") {
-        const { repo, path } = state.modalContext;
-        const encodedPath = path.split("/").map(encodeURIComponent).join("/");
-        const res = await apiJson(`/api/v1/logic/repos/${encodeURIComponent(repo)}/files/${encodedPath}`, {
-            method: "PUT",
-            body: JSON.stringify({
-                content: getModalCodeValue(),
-                message: els.modalCommitMsg.value
-            }),
-            actionLabel: `Commit ${path} to Git`,
-            retryFn: () => handleModalSave(),
-            isMutation: true
-        });
-        if (!res.ok) {
-            if (!res.networkError) {
-                showBanner("error", `Git commit failed: ${formatApiErrorMessage(res.data, res.status)}`);
+    void openCodeBufferInWorkbench({
+        title: "Register New Hosted REST Endpoint",
+        content: JSON.stringify({
+            endpointId: "ep-example",
+            method: "GET",
+            pathTemplate: "/items/:id",
+            handlerKind: "SQL",
+            datasourceId: activeDs,
+            sqlTemplate: `SELECT * FROM ${activeTable} WHERE id = :id`,
+            description: `Query ${activeTable} by id`
+        }, null, 2),
+        language: "json",
+        readOnly: false,
+        saveLabel: "Register Endpoint",
+        onSave: async (text) => {
+            let payload;
+            try {
+                payload = JSON.parse(text);
+            } catch (err) {
+                showBanner("error", `Invalid endpoint JSON: ${err.message}`);
+                return false;
             }
-            return;
-        }
-        closeWorkspacePanel(els.codeModal);
-        await loadCellInfo();
-        await openGitTable(repo, "Source_Files");
-        const extra = res.data.endpointsReloaded != null ? ` (hot-reloaded ${res.data.endpointsReloaded} endpoints)` : "";
-        showBanner("ok", `Committed ${path} -> ${res.data.commitHash.slice(0, 8)}${extra}`);
-    } else if (state.modalMode === "json-cell") {
-        const { pkVal, col, td, chip, pendingInsert } = state.modalContext;
-        try {
-            const parsed = JSON.parse(getModalCodeValue());
-            if (pendingInsert) {
-                pendingInsert.values[col.name] = parsed;
-                pendingInsert.touched.add(col.name);
-            } else {
-                const key = `${pkVal}::${col.name}`;
-                state.dirtyEdits.set(key, { pk: pkVal, col: col.name, value: parsed });
-            }
-            td.classList.add("dirty");
-            const summary = JSON.stringify(parsed);
-            chip.textContent = summary.length > 60 ? summary.slice(0, 60) + "…" : summary;
-            updateCommitButton();
-            updateGridStats(getProcessedRows());
-            if (pendingInsert) {
-                syncTrailingBlankRowDom(pendingInsert);
-            }
-            closeWorkspacePanel(els.codeModal);
-        } catch (err) {
-            showBanner("error", `Invalid JSON: ${err.message}`);
-        }
-    } else if (state.modalMode === "new-endpoint") {
-        try {
-            const payload = JSON.parse(getModalCodeValue());
             const res = await apiJson("/api/v1/endpoints", {
                 method: "POST",
                 body: JSON.stringify(payload),
                 actionLabel: "Register hosted endpoint",
-                retryFn: () => handleModalSave(),
                 isMutation: true
             });
             if (!res.ok) {
                 if (!res.networkError) {
                     showBanner("error", `Failed to register endpoint: ${formatApiErrorMessage(res.data, res.status)}`);
                 }
-                return;
+                return false;
             }
-            closeWorkspacePanel(els.codeModal);
             await loadCellInfo();
             await openEndpointsGrid();
             showBanner("ok", `Registered hosted endpoint ${res.data.method} ${res.data.pathTemplate}`);
-        } catch (err) {
-            showBanner("error", `Invalid endpoint JSON: ${err.message}`);
+            return true;
         }
-    }
+    });
 }
 
 export function wireCodeModalsEvents() {
-    // Code / JSON / OpenAPI / Endpoint modal events
-    els.modalClose.addEventListener("click", () => closeWorkspacePanel(els.codeModal));
-    els.modalCommitBtn.addEventListener("click", handleModalSave);
     // String cell popup text editor modal events
     if (els.textCellClose) els.textCellClose.addEventListener("click", () => closeTextCellModal());
     if (els.textCellCancelBtn) els.textCellCancelBtn.addEventListener("click", () => closeTextCellModal());

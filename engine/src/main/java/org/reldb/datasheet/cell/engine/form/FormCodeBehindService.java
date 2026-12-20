@@ -154,9 +154,9 @@ public class FormCodeBehindService {
             filePath = requestedFilePath.trim();
         } else {
             filePath = switch (lang) {
-                case "python" -> "plugins/" + toSnakeCase(pluginName) + ".py";
-                case "js" -> "plugins/" + toKebabCase(pluginName) + ".js";
-                default -> "src/main/java/org/reldb/datasheet/plugins/" + pluginName + ".java";
+                case "python" -> "python/forms/" + toSnakeCase(pluginName) + ".py";
+                case "js" -> "js/forms/" + toKebabCase(pluginName) + ".js";
+                default -> "java/src/main/java/org/reldb/datasheet/workspace/forms/" + pluginName + ".java";
             };
         }
 
@@ -175,13 +175,10 @@ public class FormCodeBehindService {
         String commitHash = null;
         Map<String, Object> artifactInfo = null;
         if (commitToGit) {
-            if (!isNonBlank(gitRepo)) {
-                throw new IllegalArgumentException("gitRepo is required when commitToGit is true");
-            }
             if (iamService != null) {
                 iamService.requireAdmin();
             }
-            String repo = gitRepo.trim();
+            String repo = isNonBlank(gitRepo) ? gitRepo.trim() : CodeWorkspaceManager.CODE_ENDPOINT_SOURCE_KEY;
             commitHash = gitManager.upsertFileAndCommit(
                     repo,
                     filePath,
@@ -189,6 +186,9 @@ public class FormCodeBehindService {
                     "Scaffold code-behind '" + pluginName + "' for form '" + form.id() + "'",
                     "Datasheet Form Designer",
                     "designer@datasheet.local");
+            if (CodeWorkspaceManager.CODE_ENDPOINT_SOURCE_KEY.equalsIgnoreCase(repo) && codeWorkspaceManager != null) {
+                codeWorkspaceManager.syncAfterExternalGitCommit(filePath);
+            }
 
             if (buildArtifact && artifactService != null) {
                 GitArtifactService.BuiltArtifact built = artifactService.buildArtifact(repo, commitHash, runtime);
@@ -357,7 +357,7 @@ public class FormCodeBehindService {
         List<String> fields = collectFieldIdentifiers(form);
         List<String> buttons = collectButtonHandlers(form);
         StringBuilder sb = new StringBuilder();
-        sb.append("package org.reldb.datasheet.plugins;\n\n");
+        sb.append("package org.reldb.datasheet.workspace.forms;\n\n");
         sb.append("import org.reldb.datasheet.cell.sdk.CellContext;\n");
         sb.append("import org.reldb.datasheet.cell.sdk.FormCodeBehindPlugin;\n");
         sb.append("import org.reldb.datasheet.cell.sdk.FormEventRequest;\n");

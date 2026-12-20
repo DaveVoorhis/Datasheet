@@ -166,11 +166,11 @@ class DatasourceRenameIntegrationTest {
                         "pathTemplate", "/custom/inv/:sku",
                         "handlerKind", "SQL",
                         "datasourceId", "inventory",
-                        "gitRepo", "cell-logic",
+                        "gitRepo", "ops-policies",
                         "sqlTemplate", "SELECT * FROM Inventory WHERE sku = :sku",
                         "description", "Check by SKU"));
 
-                // Upsert Lookup targeting inventory and referencing git:cell-logic
+                // Upsert Lookup targeting inventory and referencing git:ops-policies
                 HttpResponse<String> lkpRes = http.send(
                         HttpRequest.newBuilder(URI.create(providerUrl + "/api/v1/lookups"))
                                 .header("Content-Type", "application/json")
@@ -184,7 +184,7 @@ class DatasourceRenameIntegrationTest {
                                         "targetTable", "Inventory",
                                         "valueColumn", "category",
                                         "displayColumns", List.of("category"),
-                                        "gitRepo", "cell-logic"))))
+                                        "gitRepo", "ops-policies"))))
                                 .build(),
                         HttpResponse.BodyHandlers.ofString());
                 assertEquals(200, lkpRes.statusCode(), lkpRes.body());
@@ -248,12 +248,19 @@ class DatasourceRenameIntegrationTest {
                 JsonNode sharedInv = findInArray(resInfo.path("resources"), "resourceName", "shared-inv");
                 assertEquals("core-db", sharedInv.path("datasourceId").asText());
 
-                // 7. Rename GIT: cell-logic -> pricing-logic
-                JsonNode gitRename = postJson(http, providerUrl + "/api/v1/logic/repos/cell-logic/rename", 200,
+                // 7. Rename GIT: canonical 'code' is rejected; 'ops-policies' -> 'pricing-logic' succeeds
+                HttpResponse<String> codeRenameAttempt = http.send(
+                        HttpRequest.newBuilder(URI.create(providerUrl + "/api/v1/logic/repos/code/rename"))
+                                .header("Content-Type", "application/json")
+                                .POST(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(Map.of("newId", "code-v2"))))
+                                .build(),
+                        HttpResponse.BodyHandlers.ofString());
+                assertEquals(400, codeRenameAttempt.statusCode(), codeRenameAttempt.body());
+
+                JsonNode gitRename = postJson(http, providerUrl + "/api/v1/logic/repos/ops-policies/rename", 200,
                         Map.of("newId", "pricing-logic"));
                 assertEquals("git:pricing-logic", gitRename.path("newId").asText());
                 JsonNode hooksRes = getJson(http, providerUrl + "/api/v1/logic/hooks");
-                assertEquals("pricing-logic", hooksRes.path("hooks").get(0).path("gitRepo").asText());
                 assertEquals("core-db", hooksRes.path("hooks").get(0).path("datasourceId").asText());
 
                 // Verify Lookups updated both datasourceId/targetDatasourceId -> core-db and gitRepo -> pricing-logic
@@ -273,14 +280,14 @@ class DatasourceRenameIntegrationTest {
                 assertEquals("core-db", findRenameNewId(renamesArr, "warehouse-db"));
                 assertEquals("rest:crm-v2", findRenameNewId(renamesArr, "rest:crm"));
                 assertEquals("views/exec-summary", findRenameNewId(renamesArr, "views/mat-summary"));
-                assertEquals("git:pricing-logic", findRenameNewId(renamesArr, "git:cell-logic"));
+                assertEquals("git:pricing-logic", findRenameNewId(renamesArr, "git:ops-policies"));
 
                 // 8. Verify HTTP 410 Gone external reference advisories on REST endpoints
                 assertRenamedGone(http, providerUrl + "/api/v1/datasources/inventory/tables/Inventory/rows", "core-db");
                 assertRenamedGone(http, providerUrl + "/api/v1/datasources/warehouse-db/tables/Inventory/rows", "core-db");
                 assertRenamedGone(http, providerUrl + "/api/v1/rest/crm/resources/Orders/rows", "rest:crm-v2");
                 assertRenamedGone(http, providerUrl + "/api/v1/views/mat-summary/rows", "views/exec-summary");
-                assertRenamedGone(http, providerUrl + "/api/v1/logic/repos/cell-logic/files", "git:pricing-logic");
+                assertRenamedGone(http, providerUrl + "/api/v1/logic/repos/ops-policies/files", "git:pricing-logic");
 
                 // 9. Verify MCP tool & resource advisories for old renamed names
                 JsonNode coreTablesTool = callMcpTool(http, mcpUrl, 2, "list_tables", Map.of("datasourceId", "core-db"));

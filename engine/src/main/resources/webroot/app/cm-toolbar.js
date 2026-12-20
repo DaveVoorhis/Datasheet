@@ -61,6 +61,14 @@ export function createToolbarCodeEditor(hostEl, toolbarEl, options = {}) {
         cursor: { line: 1, col: 1, selectionLength: 0 }
     };
 
+    let onOpenWorkbench = typeof options.onOpenWorkbench === "function" ? options.onOpenWorkbench : null;
+    const workbenchLabel = typeof options.workbenchLabel === "string" && options.workbenchLabel.trim()
+        ? options.workbenchLabel.trim()
+        : "</> Workbench";
+    const workbenchTitle = typeof options.workbenchTitle === "string" && options.workbenchTitle.trim()
+        ? options.workbenchTitle.trim()
+        : "Open in Code Workbench";
+
     /** @type {HTMLButtonElement|null} */
     let undoBtn = null;
     /** @type {HTMLButtonElement|null} */
@@ -73,6 +81,8 @@ export function createToolbarCodeEditor(hostEl, toolbarEl, options = {}) {
     let gotoBtn = null;
     /** @type {HTMLButtonElement|null} */
     let wrapBtn = null;
+    /** @type {HTMLButtonElement|null} */
+    let workbenchBtn = null;
     /** @type {HTMLSpanElement|null} */
     let cursorEl = null;
 
@@ -88,6 +98,9 @@ export function createToolbarCodeEditor(hostEl, toolbarEl, options = {}) {
             wrapBtn.classList.toggle("active", wrapped);
             wrapBtn.setAttribute("aria-pressed", wrapped ? "true" : "false");
         }
+        if (workbenchBtn) {
+            workbenchBtn.classList.toggle("hidden", !onOpenWorkbench);
+        }
         if (cursorEl) {
             const c = latestState.cursor || { line: 1, col: 1, selectionLength: 0 };
             const base = `Ln ${c.line}, Col ${c.col}`;
@@ -97,6 +110,15 @@ export function createToolbarCodeEditor(hostEl, toolbarEl, options = {}) {
 
     if (toolbarEl) {
         toolbarEl.classList.add("cm-toolbar");
+        const safeWbLabel = workbenchLabel
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;");
+        const safeWbTitle = workbenchTitle
+            .replace(/&/g, "&amp;")
+            .replace(/"/g, "&quot;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;");
         toolbarEl.innerHTML = `
             <div class="cm-toolbar-group" role="group" aria-label="Editor actions">
                 <button type="button" class="btn-mini" data-cm-action="undo" title="Undo (Cmd/Ctrl+Z)">Undo</button>
@@ -108,7 +130,10 @@ export function createToolbarCodeEditor(hostEl, toolbarEl, options = {}) {
                 <span class="cm-toolbar-sep" aria-hidden="true"></span>
                 <button type="button" class="btn-mini" data-cm-action="wrap" aria-pressed="false" title="Toggle word wrapping">Wrap</button>
             </div>
-            <span class="cm-toolbar-cursor" role="status" aria-live="polite">Ln 1, Col 1</span>
+            <div class="cm-toolbar-right">
+                <span class="cm-toolbar-cursor" role="status" aria-live="polite">Ln 1, Col 1</span>
+                <button type="button" class="btn-mini cm-toolbar-wb-btn${onOpenWorkbench ? "" : " hidden"}" data-cm-action="workbench" title="${safeWbTitle}">${safeWbLabel}</button>
+            </div>
         `;
         undoBtn = toolbarEl.querySelector('[data-cm-action="undo"]');
         redoBtn = toolbarEl.querySelector('[data-cm-action="redo"]');
@@ -116,6 +141,7 @@ export function createToolbarCodeEditor(hostEl, toolbarEl, options = {}) {
         replaceBtn = toolbarEl.querySelector('[data-cm-action="replace"]');
         gotoBtn = toolbarEl.querySelector('[data-cm-action="goto"]');
         wrapBtn = toolbarEl.querySelector('[data-cm-action="wrap"]');
+        workbenchBtn = toolbarEl.querySelector('[data-cm-action="workbench"]');
         cursorEl = toolbarEl.querySelector(".cm-toolbar-cursor");
     }
 
@@ -134,18 +160,13 @@ export function createToolbarCodeEditor(hostEl, toolbarEl, options = {}) {
     });
     activeEditors.add(editor);
 
-    undoBtn?.addEventListener("click", () => editor.undo());
-    redoBtn?.addEventListener("click", () => editor.redo());
-    findBtn?.addEventListener("click", () => editor.openFind());
-    replaceBtn?.addEventListener("click", () => editor.openReplace());
-    gotoBtn?.addEventListener("click", () => editor.openGotoLine());
-    wrapBtn?.addEventListener("click", () => editor.toggleWordWrap());
-
-    applyToolbarState();
-
     const origDestroy = editor.destroy.bind(editor);
-    return {
+    const handle = {
         ...editor,
+        setOnOpenWorkbench(fn) {
+            onOpenWorkbench = typeof fn === "function" ? fn : null;
+            applyToolbarState();
+        },
         syncToolbar() {
             applyToolbarState({
                 canUndo: editor.canUndo(),
@@ -158,6 +179,77 @@ export function createToolbarCodeEditor(hostEl, toolbarEl, options = {}) {
         destroy() {
             activeEditors.delete(editor);
             origDestroy();
+        }
+    };
+
+    undoBtn?.addEventListener("click", () => editor.undo());
+    redoBtn?.addEventListener("click", () => editor.redo());
+    findBtn?.addEventListener("click", () => editor.openFind());
+    replaceBtn?.addEventListener("click", () => editor.openReplace());
+    gotoBtn?.addEventListener("click", () => editor.openGotoLine());
+    wrapBtn?.addEventListener("click", () => editor.toggleWordWrap());
+    workbenchBtn?.addEventListener("click", () => {
+        if (onOpenWorkbench) {
+            onOpenWorkbench(handle);
+        }
+    });
+
+    applyToolbarState();
+
+    return handle;
+}
+
+/**
+ * Replaces a `<textarea>` in place with an inline CodeMirror 6 editor frame, shared toolbar,
+ * and optional `</> Workbench` pop-out button while preserving the textarea's `id` on the
+ * CodeMirror content element.
+ *
+ * @param {HTMLTextAreaElement|null} textareaEl
+ * @param {Record<string, any>} [options]
+ */
+export function upgradeTextareaToCodeEditor(textareaEl, options = {}) {
+    if (!textareaEl || !textareaEl.parentNode) return null;
+    const originalId = textareaEl.id || "";
+    const initialValue = textareaEl.value || "";
+    const initialReadOnly = options.readOnly !== undefined ? Boolean(options.readOnly) : Boolean(textareaEl.readOnly);
+    const placeholder = options.placeholder !== undefined ? options.placeholder : (textareaEl.placeholder || "");
+    const ariaLabel = options.ariaLabel !== undefined ? options.ariaLabel : (textareaEl.getAttribute("aria-label") || "");
+    const initiallyHidden = textareaEl.classList.contains("hidden");
+
+    const frameEl = document.createElement("div");
+    frameEl.className = "cm-inline-frame";
+    if (options.compact) frameEl.classList.add("is-compact");
+    if (options.tall) frameEl.classList.add("is-tall");
+    if (initiallyHidden) frameEl.classList.add("hidden");
+
+    const toolbarEl = document.createElement("div");
+    toolbarEl.className = "cm-toolbar";
+
+    const hostEl = document.createElement("div");
+    hostEl.className = "cm-inline-host";
+
+    frameEl.append(toolbarEl, hostEl);
+    textareaEl.replaceWith(frameEl);
+
+    const handle = createToolbarCodeEditor(hostEl, toolbarEl, {
+        ...options,
+        value: initialValue,
+        readOnly: initialReadOnly,
+        contentId: originalId || undefined,
+        ariaLabel: ariaLabel || undefined,
+        placeholder: placeholder || undefined
+    });
+
+    return {
+        ...handle,
+        frameEl,
+        hostEl,
+        toolbarEl,
+        setVisible(visible) {
+            frameEl.classList.toggle("hidden", !visible);
+        },
+        isVisible() {
+            return !frameEl.classList.contains("hidden");
         }
     };
 }

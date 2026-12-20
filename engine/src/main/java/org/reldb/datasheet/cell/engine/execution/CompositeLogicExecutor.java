@@ -155,7 +155,7 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
         if ("python".equals(runtime) || "js".equals(runtime) || "jvm-container".equals(runtime)) {
             return containerExecutor.executeDatasource(config, request, context);
         }
-        if (config.gitRepo() != null && !config.gitRepo().isBlank() && !"code".equalsIgnoreCase(config.gitRepo().trim())) {
+        if (isPinnedArtifact(config.gitRepo(), config.gitCommitHash())) {
             return inProcessExecutor.executeDatasource(config, request, context);
         }
         DatasourceResponse inProc = inProcessExecutor.executeDatasource(config, request, context);
@@ -190,7 +190,7 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
             return containerExecutor.executeLookup(
                     pluginName, norm, gitRepo, gitCommitHash, datasourceId, tableName, columnName, params, context);
         }
-        if (gitRepo != null && !gitRepo.isBlank() && !"code".equalsIgnoreCase(gitRepo.trim())) {
+        if (isPinnedArtifact(gitRepo, gitCommitHash)) {
             return inProcessExecutor.executeLookup(
                     pluginName, norm, gitRepo, gitCommitHash, datasourceId, tableName, columnName, params, context);
         }
@@ -220,7 +220,7 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
             return containerExecutor.executeHook(
                     createSyntheticHook(event, pluginName, gitRepo, gitCommitHash, runtime), event, context);
         }
-        if (gitRepo != null && !gitRepo.isBlank() && !"code".equalsIgnoreCase(gitRepo.trim())) {
+        if (isPinnedArtifact(gitRepo, gitCommitHash)) {
             return inProcessExecutor.executeHook(
                     createSyntheticHook(event, pluginName, gitRepo, gitCommitHash, runtime), event, context);
         }
@@ -336,7 +336,7 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
         if ("python".equals(norm) || "js".equals(norm) || "jvm-container".equals(norm)) {
             return containerExecutor.executeType(pluginName, norm, gitRepo, gitCommitHash, request, context);
         }
-        if (gitRepo != null && !gitRepo.isBlank() && !"code".equalsIgnoreCase(gitRepo.trim())) {
+        if (isPinnedArtifact(gitRepo, gitCommitHash)) {
             return inProcessExecutor.executeType(pluginName, norm, gitRepo, gitCommitHash, request, context);
         }
         DatasheetTypeResponse inProc = inProcessExecutor.executeType(pluginName, norm, gitRepo, gitCommitHash, request, context);
@@ -363,7 +363,7 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
         if ("python".equals(norm) || "js".equals(norm) || "jvm-container".equals(norm)) {
             return containerExecutor.executeFormEvent(pluginName, norm, gitRepo, gitCommitHash, request, context);
         }
-        if (gitRepo != null && !gitRepo.isBlank() && !"code".equalsIgnoreCase(gitRepo.trim())) {
+        if (isPinnedArtifact(gitRepo, gitCommitHash)) {
             return inProcessExecutor.executeFormEvent(pluginName, norm, gitRepo, gitCommitHash, request, context);
         }
         FormEventResponse inProc = inProcessExecutor.executeFormEvent(pluginName, norm, gitRepo, gitCommitHash, request, context);
@@ -410,9 +410,20 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
         return List.copyOf(byName.values());
     }
 
+    private static boolean isPinnedCommit(String gitCommitHash) {
+        return gitCommitHash != null
+                && !gitCommitHash.isBlank()
+                && !"live".equalsIgnoreCase(gitCommitHash.trim());
+    }
+
+    private static boolean isPinnedArtifact(String gitRepo, String gitCommitHash) {
+        return isPinnedCommit(gitCommitHash)
+                || (gitRepo != null && !gitRepo.isBlank() && !"code".equalsIgnoreCase(gitRepo.trim()));
+    }
+
     private String normalizeHookOrBindingRuntime(String requested, String pluginName, String gitRepo, String gitCommitHash) {
         if ((requested == null || requested.isBlank())
-                && (gitCommitHash == null || gitCommitHash.isBlank())
+                && !isPinnedCommit(gitCommitHash)
                 && (gitRepo == null || gitRepo.isBlank() || "code".equalsIgnoreCase(gitRepo.trim()))) {
             CodeWorkspaceManager cwm = this.codeWorkspaceManager;
             if (cwm != null) {

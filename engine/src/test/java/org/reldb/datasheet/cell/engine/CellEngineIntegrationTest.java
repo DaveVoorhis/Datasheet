@@ -72,7 +72,7 @@ class CellEngineIntegrationTest {
 
             // 5. Verify Git-as-a-Database: edit a file via REST -> new Git commit appears in Commits grid
             HttpResponse<String> putFile = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/logic/repos/cell-logic/files/plugins/AuditRule.java"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/logic/repos/code/files/plugins/AuditRule.java"))
                             .header("Content-Type", "application/json")
                             .PUT(HttpRequest.BodyPublishers.ofString(
                                     "{\"content\":\"public class AuditRule {}\",\"message\":\"Add AuditRule\"}"))
@@ -81,7 +81,7 @@ class CellEngineIntegrationTest {
             assertEquals(200, putFile.statusCode());
 
             HttpResponse<String> commitsRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/logic/repos/cell-logic/commits"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/logic/repos/code/commits"))
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, commitsRes.statusCode());

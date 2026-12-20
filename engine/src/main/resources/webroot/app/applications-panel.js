@@ -10,6 +10,45 @@ import {
     sanitizeImageUrl,
     showBanner
 } from "./utils.js";
+import { upgradeTextareaToCodeEditor } from "./cm-toolbar.js";
+
+/** @type {any} */
+let appPropsEditor = null;
+
+function ensureAppPropsEditor() {
+    if (appPropsEditor) return appPropsEditor;
+    if (!els.appEditorProps) return null;
+    appPropsEditor = upgradeTextareaToCodeEditor(els.appEditorProps, {
+        language: "json",
+        compact: true,
+        onOpenWorkbench: (ed) => {
+            const appId = (state.appEditingId || els.appEditorId?.value || "New App").trim();
+            void appActions.openCodeBufferInWorkbench?.({
+                title: `Application Properties JSON · ${appId}`,
+                content: ed.getValue(),
+                language: "json",
+                saveLabel: "Apply Properties",
+                returnPanelEl: els.appEditorPanel,
+                onSave: (next) => {
+                    setAppPropsValue(next);
+                    return true;
+                }
+            });
+        }
+    });
+    return appPropsEditor;
+}
+
+function getAppPropsValue() {
+    const ed = ensureAppPropsEditor();
+    return ed ? ed.getValue() : (els.appEditorProps?.value || "");
+}
+
+function setAppPropsValue(val) {
+    const ed = ensureAppPropsEditor();
+    if (ed) ed.setValue(String(val ?? ""), { preserveHistory: false });
+    else if (els.appEditorProps) els.appEditorProps.value = String(val ?? "");
+}
 
 function getAppList() {
     return state.cellInfo?.applications || [];
@@ -488,9 +527,7 @@ export function openAppEditor(existingApp = null) {
     if (els.appEditorReadonly) {
         els.appEditorReadonly.checked = isEdit ? Boolean(existingApp.readOnly) : false;
     }
-    if (els.appEditorProps) {
-        els.appEditorProps.value = JSON.stringify(existingApp?.properties || {}, null, 2);
-    }
+    setAppPropsValue(JSON.stringify(existingApp?.properties || {}, null, 2));
     const appProps = existingApp?.properties || {};
     if (els.appEditorPwaShortName) {
         els.appEditorPwaShortName.value = appProps.pwaShortName ? String(appProps.pwaShortName) : "";
@@ -556,7 +593,7 @@ async function submitAppEditor() {
         return;
     }
     let props = {};
-    const rawProps = String(els.appEditorProps?.value || "").trim();
+    const rawProps = getAppPropsValue().trim();
     if (rawProps) {
         try {
             const parsed = JSON.parse(rawProps);

@@ -59,9 +59,6 @@ export const state = {
     scrollRafId: null,
     serverFilterTimer: null,
     fetchSeq: 0,
-    modalMode: null, // 'git' | 'json-cell' | 'openapi' | 'new-endpoint'
-    /** @type {any} */
-    modalContext: null,
     /** @type {any} */
     tryTarget: null, // { mode: 'hosted'|'rest-proxy', restId?, method, pathTemplate, defaultParams?, sampleBody? }
     restParamValues: {},

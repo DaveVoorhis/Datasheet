@@ -16,8 +16,10 @@ import org.reldb.datasheet.cell.sdk.CellContext;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
 import org.reldb.datasheet.cell.engine.api.RouterSupport;
@@ -142,7 +144,9 @@ public class LogicAndGitRoutes implements RouteModule {
         try {
             s.iamService.requireAdmin();
             Map<String, Object> body = JsonSupport.readBodyMap(ctx);
-            String gitRepo = body.get("gitRepo") == null ? null : String.valueOf(body.get("gitRepo"));
+            String gitRepo = body.get("gitRepo") == null || String.valueOf(body.get("gitRepo")).isBlank()
+                    ? "code"
+                    : String.valueOf(body.get("gitRepo")).trim();
             String commit = body.get("commitHash") != null
                     ? String.valueOf(body.get("commitHash"))
                     : (body.get("ref") != null ? String.valueOf(body.get("ref")) : "HEAD");
@@ -305,6 +309,7 @@ public class LogicAndGitRoutes implements RouteModule {
             String message = body.get("message") == null ? null : String.valueOf(body.get("message"));
             String author = body.get("author") == null ? null : String.valueOf(body.get("author"));
             String email = body.get("email") == null ? null : String.valueOf(body.get("email"));
+            boolean repinHooks = Boolean.TRUE.equals(body.get("repinHooks"));
 
             String commitHash = s.gitManager.upsertFileAndCommit(repo, filePath, content, message, author, email);
             if (s.eventBus != null) {
@@ -316,11 +321,21 @@ public class LogicAndGitRoutes implements RouteModule {
             response.put("path", filePath);
             response.put("commitHash", commitHash);
 
-            // Phase 4: hot-reload hosted REST endpoints when endpoints.json is committed
-            if (GitEndpointManifestLoader.isManifestPath(filePath)) {
+            // Hot-reload canonical code/ workspace or Git-managed endpoints.json
+            if ("code".equalsIgnoreCase(repo) && s.codeWorkspaceManager != null) {
+                int reloaded = s.codeWorkspaceManager.syncAfterExternalGitCommit(filePath);
+                if (GitEndpointManifestLoader.isManifestPath(filePath)) {
+                    response.put("endpointsReloaded", reloaded);
+                    s.datasheetManager.persistActive();
+                } else if (repinHooks && s.artifactService != null && s.hookRegistry != null && isPluginSourcePath(filePath)) {
+                    repinHooksForRepoCommit(repo, commitHash, response);
+                }
+            } else if (GitEndpointManifestLoader.isManifestPath(filePath)) {
                 int reloaded = s.manifestLoader.reloadRepo(repo);
                 response.put("endpointsReloaded", reloaded);
                 s.datasheetManager.persistActive();
+            } else if (repinHooks && s.artifactService != null && s.hookRegistry != null && isPluginSourcePath(filePath)) {
+                repinHooksForRepoCommit(repo, commitHash, response);
             }
             JsonSupport.sendJson(ctx, 200, response);
         } catch (SecurityException e) {
@@ -329,6 +344,69 @@ public class LogicAndGitRoutes implements RouteModule {
             s.sendMissingOrRenamedError(ctx, "GIT", repo, 400, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private static boolean isPluginSourcePath(String path) {
+        if (path == null) {
+            return false;
+        }
+        String lower = path.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".java")
+                || lower.endsWith(".py")
+                || lower.endsWith(".js")
+                || lower.endsWith(".cjs")
+                || lower.endsWith(".mjs");
+    }
+
+    private void repinHooksForRepoCommit(String repo, String commitHash, Map<String, Object> response) {
+        Map<String, List<PluginHook>> hooksByRuntime = new LinkedHashMap<>();
+        for (PluginHook hook : s.hookRegistry.listAll()) {
+            if (hook.gitRepo() != null && hook.gitRepo().equalsIgnoreCase(repo)) {
+                String rt = (hook.runtime() == null || hook.runtime().isBlank()) ? "jvm-inprocess" : hook.runtime();
+                hooksByRuntime.computeIfAbsent(rt, k -> new ArrayList<>()).add(hook);
+            }
+        }
+        List<String> updatedHookIds = new ArrayList<>();
+        List<String> buildErrors = new ArrayList<>();
+        if (!hooksByRuntime.isEmpty()) {
+            for (Map.Entry<String, List<PluginHook>> entry : hooksByRuntime.entrySet()) {
+                String runtime = entry.getKey();
+                try {
+                    GitArtifactService.BuiltArtifact artifact = s.artifactService.buildArtifact(repo, commitHash, runtime);
+                    if (s.logicExecutor instanceof CompositeLogicExecutor composite) {
+                        composite.loadBuiltArtifact(artifact, runtime);
+                    }
+                    List<String> builtNames = artifact.pluginNames() == null ? List.of() : artifact.pluginNames();
+                    for (PluginHook hook : entry.getValue()) {
+                        boolean matches = builtNames.stream()
+                                .anyMatch(n -> n != null && n.equalsIgnoreCase(hook.pluginName()));
+                        if (matches) {
+                            s.hookRegistry.register(new PluginHook(
+                                    hook.hookId(),
+                                    hook.datasourceId(),
+                                    hook.tableName(),
+                                    hook.columnName(),
+                                    hook.pluginName(),
+                                    hook.className(),
+                                    hook.gitRepo(),
+                                    commitHash,
+                                    hook.runtime()));
+                            updatedHookIds.add(hook.hookId());
+                        }
+                    }
+                } catch (Exception e) {
+                    buildErrors.add(runtime + ": " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
+                }
+            }
+        }
+        if (!updatedHookIds.isEmpty()) {
+            s.datasheetManager.persistActive();
+        }
+        response.put("hooksReloaded", updatedHookIds.size());
+        response.put("updatedHookIds", updatedHookIds);
+        if (!buildErrors.isEmpty()) {
+            response.put("buildError", String.join("\n", buildErrors));
         }
     }
 }

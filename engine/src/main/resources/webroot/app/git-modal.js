@@ -20,10 +20,17 @@ export function setEditGitError(msg = "") {
 export function openEditGitModal(repoName) {
     if (!els.editGitModal || !repoName) return;
     state.gitEditingRepo = repoName;
+    const isCanonicalCode = String(repoName).toLowerCase() === "code";
     if (els.editGitTitle) els.editGitTitle.textContent = `Edit Git Repository · git:${repoName}`;
     if (els.editGitId) els.editGitId.value = repoName;
-    if (els.editGitRenameInput) els.editGitRenameInput.value = repoName;
-    setEditGitError("");
+    if (els.editGitRenameInput) {
+        els.editGitRenameInput.value = repoName;
+        els.editGitRenameInput.disabled = isCanonicalCode;
+    }
+    if (els.editGitRenameBtn) els.editGitRenameBtn.disabled = isCanonicalCode;
+    setEditGitError(isCanonicalCode
+        ? "The canonical 'code' repository cannot be renamed. Configure its directory in Code Workbench → Settings."
+        : "");
     openWorkspacePanel(els.editGitModal);
 }
 

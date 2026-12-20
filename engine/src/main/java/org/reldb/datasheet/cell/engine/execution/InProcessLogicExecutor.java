@@ -26,25 +26,31 @@ import org.reldb.datasheet.cell.sdk.SdkVersion;
 import org.reldb.datasheet.cell.sdk.SemanticVersion;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
 
+import java.io.BufferedReader;
 import java.io.Closeable;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.lang.reflect.Modifier;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
 
 /**
- * Runs {@link CellPlugin} and {@link RestEndpointPlugin} implementations in-process via
- * Java's {@link ServiceLoader}, programmatic registration, or dynamically compiled/loaded
+ * Runs {@link CellPlugin} and {@link RestEndpointPlugin} implementations in-process from the
+ * live {@code code/} workspace, programmatic registration, or dynamically compiled/loaded
  * Git commit-pinned artifacts from {@link GitArtifactService}.
  */
 @Slf4j
@@ -64,13 +70,6 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
 
     public InProcessLogicExecutor(GitArtifactService artifactService) {
         this.artifactService = artifactService;
-        reloadFromServiceLoader();
-    }
-
-    public final void reloadFromServiceLoader() {
-        for (CellPlugin plugin : ServiceLoader.load(CellPlugin.class)) {
-            registerPlugin(plugin);
-        }
     }
 
     public void register(CellPlugin plugin) {
@@ -327,19 +326,26 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
         return artifactPlugins.computeIfAbsent(artifact.artifactKey(), k -> loadArtifactJars(artifact));
     }
 
+    private static boolean isPinnedCommit(String gitCommitHash) {
+        return gitCommitHash != null
+                && !gitCommitHash.isBlank()
+                && !"live".equalsIgnoreCase(gitCommitHash.trim());
+    }
+
     private CellPlugin resolvePlugin(
             String pluginName,
             String className,
             String gitRepo,
             String gitCommitHash,
             String runtime) {
-        boolean hasPinnedCommit = gitCommitHash != null && !gitCommitHash.isBlank();
-        boolean hasLegacyGitRepo = gitRepo != null && !gitRepo.isBlank()
+        boolean hasPinnedCommit = isPinnedCommit(gitCommitHash);
+        boolean hasNonCodeGitRepo = gitRepo != null && !gitRepo.isBlank()
                 && !"code".equalsIgnoreCase(gitRepo.trim());
 
-        if (artifactService != null && hasLegacyGitRepo) {
+        if (artifactService != null && (hasPinnedCommit || hasNonCodeGitRepo)) {
+            String effectiveRepo = (gitRepo == null || gitRepo.isBlank()) ? "code" : gitRepo.trim();
             Optional<GitArtifactService.BuiltArtifact> builtOpt =
-                    artifactService.resolveIfPinned(gitRepo, gitCommitHash, runtime);
+                    artifactService.resolveIfPinned(effectiveRepo, hasPinnedCommit ? gitCommitHash : null, runtime);
             if (builtOpt.isPresent()) {
                 GitArtifactService.BuiltArtifact built = builtOpt.get();
                 Map<String, CellPlugin> scoped = ensureLoadedArtifact(built);
@@ -388,21 +394,100 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
         return null;
     }
 
+    private static final class ArtifactPluginClassLoader extends URLClassLoader {
+        private static final List<String> PARENT_FIRST_PREFIXES = List.of(
+                "java.",
+                "javax.",
+                "jdk.",
+                "sun.",
+                "org.reldb.datasheet.cell.sdk.",
+                "org.slf4j.",
+                "com.fasterxml.jackson.");
+
+        ArtifactPluginClassLoader(URL[] urls, ClassLoader parent) {
+            super(urls, parent);
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            synchronized (getClassLoadingLock(name)) {
+                Class<?> loaded = findLoadedClass(name);
+                if (loaded != null) {
+                    if (resolve) {
+                        resolveClass(loaded);
+                    }
+                    return loaded;
+                }
+                if (shouldLoadParentFirst(name)) {
+                    return super.loadClass(name, resolve);
+                }
+                try {
+                    Class<?> childClass = findClass(name);
+                    if (resolve) {
+                        resolveClass(childClass);
+                    }
+                    return childClass;
+                } catch (ClassNotFoundException ignored) {
+                    return super.loadClass(name, resolve);
+                }
+            }
+        }
+
+        private static boolean shouldLoadParentFirst(String name) {
+            for (String prefix : PARENT_FIRST_PREFIXES) {
+                if (name.startsWith(prefix)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    private static List<String> readServiceClassesFromJar(Path jarPath) throws IOException {
+        String entryName = "META-INF/services/" + CellPlugin.class.getName();
+        List<String> classes = new ArrayList<>();
+        try (JarFile jf = new JarFile(jarPath.toFile())) {
+            JarEntry entry = jf.getJarEntry(entryName);
+            if (entry == null) {
+                return classes;
+            }
+            try (BufferedReader br = new BufferedReader(
+                    new InputStreamReader(jf.getInputStream(entry), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    int commentIdx = line.indexOf('#');
+                    String cleaned = (commentIdx >= 0 ? line.substring(0, commentIdx) : line).trim();
+                    if (!cleaned.isEmpty()) {
+                        classes.add(cleaned);
+                    }
+                }
+            }
+        }
+        return classes;
+    }
+
     private Map<String, CellPlugin> loadArtifactJars(GitArtifactService.BuiltArtifact artifact) {
         Map<String, CellPlugin> loaded = new ConcurrentHashMap<>();
         URLClassLoader cl = null;
         try {
             List<Path> paths = artifact.artifactPaths();
             URL[] urls = new URL[paths.size()];
+            Set<String> serviceClasses = new LinkedHashSet<>();
             for (int i = 0; i < paths.size(); i++) {
                 urls[i] = paths.get(i).toUri().toURL();
+                serviceClasses.addAll(readServiceClassesFromJar(paths.get(i)));
             }
-            cl = new URLClassLoader(urls, CellPlugin.class.getClassLoader());
-            ServiceLoader<CellPlugin> sl = ServiceLoader.load(CellPlugin.class, cl);
-            for (CellPlugin p : sl) {
-                loaded.put(p.getName(), p);
-                attachScopedContext(p);
-                log.info("Loaded in-process Git plugin '{}' from {}", p.getName(), artifact.artifactKey());
+            cl = new ArtifactPluginClassLoader(urls, CellPlugin.class.getClassLoader());
+            for (String fqcn : serviceClasses) {
+                Class<?> cls = Class.forName(fqcn, true, cl);
+                if (CellPlugin.class.isAssignableFrom(cls)
+                        && !cls.isInterface()
+                        && !Modifier.isAbstract(cls.getModifiers())) {
+                    CellPlugin p = (CellPlugin) cls.getDeclaredConstructor().newInstance();
+                    loaded.put(p.getName(), p);
+                    attachScopedContext(p);
+                    log.info("Loaded in-process Git plugin '{}' from {}", p.getName(), artifact.artifactKey());
+                }
             }
             URLClassLoader previous = artifactClassLoaders.put(artifact.artifactKey(), cl);
             if (previous != null) {

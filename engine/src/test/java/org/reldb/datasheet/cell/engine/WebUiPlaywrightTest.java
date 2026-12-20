@@ -1015,7 +1015,8 @@ class WebUiPlaywrightTest {
         assertThat(opsCard).isVisible();
 
         opsCard.locator("button", new Locator.LocatorOptions().setHasText("Export")).click();
-        assertThat(page.locator("#ds-ws-import-json")).hasValue(Pattern.compile(".*\"id\"\\s*:\\s*\"ops-ws\".*", Pattern.DOTALL));
+        assertThat(page.locator("#ds-ws-import-json")).containsText("\"id\"");
+        assertThat(page.locator("#ds-ws-import-json")).containsText("\"ops-ws\"");
 
         page.locator("#ds-ws-tab-btn-workspaces").click();
         page.onceDialog(Dialog::dismiss);
@@ -1145,7 +1146,7 @@ class WebUiPlaywrightTest {
         // 4. Switch to SQL mode and verify SQL reflects the QBE edits
         page.locator("#derive-mode-btn-sql").click();
         assertThat(page.locator("#derive-pane-sql")).isVisible();
-        String compiledSql = page.locator("#derive-sql").inputValue();
+        String compiledSql = page.locator("#derive-sql").innerText();
         assertTrue(compiledSql.contains("category = 'Electronics'"), "Expected SQL from QBE edit, got: " + compiledSql);
 
         // 5. Switch to Relational Graph and save as a GRAPH-mode view
@@ -1411,13 +1412,13 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#logic-plugins-list")).containsText("PriceGuardPlugin");
         assertThat(page.locator("#logic-plugins-list")).containsText("InventoryQuotePlugin");
 
-        assertThat(page.locator("#artifact-git-repo")).hasValue("cell-logic");
+        assertThat(page.locator("#artifact-git-repo")).hasValue("code");
         assertThat(page.locator("#artifact-git-ref")).hasValue("HEAD");
         page.locator("#artifact-build-submit").click();
 
         Locator status = page.locator("#logic-modal-status");
         assertThat(status).isVisible();
-        assertThat(status).containsText("Built cell-logic@");
+        assertThat(status).containsText("Built code@");
         assertThat(status).containsText("PriceGuardPlugin");
 
         page.locator("#logic-modal-close").click();
@@ -2279,7 +2280,7 @@ class WebUiPlaywrightTest {
         page.locator("#schema-mig-export-dialect").selectOption("postgresql");
         page.locator("#schema-mig-export-btn").click();
         assertThat(page.locator("#schema-mig-xml-preview")).isVisible();
-        String exportedXml = page.locator("#schema-mig-xml-preview").inputValue();
+        String exportedXml = page.locator("#schema-mig-xml-preview").innerText();
         assertTrue(exportedXml.contains("<databaseChangeLog"));
         assertFalse(exportedXml.contains("<dropColumn"));
 
@@ -2315,9 +2316,9 @@ class WebUiPlaywrightTest {
                 "Expected Endpoints URI in datalist: " + datalistValues);
 
         // 2. Clicking another sidebar resource updates the location blank and enables Back history
-        page.locator("#git-nav .nav-item[data-nav-key=\"git:cell-logic:Commits\"]").click();
-        assertThat(page.locator("#grid-title")).hasText("git:cell-logic / Commits");
-        assertThat(locationInput).hasValue("ds://ui-test-cell/git:cell-logic/Commits");
+        page.locator("#git-nav .nav-item[data-nav-key=\"git:code:Commits\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("git:code / Commits");
+        assertThat(locationInput).hasValue("ds://ui-test-cell/git:code/Commits");
         assertThat(backBtn).isEnabled();
         assertThat(forwardBtn).isDisabled();
 
@@ -2331,8 +2332,8 @@ class WebUiPlaywrightTest {
 
         // 4. Back and Forward browser history buttons move cleanly across visited URIs
         backBtn.click();
-        assertThat(page.locator("#grid-title")).hasText("git:cell-logic / Commits");
-        assertThat(locationInput).hasValue("ds://ui-test-cell/git:cell-logic/Commits");
+        assertThat(page.locator("#grid-title")).hasText("git:code / Commits");
+        assertThat(locationInput).hasValue("ds://ui-test-cell/git:code/Commits");
         assertThat(forwardBtn).isEnabled();
 
         backBtn.click();
@@ -2340,14 +2341,14 @@ class WebUiPlaywrightTest {
         assertThat(locationInput).hasValue("ds://ui-test-cell/inventory/Inventory");
 
         forwardBtn.click();
-        assertThat(page.locator("#grid-title")).hasText("git:cell-logic / Commits");
-        assertThat(locationInput).hasValue("ds://ui-test-cell/git:cell-logic/Commits");
+        assertThat(page.locator("#grid-title")).hasText("git:code / Commits");
+        assertThat(locationInput).hasValue("ds://ui-test-cell/git:code/Commits");
 
         // 5. Pressing Escape in the location blank reverts unsaved URI edits
         locationInput.click();
         locationInput.fill("ds://ui-test-cell/unsaved-draft");
         locationInput.press("Escape");
-        assertThat(locationInput).hasValue("ds://ui-test-cell/git:cell-logic/Commits");
+        assertThat(locationInput).hasValue("ds://ui-test-cell/git:code/Commits");
 
         // 6. Invalid URI highlights the location bar and shows an error banner without changing view
         locationInput.fill("not-a-valid-uri");
@@ -2371,8 +2372,8 @@ class WebUiPlaywrightTest {
         locationInput.fill("ds://ui-test-cell/datasheets/default");
         locationInput.press("Enter");
         assertThat(page.locator("#datasheet-select")).hasValue("default");
-        assertThat(page.locator("#grid-title")).hasText("git:cell-logic / Commits");
-        assertThat(locationInput).hasValue("ds://ui-test-cell/git:cell-logic/Commits");
+        assertThat(page.locator("#grid-title")).hasText("git:code / Commits");
+        assertThat(locationInput).hasValue("ds://ui-test-cell/git:code/Commits");
 
         // 8. Scoped datasheet + resource ds:// URI switches datasheet AND opens the scoped system table
         locationInput.fill("ds://ui-test-cell/datasheets/ops-ws/cell:system/Datasheets");
@@ -2428,8 +2429,8 @@ class WebUiPlaywrightTest {
 
         assertThat(locationInput).hasValue("ds://ui-test-cell/resources/local-inv/Inventory");
 
-        page.locator("#git-nav .nav-item[data-nav-key=\"git:cell-logic:Branches\"]").click();
-        assertThat(locationInput).hasValue("ds://ui-test-cell/git:cell-logic/Branches");
+        page.locator("#git-nav .nav-item[data-nav-key=\"git:code:Branches\"]").click();
+        assertThat(locationInput).hasValue("ds://ui-test-cell/git:code/Branches");
 
         page.locator("#exposed-resources-nav .nav-item[data-resource-name=\"local-inv\"]").click();
         assertThat(page.locator("#exposed-resource-view")).isVisible();
@@ -2497,9 +2498,9 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#derive-modal")).isVisible();
         assertInlineWorkspacePanel("#derive-modal");
         // Click a sidebar item directly (proving sidebar is unobstructed by any modal backdrop)
-        page.locator("#git-nav .nav-item[data-nav-key=\"git:cell-logic:Source_Files\"]").click();
+        page.locator("#git-nav .nav-item[data-nav-key=\"git:ops-policies:Source_Files\"]").click();
         assertThat(page.locator("#derive-modal")).not().isVisible();
-        assertThat(page.locator("#grid-title")).hasText("git:cell-logic / Source_Files");
+        assertThat(page.locator("#grid-title")).hasText("git:ops-policies / Source_Files");
 
         // 4. Edit Git panel renders inside <main class="workspace">
         assertThat(page.locator("#edit-git-btn")).isVisible();
@@ -2651,12 +2652,12 @@ class WebUiPlaywrightTest {
             page.locator("#edit-ds-rename-btn").click();
             assertThat(page.locator("#grid-title")).hasText("ds:feed-v2 / Inventory");
 
-            // 5. Rename Git repo: cell-logic -> logic-v2
-            page.locator("#git-nav .nav-item[data-nav-key=\"git:cell-logic:Source_Files\"]").click();
+            // 5. Rename Git repo: ops-policies -> ops-v2
+            page.locator("#git-nav .nav-item[data-nav-key=\"git:ops-policies:Source_Files\"]").click();
             page.locator("#edit-git-btn").click();
-            page.locator("#edit-git-rename-input").fill("logic-v2");
+            page.locator("#edit-git-rename-input").fill("ops-v2");
             page.locator("#edit-git-rename-btn").click();
-            assertThat(page.locator("#grid-title")).hasText("git:logic-v2 / Source_Files");
+            assertThat(page.locator("#grid-title")).hasText("git:ops-v2 / Source_Files");
 
             // 6. Verify Datasheet Workspaces displays rename history
             page.locator("#manage-datasheet-btn").click();
@@ -2782,10 +2783,10 @@ class WebUiPlaywrightTest {
     void sidebarHierarchyExpandsContractsAndPersistsAcrossReload() {
         // 0. Top-level and nested sidebar section ordering and headings
         assertEquals(
-                List.of("datasources", "forms", "reports", "applications", "apis-sharing", "code", "hooks"),
+                List.of("datasources", "forms", "reports", "applications", "apis-sharing", "code"),
                 page.locator("#sidebar-tree > .nav-section").evaluateAll("els => els.map(el => el.dataset.sectionKey)"));
         assertEquals(
-                List.of("Datasources", "Forms", "Reports", "Applications", "APIs & Sharing", "Code", "Logic"),
+                List.of("Datasources", "Forms", "Reports", "Applications", "APIs & Sharing", "Code"),
                 page.locator("#sidebar-tree > .nav-section > .nav-section-header .nav-section-title")
                         .evaluateAll("els => els.map(el => el.textContent.trim())"));
         assertEquals(
@@ -2794,6 +2795,9 @@ class WebUiPlaywrightTest {
         assertEquals(
                 List.of("exposed", "endpoints"),
                 page.locator("#apis-sharing-nav > .nav-section").evaluateAll("els => els.map(el => el.dataset.sectionKey)"));
+        assertEquals(
+                List.of("code-components", "hooks"),
+                page.locator("#code-section-nav > .nav-section").evaluateAll("els => els.map(el => el.dataset.sectionKey)"));
         assertThat(page.locator("#system-section .nav-section-title")).hasText("System");
         assertThat(page.locator("#system-section .nav-section-toggle")).hasAttribute("aria-expanded", "false");
         assertThat(page.locator("#system-nav")).not().isVisible();
@@ -3996,7 +4000,7 @@ class WebUiPlaywrightTest {
         assertThat(priceGuardItem).hasClass(Pattern.compile(".*\\bactive\\b.*"));
         assertThat(page.locator("#hook-detail-view")).isVisible();
         assertThat(page.locator("#grid-container")).not().isVisible();
-        assertThat(page.locator("#grid-title")).hasText("Logic · PriceGuardPlugin");
+        assertThat(page.locator("#grid-title")).hasText("Code · PriceGuardPlugin");
         assertThat(page.locator("#ds-location-input")).hasValue("ds://ui-test-cell/logic/hook-price-guard");
 
         assertThat(page.locator("#hook-detail-name")).hasText("PriceGuardPlugin");
@@ -4005,13 +4009,14 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#hook-detail-datasource")).hasText("inventory");
         assertThat(page.locator("#hook-detail-table")).hasText("Inventory");
         assertThat(page.locator("#hook-detail-column")).hasText("price");
-        assertThat(page.locator("#hook-detail-class")).hasText("org.reldb.datasheet.plugins.PriceGuardPlugin");
-        assertThat(page.locator("#hook-detail-git-repo")).hasText("git:cell-logic");
-        assertThat(page.locator("#hook-detail-git-commit")).not().hasText("");
+        assertThat(page.locator("#hook-detail-class")).hasText("org.reldb.datasheet.workspace.hooks.PriceGuardPlugin");
+        assertThat(page.locator("#hook-detail-git-repo")).hasText("code/java/src/main/java/org/reldb/datasheet/workspace/hooks/PriceGuardPlugin.java");
+        assertThat(page.locator("#hook-detail-git-commit")).hasText("Live (auto-reload)");
         assertThat(page.locator("#hook-detail-uri")).hasText("ds://ui-test-cell/logic/hook-price-guard");
         assertThat(page.locator("#hook-detail-badges")).containsText("jvm-inprocess");
         assertThat(page.locator("#hook-detail-badges")).containsText("Column");
         assertThat(page.locator("#hook-detail-badges")).containsText("Loaded");
+        assertThat(page.locator("#open-hook-git-btn")).not().isVisible();
 
         // 3. Opening Runtimes workspace panel hides #hook-detail-view; closing restores it
         page.locator("#logic-runtime-btn").click();
@@ -4027,15 +4032,23 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#hook-detail-view")).not().isVisible();
         page.locator("#loc-back-btn").click();
         assertThat(page.locator("#hook-detail-view")).isVisible();
-        assertThat(page.locator("#grid-title")).hasText("Logic · PriceGuardPlugin");
+        assertThat(page.locator("#grid-title")).hasText("Code · PriceGuardPlugin");
 
-        // 5. Browse Git opens Source_Files; collapsing Logic and navigating via location bar expands it
-        page.locator("#open-hook-git-btn").click();
-        assertThat(page.locator("#grid-title")).hasText("git:cell-logic / Source_Files");
-        Locator logicSectionToggle = page.locator(".nav-section-toggle[data-section-key=\"hooks\"]");
-        logicSectionToggle.click();
-        assertThat(logicSectionToggle).hasAttribute("aria-expanded", "false");
+        // 5. Edit Code opens live PriceGuardPlugin.java in Code Workbench; collapsing Code and Hooks and navigating via location bar expands both
+        page.locator("#open-hook-code-btn").click();
+        assertThat(page.locator("#code-workbench-panel")).isVisible();
+        assertThat(page.locator("#code-wb-file-path")).hasText("java/src/main/java/org/reldb/datasheet/workspace/hooks/PriceGuardPlugin.java");
+        page.locator("#code-wb-close-btn").click();
+
+        page.locator("#git-nav .nav-item[data-nav-key=\"git:code:Source_Files\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("git:code / Source_Files");
+        Locator hooksSectionToggle = page.locator(".nav-section-toggle[data-section-key=\"hooks\"]");
+        Locator codeSectionToggle = page.locator(".nav-section-toggle[data-section-key=\"code\"]");
+        hooksSectionToggle.click();
+        assertThat(hooksSectionToggle).hasAttribute("aria-expanded", "false");
         assertThat(hooksList).not().isVisible();
+        codeSectionToggle.click();
+        assertThat(codeSectionToggle).hasAttribute("aria-expanded", "false");
 
         Response navLastViewResp = page.waitForResponse(
                 r -> r.url().contains("/last-view") && "PUT".equals(r.request().method()),
@@ -4044,15 +4057,16 @@ class WebUiPlaywrightTest {
                     page.locator("#ds-location-go-btn").click();
                 });
         assertEquals(200, navLastViewResp.status());
-        assertThat(logicSectionToggle).hasAttribute("aria-expanded", "true");
+        assertThat(codeSectionToggle).hasAttribute("aria-expanded", "true");
+        assertThat(hooksSectionToggle).hasAttribute("aria-expanded", "true");
         assertThat(hooksList).isVisible();
         assertThat(page.locator("#hook-detail-view")).isVisible();
-        assertThat(page.locator("#grid-title")).hasText("Logic · PriceGuardPlugin");
+        assertThat(page.locator("#grid-title")).hasText("Code · PriceGuardPlugin");
 
         // 6. Reload restores #hook-detail-view via /last-view persistence
         page.reload();
         assertThat(page.locator("#hook-detail-view")).isVisible();
-        assertThat(page.locator("#grid-title")).hasText("Logic · PriceGuardPlugin");
+        assertThat(page.locator("#grid-title")).hasText("Code · PriceGuardPlugin");
         assertThat(page.locator("#hook-detail-name")).hasText("PriceGuardPlugin");
         assertThat(hooksList.locator(".nav-item[data-hook-id=\"hook-price-guard\"]"))
                 .hasClass(Pattern.compile(".*\\bactive\\b.*"));
@@ -4064,7 +4078,7 @@ class WebUiPlaywrightTest {
                 "datasourceId", "inventory",
                 "tableName", "Orders",
                 "pluginName", "InventoryQuotePlugin",
-                "className", "org.reldb.datasheet.plugins.InventoryQuotePlugin",
+                "className", "org.reldb.datasheet.workspace.endpoints.InventoryQuotePlugin",
                 "runtime", "jvm-inprocess"
         ));
         try (HttpClient http = HttpClient.newHttpClient()) {

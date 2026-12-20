@@ -403,7 +403,7 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
             Class<T> responseType,
             BiFunction<Integer, String, T> errorFactory,
             boolean rejectOnHttpError) {
-        boolean isLiveWorkspace = (gitCommitHash == null || gitCommitHash.isBlank())
+        boolean isLiveWorkspace = !isPinnedCommit(gitCommitHash)
                 && (gitRepo == null || gitRepo.isBlank() || "code".equalsIgnoreCase(gitRepo.trim()));
         if (isLiveWorkspace && !workerPool.hasWorkers(runtime)) {
             LocalWorkerManager lwm = this.localWorkerManager;
@@ -451,12 +451,19 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
         }
     }
 
+    private static boolean isPinnedCommit(String gitCommitHash) {
+        return gitCommitHash != null
+                && !gitCommitHash.isBlank()
+                && !"live".equalsIgnoreCase(gitCommitHash.trim());
+    }
+
     private String ensureArtifactPrepared(
             String workerBaseUrl,
             String runtime,
             String gitRepo,
             String gitCommitHash) {
-        boolean isLiveWorkspace = (gitCommitHash == null || gitCommitHash.isBlank())
+        boolean hasPinnedCommit = isPinnedCommit(gitCommitHash);
+        boolean isLiveWorkspace = !hasPinnedCommit
                 && (gitRepo == null || gitRepo.isBlank() || "code".equalsIgnoreCase(gitRepo.trim()));
         if (isLiveWorkspace) {
             CodeWorkspaceManager cwm = this.codeWorkspaceManager;
@@ -470,11 +477,14 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
             }
             return null;
         }
-        if (artifactService == null || gitRepo == null || gitRepo.isBlank()) {
+        String effectiveRepo = (gitRepo == null || gitRepo.isBlank())
+                ? (hasPinnedCommit ? "code" : null)
+                : gitRepo.trim();
+        if (artifactService == null || effectiveRepo == null) {
             return null;
         }
         Optional<GitArtifactService.BuiltArtifact> artifactOpt =
-                artifactService.resolveIfPinned(gitRepo, gitCommitHash, runtime);
+                artifactService.resolveIfPinned(effectiveRepo, hasPinnedCommit ? gitCommitHash : null, runtime);
         if (artifactOpt.isEmpty()) {
             return null;
         }
@@ -526,10 +536,16 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
         }
         try {
             Map<String, String> filesMap = new LinkedHashMap<>();
-            for (Path p : artifact.artifactPaths()) {
+            List<Path> paths = artifact.artifactPaths();
+            List<String> relNames = artifact.fileNames();
+            for (int i = 0; i < paths.size(); i++) {
+                Path p = paths.get(i);
                 if (Files.isRegularFile(p)) {
                     byte[] bytes = Files.readAllBytes(p);
-                    filesMap.put(p.getFileName().toString(), Base64.getEncoder().encodeToString(bytes));
+                    String key = (relNames != null && i < relNames.size() && relNames.get(i) != null && !relNames.get(i).isBlank())
+                            ? relNames.get(i).replace('\\', '/')
+                            : p.getFileName().toString();
+                    filesMap.put(key, Base64.getEncoder().encodeToString(bytes));
                 }
             }
             if (filesMap.isEmpty()) {

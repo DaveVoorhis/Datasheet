@@ -117,7 +117,7 @@ class DsResourceSharingTest {
             HttpResponse<String> missingTable = get(http, baseA + "/api/v1/resources/inventory-feed/tables/SecretTable/schema");
             assertEquals(404, missingTable.statusCode(), missingTable.body());
 
-            // 3. Expose rest:mock-crm and git:cell-logic on cell-a
+            // 3. Expose rest:mock-crm and git:code on cell-a
             HttpResponse<String> exposeRest = postJson(http, baseA + "/api/v1/resources", Map.of(
                     "datasourceId", "rest:mock-crm",
                     "resourceName", "crm-orders",
@@ -127,7 +127,7 @@ class DsResourceSharingTest {
                     JsonSupport.MAPPER.readTree(exposeRest.body()).get("resourceUri").asText());
 
             HttpResponse<String> exposeGit = postJson(http, baseA + "/api/v1/resources", Map.of(
-                    "datasourceId", "git:cell-logic",
+                    "datasourceId", "git:code",
                     "resourceName", "logic-repo"));
             assertEquals(201, exposeGit.statusCode(), exposeGit.body());
             assertEquals("ds://cell-a/resources/logic-repo",
@@ -271,6 +271,23 @@ class DsResourceSharingTest {
             String insertedId = JsonSupport.MAPPER.readTree(inserted.body()).path("row").path("id").asText();
             assertFalse(insertedId.isBlank());
 
+            // Install PriceGuardPlugin into blank consumer cell-b's code/ workspace before registering local hook
+            String pgSource;
+            try (var in = DsResourceSharingTest.class.getResourceAsStream(
+                    "/demo-code/java/src/main/java/org/reldb/datasheet/workspace/hooks/PriceGuardPlugin.java")) {
+                assertNotNull(in);
+                pgSource = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            }
+            HttpResponse<String> putPg = http.send(
+                    HttpRequest.newBuilder(URI.create(baseB + "/api/v1/code/files/java/src/main/java/org/reldb/datasheet/workspace/hooks/PriceGuardPlugin.java"))
+                            .header("Content-Type", "application/json")
+                            .PUT(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(Map.of(
+                                    "content", pgSource,
+                                    "autoBuild", true))))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, putPg.statusCode(), putPg.body());
+
             // Register a local hook on cell-b targeting "ds:inventory-feed"
             // to prove consumer Cell hooks also guard ds: mutations (and appear in schema attachedPlugins)
             PluginHook consumerHook = new PluginHook(
@@ -279,7 +296,7 @@ class DsResourceSharingTest {
                     "Inventory",
                     "price",
                     "PriceGuardPlugin",
-                    "org.reldb.datasheet.plugins.PriceGuardPlugin",
+                    "org.reldb.datasheet.workspace.hooks.PriceGuardPlugin",
                     null,
                     null,
                     "IN_PROCESS");
@@ -327,22 +344,24 @@ class DsResourceSharingTest {
                     baseB + "/api/v1/ds/remote-logic/tables/" + GitGridSchemas.TABLE_SOURCE_FILES + "/rows");
             assertEquals(200, gitRowsRes.statusCode(), gitRowsRes.body());
             assertTrue(gitRowsRes.body().contains("PriceGuardPlugin.java"));
+            assertTrue(gitRowsRes.body().contains("endpoints.json"));
 
             // PeerCellClient direct ds://<cell>/resources/... routing
             CellRegistry adHocRegistry = new CellRegistry();
             adHocRegistry.register("cell-a", baseA);
-            PeerCellClient peerClient = new PeerCellClient(adHocRegistry, "test-client", null);
-            CellResponse peerRows = peerClient.callEndpoint("GET", "ds://cell-a/resources/inventory-feed/Inventory", Map.of(), null, null);
-            assertTrue(peerRows.success(), "Expected PeerCellClient resource GET to succeed: " + peerRows.error());
-            assertNotNull(peerRows.body());
+            try (PeerCellClient peerClient = new PeerCellClient(adHocRegistry, "test-client", null)) {
+                CellResponse peerRows = peerClient.callEndpoint("GET", "ds://cell-a/resources/inventory-feed/Inventory", Map.of(), null, null);
+                assertTrue(peerRows.success(), "Expected PeerCellClient resource GET to succeed: " + peerRows.error());
+                assertNotNull(peerRows.body());
 
-            CellResponse peerQuery = peerClient.callEndpoint(
-                    "POST",
-                    "ds://cell-a/resources/inventory-feed/query",
-                    Map.of(),
-                    Map.of("sql", "SELECT COUNT(*) AS cnt FROM Inventory"),
-                    null);
-            assertTrue(peerQuery.success(), "Expected PeerCellClient resource query to succeed: " + peerQuery.error());
+                CellResponse peerQuery = peerClient.callEndpoint(
+                        "POST",
+                        "ds://cell-a/resources/inventory-feed/query",
+                        Map.of(),
+                        Map.of("sql", "SELECT COUNT(*) AS cnt FROM Inventory"),
+                        null);
+                assertTrue(peerQuery.success(), "Expected PeerCellClient resource query to succeed: " + peerQuery.error());
+            }
 
             // Producer switches inventory-feed to readOnly -> consumer refreshes & sees readOnly=true, writes blocked (403)
             HttpResponse<String> makeRo = patchJson(http, baseA + "/api/v1/resources/inventory-feed",

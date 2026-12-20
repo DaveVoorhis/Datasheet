@@ -343,15 +343,6 @@ export const els = {
     linkFileBtn: document.getElementById("link-file-btn"),
     deriveDsBtn: document.getElementById("derive-ds-btn"),
     exposeResourceBtn: document.getElementById("expose-resource-btn"),
-    codeModal: document.getElementById("code-modal"),
-    modalFilePath: document.getElementById("modal-file-path"),
-    modalCodeEditor: document.getElementById("modal-code-editor"),
-    modalCodeEditorToolbar: document.getElementById("modal-code-editor-toolbar"),
-    modalCodeEditorHost: document.getElementById("modal-code-editor-host"),
-    modalFooter: document.getElementById("modal-footer"),
-    modalCommitMsg: document.getElementById("modal-commit-msg"),
-    modalClose: document.getElementById("modal-close"),
-    modalCommitBtn: document.getElementById("modal-commit-btn"),
     // SQL Connect / Edit Modal
     sqlModal: document.getElementById("sql-modal"),
     sqlModalTitle: document.getElementById("sql-modal-title"),
@@ -578,6 +569,7 @@ export const els = {
     schemaLkpCodeWrap: document.getElementById("schema-lkp-code-wrap"),
     schemaLkpPlugin: document.getElementById("schema-lkp-plugin"),
     schemaLkpPluginsList: document.getElementById("schema-lkp-plugins-list"),
+    schemaLkpEditCodeBtn: document.getElementById("schema-lkp-edit-code-btn"),
     schemaLkpRuntime: document.getElementById("schema-lkp-runtime"),
     schemaLkpGitRepo: document.getElementById("schema-lkp-git-repo"),
     schemaLkpGitRef: document.getElementById("schema-lkp-git-ref"),
@@ -995,6 +987,8 @@ export const els = {
     codeWbDirtyDot: document.getElementById("code-wb-dirty-dot"),
     codeWbFilePath: document.getElementById("code-wb-file-path"),
     codeWbFileLang: document.getElementById("code-wb-file-lang"),
+    codeWbFileCommitMsg: document.getElementById("code-wb-file-commit-msg"),
+    codeWbRunSqlBtn: document.getElementById("code-wb-run-sql-btn"),
     codeWbSaveBtn: document.getElementById("code-wb-save-btn"),
     codeWbDeleteBtn: document.getElementById("code-wb-delete-btn"),
     codeWbConflictBanner: document.getElementById("code-wb-conflict-banner"),
@@ -1010,7 +1004,7 @@ export const els = {
 
 export function getWorkspacePanels() {
     return [
-        els.codeModal, els.sqlModal, els.tableModal,
+        els.sqlModal, els.tableModal,
         els.restModal, els.exposeModal, els.dsModal,
         els.datasheetModal, els.deriveModal, els.schemaModal,
         els.editRestModal, els.editDsModal, els.progModal, els.fileModal, els.editGitModal,

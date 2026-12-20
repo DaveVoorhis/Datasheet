@@ -76,23 +76,23 @@ class RestEndpointUnitTest {
                 new EndpointDefinition(
                         "ep-list", "GET", "/catalog/products", EndpointDefinition.HandlerKind.TABLE_RESOURCE,
                         null, "inventory", "Products", null, Map.of("limit", 25),
-                        "cell-logic", "abc1234", "jvm-inprocess", "List products",
+                        "code", "abc1234", "jvm-inprocess", "List products",
                         null, null, true, true),
                 new EndpointDefinition(
                         "ep-create", "POST", "/catalog/products", EndpointDefinition.HandlerKind.TABLE_RESOURCE,
                         null, "inventory", "Products", null, Map.of(),
-                        "cell-logic", "abc1234", "jvm-inprocess", "Create product",
+                        "code", "abc1234", "jvm-inprocess", "Create product",
                         Map.of("type", "object", "properties", Map.of("name", Map.of("type", "string"))),
                         null, true, true),
                 new EndpointDefinition(
                         "ep-patch", "PATCH", "/catalog/products/:id", EndpointDefinition.HandlerKind.TABLE_RESOURCE,
                         null, "inventory", "Products", null, Map.of(),
-                        "cell-logic", "abc1234", "jvm-inprocess", "Patch product",
+                        "code", "abc1234", "jvm-inprocess", "Patch product",
                         null, null, true, true),
                 new EndpointDefinition(
                         "ep-delete", "DELETE", "/catalog/products/:id", EndpointDefinition.HandlerKind.TABLE_RESOURCE,
                         null, "inventory", "Products", null, Map.of(),
-                        "cell-logic", "abc1234", "jvm-inprocess", "Delete product",
+                        "code", "abc1234", "jvm-inprocess", "Delete product",
                         null, null, true, true),
                 new EndpointDefinition(
                         "ep-disabled", "GET", "/hidden", EndpointDefinition.HandlerKind.SQL,

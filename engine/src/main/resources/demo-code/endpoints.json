@@ -1,0 +1,85 @@
+{
+  "endpoints": [
+    {
+      "endpointId": "ep-get-quote",
+      "method": "GET",
+      "pathTemplate": "/quotes/:sku",
+      "handlerKind": "PLUGIN",
+      "pluginName": "InventoryQuotePlugin",
+      "datasourceId": "inventory",
+      "defaultParams": { "qty": "1", "discount": "0" },
+      "description": "Compute itemized quote for a SKU using InventoryQuotePlugin"
+    },
+    {
+      "endpointId": "ep-patch-quote-price",
+      "method": "PATCH",
+      "pathTemplate": "/quotes/:sku/price",
+      "handlerKind": "PLUGIN",
+      "pluginName": "InventoryQuotePlugin",
+      "datasourceId": "inventory",
+      "description": "Update SKU price through hook-guarded CellContext.updateRow",
+      "requestSchema": {
+        "type": "object",
+        "required": ["price"],
+        "properties": {
+          "price": { "type": "number" }
+        }
+      }
+    },
+    {
+      "endpointId": "ep-low-stock",
+      "method": "GET",
+      "pathTemplate": "/inventory/low-stock",
+      "handlerKind": "SQL",
+      "datasourceId": "inventory",
+      "sqlTemplate": "SELECT id, sku, name, category, price, stock, status FROM Inventory WHERE stock <= :threshold ORDER BY stock ASC",
+      "defaultParams": { "threshold": 50 },
+      "description": "Declarative SQL endpoint returning items with stock <= :threshold"
+    },
+    {
+      "endpointId": "ep-inventory-list",
+      "method": "GET",
+      "pathTemplate": "/inventory/items",
+      "handlerKind": "TABLE_RESOURCE",
+      "datasourceId": "inventory",
+      "tableName": "Inventory",
+      "description": "List Inventory rows as a REST collection"
+    },
+    {
+      "endpointId": "ep-inventory-get",
+      "method": "GET",
+      "pathTemplate": "/inventory/items/:id",
+      "handlerKind": "TABLE_RESOURCE",
+      "datasourceId": "inventory",
+      "tableName": "Inventory",
+      "description": "Fetch a single Inventory row by primary key"
+    },
+    {
+      "endpointId": "ep-inventory-create",
+      "method": "POST",
+      "pathTemplate": "/inventory/items",
+      "handlerKind": "TABLE_RESOURCE",
+      "datasourceId": "inventory",
+      "tableName": "Inventory",
+      "description": "Create an Inventory item through hook-guarded INSERT"
+    },
+    {
+      "endpointId": "ep-inventory-put",
+      "method": "PUT",
+      "pathTemplate": "/inventory/items/:id",
+      "handlerKind": "TABLE_RESOURCE",
+      "datasourceId": "inventory",
+      "tableName": "Inventory",
+      "description": "Update an Inventory item through hook-guarded PUT"
+    },
+    {
+      "endpointId": "ep-inventory-delete",
+      "method": "DELETE",
+      "pathTemplate": "/inventory/items/:id",
+      "handlerKind": "TABLE_RESOURCE",
+      "datasourceId": "inventory",
+      "tableName": "Inventory",
+      "description": "Delete an Inventory item through hook-guarded DELETE"
+    }
+  ]
+}

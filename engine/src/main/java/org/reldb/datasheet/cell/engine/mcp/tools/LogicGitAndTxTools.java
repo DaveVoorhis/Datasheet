@@ -60,10 +60,10 @@ public class LogicGitAndTxTools implements McpToolModule {
         registrar.accept(new ToolSpec(
                 "git_file",
                 "Git-as-a-Database File Operations",
-                "List, read, or commit files in a Cell Git repository (e.g. 'cell-logic'). Committing 'endpoints.json' automatically hot-reloads hosted REST endpoints.",
+                "List, read, or commit files in a Cell Git repository (e.g. 'code' or 'ops-policies'). Committing 'endpoints.json' automatically hot-reloads hosted REST endpoints.",
                 schema(Map.of(
                         "action", enumProp("Operation to perform", List.of("list", "read", "commit")),
-                        "repo", prop("string", "Git repository name (default: 'cell-logic')"),
+                        "repo", prop("string", "Git repository name (default: 'code')"),
                         "path", prop("string", "Relative file path in the repo (required for read/commit)"),
                         "content", prop("string", "File contents to write and commit (required for commit)"),
                         "message", prop("string", "Optional commit message"),
@@ -79,7 +79,7 @@ public class LogicGitAndTxTools implements McpToolModule {
                 "Build Git Plugin Artifact",
                 "Compile .java sources or extract .jar/.py/.js plugin artifacts from an exact Git commit hash and optionally load them into the target runtime/workers.",
                 schema(Map.of(
-                        "repo", prop("string", "Git repository name (default: 'cell-logic')"),
+                        "repo", prop("string", "Git repository name (default: 'code')"),
                         "commitHash", prop("string", "Git commit hash or ref (default: 'HEAD')"),
                         "runtime", prop("string", "Target runtime: jvm-inprocess, jvm-container, python, or js"),
                         "load", prop("boolean", "Immediately load/push the built artifact into the target runtime (default: true)")
@@ -226,7 +226,7 @@ public class LogicGitAndTxTools implements McpToolModule {
     private Map<String, Object> handleGitFile(JsonNode args) throws Exception {
         String action = requireText(args, "action").toLowerCase(Locale.ROOT);
         String rawRepo = optText(args, "repo");
-        String repo = (rawRepo == null) ? "cell-logic" : rawRepo;
+        String repo = (rawRepo == null) ? "code" : rawRepo;
         switch (action) {
             case "list" -> {
                 ctx.requireTablePermission("git:" + repo, "files", "read");
@@ -253,7 +253,13 @@ public class LogicGitAndTxTools implements McpToolModule {
                 out.put("repo", repo);
                 out.put("path", path);
                 out.put("commitHash", commitHash);
-                if (GitEndpointManifestLoader.isManifestPath(path)) {
+                if ("code".equalsIgnoreCase(repo) && ctx.getCodeWorkspaceManager() != null) {
+                    int reloaded = ctx.getCodeWorkspaceManager().syncAfterExternalGitCommit(path);
+                    if (GitEndpointManifestLoader.isManifestPath(path)) {
+                        out.put("endpointsReloaded", reloaded);
+                        ctx.getDatasheetManager().persistActive();
+                    }
+                } else if (GitEndpointManifestLoader.isManifestPath(path)) {
                     out.put("endpointsReloaded", ctx.getManifestLoader().reloadRepo(repo));
                     ctx.getDatasheetManager().persistActive();
                 }
@@ -270,7 +276,7 @@ public class LogicGitAndTxTools implements McpToolModule {
             throw new IllegalStateException("GitArtifactService is not configured on this Cell");
         }
         String rawRepo = optText(args, "repo");
-        String repo = rawRepo == null ? "cell-logic" : rawRepo;
+        String repo = rawRepo == null ? "code" : rawRepo;
         String commitHash = optText(args, "commitHash");
         String runtime = optText(args, "runtime");
         boolean load = !args.has("load") || args.path("load").asBoolean(true);

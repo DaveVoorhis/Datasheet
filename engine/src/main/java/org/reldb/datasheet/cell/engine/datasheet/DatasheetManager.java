@@ -182,6 +182,14 @@ public class DatasheetManager {
                                 seeded, manifest.id());
                     }
                 }
+                if (codeWorkspaceManager != null && codeWorkspaceManager.getActiveCodeDir() != null) {
+                    Path codeDir = codeWorkspaceManager.getActiveCodeDir();
+                    Path quoteFile = codeDir.resolve("java/src/main/java/org/reldb/datasheet/workspace/endpoints/InventoryQuotePlugin.java");
+                    Path fxFile = codeDir.resolve("java/src/main/java/org/reldb/datasheet/workspace/datasources/FxRatesDatasourcePlugin.java");
+                    if (!Files.exists(quoteFile) && !Files.exists(fxFile)) {
+                        DemoBootstrapper.seedDemoCodeWorkspace(codeWorkspaceManager);
+                    }
+                }
                 if (changed) {
                     persistActive();
                 }
@@ -196,6 +204,11 @@ public class DatasheetManager {
         applyDatasheetPaths(defaultDir);
 
         if (config.bootstrapDemo()) {
+            if (codeWorkspaceManager != null) {
+                codeWorkspaceManager.activateWorkspace(DEFAULT_DATASHEET_ID, resolveActiveCodeDir(defaultDir), null);
+                registerCanonicalCodeGitRepo();
+                DemoBootstrapper.seedDemoCodeWorkspace(codeWorkspaceManager);
+            }
             reportProgress(progressReporter, "Creating demo databases and repositories…");
             DemoBootstrapper.bootstrap(new DemoBootstrapper.BootstrapContext(
                     defaultDir,
@@ -225,8 +238,6 @@ public class DatasheetManager {
             this.activeCodeDir = null;
             this.activeCreatedAt = Instant.now().toString();
             if (codeWorkspaceManager != null) {
-                codeWorkspaceManager.activateWorkspace(DEFAULT_DATASHEET_ID, resolveActiveCodeDir(defaultDir), null);
-                DemoBootstrapper.seedDemoCodeWorkspace(codeWorkspaceManager);
                 refreshWorkspaceSchemaStubs();
             }
             persistActive();
@@ -239,9 +250,12 @@ public class DatasheetManager {
             this.activeDefaultDatasourceId = null;
             this.activeCodeDir = null;
             this.activeCreatedAt = Instant.now().toString();
-            manifestLoader.loadAllRepos();
             if (codeWorkspaceManager != null) {
                 codeWorkspaceManager.activateWorkspace(DEFAULT_DATASHEET_ID, resolveActiveCodeDir(defaultDir), null);
+                registerCanonicalCodeGitRepo();
+            }
+            manifestLoader.loadAllRepos();
+            if (codeWorkspaceManager != null) {
                 refreshWorkspaceSchemaStubs();
             }
             persistActive();
@@ -280,6 +294,18 @@ public class DatasheetManager {
             throw new IllegalArgumentException("Invalid custom codeDir: " + codeDirSpec);
         }
         return resolved;
+    }
+
+    private void registerCanonicalCodeGitRepo() {
+        if (codeWorkspaceManager == null || codeWorkspaceManager.getActiveCodeDir() == null) {
+            return;
+        }
+        try {
+            gitManager.registerOrInitRepo(CodeWorkspaceManager.CODE_ENDPOINT_SOURCE_KEY, codeWorkspaceManager.getActiveCodeDir());
+        } catch (Exception e) {
+            log.warn("Failed registering canonical 'code' Git repository at {}: {}",
+                    codeWorkspaceManager.getActiveCodeDir(), e.getMessage());
+        }
     }
 
     private Path resolveActiveCodeDir(Path dsDir) {
@@ -594,6 +620,7 @@ public class DatasheetManager {
                 this.activeCodeDir = cleanCodeDir;
                 if (codeWorkspaceManager != null) {
                     codeWorkspaceManager.activateWorkspace(activeId, nextDir, cleanCodeDir);
+                    registerCanonicalCodeGitRepo();
                     refreshWorkspaceSchemaStubs();
                 }
             }
@@ -677,6 +704,7 @@ public class DatasheetManager {
     private DatasheetManifest captureActiveManifest() {
         Path dsDir = dataDirFor(activeId);
         List<DatasheetManifest.GitRepoSpec> repos = gitManager.listRepoEntries().entrySet().stream()
+                .filter(e -> !CodeWorkspaceManager.CODE_ENDPOINT_SOURCE_KEY.equalsIgnoreCase(e.getKey()))
                 .sorted(Map.Entry.comparingByKey(String.CASE_INSENSITIVE_ORDER))
                 .map(e -> {
                     Path abs = e.getValue().toAbsolutePath().normalize();
@@ -833,11 +861,23 @@ public class DatasheetManager {
 
         Path cellBaseDir = config.dataDir().toAbsolutePath().normalize();
         for (DatasheetManifest.GitRepoSpec repo : manifest.gitRepos()) {
+            if (CodeWorkspaceManager.CODE_ENDPOINT_SOURCE_KEY.equalsIgnoreCase(repo.name())) {
+                continue;
+            }
             try {
                 Path repoPath = resolveSafeGitRepoPath(repo, dsDir, cellBaseDir);
                 gitManager.registerOrInitRepo(repo.name(), repoPath);
             } catch (Exception e) {
                 log.warn("Failed restoring Git repo '{}' in datasheet '{}': {}", repo.name(), manifest.id(), e.getMessage());
+            }
+        }
+
+        if (codeWorkspaceManager != null) {
+            try {
+                codeWorkspaceManager.activateWorkspace(manifest.id(), resolveCodeDir(dsDir, manifest.codeDir()), manifest.codeDir());
+                registerCanonicalCodeGitRepo();
+            } catch (Exception e) {
+                log.warn("Failed activating code workspace for datasheet '{}': {}", manifest.id(), e.getMessage());
             }
         }
 
@@ -973,12 +1013,7 @@ public class DatasheetManager {
             }
         }
         if (codeWorkspaceManager != null) {
-            try {
-                codeWorkspaceManager.activateWorkspace(manifest.id(), resolveCodeDir(dsDir, manifest.codeDir()), manifest.codeDir());
-                refreshWorkspaceSchemaStubs();
-            } catch (Exception e) {
-                log.warn("Failed activating code workspace for datasheet '{}': {}", manifest.id(), e.getMessage());
-            }
+            refreshWorkspaceSchemaStubs();
         }
     }
 
@@ -1095,6 +1130,10 @@ public class DatasheetManager {
                     try {
                         Path destSub = "code".equals(sub) ? resolveActiveCodeDir(activeDir) : activeDir.resolve(sub);
                         copyDirectoryMerging(srcSub, destSub, overwrite);
+                        if ("code".equals(sub) && codeWorkspaceManager != null) {
+                            codeWorkspaceManager.build("all", false);
+                            registerCanonicalCodeGitRepo();
+                        }
                     } catch (IOException e) {
                         throw new IllegalStateException(
                                 "Failed copying bundle '" + sub + "' assets into active workspace: " + e.getMessage(), e);
@@ -1135,6 +1174,9 @@ public class DatasheetManager {
                 .map(r -> r.toLowerCase(Locale.ROOT))
                 .collect(java.util.stream.Collectors.toSet());
         for (DatasheetManifest.GitRepoSpec repo : incoming.gitRepos()) {
+            if (CodeWorkspaceManager.CODE_ENDPOINT_SOURCE_KEY.equalsIgnoreCase(repo.name())) {
+                continue;
+            }
             if (!overwrite && existingRepos.contains(repo.name().toLowerCase(Locale.ROOT))) {
                 continue;
             }
@@ -1443,6 +1485,9 @@ public class DatasheetManager {
                         .filter(r -> r.equalsIgnoreCase(bareOld))
                         .findFirst()
                         .orElseThrow(() -> new IllegalArgumentException("Unknown Git repository: " + oldId));
+                if (CodeWorkspaceManager.CODE_ENDPOINT_SOURCE_KEY.equalsIgnoreCase(actualOld)) {
+                    throw new IllegalArgumentException("Cannot rename the canonical 'code' repository");
+                }
                 if (actualOld.equals(cleanNew)) {
                     return Map.of(
                             "status", "unchanged",
@@ -1834,6 +1879,10 @@ public class DatasheetManager {
         if (Files.isDirectory(srcCodeDir)) {
             try {
                 copyCodeDirectoryFiltered(srcCodeDir, targetCodeDir);
+                Path srcGit = srcCodeDir.resolve(".git");
+                if (Files.isDirectory(srcGit)) {
+                    copyDirectoryRecursively(srcGit, targetCodeDir.resolve(".git"));
+                }
             } catch (IOException e) {
                 throw new IllegalStateException("Failed cloning code workspace: " + e.getMessage(), e);
             }

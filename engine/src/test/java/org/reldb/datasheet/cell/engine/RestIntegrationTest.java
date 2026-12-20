@@ -275,8 +275,8 @@ class RestIntegrationTest {
                                       "tableName": "Products",
                                       "columnName": "price",
                                       "pluginName": "PriceGuardPlugin",
-                                      "className": "org.reldb.datasheet.plugins.PriceGuardPlugin",
-                                      "gitRepo": "cell-logic",
+                                      "className": "org.reldb.datasheet.workspace.hooks.PriceGuardPlugin",
+                                      "gitRepo": "code",
                                       "gitCommitHash": "HEAD",
                                       "runtime": "jvm-inprocess"
                                     }
@@ -422,7 +422,7 @@ class RestIntegrationTest {
                     "content", updatedManifest,
                     "message", "Add /inventory/categories SQL endpoint");
             HttpResponse<String> gitCommitRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/logic/repos/cell-logic/files/endpoints.json"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/logic/repos/code/files/endpoints.json"))
                             .header("Content-Type", "application/json")
                             .PUT(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(gitPutBody)))
                             .build(),

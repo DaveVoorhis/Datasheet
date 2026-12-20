@@ -99,14 +99,29 @@ class CodeWorkbenchPlaywrightTest {
 
     @Test
     void opensCodeMirrorWorkbenchShowsDiagnosticsSwitchesThemeScaffoldsAndCommits() {
-        // 1. Sidebar Code section & seeded components (no built-in sample plugins leaked)
+        // 1. Unified Code sidebar section (no top-level Logic section) & seeded live workspace components
         assertThat(page.locator("#code-status-pill")).hasText("OK");
+        List<String> topLevelTitles = page.locator(".sidebar-tree > .nav-section > .nav-section-header .nav-section-title").allInnerTexts();
+        assertFalse(topLevelTitles.stream().anyMatch(t -> t.trim().equalsIgnoreCase("Logic")),
+                "Expected separate top-level Logic section to be removed, found: " + topLevelTitles);
+        Locator codeSection = page.locator(".nav-section[data-section-key=\"code\"]");
+        assertThat(codeSection.locator("#code-nav")).isVisible();
+        assertThat(codeSection.locator("#hooks-list")).isVisible();
+        assertThat(codeSection.locator("#types-btn")).isVisible();
+        assertThat(codeSection.locator("#logic-runtime-btn")).isVisible();
+
+        assertThat(page.locator("#code-nav")).containsText("CurrencyTypePlugin");
+        assertThat(page.locator("#code-nav")).containsText("EmailTypePlugin");
+        assertThat(page.locator("#code-nav")).containsText("FxRatesDatasourcePlugin");
         assertThat(page.locator("#code-nav")).containsText("InventoryFormCodeBehindPlugin");
+        assertThat(page.locator("#code-nav")).containsText("InventoryQuotePlugin");
+        assertThat(page.locator("#code-nav")).containsText("PriceGuardPlugin");
         assertThat(page.locator("#code-nav")).containsText("PromoDiscountGuard");
         assertThat(page.locator("#code-nav")).containsText("SkuBadgeRule");
+        assertThat(page.locator("#code-nav")).containsText("WorkNotesDatasourcePlugin");
         Locator sidebarCodeBtns = page.locator("#code-nav .nav-item");
         int sidebarCount = sidebarCodeBtns.count();
-        assertEquals(3, sidebarCount, "Expected only live workspace components in Sidebar -> Code");
+        assertEquals(9, sidebarCount, "Expected all 9 demo code/ components in Sidebar -> Code -> Components");
         for (int i = 0; i < sidebarCount; i++) {
             Locator btn = sidebarCodeBtns.nth(i);
             assertTrue(btn.isEnabled(), "Sidebar code item should be enabled: " + btn.innerText());
@@ -127,9 +142,11 @@ class CodeWorkbenchPlaywrightTest {
 
         // Verify every Code Workbench -> Components item is enabled and opens its file
         page.locator("#code-wb-tab-components").click();
+        assertThat(page.locator("#code-wb-list")).containsText("Form Plugins");
+        assertThat(page.locator("#code-wb-list")).containsText("Hook Plugins");
         Locator wbCompBtns = page.locator("#code-wb-list .code-wb-item");
         int wbCompCount = wbCompBtns.count();
-        assertEquals(3, wbCompCount, "Expected only live workspace components in Code Workbench -> Components");
+        assertEquals(9, wbCompCount, "Expected all 9 demo code/ components in Code Workbench -> Components");
         for (int i = 0; i < wbCompCount; i++) {
             Locator btn = wbCompBtns.nth(i);
             assertTrue(btn.isEnabled(), "Workbench component item should be enabled: " + btn.innerText());
@@ -227,6 +244,8 @@ class CodeWorkbenchPlaywrightTest {
         String bgAfter = (String) page.evaluate(
                 "() => getComputedStyle(document.querySelector('#code-wb-editor-host .cm-editor')).backgroundColor");
         assertNotEquals(bgBefore, bgAfter, "Expected CodeMirror 6 editor background to update on theme switch");
+        String darkBg = "dark".equals(themeBefore) ? bgBefore : bgAfter;
+        assertEquals("rgb(6, 11, 22)", darkBg, "Expected dark-mode CodeMirror editor background to be #060b16");
 
         // 5. Scaffold a new component via + New Code bar and commit snapshot
         page.locator("#code-wb-new-btn").click();
@@ -311,18 +330,151 @@ class CodeWorkbenchPlaywrightTest {
         assertThat(page.locator("#sql-session-result-body tr").nth(0).locator("td").nth(1)).hasText("4");
         page.locator("#sql-session-close-btn").click();
 
-        // 3. Git/JSON Code Modal (OpenAPI spec read-only JSON): CodeMirror 6 + shared toolbar + Find
+        // 3. OpenAPI spec read-only JSON opens inside unified Code Workbench (#code-modal retired)
+        assertThat(page.locator("#code-modal")).hasCount(0);
         page.locator("#endpoints-nav .nav-item").first().click();
         assertThat(page.locator("#openapi-btn")).isVisible();
         page.locator("#openapi-btn").click();
-        assertThat(page.locator("#code-modal")).isVisible();
-        Locator modalToolbar = page.locator("#modal-code-editor-toolbar");
+        assertThat(page.locator("#code-workbench-panel")).isVisible();
+        assertThat(page.locator("#code-wb-file-path")).containsText("OpenAPI 3.1.0");
+        Locator modalToolbar = page.locator("#code-wb-editor-toolbar");
         assertThat(modalToolbar).isVisible();
-        assertThat(page.locator("#modal-code-editor-host .cm-editor")).isVisible();
+        assertThat(page.locator("#code-wb-editor-host .cm-editor")).isVisible();
+        assertThat(page.locator("#code-wb-save-btn")).not().isVisible();
         assertThat(modalToolbar.locator("[data-cm-action=\"replace\"]")).isDisabled();
         modalToolbar.locator("[data-cm-action=\"find\"]").click();
-        assertThat(page.locator("#modal-code-editor-host .cm-panel.cm-search")).isVisible();
-        page.locator("#modal-close").click();
+        assertThat(page.locator("#code-wb-editor-host .cm-panel.cm-search")).isVisible();
+        page.locator("#code-wb-close-btn").click();
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void unifiesPriceGuardGitEndpointsSqlAndLookupEditingInCodeWorkbench() {
+        assertThat(page.locator("#code-modal")).hasCount(0);
+
+        // 1. Code -> Hooks -> PriceGuardPlugin -> </> Edit Code opens live code/ PriceGuardPlugin.java in Code Workbench
+        page.locator("#hooks-list .nav-item[data-hook-id=\"hook-price-guard\"]").click();
+        assertThat(page.locator("#hook-detail-view")).isVisible();
+        assertThat(page.locator("#hook-detail-git-repo")).hasText("code/java/src/main/java/org/reldb/datasheet/workspace/hooks/PriceGuardPlugin.java");
+        assertThat(page.locator("#hook-detail-git-commit")).hasText("Live (auto-reload)");
+        page.locator("#open-hook-code-btn").click();
+
+        String pgRelPath = "java/src/main/java/org/reldb/datasheet/workspace/hooks/PriceGuardPlugin.java";
+        assertThat(page.locator("#code-workbench-panel")).isVisible();
+        assertThat(page.locator("#code-wb-file-path")).hasText(pgRelPath);
+        assertThat(page.locator("#code-wb-editor-host .cm-editor")).isVisible();
+        assertThat(page.locator("#code-wb-file-commit-msg")).not().isVisible();
+        assertThat(page.locator("#code-wb-save-btn")).containsText("Save & Reload");
+
+        // Edit MAX_INCREASE_FACTOR 1.20 -> 1.50 and Save & Reload -> hot-reloads live code/ workspace
+        // Fetch full source via API because CodeMirror 6 virtualizes off-screen lines from .innerText
+        String originalPg = (String) page.evaluate(
+                "async () => { const r = await fetch('/api/v1/code/files/java/src/main/java/org/reldb/datasheet/workspace/hooks/PriceGuardPlugin.java'); const d = await r.json(); return d.content || ''; }");
+        assertNotNull(originalPg);
+        assertTrue(originalPg.contains("1.20"), "Expected PriceGuardPlugin source to contain 1.20");
+        assertThat(page.locator("#code-wb-editor-host .cm-content")).containsText("1.20");
+        String updatedPg = originalPg.replace("1.20", "1.50");
+        Locator cmContent = page.locator("#code-wb-editor-host .cm-content");
+        cmContent.click();
+        page.keyboard().press("ControlOrMeta+a");
+        page.keyboard().press("Backspace");
+        page.keyboard().insertText(updatedPg);
+        page.locator("#code-wb-save-btn").click();
+
+        assertThat(page.locator("#banner")).containsText("Saved & reloaded");
+
+        // Verify the edited live plugin took effect immediately: +30% price increase (old 1.20 limit rejects with 422) now returns 200
+        Number patchStatusNum = (Number) page.evaluate("""
+                async () => {
+                    const listRes = await fetch('/api/v1/datasources/inventory/tables/Inventory/rows?limit=1');
+                    const listData = await listRes.json();
+                    const row = listData.rows[0];
+                    const nextPrice = Math.round(Number(row.price) * 1.30 * 100) / 100;
+                    const patchRes = await fetch('/api/v1/datasources/inventory/tables/Inventory/rows/' + encodeURIComponent(row.id), {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ price: nextPrice })
+                    });
+                    return patchRes.status;
+                }
+                """);
+        assertNotNull(patchStatusNum);
+        int patchStatus = patchStatusNum.intValue();
+        assertEquals(200, patchStatus, "Expected +30% price update to succeed after raising PriceGuardPlugin limit to 1.50");
+        page.locator("#code-wb-close-btn").click();
+
+        // 2. git:code Source_Files content cell click opens live code/ file; git:ops-policies opens git-commit mode
+        page.locator("#git-nav .nav-item[data-nav-key=\"git:code:Source_Files\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("git:code / Source_Files");
+        page.locator("#grid-body .code-preview").first().click();
+        assertThat(page.locator("#code-workbench-panel")).isVisible();
+        assertThat(page.locator("#code-wb-file-path")).not().containsText("git:code ::");
+        page.locator("#code-wb-close-btn").click();
+
+        page.locator("#git-nav .nav-item[data-nav-key=\"git:ops-policies:Source_Files\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("git:ops-policies / Source_Files");
+        page.locator("#grid-body .code-preview").first().click();
+        assertThat(page.locator("#code-workbench-panel")).isVisible();
+        assertThat(page.locator("#code-wb-file-path")).containsText("git:ops-policies ::");
+        page.locator("#code-wb-close-btn").click();
+
+        // 3. Hosted REST Endpoints -> </> Code opens canonical code/endpoints.json directly
+        page.locator("#endpoints-nav .nav-item").first().click();
+        assertThat(page.locator("#open-endpoints-code-btn")).isVisible();
+        page.locator("#open-endpoints-code-btn").click();
+        assertThat(page.locator("#code-workbench-panel")).isVisible();
+        assertThat(page.locator("#code-wb-file-path")).hasText("endpoints.json");
+        assertThat(page.locator("#code-wb-editor-host .cm-content")).containsText("ep-get-quote");
+        page.locator("#code-wb-close-btn").click();
+
+        // 4. Derived View SQL uses inline CodeMirror 6 + </> Workbench round-trip
+        page.locator("#derive-ds-btn").click();
+        assertThat(page.locator("#derive-modal")).isVisible();
+        Locator deriveFrame = page.locator("#derive-pane-sql .cm-inline-frame");
+        assertThat(deriveFrame).isVisible();
+        assertThat(deriveFrame.locator(".cm-editor")).isVisible();
+        deriveFrame.locator("[data-cm-action=\"workbench\"]").click();
+        assertThat(page.locator("#code-workbench-panel")).isVisible();
+        assertThat(page.locator("#code-wb-file-lang")).hasText("SQL");
+        cmContent.click();
+        page.keyboard().press("ControlOrMeta+a");
+        page.keyboard().press("Backspace");
+        page.keyboard().insertText("SELECT sku, name FROM inventory WHERE stock < 10");
+        page.locator("#code-wb-save-btn").click();
+        assertThat(page.locator("#code-workbench-panel")).not().isVisible();
+        assertThat(page.locator("#derive-modal")).isVisible();
+        assertThat(page.locator("#derive-sql")).containsText("stock < 10");
+        page.locator("#derive-modal-close").click();
+
+        // 5. SQL Session <-> Code Workbench round-trip + Run SQL
+        page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] button.sql-session-open-btn").click();
+        assertThat(page.locator("#sql-session-panel")).isVisible();
+        page.locator("#sql-session-editor-toolbar [data-cm-action=\"workbench\"]").click();
+        assertThat(page.locator("#code-workbench-panel")).isVisible();
+        assertThat(page.locator("#code-wb-file-lang")).hasText("SQL");
+        assertThat(page.locator("#code-wb-run-sql-btn")).isVisible();
+        cmContent.click();
+        page.keyboard().press("ControlOrMeta+a");
+        page.keyboard().press("Backspace");
+        page.keyboard().insertText("SELECT COUNT(*) AS total FROM Inventory");
+        page.locator("#code-wb-run-sql-btn").click();
+        assertThat(page.locator("#sql-session-panel")).isVisible();
+        assertThat(page.locator("#sql-session-result-body tr")).hasCount(1);
+        assertThat(page.locator("#sql-session-result-body tr").nth(0).locator("td").nth(1)).hasText("4");
+        page.locator("#sql-session-close-btn").click();
+
+        // 6. Schema -> Lookups (CODE) exposes </> Edit Code button opening Code Workbench
+        page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] .nav-item[data-nav-key=\"sql:inventory:Inventory\"]").click();
+        page.locator("#manage-schema-btn").click();
+        page.locator("#schema-tab-btn-lookups").click();
+        page.locator("#schema-lkp-type").selectOption("CODE");
+        assertThat(page.locator("#schema-lkp-edit-code-btn")).isVisible();
+        page.locator("#schema-lkp-edit-code-btn").click();
+        assertThat(page.locator("#code-workbench-panel")).isVisible();
+        assertThat(page.locator("#code-wb-scaffold-bar")).isVisible();
+        assertThat(page.locator("#code-wb-scaffold-kind")).hasValue("LOOKUP");
+        page.locator("#code-wb-close-btn").click();
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
     }

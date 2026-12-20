@@ -77,7 +77,7 @@ import java.util.Map;
  * Seeds the multi-datasource default Datasheet vertical slice covering every datasource type:
  * <ul>
  *     <li>SQL ({@code inventory} with 6 FK-linked tables and {@code finance} with 3 FK-linked tables).</li>
- *     <li>Git-as-a-Database ({@code git:cell-logic} and {@code git:ops-policies}).</li>
+ *     <li>Git-as-a-Database ({@code git:code} and {@code git:ops-policies}).</li>
  *     <li>Hosted REST endpoints + {@link PluginHook} ({@code PriceGuardPlugin} on {@code Inventory.price}).</li>
  *     <li>Programmatic datasources ({@code prog:fx-rates} [RO USD], {@code prog:fx-rates-eur} [RO EUR], and {@code prog:work-notes} [RW]).</li>
  *     <li>External REST datasources ({@code rest:inventory-api} [RW] and {@code rest:cell-directory} [RO]).</li>
@@ -93,7 +93,7 @@ public final class DemoBootstrapper {
     public static final String DEMO_DATASOURCE_ID = "inventory";
     public static final String DEMO_FINANCE_DATASOURCE_ID = "finance";
     public static final String DEMO_TABLE_NAME = "Inventory";
-    public static final String DEMO_REPO_NAME = "cell-logic";
+    public static final String DEMO_REPO_NAME = "code";
     public static final String DEMO_POLICIES_REPO_NAME = "ops-policies";
 
     public record BootstrapContext(
@@ -113,164 +113,29 @@ public final class DemoBootstrapper {
             String runtimeMode) {
     }
 
-    private static final String PRICE_GUARD_SOURCE = """
-            package org.reldb.datasheet.plugins;
-
-            import org.reldb.datasheet.cell.sdk.ActionResponse;
-            import org.reldb.datasheet.cell.sdk.CellContext;
-            import org.reldb.datasheet.cell.sdk.CellPlugin;
-            import org.reldb.datasheet.cell.sdk.TriggerEvent;
-
-            import java.util.Locale;
-
-            public class PriceGuardPlugin implements CellPlugin {
-                private static final double MAX_INCREASE_FACTOR = 1.20;
-                private volatile CellContext ctx;
-
-                @Override
-                public String getName() {
-                    return "PriceGuardPlugin";
-                }
-
-                @Override
-                public void onAttach(CellContext context) {
-                    this.ctx = context;
-                }
-
-                @Override
-                public ActionResponse handleTrigger(TriggerEvent event) {
-                    if (event == null || event.getColumnName() == null) {
-                        return ActionResponse.approve();
-                    }
-                    if ("Price".equalsIgnoreCase(event.getColumnName())) {
-                        if (event.getNewValue() == null || event.getNewValue().isNull()) {
-                            return ActionResponse.reject("Price must not be null.");
-                        }
-                        double newPrice;
-                        try {
-                            newPrice = event.getNewValue().asDouble();
-                        } catch (NumberFormatException ex) {
-                            return ActionResponse.reject("Price must be a valid number.");
-                        }
-                        if (!Double.isFinite(newPrice)) {
-                            return ActionResponse.reject("Price must be a finite number.");
-                        }
-                        if (newPrice < 0) {
-                            return ActionResponse.reject("Price cannot be negative.");
-                        }
-                        if (event.getOldValue() != null && !event.getOldValue().isNull()) {
-                            double oldPrice;
-                            try {
-                                oldPrice = event.getOldValue().asDouble();
-                            } catch (NumberFormatException ex) {
-                                return ActionResponse.approve();
-                            }
-                            if (Double.isFinite(oldPrice) && oldPrice > 0 && newPrice > oldPrice * MAX_INCREASE_FACTOR) {
-                                return ActionResponse.reject(String.format(
-                                        Locale.ROOT,
-                                        "Price increase exceeds 20%% limit (old: %.2f, proposed: %.2f).",
-                                        oldPrice, newPrice));
-                            }
-                        }
-                    }
-                    return ActionResponse.approve();
-                }
-            }
-            """;
-
-    private static final String DEMO_ENDPOINTS_MANIFEST = """
-            {
-              "endpoints": [
-                {
-                  "endpointId": "ep-get-quote",
-                  "method": "GET",
-                  "pathTemplate": "/quotes/:sku",
-                  "handlerKind": "PLUGIN",
-                  "pluginName": "InventoryQuotePlugin",
-                  "datasourceId": "inventory",
-                  "defaultParams": { "qty": "1", "discount": "0" },
-                  "description": "Compute itemized quote for a SKU using InventoryQuotePlugin"
-                },
-                {
-                  "endpointId": "ep-patch-quote-price",
-                  "method": "PATCH",
-                  "pathTemplate": "/quotes/:sku/price",
-                  "handlerKind": "PLUGIN",
-                  "pluginName": "InventoryQuotePlugin",
-                  "datasourceId": "inventory",
-                  "description": "Update SKU price through hook-guarded CellContext.updateRow",
-                  "requestSchema": {
-                    "type": "object",
-                    "required": ["price"],
-                    "properties": {
-                      "price": { "type": "number" }
-                    }
-                  }
-                },
-                {
-                  "endpointId": "ep-low-stock",
-                  "method": "GET",
-                  "pathTemplate": "/inventory/low-stock",
-                  "handlerKind": "SQL",
-                  "datasourceId": "inventory",
-                  "sqlTemplate": "SELECT id, sku, name, category, price, stock, status FROM Inventory WHERE stock <= :threshold ORDER BY stock ASC",
-                  "defaultParams": { "threshold": 50 },
-                  "description": "Declarative SQL endpoint returning items with stock <= :threshold"
-                },
-                {
-                  "endpointId": "ep-inventory-list",
-                  "method": "GET",
-                  "pathTemplate": "/inventory/items",
-                  "handlerKind": "TABLE_RESOURCE",
-                  "datasourceId": "inventory",
-                  "tableName": "Inventory",
-                  "description": "List Inventory rows as a REST collection"
-                },
-                {
-                  "endpointId": "ep-inventory-get",
-                  "method": "GET",
-                  "pathTemplate": "/inventory/items/:id",
-                  "handlerKind": "TABLE_RESOURCE",
-                  "datasourceId": "inventory",
-                  "tableName": "Inventory",
-                  "description": "Fetch a single Inventory row by primary key"
-                },
-                {
-                  "endpointId": "ep-inventory-create",
-                  "method": "POST",
-                  "pathTemplate": "/inventory/items",
-                  "handlerKind": "TABLE_RESOURCE",
-                  "datasourceId": "inventory",
-                  "tableName": "Inventory",
-                  "description": "Create an Inventory item through hook-guarded INSERT"
-                },
-                {
-                  "endpointId": "ep-inventory-put",
-                  "method": "PUT",
-                  "pathTemplate": "/inventory/items/:id",
-                  "handlerKind": "TABLE_RESOURCE",
-                  "datasourceId": "inventory",
-                  "tableName": "Inventory",
-                  "description": "Update an Inventory item through hook-guarded PUT"
-                },
-                {
-                  "endpointId": "ep-inventory-delete",
-                  "method": "DELETE",
-                  "pathTemplate": "/inventory/items/:id",
-                  "handlerKind": "TABLE_RESOURCE",
-                  "datasourceId": "inventory",
-                  "tableName": "Inventory",
-                  "description": "Delete an Inventory item through hook-guarded DELETE"
-                }
-              ]
-            }
-            """;
+    private static final List<String> DEMO_CODE_RESOURCE_PATHS = List.of(
+            "endpoints.json",
+            "java/src/main/java/org/reldb/datasheet/workspace/hooks/PriceGuardPlugin.java",
+            "java/src/test/java/org/reldb/datasheet/workspace/hooks/PriceGuardPluginTest.java",
+            "java/src/main/java/org/reldb/datasheet/workspace/forms/InventoryFormCodeBehindPlugin.java",
+            "java/src/test/java/org/reldb/datasheet/workspace/forms/InventoryFormCodeBehindPluginTest.java",
+            "java/src/main/java/org/reldb/datasheet/workspace/endpoints/InventoryQuotePlugin.java",
+            "java/src/test/java/org/reldb/datasheet/workspace/endpoints/InventoryQuotePluginTest.java",
+            "java/src/main/java/org/reldb/datasheet/workspace/datasources/FxRatesDatasourcePlugin.java",
+            "java/src/main/java/org/reldb/datasheet/workspace/datasources/WorkNotesDatasourcePlugin.java",
+            "java/src/test/java/org/reldb/datasheet/workspace/datasources/ProgrammaticDatasourcePluginsTest.java",
+            "java/src/main/java/org/reldb/datasheet/workspace/types/EmailTypePlugin.java",
+            "java/src/main/java/org/reldb/datasheet/workspace/types/CurrencyTypePlugin.java",
+            "java/src/test/java/org/reldb/datasheet/workspace/types/DatasheetTypePluginsTest.java",
+            "python/hooks/promo_guard.py",
+            "python/tests/test_promo_guard.py",
+            "js/hooks/sku-badge.js",
+            "js/tests/sku-badge.test.js");
 
     public static void bootstrap(
             Path datasheetDataDir,
             DatasourceCatalog catalog,
             JdbcDataService dataService,
-            GitRepositoryManager gitManager,
             HookRegistry hookRegistry,
             GitEndpointManifestLoader manifestLoader,
             ProgrammaticDatasourceCatalog programmaticCatalog,
@@ -465,46 +330,30 @@ public final class DemoBootstrapper {
                     6, 4, 2, 4, 120.00);
         }
 
-        // 2. Seed Git-as-a-Database logic repository inside this datasheet's data directory
-        Path repoDir = normalizedDir.resolve("repos").resolve(DEMO_REPO_NAME);
-        gitManager.registerOrInitRepo(DEMO_REPO_NAME, repoDir);
-        String commitHash = gitManager.getHeadCommitHash(DEMO_REPO_NAME).orElse(null);
-        if (commitHash == null) {
-            Map<String, String> initialFiles = new LinkedHashMap<>();
-            initialFiles.put("plugins/PriceGuardPlugin.java", PRICE_GUARD_SOURCE);
-            initialFiles.put(GitEndpointManifestLoader.DEFAULT_MANIFEST_PATH, DEMO_ENDPOINTS_MANIFEST);
-            commitHash = gitManager.upsertFilesAndCommit(
-                    DEMO_REPO_NAME,
-                    initialFiles,
-                    "Initial commit: add PriceGuardPlugin and REST endpoints.json manifest",
-                    "Datasheet System",
-                    "system@datasheet.local");
-        }
-
-        // 3. Attach PriceGuardPlugin hook to Inventory.price pinned to the Git commit hash
+        // 2. Attach live code/ PriceGuardPlugin hook to Inventory.price
         hookRegistry.register(new PluginHook(
                 "hook-price-guard",
                 DEMO_DATASOURCE_ID,
                 DEMO_TABLE_NAME,
                 "price",
                 "PriceGuardPlugin",
-                "org.reldb.datasheet.plugins.PriceGuardPlugin",
-                DEMO_REPO_NAME,
-                commitHash,
+                "org.reldb.datasheet.workspace.hooks.PriceGuardPlugin",
+                null,
+                null,
                 runtimeMode));
 
-        // 4. Load hosted REST endpoints from Git manifest
+        // 3. Load hosted REST endpoints from Git manifests
         if (manifestLoader != null) {
             manifestLoader.loadAllRepos();
         }
 
-        // 5. Seed example programmatic datasources (both read-only and update-able)
+        // 4. Seed example programmatic datasources (both read-only and update-able)
         if (programmaticCatalog != null) {
             seedProgrammaticDatasources(programmaticCatalog, runtimeMode);
         }
 
-        log.info("Demo vertical slice ready: datasource='{}' (Inventory, Locations, Suppliers, StockLevels, Orders, OrderItems), gitRepo='{}' @ {}",
-                DEMO_DATASOURCE_ID, DEMO_REPO_NAME, commitHash.substring(0, 8));
+        log.info("Demo vertical slice ready: datasource='{}' (Inventory, Locations, Suppliers, StockLevels, Orders, OrderItems), codeRepo='git:{}'",
+                DEMO_DATASOURCE_ID, DEMO_REPO_NAME);
     }
 
     public static void bootstrap(BootstrapContext ctx) throws Exception {
@@ -512,7 +361,6 @@ public final class DemoBootstrapper {
                 ctx.datasheetDataDir(),
                 ctx.catalog(),
                 ctx.dataService(),
-                ctx.gitManager(),
                 ctx.hookRegistry(),
                 ctx.manifestLoader(),
                 ctx.programmaticCatalog(),
@@ -673,25 +521,16 @@ public final class DemoBootstrapper {
                 - Maintain safety stock above `reorder_point` across all Locations.
                 - Price edits exceeding 20% in `inventory / Inventory` require supervisor sign-off.
                 """);
-        v1Files.put("plugins/promo_guard.py", """
-                class PromoDiscountGuard:
-                    def get_name(self):
-                        return "PromoDiscountGuard"
+        v1Files.put("policies/pricing-approval.md", """
+                # Pricing Approval Policy
 
-                    def handle_trigger(self, event):
-                        return {"verdict": "APPROVED"}
-                """);
-        v1Files.put("plugins/sku_badge.js", """
-                class SkuBadgeRule {
-                    getName() { return "SkuBadgeRule"; }
-                    handleTrigger() { return { verdict: "APPROVED" }; }
-                }
-                module.exports = { SkuBadgeRule };
+                - Routine price adjustments within +/- 20% are auto-approved by `PriceGuardPlugin`.
+                - Adjustments exceeding 20% must be reviewed and signed off by Operations.
                 """);
         gitManager.upsertFilesAndCommit(
                 DEMO_POLICIES_REPO_NAME,
                 v1Files,
-                "Initial commit: add operational reorder policy and polyglot rule templates",
+                "Initial commit: add operational reorder and pricing approval policies",
                 "Operations Lead",
                 "ops@datasheet.local");
 
@@ -2992,8 +2831,8 @@ public final class DemoBootstrapper {
                         "sec-gov-git",
                         ReportSectionType.SUB_DATASET_TABLE,
                         ReportSectionPlacement.REPORT_FOOTER,
-                        "Cell Logic Git History (git:cell-logic)",
-                        "Version-controlled plugins & REST endpoints",
+                        "Code Repository Git History (git:code)",
+                        "Version-controlled plugins, unit tests & REST endpoints.json",
                         null,
                         "git:" + DEMO_REPO_NAME,
                         "Commits",
@@ -3019,7 +2858,7 @@ public final class DemoBootstrapper {
                 "system-governance-catalog",
                 "Cell Governance & Audit Report",
                 "System registry inventory combined with programmatic Work Notes and Git commit log",
-                "Monospace CORPORATE-theme governance report inspecting cell:system/Datasources alongside prog:work-notes and git:cell-logic/Commits.",
+                "Monospace CORPORATE-theme governance report inspecting cell:system/Datasources alongside prog:work-notes and git:code/Commits.",
                 SystemSchemas.SYSTEM_DATASOURCE_ID,
                 SystemSchemas.TABLE_DATASOURCES,
                 Map.of(),
@@ -3038,248 +2877,27 @@ public final class DemoBootstrapper {
     }
 
     /**
-     * Seeds editable polyglot starter plugins (Java form code-behind + JUnit test, Python hook + unittest,
-     * JS hook + node:test) directly into the default datasheet's canonical {@code code/} workspace so users
-     * can open, edit, test, and hot-reload them in IntelliJ IDEA, VS Code, Eclipse, or the in-app workbench.
+     * Seeds all editable demo plugins (Java hooks, form code-behind, REST endpoints, programmatic datasources,
+     * custom types, Python hook, JS hook), their unit tests, and {@code endpoints.json} from classpath resources
+     * under {@code /demo-code/} into the default datasheet's canonical {@code code/} workspace.
      */
     public static void seedDemoCodeWorkspace(CodeWorkspaceManager codeWorkspaceManager) {
         if (codeWorkspaceManager == null) {
             return;
         }
         Map<String, String> files = new LinkedHashMap<>();
-        files.put("java/src/main/java/org/reldb/datasheet/workspace/forms/InventoryFormCodeBehindPlugin.java", """
-                package org.reldb.datasheet.workspace.forms;
-
-                import org.reldb.datasheet.cell.sdk.ActionResponse;
-                import org.reldb.datasheet.cell.sdk.CellContext;
-                import org.reldb.datasheet.cell.sdk.FormCodeBehindPlugin;
-                import org.reldb.datasheet.cell.sdk.FormEventRequest;
-                import org.reldb.datasheet.cell.sdk.FormEventResponse;
-
-                import java.util.LinkedHashMap;
-                import java.util.List;
-                import java.util.Map;
-
-                /**
-                 * Editable code-behind for the Inventory Manager form.
-                 * Edit here in your IDE or inside Datasheet's Code Workbench to hot-reload live.
-                 */
-                public class InventoryFormCodeBehindPlugin implements FormCodeBehindPlugin {
-
-                    private volatile CellContext ctx;
-
-                    @Override
-                    public String getName() {
-                        return "InventoryFormCodeBehindPlugin";
-                    }
-
-                    @Override
-                    public String getDescription() {
-                        return "Inventory form logic: low-stock highlighting, price validation, discount and restock buttons.";
-                    }
-
-                    @Override
-                    public void onAttach(CellContext context) {
-                        this.ctx = context;
-                    }
-
-                    @Override
-                    public FormEventResponse onOpen(FormEventRequest req) {
-                        return FormEventResponse.message("InventoryFormCodeBehindPlugin attached");
-                    }
-
-                    @Override
-                    public FormEventResponse onCurrent(FormEventRequest req) {
-                        Integer stock = req.getIntValue("stock");
-                        FormEventResponse.WidgetStatePatch patch;
-                        if (stock != null && stock < 50) {
-                            patch = FormEventResponse.WidgetStatePatch.ofStyle("Restock Now!", Map.of("borderColor", "#d97706"));
-                            return FormEventResponse.builder()
-                                    .widgetStates(Map.of("btnRestock", patch))
-                                    .message("Low stock: " + stock)
-                                    .messageLevel("info")
-                                    .build();
-                        }
-                        patch = FormEventResponse.WidgetStatePatch.ofStyle("Restock +10", Map.of());
-                        return FormEventResponse.builder().widgetStates(Map.of("btnRestock", patch)).build();
-                    }
-
-                    public FormEventResponse price_Change(FormEventRequest req) {
-                        Double price = req.getNewValue() instanceof Number n ? Double.valueOf(n.doubleValue()) : req.getDoubleValue("price");
-                        if (price != null && price < 0) {
-                            return FormEventResponse.cancelWithFieldErrors(
-                                    "Price cannot be negative.", Map.of("price", "Price must be >= 0"));
-                        }
-                        return FormEventResponse.builder().clearFieldErrors(List.of("price")).build();
-                    }
-
-                    public FormEventResponse btnApplyDiscount_Click(FormEventRequest req) {
-                        Double price = req.getDoubleValue("price");
-                        if (price == null || !Double.isFinite(price)) {
-                            return FormEventResponse.message("No price to discount", "warn");
-                        }
-                        double pct = 10.0;
-                        Object cfg = req.getConfig().get("discountPct");
-                        if (cfg instanceof Number n) {
-                            pct = n.doubleValue();
-                        }
-                        if (!Double.isFinite(pct) || pct < 0.0 || pct > 100.0) {
-                            return FormEventResponse.message("Discount percentage must be between 0 and 100", "error");
-                        }
-                        double discounted = Math.round(price * (1.0 - pct / 100.0) * 100.0) / 100.0;
-                        return FormEventResponse.builder()
-                                .setValues(Map.of("price", discounted))
-                                .message("Applied " + (pct == Math.rint(pct) ? String.valueOf((long) pct) : String.valueOf(pct)) + "% discount")
-                                .messageLevel("ok")
-                                .build();
-                    }
-
-                    public FormEventResponse btnRestock_Click(FormEventRequest req) {
-                        if (ctx == null) {
-                            return FormEventResponse.message("Form plugin is not attached to a CellContext", "error");
-                        }
-                        Integer stock = req.getIntValue("stock");
-                        String pk = (req.getPrimaryKey() != null && !req.getPrimaryKey().isBlank())
-                                ? req.getPrimaryKey()
-                                : req.getStringValue("id");
-                        if (stock == null || pk == null || pk.isBlank() || req.isNewRecord()) {
-                            return FormEventResponse.message("Save the record before restocking", "warn");
-                        }
-                        int delta = req.getConfig().get("restockDelta") instanceof Number n ? n.intValue() : 10;
-                        int next = stock + delta;
-                        String ds = req.getDatasourceId();
-                        String table = req.getTableName();
-                        ActionResponse res = ds != null && table != null
-                                ? ctx.updateRow(ds, table, pk, Map.of("stock", next))
-                                : ctx.updateRow(table, pk, Map.of("stock", next));
-                        if (res.isRejected()) {
-                            return FormEventResponse.message("Restock rejected: " + res.getReason(), "error");
-                        }
-                        return FormEventResponse.builder()
-                                .setValues(Map.of("stock", next))
-                                .commands(List.of(FormEventResponse.FormCommand.of("REFRESH")))
-                                .message("Restocked to " + next)
-                                .messageLevel("ok")
-                                .build();
-                    }
-
-                    @Override
-                    public FormEventResponse onBeforeSave(FormEventRequest req) {
-                        Double price = req.getDoubleValue("price");
-                        Integer stock = req.getIntValue("stock");
-                        Map<String, String> errors = new LinkedHashMap<>();
-                        if (price != null && price < 0) errors.put("price", "Price must be >= 0");
-                        if (stock != null && stock < 0) errors.put("stock", "Stock must be >= 0");
-                        if (!errors.isEmpty()) {
-                            return FormEventResponse.cancelWithFieldErrors("Invalid inventory values.", errors);
-                        }
-                        Map<String, Object> normalized = new LinkedHashMap<>();
-                        for (String f : List.of("sku", "name")) {
-                            String v = req.getStringValue(f);
-                            if (v != null && !v.equals(v.trim())) {
-                                normalized.put(f, v.trim());
-                            }
-                        }
-                        return normalized.isEmpty()
-                                ? FormEventResponse.ok()
-                                : FormEventResponse.builder().setValues(normalized).build();
-                    }
+        for (String relPath : DEMO_CODE_RESOURCE_PATHS) {
+            String resourcePath = "/demo-code/" + relPath;
+            try (var in = DemoBootstrapper.class.getResourceAsStream(resourcePath)) {
+                if (in == null) {
+                    throw new IllegalStateException("Missing demo-code classpath resource: " + resourcePath);
                 }
-                """);
-        files.put("java/src/test/java/org/reldb/datasheet/workspace/forms/InventoryFormCodeBehindPluginTest.java", """
-                package org.reldb.datasheet.workspace.forms;
-
-                import org.junit.jupiter.api.Test;
-                import org.reldb.datasheet.cell.sdk.FormEventRequest;
-                import org.reldb.datasheet.cell.sdk.FormEventResponse;
-
-                import java.util.Map;
-
-                import static org.junit.jupiter.api.Assertions.assertEquals;
-                import static org.junit.jupiter.api.Assertions.assertTrue;
-
-                class InventoryFormCodeBehindPluginTest {
-
-                    @Test
-                    void rejectsNegativePrice() {
-                        var plugin = new InventoryFormCodeBehindPlugin();
-                        var req = FormEventRequest.builder()
-                                .eventType(FormEventRequest.EventType.FIELD_CHANGE)
-                                .fieldName("price")
-                                .newValue(-5.0)
-                                .build();
-                        FormEventResponse resp = plugin.price_Change(req);
-                        assertTrue(resp.isCancel());
-                        assertTrue(resp.getFieldErrors().containsKey("price"));
-                    }
-
-                    @Test
-                    void appliesConfiguredDiscount() {
-                        var plugin = new InventoryFormCodeBehindPlugin();
-                        var req = FormEventRequest.builder()
-                                .eventType(FormEventRequest.EventType.WIDGET_CLICK)
-                                .values(Map.of("price", 100.0))
-                                .config(Map.of("discountPct", 15))
-                                .build();
-                        FormEventResponse resp = plugin.btnApplyDiscount_Click(req);
-                        assertEquals(85.0, resp.getSetValues().get("price"));
-                    }
-                }
-                """);
-        files.put("python/hooks/promo_guard.py", """
-                \"""Sample Python cell-logic hook inside the live code/ workspace.\"""
-
-                from typing import Any, Dict
-
-
-                class PromoDiscountGuard:
-                    def get_name(self) -> str:
-                        return "PromoDiscountGuard"
-
-                    def handle_trigger(self, event: Dict[str, Any]) -> Dict[str, Any]:
-                        return {"status": "APPROVED"}
-                """);
-        files.put("python/tests/test_promo_guard.py", """
-                import unittest
-                from hooks.promo_guard import PromoDiscountGuard
-
-
-                class TestPromoDiscountGuard(unittest.TestCase):
-                    def test_approves_default(self):
-                        guard = PromoDiscountGuard()
-                        self.assertEqual("APPROVED", guard.handle_trigger({})["status"])
-
-
-                if __name__ == "__main__":
-                    unittest.main()
-                """);
-        files.put("js/hooks/sku-badge.js", """
-                "use strict";
-
-                class SkuBadgeRule {
-                    getName() {
-                        return "SkuBadgeRule";
-                    }
-
-                    handleTrigger() {
-                        return { status: "APPROVED" };
-                    }
-                }
-
-                module.exports = { SkuBadgeRule };
-                """);
-        files.put("js/tests/sku-badge.test.js", """
-                "use strict";
-                const test = require("node:test");
-                const assert = require("node:assert/strict");
-                const { SkuBadgeRule } = require("../hooks/sku-badge");
-
-                test("SkuBadgeRule approves by default", () => {
-                    const rule = new SkuBadgeRule();
-                    assert.equal(rule.handleTrigger().status, "APPROVED");
-                });
-                """);
+                files.put(relPath, new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            } catch (Exception e) {
+                throw new IllegalStateException("Failed reading demo-code resource " + resourcePath + ": " + e.getMessage(), e);
+            }
+        }
         codeWorkspaceManager.seedFilesIfMissingAndCommitInitial(
-                files, "Initial seed: editable Java, Python, and JS demo plugins with unit tests");
+                files, "Initial demo code workspace: plugins, unit tests, and REST endpoints.json");
     }
 }

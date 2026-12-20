@@ -199,16 +199,16 @@ class PolyglotWorkersIntegrationTest {
 
             // 3. Dynamic Git-committed .py and .js plugins pushed to Python & JS workers
             String pyCommit = JsonSupport.MAPPER.readTree(putJson(http,
-                    baseUrl + "/api/v1/logic/repos/cell-logic/files/plugins/promo_guard.py",
+                    baseUrl + "/api/v1/logic/repos/code/files/plugins/promo_guard.py",
                     Map.of("content", PY_GIT_PLUGIN, "message", "Add Python Git plugin")).body())
                     .get("commitHash").asText();
             String jsCommit = JsonSupport.MAPPER.readTree(putJson(http,
-                    baseUrl + "/api/v1/logic/repos/cell-logic/files/plugins/badge_plugin.js",
+                    baseUrl + "/api/v1/logic/repos/code/files/plugins/badge_plugin.js",
                     Map.of("content", JS_GIT_PLUGIN, "message", "Add JS Git plugin")).body())
                     .get("commitHash").asText();
 
             HttpResponse<String> pyBuild = postJson(http, baseUrl + "/api/v1/logic/artifacts/build", Map.of(
-                    "gitRepo", "cell-logic",
+                    "gitRepo", "code",
                     "commitHash", pyCommit,
                     "runtime", "python",
                     "loadWorkers", true));
@@ -218,7 +218,7 @@ class PolyglotWorkersIntegrationTest {
 
             HttpResponse<String> pyGitInvoke = postJson(http, baseUrl + "/api/v1/logic/invoke/PyPromoGuardPlugin", Map.of(
                     "runtime", "python",
-                    "gitRepo", "cell-logic",
+                    "gitRepo", "code",
                     "gitCommitHash", pyCommit,
                     "datasourceId", "inventory",
                     "tableName", "Inventory",
@@ -236,7 +236,7 @@ class PolyglotWorkersIntegrationTest {
                     "pluginName", "JsBadgePlugin",
                     "datasourceId", "inventory",
                     "runtime", "js",
-                    "gitRepo", "cell-logic",
+                    "gitRepo", "code",
                     "gitCommitHash", jsCommit)).statusCode());
 
             HttpResponse<String> jsBadge = get(http, baseUrl + "/endpoints/js/badge?sku=SKU-500");
@@ -377,7 +377,7 @@ class PolyglotWorkersIntegrationTest {
             HttpResponse<String> scaffoldRes = postJson(http, baseUrl + "/api/v1/forms/cb-jvm-form/code-behind/scaffold", Map.of(
                     "language", "java",
                     "pluginName", "ScaffoldedFormCodeBehindPlugin",
-                    "gitRepo", "cell-logic",
+                    "gitRepo", "code",
                     "commitToGit", true,
                     "buildArtifact", true));
             assertEquals(200, scaffoldRes.statusCode(), scaffoldRes.body());
@@ -395,7 +395,7 @@ class PolyglotWorkersIntegrationTest {
                             "enabled", true,
                             "pluginName", "ScaffoldedFormCodeBehindPlugin",
                             "runtime", "jvm-inprocess",
-                            "gitRepo", "cell-logic",
+                            "gitRepo", "code",
                             "gitCommitHash", scaffoldSha),
                     "columns", java.util.List.of(Map.of("width", 1, "unit", "FR")),
                     "rows", java.util.List.of(Map.of("unit", "AUTO")),

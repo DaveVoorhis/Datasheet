@@ -220,7 +220,7 @@ public class DatasourceAdminTools implements McpToolModule {
                 "Rename Datasource",
                 "Rename any datasource (SQL, REST 'rest:<id>', linked 'ds:<id>', Programmatic 'prog:<id>', File 'file:<id>', View 'views/<name>', or Git 'git:<repo>'), update internal references, and record the rename in the Datasheet so external references to the old name can be advised.",
                 schema(Map.of(
-                        "oldId", prop("string", "Current datasource or View ID (e.g. 'inventory', 'rest:partner', 'ds:feed', 'prog:rates', 'file:sales', 'views/low-stock', 'git:cell-logic')"),
+                        "oldId", prop("string", "Current datasource or View ID (e.g. 'inventory', 'rest:partner', 'ds:feed', 'prog:rates', 'file:sales', 'views/low-stock', 'git:ops-policies')"),
                         "newId", prop("string", "New datasource or View ID"),
                         "kind", enumProp("Optional datasource kind (auto-detected if omitted)",
                                 List.of("SQL", "REST", "DS", "PROGRAMMATIC", "FILE", "VIEW", "GIT"))

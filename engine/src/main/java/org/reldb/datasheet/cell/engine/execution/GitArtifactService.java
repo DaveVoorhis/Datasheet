@@ -140,7 +140,8 @@ public class GitArtifactService {
         // 1. Pull pre-built .jar artifacts if present in the commit
         List<Path> prebuiltJars = new ArrayList<>();
         for (Map.Entry<String, byte[]> entry : entries.entrySet()) {
-            if (entry.getKey().toLowerCase(Locale.ROOT).endsWith(".jar")) {
+            if (isIncludedJavaArtifactPath(entry.getKey())
+                    && entry.getKey().toLowerCase(Locale.ROOT).endsWith(".jar")) {
                 Path jarDest = safeResolveSubpath(commitDir.resolve("prebuilt"), entry.getKey());
                 Files.createDirectories(jarDest.getParent());
                 Files.write(jarDest, entry.getValue());
@@ -165,7 +166,7 @@ public class GitArtifactService {
         // 2. Otherwise dynamically compile .java sources from this exact Git commit
         Map<String, byte[]> javaSources = new LinkedHashMap<>();
         for (Map.Entry<String, byte[]> entry : entries.entrySet()) {
-            if (entry.getKey().endsWith(".java")) {
+            if (isIncludedJavaArtifactPath(entry.getKey()) && entry.getKey().endsWith(".java")) {
                 javaSources.put(entry.getKey(), entry.getValue());
             }
         }
@@ -275,6 +276,9 @@ public class GitArtifactService {
         List<Path> scriptFiles = new ArrayList<>();
         List<String> fileNames = new ArrayList<>();
         for (Map.Entry<String, byte[]> entry : entries.entrySet()) {
+            if (isExcludedScriptArtifactPath(entry.getKey())) {
+                continue;
+            }
             String lower = entry.getKey().toLowerCase(Locale.ROOT);
             boolean match = false;
             for (String ext : extensions) {
@@ -306,6 +310,50 @@ public class GitArtifactService {
                 List.copyOf(fileNames),
                 fileNames,
                 Instant.now());
+    }
+
+    private static boolean isIncludedJavaArtifactPath(String rawPath) {
+        if (rawPath == null || rawPath.isBlank()) {
+            return false;
+        }
+        String norm = rawPath.replace('\\', '/').toLowerCase(Locale.ROOT);
+        while (norm.startsWith("/")) {
+            norm = norm.substring(1);
+        }
+        return !(norm.startsWith(".sdk/") || norm.contains("/.sdk/")
+                || norm.startsWith(".built/") || norm.contains("/.built/")
+                || norm.startsWith("target/") || norm.contains("/target/")
+                || norm.startsWith("build/") || norm.contains("/build/")
+                || norm.startsWith("java/src/test/") || norm.contains("/src/test/")
+                || norm.startsWith("src/test/"));
+    }
+
+    private static boolean isExcludedScriptArtifactPath(String rawPath) {
+        if (rawPath == null || rawPath.isBlank()) {
+            return true;
+        }
+        String norm = rawPath.replace('\\', '/').toLowerCase(Locale.ROOT);
+        while (norm.startsWith("/")) {
+            norm = norm.substring(1);
+        }
+        if (norm.startsWith(".sdk/") || norm.contains("/.sdk/")
+                || norm.startsWith(".built/") || norm.contains("/.built/")
+                || norm.startsWith("target/") || norm.contains("/target/")
+                || norm.startsWith("build/") || norm.contains("/build/")
+                || norm.startsWith("node_modules/") || norm.contains("/node_modules/")
+                || norm.startsWith("python/tests/") || norm.startsWith("js/tests/")
+                || norm.contains("/tests/") || norm.contains("/test/")
+                || norm.startsWith("tests/") || norm.startsWith("test/")) {
+            return true;
+        }
+        int slash = norm.lastIndexOf('/');
+        String fileName = slash >= 0 ? norm.substring(slash + 1) : norm;
+        return "cell_context.py".equals(fileName)
+                || "cell-context.js".equals(fileName)
+                || (fileName.startsWith("test_") && fileName.endsWith(".py"))
+                || fileName.endsWith("_test.py")
+                || fileName.endsWith(".test.js")
+                || fileName.endsWith(".spec.js");
     }
 
     private static Path safeResolveSubpath(Path root, String relativeKey) {

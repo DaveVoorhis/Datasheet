@@ -342,6 +342,7 @@ public class CellEngineServer implements AutoCloseable {
             this.endpointDispatcher.setIamService(iamService);
             this.peerClient.setLocalEndpointDispatcher(this.endpointDispatcher);
             this.manifestLoader = new GitEndpointManifestLoader(gitManager, endpointRegistry, runtimeMode);
+            this.manifestLoader.setCodeWorkspaceManager(codeWorkspaceManager);
             this.txCoordinator = new TransactionCoordinator(config.cellId());
             this.txCoordinator.setPeerClient(peerClient);
             this.txCoordinator.setBranchManager(txBranchManager);

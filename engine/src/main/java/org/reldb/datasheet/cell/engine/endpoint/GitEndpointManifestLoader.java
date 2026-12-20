@@ -3,8 +3,10 @@ package org.reldb.datasheet.cell.engine.endpoint;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.cell.engine.api.JsonSupport;
+import org.reldb.datasheet.cell.engine.code.CodeWorkspaceManager;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
 
 import java.util.List;
@@ -23,6 +25,8 @@ public class GitEndpointManifestLoader {
     private final GitRepositoryManager gitManager;
     private final EndpointRegistry endpointRegistry;
     private final String defaultRuntime;
+    @Setter
+    private volatile CodeWorkspaceManager codeWorkspaceManager;
 
     public static boolean isManifestPath(String path) {
         if (path == null) {
@@ -38,11 +42,17 @@ public class GitEndpointManifestLoader {
 
     public void loadAllRepos() {
         for (String repo : gitManager.listRepositories()) {
+            if (CodeWorkspaceManager.CODE_ENDPOINT_SOURCE_KEY.equalsIgnoreCase(repo) && codeWorkspaceManager != null) {
+                continue;
+            }
             reloadRepo(repo);
         }
     }
 
     public int reloadRepo(String repoName) {
+        if (CodeWorkspaceManager.CODE_ENDPOINT_SOURCE_KEY.equalsIgnoreCase(repoName) && codeWorkspaceManager != null) {
+            return codeWorkspaceManager.reloadEndpointsManifest();
+        }
         try {
             Optional<String> contentOpt = gitManager.readFile(repoName, DEFAULT_MANIFEST_PATH);
             if (contentOpt.isEmpty()) {

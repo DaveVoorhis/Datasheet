@@ -24,7 +24,6 @@
 
     <modules>
         <module>sdk</module>
-        <module>sample-plugins</module>
         <module>worker</module>
         <module>engine</module>
     </modules>
@@ -61,11 +60,6 @@
             <dependency>
                 <groupId>org.reldb.datasheet</groupId>
                 <artifactId>datasheet-sdk</artifactId>
-                <version>${project.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>org.reldb.datasheet</groupId>
-                <artifactId>datasheet-sample-plugins</artifactId>
                 <version>${project.version}</version>
             </dependency>
 

@@ -1,6 +1,45 @@
 import { els } from "./dom.js";
 import { state } from "./state.js";
 import { apiJson } from "./api.js";
+import { actions as appActions } from "./actions.js";
+import { upgradeTextareaToCodeEditor } from "./cm-toolbar.js";
+
+/** @type {any} */
+let tryBodyEditor = null;
+
+function ensureTryBodyEditor() {
+    if (tryBodyEditor) return tryBodyEditor;
+    if (!els.tryRequestBody) return null;
+    tryBodyEditor = upgradeTextareaToCodeEditor(els.tryRequestBody, {
+        language: "json",
+        compact: true,
+        onOpenWorkbench: (ed) => {
+            void appActions.openCodeBufferInWorkbench?.({
+                title: `Request JSON Body · ${state.tryTarget?.method || ""} ${els.tryUrlInput?.value || ""}`.trim(),
+                content: ed.getValue(),
+                language: "json",
+                saveLabel: "Apply Request Body",
+                returnPanelEl: els.tryDrawer,
+                onSave: (next) => {
+                    setTryBodyValue(next);
+                    return true;
+                }
+            });
+        }
+    });
+    return tryBodyEditor;
+}
+
+function getTryBodyValue() {
+    const ed = ensureTryBodyEditor();
+    return ed ? ed.getValue() : (els.tryRequestBody?.value || "");
+}
+
+function setTryBodyValue(val) {
+    const ed = ensureTryBodyEditor();
+    if (ed) ed.setValue(String(val ?? ""), { preserveHistory: false });
+    else if (els.tryRequestBody) els.tryRequestBody.value = String(val ?? "");
+}
 
 export function openHostedTryDrawer(endpointRow) {
     const method = (endpointRow.method || "GET").toUpperCase();
@@ -22,9 +61,9 @@ export function openHostedTryDrawer(endpointRow) {
     els.tryUrlInput.value = `/endpoints${samplePath}${qs}`;
 
     if (method === "POST" || method === "PUT" || method === "PATCH") {
-        els.tryRequestBody.value = JSON.stringify(endpointRow.sampleBody ?? {}, null, 2);
+        setTryBodyValue(JSON.stringify(endpointRow.sampleBody ?? {}, null, 2));
     } else {
-        els.tryRequestBody.value = "";
+        setTryBodyValue("");
     }
     els.tryStatusBadge.textContent = "Ready";
     els.tryStatusBadge.className = "status-badge";
@@ -51,11 +90,11 @@ export function openRestProxyTryDrawer(restId, operation) {
     }
     els.tryUrlInput.value = `${path}${qs}`;
     if (operation.sampleBody != null) {
-        els.tryRequestBody.value = JSON.stringify(operation.sampleBody, null, 2);
+        setTryBodyValue(JSON.stringify(operation.sampleBody, null, 2));
     } else if (method === "POST" || method === "PUT" || method === "PATCH") {
-        els.tryRequestBody.value = "{}";
+        setTryBodyValue("{}");
     } else {
-        els.tryRequestBody.value = "";
+        setTryBodyValue("");
     }
     els.tryStatusBadge.textContent = `Proxy via rest:${restId}`;
     els.tryStatusBadge.className = "status-badge";
@@ -77,9 +116,9 @@ export async function sendTryRequest() {
             }
         }
         let bodyPayload = null;
-        if (method !== "GET" && method !== "HEAD" && els.tryRequestBody.value.trim()) {
+        if (method !== "GET" && method !== "HEAD" && getTryBodyValue().trim()) {
             try {
-                bodyPayload = JSON.parse(els.tryRequestBody.value);
+                bodyPayload = JSON.parse(getTryBodyValue());
             } catch (err) {
                 els.tryStatusBadge.textContent = "Invalid JSON";
                 els.tryStatusBadge.className = "status-badge err";
@@ -121,8 +160,8 @@ export async function sendTryRequest() {
         retryFn: () => sendTryRequest(),
         isMutation: method !== "GET" && method !== "HEAD"
     };
-    if (method !== "GET" && method !== "HEAD" && els.tryRequestBody.value.trim()) {
-        opts.body = els.tryRequestBody.value;
+    if (method !== "GET" && method !== "HEAD" && getTryBodyValue().trim()) {
+        opts.body = getTryBodyValue();
     }
     const res = await apiJson(rawInput, opts);
     if (res.networkError) {
@@ -137,6 +176,7 @@ export async function sendTryRequest() {
 }
 
 export function wireTryDrawerEvents() {
+    ensureTryBodyEditor();
     // Try drawer events
     els.tryCloseBtn.addEventListener("click", () => els.tryDrawer.classList.add("hidden"));
     els.trySendBtn.addEventListener("click", sendTryRequest);

@@ -509,11 +509,11 @@ class FileDatasourceIntegrationTest {
 
             // Attach Git-compiled hook to file:sheet-prices/Prices.price
             HttpResponse<String> guardPut = sendJson(http, "PUT",
-                    baseA + "/api/v1/logic/repos/cell-logic/files/plugins/NegativePriceGuardPlugin.java",
+                    baseA + "/api/v1/logic/repos/code/files/plugins/NegativePriceGuardPlugin.java",
                     Map.of("content", GUARD_PLUGIN_SOURCE, "message", "Add NegativePriceGuardPlugin"));
             assertEquals(200, guardPut.statusCode(), guardPut.body());
             JsonNode buildJson = JsonSupport.MAPPER.readTree(sendJson(http, "POST",
-                    baseA + "/api/v1/logic/artifacts/build", Map.of("gitRepo", "cell-logic")).body());
+                    baseA + "/api/v1/logic/artifacts/build", Map.of("gitRepo", "code")).body());
             String commitHash = buildJson.path("gitCommitHash").asText();
 
             assertEquals(201, sendJson(http, "POST", baseA + "/api/v1/logic/hooks", Map.of(
@@ -521,7 +521,7 @@ class FileDatasourceIntegrationTest {
                     "tableName", "Prices",
                     "columnName", "price",
                     "pluginName", "NegativePriceGuardPlugin",
-                    "gitRepo", "cell-logic",
+                    "gitRepo", "code",
                     "gitCommitHash", commitHash,
                     "runtime", "jvm-inprocess")).statusCode());
 

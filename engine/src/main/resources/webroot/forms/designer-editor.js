@@ -22,6 +22,7 @@ import {
     parseFieldMappingLines,
     formatFieldMappingLines
 } from "./helpers.js";
+import { upgradeTextareaToCodeEditor } from "../app/cm-toolbar.js";
 
 /**
  * @typedef {import('../forms-ui.js').FormsController} FormsController
@@ -34,6 +35,90 @@ export class FormDesignerEditor {
     constructor(ctrl) {
         /** @type {FormsController} */
         this.ctrl = ctrl;
+        /** @type {any} */
+        this.formJsonEditor = null;
+        /** @type {any} */
+        this.cbConfigEditor = null;
+    }
+
+    ensureFormJsonEditor() {
+        if (this.formJsonEditor) return this.formJsonEditor;
+        const e = this.ctrl.getEls();
+        if (!e.formEditorJsonTextarea) return null;
+        this.formJsonEditor = upgradeTextareaToCodeEditor(e.formEditorJsonTextarea, {
+            language: "json",
+            tall: true,
+            onOpenWorkbench: typeof this.ctrl.deps.openCodeBufferInWorkbench === "function"
+                ? (ed) => {
+                    const fid = this.ctrl.editorState.draft?.id || "New Form";
+                    void this.ctrl.deps.openCodeBufferInWorkbench({
+                        title: `Form JSON · ${fid}`,
+                        content: ed.getValue(),
+                        language: "json",
+                        saveLabel: "Apply to Form",
+                        returnPanelEl: e.formEditorPanel,
+                        onSave: (next) => {
+                            this.setFormJsonValue(next);
+                            return true;
+                        }
+                    });
+                }
+                : null
+        });
+        return this.formJsonEditor;
+    }
+
+    getFormJsonValue() {
+        const ed = this.ensureFormJsonEditor();
+        return ed ? ed.getValue() : (this.ctrl.getEls().formEditorJsonTextarea?.value || "");
+    }
+
+    setFormJsonValue(val) {
+        const ed = this.ensureFormJsonEditor();
+        if (ed) ed.setValue(String(val ?? ""), { preserveHistory: false });
+        else if (this.ctrl.getEls().formEditorJsonTextarea) {
+            this.ctrl.getEls().formEditorJsonTextarea.value = String(val ?? "");
+        }
+    }
+
+    ensureCbConfigEditor() {
+        if (this.cbConfigEditor) return this.cbConfigEditor;
+        const e = this.ctrl.getEls();
+        if (!e.formEditorCbConfig) return null;
+        this.cbConfigEditor = upgradeTextareaToCodeEditor(e.formEditorCbConfig, {
+            language: "json",
+            compact: true,
+            onOpenWorkbench: typeof this.ctrl.deps.openCodeBufferInWorkbench === "function"
+                ? (ed) => {
+                    const fid = this.ctrl.editorState.draft?.id || "Form";
+                    void this.ctrl.deps.openCodeBufferInWorkbench({
+                        title: `Code-Behind Config JSON · ${fid}`,
+                        content: ed.getValue(),
+                        language: "json",
+                        saveLabel: "Apply to Form",
+                        returnPanelEl: e.formEditorPanel,
+                        onSave: (next) => {
+                            this.setCbConfigValue(next);
+                            return true;
+                        }
+                    });
+                }
+                : null
+        });
+        return this.cbConfigEditor;
+    }
+
+    getCbConfigValue() {
+        const ed = this.ensureCbConfigEditor();
+        return ed ? ed.getValue() : (this.ctrl.getEls().formEditorCbConfig?.value || "");
+    }
+
+    setCbConfigValue(val) {
+        const ed = this.ensureCbConfigEditor();
+        if (ed) ed.setValue(String(val ?? ""), { preserveHistory: false });
+        else if (this.ctrl.getEls().formEditorCbConfig) {
+            this.ctrl.getEls().formEditorCbConfig.value = String(val ?? "");
+        }
     }
 
     wireEditorEvents() {
@@ -420,11 +505,9 @@ export class FormDesignerEditor {
         if (e.formEditorCbSourcePath) e.formEditorCbSourcePath.value = cb.sourcePath || "";
         this.renderCodeBehindEventCheckboxes(Array.isArray(cb.subscribedEvents) ? cb.subscribedEvents : []);
         this.renderCodeBehindFieldCheckboxes(Array.isArray(cb.fieldChangeFields) ? cb.fieldChangeFields : []);
-        if (e.formEditorCbConfig) {
-            e.formEditorCbConfig.value = (cb.config && Object.keys(cb.config).length > 0)
-                ? JSON.stringify(cb.config, null, 2)
-                : "";
-        }
+        this.setCbConfigValue((cb.config && Object.keys(cb.config).length > 0)
+            ? JSON.stringify(cb.config, null, 2)
+            : "");
         if (e.formEditorCbInfo) e.formEditorCbInfo.textContent = "";
     }
 
@@ -826,14 +909,13 @@ export class FormDesignerEditor {
     }
 
     async switchEditorMode(nextMode) {
-        const e = this.ctrl.getEls();
         this.setEditorError(null);
         if (nextMode === this.ctrl.editorState.mode) return;
 
         // Leaving JSON -> parse JSON into draft first
         if (this.ctrl.editorState.mode === "JSON") {
             try {
-                const parsed = JSON.parse(e.formEditorJsonTextarea.value || "{}");
+                const parsed = JSON.parse(this.getFormJsonValue() || "{}");
                 if (!Array.isArray(parsed.columns) || parsed.columns.length === 0) {
                     parsed.columns = [defaultColumnTrack()];
                 }
@@ -865,7 +947,7 @@ export class FormDesignerEditor {
         }
 
         if (nextMode === "JSON") {
-            e.formEditorJsonTextarea.value = JSON.stringify(this.ctrl.editorState.draft, null, 2);
+            this.setFormJsonValue(JSON.stringify(this.ctrl.editorState.draft, null, 2));
             this.ctrl.editorState.mode = "JSON";
             this.updateEditorModeButtons("JSON");
             this.ctrl.inspector?.syncInspectorDrawerState();
@@ -1303,7 +1385,7 @@ export class FormDesignerEditor {
             const subscribedEvents = this.getSelectedCodeBehindEvents();
             const fieldChangeFields = this.getSelectedCodeBehindFields();
             let config = {};
-            const cfgRaw = (e.formEditorCbConfig?.value || "").trim();
+            const cfgRaw = this.getCbConfigValue().trim();
             if (cfgRaw) {
                 try {
                     const parsed = JSON.parse(cfgRaw);
@@ -1351,7 +1433,7 @@ export class FormDesignerEditor {
         let payload;
         if (this.ctrl.editorState.mode === "JSON") {
             try {
-                payload = JSON.parse(this.ctrl.getEls().formEditorJsonTextarea.value || "{}");
+                payload = JSON.parse(this.getFormJsonValue() || "{}");
             } catch (err) {
                 this.setEditorError(`Invalid JSON: ${err.message}`);
                 return;

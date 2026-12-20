@@ -478,13 +478,13 @@ class SchemaFkMigrationLookupTest {
 
             // 6. Manual CODE lookup via dynamically compiled Git Java plugin with rowContext!
             HttpResponse<String> commitPlugin = putJson(http,
-                    baseUrl + "/api/v1/logic/repos/cell-logic/files/plugins/RegionTierLookupPlugin.java",
+                    baseUrl + "/api/v1/logic/repos/code/files/plugins/RegionTierLookupPlugin.java",
                     Map.of("content", GIT_LOOKUP_PLUGIN_SOURCE, "message", "Add RegionTierLookupPlugin"));
             assertEquals(200, commitPlugin.statusCode(), commitPlugin.body());
             String commitHash = JsonSupport.MAPPER.readTree(commitPlugin.body()).get("commitHash").asText();
 
             assertEquals(200, postJson(http, baseUrl + "/api/v1/logic/artifacts/build",
-                    Map.of("gitRepo", "cell-logic", "commitHash", commitHash, "runtime", "jvm-inprocess")).statusCode());
+                    Map.of("gitRepo", "code", "commitHash", commitHash, "runtime", "jvm-inprocess")).statusCode());
 
             assertEquals(200, putJson(http, baseUrl + "/api/v1/lookups", Map.of(
                     "datasourceId", "inventory",
@@ -493,7 +493,7 @@ class SchemaFkMigrationLookupTest {
                     "sourceType", "CODE",
                     "pluginName", "RegionTierLookupPlugin",
                     "runtime", "jvm-inprocess",
-                    "gitRepo", "cell-logic",
+                    "gitRepo", "code",
                     "gitCommitHash", commitHash)).statusCode());
 
             HttpResponse<String> codeOpts = postJson(http, baseUrl + "/api/v1/lookups/options", Map.of(

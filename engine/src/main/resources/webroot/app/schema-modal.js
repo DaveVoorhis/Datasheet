@@ -14,6 +14,41 @@ import { openSqlTable, reloadActiveViewRows } from "./views-loader.js";
 import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
 import { runWithRenameLiveGuard } from "./iam-stream-logic.js";
 import { createForeignKeyEditorRow, readForeignKeyEditorRow } from "./sql-modals.js";
+import { actions as appActions } from "./actions.js";
+import { upgradeTextareaToCodeEditor } from "./cm-toolbar.js";
+
+/** @type {any} */
+let schemaMigXmlEditor = null;
+
+function ensureSchemaMigXmlEditor() {
+    if (schemaMigXmlEditor) return schemaMigXmlEditor;
+    if (!els.schemaMigXmlPreview) return null;
+    schemaMigXmlEditor = upgradeTextareaToCodeEditor(els.schemaMigXmlPreview, {
+        language: "xml",
+        readOnly: true,
+        onOpenWorkbench: (ed) => {
+            void appActions.openCodeBufferInWorkbench?.({
+                title: `Liquibase Changelog XML · ${state.activeView?.id || ""}`,
+                content: ed.getValue(),
+                language: "xml",
+                readOnly: true,
+                returnPanelEl: els.schemaModal
+            });
+        }
+    });
+    return schemaMigXmlEditor;
+}
+
+function setSchemaMigXmlPreview(xml, visible) {
+    const ed = ensureSchemaMigXmlEditor();
+    if (ed) {
+        if (xml !== undefined) ed.setValue(String(xml ?? ""), { preserveHistory: false });
+        ed.setVisible(Boolean(visible));
+    } else if (els.schemaMigXmlPreview) {
+        if (xml !== undefined) els.schemaMigXmlPreview.value = String(xml ?? "");
+        els.schemaMigXmlPreview.classList.toggle("hidden", !visible);
+    }
+}
 
 export function setSchemaError(msg = "") {
     if (!els.schemaError) return;
@@ -833,9 +868,8 @@ export async function pruneSchemaReversions() {
         setSchemaError(res.data?.error || `Prune reversions failed (${res.status})`);
         return;
     }
-    if (els.schemaMigXmlPreview && res.data?.changelogXml) {
-        els.schemaMigXmlPreview.value = res.data.changelogXml;
-        els.schemaMigXmlPreview.classList.remove("hidden");
+    if (res.data?.changelogXml) {
+        setSchemaMigXmlPreview(res.data.changelogXml, true);
     }
     await loadSchemaMigrationsTab();
     setSchemaOk(`Pruned ${res.data?.prunedCount ?? 0} cancelled changeSet(s).`);
@@ -859,10 +893,7 @@ export async function exportSchemaMigrations() {
         setSchemaError(res.data?.error || `Export failed (${res.status})`);
         return;
     }
-    if (els.schemaMigXmlPreview) {
-        els.schemaMigXmlPreview.value = res.data?.changelogXml || "";
-        els.schemaMigXmlPreview.classList.remove("hidden");
-    }
+    setSchemaMigXmlPreview(res.data?.changelogXml || "", true);
     setSchemaOk(`Exported clean ${res.data?.dialect || dialect} changelog (${res.data?.changeSetCount ?? 0} changeSet(s)).`);
 }
 
@@ -901,10 +932,7 @@ export function openSchemaModal(initialTab = "structure") {
     setSchemaOk("");
     if (els.schemaModalTitle) els.schemaModalTitle.textContent = `Manage Schema · ${id} / ${table}`;
     if (els.schemaRenameTableInput) els.schemaRenameTableInput.value = table;
-    if (els.schemaMigXmlPreview) {
-        els.schemaMigXmlPreview.value = "";
-        els.schemaMigXmlPreview.classList.add("hidden");
-    }
+    setSchemaMigXmlPreview("", false);
     renderSchemaColumnsEditor();
     ensureSchemaFkBuilderRow(true);
     renderSchemaForeignKeys();
@@ -1065,6 +1093,24 @@ export function wireSchemaModalEvents() {
         });
     }
     if (els.schemaLkpType) els.schemaLkpType.addEventListener("change", syncSchemaLookupTypeUi);
+    if (els.schemaLkpEditCodeBtn) {
+        els.schemaLkpEditCodeBtn.addEventListener("click", () => {
+            const pluginName = (els.schemaLkpPlugin?.value || "").trim();
+            const runtime = (els.schemaLkpRuntime?.value || "jvm-inprocess").trim();
+            const gitRepo = (els.schemaLkpGitRepo?.value || "").trim();
+            if (gitRepo && gitRepo.toLowerCase() !== "code") {
+                void appActions.openCodeForHook?.({ pluginName, gitRepo, runtime });
+                return;
+            }
+            const rtLower = runtime.toLowerCase();
+            const language = rtLower.includes("python") ? "python" : (rtLower === "js" ? "js" : "java");
+            void appActions.openCodeForPlugin?.(pluginName, {
+                kind: "LOOKUP",
+                language,
+                pluginName
+            });
+        });
+    }
     if (els.schemaLkpTargetDs) els.schemaLkpTargetDs.addEventListener("change", () => populateSchemaLookupTargetTables());
     if (els.schemaLkpPreviewBtn) els.schemaLkpPreviewBtn.addEventListener("click", () => void testPreviewSchemaLookup());
     if (els.schemaLkpSaveBtn) els.schemaLkpSaveBtn.addEventListener("click", () => void saveSchemaLookup());
@@ -1072,4 +1118,5 @@ export function wireSchemaModalEvents() {
     if (els.schemaMigPruneBtn) els.schemaMigPruneBtn.addEventListener("click", () => void pruneSchemaReversions());
     if (els.schemaMigExportBtn) els.schemaMigExportBtn.addEventListener("click", () => void exportSchemaMigrations());
     if (els.schemaMigDeployBtn) els.schemaMigDeployBtn.addEventListener("click", () => void deploySchemaMigrations());
+    ensureSchemaMigXmlEditor();
 }

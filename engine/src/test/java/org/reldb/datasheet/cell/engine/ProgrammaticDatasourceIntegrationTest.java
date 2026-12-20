@@ -249,7 +249,7 @@ class ProgrammaticDatasourceIntegrationTest {
             assertEquals(200, delete(http, urlA + "/api/v1/programmatic/work-notes/tables/WorkNotes/rows/" + insertedId).statusCode());
 
             // 4. Attach a Git-compiled validation hook to prog:work-notes/WorkNotes.title -> 422 REJECTED
-            HttpResponse<String> guardPut = putJson(http, urlA + "/api/v1/logic/repos/cell-logic/files/plugins/WorkNoteGuardPlugin.java",
+            HttpResponse<String> guardPut = putJson(http, urlA + "/api/v1/logic/repos/code/files/plugins/WorkNoteGuardPlugin.java",
                     Map.of("content", WORK_NOTE_GUARD_SOURCE, "message", "Add WorkNoteGuardPlugin"));
             assertEquals(200, guardPut.statusCode());
             String guardCommit = JsonSupport.MAPPER.readTree(guardPut.body()).path("commitHash").asText();
@@ -261,7 +261,7 @@ class ProgrammaticDatasourceIntegrationTest {
                     "columnName", "title",
                     "pluginName", "WorkNoteGuardPlugin",
                     "className", "org.reldb.datasheet.dynamic.WorkNoteGuardPlugin",
-                    "gitRepo", "cell-logic",
+                    "gitRepo", "code",
                     "gitCommitHash", guardCommit,
                     "runtime", "jvm-inprocess"));
             assertEquals(201, hookReg.statusCode(), hookReg.body());
@@ -286,7 +286,7 @@ class ProgrammaticDatasourceIntegrationTest {
             assertEquals(200, okAfterToggle.statusCode(), okAfterToggle.body());
 
             // 6. Git-compiled DatasourcePlugin mounted dynamically as prog:git-counter
-            HttpResponse<String> gitPluginPut = putJson(http, urlA + "/api/v1/logic/repos/cell-logic/files/plugins/GitCounterDatasourcePlugin.java",
+            HttpResponse<String> gitPluginPut = putJson(http, urlA + "/api/v1/logic/repos/code/files/plugins/GitCounterDatasourcePlugin.java",
                     Map.of("content", GIT_COUNTER_PLUGIN_SOURCE, "message", "Add GitCounterDatasourcePlugin"));
             assertEquals(200, gitPluginPut.statusCode(), gitPluginPut.body());
             String counterCommit = JsonSupport.MAPPER.readTree(gitPluginPut.body()).path("commitHash").asText();
@@ -295,7 +295,7 @@ class ProgrammaticDatasourceIntegrationTest {
                     "id", "git-counter",
                     "pluginName", "GitCounterDatasourcePlugin",
                     "runtime", "jvm-inprocess",
-                    "gitRepo", "cell-logic",
+                    "gitRepo", "code",
                     "gitCommitHash", counterCommit,
                     "readOnly", false,
                     "description", "Git-compiled programmatic counters",

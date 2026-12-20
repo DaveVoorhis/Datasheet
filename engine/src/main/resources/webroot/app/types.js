@@ -134,8 +134,6 @@
  * @property {number|null} scrollRafId
  * @property {number|null} serverFilterTimer
  * @property {number} fetchSeq
- * @property {string|null} modalMode
- * @property {any} modalContext
  * @property {any} tryTarget
  * @property {Record<string, any>} restParamValues
  * @property {"openapi"|"manual"} restModalTab
@@ -225,16 +223,24 @@
  * @property {(...args: any[]) => any} navigateToDsUri
  * @property {(...args: any[]) => any} openAddColumnModal
  * @property {(...args: any[]) => any} openAuthModal
+ * @property {(...args: any[]) => any} openCodeBufferInWorkbench
+ * @property {(...args: any[]) => any} openCodeForEndpoints
+ * @property {(...args: any[]) => any} openCodeForForm
+ * @property {(...args: any[]) => any} openCodeForHook
+ * @property {(...args: any[]) => any} openCodeForPlugin
+ * @property {(...args: any[]) => any} openCodeWorkbench
  * @property {(...args: any[]) => any} openConnectionModal
  * @property {(...args: any[]) => any} openCreateTableModal
  * @property {(...args: any[]) => any} openEditSqlModal
  * @property {(...args: any[]) => any} openFileModal
  * @property {(...args: any[]) => any} openGitEditor
+ * @property {(...args: any[]) => any} openGitFileInWorkbench
  * @property {(...args: any[]) => any} openHostedTryDrawer
  * @property {(...args: any[]) => any} openJsonCellModal
  * @property {(...args: any[]) => any} openLogicModal
  * @property {(...args: any[]) => any} openRestProxyTryDrawer
  * @property {(...args: any[]) => any} openSqlSessionPanel
+ * @property {(...args: any[]) => any} openSqlSessionWithQuery
  * @property {(...args: any[]) => any} openTextCellModal
  * @property {(...args: any[]) => any} refreshDerivedDatasource
  * @property {(...args: any[]) => any} reloadActiveViewRows

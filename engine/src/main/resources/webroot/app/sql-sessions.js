@@ -16,6 +16,17 @@ import { createToolbarCodeEditor } from "./cm-toolbar.js";
 /** @type {any} */
 let sqlCodeEditor = null;
 
+function getSqlEditorValue() {
+    return sqlCodeEditor ? sqlCodeEditor.getValue() : "";
+}
+
+function setSqlEditorValue(sqlText, { preserveHistory = true } = {}) {
+    const editor = ensureSqlEditor();
+    if (editor) {
+        editor.setValue(String(sqlText ?? ""), { preserveHistory });
+    }
+}
+
 function ensureSqlEditor() {
     if (sqlCodeEditor) return sqlCodeEditor;
     if (!els.sqlSessionEditorHost) return null;
@@ -27,9 +38,43 @@ function ensureSqlEditor() {
         onRun: () => {
             const hasSelection = sqlCodeEditor.getSelection().length > 0;
             void executeSqlSessionQuery({ selectionOnly: hasSelection });
+        },
+        onOpenWorkbench: () => {
+            void appActions.openCodeBufferInWorkbench?.({
+                title: `SQL Session · ${sqlSessionState.datasourceId || "SQL"}`,
+                content: getSqlEditorValue(),
+                language: "sql",
+                saveLabel: "Apply to SQL Session",
+                returnPanelEl: els.sqlSessionPanel,
+                onSave: (nextSql) => {
+                    setSqlEditorValue(nextSql);
+                    return true;
+                },
+                onRunSql: (nextSql) => {
+                    setSqlEditorValue(nextSql);
+                    closeWorkspacePanel(els.codeWorkbenchPanel);
+                    openWorkspacePanel(els.sqlSessionPanel);
+                    void executeSqlSessionQuery({ selectionOnly: false });
+                }
+            });
         }
     });
     return sqlCodeEditor;
+}
+
+export async function openSqlSessionWithQuery(sqlText, { datasourceId = null, run = false } = {}) {
+    const dbList = state.cellInfo?.datasources || [];
+    const targetDb = datasourceId || sqlSessionState.datasourceId || dbList[0]?.id || null;
+    if (!targetDb) {
+        showBanner("error", "No SQL datasource available to run SQL.");
+        return false;
+    }
+    const opened = await openSqlSessionPanel(targetDb);
+    setSqlEditorValue(String(sqlText ?? ""), { preserveHistory: true });
+    if (run && opened) {
+        await executeSqlSessionQuery({ selectionOnly: false });
+    }
+    return opened;
 }
 
 export const sqlSessionState = {

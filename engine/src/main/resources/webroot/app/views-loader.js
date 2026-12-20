@@ -691,7 +691,7 @@ export function renderHookDetailView(hook) {
         || (state.cellInfo?.pluginDescriptors || []).some(d => String(d?.pluginName || "").toLowerCase() === pluginLower)
     ));
 
-    els.gridTitle.textContent = `Logic · ${displayName}`;
+    els.gridTitle.textContent = `Code · ${displayName}`;
     if (els.hookDetailDot) {
         els.hookDetailDot.className = `status-dot ${isLoaded ? "on" : "off"}`;
     }
@@ -745,11 +745,18 @@ export function renderHookDetailView(hook) {
     if (els.hookDetailClass) {
         els.hookDetailClass.textContent = hook.className || "-";
     }
+    const wsComp = (state.codeWorkspace?.components || state.cellInfo?.codeWorkspace?.components || []).find(
+        c => c?.relativePath && String(c.pluginName || "").toLowerCase() === pluginLower
+    ) || null;
     if (els.hookDetailGitRepo) {
-        els.hookDetailGitRepo.textContent = hook.gitRepo ? `git:${hook.gitRepo}` : "-";
+        els.hookDetailGitRepo.textContent = hook.gitRepo
+            ? `git:${hook.gitRepo}`
+            : (wsComp?.relativePath ? `code/${wsComp.relativePath}` : "-");
     }
     if (els.hookDetailGitCommit) {
-        els.hookDetailGitCommit.textContent = hook.gitCommitHash ? hook.gitCommitHash : "HEAD";
+        els.hookDetailGitCommit.textContent = hook.gitRepo
+            ? (hook.gitCommitHash || "HEAD")
+            : (wsComp?.relativePath ? "Live (auto-reload)" : "-");
     }
     if (els.hookDetailLinks) {
         els.hookDetailLinks.innerHTML = "";
@@ -777,6 +784,10 @@ export function renderHookDetailView(hook) {
             });
             addLinkChip(`git:${hook.gitRepo} / Commits`, `Browse commit history in git:${hook.gitRepo}`, () => {
                 void openGitTable(hook.gitRepo, "Commits");
+            });
+        } else if (wsComp?.relativePath) {
+            addLinkChip(`code/${wsComp.relativePath}`, "Open in Code Workbench", () => {
+                void appActions.openCodeWorkbench?.({ filePath: wsComp.relativePath });
             });
         }
         addLinkChip("cell:system / Hooks", "Inspect all registered hooks", () => {

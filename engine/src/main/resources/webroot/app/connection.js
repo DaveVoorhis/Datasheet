@@ -240,8 +240,10 @@ export function renderConnectionModal() {
         `Check that the server process is running and reachable, then retry.`;
 
     const pendingGridCount = state.dirtyEdits.size + appActions.getDirtyPendingInserts().length;
-    const hasOpenEditorEdits = (state.modalMode === "git" || state.modalMode === "new-endpoint")
-        && els.codeModal && !els.codeModal.classList.contains("hidden");
+    const hasOpenEditorEdits = Boolean(
+        els.codeWorkbenchPanel && !els.codeWorkbenchPanel.classList.contains("hidden")
+        && els.codeWbDirtyDot && !els.codeWbDirtyDot.classList.contains("hidden")
+    );
     if (pendingGridCount > 0 || hasOpenEditorEdits) {
         const parts = [];
         if (pendingGridCount > 0) parts.push(`${pendingGridCount} unsaved grid change(s)`);

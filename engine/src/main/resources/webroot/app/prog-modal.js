@@ -6,6 +6,45 @@ import { apiJson } from "./api.js";
 import { openProgTable } from "./views-loader.js";
 import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
 import { runWithRenameLiveGuard } from "./iam-stream-logic.js";
+import { upgradeTextareaToCodeEditor } from "./cm-toolbar.js";
+
+/** @type {any} */
+let progConfigEditor = null;
+
+function ensureProgConfigEditor() {
+    if (progConfigEditor) return progConfigEditor;
+    if (!els.progConfigJson) return null;
+    progConfigEditor = upgradeTextareaToCodeEditor(els.progConfigJson, {
+        language: "json",
+        compact: true,
+        onOpenWorkbench: (ed) => {
+            const id = (state.progEditingId || els.progId?.value || "Programmatic DS").trim();
+            void appActions.openCodeBufferInWorkbench?.({
+                title: `Programmatic Config JSON · prog:${id}`,
+                content: ed.getValue(),
+                language: "json",
+                saveLabel: "Apply Config",
+                returnPanelEl: els.progModal,
+                onSave: (next) => {
+                    setProgConfigValue(next);
+                    return true;
+                }
+            });
+        }
+    });
+    return progConfigEditor;
+}
+
+function getProgConfigValue() {
+    const ed = ensureProgConfigEditor();
+    return ed ? ed.getValue() : (els.progConfigJson?.value || "");
+}
+
+function setProgConfigValue(val) {
+    const ed = ensureProgConfigEditor();
+    if (ed) ed.setValue(String(val ?? ""), { preserveHistory: false });
+    else if (els.progConfigJson) els.progConfigJson.value = String(val ?? "");
+}
 
 export function setProgError(msg = "") {
     if (!els.progError) return;
@@ -68,10 +107,8 @@ export function openProgModal(progSummary = null) {
     if (els.progReadonly) {
         els.progReadonly.checked = editing ? Boolean(progSummary.configuredReadOnly ?? progSummary.readOnly) : false;
     }
-    if (els.progConfigJson) {
-        const cfgObj = editing && progSummary.config ? progSummary.config : {};
-        els.progConfigJson.value = JSON.stringify(cfgObj, null, 2);
-    }
+    const cfgObj = editing && progSummary.config ? progSummary.config : {};
+    setProgConfigValue(JSON.stringify(cfgObj, null, 2));
     if (els.progDeleteBtn) {
         els.progDeleteBtn.classList.toggle("hidden", !editing);
     }
@@ -101,7 +138,7 @@ export async function submitProgModal() {
         return;
     }
     let configObj = {};
-    const rawConfig = (els.progConfigJson?.value || "").trim();
+    const rawConfig = getProgConfigValue().trim();
     if (rawConfig) {
         try {
             configObj = JSON.parse(rawConfig);
@@ -220,6 +257,7 @@ export async function deleteProgDatasource() {
 }
 
 export function wireProgModalEvents() {
+    ensureProgConfigEditor();
     // Programmatic Datasource panel events
     if (els.progModalClose) els.progModalClose.addEventListener("click", () => closeWorkspacePanel(els.progModal));
     if (els.progSubmit) els.progSubmit.addEventListener("click", () => void submitProgModal());

@@ -183,7 +183,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
                 buildJavaInternal(false, true);
                 buildPythonInternal();
                 buildJsInternal();
-                reloadEndpointsManifest();
+                reloadEndpointsManifestInternal();
                 startWatcher();
             } catch (Exception e) {
                 log.warn("Failed initializing code workspace at {}: {}", this.activeCodeDir, e.getMessage());
@@ -271,10 +271,21 @@ public class CodeWorkspaceManager implements AutoCloseable {
         synchronized (lifecycleLock) {
             try {
                 for (Map.Entry<String, String> entry : files.entrySet()) {
-                    Path dest = resolveSafeUserPath(root, entry.getKey());
-                    if (!Files.exists(dest)) {
+                    String normKey = normalizeRel(entry.getKey());
+                    Path dest = resolveSafeUserPath(root, normKey);
+                    boolean shouldWrite = !Files.exists(dest);
+                    if (!shouldWrite && "endpoints.json".equalsIgnoreCase(normKey)) {
+                        try {
+                            List<EndpointDefinition> existingEps = GitEndpointManifestLoader.parseManifest(
+                                    Files.readString(dest, StandardCharsets.UTF_8));
+                            shouldWrite = existingEps.isEmpty();
+                        } catch (Exception ignored) {
+                            // Leave unparseable endpoints.json untouched so user edits are never overwritten
+                        }
+                    }
+                    if (shouldWrite) {
                         if (watcher != null) {
-                            watcher.suppressPath(normalizeRel(entry.getKey()));
+                            watcher.suppressPath(normKey);
                         }
                         FileTreeSupport.writeStringAtomically(dest, entry.getValue());
                         wroteAny = true;
@@ -314,7 +325,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
                 case "java", "jvm" -> buildJavaInternal(useMaven, false);
                 case "python", "py" -> buildPythonInternal();
                 case "js", "javascript", "node" -> buildJsInternal();
-                case "endpoints" -> reloadEndpointsManifest();
+                case "endpoints" -> reloadEndpointsManifestInternal();
                 case "all" -> buildAll(useMaven);
                 default -> throw new IllegalArgumentException("Unsupported build language: " + language);
             }
@@ -326,7 +337,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
         buildJavaInternal(useMaven, false);
         buildPythonInternal();
         buildJsInternal();
-        reloadEndpointsManifest();
+        reloadEndpointsManifestInternal();
     }
 
     /**
@@ -985,18 +996,41 @@ public class CodeWorkspaceManager implements AutoCloseable {
         publishEvent(hasErrors ? "CODE_BUILD_ERROR" : "CODE_RELOADED", "js");
     }
 
-    private void reloadEndpointsManifest() {
+    public int syncAfterExternalGitCommit(String relativePath) {
+        String norm = normalizeRel(relativePath);
+        synchronized (lifecycleLock) {
+            if (watcher != null) {
+                watcher.suppressPath(norm);
+            }
+            if (GitEndpointManifestLoader.isManifestPath(norm)) {
+                return reloadEndpointsManifest();
+            }
+            triggerBuildForPaths(Set.of(norm));
+        }
+        publishEvent("CODE_FILE_CHANGED", norm);
+        return 0;
+    }
+
+    public int reloadEndpointsManifest() {
+        return reloadEndpointsManifest(true);
+    }
+
+    private void reloadEndpointsManifestInternal() {
+        reloadEndpointsManifest(false);
+    }
+
+    private int reloadEndpointsManifest(boolean throwOnError) {
         Path root = activeCodeDir;
         EndpointRegistry reg = this.endpointRegistry;
         if (root == null || reg == null) {
-            return;
+            return 0;
         }
         Path epFile = root.resolve("endpoints.json");
         if (!Files.isRegularFile(epFile)) {
             reg.replaceGitManagedForRepo(CODE_ENDPOINT_SOURCE_KEY, null, List.of(), defaultRuntime);
             endpointsDiagnostics = List.of();
             endpointsHealthy = true;
-            return;
+            return 0;
         }
         try {
             String json = Files.readString(epFile, StandardCharsets.UTF_8);
@@ -1007,11 +1041,16 @@ public class CodeWorkspaceManager implements AutoCloseable {
             if (eventBus != null) {
                 eventBus.publish("ENDPOINTS_UPDATED", CODE_ENDPOINT_SOURCE_KEY, "endpoints.json");
             }
+            return parsed.size();
         } catch (Exception e) {
             endpointsHealthy = false;
             endpointsDiagnostics = List.of(new CodeDiagnostic(
                     "endpoints", "endpoints.json", 1, 1, "error", e.getMessage()));
             publishEvent("CODE_BUILD_ERROR", "endpoints.json");
+            if (throwOnError) {
+                throw new IllegalArgumentException("Invalid endpoints.json manifest in code workspace: " + e.getMessage(), e);
+            }
+            return 0;
         }
     }
 
@@ -1850,7 +1889,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
         if (buildJava) buildJavaInternal(false, false);
         if (buildPython) buildPythonInternal();
         if (buildJs) buildJsInternal();
-        if (reloadEndpoints) reloadEndpointsManifest();
+        if (reloadEndpoints) reloadEndpointsManifestInternal();
     }
 
     private void closeWatcher() {

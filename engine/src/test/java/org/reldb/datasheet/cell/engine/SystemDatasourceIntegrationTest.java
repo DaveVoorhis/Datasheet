@@ -110,7 +110,7 @@ class SystemDatasourceIntegrationTest {
             String dsBody = sendGet(http, baseA + "/api/v1/system/tables/Datasources/rows").body();
             assertTrue(dsBody.contains("inventory"));
             assertTrue(dsBody.contains("rest:ext-api"));
-            assertTrue(dsBody.contains("git:cell-logic"));
+            assertTrue(dsBody.contains("git:code"));
             assertTrue(dsBody.contains("cell:system"));
             assertFalse(dsBody.contains("super-secret-token-value"), "Secrets must never appear in Datasources table");
             Map<String, JsonNode> dsRowsById = new java.util.LinkedHashMap<>();

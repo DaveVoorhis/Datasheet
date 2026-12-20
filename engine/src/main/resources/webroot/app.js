@@ -103,10 +103,13 @@ import {
 } from "./app/sidebar.js";
 import {
     handleCodeStreamEvent,
+    openCodeBufferInWorkbench,
+    openCodeForEndpoints,
     openCodeForForm,
     openCodeForHook,
     openCodeForPlugin,
     openCodeWorkbench,
+    openGitFileInWorkbench,
     openIdeForWorkspace,
     wireCodeWorkbenchEvents
 } from "./app/code-workbench.js";
@@ -159,7 +162,7 @@ import {
     openEditSqlModal,
     wireSqlModalsEvents
 } from "./app/sql-modals.js";
-import { openSqlSessionPanel, syncSqlSessionUiFromCellInfo, wireSqlSessionsEvents } from "./app/sql-sessions.js";
+import { openSqlSessionPanel, openSqlSessionWithQuery, syncSqlSessionUiFromCellInfo, wireSqlSessionsEvents } from "./app/sql-sessions.js";
 import { openHostedTryDrawer, openRestProxyTryDrawer, wireTryDrawerEvents } from "./app/try-drawer.js";
 import { wireTypesModalEvents } from "./app/types-modal.js";
 import { wireDatasheetWorkspaceEvents } from "./app/datasheet-workspace.js";
@@ -210,6 +213,7 @@ function initControllers() {
         openGitFileEditorByPath: (repo, path, content) => openGitFileEditorByPath(repo, path, content),
         openCodeForForm: (formObj, handlerName) => openCodeForForm(formObj, handlerName),
         openCodeWorkbench: (opts) => openCodeWorkbench(opts),
+        openCodeBufferInWorkbench: (opts) => openCodeBufferInWorkbench(opts),
         getTextPopupIconSvg: () => TEXT_POPUP_ICON_SVG
     });
 
@@ -548,7 +552,7 @@ function wireWorkspaceToolbarEvents(formsController) {
     els.newEndpointBtn.addEventListener("click", openNewEndpointModal);
     if (els.openEndpointsCodeBtn) {
         els.openEndpointsCodeBtn.addEventListener("click", () => {
-            void openCodeWorkbench({ filePath: "endpoints.json", tab: "files" });
+            void openCodeForEndpoints();
         });
     }
     els.connectSqlBtn.addEventListener("click", openConnectSqlModal);
@@ -930,10 +934,13 @@ registerActions({
     openAppEditor,
     openAppView,
     openAuthModal,
+    openCodeBufferInWorkbench,
+    openCodeForEndpoints,
     openCodeForForm,
     openCodeForHook,
     openCodeForPlugin,
     openCodeWorkbench,
+    openGitFileInWorkbench,
     openConnectionModal,
     openCreateTableModal,
     openEditSqlModal,
@@ -949,6 +956,7 @@ registerActions({
     openReportView,
     openRestProxyTryDrawer,
     openSqlSessionPanel,
+    openSqlSessionWithQuery,
     openTextCellModal,
     refreshDerivedDatasource,
     reloadActiveViewRows,

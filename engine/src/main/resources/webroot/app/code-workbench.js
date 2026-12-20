@@ -3,8 +3,7 @@ import { state } from "./state.js";
 import { apiJson } from "./api.js";
 import { copyText, escapeHtml, formatApiErrorMessage, showBanner, confirmDestructiveAction } from "./utils.js";
 import { loadCellInfo } from "./sidebar.js";
-import { openGitFileEditorByPath } from "./code-modals.js";
-import { openGitTable } from "./views-loader.js";
+import { actions as appActions } from "./actions.js";
 import { createToolbarCodeEditor, langFromPath } from "./cm-toolbar.js";
 
 /** @type {any} */
@@ -13,7 +12,12 @@ let cmInstance = null;
 const wbState = {
     workspace: null,
     files: [],
+    gitReposFiles: {}, // repoName -> Array<{ path, content? }>
     gitStatus: null,
+    gitDiagnostics: [], // diagnostics parsed from buildError on Git commit
+    mode: "workspace", // "workspace" | "git" | "buffer"
+    gitTarget: null, // { repo, path, commitMessage, repinHooks, hookId, pluginName, onCommitted }
+    bufferTarget: null, // { title, language, readOnly, saveLabel, returnPanelEl, onSave, onClose, onRunSql }
     leftTab: "components", // "components" | "files" | "search"
     searchQuery: "",
     searchCase: false,
@@ -97,9 +101,47 @@ async function ensureEditorMounted(initialValue, lang, readOnly) {
         readOnly: Boolean(readOnly),
         onChange: (nextVal) => handleEditorContentChanged(nextVal),
         onSave: () => {
-            void saveCurrentCodeFile();
+            void saveActiveTarget();
         }
     });
+}
+
+function getActiveTargetLabel() {
+    if (wbState.mode === "git" && wbState.gitTarget) {
+        return `git:${wbState.gitTarget.repo} :: ${wbState.gitTarget.path}`;
+    }
+    if (wbState.mode === "buffer" && wbState.bufferTarget) {
+        return wbState.bufferTarget.title || "Editor";
+    }
+    return wbState.currentPath || "";
+}
+
+function hasActiveTarget() {
+    if (wbState.mode === "git") return Boolean(wbState.gitTarget);
+    if (wbState.mode === "buffer") return Boolean(wbState.bufferTarget);
+    return Boolean(wbState.currentPath);
+}
+
+function confirmDiscardIfDirty() {
+    if (!wbState.dirty) return true;
+    const label = getActiveTargetLabel() || "current file";
+    return window.confirm(`Discard unsaved changes in '${label}'?`);
+}
+
+function restoreReturnPanel(returnPanelEl) {
+    if (!returnPanelEl) return;
+    if (returnPanelEl === els.tryDrawer) {
+        els.tryDrawer?.classList.remove("hidden");
+    } else {
+        openWorkspacePanel(returnPanelEl);
+    }
+}
+
+function getCombinedDiagnostics() {
+    return [
+        ...(wbState.workspace?.diagnostics || []),
+        ...(wbState.gitDiagnostics || [])
+    ];
 }
 
 function getEditorValue() {
@@ -114,6 +156,10 @@ function setEditorValue(text, { lang, readOnly, preserveHistory = false } = {}) 
             if (lang !== undefined) cmInstance.setLanguage(lang);
             if (readOnly !== undefined) cmInstance.setReadOnly(Boolean(readOnly));
             cmInstance.setValue(text ?? "", { preserveHistory });
+            if (!preserveHistory && cmInstance.view?.scrollDOM) {
+                cmInstance.view.scrollDOM.scrollTop = 0;
+                cmInstance.view.scrollDOM.scrollLeft = 0;
+            }
         }
     } finally {
         wbState.suppressChange = false;
@@ -121,16 +167,21 @@ function setEditorValue(text, { lang, readOnly, preserveHistory = false } = {}) 
 }
 
 function applyDiagnosticsToEditor() {
-    const allDiags = wbState.workspace?.diagnostics || [];
-    const cur = wbState.currentPath || "";
-    const fileDiags = cur ? allDiags.filter(d => d && d.file === cur) : [];
+    const allDiags = getCombinedDiagnostics();
+    let fileDiags = [];
+    if (wbState.mode === "workspace" && wbState.currentPath) {
+        fileDiags = allDiags.filter(d => d && d.file === wbState.currentPath);
+    } else if (wbState.mode === "git" && wbState.gitTarget) {
+        const key = `git:${wbState.gitTarget.repo} :: ${wbState.gitTarget.path}`;
+        fileDiags = allDiags.filter(d => d && (d.file === key || d.file === wbState.gitTarget.path));
+    }
     if (cmInstance && typeof cmInstance.setDiagnostics === "function") {
         cmInstance.setDiagnostics(fileDiags);
     }
 }
 
 function handleEditorContentChanged(nextVal) {
-    if (wbState.suppressChange || !wbState.currentPath) return;
+    if (wbState.suppressChange || !hasActiveTarget()) return;
     const nextDirty = nextVal !== wbState.originalContent;
     if (nextDirty !== wbState.dirty) {
         wbState.dirty = nextDirty;
@@ -138,23 +189,59 @@ function handleEditorContentChanged(nextVal) {
     }
 }
 
+function canRunSqlInActiveTarget() {
+    if (wbState.mode === "buffer" && typeof wbState.bufferTarget?.onRunSql === "function") {
+        return true;
+    }
+    return String(wbState.currentLang || "").toLowerCase() === "sql"
+        && (state.cellInfo?.datasources || []).length > 0;
+}
+
 function updateFileHeaderUi() {
+    const active = hasActiveTarget();
+    const label = wbState.mode === "workspace"
+        ? (wbState.currentPath || "Select a file or component")
+        : getActiveTargetLabel();
     if (els.codeWbFilePath) {
-        els.codeWbFilePath.textContent = wbState.currentPath || "Select a file or component";
+        els.codeWbFilePath.textContent = label;
     }
     if (els.codeWbFileLang) {
-        els.codeWbFileLang.textContent = wbState.currentPath ? langBadgeLabel(wbState.currentLang) : "";
-        els.codeWbFileLang.classList.toggle("hidden", !wbState.currentPath);
+        els.codeWbFileLang.textContent = active ? langBadgeLabel(wbState.currentLang) : "";
+        els.codeWbFileLang.classList.toggle("hidden", !active);
     }
     if (els.codeWbDirtyDot) {
         els.codeWbDirtyDot.classList.toggle("hidden", !wbState.dirty);
     }
+    if (els.codeWbFileCommitMsg) {
+        const showCommit = wbState.mode === "git" && Boolean(wbState.gitTarget) && !wbState.currentReadOnly;
+        els.codeWbFileCommitMsg.classList.toggle("hidden", !showCommit);
+    }
+    if (els.codeWbRunSqlBtn) {
+        els.codeWbRunSqlBtn.classList.toggle("hidden", !canRunSqlInActiveTarget());
+    }
     if (els.codeWbSaveBtn) {
-        els.codeWbSaveBtn.disabled = !wbState.currentPath || wbState.currentReadOnly;
-        els.codeWbSaveBtn.textContent = wbState.dirty ? "Save & Reload *" : "Save & Reload";
+        if (wbState.mode === "buffer") {
+            const hideSave = wbState.currentReadOnly || !wbState.bufferTarget?.onSave;
+            els.codeWbSaveBtn.classList.toggle("hidden", hideSave);
+            els.codeWbSaveBtn.disabled = hideSave;
+            const baseLabel = wbState.bufferTarget?.saveLabel || "Apply";
+            els.codeWbSaveBtn.textContent = wbState.dirty ? `${baseLabel} *` : baseLabel;
+        } else if (wbState.mode === "git") {
+            els.codeWbSaveBtn.classList.toggle("hidden", wbState.currentReadOnly);
+            els.codeWbSaveBtn.disabled = !wbState.gitTarget || wbState.currentReadOnly;
+            const isEndpoints = String(wbState.gitTarget?.path || "").toLowerCase().endsWith("endpoints.json");
+            const baseLabel = (wbState.gitTarget?.repinHooks || isEndpoints) ? "Commit & Reload" : "Commit to Git";
+            els.codeWbSaveBtn.textContent = wbState.dirty ? `${baseLabel} *` : baseLabel;
+        } else {
+            els.codeWbSaveBtn.classList.remove("hidden");
+            els.codeWbSaveBtn.disabled = !wbState.currentPath || wbState.currentReadOnly;
+            els.codeWbSaveBtn.textContent = wbState.dirty ? "Save & Reload *" : "Save & Reload";
+        }
     }
     if (els.codeWbDeleteBtn) {
-        els.codeWbDeleteBtn.disabled = !wbState.currentPath || wbState.currentReadOnly;
+        const showDelete = wbState.mode === "workspace";
+        els.codeWbDeleteBtn.classList.toggle("hidden", !showDelete);
+        els.codeWbDeleteBtn.disabled = !showDelete || !wbState.currentPath || wbState.currentReadOnly;
     }
 }
 
@@ -468,13 +555,13 @@ function renderLeftList() {
         }
         const order = ["FORM", "HOOK", "ENDPOINT", "DATASOURCE", "TYPE", "LOOKUP"];
         const groupLabel = {
-            FORM: "Forms",
-            HOOK: "Hooks",
-            ENDPOINT: "Endpoints",
-            DATASOURCE: "Datasources",
-            TYPE: "Types",
-            LOOKUP: "Lookups",
-            OTHER: "Other"
+            FORM: "Form Plugins",
+            HOOK: "Hook Plugins",
+            ENDPOINT: "Endpoint Plugins",
+            DATASOURCE: "Datasource Plugins",
+            TYPE: "Type Plugins",
+            LOOKUP: "Lookup Plugins",
+            OTHER: "Other Plugins"
         };
         const grouped = new Map();
         for (const c of comps) {
@@ -512,25 +599,30 @@ function renderLeftList() {
         return;
     }
 
-    // Files tab
+    // Files tab — strictly the canonical code/ repository
     const files = wbState.files || [];
     if (files.length === 0) {
         els.codeWbList.innerHTML = `<div class="nav-empty">No files found in workspace.</div>`;
         return;
     }
     const diagCounts = new Map();
-    for (const d of wbState.workspace?.diagnostics || []) {
+    for (const d of getCombinedDiagnostics()) {
         if (d?.file && d.severity === "error") {
             diagCounts.set(d.file, (diagCounts.get(d.file) || 0) + 1);
         }
     }
+    const wsHeader = document.createElement("div");
+    wsHeader.className = "code-wb-file-group-title";
+    wsHeader.textContent = "code/ (Live Workspace)";
+    els.codeWbList.appendChild(wsHeader);
     const sorted = [...files].sort((a, b) => String(a.path || "").localeCompare(String(b.path || "")));
     for (const f of sorted) {
         const p = f.path || "";
         const errN = diagCounts.get(p) || 0;
+        const isActive = wbState.mode === "workspace" && wbState.currentPath === p;
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = `code-wb-item code-wb-file-item${wbState.currentPath === p ? " active" : ""}${errN > 0 ? " has-error" : ""}`;
+        btn.className = `code-wb-item code-wb-file-item${isActive ? " active" : ""}${errN > 0 ? " has-error" : ""}`;
         btn.dataset.path = p;
         btn.innerHTML = `<span class="code-wb-item-name">${escapeHtml(p)}</span>${errN > 0 ? `<span class="code-wb-err-badge">${errN}</span>` : ""}`;
         btn.title = p;
@@ -541,7 +633,7 @@ function renderLeftList() {
 
 function renderProblemsDrawer() {
     if (!els.codeWbProblemsDrawer || !els.codeWbProblemsList || !els.codeWbProblemsCount) return;
-    const diags = wbState.workspace?.diagnostics || [];
+    const diags = getCombinedDiagnostics();
     els.codeWbProblemsCount.textContent = String(diags.length);
     els.codeWbProblemsCount.classList.toggle("is-error", diags.some(d => d.severity === "error"));
     els.codeWbProblemsDrawer.classList.toggle("is-collapsed", !wbState.problemsOpen);
@@ -559,7 +651,9 @@ function renderProblemsDrawer() {
         const loc = d.file ? `${d.file}${d.line > 0 ? `:${d.line}${d.column > 0 ? `:${d.column}` : ""}` : ""}` : (d.project || "workspace");
         row.innerHTML = `<span class="code-wb-problem-sev">${escapeHtml(sev.toUpperCase())}</span><span class="code-wb-problem-loc">${escapeHtml(loc)}</span><span class="code-wb-problem-msg">${escapeHtml(d.message || "")}</span>`;
         row.addEventListener("click", () => {
-            if (d.file) {
+            if (d.gitRepo && d.gitPath) {
+                void openGitFileInWorkbench(d.gitRepo, d.gitPath, { line: d.line || 1, column: d.column || 1, repinHooks: true, tab: "files" });
+            } else if (d.file) {
                 void openFileInWorkbench(d.file, { line: d.line || 1, column: d.column || 1 });
             }
         });
@@ -577,16 +671,44 @@ function renderAllWorkbenchUi() {
     renderSidebarStatusPill(wbState.workspace);
 }
 
+async function refreshGitReposFiles() {
+    const repos = (Array.isArray(state.cellInfo?.gitRepos) ? state.cellInfo.gitRepos : [])
+        .filter(r => String(r).toLowerCase() !== "code");
+    if (repos.length === 0) {
+        wbState.gitReposFiles = {};
+        return;
+    }
+    const next = {};
+    await Promise.all(repos.map(async (repo) => {
+        try {
+            const res = await apiJson(`/api/v1/logic/repos/${encodeURIComponent(repo)}/files`, {
+                actionLabel: `Load files in git:${repo}`,
+                isMutation: false,
+                skipDisconnectModal: true
+            });
+            if (res.ok) {
+                next[repo] = Array.isArray(res.data?.rows) ? res.data.rows : (Array.isArray(res.data) ? res.data : []);
+            }
+        } catch {
+            // ignore individual repo fetch errors
+        }
+    }));
+    wbState.gitReposFiles = next;
+}
+
 export async function refreshCodeWorkspaceState({ includeFiles = true, includeGit = false } = {}) {
     if (includeFiles) {
-        const res = await apiJson("/api/v1/code/files", {
-            actionLabel: "Load code workspace files",
-            isMutation: false,
-            skipDisconnectModal: true
-        });
-        if (res.ok && res.data) {
-            wbState.files = Array.isArray(res.data.files) ? res.data.files : [];
-            if (res.data.workspace) mergeWorkspaceSummary(res.data.workspace);
+        const [filesRes] = await Promise.all([
+            apiJson("/api/v1/code/files", {
+                actionLabel: "Load code workspace files",
+                isMutation: false,
+                skipDisconnectModal: true
+            }),
+            refreshGitReposFiles()
+        ]);
+        if (filesRes.ok && filesRes.data) {
+            wbState.files = Array.isArray(filesRes.data.files) ? filesRes.data.files : [];
+            if (filesRes.data.workspace) mergeWorkspaceSummary(filesRes.data.workspace);
         }
     } else {
         const res = await apiJson("/api/v1/code/workspace", {
@@ -619,9 +741,9 @@ export async function refreshGitStatus() {
 
 async function openFileInWorkbench(relPath, { line = null, column = null, searchToken = null, force = false } = {}) {
     if (!relPath) return false;
-    if (!force && wbState.dirty && wbState.currentPath && wbState.currentPath !== relPath) {
-        const ok = window.confirm(`Discard unsaved changes in '${wbState.currentPath}'?`);
-        if (!ok) return false;
+    const isSame = wbState.mode === "workspace" && wbState.currentPath === relPath;
+    if (!force && !isSame && !confirmDiscardIfDirty()) {
+        return false;
     }
     const res = await apiJson(`/api/v1/code/files/${encodeFilePath(relPath)}`, {
         actionLabel: `Open code file ${relPath}`,
@@ -633,6 +755,9 @@ async function openFileInWorkbench(relPath, { line = null, column = null, search
         return false;
     }
     const data = res.data || {};
+    wbState.mode = "workspace";
+    wbState.gitTarget = null;
+    wbState.bufferTarget = null;
     wbState.currentPath = data.path || relPath;
     wbState.currentSha256 = data.sha256 || null;
     wbState.originalContent = typeof data.content === "string" ? data.content : "";
@@ -660,6 +785,122 @@ async function openFileInWorkbench(relPath, { line = null, column = null, search
     if (targetLine && cmInstance && typeof cmInstance.goToLine === "function") {
         cmInstance.goToLine(targetLine, targetCol);
     }
+    return true;
+}
+
+async function saveActiveTarget() {
+    if (wbState.mode === "git") {
+        return await saveCurrentGitFile();
+    }
+    if (wbState.mode === "buffer") {
+        return await saveCurrentBuffer();
+    }
+    return await saveCurrentCodeFile();
+}
+
+function parseGitBuildErrorDiagnostics(repo, filePath, buildError) {
+    if (!buildError) return [];
+    const text = String(buildError);
+    const key = `git:${repo} :: ${filePath}`;
+    const lineMatch = text.match(/:(\d+)\)/);
+    const lineNum = lineMatch ? Number(lineMatch[1]) : 1;
+    return [{
+        severity: "error",
+        file: key,
+        gitRepo: repo,
+        gitPath: filePath,
+        line: Number.isFinite(lineNum) && lineNum > 0 ? lineNum : 1,
+        column: 1,
+        message: text
+    }];
+}
+
+async function saveCurrentGitFile() {
+    const target = wbState.gitTarget;
+    if (!target || wbState.currentReadOnly) return false;
+    const content = getEditorValue();
+    const message = (els.codeWbFileCommitMsg?.value || "").trim() || `Update ${target.path} via Code Workbench`;
+    const res = await apiJson(`/api/v1/logic/repos/${encodeURIComponent(target.repo)}/files/${encodeFilePath(target.path)}`, {
+        method: "PUT",
+        body: JSON.stringify({
+            content,
+            message,
+            repinHooks: Boolean(target.repinHooks)
+        }),
+        actionLabel: `Commit ${target.path} to git:${target.repo}`,
+        isMutation: true,
+        skipDisconnectModal: true
+    });
+    if (!res.ok) {
+        showBanner("error", `Git commit failed: ${formatApiErrorMessage(res.data, res.status)}`);
+        return false;
+    }
+    wbState.originalContent = content;
+    wbState.dirty = false;
+    wbState.externalConflict = null;
+    const cached = wbState.gitReposFiles[target.repo];
+    if (Array.isArray(cached)) {
+        const hit = cached.find(r => String(r?.path || "") === String(target.path));
+        if (hit) hit.content = content;
+        else cached.push({ path: target.path, content });
+    }
+    const shortHash = String(res.data?.commitHash || "").slice(0, 8);
+    const updatedHookIds = Array.isArray(res.data?.updatedHookIds) ? res.data.updatedHookIds : [];
+    const buildError = res.data?.buildError || null;
+    if (!buildError && state.activeView?.kind === "hook"
+            && updatedHookIds.some(id => String(id).toLowerCase() === String(state.activeView.id || "").toLowerCase())) {
+        state.activeView.meta = { ...(state.activeView.meta || {}), gitCommitHash: res.data.commitHash };
+        if (els.hookDetailGitCommit) {
+            els.hookDetailGitCommit.textContent = res.data.commitHash || "HEAD";
+        }
+    }
+    if (buildError) {
+        wbState.gitDiagnostics = parseGitBuildErrorDiagnostics(target.repo, target.path, buildError);
+        wbState.problemsOpen = true;
+        renderAllWorkbenchUi();
+        applyDiagnosticsToEditor();
+        showBanner("error", `Committed ${target.path} -> ${shortHash}, but build failed (last known-good hook remains active): ${buildError}`);
+    } else {
+        wbState.gitDiagnostics = wbState.gitDiagnostics.filter(d => !(d.gitRepo === target.repo && d.gitPath === target.path));
+        renderAllWorkbenchUi();
+        applyDiagnosticsToEditor();
+        const extras = [];
+        if (res.data?.endpointsReloaded != null) extras.push(`hot-reloaded ${res.data.endpointsReloaded} endpoints`);
+        if (res.data?.hooksReloaded > 0) extras.push(`reloaded ${res.data.hooksReloaded} hook(s)`);
+        const extraStr = extras.length > 0 ? ` (${extras.join(", ")})` : "";
+        showBanner("ok", `Committed ${target.path} -> ${shortHash}${extraStr}`);
+    }
+    await loadCellInfo({ autoOpenDefault: false });
+    if (state.activeView?.kind === "hook" && updatedHookIds.some(id => String(id).toLowerCase() === String(state.activeView.id || "").toLowerCase())) {
+        const updatedHook = (state.cellInfo?.hooks || []).find(
+            h => String(h.hookId || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
+        );
+        if (updatedHook) {
+            state.activeView.meta = updatedHook;
+            if (els.hookDetailGitCommit) {
+                els.hookDetailGitCommit.textContent = updatedHook.gitCommitHash || "HEAD";
+            }
+        }
+    }
+    if (typeof target.onCommitted === "function") {
+        await target.onCommitted(res.data);
+    }
+    return true;
+}
+
+async function saveCurrentBuffer() {
+    const target = wbState.bufferTarget;
+    if (!target || wbState.currentReadOnly || typeof target.onSave !== "function") return false;
+    const result = await target.onSave(getEditorValue());
+    if (result === false) {
+        return false;
+    }
+    const returnPanelEl = target.returnPanelEl || null;
+    wbState.dirty = false;
+    wbState.bufferTarget = null;
+    wbState.mode = "workspace";
+    closeWorkspacePanel(els.codeWorkbenchPanel);
+    restoreReturnPanel(returnPanelEl);
     return true;
 }
 
@@ -891,6 +1132,9 @@ export async function openIdeForWorkspace(target = "reveal", { filePath = null, 
 
 export async function openCodeWorkbench(opts = {}) {
     if (!els.codeWorkbenchPanel) return;
+    wbState.mode = "workspace";
+    wbState.gitTarget = null;
+    wbState.bufferTarget = null;
     if (opts.tab === "files" || opts.tab === "components" || opts.tab === "search") {
         wbState.leftTab = opts.tab;
     }
@@ -931,6 +1175,172 @@ export async function openCodeWorkbench(opts = {}) {
     }
 }
 
+async function fetchGitRepoFiles(repoName) {
+    const res = await apiJson(`/api/v1/logic/repos/${encodeURIComponent(repoName)}/files`, {
+        actionLabel: `Load files in git:${repoName}`,
+        isMutation: false,
+        skipDisconnectModal: true
+    });
+    if (!res.ok) return [];
+    const rows = Array.isArray(res.data?.rows) ? res.data.rows : (Array.isArray(res.data) ? res.data : []);
+    wbState.gitReposFiles[repoName] = rows;
+    return rows;
+}
+
+function toSnakeCase(name) {
+    return String(name || "")
+        .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+        .replace(/[^a-zA-Z0-9]+/g, "_")
+        .replace(/^_+|_+$/g, "")
+        .toLowerCase();
+}
+
+function fileStem(relPath) {
+    const base = String(relPath || "").split("/").pop() || "";
+    const dot = base.lastIndexOf(".");
+    return dot > 0 ? base.slice(0, dot) : base;
+}
+
+async function findPluginFileInGitRepo(repoName, { pluginName = "", className = "" } = {}) {
+    const rows = await fetchGitRepoFiles(repoName);
+    if (!rows.length) return null;
+    const classTail = String(className || "").split(".").pop() || "";
+    const stems = new Set(
+        [pluginName, classTail, toSnakeCase(pluginName), toSnakeCase(classTail)]
+            .map(s => String(s || "").trim().toLowerCase())
+            .filter(Boolean)
+    );
+    const sourceExtRe = /\.(java|py|js|cjs|mjs|ts)$/i;
+    const stemHit = rows.find(r => sourceExtRe.test(String(r?.path || "")) && stems.has(fileStem(r.path).toLowerCase()));
+    if (stemHit) return stemHit;
+    if (pluginName) {
+        const needle = String(pluginName).trim();
+        const contentHit = rows.find(r => typeof r?.content === "string" && r.content.includes(needle));
+        if (contentHit) return contentHit;
+    }
+    return rows.find(r => sourceExtRe.test(String(r?.path || ""))) || rows[0] || null;
+}
+
+export async function openGitFileInWorkbench(repoName, filePath, opts = {}) {
+    if (!els.codeWorkbenchPanel || !repoName || !filePath) return false;
+    if (String(repoName).toLowerCase() === "code") {
+        await openCodeWorkbench({
+            filePath,
+            line: opts.line || null,
+            column: opts.column || null,
+            searchToken: opts.searchToken || null,
+            tab: opts.tab || "files"
+        });
+        return true;
+    }
+    const isSame = wbState.mode === "git" && wbState.gitTarget?.repo === repoName && wbState.gitTarget?.path === filePath;
+    if (!opts.force && !isSame && !confirmDiscardIfDirty()) {
+        return false;
+    }
+    if (opts.tab === "files" || opts.tab === "components" || opts.tab === "search") {
+        wbState.leftTab = opts.tab;
+    } else {
+        wbState.leftTab = "files";
+    }
+    openWorkspacePanel(els.codeWorkbenchPanel);
+    await refreshCodeWorkspaceState({ includeFiles: true, includeGit: false });
+
+    let content = typeof opts.initialContent === "string" ? opts.initialContent : null;
+    if (content === null) {
+        const rows = Array.isArray(wbState.gitReposFiles[repoName]) && wbState.gitReposFiles[repoName].length > 0
+            ? wbState.gitReposFiles[repoName]
+            : await fetchGitRepoFiles(repoName);
+        const match = rows.find(r => String(r?.path || "") === String(filePath));
+        content = match && typeof match.content === "string" ? match.content : "";
+    }
+
+    wbState.mode = "git";
+    wbState.bufferTarget = null;
+    wbState.currentPath = null;
+    wbState.currentSha256 = null;
+    wbState.gitTarget = {
+        repo: repoName,
+        path: filePath,
+        repinHooks: opts.repinHooks !== false,
+        hookId: opts.hookId || null,
+        pluginName: opts.pluginName || null,
+        onCommitted: typeof opts.onCommitted === "function" ? opts.onCommitted : null
+    };
+    wbState.originalContent = content;
+    wbState.currentLang = langFromPath(filePath);
+    wbState.currentReadOnly = Boolean(opts.readOnly);
+    wbState.dirty = false;
+    wbState.externalConflict = null;
+    if (els.codeWbFileCommitMsg) {
+        els.codeWbFileCommitMsg.value = opts.commitMessage || `Update ${filePath} via Code Workbench`;
+    }
+
+    await ensureEditorMounted(content, wbState.currentLang, wbState.currentReadOnly);
+    renderLeftList();
+    updateFileHeaderUi();
+    renderConflictBanner();
+    applyDiagnosticsToEditor();
+
+    let targetLine = opts.line || null;
+    let targetCol = opts.column || 1;
+    if (!targetLine && opts.searchToken) {
+        const lines = content.split(/\r?\n/);
+        const idx = lines.findIndex(l => l.includes(opts.searchToken));
+        if (idx >= 0) {
+            targetLine = idx + 1;
+            targetCol = Math.max(1, lines[idx].indexOf(opts.searchToken) + 1);
+        }
+    }
+    if (targetLine && cmInstance && typeof cmInstance.goToLine === "function") {
+        cmInstance.goToLine(targetLine, targetCol);
+    }
+    return true;
+}
+
+export async function openCodeBufferInWorkbench(opts = {}) {
+    if (!els.codeWorkbenchPanel) return false;
+    if (!opts.force && !confirmDiscardIfDirty()) {
+        return false;
+    }
+    if (opts.returnPanelEl === els.tryDrawer && els.tryDrawer) {
+        els.tryDrawer.classList.add("hidden");
+    }
+    openWorkspacePanel(els.codeWorkbenchPanel);
+    if (!wbState.workspace) {
+        void refreshCodeWorkspaceState({ includeFiles: true, includeGit: false });
+    }
+    const content = String(opts.content ?? "");
+    wbState.mode = "buffer";
+    wbState.gitTarget = null;
+    wbState.currentPath = null;
+    wbState.currentSha256 = null;
+    wbState.bufferTarget = {
+        title: opts.title || "Editor",
+        language: opts.language || "plain",
+        readOnly: Boolean(opts.readOnly),
+        saveLabel: opts.saveLabel || "Apply & Return",
+        returnPanelEl: opts.returnPanelEl || null,
+        onSave: typeof opts.onSave === "function" ? opts.onSave : null,
+        onClose: typeof opts.onClose === "function" ? opts.onClose : null,
+        onRunSql: typeof opts.onRunSql === "function" ? opts.onRunSql : null
+    };
+    wbState.originalContent = content;
+    wbState.currentLang = opts.language || "plain";
+    wbState.currentReadOnly = Boolean(opts.readOnly);
+    wbState.dirty = false;
+    wbState.externalConflict = null;
+
+    await ensureEditorMounted(content, wbState.currentLang, wbState.currentReadOnly);
+    renderAllWorkbenchUi();
+    applyDiagnosticsToEditor();
+    cmInstance?.focus();
+    return true;
+}
+
+export async function openCodeForEndpoints() {
+    await openCodeWorkbench({ filePath: "endpoints.json", tab: "files" });
+}
+
 export async function openCodeForForm(formObj, handlerName = null) {
     const cb = formObj?.codeBehind || null;
     const formId = formObj?.id || "";
@@ -960,8 +1370,12 @@ export async function openCodeForForm(formObj, handlerName = null) {
         return;
     }
     if (gitRepo && gitRepo.toLowerCase() !== "code" && sourcePath) {
-        closeWorkspacePanel(els.codeWorkbenchPanel);
-        await openGitFileEditorByPath(gitRepo, sourcePath);
+        await openGitFileInWorkbench(gitRepo, sourcePath, {
+            searchToken: handlerName || null,
+            commitMessage: `Update ${sourcePath} via Code Workbench`,
+            repinHooks: true,
+            tab: "files"
+        });
         return;
     }
     const defaultName = pluginName || `${String(formId || "Form").replace(/[^A-Za-z0-9]+/g, " ").trim().split(/\s+/).map(p => p ? p[0].toUpperCase() + p.slice(1) : "").join("")}CodeBehindPlugin`;
@@ -988,9 +1402,21 @@ export async function openCodeForHook(hookObj) {
         return;
     }
     if (gitRepo && gitRepo.toLowerCase() !== "code") {
-        closeWorkspacePanel(els.codeWorkbenchPanel);
-        await openGitTable(gitRepo, "Source_Files");
-        return;
+        const gitMatch = await findPluginFileInGitRepo(gitRepo, {
+            pluginName,
+            className: hookObj?.className || ""
+        });
+        if (gitMatch?.path) {
+            await openGitFileInWorkbench(gitRepo, gitMatch.path, {
+                initialContent: gitMatch.content,
+                hookId: hookObj?.hookId || null,
+                pluginName,
+                commitMessage: `Update ${gitMatch.path} (${pluginName || "hook"})`,
+                repinHooks: true,
+                tab: "files"
+            });
+            return;
+        }
     }
     const ds = hookObj?.datasourceId || "";
     const tbl = hookObj?.tableName || "";
@@ -1075,11 +1501,17 @@ export function wireCodeWorkbenchEvents() {
     wbState.wired = true;
 
     els.codeWbCloseBtn?.addEventListener("click", () => {
-        if (wbState.dirty) {
-            const ok = window.confirm(`Discard unsaved changes in '${wbState.currentPath}'?`);
-            if (!ok) return;
+        if (!confirmDiscardIfDirty()) return;
+        const returnPanelEl = wbState.mode === "buffer" ? wbState.bufferTarget?.returnPanelEl : null;
+        const onClose = wbState.mode === "buffer" ? wbState.bufferTarget?.onClose : null;
+        wbState.dirty = false;
+        if (wbState.mode === "buffer") {
+            wbState.bufferTarget = null;
+            wbState.mode = "workspace";
         }
         closeWorkspacePanel(els.codeWorkbenchPanel);
+        if (typeof onClose === "function") onClose();
+        restoreReturnPanel(returnPanelEl);
     });
     els.codeWbCopyPathBtn?.addEventListener("click", async () => {
         const dir = wbState.workspace?.codeDir;
@@ -1159,7 +1591,19 @@ export function wireCodeWorkbenchEvents() {
             els.codeWbSearchInput?.select();
         }
     });
-    els.codeWbSaveBtn?.addEventListener("click", () => void saveCurrentCodeFile());
+    els.codeWbSaveBtn?.addEventListener("click", () => void saveActiveTarget());
+    els.codeWbRunSqlBtn?.addEventListener("click", () => {
+        const sqlText = getEditorValue();
+        if (wbState.mode === "buffer" && typeof wbState.bufferTarget?.onRunSql === "function") {
+            const fn = wbState.bufferTarget.onRunSql;
+            wbState.dirty = false;
+            wbState.bufferTarget = null;
+            wbState.mode = "workspace";
+            fn(sqlText);
+            return;
+        }
+        void appActions.openSqlSessionWithQuery?.(sqlText, { run: true });
+    });
     els.codeWbDeleteBtn?.addEventListener("click", () => void deleteCurrentCodeFile());
     els.codeWbProblemsToggle?.addEventListener("click", () => {
         wbState.problemsOpen = !wbState.problemsOpen;

@@ -113,7 +113,7 @@ class GitArtifactCompilationTest {
 
             // Commit v1: reject values < 100
             HttpResponse<String> c1 = putJson(http,
-                    baseUrl + "/api/v1/logic/repos/cell-logic/files/plugins/CustomMarginGuard.java",
+                    baseUrl + "/api/v1/logic/repos/code/files/plugins/CustomMarginGuard.java",
                     Map.of(
                             "content", String.format(GUARD_SOURCE_TEMPLATE, 100, "v1 min 100"),
                             "message", "CustomMarginGuard v1"));
@@ -122,7 +122,7 @@ class GitArtifactCompilationTest {
 
             // Commit v2: reject values < 50
             HttpResponse<String> c2 = putJson(http,
-                    baseUrl + "/api/v1/logic/repos/cell-logic/files/plugins/CustomMarginGuard.java",
+                    baseUrl + "/api/v1/logic/repos/code/files/plugins/CustomMarginGuard.java",
                     Map.of(
                             "content", String.format(GUARD_SOURCE_TEMPLATE, 50, "v2 min 50"),
                             "message", "CustomMarginGuard v2"));
@@ -132,7 +132,7 @@ class GitArtifactCompilationTest {
 
             // Explicitly build both artifacts
             HttpResponse<String> b1 = postJson(http, baseUrl + "/api/v1/logic/artifacts/build",
-                    Map.of("gitRepo", "cell-logic", "commitHash", commitV1, "runtime", "jvm-inprocess"));
+                    Map.of("gitRepo", "code", "commitHash", commitV1, "runtime", "jvm-inprocess"));
             assertEquals(200, b1.statusCode(), b1.body());
             JsonNode b1Json = JsonSupport.MAPPER.readTree(b1.body());
             assertEquals("BUILT", b1Json.get("status").asText());
@@ -140,12 +140,12 @@ class GitArtifactCompilationTest {
             assertTrue(b1Json.get("artifact").get("pluginNames").toString().contains("CustomMarginGuard"));
 
             HttpResponse<String> b2 = postJson(http, baseUrl + "/api/v1/logic/artifacts/build",
-                    Map.of("gitRepo", "cell-logic", "commitHash", commitV2, "runtime", "jvm-inprocess"));
+                    Map.of("gitRepo", "code", "commitHash", commitV2, "runtime", "jvm-inprocess"));
             assertEquals(200, b2.statusCode(), b2.body());
 
             // Invoke exact same plugin name pinned to commitV1 vs commitV2 concurrently
             Map<String, Object> invokeV1Body = Map.of(
-                    "gitRepo", "cell-logic",
+                    "gitRepo", "code",
                     "gitCommitHash", commitV1,
                     "datasourceId", "inventory",
                     "tableName", "Inventory",
@@ -159,7 +159,7 @@ class GitArtifactCompilationTest {
             assertEquals("v1 min 100", j1.get("reason").asText());
 
             Map<String, Object> invokeV2Body = Map.of(
-                    "gitRepo", "cell-logic",
+                    "gitRepo", "code",
                     "gitCommitHash", commitV2,
                     "datasourceId", "inventory",
                     "tableName", "Inventory",
@@ -178,7 +178,7 @@ class GitArtifactCompilationTest {
                     "tableName", "Inventory",
                     "columnName", "price",
                     "pluginName", "CustomMarginGuard",
-                    "gitRepo", "cell-logic",
+                    "gitRepo", "code",
                     "gitCommitHash", commitV1,
                     "runtime", "jvm-inprocess"));
             assertEquals(201, hookV1Res.statusCode(), hookV1Res.body());
@@ -197,7 +197,7 @@ class GitArtifactCompilationTest {
                     "tableName", "Inventory",
                     "columnName", "price",
                     "pluginName", "CustomMarginGuard",
-                    "gitRepo", "cell-logic",
+                    "gitRepo", "code",
                     "gitCommitHash", commitV2,
                     "runtime", "jvm-inprocess")).statusCode());
 
@@ -235,14 +235,14 @@ class GitArtifactCompilationTest {
 
             // Commit WorkerGitQuotePlugin.java to Git
             HttpResponse<String> committed = putJson(http,
-                    baseUrl + "/api/v1/logic/repos/cell-logic/files/plugins/WorkerGitQuotePlugin.java",
+                    baseUrl + "/api/v1/logic/repos/code/files/plugins/WorkerGitQuotePlugin.java",
                     Map.of("content", WORKER_ENDPOINT_SOURCE, "message", "Add WorkerGitQuotePlugin"));
             assertEquals(200, committed.statusCode(), committed.body());
             String commitHash = JsonSupport.MAPPER.readTree(committed.body()).get("commitHash").asText();
 
             // Build & push artifact to jvm-container worker
             HttpResponse<String> built = postJson(http, baseUrl + "/api/v1/logic/artifacts/build", Map.of(
-                    "gitRepo", "cell-logic",
+                    "gitRepo", "code",
                     "commitHash", commitHash,
                     "runtime", "jvm-container",
                     "loadWorkers", true));
@@ -254,7 +254,7 @@ class GitArtifactCompilationTest {
             HttpResponse<String> workerHealth = get(http, "http://127.0.0.1:" + workerPort + "/health");
             assertEquals(200, workerHealth.statusCode());
             assertTrue(workerHealth.body().contains("WorkerGitQuotePlugin"));
-            assertTrue(workerHealth.body().contains("cell-logic@" + commitHash));
+            assertTrue(workerHealth.body().contains("code@" + commitHash));
 
             // Register hosted endpoint pinned to this Git commit on jvm-container runtime
             HttpResponse<String> epReg = postJson(http, baseUrl + "/api/v1/endpoints", Map.of(
@@ -265,7 +265,7 @@ class GitArtifactCompilationTest {
                     "pluginName", "WorkerGitQuotePlugin",
                     "datasourceId", "inventory",
                     "runtime", "jvm-container",
-                    "gitRepo", "cell-logic",
+                    "gitRepo", "code",
                     "gitCommitHash", commitHash));
             assertEquals(201, epReg.statusCode(), epReg.body());
 

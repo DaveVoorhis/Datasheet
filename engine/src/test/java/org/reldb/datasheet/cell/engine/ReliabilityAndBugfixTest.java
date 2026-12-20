@@ -2,6 +2,7 @@ package org.reldb.datasheet.cell.engine;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.reldb.datasheet.cell.engine.code.CodeWorkspaceManager;
 import org.reldb.datasheet.cell.engine.util.FileTreeSupport;
 import org.reldb.datasheet.cell.engine.util.HtmlXmlEscaper;
 import org.reldb.datasheet.cell.engine.util.UrlPathSupport;
@@ -14,7 +15,6 @@ import org.reldb.datasheet.cell.sdk.FormEventRequest;
 import org.reldb.datasheet.cell.sdk.FormEventResponse;
 import org.reldb.datasheet.cell.sdk.SemanticVersion;
 import org.reldb.datasheet.cell.sdk.TriggerEvent;
-import org.reldb.datasheet.plugins.PriceGuardPlugin;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -25,6 +25,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -112,39 +113,45 @@ class ReliabilityAndBugfixTest {
     }
 
     @Test
-    void priceGuardPluginHandlesNonFiniteAndNonNumericOldPrice() {
-        PriceGuardPlugin plugin = new PriceGuardPlugin();
-        TriggerEvent nanEvent = TriggerEvent.builder()
-                .datasourceId("inv")
-                .tableName("Inventory")
-                .rowKey("1")
-                .columnName("Price")
-                .oldValue(CellValue.of(10.0))
-                .newValue(CellValue.of(Double.NaN))
-                .build();
-        ActionResponse nanResp = plugin.handleTrigger(nanEvent);
-        assertTrue(nanResp.isRejected());
+    void priceGuardPluginHandlesNonFiniteAndNonNumericOldPrice(@TempDir Path tempDir) {
+        try (CodeWorkspaceManager cwm = new CodeWorkspaceManager("jvm-inprocess", false)) {
+            cwm.activateWorkspace("test", tempDir.resolve("code"), null);
+            DemoBootstrapper.seedDemoCodeWorkspace(cwm);
+            var plugin = cwm.resolveJavaPlugin("PriceGuardPlugin", null);
+            assertNotNull(plugin, "Expected PriceGuardPlugin in seeded code/ workspace");
 
-        TriggerEvent badOldEvent = TriggerEvent.builder()
-                .datasourceId("inv")
-                .tableName("Inventory")
-                .rowKey("1")
-                .columnName("Price")
-                .oldValue(CellValue.of("not-a-number"))
-                .newValue(CellValue.of(12.0))
-                .build();
-        ActionResponse badOldResp = plugin.handleTrigger(badOldEvent);
-        assertTrue(badOldResp.isApproved());
+            TriggerEvent nanEvent = TriggerEvent.builder()
+                    .datasourceId("inv")
+                    .tableName("Inventory")
+                    .rowKey("1")
+                    .columnName("Price")
+                    .oldValue(CellValue.of(10.0))
+                    .newValue(CellValue.of(Double.NaN))
+                    .build();
+            ActionResponse nanResp = plugin.handleTrigger(nanEvent);
+            assertTrue(nanResp.isRejected());
 
-        TriggerEvent tooHighEvent = TriggerEvent.builder()
-                .datasourceId("inv")
-                .tableName("Inventory")
-                .rowKey("1")
-                .columnName("Price")
-                .oldValue(CellValue.of(10.0))
-                .newValue(CellValue.of(15.0))
-                .build();
-        ActionResponse tooHighResp = plugin.handleTrigger(tooHighEvent);
-        assertTrue(tooHighResp.isRejected());
+            TriggerEvent badOldEvent = TriggerEvent.builder()
+                    .datasourceId("inv")
+                    .tableName("Inventory")
+                    .rowKey("1")
+                    .columnName("Price")
+                    .oldValue(CellValue.of("not-a-number"))
+                    .newValue(CellValue.of(12.0))
+                    .build();
+            ActionResponse badOldResp = plugin.handleTrigger(badOldEvent);
+            assertTrue(badOldResp.isApproved());
+
+            TriggerEvent tooHighEvent = TriggerEvent.builder()
+                    .datasourceId("inv")
+                    .tableName("Inventory")
+                    .rowKey("1")
+                    .columnName("Price")
+                    .oldValue(CellValue.of(10.0))
+                    .newValue(CellValue.of(15.0))
+                    .build();
+            ActionResponse tooHighResp = plugin.handleTrigger(tooHighEvent);
+            assertTrue(tooHighResp.isRejected());
+        }
     }
 }

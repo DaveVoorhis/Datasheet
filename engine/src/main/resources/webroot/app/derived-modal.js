@@ -23,6 +23,58 @@ import {
 } from "./views-loader.js";
 import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
 import { runWithRenameLiveGuard } from "./iam-stream-logic.js";
+import { actions as appActions } from "./actions.js";
+import { upgradeTextareaToCodeEditor } from "./cm-toolbar.js";
+
+/** @type {any} */
+let deriveSqlEditor = null;
+
+function ensureDeriveSqlEditor() {
+    if (deriveSqlEditor) return deriveSqlEditor;
+    if (!els.deriveSql) return null;
+    deriveSqlEditor = upgradeTextareaToCodeEditor(els.deriveSql, {
+        language: "sql",
+        onChange: () => {
+            if (pendingModeSwitch) {
+                clearPendingModeSwitch();
+                setDeriveModeWarning([]);
+            }
+        },
+        onOpenWorkbench: (ed) => {
+            const viewName = (els.deriveId?.value || state.deriveEditingId || "New View").trim();
+            void appActions.openCodeBufferInWorkbench?.({
+                title: `View SQL · ${viewName}`,
+                content: ed.getValue(),
+                language: "sql",
+                saveLabel: "Apply to View",
+                returnPanelEl: els.deriveModal,
+                onSave: (nextSql) => {
+                    setDeriveSqlValue(nextSql);
+                    if (pendingModeSwitch) {
+                        clearPendingModeSwitch();
+                        setDeriveModeWarning([]);
+                    }
+                    return true;
+                }
+            });
+        }
+    });
+    return deriveSqlEditor;
+}
+
+function getDeriveSqlValue() {
+    const ed = ensureDeriveSqlEditor();
+    return ed ? ed.getValue() : (els.deriveSql?.value || "");
+}
+
+function setDeriveSqlValue(val) {
+    const ed = ensureDeriveSqlEditor();
+    if (ed) {
+        ed.setValue(String(val ?? ""), { preserveHistory: false });
+    } else if (els.deriveSql) {
+        els.deriveSql.value = String(val ?? "");
+    }
+}
 
 export function listAllDatasourcesForDerivation(excludeDerivedId = null) {
     return collectAllDatasources(state.cellInfo, {
@@ -512,8 +564,8 @@ export async function applyTranslatedSourceAndInputs(translated) {
             await addDeriveInputRow({});
         }
     }
-    if (typeof translated.sql === "string" && els.deriveSql) {
-        els.deriveSql.value = translated.sql;
+    if (typeof translated.sql === "string") {
+        setDeriveSqlValue(translated.sql);
     }
     syncDeriveKindAndEditableUi();
 }
@@ -540,8 +592,8 @@ export async function refreshDerivedGraphMetadata() {
     if (res.ok && res.data) {
         deriveGraphEditor.setTutorialD(res.data.tutorialD || "");
         deriveGraphEditor.setNodeSchemas(res.data.nodeSchemas || {});
-        if (typeof res.data.sql === "string" && els.deriveSql) {
-            els.deriveSql.value = res.data.sql;
+        if (typeof res.data.sql === "string") {
+            setDeriveSqlValue(res.data.sql);
         }
     }
 }
@@ -658,7 +710,7 @@ export async function openCreateDerivedModal() {
         await addDeriveInputRow({});
     }
     const firstAlias = els.deriveInputsList.querySelector(".derive-in-alias")?.value || "src";
-    els.deriveSql.value = `SELECT * FROM ${firstAlias}`;
+    setDeriveSqlValue(`SELECT * FROM ${firstAlias}`);
     if (els.deriveParamsList) els.deriveParamsList.innerHTML = "";
     els.derivePk.value = "";
     els.deriveDescription.value = "";
@@ -700,7 +752,7 @@ export async function openEditDerivedModal(derivedSummary) {
     if ((derivedSummary.inputs || []).length === 0 && els.deriveKind.value === "CROSS_SOURCE_SQL") {
         await addDeriveInputRow({});
     }
-    els.deriveSql.value = derivedSummary.sql || "";
+    setDeriveSqlValue(derivedSummary.sql || "");
     if (els.deriveParamsList) {
         els.deriveParamsList.innerHTML = "";
         for (const p of derivedSummary.parameters || []) {
@@ -895,7 +947,7 @@ export function readDerivedPayload() {
         kind,
         sourceDatasourceId,
         inputs,
-        sql: els.deriveSql.value.trim(),
+        sql: getDeriveSqlValue().trim(),
         definitionMode: mode,
         graph: mode === "GRAPH" ? deriveGraphEditor.getSpec() : null,
         qbe: mode === "QBE" ? deriveQbeEditor.getSpec() : null,
@@ -1123,6 +1175,7 @@ export async function deleteDerivedDatasource(id) {
 
 export function wireDerivedModalEvents() {
     ensureDerivedEditors();
+    ensureDeriveSqlEditor();
     // Views modal events
     if (els.deriveModalClose) {
         els.deriveModalClose.addEventListener("click", () => closeWorkspacePanel(els.deriveModal));
@@ -1134,14 +1187,6 @@ export function wireDerivedModalEvents() {
     if (els.deriveModeBtnGraph) els.deriveModeBtnGraph.addEventListener("click", () => void switchDeriveMode("GRAPH"));
     if (els.deriveModeBtnQbe) els.deriveModeBtnQbe.addEventListener("click", () => void switchDeriveMode("QBE"));
     if (els.deriveKind) els.deriveKind.addEventListener("change", syncDeriveKindAndEditableUi);
-    if (els.deriveSql) {
-        els.deriveSql.addEventListener("input", () => {
-            if (pendingModeSwitch) {
-                clearPendingModeSwitch();
-                setDeriveModeWarning([]);
-            }
-        });
-    }
     if (els.deriveMaterialized) els.deriveMaterialized.addEventListener("change", syncDeriveKindAndEditableUi);
     if (els.deriveReadonly) els.deriveReadonly.addEventListener("change", syncDeriveKindAndEditableUi);
     if (els.deriveAddInputBtn) els.deriveAddInputBtn.addEventListener("click", () => void addDeriveInputRow({}));

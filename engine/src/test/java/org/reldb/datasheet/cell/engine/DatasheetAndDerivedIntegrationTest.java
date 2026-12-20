@@ -267,8 +267,8 @@ class DatasheetAndDerivedIntegrationTest {
                     "tableName", "inv-with-vendor",
                     "columnName", "price",
                     "pluginName", "PriceGuardPlugin",
-                    "className", "org.reldb.datasheet.plugins.PriceGuardPlugin",
-                    "gitRepo", "cell-logic",
+                    "className", "org.reldb.datasheet.workspace.hooks.PriceGuardPlugin",
+                    "gitRepo", "code",
                     "gitCommitHash", "HEAD",
                     "runtime", "jvm-inprocess"));
 
@@ -574,9 +574,9 @@ class DatasheetAndDerivedIntegrationTest {
             // 1. Default demo assets live under datasheets/default/, NOT cell root
             assertTrue(Files.exists(cellDir.resolve("datasheets/default/manifest.json")));
             assertTrue(Files.exists(cellDir.resolve("datasheets/default/db/inventory.db")));
-            assertTrue(Files.exists(cellDir.resolve("datasheets/default/repos/cell-logic/.git")));
+            assertTrue(Files.exists(cellDir.resolve("datasheets/default/code/.git")));
             assertFalse(Files.exists(cellDir.resolve("inventory.db")));
-            assertFalse(Files.exists(cellDir.resolve("repos/cell-logic")));
+            assertFalse(Files.exists(cellDir.resolve("repos/code")));
 
             JsonNode info0 = getJson(http, baseUrl + "/api/v1/cell/info");
             assertEquals(cellDir.toAbsolutePath().normalize().toString(), info0.path("cellDataDir").asText());
@@ -601,7 +601,7 @@ class DatasheetAndDerivedIntegrationTest {
                     cloned.path("dataDir").asText());
             assertTrue(Files.exists(cellDir.resolve("datasheets/cloned-ds/db/inventory.db")));
             assertTrue(Files.exists(cellDir.resolve("datasheets/cloned-ds/db/extra.db")));
-            assertTrue(Files.exists(cellDir.resolve("datasheets/cloned-ds/repos/cell-logic/.git")));
+            assertTrue(Files.exists(cellDir.resolve("datasheets/cloned-ds/code/.git")));
 
             // Mutate cloned Inventory row 1 and verify original 'default' datasheet Inventory row 1 stays untouched
             postJson(http, baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows", 201, Map.of(

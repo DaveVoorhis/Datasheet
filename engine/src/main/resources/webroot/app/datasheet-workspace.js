@@ -5,6 +5,44 @@ import { apiJson } from "./api.js";
 import { saveCurrentViewState } from "./view-state.js";
 import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
 import { resetSqlSessionCache } from "./sql-sessions.js";
+import { actions as appActions } from "./actions.js";
+import { upgradeTextareaToCodeEditor } from "./cm-toolbar.js";
+
+/** @type {any} */
+let dsWsImportEditor = null;
+
+function ensureDsWsImportEditor() {
+    if (dsWsImportEditor) return dsWsImportEditor;
+    if (!els.dsWsImportJson) return null;
+    dsWsImportEditor = upgradeTextareaToCodeEditor(els.dsWsImportJson, {
+        language: "json",
+        onOpenWorkbench: (ed) => {
+            void appActions.openCodeBufferInWorkbench?.({
+                title: "Datasheet Manifest JSON",
+                content: ed.getValue(),
+                language: "json",
+                saveLabel: "Apply Manifest",
+                returnPanelEl: els.datasheetModal,
+                onSave: (next) => {
+                    setDsWsImportValue(next);
+                    return true;
+                }
+            });
+        }
+    });
+    return dsWsImportEditor;
+}
+
+function getDsWsImportValue() {
+    const ed = ensureDsWsImportEditor();
+    return ed ? ed.getValue() : (els.dsWsImportJson?.value || "");
+}
+
+function setDsWsImportValue(val) {
+    const ed = ensureDsWsImportEditor();
+    if (ed) ed.setValue(String(val ?? ""), { preserveHistory: false });
+    else if (els.dsWsImportJson) els.dsWsImportJson.value = String(val ?? "");
+}
 
 export function switchDsWsTab(tab) {
     state.dsWsTab = tab;
@@ -267,9 +305,7 @@ export async function exportDatasheetManifest(targetId = null) {
         return;
     }
     const jsonText = JSON.stringify(res.data, null, 2);
-    if (els.dsWsImportJson) {
-        els.dsWsImportJson.value = jsonText;
-    }
+    setDsWsImportValue(jsonText);
     switchDsWsTab("import");
     await copyText(jsonText);
     showBanner("ok", `Exported Datasheet '${id}' manifest (secrets redacted).`);
@@ -277,7 +313,7 @@ export async function exportDatasheetManifest(targetId = null) {
 
 export async function importDatasheetJson() {
     setDsWsError("");
-    const raw = (els.dsWsImportJson?.value || "").trim();
+    const raw = getDsWsImportValue().trim();
     if (!raw) {
         setDsWsError("Paste a Datasheet manifest JSON before importing.");
         return;

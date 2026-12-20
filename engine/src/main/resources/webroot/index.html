@@ -356,10 +356,10 @@
                 </div>
             </section>
 
-            <section class="nav-section" data-section-key="code">
+            <section class="nav-section nav-section-parent" data-section-key="code">
                 <div class="nav-section-header">
                     <h2>
-                        <button type="button" class="nav-section-toggle" data-section-key="code" aria-expanded="true" aria-controls="code-nav">
+                        <button type="button" class="nav-section-toggle" data-section-key="code" aria-expanded="true" aria-controls="code-section-nav">
                             <span class="tree-caret" aria-hidden="true">▾</span>
                             <span class="nav-section-title">Code</span>
                         </button>
@@ -368,27 +368,40 @@
                         <span id="code-status-pill" class="code-status-pill is-idle" title="Live code workspace status">—</span>
                         <button id="open-code-workbench-btn" class="btn-mini" type="button" title="Open the unified Code Workbench">Edit</button>
                         <button id="open-code-ide-btn" class="btn-mini" type="button" title="Open code folder in your IDE or file manager">IDE</button>
-                        <button id="new-code-btn" class="btn-mini" type="button" title="Scaffold a new Form, Hook, Endpoint, Datasource, Type, or Lookup">+</button>
                     </div>
                 </div>
-                <div id="code-nav" class="nav-list nav-section-body tree-children"></div>
-            </section>
+                <div id="code-section-nav" class="nav-section-body nav-subsections tree-children">
+                    <section class="nav-section nav-subsection" data-section-key="code-components">
+                        <div class="nav-section-header">
+                            <h3>
+                                <button type="button" class="nav-section-toggle" data-section-key="code-components" aria-expanded="true" aria-controls="code-nav">
+                                    <span class="tree-caret" aria-hidden="true">▾</span>
+                                    <span class="nav-section-title">Components</span>
+                                </button>
+                            </h3>
+                            <button id="new-code-btn" class="btn-mini" type="button" title="Scaffold a new Form, Hook, Endpoint, Datasource, Type, or Lookup">+</button>
+                        </div>
+                        <div id="code-nav" class="nav-list nav-section-body tree-children"></div>
+                    </section>
 
-            <section class="nav-section" data-section-key="hooks">
-                <div class="nav-section-header">
-                    <h2>
-                        <button type="button" class="nav-section-toggle" data-section-key="hooks" aria-expanded="true" aria-controls="hooks-list">
-                            <span class="tree-caret" aria-hidden="true">▾</span>
-                            <span class="nav-section-title">Logic</span>
-                        </button>
-                    </h2>
-                    <div class="nav-section-actions">
-                        <button id="add-hook-btn" class="btn-mini" type="button" title="Scaffold a new cell-logic hook">+ Hook</button>
+                    <section class="nav-section nav-subsection" data-section-key="hooks">
+                        <div class="nav-section-header">
+                            <h3>
+                                <button type="button" class="nav-section-toggle" data-section-key="hooks" aria-expanded="true" aria-controls="hooks-list">
+                                    <span class="tree-caret" aria-hidden="true">▾</span>
+                                    <span class="nav-section-title">Hooks</span>
+                                </button>
+                            </h3>
+                            <button id="add-hook-btn" class="btn-mini" type="button" title="Scaffold a new hook">+ Hook</button>
+                        </div>
+                        <div id="hooks-list" class="nav-list nav-section-body tree-children"></div>
+                    </section>
+
+                    <div class="code-section-tools" role="group" aria-label="Code tools">
                         <button id="types-btn" class="btn-mini" type="button" title="Manage extensible and shareable Datasheet types">Types</button>
                         <button id="logic-runtime-btn" class="btn-mini" type="button" title="Inspect polyglot workers and build/load Git plugin artifacts">Runtimes</button>
                     </div>
                 </div>
-                <div id="hooks-list" class="nav-list nav-section-body tree-children"></div>
             </section>
         </div>
     </aside>
@@ -619,7 +632,7 @@
             </div>
         </section>
 
-        <section id="hook-detail-view" class="exposed-detail-view hidden" aria-label="Cell Logic Hook Details">
+        <section id="hook-detail-view" class="exposed-detail-view hidden" aria-label="Code Hook Details">
             <div class="exposed-detail-card">
                 <div class="exposed-detail-header">
                     <div class="exposed-detail-identity">
@@ -633,7 +646,7 @@
                 </div>
 
                 <div class="form-field">
-                    <span>Logic ds:// URI</span>
+                    <span>Hook ds:// URI</span>
                     <div class="uri-preview-bar">
                         <code id="hook-detail-uri" class="uri-preview-code"></code>
                         <button type="button" id="hook-detail-copy-btn" class="btn-mini" title="Copy ds:// URI">Copy</button>
@@ -666,11 +679,11 @@
                         <span id="hook-detail-class" class="exposed-meta-value is-code"></span>
                     </div>
                     <div class="exposed-meta-item">
-                        <span class="exposed-meta-label">Git Repository</span>
+                        <span class="exposed-meta-label">Source</span>
                         <span id="hook-detail-git-repo" class="exposed-meta-value is-code"></span>
                     </div>
                     <div class="exposed-meta-item">
-                        <span class="exposed-meta-label">Pinned Commit</span>
+                        <span class="exposed-meta-label">Version / Commit</span>
                         <span id="hook-detail-git-commit" class="exposed-meta-value is-code"></span>
                     </div>
                 </div>
@@ -918,7 +931,7 @@
             </div>
             <div class="try-body">
                 <div class="try-pane">
-                    <label for="try-request-body">Request JSON Body</label>
+                    <span class="try-pane-label">Request JSON Body</span>
                     <textarea id="try-request-body" aria-label="Request JSON Body" spellcheck="false" placeholder="{}"></textarea>
                 </div>
                 <div class="try-pane">
@@ -930,24 +943,6 @@
                 </div>
             </div>
         </section>
-
-<!-- Code / Git / OpenAPI / JSON Editor Panel -->
-<div id="code-modal" class="workspace-panel hidden">
-    <div class="modal-card">
-        <div class="modal-header">
-            <h3 id="modal-file-path">Editor</h3>
-            <button id="modal-close" class="btn btn-secondary">Close</button>
-        </div>
-        <div class="modal-code-editor-frame">
-            <div id="modal-code-editor-toolbar" class="cm-toolbar"></div>
-            <div id="modal-code-editor-host" class="modal-code-editor-host"></div>
-        </div>
-        <div id="modal-footer" class="modal-footer">
-            <input id="modal-commit-msg" type="text" aria-label="Commit message" placeholder="Commit message…">
-            <button id="modal-commit-btn" class="btn btn-primary">Save</button>
-        </div>
-    </div>
-</div>
 
 <!-- Connect / Edit SQL Database Panel -->
 <div id="sql-modal" class="workspace-panel hidden">
@@ -1116,10 +1111,10 @@
                 <span>OpenAPI Spec URL (fetched server-side — JSON or YAML)</span>
                 <input id="oa-spec-url" type="text" placeholder="https://example.com/openapi.yaml (leave blank if pasting below)">
             </label>
-            <label class="form-field">
-                <span>Or Paste OpenAPI 3.x Spec (JSON or YAML)</span>
+            <div class="form-field">
+                <label for="oa-spec-text">Or Paste OpenAPI 3.x Spec (JSON or YAML)</label>
                 <textarea id="oa-spec-text" class="spec-textarea" spellcheck="false" placeholder="openapi: 3.1.0&#10;servers:&#10;  - url: https://api.openai.com/v1&#10;paths: ..."></textarea>
-            </label>
+            </div>
             <div class="form-grid">
                 <label class="form-field">
                     <span>Filter Tags (comma-separated, optional)</span>
@@ -1360,10 +1355,10 @@
                 <button type="button" id="ds-ws-export-btn" class="btn btn-secondary">Export Active Datasheet JSON</button>
                 <span class="form-hint">Secrets are redacted as <code>***</code> on export.</span>
             </div>
-            <label class="form-field">
-                <span>Import Datasheet Manifest JSON</span>
+            <div class="form-field">
+                <label for="ds-ws-import-json">Import Datasheet Manifest JSON</label>
                 <textarea id="ds-ws-import-json" class="spec-textarea" spellcheck="false" placeholder='{"id":"imported-ws","name":"Imported Datasheet",...}'></textarea>
-            </label>
+            </div>
             <label class="form-check">
                 <input id="ds-ws-import-overwrite" type="checkbox">
                 <span>Overwrite if Datasheet ID already exists</span>
@@ -1428,10 +1423,10 @@
                     <div id="derive-inputs-list" class="columns-editor"></div>
                 </div>
 
-                <label class="form-field">
-                    <span>SQL Query (read-only <code>SELECT</code> / <code>WITH</code> / <code>VALUES</code>)</span>
+                <div class="form-field">
+                    <label for="derive-sql">SQL Query (read-only <code>SELECT</code> / <code>WITH</code> / <code>VALUES</code>)</label>
                     <textarea id="derive-sql" class="spec-textarea" spellcheck="false" placeholder="SELECT * FROM inv WHERE stock < 100"></textarea>
-                </label>
+                </div>
             </div>
 
             <!-- Mode 2: Icons-on-Strings Relational Graph -->
@@ -1620,12 +1615,15 @@
                     <div class="form-grid" style="margin-top:8px;">
                         <label class="form-field">
                             <span>Git Repo (optional, for dynamic commit plugin)</span>
-                            <input id="schema-lkp-git-repo" type="text" placeholder="cell-logic">
+                            <input id="schema-lkp-git-repo" type="text" placeholder="code">
                         </label>
                         <label class="form-field">
                             <span>Git Commit / Ref (optional)</span>
                             <input id="schema-lkp-git-ref" type="text" placeholder="HEAD">
                         </label>
+                    </div>
+                    <div class="modal-inline-actions" style="margin-top:8px;">
+                        <button type="button" id="schema-lkp-edit-code-btn" class="btn btn-secondary" title="Open or scaffold lookup plugin in Code Workbench">&lt;/&gt; Edit Code</button>
                     </div>
                 </div>
 
@@ -1739,10 +1737,10 @@
                 <input id="edit-rest-readonly" type="checkbox">
                 <span>Read-only REST datasource</span>
             </label>
-            <label class="form-field">
-                <span>Resources &amp; Operations JSON</span>
+            <div class="form-field">
+                <label for="edit-rest-resources-json">Resources &amp; Operations JSON</label>
                 <textarea id="edit-rest-resources-json" class="spec-textarea" spellcheck="false"></textarea>
-            </label>
+            </div>
             <div id="edit-rest-error" class="inline-status error hidden"></div>
         </div>
         <div class="modal-footer">
@@ -1851,7 +1849,7 @@
             <div class="form-grid">
                 <label class="form-field">
                     <span>Git Repository (optional)</span>
-                    <input id="prog-git-repo" type="text" placeholder="cell-logic">
+                    <input id="prog-git-repo" type="text" placeholder="code">
                 </label>
                 <label class="form-field">
                     <span>Git Commit / Ref (optional)</span>
@@ -1862,10 +1860,10 @@
                 <input id="prog-readonly" type="checkbox">
                 <span>Force read-only mode in this datasheet (plugin may also enforce read-only)</span>
             </label>
-            <label class="form-field">
-                <span>Plugin Config JSON (optional)</span>
+            <div class="form-field">
+                <label for="prog-config-json">Plugin Config JSON (optional)</label>
                 <textarea id="prog-config-json" rows="4" spellcheck="false" placeholder="{}"></textarea>
-            </label>
+            </div>
             <div id="prog-error" class="inline-status error hidden"></div>
         </div>
         <div class="modal-footer">
@@ -2156,6 +2154,8 @@
                         <span id="code-wb-file-lang" class="ds-badge hidden"></span>
                     </div>
                     <div class="code-wb-file-actions">
+                        <input id="code-wb-file-commit-msg" class="code-wb-file-commit-msg hidden" type="text" aria-label="Git commit message" placeholder="Commit message…">
+                        <button id="code-wb-run-sql-btn" class="btn btn-secondary hidden" type="button" title="Open and run this SQL in SQL Session">Run SQL</button>
                         <button id="code-wb-delete-btn" class="btn-danger-mini" type="button" disabled>Delete</button>
                         <button id="code-wb-save-btn" class="btn btn-primary" type="button" disabled>Save &amp; Reload</button>
                     </div>
@@ -2340,7 +2340,7 @@
                             <div class="form-grid-3-eq">
                                 <label class="form-field">
                                     <span>Git Repo (optional)</span>
-                                    <input id="form-editor-cb-git-repo" type="text" placeholder="cell-logic">
+                                    <input id="form-editor-cb-git-repo" type="text" placeholder="code">
                                 </label>
                                 <label class="form-field">
                                     <span>Git Commit Hash</span>
@@ -2373,10 +2373,10 @@
                                     <div id="form-editor-cb-fields" class="form-cb-checklist" role="group" aria-label="Watched Fields for FIELD_CHANGE"></div>
                                 </div>
                             </div>
-                            <label class="form-field">
-                                <span>Handler Config (JSON)</span>
+                            <div class="form-field">
+                                <label for="form-editor-cb-config">Handler Config (JSON)</label>
                                 <textarea id="form-editor-cb-config" class="form-code-textarea" rows="2" spellcheck="false" placeholder='{"discountPct": 10}'></textarea>
-                            </label>
+                            </div>
                             <div id="form-editor-cb-info" class="form-cb-info"></div>
                         </div>
                     </details>
@@ -2419,10 +2419,10 @@
             </div>
 
             <div id="form-editor-json-pane" class="form-editor-mode-pane hidden">
-                <label class="form-field">
-                    <span>FormDefinition JSON</span>
+                <div class="form-field">
+                    <label for="form-editor-json-textarea">FormDefinition JSON</label>
                     <textarea id="form-editor-json-textarea" class="spec-textarea" rows="18" spellcheck="false"></textarea>
-                </label>
+                </div>
             </div>
 
             <div id="form-editor-error" class="inline-status error hidden"></div>
@@ -2492,7 +2492,7 @@
                 <div class="form-grid-3">
                     <label class="form-field">
                         <span>Git Repo</span>
-                        <input id="artifact-git-repo" type="text" value="cell-logic" placeholder="cell-logic">
+                        <input id="artifact-git-repo" type="text" value="code" placeholder="code">
                     </label>
                     <label class="form-field">
                         <span>Commit Hash or Ref</span>
@@ -2884,10 +2884,10 @@
                     </label>
                 </div>
             </div>
-            <label class="form-field">
-                <span>Custom Properties (JSON object)</span>
+            <div class="form-field">
+                <label for="app-editor-props">Custom Properties (JSON object)</label>
                 <textarea id="app-editor-props" class="spec-textarea" spellcheck="false" placeholder="{}"></textarea>
-            </label>
+            </div>
             <div id="app-editor-error" class="inline-status error hidden"></div>
         </div>
         <div class="modal-footer">

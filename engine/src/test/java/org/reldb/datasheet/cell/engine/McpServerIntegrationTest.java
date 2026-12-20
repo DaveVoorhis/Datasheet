@@ -306,7 +306,7 @@ class McpServerIntegrationTest {
             // 3. Git-as-a-Database file commit on Cell A via MCP
             JsonNode gitCommit = callTool(http, mcpA, null, 7, "git_file", Map.of(
                     "action", "commit",
-                    "repo", "cell-logic",
+                    "repo", "code",
                     "path", "notes/ai-readme.md",
                     "content", "# Managed by AI",
                     "message", "Add AI note"));

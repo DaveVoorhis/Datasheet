@@ -15,6 +15,7 @@ import {
     parseKeyValueLines,
     isFieldWidgetBindable
 } from "./helpers.js";
+import { upgradeTextareaToCodeEditor } from "../app/cm-toolbar.js";
 
 /**
  * @typedef {import('../forms-ui.js').FormsController} FormsController
@@ -27,6 +28,27 @@ export class FormInspector {
     constructor(ctrl) {
         /** @type {FormsController} */
         this.ctrl = ctrl;
+        /** @type {{ widgetProps: any, subformPred: any, subformExtraPred: any }} */
+        this.inlineEditors = { widgetProps: null, subformPred: null, subformExtraPred: null };
+        /** @type {number|null} */
+        this.inlineSyncTimer = null;
+    }
+
+    destroyInlineEditors() {
+        if (this.inlineSyncTimer !== null) {
+            window.clearTimeout(this.inlineSyncTimer);
+            this.inlineSyncTimer = null;
+        }
+        for (const key of ["widgetProps", "subformPred", "subformExtraPred"]) {
+            if (this.inlineEditors[key]) {
+                try {
+                    this.inlineEditors[key].destroy();
+                } catch {
+                    // ignore
+                }
+                this.inlineEditors[key] = null;
+            }
+        }
     }
 
     isInspectorOpen() {
@@ -72,6 +94,7 @@ export class FormInspector {
     }
 
     closeInspector({ restoreFocus = false } = {}) {
+        this.destroyInlineEditors();
         this.ctrl.editorState.inspectorOpen = false;
         this.syncInspectorDrawerState();
         if (restoreFocus) {
@@ -109,6 +132,7 @@ export class FormInspector {
         const inspector = this.ctrl.getEls().formEditorCellInspector;
         const d = this.ctrl.editorState.draft;
         if (!inspector) return;
+        this.destroyInlineEditors();
 
         const norm = this.ctrl.designerCanvas.getNormalizedSelection();
         const r = this.ctrl.editorState.selectedRow;
@@ -526,10 +550,10 @@ export class FormInspector {
                             <label class="form-check"><input id="cell-insp-widget-vis" type="checkbox"${w.visible !== false ? " checked" : ""}><span>Visible</span></label>
                             <label class="form-check"><input id="cell-insp-widget-hidelbl" type="checkbox"${wp.hideLabel ? " checked" : ""}><span>Hide inner label</span></label>
                         </div>
-                        <label class="form-field">
+                        <div class="form-field">
                             <span>Properties JSON</span>
                             <textarea id="cell-insp-widget-props" class="spec-textarea" rows="3" spellcheck="false">${escapeHtmlLocal(JSON.stringify(wp))}</textarea>
-                        </label>
+                        </div>
                     </div>
                 </details>
             </div>
@@ -617,10 +641,10 @@ export class FormInspector {
                     </div>
 
                     <div data-sf-panel="PREDICATE" class="${sfLinkMode === "PREDICATE" ? "" : "hidden"}">
-                        <label class="form-field">
+                        <div class="form-field">
                             <span>Restricting Predicate Expression</span>
                             <textarea id="cell-insp-subform-predicate" class="spec-textarea" rows="3" spellcheck="false" placeholder="e.g. order_id == $parent.id && quantity >= 2">${escapeHtmlLocal(sfLinkMode === "PREDICATE" ? (sf.predicate || "") : "")}</textarea>
-                        </label>
+                        </div>
                         <div class="form-hint">Child fields use <code>column</code> or <code>[Col Name]</code>; parent fields use <code>$parent.column</code>, <code>$parent.[Col]</code>, or <code>PARENT('column')</code>. Supports <code>==</code>, <code>!=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>&amp;&amp;</code>/<code>AND</code>, <code>||</code>/<code>OR</code>, <code>IN</code>, <code>LIKE</code>, <code>IS [NOT] NULL</code>, <code>CONTAINS</code>.</div>
                         <div id="cell-insp-sf-pred-chips" class="form-subform-chips"></div>
                     </div>
@@ -628,10 +652,10 @@ export class FormInspector {
                     <details id="cell-insp-subform-extra-pred-details" class="form-inspector-details${(sfLinkMode === "FOREIGN_KEY" || sfLinkMode === "FIELD_MAPPING") ? "" : " hidden"}"${sfLinkMode !== "PREDICATE" && sf.predicate ? " open" : ""}>
                         <summary>Optional Additional Predicate Filter</summary>
                         <div class="form-details-body">
-                            <label class="form-field">
+                            <div class="form-field">
                                 <span>Extra Filter Predicate</span>
                                 <textarea id="cell-insp-subform-extra-predicate" class="spec-textarea" rows="2" spellcheck="false" placeholder="Optional extra filter, e.g. quantity > 1 && price <= $parent.budget">${escapeHtmlLocal(sfLinkMode !== "PREDICATE" ? (sf.predicate || "") : "")}</textarea>
-                            </label>
+                            </div>
                         </div>
                     </details>
 
@@ -648,6 +672,64 @@ export class FormInspector {
                 <button id="cell-insp-apply-btn" type="button" class="btn btn-primary">Apply &amp; Done</button>
             </div>
         `;
+
+        const scheduleSilentApply = () => {
+            if (this.inlineSyncTimer !== null) {
+                window.clearTimeout(this.inlineSyncTimer);
+            }
+            this.inlineSyncTimer = window.setTimeout(() => {
+                this.inlineSyncTimer = null;
+                this.applyInspectorToDraft(r, c, { silent: true, rerenderInspector: false });
+            }, 180);
+        };
+        const makeWorkbenchOpener = (title, language, editorKey) => (
+            typeof this.ctrl.deps.openCodeBufferInWorkbench === "function"
+                ? (ed) => {
+                    void this.ctrl.deps.openCodeBufferInWorkbench({
+                        title,
+                        content: ed.getValue(),
+                        language,
+                        saveLabel: "Apply to Cell",
+                        returnPanelEl: this.ctrl.getEls().formEditorPanel,
+                        onSave: (next) => {
+                            const targetEd = this.inlineEditors[editorKey];
+                            if (targetEd) {
+                                targetEd.setValue(next, { preserveHistory: false });
+                            }
+                            this.applyInspectorToDraft(r, c, { silent: true, rerenderInspector: false });
+                            return true;
+                        }
+                    });
+                }
+                : null
+        );
+        const propsTextarea = /** @type {HTMLTextAreaElement | null} */ (document.getElementById("cell-insp-widget-props"));
+        if (propsTextarea) {
+            this.inlineEditors.widgetProps = upgradeTextareaToCodeEditor(propsTextarea, {
+                language: "json",
+                compact: true,
+                onChange: scheduleSilentApply,
+                onOpenWorkbench: makeWorkbenchOpener(`Widget Properties JSON · ${formatCellRef(r, c)}`, "json", "widgetProps")
+            });
+        }
+        const predTextarea = /** @type {HTMLTextAreaElement | null} */ (document.getElementById("cell-insp-subform-predicate"));
+        if (predTextarea) {
+            this.inlineEditors.subformPred = upgradeTextareaToCodeEditor(predTextarea, {
+                language: "sql",
+                compact: true,
+                onChange: scheduleSilentApply,
+                onOpenWorkbench: makeWorkbenchOpener(`Subform Predicate · ${formatCellRef(r, c)}`, "sql", "subformPred")
+            });
+        }
+        const extraPredTextarea = /** @type {HTMLTextAreaElement | null} */ (document.getElementById("cell-insp-subform-extra-predicate"));
+        if (extraPredTextarea) {
+            this.inlineEditors.subformExtraPred = upgradeTextareaToCodeEditor(extraPredTextarea, {
+                language: "sql",
+                compact: true,
+                onChange: scheduleSilentApply,
+                onOpenWorkbench: makeWorkbenchOpener(`Subform Extra Predicate · ${formatCellRef(r, c)}`, "sql", "subformExtraPred")
+            });
+        }
 
         const kindSel = /** @type {HTMLSelectElement | null} */ (document.getElementById("cell-insp-kind"));
         const widgetTypeSel = /** @type {HTMLSelectElement | null} */ (document.getElementById("cell-insp-widget-type"));
@@ -744,21 +826,17 @@ export class FormInspector {
             if (chipsHost) {
                 chipsHost.innerHTML = "";
                 const insertChip = (token) => {
-                    const extraArea = /** @type {HTMLTextAreaElement | null} */ (document.getElementById("cell-insp-subform-extra-predicate"));
-                    const predArea = /** @type {HTMLTextAreaElement | null} */ (document.getElementById("cell-insp-subform-predicate"));
+                    const extraEd = this.inlineEditors.subformExtraPred;
+                    const predEd = this.inlineEditors.subformPred;
                     const curMode = String(sfLinkModeSel?.value || "NONE").toUpperCase();
-                    const area = (curMode === "PREDICATE" || document.activeElement === predArea) ? predArea : extraArea;
-                    if (!area) return;
-                    const start = area.selectionStart ?? area.value.length;
-                    const end = area.selectionEnd ?? area.value.length;
-                    const before = area.value.slice(0, start);
-                    const after = area.value.slice(end);
+                    const ed = (curMode === "PREDICATE" || predEd?.view?.hasFocus) ? predEd : extraEd;
+                    if (!ed) return;
+                    const selHead = ed.view.state.selection.main.from;
+                    const before = ed.view.state.doc.sliceString(0, selHead);
                     const needsLeadingSpace = before.length > 0 && !/[\s(]$/.test(before);
                     const inserted = `${needsLeadingSpace ? " " : ""}${token}`;
-                    area.value = `${before}${inserted}${after}`;
-                    const nextPos = before.length + inserted.length;
-                    area.focus();
-                    area.setSelectionRange(nextPos, nextPos);
+                    ed.replaceSelection(inserted);
+                    ed.focus();
                     this.applyInspectorToDraft(r, c, { silent: true, rerenderInspector: false });
                 };
                 for (const col of this.ctrl.editorState.boundColumns.slice(0, 6)) {
@@ -1148,10 +1226,10 @@ export class FormInspector {
                     fieldMappings[p] = cField;
                 }
             });
-            const extraPred = (document.getElementById("cell-insp-subform-extra-predicate")?.value || "").trim();
+            const extraPred = (this.inlineEditors.subformExtraPred?.getValue() ?? document.getElementById("cell-insp-subform-extra-predicate")?.value ?? "").trim();
             predicate = extraPred || null;
         } else if (linkMode === "PREDICATE") {
-            predicate = (document.getElementById("cell-insp-subform-predicate")?.value || "").trim() || null;
+            predicate = (this.inlineEditors.subformPred?.getValue() ?? document.getElementById("cell-insp-subform-predicate")?.value ?? "").trim() || null;
             if (!silent && !predicate) {
                 this.setInspectorError("Enter a restricting predicate expression.");
                 return null;
@@ -1287,7 +1365,7 @@ export class FormInspector {
 
             let properties = {};
             try {
-                const rawProps = (document.getElementById("cell-insp-widget-props")?.value || "").trim();
+                const rawProps = (this.inlineEditors.widgetProps?.getValue() ?? document.getElementById("cell-insp-widget-props")?.value ?? "").trim();
                 properties = rawProps ? JSON.parse(rawProps) : {};
             } catch (err) {
                 if (!silent) this.setInspectorError(`Invalid widget properties JSON: ${err.message}`);
@@ -1440,9 +1518,15 @@ export class FormInspector {
             const alignV = document.getElementById("cell-insp-align-v")?.value || "MIDDLE";
             const alignment = (alignH !== "STRETCH" || alignV !== "MIDDLE") ? { horizontal: alignH, vertical: alignV } : null;
 
-            const propsEl = /** @type {HTMLTextAreaElement | null} */ (document.getElementById("cell-insp-widget-props"));
-            if (propsEl && document.activeElement !== propsEl) {
-                propsEl.value = JSON.stringify(properties);
+            if (this.inlineEditors.widgetProps) {
+                if (!this.inlineEditors.widgetProps.view.hasFocus) {
+                    this.inlineEditors.widgetProps.setValue(JSON.stringify(properties), { preserveHistory: false });
+                }
+            } else {
+                const propsEl = /** @type {HTMLTextAreaElement | null} */ (document.getElementById("cell-insp-widget-props"));
+                if (propsEl && document.activeElement !== propsEl) {
+                    propsEl.value = JSON.stringify(properties);
+                }
             }
 
             if (!silent) this.ctrl.designerEditor.pushUndoSnapshot();

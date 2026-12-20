@@ -73,12 +73,13 @@ Three design principles govern the codebase:
 The Maven multi-module build and sibling polyglot worker runtimes separate **the plugin contract**, **the sandboxed execution runtimes**, and **the stateful host server** so that plugins and workers never couple to host internals:
 
 ```
-sample-plugins ──┐
 worker         ──┼──▶ sdk
 engine         ──┘
 worker-python (standalone Python 3 stdlib HTTP worker + RestCellContext)
 worker-js     (standalone Node.js HTTP worker + RestCellContext)
 ```
+
+All executable datasheet code (hooks, hosted REST endpoints + `endpoints.json`, programmatic datasources, custom types, form code-behind, lookup plugins, and unit tests) lives in the datasheet's single canonical `code/` repository (`code/.git`, also projected as `git:code`). There are no hidden runtime classpath plugins.
 
 - **`sdk` (`datasheet-sdk` — Minimal Contract & Location-Transparent Membrane):**
   Contains only the SPI interfaces (`CellPlugin` including `provideLookupOptions` and `getRequiredSdkVersion`, `DatasheetTypePlugin`, `DatasourcePlugin`, `RestEndpointPlugin`, `FormCodeBehindPlugin`, `CellContext` including `getSdkVersion()`/`getEngineVersion()`), DTOs (`TriggerEvent`, `ActionResponse`, `DatasheetTypeDefinition`, `DatasheetTypeRequest`, `DatasheetTypeResponse`, `DatasourceRequest`, `DatasourceResponse`, `EndpointRequest`, `EndpointResponse`, `FormEventRequest`, `FormEventResponse`, `TableMetadata`, `ForeignKeyMetadata`, `ColumnLookupMetadata`, `LookupOption`), SemVer 2.0.0 versioning utilities (`SemanticVersion`, `VersionInfo`, `SdkVersion` backed by filtered `META-INF/datasheet-sdk-version.properties`), `CellUri`, and the HTTP-backed `RestCellContext` client—with Jackson as its only runtime dependency.

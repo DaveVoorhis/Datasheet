@@ -73,6 +73,8 @@ import org.reldb.datasheet.cell.engine.stream.GridEventBus;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 import org.reldb.datasheet.cell.engine.tx.TxBranchManager;
 import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
+import org.reldb.datasheet.cell.engine.update.UpdateCatalog;
+import org.reldb.datasheet.cell.engine.update.UpdateService;
 import org.reldb.datasheet.cell.engine.util.UrlPathSupport;
 import org.reldb.datasheet.cell.sdk.SdkVersion;
 
@@ -103,6 +105,8 @@ public class CellEngineServer implements AutoCloseable {
     @Getter
     private final DerivedDatasourceCatalog derivedCatalog;
     @Getter
+    private final UpdateCatalog updateCatalog;
+    @Getter
     private final ProgrammaticDatasourceCatalog programmaticCatalog;
     @Getter
     private final FileDatasourceCatalog fileCatalog;
@@ -129,6 +133,8 @@ public class CellEngineServer implements AutoCloseable {
     private final ExternalDsDataService externalDsDataService;
     @Getter
     private final DerivedDataService derivedDataService;
+    @Getter
+    private final UpdateService updateService;
     @Getter
     private final ProgrammaticDataService programmaticDataService;
     @Getter
@@ -336,6 +342,13 @@ public class CellEngineServer implements AutoCloseable {
                     config.cellId(), providerRegistry, dataService, hookRegistry, logicExecutor, peerClient, externalDsDataService);
             this.mutationService.setEventBus(eventBus);
             this.mutationService.setTypeService(typeService);
+            this.updateCatalog = new UpdateCatalog();
+            this.updateService = new UpdateService(
+                    updateCatalog, derivedCatalog, providerRegistry,
+                    mutationService, dataService, catalog, txBranchManager);
+            this.updateService.setIamService(iamService);
+            this.updateService.setEventBus(eventBus);
+            this.databaseMigratorService.setUpdateCatalog(updateCatalog);
             this.typeService.setMutationService(mutationService);
             this.programmaticDataService.setMutationService(mutationService);
             this.lookupService = new LookupService(lookupRegistry, providerRegistry, logicExecutor, mutationService);
@@ -390,6 +403,8 @@ public class CellEngineServer implements AutoCloseable {
             this.datasheetManager.setApplicationService(applicationService);
             this.datasheetManager.setReportCatalog(reportCatalog);
             this.datasheetManager.setReportService(reportService);
+            this.datasheetManager.setUpdateCatalog(updateCatalog);
+            this.datasheetManager.setUpdateService(updateService);
             this.datasheetManager.setTypeService(typeService);
             this.datasheetManager.setCodeWorkspaceManager(codeWorkspaceManager);
             this.databaseMigratorService.setDatasheetManager(datasheetManager);
@@ -431,6 +446,7 @@ public class CellEngineServer implements AutoCloseable {
             this.mcpService.setApplicationService(applicationService);
             this.mcpService.setApplicationPackageService(applicationPackageService);
             this.mcpService.setReportServices(reportService, reportExportService);
+            this.mcpService.setUpdateServices(updateCatalog, updateService);
             this.mcpService.setFormCodeBehindService(formCodeBehindService);
             this.mcpService.setFormViewWriteService(formViewWriteService);
             this.mcpService.setSubformQueryService(subformQueryService);
@@ -519,6 +535,8 @@ public class CellEngineServer implements AutoCloseable {
         cellRouter.setSqlSessionManager(sqlSessionManager);
         cellRouter.setFrontendTracker(frontendSessionTracker);
         cellRouter.setCodeWorkspaceManager(codeWorkspaceManager);
+        cellRouter.setUpdateCatalog(updateCatalog);
+        cellRouter.setUpdateService(updateService);
 
         io.vertx.ext.web.Router fullRouter = cellRouter.build(vertx);
         if (earlyHost != null) {

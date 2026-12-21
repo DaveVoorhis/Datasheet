@@ -134,6 +134,23 @@ class CellUriTest {
     }
 
     @Test
+    void parsesUpdateUris() {
+        CellUri updatesRoot = CellUri.parse("ds://local-cell/updates");
+        assertTrue(updatesRoot.isUpdateUri());
+        assertFalse(updatesRoot.isViewUri());
+        assertFalse(updatesRoot.isResourceUri());
+        assertNull(updatesRoot.getUpdateId());
+        assertEquals(updatesRoot, CellUri.forUpdates("local-cell"));
+
+        CellUri updateUri = CellUri.parse("ds://local-cell/updates/my-upd?x=1");
+        assertTrue(updateUri.isUpdateUri());
+        assertEquals("my-upd", updateUri.getUpdateId());
+        assertEquals("1", updateUri.getQueryParams().get("x"));
+        assertEquals(updateUri, CellUri.forUpdate("local-cell", "my-upd", Map.of("x", "1")));
+        assertEquals("ds://local-cell/updates/my-upd", CellUri.forUpdate("local-cell", "my-upd").toString());
+    }
+
+    @Test
     void parsesProgrammaticUri() {
         CellUri uri = CellUri.parse("ds://local-cell/prog:fx-rates/ExchangeRates");
         assertEquals("local-cell", uri.getCellId());

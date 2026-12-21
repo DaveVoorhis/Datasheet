@@ -170,6 +170,14 @@ async function restoreLastDisplayedView(data, candidate) {
             queryParams: candidate.viewParams || null
         }));
     }
+    if (kind === "update") {
+        const upd = (data.updates || []).find(u => String(u.id || "").toLowerCase() === idLower);
+        if (!upd) return false;
+        return Boolean(await appActions.openUpdateView?.(upd, {
+            revealNav: false,
+            queryParams: candidate.viewParams || null
+        }));
+    }
     if (kind === "rest") {
         const rs = (data.restDatasources || []).find(r => String(r.id || "").toLowerCase() === idLower);
         if (!rs || !tableLower) return false;
@@ -331,6 +339,18 @@ export async function loadCellInfo(options = {}) {
         if (updated) {
             state.activeView.meta = updated;
             state.activeView.table = updated.id;
+        }
+    }
+    if (state.activeView && state.activeView.kind === "update") {
+        const updated = (data.updates || []).find(
+            u => String(u.id || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
+        );
+        if (updated) {
+            state.activeView.meta = updated;
+            state.activeView.table = updated.id;
+            appActions.renderUpdateDetailView?.(updated);
+        } else {
+            clearWorkspaceGrid({ clearLastDisplayed: true });
         }
     }
     if (state.activeView && state.activeView.kind === "form") {
@@ -1017,6 +1037,38 @@ export async function renderSidebar(info) {
         }
     }
 
+    // 3b2. Updates (updates/<id>)
+    if (els.updatesNav) {
+        els.updatesNav.innerHTML = "";
+        const updatesList = info.updates || [];
+        if (updatesList.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "nav-empty";
+            empty.textContent = "No updates — click + Update";
+            els.updatesNav.appendChild(empty);
+        } else {
+            for (const u of updatesList) {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "nav-item";
+                btn.dataset.navKey = `updates:${u.id}`;
+                const op = String(u.operation || "INSERT").toUpperCase();
+                const paramNames = (u.parameters || []).map(p => `:${p.name}`).join(", ");
+                btn.title = [
+                    u.description || `${op}: ${u.sourceDatasourceId}/${u.sourceTableName} → ${u.targetDatasourceId}/${u.targetTableName}`,
+                    `Source: ${u.sourceDatasourceId}/${u.sourceTableName}`,
+                    `Target: ${u.targetDatasourceId}/${u.targetTableName}`,
+                    paramNames ? `Parameters: ${paramNames}` : ""
+                ].filter(Boolean).join(" · ");
+                const opCls = op === "DELETE" ? "ds-badge ro" : (op === "MERGE" ? "ds-badge" : "ds-badge ok");
+                const paramBadge = (u.parameters || []).length > 0 ? `<span class="ds-badge">PARAM</span>` : "";
+                btn.innerHTML = `<span class="nav-item-text">${escapeHtml(u.id)}</span><span class="nav-item-badges">${paramBadge}<span class="${opCls}">${escapeHtml(op)}</span></span>`;
+                btn.addEventListener("click", () => void appActions.openUpdateView?.(u));
+                els.updatesNav.appendChild(btn);
+            }
+        }
+    }
+
     // 3c. Forms (forms/<id>)
     if (els.formsNav) {
         els.formsNav.innerHTML = "";
@@ -1334,15 +1386,17 @@ export function highlightActiveNav(reveal = false) {
     const key = state.activeView
         ? (state.activeView.kind === "derived"
             ? `views:${state.activeView.id}`
-            : (state.activeView.kind === "form"
-                ? `forms:${state.activeView.id}`
-                : (state.activeView.kind === "app"
-                    ? `app:${state.activeView.id}`
-                    : (state.activeView.kind === "report"
-                        ? `report:${state.activeView.id}`
-                        : (state.activeView.kind === "hook"
-                            ? `hook:${state.activeView.id}`
-                            : `${state.activeView.kind}:${state.activeView.id}:${state.activeView.table}`)))))
+            : (state.activeView.kind === "update"
+                ? `updates:${state.activeView.id}`
+                : (state.activeView.kind === "form"
+                    ? `forms:${state.activeView.id}`
+                    : (state.activeView.kind === "app"
+                        ? `app:${state.activeView.id}`
+                        : (state.activeView.kind === "report"
+                            ? `report:${state.activeView.id}`
+                            : (state.activeView.kind === "hook"
+                                ? `hook:${state.activeView.id}`
+                                : `${state.activeView.kind}:${state.activeView.id}:${state.activeView.table}`))))))
         : "";
     let matchedBtn = null;
     document.querySelectorAll(".nav-item").forEach(btn => {

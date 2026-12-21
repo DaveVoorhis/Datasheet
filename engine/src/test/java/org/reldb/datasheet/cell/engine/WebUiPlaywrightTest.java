@@ -2806,7 +2806,7 @@ class WebUiPlaywrightTest {
                 page.locator("#sidebar-tree > .nav-section > .nav-section-header .nav-section-title")
                         .evaluateAll("els => els.map(el => el.textContent.trim())"));
         assertEquals(
-                List.of("sql", "rest", "ds", "prog", "file", "git", "derived", "system"),
+                List.of("sql", "rest", "ds", "prog", "file", "git", "derived", "updates", "system"),
                 page.locator("#datasources-nav > .nav-section").evaluateAll("els => els.map(el => el.dataset.sectionKey)"));
         assertEquals(
                 List.of("exposed", "endpoints"),

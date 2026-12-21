@@ -50,6 +50,8 @@ import org.reldb.datasheet.cell.engine.rest.RestDataService;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
+import org.reldb.datasheet.cell.engine.update.UpdateCatalog;
+import org.reldb.datasheet.cell.engine.update.UpdateService;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
 import org.reldb.datasheet.cell.sdk.TableMetadata;
 
@@ -124,6 +126,8 @@ public class McpServerContext {
     @Setter private volatile CodeWorkspaceManager codeWorkspaceManager;
     @Setter private volatile ReportService reportService;
     @Setter private volatile ReportExportService reportExportService;
+    @Setter private volatile UpdateCatalog updateCatalog;
+    @Setter private volatile UpdateService updateService;
 
     public void requireAdmin() {
         IamService iam = this.iamService;

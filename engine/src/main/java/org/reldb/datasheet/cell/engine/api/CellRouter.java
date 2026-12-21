@@ -63,6 +63,8 @@ import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.stream.GridEventBus;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
+import org.reldb.datasheet.cell.engine.update.UpdateCatalog;
+import org.reldb.datasheet.cell.engine.update.UpdateService;
 import org.reldb.datasheet.cell.engine.api.routes.ApplicationAndPwaRoutes;
 import org.reldb.datasheet.cell.engine.api.routes.CellInfoAndDatasheetRoutes;
 import org.reldb.datasheet.cell.engine.api.routes.CodeWorkspaceRoutes;
@@ -81,6 +83,7 @@ import org.reldb.datasheet.cell.engine.api.routes.RestDatasourceRoutes;
 import org.reldb.datasheet.cell.engine.api.routes.SqlDatasourceRoutes;
 import org.reldb.datasheet.cell.engine.api.routes.StreamingRoutes;
 import org.reldb.datasheet.cell.engine.api.routes.SystemAndEndpointRoutes;
+import org.reldb.datasheet.cell.engine.api.routes.UpdateRoutes;
 import org.reldb.datasheet.cell.engine.api.routes.ViewRoutes;
 
 /**
@@ -155,6 +158,8 @@ public class CellRouter implements AutoCloseable {
     public void setSqlSessionManager(SqlSessionManager v) { support.sqlSessionManager = v; }
     public void setFrontendTracker(FrontendSessionTracker v) { support.frontendTracker = v; }
     public void setCodeWorkspaceManager(CodeWorkspaceManager v) { support.codeWorkspaceManager = v; }
+    public void setUpdateCatalog(UpdateCatalog v) { support.updateCatalog = v; }
+    public void setUpdateService(UpdateService v) { support.updateService = v; }
 
     public Router build(Vertx vertx) {
         Router router = Router.router(vertx);
@@ -192,6 +197,7 @@ public class CellRouter implements AutoCloseable {
         new LookupAndTypeRoutes(support).register(router);
         new RestDatasourceRoutes(support).register(router);
         new ViewRoutes(support).register(router);
+        new UpdateRoutes(support).register(router);
         new ExposedAndExternalDsRoutes(support).register(router);
         new ProgrammaticAndFileRoutes(support).register(router);
         new FormRoutes(support).register(router);

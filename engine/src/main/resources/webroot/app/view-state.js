@@ -111,6 +111,7 @@ export function updateContextualControls() {
     const txtMode = isTxtFile ? getEffectiveTxtViewMode() : null;
     const isTxtEditor = txtMode === "TEXT";
     const isDerived = Boolean(state.activeView && state.activeView.kind === "derived");
+    const isUpdate = Boolean(state.activeView && state.activeView.kind === "update");
     const isForm = Boolean(state.activeView && state.activeView.kind === "form");
     const isApp = Boolean(state.activeView && state.activeView.kind === "app");
     const isReport = Boolean(state.activeView && state.activeView.kind === "report");
@@ -119,7 +120,7 @@ export function updateContextualControls() {
     const isExposed = Boolean(state.activeView && state.activeView.kind === "exposed");
     const isHook = Boolean(state.activeView && state.activeView.kind === "hook");
     const hasNoView = !state.activeView;
-    const hidesGrid = hasNoView || isExposed || isHook || isTxtEditor || isForm || isApp || isReport || isErd;
+    const hidesGrid = hasNoView || isExposed || isHook || isUpdate || isTxtEditor || isForm || isApp || isReport || isErd;
     if (els.editRestBtn) {
         els.editRestBtn.classList.toggle("hidden", !(isRest || isRestOps));
     }
@@ -154,6 +155,24 @@ export function updateContextualControls() {
     }
     if (els.editDerivedBtn) {
         els.editDerivedBtn.classList.toggle("hidden", !isDerived);
+    }
+    if (els.previewUpdateBtn) {
+        els.previewUpdateBtn.classList.toggle("hidden", !isUpdate);
+    }
+    if (els.runUpdateBtn) {
+        els.runUpdateBtn.classList.toggle("hidden", !isUpdate);
+    }
+    if (els.openUpdateSourceBtn) {
+        els.openUpdateSourceBtn.classList.toggle("hidden", !isUpdate);
+    }
+    if (els.openUpdateTargetBtn) {
+        els.openUpdateTargetBtn.classList.toggle("hidden", !isUpdate);
+    }
+    if (els.editUpdateBtn) {
+        els.editUpdateBtn.classList.toggle("hidden", !isUpdate);
+    }
+    if (els.deleteUpdateBtn) {
+        els.deleteUpdateBtn.classList.toggle("hidden", !isUpdate);
     }
     if (els.editFormBtn) {
         els.editFormBtn.classList.toggle("hidden", !isForm);
@@ -218,6 +237,9 @@ export function updateContextualControls() {
     if (els.hookDetailView) {
         els.hookDetailView.classList.toggle("hidden", !isHook);
     }
+    if (els.updateDetailView) {
+        els.updateDetailView.classList.toggle("hidden", !isUpdate);
+    }
     if (els.appDetailView) {
         els.appDetailView.classList.toggle("hidden", !isApp);
     }
@@ -268,10 +290,10 @@ export function updateContextualControls() {
         els.paginationBar.classList.add("hidden");
     }
     if (els.refreshBtn) {
-        els.refreshBtn.classList.toggle("hidden", hasNoView || isExposed || isHook || isForm || isApp || isReport || isErd);
+        els.refreshBtn.classList.toggle("hidden", hasNoView || isExposed || isHook || isUpdate || isForm || isApp || isReport || isErd);
     }
     if (els.commitBtn) {
-        els.commitBtn.classList.toggle("hidden", hasNoView || isExposed || isHook || isForm || isApp || isReport || isErd);
+        els.commitBtn.classList.toggle("hidden", hasNoView || isExposed || isHook || isUpdate || isForm || isApp || isReport || isErd);
     }
     const isSql = Boolean(state.activeView && state.activeView.kind === "sql");
     if (els.migrateTableFromGridBtn) {
@@ -657,6 +679,15 @@ export function updateActiveSubtitle() {
         rwBadge.className = `ds-badge ${meta?.readOnly ? "ro" : "ok"}`;
         rwBadge.textContent = meta?.readOnly ? "Read-Only" : "Editable";
         els.gridSubtitle.appendChild(rwBadge);
+    } else if (kind === "update") {
+        const directUri = `ds://${state.cellInfo.cellId}/updates/${id}`;
+        els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
+        const op = String(meta?.operation || "INSERT").toUpperCase();
+        const opBadge = document.createElement("span");
+        opBadge.className = `ds-badge ${op === "DELETE" ? "ro" : (op === "MERGE" ? "" : "ok")}`;
+        opBadge.textContent = op;
+        els.gridSubtitle.appendChild(opBadge);
+        appendText(`${meta?.sourceDatasourceId || ""}/${meta?.sourceTableName || ""} → ${meta?.targetDatasourceId || ""}/${meta?.targetTableName || ""}`);
     } else if (kind === "rest") {
         const exposed = findExposedForDatasource(`rest:${id}`, meta.name).find(r => r.enabled);
         const directUri = `ds://${state.cellInfo.cellId}/rest:${id}/${meta.name}`;

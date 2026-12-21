@@ -279,7 +279,24 @@ export function openViewParamsModal(derivedSummary, options = {}) {
     const params = getEffectiveViewParameters(derivedSummary);
     const mode = options.mode || "open";
     const viewId = derivedSummary.id;
-    const baseVals = getEffectiveViewParamValues(viewId, params);
+    const paramStore = options.paramStore || state.viewParamValues;
+    const baseVals = paramStore === state.viewParamValues
+        ? getEffectiveViewParamValues(viewId, params)
+        : (() => {
+            const stored = (viewId && paramStore[viewId]) ? paramStore[viewId] : {};
+            const out = {};
+            for (const p of params) {
+                const key = p.name;
+                if (stored[key] !== undefined && stored[key] !== null && String(stored[key]) !== "") {
+                    out[key] = String(stored[key]);
+                } else if (p.defaultValue !== undefined && p.defaultValue !== null && String(p.defaultValue) !== "") {
+                    out[key] = String(p.defaultValue);
+                } else {
+                    out[key] = "";
+                }
+            }
+            return out;
+        })();
     const initialVals = (options.initialValues && typeof options.initialValues === "object")
         ? { ...baseVals, ...options.initialValues }
         : baseVals;
@@ -288,6 +305,7 @@ export function openViewParamsModal(derivedSummary, options = {}) {
         derivedSummary,
         params,
         mode,
+        paramStore,
         restoreScroll: options.restoreScroll || null,
         onConfirm: options.onConfirm || null
     };
@@ -300,6 +318,9 @@ export function openViewParamsModal(derivedSummary, options = {}) {
     if (els.viewParamsDesc) {
         els.viewParamsDesc.textContent = derivedSummary.description || "";
         els.viewParamsDesc.classList.toggle("hidden", !derivedSummary.description);
+    }
+    if (els.viewParamsHint) {
+        els.viewParamsHint.textContent = options.footerHint || "Fill in the specified parameter values to run this View.";
     }
     if (els.viewParamsSubmit) {
         els.viewParamsSubmit.textContent = options.submitLabel || (mode === "preview" ? "Preview with Parameters" : "Run View");
@@ -419,7 +440,8 @@ export async function submitViewParamsModal() {
         values[p.name] = raw;
     }
 
-    state.viewParamValues[derivedSummary.id] = { ...values };
+    const store = ctx.paramStore || state.viewParamValues;
+    store[derivedSummary.id] = { ...values };
     closeViewParamsModal(true);
 
     if (typeof onConfirm === "function") {

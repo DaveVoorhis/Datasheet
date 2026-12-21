@@ -63,6 +63,8 @@ import org.reldb.datasheet.cell.engine.rest.RestResourceMapping;
 import org.reldb.datasheet.cell.engine.system.SystemSchemas;
 import org.reldb.datasheet.cell.engine.type.CustomDatasheetTypeConfig;
 import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
+import org.reldb.datasheet.cell.engine.update.UpdateConfig;
+import org.reldb.datasheet.cell.engine.update.UpdateService;
 import org.reldb.datasheet.cell.sdk.CellUri;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
@@ -1598,6 +1600,59 @@ public final class DemoBootstrapper {
             merged.putAll(extraProps);
         }
         return w.withPropertiesAndLookup(merged, w.lookup());
+    }
+
+    public static int seedDemoUpdates(UpdateService updateService) {
+        if (updateService == null) {
+            return 0;
+        }
+        List<UpdateConfig> demoUpdates = List.of(
+                new UpdateConfig(
+                        "log-low-stock-work-notes",
+                        UpdateConfig.UpdateOperation.INSERT,
+                        DerivedDatasourceConfig.DATASOURCE_ID,
+                        "low-stock-alerts",
+                        Map.of(),
+                        "prog:work-notes",
+                        "WorkNotes",
+                        Map.of("name", "title", "location_code", "owner"),
+                        List.of(),
+                        false,
+                        "Insert low-stock alerts from the low-stock-alerts View into the WorkNotes programmatic plugin."),
+                new UpdateConfig(
+                        "sync-inventory-from-search",
+                        UpdateConfig.UpdateOperation.MERGE,
+                        DerivedDatasourceConfig.DATASOURCE_ID,
+                        "inventory-stock-search",
+                        Map.of(),
+                        DEMO_DATASOURCE_ID,
+                        "Inventory",
+                        Map.of(),
+                        List.of(),
+                        false,
+                        "Merge matching rows from the parameterized inventory-stock-search View (:min_stock) back into Inventory."),
+                new UpdateConfig(
+                        "delete-orders-from-pipeline",
+                        UpdateConfig.UpdateOperation.DELETE,
+                        DerivedDatasourceConfig.DATASOURCE_ID,
+                        "orders-pipeline",
+                        Map.of(),
+                        DEMO_DATASOURCE_ID,
+                        "Orders",
+                        Map.of(),
+                        List.of("id"),
+                        false,
+                        "Delete Orders rows whose id appears in the orders-pipeline View."));
+        int count = 0;
+        for (UpdateConfig cfg : demoUpdates) {
+            try {
+                updateService.createOrUpdate(cfg);
+                count++;
+            } catch (Exception e) {
+                log.warn("Skipped seeding demo update '{}': {}", cfg.id(), e.getMessage());
+            }
+        }
+        return count;
     }
 
     public static void seedDemoTypes(DatasheetTypeService typeService) {

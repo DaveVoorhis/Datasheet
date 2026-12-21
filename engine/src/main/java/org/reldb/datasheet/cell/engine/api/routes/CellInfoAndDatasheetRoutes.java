@@ -74,6 +74,9 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
         info.put("datasources", s.catalog.listSummaries());
         info.put("restDatasources", s.restCatalog.listSummaries());
         info.put("derivedDatasources", s.derivedCatalog.listSummaries());
+        info.put("updates", s.updateService != null
+                ? s.updateService.listSummaries()
+                : (s.updateCatalog != null ? s.updateCatalog.listSummaries() : List.of()));
         info.put("exposedResources", s.exposedResourceService.listSummaries(s.config.cellId()));
         info.put("dsDatasources", s.externalDsCatalog.listSummaries());
         info.put("programmaticDatasources", s.buildProgrammaticSummaries());

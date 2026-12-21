@@ -184,6 +184,10 @@ export function handleIncomingStreamEvent(evt) {
         eventType === "REPORT_SAVED" ||
         eventType === "REPORT_RENAMED" ||
         eventType === "REPORT_DELETED";
+    const isUpdateEvent =
+        eventType === "UPDATE_SAVED" ||
+        eventType === "UPDATE_DELETED" ||
+        eventType === "UPDATE_EXECUTED";
     const isSchemaEvent =
         eventType === "SCHEMA_CREATED" ||
         eventType === "SCHEMA_ALTERED" ||
@@ -202,6 +206,7 @@ export function handleIncomingStreamEvent(evt) {
         eventType === "GIT_COMMIT" ||
         isAppEvent ||
         isReportEvent ||
+        isUpdateEvent ||
         isSchemaEvent;
 
     if (!shouldRefreshGrid && !shouldRefreshMeta) return;
@@ -263,6 +268,9 @@ export function connectSseFallback() {
     es.addEventListener("ROW_DELETED", onMsg);
     es.addEventListener("TX_COMMITTED", onMsg);
     es.addEventListener("DERIVED_REFRESHED", onMsg);
+    es.addEventListener("UPDATE_SAVED", onMsg);
+    es.addEventListener("UPDATE_DELETED", onMsg);
+    es.addEventListener("UPDATE_EXECUTED", onMsg);
     es.addEventListener("DATASOURCE_RENAMED", onMsg);
     es.addEventListener("ENDPOINTS_UPDATED", onMsg);
     es.addEventListener("GIT_COMMIT", onMsg);

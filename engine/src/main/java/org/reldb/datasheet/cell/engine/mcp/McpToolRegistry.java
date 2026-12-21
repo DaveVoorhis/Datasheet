@@ -41,6 +41,7 @@ import org.reldb.datasheet.cell.engine.mcp.tools.FormTools;
 import org.reldb.datasheet.cell.engine.mcp.tools.LogicGitAndTxTools;
 import org.reldb.datasheet.cell.engine.mcp.tools.ResourceAndEndpointTools;
 import org.reldb.datasheet.cell.engine.mcp.tools.SchemaAndMigrationTools;
+import org.reldb.datasheet.cell.engine.mcp.tools.UpdateTools;
 import org.reldb.datasheet.cell.engine.migration.LiquibaseMigrationService;
 import org.reldb.datasheet.cell.engine.migrator.DatabaseMigratorService;
 import org.reldb.datasheet.cell.engine.peer.CellRegistry;
@@ -56,6 +57,8 @@ import org.reldb.datasheet.cell.engine.rest.RestDataService;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
+import org.reldb.datasheet.cell.engine.update.UpdateCatalog;
+import org.reldb.datasheet.cell.engine.update.UpdateService;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -131,6 +134,7 @@ public class McpToolRegistry {
                 new DatasheetAndCellTools(context),
                 new DatasourceAdminTools(context),
                 new DerivedViewTools(context),
+                new UpdateTools(context),
                 new SchemaAndMigrationTools(context),
                 new DataCrudAndQueryTools(context),
                 new ResourceAndEndpointTools(context),
@@ -165,6 +169,8 @@ public class McpToolRegistry {
     public void setApplicationPackageService(ApplicationPackageService applicationPackageService) { context.setApplicationPackageService(applicationPackageService); }
     public void setReportService(ReportService reportService) { context.setReportService(reportService); }
     public void setReportExportService(ReportExportService reportExportService) { context.setReportExportService(reportExportService); }
+    public void setUpdateCatalog(UpdateCatalog updateCatalog) { context.setUpdateCatalog(updateCatalog); }
+    public void setUpdateService(UpdateService updateService) { context.setUpdateService(updateService); }
 
     public List<Map<String, Object>> listToolDescriptors() {
         return tools.values().stream().map(ToolSpec::toProtocolMap).toList();
@@ -215,6 +221,12 @@ public class McpToolRegistry {
             Optional<DatasourceRenameRecord> viewRen = dm.findDatasourceRename("VIEW", tbl);
             if (viewRen.isPresent()) {
                 return viewRen;
+            }
+        }
+        if (tbl != null && "updates".equalsIgnoreCase(dsId)) {
+            Optional<DatasourceRenameRecord> updRen = dm.findDatasourceRename("UPDATE", tbl);
+            if (updRen.isPresent()) {
+                return updRen;
             }
         }
         for (String key : List.of("datasourceId", "id", "oldId")) {

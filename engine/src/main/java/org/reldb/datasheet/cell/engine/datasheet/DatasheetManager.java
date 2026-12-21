@@ -47,6 +47,9 @@ import org.reldb.datasheet.cell.engine.resource.ExternalDsConfig;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceConfig;
 import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
+import org.reldb.datasheet.cell.engine.update.UpdateCatalog;
+import org.reldb.datasheet.cell.engine.update.UpdateConfig;
+import org.reldb.datasheet.cell.engine.update.UpdateService;
 import org.reldb.datasheet.cell.engine.util.FileTreeSupport;
 import org.reldb.datasheet.cell.sdk.CellUri;
 
@@ -128,6 +131,10 @@ public class DatasheetManager {
     @Setter
     private volatile ReportService reportService;
     @Setter
+    private volatile UpdateCatalog updateCatalog;
+    @Setter
+    private volatile UpdateService updateService;
+    @Setter
     private volatile CodeWorkspaceManager codeWorkspaceManager;
 
     @Getter
@@ -183,6 +190,15 @@ public class DatasheetManager {
                                 seeded, manifest.id());
                     }
                 }
+                if (updateService != null && updateCatalog != null && updateCatalog.listConfigs().isEmpty()) {
+                    reportProgress(progressReporter, "Seeding demo updates…");
+                    int seededUpdates = DemoBootstrapper.seedDemoUpdates(updateService);
+                    if (seededUpdates > 0) {
+                        changed = true;
+                        log.info("Seeded {} demo update(s) into existing demo datasheet '{}'",
+                                seededUpdates, manifest.id());
+                    }
+                }
                 if (codeWorkspaceManager != null && codeWorkspaceManager.getActiveCodeDir() != null) {
                     Path codeDir = codeWorkspaceManager.getActiveCodeDir();
                     Path quoteFile = codeDir.resolve("java/src/main/java/org/reldb/datasheet/workspace/endpoints/InventoryQuotePlugin.java");
@@ -232,6 +248,7 @@ public class DatasheetManager {
             reportProgress(progressReporter, "Creating demo reports and applications…");
             DemoBootstrapper.seedDemoReports(reportService);
             DemoBootstrapper.seedDemoApplications(applicationService);
+            DemoBootstrapper.seedDemoUpdates(updateService);
             this.activeId = DEFAULT_DATASHEET_ID;
             this.activeName = "Inventory & Finance Demo";
             this.activeDescription = "Multi-datasource demo workspace: SQL FK schemas (inventory, finance), programmatic plugins, loopback REST APIs, linked ds:// feeds, SQL/Graph/QBE/parametric Views, diverse master-detail/code-behind/View/unbound Forms, deployable form-only Applications, and polyglot Git repos";
@@ -456,6 +473,7 @@ public class DatasheetManager {
                 item.put("restCount", m.restDatasources().size());
                 item.put("dsCount", m.dsDatasources().size());
                 item.put("derivedCount", m.derivedDatasources().size());
+                item.put("updateCount", m.updates().size());
                 item.put("gitCount", m.gitRepos().size());
                 item.put("hookCount", m.hooks().size());
                 item.put("endpointCount", m.endpoints().size());
@@ -780,7 +798,8 @@ public class DatasheetManager {
                 formCatalog != null ? formCatalog.listForms() : List.of(),
                 applicationCatalog != null ? applicationCatalog.listApplications() : List.of(),
                 reportCatalog != null ? reportCatalog.listReports() : List.of(),
-                activeCodeDir);
+                activeCodeDir,
+                updateCatalog != null ? updateCatalog.listConfigs() : List.of());
     }
 
     public synchronized void checkpointActiveDatasources() {
@@ -796,6 +815,9 @@ public class DatasheetManager {
     private void clearRuntimeRegistries() {
         derivedDataService.clearMaterializedPools();
         derivedCatalog.clear();
+        if (updateCatalog != null) {
+            updateCatalog.clear();
+        }
         exposedResourceService.clear();
         hookRegistry.clear();
         if (lookupRegistry != null) {
@@ -945,6 +967,12 @@ public class DatasheetManager {
                 log.warn("Failed hydrating view '{}' in datasheet '{}': {}",
                         derived.id(), manifest.id(), e.getMessage());
                 derivedCatalog.updateRefreshStatus(derived.id(), 0L, e.getMessage());
+            }
+        }
+
+        if (updateCatalog != null) {
+            for (UpdateConfig update : manifest.updates()) {
+                updateCatalog.register(update);
             }
         }
 
@@ -1265,6 +1293,14 @@ public class DatasheetManager {
             }
         }
 
+        if (updateCatalog != null) {
+            for (UpdateConfig update : incoming.updates()) {
+                if (overwrite || !updateCatalog.contains(update.id())) {
+                    updateCatalog.register(update);
+                }
+            }
+        }
+
         Set<String> existingHookIds = hookRegistry.listAll().stream()
                 .map(PluginHook::hookId)
                 .collect(java.util.stream.Collectors.toSet());
@@ -1405,6 +1441,8 @@ public class DatasheetManager {
         String newRecordId;
         String oldViewName = null;
         String newViewName = null;
+        String oldUpdateName = null;
+        String newUpdateName = null;
         String oldRepoName = null;
         String newRepoName = null;
 
@@ -1486,6 +1524,28 @@ public class DatasheetManager {
                 oldRecordId = "views/" + oldCfg.id();
                 newRecordId = "views/" + newCfg.id();
             }
+            case "UPDATE" -> {
+                if (updateCatalog == null || updateService == null) {
+                    throw new IllegalStateException("Update catalog is unavailable");
+                }
+                String bareOld = stripUpdatePrefix(oldId);
+                var oldCfg = updateCatalog.get(bareOld);
+                if (oldCfg.id().equals(cleanNew)) {
+                    return Map.of(
+                            "status", "unchanged",
+                            "kind", "UPDATE",
+                            "oldId", "updates/" + oldCfg.id(),
+                            "newId", "updates/" + cleanNew,
+                            "updatedReferences", Map.of("total", 0));
+                }
+                var newCfg = updateService.rename(oldCfg.id(), cleanNew);
+                oldUpdateName = oldCfg.id();
+                newUpdateName = newCfg.id();
+                oldCanonicalDs = UpdateConfig.DATASOURCE_ID;
+                newCanonicalDs = UpdateConfig.DATASOURCE_ID;
+                oldRecordId = "updates/" + oldCfg.id();
+                newRecordId = "updates/" + newCfg.id();
+            }
             case "GIT" -> {
                 String bareOld = GitRepositoryManager.normalizeRepoName(oldId);
                 String actualOld = gitManager.listRepositories().stream()
@@ -1557,51 +1617,55 @@ public class DatasheetManager {
         }
 
         boolean isView = "VIEW".equals(kind);
+        boolean isUpdate = "UPDATE".equals(kind);
         boolean isGit = "GIT".equals(kind);
 
-        int updatedViews = DatasourceRenameSupport.updateDerivedReferences(
+        int updatedViews = isUpdate ? 0 : DatasourceRenameSupport.updateDerivedReferences(
                 derivedCatalog, kind, oldCanonicalDs, newCanonicalDs, oldViewName, newViewName);
-        int updatedResources = isView
+        int updatedUpdates = isUpdate ? 0 : DatasourceRenameSupport.updateUpdateReferences(
+                updateCatalog, kind, oldCanonicalDs, newCanonicalDs, oldViewName, newViewName);
+        int updatedResources = isUpdate ? 0 : (isView
                 ? exposedResourceService.renameViewReferences(oldViewName, newViewName)
-                : exposedResourceService.renameDatasourceReferences(oldCanonicalDs, newCanonicalDs);
-        int updatedHooks = isView
+                : exposedResourceService.renameDatasourceReferences(oldCanonicalDs, newCanonicalDs));
+        int updatedHooks = isUpdate ? 0 : (isView
                 ? hookRegistry.renameViewReferences(oldViewName, newViewName)
                 : (isGit
                         ? hookRegistry.renameGitRepoReferences(oldRepoName, newRepoName)
-                        : hookRegistry.renameDatasourceReferences(oldCanonicalDs, newCanonicalDs));
-        int updatedLookups = lookupRegistry == null ? 0 : (isView
+                        : hookRegistry.renameDatasourceReferences(oldCanonicalDs, newCanonicalDs)));
+        int updatedLookups = (isUpdate || lookupRegistry == null) ? 0 : (isView
                 ? lookupRegistry.renameViewReferences(oldViewName, newViewName)
                 : (isGit
                         ? lookupRegistry.renameGitRepoReferences(oldRepoName, newRepoName)
                         : lookupRegistry.renameDatasourceReferences(oldCanonicalDs, newCanonicalDs)));
-        int updatedEndpoints = isView
+        int updatedEndpoints = isUpdate ? 0 : (isView
                 ? endpointRegistry.renameViewReferences(oldViewName, newViewName)
                 : (isGit
                         ? endpointRegistry.renameGitRepoReferences(oldRepoName, newRepoName)
-                        : endpointRegistry.renameDatasourceReferences(oldCanonicalDs, newCanonicalDs));
-        int updatedGitManifests = DatasourceRenameSupport.updateGitEndpointManifests(
+                        : endpointRegistry.renameDatasourceReferences(oldCanonicalDs, newCanonicalDs)));
+        int updatedGitManifests = isUpdate ? 0 : DatasourceRenameSupport.updateGitEndpointManifests(
                 gitManager, manifestLoader, kind, oldCanonicalDs, newCanonicalDs, oldViewName, newViewName);
-        int updatedTypeBindings = typeService == null ? 0 : (isView
+        int updatedTypeBindings = (isUpdate || typeService == null) ? 0 : (isView
                 ? typeService.renameViewReferences(oldViewName, newViewName)
                 : (isGit
                         ? typeService.renameGitRepoReferences(oldRepoName, newRepoName)
                         : typeService.renameDatasourceReferences(oldCanonicalDs, newCanonicalDs)));
-        int updatedForms = formService == null ? 0 : (isView
+        int updatedForms = (isUpdate || formService == null) ? 0 : (isView
                 ? formService.renameViewReferences(oldViewName, newViewName)
                 : (isGit
                         ? formService.renameGitRepoReferences(oldRepoName, newRepoName)
                         : formService.renameDatasourceReferences(oldCanonicalDs, newCanonicalDs)));
-        int updatedReports = reportService == null ? 0 : (isView
+        int updatedReports = (isUpdate || reportService == null) ? 0 : (isView
                 ? reportService.renameViewReferences(oldViewName, newViewName)
                 : reportService.renameDatasourceReferences(oldCanonicalDs, newCanonicalDs));
 
         DatasourceRenameRecord record = recordDatasourceRename(kind, oldRecordId, newRecordId);
         persistActive();
 
-        int totalUpdated = updatedViews + updatedResources + updatedHooks + updatedLookups
+        int totalUpdated = updatedViews + updatedUpdates + updatedResources + updatedHooks + updatedLookups
                 + updatedEndpoints + updatedGitManifests + updatedTypeBindings + updatedForms + updatedReports;
         Map<String, Object> refBreakdown = new LinkedHashMap<>();
         refBreakdown.put("views", updatedViews);
+        refBreakdown.put("updates", updatedUpdates);
         refBreakdown.put("exposedResources", updatedResources);
         refBreakdown.put("hooks", updatedHooks);
         refBreakdown.put("lookups", updatedLookups);
@@ -1617,9 +1681,9 @@ public class DatasheetManager {
         out.put("kind", kind);
         out.put("oldId", oldRecordId);
         out.put("newId", newRecordId);
-        out.put("bareOldId", isView ? oldViewName : (isGit ? oldRepoName : stripKindPrefix(kind, oldRecordId)));
-        out.put("bareNewId", cleanNew);
-        out.put("datasourceId", isView ? DerivedDatasourceConfig.DATASOURCE_ID : newCanonicalDs);
+        out.put("bareOldId", isView ? oldViewName : (isUpdate ? oldUpdateName : (isGit ? oldRepoName : stripKindPrefix(kind, oldRecordId))));
+        out.put("bareNewId", isUpdate ? newUpdateName : cleanNew);
+        out.put("datasourceId", isView ? DerivedDatasourceConfig.DATASOURCE_ID : (isUpdate ? UpdateConfig.DATASOURCE_ID : newCanonicalDs));
         out.put("renamedAt", record.renamedAt());
         out.put("updatedReferences", refBreakdown);
         out.put("record", record);
@@ -1688,13 +1752,16 @@ public class DatasheetManager {
         if (lower.startsWith("views/") || lower.startsWith("views:")) {
             return findDatasourceRename("VIEW", trimmed);
         }
+        if (lower.startsWith("updates/") || lower.startsWith("updates:")) {
+            return findDatasourceRename("UPDATE", trimmed);
+        }
         if (lower.startsWith("prog:")) {
             return findDatasourceRename("PROGRAMMATIC", trimmed);
         }
         if (lower.startsWith("file:")) {
             return findDatasourceRename("FILE", trimmed);
         }
-        for (String candidateKind : List.of("SQL", "REST", "DS", "PROGRAMMATIC", "FILE", "VIEW", "GIT")) {
+        for (String candidateKind : List.of("SQL", "REST", "DS", "PROGRAMMATIC", "FILE", "VIEW", "UPDATE", "GIT")) {
             Optional<DatasourceRenameRecord> found = findDatasourceRename(candidateKind, trimmed);
             if (found.isPresent()) {
                 return found;
@@ -1739,6 +1806,7 @@ public class DatasheetManager {
             case "REST" -> restCatalog.contains(requestedId);
             case "DS" -> externalDsCatalog.contains(requestedId);
             case "VIEW" -> derivedCatalog.contains(stripViewPrefix(requestedId));
+            case "UPDATE" -> updateCatalog != null && updateCatalog.contains(stripUpdatePrefix(requestedId));
             case "PROGRAMMATIC" -> programmaticCatalog != null && programmaticCatalog.contains(requestedId);
             case "FILE" -> fileCatalog != null && fileCatalog.contains(requestedId);
             case "GIT" -> gitManager.listRepositories().stream()
@@ -1755,6 +1823,7 @@ public class DatasheetManager {
                 case "REST" -> "REST";
                 case "DS", "EXTERNAL_DS" -> "DS";
                 case "VIEW", "DERIVED", "VIEWS" -> "VIEW";
+                case "UPDATE", "UPDATES" -> "UPDATE";
                 case "PROGRAMMATIC", "PROG" -> "PROGRAMMATIC";
                 case "FILE", "CSV", "TXT", "TEXT", "EXCEL", "XLS", "XLSX" -> "FILE";
                 case "GIT" -> "GIT";
@@ -1769,12 +1838,14 @@ public class DatasheetManager {
         if (lower.startsWith("prog:")) return "PROGRAMMATIC";
         if (lower.startsWith("file:")) return "FILE";
         if (lower.startsWith("views/") || lower.startsWith("views:")) return "VIEW";
+        if (lower.startsWith("updates/") || lower.startsWith("updates:")) return "UPDATE";
         if (catalog.existsIgnoreCase(trimmed)) return "SQL";
         if (restCatalog.contains(trimmed)) return "REST";
         if (externalDsCatalog.contains(trimmed)) return "DS";
         if (programmaticCatalog != null && programmaticCatalog.contains(trimmed)) return "PROGRAMMATIC";
         if (fileCatalog != null && fileCatalog.contains(trimmed)) return "FILE";
         if (derivedCatalog.contains(trimmed)) return "VIEW";
+        if (updateCatalog != null && updateCatalog.contains(trimmed)) return "UPDATE";
         if (gitManager.listRepositories().stream().anyMatch(r -> r.equalsIgnoreCase(trimmed))) return "GIT";
         throw new IllegalArgumentException("Datasource not found: " + oldId);
     }
@@ -1787,12 +1858,13 @@ public class DatasheetManager {
             case "FILE" -> FileDatasourceCatalog.normalizeId(rawNewId);
             case "GIT" -> GitRepositoryManager.normalizeRepoName(rawNewId);
             case "VIEW" -> stripViewPrefix(rawNewId);
+            case "UPDATE" -> stripUpdatePrefix(rawNewId);
             default -> rawNewId.trim();
         };
         if (clean.isBlank() || !SAFE_ID.matcher(clean).matches()) {
             throw new IllegalArgumentException("Invalid datasource name: " + rawNewId);
         }
-        if ("SQL".equals(kind) && ("views".equalsIgnoreCase(clean) || "cell:system".equalsIgnoreCase(clean))) {
+        if ("SQL".equals(kind) && ("views".equalsIgnoreCase(clean) || "updates".equalsIgnoreCase(clean) || "cell:system".equalsIgnoreCase(clean))) {
             throw new IllegalArgumentException("Reserved datasource id: " + clean);
         }
         return clean;
@@ -1813,6 +1885,21 @@ public class DatasheetManager {
         return trimmed;
     }
 
+    private static String stripUpdatePrefix(String id) {
+        if (id == null) {
+            return "";
+        }
+        String trimmed = id.trim();
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("updates/")) {
+            return trimmed.substring("updates/".length()).trim();
+        }
+        if (lower.startsWith("updates:")) {
+            return trimmed.substring("updates:".length()).trim();
+        }
+        return trimmed;
+    }
+
     private static String stripKindPrefix(String kind, String id) {
         return normalizeComparableId(kind, id);
     }
@@ -1828,6 +1915,7 @@ public class DatasheetManager {
             case "FILE" -> FileDatasourceCatalog.normalizeId(id);
             case "GIT" -> GitRepositoryManager.normalizeRepoName(id);
             case "VIEW" -> stripViewPrefix(id);
+            case "UPDATE" -> stripUpdatePrefix(id);
             default -> id.trim();
         };
     }

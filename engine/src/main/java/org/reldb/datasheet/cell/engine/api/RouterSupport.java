@@ -84,6 +84,9 @@ import org.reldb.datasheet.cell.engine.stream.GridEventBus;
 import org.reldb.datasheet.cell.engine.system.SystemSchemas;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
+import org.reldb.datasheet.cell.engine.update.MissingUpdateParametersException;
+import org.reldb.datasheet.cell.engine.update.UpdateCatalog;
+import org.reldb.datasheet.cell.engine.update.UpdateService;
 import org.reldb.datasheet.cell.sdk.CellResponse;
 import org.reldb.datasheet.cell.sdk.CellUri;
 import org.reldb.datasheet.cell.sdk.QueryResult;
@@ -194,6 +197,10 @@ public class RouterSupport implements AutoCloseable {
     public volatile FrontendSessionTracker frontendTracker;
     @Setter
     public volatile CodeWorkspaceManager codeWorkspaceManager;
+    @Setter
+    public volatile UpdateCatalog updateCatalog;
+    @Setter
+    public volatile UpdateService updateService;
 
     public volatile McpHttpTransport mcpHttp;
     public volatile String cachedAppPlayerHtml;
@@ -384,6 +391,10 @@ public class RouterSupport implements AutoCloseable {
             } catch (MissingViewParametersException mvpe) {
                 if (!ctx.response().ended()) {
                     sendMissingViewParametersError(ctx, mvpe);
+                }
+            } catch (MissingUpdateParametersException mupe) {
+                if (!ctx.response().ended()) {
+                    sendMissingUpdateParametersError(ctx, mupe);
                 }
             } catch (IllegalArgumentException | UnsupportedOperationException badReq) {
                 if (!ctx.response().ended()) {
@@ -700,6 +711,16 @@ public class RouterSupport implements AutoCloseable {
         err.put("error", e.getMessage());
         err.put("code", "MISSING_VIEW_PARAMETERS");
         err.put("viewId", e.getViewId());
+        err.put("missingParameters", e.getMissingParameters());
+        err.put("parameters", e.getParameters());
+        JsonSupport.sendJson(ctx, 400, err);
+    }
+
+    public static void sendMissingUpdateParametersError(RoutingContext ctx, MissingUpdateParametersException e) {
+        Map<String, Object> err = new LinkedHashMap<>();
+        err.put("error", e.getMessage());
+        err.put("code", "MISSING_UPDATE_PARAMETERS");
+        err.put("updateId", e.getUpdateId());
         err.put("missingParameters", e.getMissingParameters());
         err.put("parameters", e.getParameters());
         JsonSupport.sendJson(ctx, 400, err);

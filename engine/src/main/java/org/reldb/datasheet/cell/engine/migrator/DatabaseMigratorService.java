@@ -27,6 +27,7 @@ import org.reldb.datasheet.cell.engine.report.ReportService;
 import org.reldb.datasheet.cell.engine.resource.ExposedResourceService;
 import org.reldb.datasheet.cell.engine.stream.GridEventBus;
 import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
+import org.reldb.datasheet.cell.engine.update.UpdateCatalog;
 import org.reldb.datasheet.cell.sdk.ColumnMetadata;
 import org.reldb.datasheet.cell.sdk.DatasheetType;
 import org.reldb.datasheet.cell.sdk.ForeignKeyMetadata;
@@ -74,6 +75,7 @@ public class DatabaseMigratorService {
     @Setter private volatile DatasheetTypeService typeService;
     @Setter private volatile LookupRegistry lookupRegistry;
     @Setter private volatile DerivedDatasourceCatalog derivedCatalog;
+    @Setter private volatile UpdateCatalog updateCatalog;
     @Setter private volatile FormService formService;
     @Setter private volatile ReportService reportService;
     @Setter private volatile HookRegistry hookRegistry;
@@ -1370,6 +1372,8 @@ public class DatabaseMigratorService {
             boolean wholeDatabase) {
         int views = DatasourceRenameSupport.migrateDerivedTableReferences(
                 derivedCatalog, sourceDs, targetDs, migratedTableMapLower, wholeDatabase);
+        int updates = DatasourceRenameSupport.migrateUpdateTableReferences(
+                updateCatalog, sourceDs, targetDs, migratedTableMapLower, wholeDatabase);
         int forms = formService == null ? 0
                 : formService.migrateTableReferences(sourceDs, targetDs, migratedTableMapLower, wholeDatabase);
         int reports = reportService == null ? 0
@@ -1384,10 +1388,11 @@ public class DatabaseMigratorService {
                 gitManager, manifestLoader, sourceDs, targetDs, migratedTableMapLower, wholeDatabase);
         int exposed = exposedResourceService == null ? 0
                 : exposedResourceService.migrateTableReferences(sourceDs, targetDs, migratedTableMapLower, wholeDatabase);
-        int total = views + forms + reports + hooks + lookups + endpoints + gitManifests + exposed;
+        int total = views + updates + forms + reports + hooks + lookups + endpoints + gitManifests + exposed;
 
         Map<String, Integer> out = new LinkedHashMap<>();
         out.put("views", views);
+        out.put("updates", updates);
         out.put("forms", forms);
         out.put("reports", reports);
         out.put("hooks", hooks);
@@ -1402,6 +1407,7 @@ public class DatabaseMigratorService {
     private static Map<String, Integer> emptyRefBreakdown() {
         Map<String, Integer> out = new LinkedHashMap<>();
         out.put("views", 0);
+        out.put("updates", 0);
         out.put("forms", 0);
         out.put("reports", 0);
         out.put("hooks", 0);

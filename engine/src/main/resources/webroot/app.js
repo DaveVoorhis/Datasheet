@@ -151,6 +151,13 @@ import {
     wireDerivedModalEvents
 } from "./app/derived-modal.js";
 import {
+    openCreateUpdateModal,
+    openEditUpdateModal,
+    openUpdateView,
+    renderUpdateDetailView,
+    wireUpdateEvents
+} from "./app/update-modal.js";
+import {
     openEditDsModal,
     openEditExposedResourceModal,
     openExposeResourceModal,
@@ -993,9 +1000,12 @@ registerActions({
     openGitFileInWorkbench,
     openConnectionModal,
     openConnectSqlModal,
+    openCreateDerivedModal,
     openCreateTableModal,
+    openCreateUpdateModal,
     openDatabaseMigratorModal,
     openEditSqlModal,
+    openEditUpdateModal,
     openEndpointFormGenerator: (target, initialValues = null) => formsController.openEditorForEndpoint(target, initialValues),
     openErdView,
     openFileModal,
@@ -1014,6 +1024,7 @@ registerActions({
     openSqlTable,
     openTableMigratorModal,
     openTextCellModal,
+    openUpdateView,
     refreshActiveErdView,
     refreshDerivedDatasource,
     reloadActiveViewRows,
@@ -1023,6 +1034,7 @@ registerActions({
     renderGridBody,
     renderLocationDatalist,
     renderReportViewer,
+    renderUpdateDetailView,
     reportConnectionFailure,
     retryConnection,
     saveTxtEditorContent,
@@ -1044,6 +1056,7 @@ wireSidebarEvents();
 wireIamStreamLogicEvents();
 wireCodeModalsEvents();
 wireDerivedModalEvents();
+wireUpdateEvents();
 wireDsSharingEvents();
 wireFileModalEvents();
 wireGitModalEvents();

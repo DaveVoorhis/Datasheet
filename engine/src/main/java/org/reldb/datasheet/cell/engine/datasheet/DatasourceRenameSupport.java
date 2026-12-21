@@ -13,6 +13,8 @@ import org.reldb.datasheet.cell.engine.derived.DerivedGraphSpec;
 import org.reldb.datasheet.cell.engine.derived.DerivedQbeSpec;
 import org.reldb.datasheet.cell.engine.endpoint.GitEndpointManifestLoader;
 import org.reldb.datasheet.cell.engine.git.GitRepositoryManager;
+import org.reldb.datasheet.cell.engine.update.UpdateCatalog;
+import org.reldb.datasheet.cell.engine.update.UpdateConfig;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -118,6 +120,67 @@ public final class DatasourceRenameSupport {
                         nextQbe,
                         cfg.parameters());
                 derivedCatalog.register(updatedCfg);
+                updatedCount++;
+            }
+        }
+        return updatedCount;
+    }
+
+    public static int updateUpdateReferences(
+            UpdateCatalog updateCatalog,
+            String kind,
+            String oldDsId,
+            String newDsId,
+            String oldViewName,
+            String newViewName) {
+        if (updateCatalog == null || "UPDATE".equalsIgnoreCase(kind)) {
+            return 0;
+        }
+        int updatedCount = 0;
+        boolean isViewRename = "VIEW".equalsIgnoreCase(kind);
+
+        for (UpdateConfig cfg : updateCatalog.listConfigs()) {
+            boolean changed = false;
+
+            String nextSourceDs = cfg.sourceDatasourceId();
+            String nextSourceTable = cfg.sourceTableName();
+            if (isViewRename) {
+                if (DerivedDatasourceConfig.DATASOURCE_ID.equalsIgnoreCase(nextSourceDs)
+                        && nextSourceTable.equalsIgnoreCase(oldViewName)) {
+                    nextSourceTable = newViewName;
+                    changed = true;
+                }
+            } else if (nextSourceDs.equalsIgnoreCase(oldDsId)) {
+                nextSourceDs = newDsId;
+                changed = true;
+            }
+
+            String nextTargetDs = cfg.targetDatasourceId();
+            String nextTargetTable = cfg.targetTableName();
+            if (isViewRename) {
+                if (DerivedDatasourceConfig.DATASOURCE_ID.equalsIgnoreCase(nextTargetDs)
+                        && nextTargetTable.equalsIgnoreCase(oldViewName)) {
+                    nextTargetTable = newViewName;
+                    changed = true;
+                }
+            } else if (nextTargetDs.equalsIgnoreCase(oldDsId)) {
+                nextTargetDs = newDsId;
+                changed = true;
+            }
+
+            if (changed) {
+                updateCatalog.register(new UpdateConfig(
+                        cfg.id(),
+                        cfg.operation(),
+                        nextSourceDs,
+                        nextSourceTable,
+                        cfg.sourceParams(),
+                        nextTargetDs,
+                        nextTargetTable,
+                        cfg.columnMappings(),
+                        cfg.keyColumns(),
+                        cfg.continueOnError(),
+                        cfg.description()));
                 updatedCount++;
             }
         }
@@ -325,6 +388,66 @@ public final class DatasourceRenameSupport {
                         cfg.id(), cfg.kind(), nextSourceDs, nextInputs, nextSql,
                         cfg.primaryKeyColumn(), cfg.materialized(), cfg.editable(), cfg.readOnly(),
                         cfg.description(), cfg.definitionMode(), nextGraph, nextQbe, cfg.parameters()));
+                updatedCount++;
+            }
+        }
+        return updatedCount;
+    }
+
+    public static int migrateUpdateTableReferences(
+            UpdateCatalog updateCatalog,
+            String sourceDs,
+            String targetDs,
+            Map<String, String> migratedTableMapLower,
+            boolean wholeDatabase) {
+        if (updateCatalog == null) {
+            return 0;
+        }
+        int updatedCount = 0;
+        for (UpdateConfig cfg : updateCatalog.listConfigs()) {
+            boolean changed = false;
+
+            String nextSourceDs = cfg.sourceDatasourceId();
+            String nextSourceTable = cfg.sourceTableName();
+            if (nextSourceDs.equalsIgnoreCase(sourceDs)) {
+                String mapped = nextSourceTable == null ? null
+                        : migratedTableMapLower.get(nextSourceTable.trim().toLowerCase(java.util.Locale.ROOT));
+                if (wholeDatabase || mapped != null) {
+                    nextSourceDs = targetDs;
+                    if (mapped != null) {
+                        nextSourceTable = mapped;
+                    }
+                    changed = true;
+                }
+            }
+
+            String nextTargetDs = cfg.targetDatasourceId();
+            String nextTargetTable = cfg.targetTableName();
+            if (nextTargetDs.equalsIgnoreCase(sourceDs)) {
+                String mapped = nextTargetTable == null ? null
+                        : migratedTableMapLower.get(nextTargetTable.trim().toLowerCase(java.util.Locale.ROOT));
+                if (wholeDatabase || mapped != null) {
+                    nextTargetDs = targetDs;
+                    if (mapped != null) {
+                        nextTargetTable = mapped;
+                    }
+                    changed = true;
+                }
+            }
+
+            if (changed) {
+                updateCatalog.register(new UpdateConfig(
+                        cfg.id(),
+                        cfg.operation(),
+                        nextSourceDs,
+                        nextSourceTable,
+                        cfg.sourceParams(),
+                        nextTargetDs,
+                        nextTargetTable,
+                        cfg.columnMappings(),
+                        cfg.keyColumns(),
+                        cfg.continueOnError(),
+                        cfg.description()));
                 updatedCount++;
             }
         }

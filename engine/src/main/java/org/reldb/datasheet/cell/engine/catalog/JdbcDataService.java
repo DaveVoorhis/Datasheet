@@ -437,6 +437,123 @@ public class JdbcDataService {
         return result.firstRow();
     }
 
+    public Optional<Map<String, Object>> findByPrimaryKeyMap(
+            String datasourceId,
+            String tableName,
+            Map<String, Object> pkValues,
+            String txId) throws SQLException {
+        TableMetadata meta = introspector.inspectTable(datasourceId, tableName);
+        boolean mysql = isMysql(datasourceId);
+        List<String> whereParts = new ArrayList<>();
+        List<Object> params = new ArrayList<>();
+        buildPrimaryKeyWhereClause(meta, pkValues, mysql, whereParts, params);
+        String sql = "SELECT * FROM " + quoteId(meta.tableName(), mysql)
+                + " WHERE " + String.join(" AND ", whereParts);
+        QueryResult result = executeQueryWithTx(datasourceId, sql, txId, params.toArray());
+        return result.firstRow();
+    }
+
+    public int updateRowByPrimaryKeyMap(
+            String datasourceId,
+            String tableName,
+            Map<String, Object> pkValues,
+            Map<String, Object> updates,
+            String txId) throws SQLException {
+        if (catalog.getConfig(datasourceId).readOnly()) {
+            throw new SecurityException("Datasource '" + datasourceId + "' is read-only");
+        }
+        TableMetadata meta = introspector.inspectTable(datasourceId, tableName);
+        if (updates == null || updates.isEmpty()) {
+            return 0;
+        }
+        boolean mysql = isMysql(datasourceId);
+        List<String> assignments = new ArrayList<>();
+        List<Object> params = new ArrayList<>();
+        for (Map.Entry<String, Object> entry : updates.entrySet()) {
+            ColumnMetadata col = meta.findColumn(entry.getKey())
+                    .orElseThrow(() -> new IllegalArgumentException("Unknown column: " + entry.getKey()));
+            assignments.add(quoteId(col.name(), mysql) + " = ?");
+            params.add(coerceValue(col, entry.getValue()));
+        }
+        List<String> whereParts = new ArrayList<>();
+        buildPrimaryKeyWhereClause(meta, pkValues, mysql, whereParts, params);
+
+        String sql = "UPDATE " + quoteId(meta.tableName(), mysql)
+                + " SET " + String.join(", ", assignments)
+                + " WHERE " + String.join(" AND ", whereParts);
+
+        boolean inTx = isTransactional(txId);
+        Connection conn = acquireConnection(datasourceId, txId, true);
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            bindParameters(ps, params);
+            return ps.executeUpdate();
+        } finally {
+            if (!inTx) {
+                conn.close();
+            }
+        }
+    }
+
+    public int deleteRowByPrimaryKeyMap(
+            String datasourceId,
+            String tableName,
+            Map<String, Object> pkValues,
+            String txId) throws SQLException {
+        if (catalog.getConfig(datasourceId).readOnly()) {
+            throw new SecurityException("Datasource '" + datasourceId + "' is read-only");
+        }
+        TableMetadata meta = introspector.inspectTable(datasourceId, tableName);
+        boolean mysql = isMysql(datasourceId);
+        List<String> whereParts = new ArrayList<>();
+        List<Object> params = new ArrayList<>();
+        buildPrimaryKeyWhereClause(meta, pkValues, mysql, whereParts, params);
+
+        String sql = "DELETE FROM " + quoteId(meta.tableName(), mysql)
+                + " WHERE " + String.join(" AND ", whereParts);
+        boolean inTx = isTransactional(txId);
+        Connection conn = acquireConnection(datasourceId, txId, true);
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            bindParameters(ps, params);
+            return ps.executeUpdate();
+        } finally {
+            if (!inTx) {
+                conn.close();
+            }
+        }
+    }
+
+    private static void buildPrimaryKeyWhereClause(
+            TableMetadata meta,
+            Map<String, Object> pkValues,
+            boolean mysql,
+            List<String> whereParts,
+            List<Object> params) {
+        if (meta.primaryKeyColumns().isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Table '" + meta.tableName() + "' has no primary key; row-level addressing requires a primary key");
+        }
+        if (pkValues == null || pkValues.isEmpty()) {
+            throw new IllegalArgumentException("Primary key values must not be empty for table '" + meta.tableName() + "'");
+        }
+        for (String pkCol : meta.primaryKeyColumns()) {
+            Object rawVal = null;
+            boolean found = false;
+            for (Map.Entry<String, Object> entry : pkValues.entrySet()) {
+                if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(pkCol)) {
+                    rawVal = entry.getValue();
+                    found = true;
+                    break;
+                }
+            }
+            if (!found || rawVal == null) {
+                throw new IllegalArgumentException(
+                        "Missing primary key value for column '" + pkCol + "' in table '" + meta.tableName() + "'");
+            }
+            whereParts.add(quoteId(pkCol, mysql) + " = ?");
+            params.add(coerceValue(meta.findColumn(pkCol).orElse(null), rawVal));
+        }
+    }
+
     public Map<String, Object> insertRow(
             String datasourceId,
             String tableName,

@@ -49,6 +49,8 @@ import org.reldb.datasheet.cell.engine.rest.RestDataService;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.cell.engine.tx.TransactionCoordinator;
 import org.reldb.datasheet.cell.engine.type.DatasheetTypeService;
+import org.reldb.datasheet.cell.engine.update.UpdateCatalog;
+import org.reldb.datasheet.cell.engine.update.UpdateService;
 
 import java.io.Serial;
 import java.util.ArrayList;
@@ -220,6 +222,15 @@ public class McpServerService {
         this.toolRegistry.setReportService(reportService);
         this.toolRegistry.setReportExportService(reportExportService);
         this.resourceProvider.setReportService(reportService);
+    }
+
+    public void setUpdateServices(
+            UpdateCatalog updateCatalog,
+            UpdateService updateService) {
+        this.toolRegistry.setUpdateCatalog(updateCatalog);
+        this.toolRegistry.setUpdateService(updateService);
+        this.resourceProvider.setUpdateCatalog(updateCatalog);
+        this.resourceProvider.setUpdateService(updateService);
     }
 
     public DispatchResult handleJsonRpc(String rawBody) {

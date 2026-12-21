@@ -263,6 +263,19 @@
                         <div id="derived-nav" class="nav-list nav-section-body tree-children"></div>
                     </section>
 
+                    <section class="nav-section nav-subsection" data-section-key="updates">
+                        <div class="nav-section-header">
+                            <h3>
+                                <button type="button" class="nav-section-toggle" data-section-key="updates" aria-expanded="true" aria-controls="updates-nav">
+                                    <span class="tree-caret" aria-hidden="true">▾</span>
+                                    <span class="nav-section-title">Updates</span>
+                                </button>
+                            </h3>
+                            <button id="create-update-btn" class="btn-mini" type="button" title="Create a parameterized INSERT, MERGE, or DELETE update">+ Update</button>
+                        </div>
+                        <div id="updates-nav" class="nav-list nav-section-body tree-children"></div>
+                    </section>
+
                     <section id="system-section" class="nav-section nav-subsection" data-section-key="system">
                         <div class="nav-section-header">
                             <h3>
@@ -485,6 +498,12 @@
                 <button id="edit-file-btn" class="btn btn-secondary hidden" title="Edit, rename, or unmount file datasource">Edit File</button>
                 <button id="refresh-derived-btn" class="btn btn-secondary hidden" title="Recompute view from inputs">Recompute View</button>
                 <button id="edit-derived-btn" class="btn btn-secondary hidden" title="Edit view definition and materialization settings">Edit View</button>
+                <button id="preview-update-btn" class="btn btn-secondary hidden" type="button" title="Simulate this update without modifying the target datasource">Dry-Run Preview</button>
+                <button id="run-update-btn" class="btn btn-primary hidden" type="button" title="Execute this update against its target datasource">Run Update</button>
+                <button id="open-update-source-btn" class="btn btn-secondary hidden" type="button" title="Open the source datasource">Open Source</button>
+                <button id="open-update-target-btn" class="btn btn-secondary hidden" type="button" title="Open the target datasource">Open Target</button>
+                <button id="edit-update-btn" class="btn btn-secondary hidden" type="button" title="Edit update definition, target, parameters, and mappings">Edit Update</button>
+                <button id="delete-update-btn" class="btn btn-danger hidden" type="button" title="Delete this update definition">Delete Update</button>
                 <button id="edit-form-btn" class="btn btn-secondary hidden" type="button" title="Edit form layout, widgets, and properties">Edit</button>
                 <button id="form-code-btn" class="btn btn-secondary hidden" type="button" title="Open form code-behind in Code Workbench">&lt;/&gt; Code</button>
                 <button id="launch-app-btn" class="btn btn-primary hidden" type="button" title="Open form-only application player in a new tab">Launch App</button>
@@ -700,6 +719,64 @@
                     <span>Related Resources</span>
                     <div id="hook-detail-links" class="table-chips"></div>
                 </div>
+            </div>
+        </section>
+
+        <section id="update-detail-view" class="exposed-detail-view hidden" aria-label="Update Details">
+            <div class="exposed-detail-card">
+                <div class="exposed-detail-header">
+                    <div class="exposed-detail-identity">
+                        <span id="update-detail-dot" class="status-dot on"></span>
+                        <div>
+                            <h3 id="update-detail-name" class="exposed-detail-title"></h3>
+                            <p id="update-detail-desc" class="exposed-detail-desc"></p>
+                        </div>
+                    </div>
+                    <div id="update-detail-badges" class="exposed-detail-badges"></div>
+                </div>
+
+                <div class="form-field">
+                    <span>Update ds:// URI</span>
+                    <div class="uri-preview-bar">
+                        <code id="update-detail-uri" class="uri-preview-code"></code>
+                        <button type="button" id="update-detail-copy-btn" class="btn-mini" title="Copy ds:// URI">Copy</button>
+                    </div>
+                </div>
+
+                <div class="exposed-meta-grid">
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Operation</span>
+                        <span id="update-detail-op" class="exposed-meta-value"></span>
+                    </div>
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Source</span>
+                        <span id="update-detail-source" class="exposed-meta-value"></span>
+                    </div>
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Target</span>
+                        <span id="update-detail-target" class="exposed-meta-value"></span>
+                    </div>
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Error Policy</span>
+                        <span id="update-detail-policy" class="exposed-meta-value"></span>
+                    </div>
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Last Executed</span>
+                        <span id="update-detail-last-run" class="exposed-meta-value"></span>
+                    </div>
+                </div>
+
+                <div id="update-detail-source-params-wrap" class="form-field hidden">
+                    <span>Bound Source Parameter Defaults</span>
+                    <div id="update-detail-source-params" class="table-chips"></div>
+                </div>
+
+                <div id="update-detail-mappings-wrap" class="form-field hidden">
+                    <span>Column Mappings &amp; Key Columns</span>
+                    <div id="update-detail-mappings" class="table-chips"></div>
+                </div>
+
+                <div id="update-result-section" class="hidden"></div>
             </div>
         </section>
 
@@ -1724,6 +1801,116 @@
             <button type="button" id="derive-delete-btn" class="btn btn-danger hidden">Delete View</button>
             <button type="button" id="derive-preview-btn" class="btn btn-secondary">Preview Query</button>
             <button type="button" id="derive-submit" class="btn btn-primary">Create View</button>
+        </div>
+    </div>
+</div>
+
+<!-- Create / Edit Update Panel -->
+<div id="update-modal" class="workspace-panel hidden">
+    <div class="modal-card modal-card-xl">
+        <div class="modal-header">
+            <h3 id="update-modal-title">Create Update</h3>
+            <button id="update-modal-close" class="btn btn-secondary" type="button">Close</button>
+        </div>
+        <div class="modal-form modal-scroll">
+            <div id="update-rename-wrap" class="subpanel hidden">
+                <span class="ds-section-label">Rename Update</span>
+                <div class="input-action-row">
+                    <input id="update-rename-input" type="text" aria-label="New update name" placeholder="new-update-name">
+                    <button type="button" id="update-rename-btn" class="btn btn-secondary">Rename Update</button>
+                </div>
+                <div class="form-hint">Updates the Update identifier and records a rename advisory for callers referencing the previous URI.</div>
+            </div>
+
+            <div class="form-grid">
+                <label class="form-field">
+                    <span>Update Name</span>
+                    <input id="update-id" type="text" placeholder="sync-inventory-from-search">
+                </label>
+                <label class="form-field">
+                    <span>Operation</span>
+                    <select id="update-operation">
+                        <option value="INSERT">INSERT (Append source rows)</option>
+                        <option value="MERGE">MERGE (Insert or update by primary key)</option>
+                        <option value="DELETE">DELETE (Delete rows matching primary key)</option>
+                    </select>
+                </label>
+            </div>
+            <label class="form-field">
+                <span>Description (optional)</span>
+                <input id="update-description" type="text" placeholder="What this update does">
+            </label>
+            <div id="update-op-hint" class="form-hint"></div>
+
+            <div class="subpanel">
+                <div class="nav-section-header">
+                    <span class="ds-section-label">Source Datasource</span>
+                    <button type="button" id="update-new-view-btn" class="btn-mini" title="Create a new View in SQL, Relational Graph, or QBE to filter, join, or parameterize rows">+ New View</button>
+                </div>
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Source Datasource</span>
+                        <select id="update-source-ds"></select>
+                    </label>
+                    <label class="form-field">
+                        <span>Source Table / Resource / View</span>
+                        <select id="update-source-table"></select>
+                    </label>
+                </div>
+                <div id="update-source-schema-strip" class="update-target-schema-strip"></div>
+                <div id="update-source-params-wrap" class="hidden">
+                    <div class="nav-section-header" style="margin-top: 10px;">
+                        <span class="ds-section-label">Source View Parameter Defaults (Optional)</span>
+                        <button type="button" id="update-add-source-param-btn" class="btn-mini">+ Bind Parameter</button>
+                    </div>
+                    <div id="update-source-params-list" class="columns-editor"></div>
+                    <div class="form-hint">Leave blank to prompt at runtime, or set a default value to pre-bind this source View parameter.</div>
+                </div>
+            </div>
+
+            <div class="subpanel">
+                <span class="ds-section-label">Writeable Target Datasource</span>
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Target Datasource</span>
+                        <select id="update-target-ds"></select>
+                    </label>
+                    <label class="form-field">
+                        <span>Target Table</span>
+                        <select id="update-target-table"></select>
+                    </label>
+                </div>
+                <div id="update-target-schema-strip" class="update-target-schema-strip"></div>
+            </div>
+
+            <div class="subpanel">
+                <div class="nav-section-header">
+                    <span class="ds-section-label">Column Mappings &amp; Key Columns (Optional)</span>
+                    <button type="button" id="update-add-mapping-btn" class="btn-mini">+ Add Mapping</button>
+                </div>
+                <datalist id="update-source-cols-datalist"></datalist>
+                <datalist id="update-target-cols-datalist"></datalist>
+                <div id="update-mappings-list" class="columns-editor"></div>
+                <label class="form-field">
+                    <span>Key Columns Override (comma-separated source column names for MERGE / DELETE)</span>
+                    <input id="update-key-columns" type="text" placeholder="Optional — defaults to matching target primary key column(s)">
+                </label>
+            </div>
+
+            <div class="preset-row">
+                <label class="form-check">
+                    <input id="update-continue-on-error" type="checkbox">
+                    <span>Continue on row error (otherwise roll back atomic SQL batch on hook/type rejection)</span>
+                </label>
+            </div>
+
+            <div id="update-preview-box" class="preview-box hidden"></div>
+            <div id="update-error" class="inline-status error hidden"></div>
+        </div>
+        <div class="modal-footer">
+            <button type="button" id="update-delete-btn" class="btn btn-danger hidden">Delete Update</button>
+            <button type="button" id="update-preview-btn" class="btn btn-secondary">Dry-Run Preview</button>
+            <button type="button" id="update-submit" class="btn btn-primary">Create Update</button>
         </div>
     </div>
 </div>
@@ -3683,7 +3870,7 @@
             <div id="view-params-error" class="inline-status error hidden"></div>
         </div>
         <div class="modal-footer">
-            <span class="form-hint">Fill in the specified parameter values to run this View.</span>
+            <span id="view-params-hint" class="form-hint">Fill in the specified parameter values to run this View.</span>
             <div class="modal-footer-actions">
                 <button id="view-params-cancel" class="btn btn-secondary" type="button">Cancel</button>
                 <button id="view-params-submit" class="btn btn-primary" type="button">Run View</button>

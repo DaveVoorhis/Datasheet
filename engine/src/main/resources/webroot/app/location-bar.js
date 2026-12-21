@@ -100,6 +100,9 @@ export function getCurrentResourceUri() {
         const exposed = findExposedForDatasource("views", id).find(r => r.enabled);
         return exposed ? `${exposed.resourceUri}/${id}` : `ds://${cellId}/views/${id}`;
     }
+    if (kind === "update") {
+        return `ds://${cellId}/updates/${id}`;
+    }
     if (kind === "rest") {
         const exposed = findExposedForDatasource(`rest:${id}`, meta?.name).find(r => r.enabled);
         return exposed ? `${exposed.resourceUri}/${meta.name}` : `ds://${cellId}/rest:${id}/${meta?.name || table}`;
@@ -247,6 +250,12 @@ export function renderLocationDatalist(info) {
     for (const d of info.derivedDatasources || []) {
         addOption(`ds://${cellId}/views/${d.id}`, `View: ${d.id}`);
     }
+    if ((info.updates || []).length > 0) {
+        addOption(`ds://${cellId}/updates`, "Updates");
+    }
+    for (const u of info.updates || []) {
+        addOption(`ds://${cellId}/updates/${u.id}`, `Update (${u.operation || "INSERT"}): ${u.id}`);
+    }
     if ((info.forms || []).length > 0) {
         addOption(`ds://${cellId}/forms`, "Forms");
         addOption(`ds://${cellId}/forms/Forms`, "forms / Forms");
@@ -359,6 +368,7 @@ export function findRecordedRenameAdvisory(candidateId) {
         const oldId = String(rec.oldId || "").toLowerCase();
         if (oldId === target) return rec;
         if (rec.kind === "VIEW" && oldId === `views/${target}`) return rec;
+        if (rec.kind === "UPDATE" && oldId === `updates/${target}`) return rec;
     }
     return null;
 }
@@ -401,6 +411,27 @@ export async function openDatasourceTarget(dsIdArg, tableArg = null, options = {
             return { ok: false, error: `View '${table}' was not found in this Datasheet.` };
         }
         const loaded = await openDerivedTable(derived, { displayUri, queryParams });
+        return { ok: Boolean(loaded) };
+    }
+
+    if (dsLower === "updates") {
+        const updatesList = info.updates || [];
+        if (!table) {
+            if (updatesList.length === 0) {
+                return { ok: false, error: "No updates are defined in this Datasheet yet." };
+            }
+            const loaded = await appActions.openUpdateView?.(updatesList[0], { displayUri, queryParams });
+            return { ok: Boolean(loaded) };
+        }
+        const upd = updatesList.find(u => String(u.id).toLowerCase() === table.toLowerCase());
+        if (!upd) {
+            const ren = findRecordedRenameAdvisory(`updates/${table}`);
+            if (ren) {
+                return { ok: false, error: ren.advice || `Update '${table}' was renamed to '${ren.newId}'.` };
+            }
+            return { ok: false, error: `Update '${table}' was not found in this Datasheet.` };
+        }
+        const loaded = await appActions.openUpdateView?.(upd, { displayUri, queryParams });
         return { ok: Boolean(loaded) };
     }
 
@@ -733,6 +764,14 @@ export async function resolveLocalResourceSegments(selfCellId, rawSegments, quer
         const optView = segments[1] || null;
         return await openDatasourceTarget("views", optView, {
             displayUri: optView ? buildScopedDisplayUri(["views", optView]) : null,
+            queryParams
+        });
+    }
+
+    if (firstLower === "updates") {
+        const optUpdate = segments[1] || null;
+        return await openDatasourceTarget("updates", optUpdate, {
+            displayUri: optUpdate ? buildScopedDisplayUri(["updates", optUpdate]) : null,
             queryParams
         });
     }

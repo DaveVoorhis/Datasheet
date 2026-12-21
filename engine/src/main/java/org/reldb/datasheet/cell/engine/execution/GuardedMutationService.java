@@ -253,6 +253,120 @@ public class GuardedMutationService {
         }
     }
 
+    public MutationResult updateRowByCompositeKey(
+            String datasourceId,
+            String tableName,
+            Map<String, Object> pkValues,
+            Map<String, Object> updates,
+            String txId) throws Exception {
+        if (updates == null || updates.isEmpty()) {
+            throw new IllegalArgumentException("Update body must include at least one column update");
+        }
+        GridDataProvider provider = providerRegistry.resolve(datasourceId);
+        TableMetadata schema = safeInspectSchema(provider, datasourceId, tableName);
+        String compositeKey = formatCompositeRowKey(schema, pkValues);
+        Optional<Map<String, Object>> existingOpt = jdbcDataService.findByPrimaryKeyMap(datasourceId, tableName, pkValues, txId);
+        if (existingOpt.isEmpty()) {
+            return MutationResult.notFound("Row not found for primary key: " + compositeKey);
+        }
+
+        Map<String, Object> existingRow = existingOpt.get();
+        Map<String, Object> candidateUpdates = new LinkedHashMap<>(updates);
+        if (typeService != null) {
+            Map<String, Object> mergedContext = mergeRow(existingRow, candidateUpdates);
+            DatasheetTypeService.ValidationOutcome typeOutcome =
+                    typeService.validateAndNormalizeRow(schema, datasourceId, tableName, candidateUpdates, mergedContext);
+            if (!typeOutcome.valid()) {
+                return MutationResult.rejected(typeOutcome.rejectedColumn(), typeOutcome.reason());
+            }
+            candidateUpdates = new LinkedHashMap<>(typeOutcome.normalizedValues());
+        }
+        Map<String, Object> approvedUpdates = new LinkedHashMap<>();
+
+        ActionResponse tableVerdict = runTableLevelHooks(
+                TriggerEvent.EventType.UPDATE, datasourceId, tableName, compositeKey, existingRow, txId);
+        if (tableVerdict.isRejected()) {
+            return MutationResult.rejected(null, tableVerdict.getReason());
+        }
+        for (Map.Entry<String, Object> entry : candidateUpdates.entrySet()) {
+            String col = entry.getKey();
+            Object oldVal = findCaseInsensitive(existingRow, col);
+            Object newVal = entry.getValue();
+
+            ActionResponse verdict = runColumnOnlyHooks(
+                    TriggerEvent.EventType.UPDATE, datasourceId, tableName, compositeKey,
+                    col, oldVal, newVal, existingRow, txId);
+            if (verdict.isRejected()) {
+                return MutationResult.rejected(col, verdict.getReason());
+            }
+            approvedUpdates.put(col, verdict.isModified() ? verdict.getModifiedValue() : newVal);
+        }
+
+        try {
+            int affected = jdbcDataService.updateRowByPrimaryKeyMap(datasourceId, tableName, pkValues, approvedUpdates, txId);
+            if (affected == 0) {
+                return MutationResult.notFound("Row not found for primary key: " + compositeKey);
+            }
+            Map<String, Object> updatedRow = (txId != null && !txId.isBlank())
+                    ? mergeRow(existingRow, approvedUpdates)
+                    : jdbcDataService.findByPrimaryKeyMap(datasourceId, tableName, pkValues, null)
+                            .orElseGet(() -> mergeRow(existingRow, approvedUpdates));
+            if (eventBus != null && (txId == null || txId.isBlank())) {
+                eventBus.publish("ROW_UPDATED", datasourceId, tableName, compositeKey, updatedRow, null);
+            }
+            return MutationResult.approved(affected, updatedRow);
+        } catch (RemoteRejectionException ex) {
+            return MutationResult.rejected(ex.getRejectedColumn(), ex.getReason());
+        }
+    }
+
+    public MutationResult deleteRowByCompositeKey(
+            String datasourceId,
+            String tableName,
+            Map<String, Object> pkValues,
+            String txId) throws Exception {
+        GridDataProvider provider = providerRegistry.resolve(datasourceId);
+        TableMetadata schema = safeInspectSchema(provider, datasourceId, tableName);
+        String compositeKey = formatCompositeRowKey(schema, pkValues);
+        Optional<Map<String, Object>> existingOpt = jdbcDataService.findByPrimaryKeyMap(datasourceId, tableName, pkValues, txId);
+        if (existingOpt.isEmpty()) {
+            return MutationResult.notFound("Row not found for primary key: " + compositeKey);
+        }
+        ActionResponse verdict = runHooks(
+                TriggerEvent.EventType.DELETE, datasourceId, tableName, compositeKey,
+                null, null, null, existingOpt.get(), txId);
+        if (verdict.isRejected()) {
+            return MutationResult.rejected(null, verdict.getReason());
+        }
+        try {
+            int deleted = jdbcDataService.deleteRowByPrimaryKeyMap(datasourceId, tableName, pkValues, txId);
+            if (deleted == 0) {
+                return MutationResult.notFound("Row not found for primary key: " + compositeKey);
+            }
+            if (eventBus != null && (txId == null || txId.isBlank())) {
+                eventBus.publish("ROW_DELETED", datasourceId, tableName, compositeKey, existingOpt.get(), null);
+            }
+            return MutationResult.approved(deleted, existingOpt.get());
+        } catch (RemoteRejectionException ex) {
+            return MutationResult.rejected(ex.getRejectedColumn(), ex.getReason());
+        }
+    }
+
+    private static String formatCompositeRowKey(TableMetadata schema, Map<String, Object> pkValues) {
+        if (pkValues == null || pkValues.isEmpty()) {
+            return "";
+        }
+        List<String> cols = (schema != null && !schema.primaryKeyColumns().isEmpty())
+                ? schema.primaryKeyColumns()
+                : new ArrayList<>(pkValues.keySet());
+        List<String> parts = new ArrayList<>(cols.size());
+        for (String col : cols) {
+            Object val = findCaseInsensitive(pkValues, col);
+            parts.add(col + "=" + (val == null ? "null" : val));
+        }
+        return String.join("|", parts);
+    }
+
     private ActionResponse runTableLevelHooks(
             TriggerEvent.EventType type,
             String datasourceId,

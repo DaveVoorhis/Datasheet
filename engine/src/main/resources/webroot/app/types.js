@@ -51,6 +51,7 @@
  * @property {any[]} [programmaticDatasources]
  * @property {any[]} [fileDatasources]
  * @property {any[]} [derivedDatasources]
+ * @property {any[]} [updates]
  * @property {any[]} [forms]
  * @property {any[]} [applications]
  * @property {any[]} [reports]
@@ -74,6 +75,7 @@
  *   | {kind: "prog", id: string, table: string, meta?: any}
  *   | {kind: "file", id: string, table: string, meta?: any}
  *   | {kind: "derived", id: string, table: string, meta?: any}
+ *   | {kind: "update", id: string, table: string, meta?: any}
  *   | {kind: "exposed", id: string, table: string, meta?: any}
  *   | {kind: "hook", id: string, table: string, meta?: any}
  *   | {kind: "form", id: string, table: string, meta?: any}

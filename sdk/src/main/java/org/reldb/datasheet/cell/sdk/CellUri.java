@@ -36,6 +36,7 @@ public final class CellUri {
     public static final String RESOURCES_SEGMENT = "resources";
     public static final String DATASHEETS_SEGMENT = "datasheets";
     public static final String VIEWS_SEGMENT = "views";
+    public static final String UPDATES_SEGMENT = "updates";
     public static final String FORMS_SEGMENT = "forms";
     public static final String APPS_SEGMENT = "apps";
     public static final String APPLICATIONS_SEGMENT = "applications";
@@ -131,6 +132,21 @@ public final class CellUri {
 
     public static CellUri forDatasheetView(String cellId, String datasheetId, String viewName) {
         return forDatasheetTable(cellId, datasheetId, VIEWS_SEGMENT, viewName);
+    }
+
+    public static CellUri forUpdates(String cellId) {
+        return new CellUri(cellId, List.of(UPDATES_SEGMENT), Collections.emptyMap());
+    }
+
+    public static CellUri forUpdate(String cellId, String updateId) {
+        return forUpdate(cellId, updateId, Collections.emptyMap());
+    }
+
+    public static CellUri forUpdate(String cellId, String updateId, Map<String, String> queryParams) {
+        if (updateId == null || updateId.isBlank()) {
+            throw new IllegalArgumentException("Update ID must not be blank");
+        }
+        return new CellUri(cellId, List.of(UPDATES_SEGMENT, updateId.trim()), queryParams);
     }
 
     public static CellUri forTable(String cellId, String datasourceId, String tableName) {
@@ -297,6 +313,14 @@ public final class CellUri {
 
     public boolean isViewUri() {
         return !segments.isEmpty() && VIEWS_SEGMENT.equalsIgnoreCase(segments.getFirst());
+    }
+
+    public boolean isUpdateUri() {
+        return !segments.isEmpty() && UPDATES_SEGMENT.equalsIgnoreCase(segments.getFirst());
+    }
+
+    public String getUpdateId() {
+        return isUpdateUri() && segments.size() >= 2 ? segments.get(1) : null;
     }
 
     public boolean isFormUri() {

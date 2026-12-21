@@ -641,6 +641,7 @@ body {
 .workspace.has-workspace-panel #workspace-empty-view,
 .workspace.has-workspace-panel #exposed-resource-view,
 .workspace.has-workspace-panel #hook-detail-view,
+.workspace.has-workspace-panel #update-detail-view,
 .workspace.has-workspace-panel #app-detail-view,
 .workspace.has-workspace-panel #form-runtime-view,
 .workspace.has-workspace-panel #report-viewer-view,
@@ -9913,3 +9914,95 @@ a:focus-visible,
 .migrator-status.is-error {
     color: var(--err-text-bright);
 }
+
+/* Updates UI */
+.update-target-schema-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+    font-size: 11.5px;
+    color: var(--muted);
+}
+
+.update-mapping-row {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr auto;
+    gap: 8px;
+    align-items: center;
+}
+
+.update-metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.update-metric-card {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg);
+}
+
+.update-metric-label {
+    font-size: 11px;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.update-metric-value {
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--text);
+}
+
+.update-result-table-wrap {
+    max-height: 300px;
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+}
+
+.update-action-badge {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    border: 1px solid var(--border);
+    color: var(--muted);
+}
+
+.update-action-badge.is-insert {
+    color: var(--ok-text-bright);
+    border-color: var(--ok-text-bright);
+}
+
+.update-action-badge.is-update {
+    color: var(--accent);
+    border-color: var(--accent);
+}
+
+.update-action-badge.is-delete,
+.update-action-badge.is-error {
+    color: var(--err-text-bright);
+    border-color: var(--err-text-bright);
+}
+
+.update-action-badge.is-unchanged {
+    color: var(--muted);
+}
+
+.update-action-badge.is-unmatched {
+    color: var(--warn-text-bright);
+    border-color: var(--warn-text-bright);
+}
+

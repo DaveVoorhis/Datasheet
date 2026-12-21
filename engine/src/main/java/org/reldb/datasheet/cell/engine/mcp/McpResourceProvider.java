@@ -40,6 +40,9 @@ import org.reldb.datasheet.cell.engine.resource.ExternalDsCatalog;
 import org.reldb.datasheet.cell.engine.resource.ExternalDsDataService;
 import org.reldb.datasheet.cell.engine.rest.RestDataService;
 import org.reldb.datasheet.cell.engine.rest.RestDatasourceCatalog;
+import org.reldb.datasheet.cell.engine.update.UpdateCatalog;
+import org.reldb.datasheet.cell.engine.update.UpdateConfig;
+import org.reldb.datasheet.cell.engine.update.UpdateService;
 import org.reldb.datasheet.cell.engine.util.UrlPathSupport;
 import org.reldb.datasheet.cell.sdk.QueryResult;
 import org.reldb.datasheet.cell.sdk.SdkVersion;
@@ -92,6 +95,10 @@ public class McpResourceProvider {
     private volatile ApplicationService applicationService;
     @Setter
     private volatile ReportService reportService;
+    @Setter
+    private volatile UpdateCatalog updateCatalog;
+    @Setter
+    private volatile UpdateService updateService;
     @Setter
     private volatile IamService iamService;
 
@@ -178,6 +185,22 @@ public class McpResourceProvider {
         for (Map<String, Object> d : derivedCatalog.listSummaries()) {
             String viewName = String.valueOf(d.get("id"));
             addTableResources(resources, cellId, "views", viewName, "VIEW");
+        }
+
+        // Updates (ds://<cellId>/updates/<id>)
+        if (updateCatalog != null) {
+            List<Map<String, Object>> updateSummaries = updateService != null
+                    ? updateService.listSummaries()
+                    : updateCatalog.listSummaries();
+            for (Map<String, Object> u : updateSummaries) {
+                String updateId = String.valueOf(u.get("id"));
+                String op = String.valueOf(u.getOrDefault("operation", "UPDATE"));
+                String target = u.get("targetDatasourceId") + "/" + u.get("targetTableName");
+                resources.add(jsonResourceEntry(
+                        "ds://" + cellId + "/updates/" + encodeSeg(updateId),
+                        "updates / " + updateId,
+                        op + " Update definition targeting " + target));
+            }
         }
 
         // Git virtual tables
@@ -277,6 +300,11 @@ public class McpResourceProvider {
                         "Read the first 50 rows of any View.",
                         "application/json"),
                 templateEntry(
+                        "ds://" + cellId + "/updates/{updateId}",
+                        "Update Definition",
+                        "Inspect a parameterized Update definition and last execution summary.",
+                        "application/json"),
+                templateEntry(
                         "ds://" + cellId + "/git:{repo}/files/{+path}",
                         "Git Logic File",
                         "Read a file from HEAD of a Git-as-a-Database repository.",
@@ -319,6 +347,9 @@ public class McpResourceProvider {
             info.put("datasources", catalog.listSummaries());
             info.put("restDatasources", restCatalog.listSummaries());
             info.put("derivedDatasources", derivedCatalog.listSummaries());
+            info.put("updates", updateService != null
+                    ? updateService.listSummaries()
+                    : (updateCatalog != null ? updateCatalog.listSummaries() : List.of()));
             info.put("exposedResources", exposedResourceService.listSummaries(config.cellId()));
             info.put("dsDatasources", externalDsCatalog.listSummaries());
             info.put("programmaticDatasources", programmaticCatalog != null ? programmaticCatalog.listSummaries() : List.of());
@@ -393,6 +424,33 @@ public class McpResourceProvider {
             return List.of(jsonContent(rawUri, Map.of(
                     "datasourceId", "views",
                     "views", derivedCatalog.listSummaries())));
+        }
+
+        if (segments.size() == 1 && UpdateConfig.DATASOURCE_ID.equalsIgnoreCase(segments.getFirst())) {
+            List<Map<String, Object>> updates = updateService != null
+                    ? updateService.listSummaries()
+                    : (updateCatalog != null ? updateCatalog.listSummaries() : List.of());
+            return List.of(jsonContent(rawUri, Map.of(
+                    "datasourceId", UpdateConfig.DATASOURCE_ID,
+                    "updates", updates)));
+        }
+
+        if (segments.size() == 2 && UpdateConfig.DATASOURCE_ID.equalsIgnoreCase(segments.getFirst())) {
+            String updateId = segments.get(1);
+            if (updateCatalog == null) {
+                throw new IllegalArgumentException("Update catalog is unavailable");
+            }
+            var entryOpt = updateCatalog.findEntry(updateId);
+            if (entryOpt.isPresent()) {
+                Map<String, Object> summary = updateService != null
+                        ? updateService.summaryMap(entryOpt.get())
+                        : UpdateCatalog.summaryMap(entryOpt.get());
+                return List.of(jsonContent(rawUri, summary));
+            }
+            datasheetManager.findDatasourceRename("UPDATE", updateId).ifPresent(rec -> {
+                throw new DatasourceRenamedException(rec);
+            });
+            throw new IllegalArgumentException("Unknown update: " + updateId);
         }
 
         if (segments.size() == 1 && ReportSchemas.REPORTS_DATASOURCE_ID.equalsIgnoreCase(segments.getFirst())) {

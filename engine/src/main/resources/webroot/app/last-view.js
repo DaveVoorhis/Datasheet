@@ -6,7 +6,7 @@ const MAX_STORED_SCOPES = 50;
 const MAX_VIEW_PARAMS = 64;
 
 export const ALLOWED_LAST_VIEW_KINDS = new Set([
-    "sql", "derived", "rest", "rest-ops", "ds", "prog", "file", "git",
+    "sql", "derived", "update", "rest", "rest-ops", "ds", "prog", "file", "git",
     "exposed", "endpoints", "system", "form", "form-ds", "app", "app-ds",
     "report", "report-ds", "hook", "erd"
 ]);
@@ -46,7 +46,7 @@ export function normalizeLastViewDescriptor(raw) {
             out.txtViewMode = mode;
         }
     }
-    if (kind === "derived" && raw.viewParams && typeof raw.viewParams === "object" && !Array.isArray(raw.viewParams)) {
+    if ((kind === "derived" || kind === "update") && raw.viewParams && typeof raw.viewParams === "object" && !Array.isArray(raw.viewParams)) {
         const keys = Object.keys(raw.viewParams)
             .map(k => String(k || "").trim())
             .filter(Boolean)
@@ -82,6 +82,9 @@ export function buildLastViewDescriptor(activeView = state.activeView) {
     }
     if (activeView.kind === "derived" && activeView.id && state.viewParamValues?.[activeView.id]) {
         raw.viewParams = state.viewParamValues[activeView.id];
+    }
+    if (activeView.kind === "update" && activeView.id && state.updateParamValues?.[activeView.id]) {
+        raw.viewParams = state.updateParamValues[activeView.id];
     }
     return normalizeLastViewDescriptor(raw);
 }

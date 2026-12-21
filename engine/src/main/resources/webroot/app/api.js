@@ -243,6 +243,12 @@ export async function fetchTablesForDatasource(datasourceId, retryFn = null) {
     if (lower.startsWith("form:")) {
         return ["Form", "Columns", "Rows", "Cells"];
     }
+    if (lower === "reports") {
+        return ["Reports", "Report_Columns", "Report_Breakpoints", "Report_Sections", "Report_Charts"];
+    }
+    if (lower.startsWith("report:")) {
+        return ["Report", "Columns", "Breakpoints", "Sections", "Charts"];
+    }
     if (lower === "applications") {
         return ["Applications", "Application_Forms", "Application_Reports", "Application_Releases"];
     }

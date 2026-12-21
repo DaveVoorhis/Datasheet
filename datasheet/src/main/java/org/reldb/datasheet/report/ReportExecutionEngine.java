@@ -73,6 +73,7 @@ public class ReportExecutionEngine {
             });
         }
         String effectiveRuntimeFilter = runtimeFilter;
+        boolean codeBehindOverrodeFilter = false;
         ReportDefinition effectiveReport = report;
         boolean runCodeBehind = codeBehindService != null
                 && report.codeBehind() != null
@@ -105,6 +106,7 @@ public class ReportExecutionEngine {
             }
             if (beforeResp.getOverrideFilter() != null) {
                 effectiveRuntimeFilter = beforeResp.getOverrideFilter().isBlank() ? null : beforeResp.getOverrideFilter();
+                codeBehindOverrodeFilter = true;
             }
             if (beforeResp.getTitleOverride() != null || beforeResp.getSubtitleOverride() != null) {
                 effectiveReport = effectiveReport.withTitleAndSubtitle(
@@ -240,6 +242,11 @@ public class ReportExecutionEngine {
             }
         }
 
+        List<EvaluatedReport.FilterableField> filterFields = buildFilterableFields(
+                primary.schema(),
+                codeBehindOverrodeFilter ? primary.rows() : primary.baseRows(),
+                effectiveReport.columns());
+
         return new EvaluatedReport(
                 effectiveReport,
                 now,
@@ -253,7 +260,8 @@ public class ReportExecutionEngine {
                 evaluatedSections,
                 Collections.unmodifiableMap(chartMap),
                 resolvedHeader,
-                resolvedFooter);
+                resolvedFooter,
+                filterFields);
     }
 
     private static void assertCodeBehindOk(String phase, ReportEventResponse resp) {
@@ -296,7 +304,11 @@ public class ReportExecutionEngine {
 
     // ==================== Dataset Loading ====================
 
-    private record DatasetResult(TableMetadata schema, List<Map<String, Object>> rows, boolean truncated) {
+    private record DatasetResult(
+            TableMetadata schema,
+            List<Map<String, Object>> baseRows,
+            List<Map<String, Object>> rows,
+            boolean truncated) {
     }
 
     private DatasetResult loadDataset(
@@ -306,7 +318,7 @@ public class ReportExecutionEngine {
             String baseFilter,
             String runtimeFilter) throws Exception {
         if (datasourceId == null || datasourceId.isBlank() || tableName == null || tableName.isBlank()) {
-            return new DatasetResult(null, List.of(), false);
+            return new DatasetResult(null, List.of(), List.of(), false);
         }
         String ds = datasourceId.trim();
         String tbl = tableName.trim();
@@ -402,17 +414,169 @@ public class ReportExecutionEngine {
         FormPredicateEvaluator.CompiledPredicate compiledRuntime =
                 (runtimeFilter == null || runtimeFilter.isBlank()) ? null : FormPredicateEvaluator.parse(runtimeFilter);
         Map<String, String> safeParams = viewParams == null ? Map.of() : viewParams;
-        List<Map<String, Object>> filtered = new ArrayList<>(collected.size());
+        List<Map<String, Object>> baseRows = new ArrayList<>(collected.size());
         for (Map<String, Object> row : collected) {
             if (compiledBase != null && !compiledBase.test(row, safeParams)) {
                 continue;
             }
-            if (compiledRuntime != null && !compiledRuntime.test(row, safeParams)) {
+            baseRows.add(row);
+        }
+        List<Map<String, Object>> filtered;
+        if (compiledRuntime == null) {
+            filtered = baseRows;
+        } else {
+            filtered = new ArrayList<>(baseRows.size());
+            for (Map<String, Object> row : baseRows) {
+                if (compiledRuntime.test(row, safeParams)) {
+                    filtered.add(row);
+                }
+            }
+        }
+        return new DatasetResult(schema, baseRows, filtered, truncated);
+    }
+
+    private static final int MAX_FILTER_SAMPLE_VALUES = 25;
+    private static final int MAX_FILTER_SAMPLE_LENGTH = 120;
+
+    private static List<EvaluatedReport.FilterableField> buildFilterableFields(
+            TableMetadata schema,
+            List<Map<String, Object>> sampleRows,
+            List<ReportColumn> reportColumns) {
+        Map<String, String> labelByLower = new LinkedHashMap<>();
+        if (reportColumns != null) {
+            for (ReportColumn col : reportColumns) {
+                if (col != null && col.expression() == null && col.fieldName() != null && !col.fieldName().isBlank()) {
+                    String key = col.fieldName().toLowerCase(Locale.ROOT);
+                    labelByLower.putIfAbsent(key, col.label() != null && !col.label().isBlank() ? col.label() : col.fieldName());
+                }
+            }
+        }
+
+        class FieldAcc {
+            final String name;
+            final String label;
+            String dataType;
+            final LinkedHashSet<String> samples = new LinkedHashSet<>();
+
+            FieldAcc(String name, String label, String dataType) {
+                this.name = name;
+                this.label = label;
+                this.dataType = dataType;
+            }
+        }
+
+        Map<String, FieldAcc> fields = new LinkedHashMap<>();
+        if (schema != null && schema.columns() != null) {
+            for (ColumnMetadata col : schema.columns()) {
+                if (col == null || col.name() == null || col.name().isBlank()) {
+                    continue;
+                }
+                String name = col.name();
+                String key = name.toLowerCase(Locale.ROOT);
+                String dataType = (col.datasheetType() == null ? DatasheetType.STRING : col.datasheetType()).name();
+                String label = labelByLower.getOrDefault(key, name);
+                fields.putIfAbsent(key, new FieldAcc(name, label, dataType));
+            }
+        }
+
+        List<Map<String, Object>> safeRows = sampleRows == null ? List.of() : sampleRows;
+        for (Map<String, Object> row : safeRows) {
+            if (row == null) {
                 continue;
             }
-            filtered.add(row);
+            for (Map.Entry<String, Object> entry : row.entrySet()) {
+                String rawKey = entry.getKey();
+                if (rawKey == null || rawKey.isBlank() || rawKey.startsWith("_")) {
+                    continue;
+                }
+                String lower = rawKey.toLowerCase(Locale.ROOT);
+                Object val = entry.getValue();
+                FieldAcc acc = fields.get(lower);
+                if (acc == null) {
+                    String inferred = inferSampleDataType(val);
+                    acc = new FieldAcc(rawKey, labelByLower.getOrDefault(lower, rawKey), inferred);
+                    fields.put(lower, acc);
+                } else if ("STRING".equals(acc.dataType) && schema == null && val != null) {
+                    String inferred = inferSampleDataType(val);
+                    if (!"STRING".equals(inferred)) {
+                        acc.dataType = inferred;
+                    }
+                }
+            }
         }
-        return new DatasetResult(schema, filtered, truncated);
+
+        if (fields.isEmpty() && reportColumns != null) {
+            for (ReportColumn col : reportColumns) {
+                if (col == null || col.expression() != null || col.fieldName() == null || col.fieldName().isBlank()) {
+                    continue;
+                }
+                String key = col.fieldName().toLowerCase(Locale.ROOT);
+                String dt = switch (col.effectiveFormat()) {
+                    case INTEGER -> "INTEGER";
+                    case DECIMAL, CURRENCY, PERCENT -> "DECIMAL";
+                    case BOOLEAN -> "BOOLEAN";
+                    case DATE -> "DATE";
+                    case TIMESTAMP -> "TIMESTAMP";
+                    default -> "STRING";
+                };
+                String label = (col.label() != null && !col.label().isBlank()) ? col.label() : col.fieldName();
+                fields.putIfAbsent(key, new FieldAcc(col.fieldName(), label, dt));
+            }
+        }
+
+        for (Map<String, Object> row : safeRows) {
+            if (row == null) {
+                continue;
+            }
+            for (FieldAcc acc : fields.values()) {
+                if (acc.samples.size() >= MAX_FILTER_SAMPLE_VALUES) {
+                    continue;
+                }
+                Object val = ReportExpressionEvaluator.resolveFieldValue(row, acc.name);
+                if (val == null || val instanceof Map<?, ?> || val instanceof java.util.Collection<?>) {
+                    continue;
+                }
+                String str = String.valueOf(val).trim();
+                if (str.isEmpty() || str.length() > MAX_FILTER_SAMPLE_LENGTH) {
+                    continue;
+                }
+                acc.samples.add(str);
+            }
+        }
+
+        List<EvaluatedReport.FilterableField> out = new ArrayList<>(fields.size());
+        for (FieldAcc acc : fields.values()) {
+            List<String> sortedSamples = new ArrayList<>(acc.samples);
+            boolean numeric = "INTEGER".equalsIgnoreCase(acc.dataType) || "DECIMAL".equalsIgnoreCase(acc.dataType);
+            sortedSamples.sort((a, b) -> {
+                if (numeric) {
+                    BigDecimal ba = ReportExpressionEvaluator.toNumericOrNull(a);
+                    BigDecimal bb = ReportExpressionEvaluator.toNumericOrNull(b);
+                    if (ba != null && bb != null) {
+                        int cmp = ba.compareTo(bb);
+                        if (cmp != 0) {
+                            return cmp;
+                        }
+                    }
+                }
+                return a.compareToIgnoreCase(b);
+            });
+            out.add(new EvaluatedReport.FilterableField(acc.name, acc.label, acc.dataType, sortedSamples));
+        }
+        return List.copyOf(out);
+    }
+
+    private static String inferSampleDataType(Object val) {
+        if (val instanceof Boolean) {
+            return "BOOLEAN";
+        }
+        if (val instanceof Integer || val instanceof Long || val instanceof Short || val instanceof Byte) {
+            return "INTEGER";
+        }
+        if (val instanceof Number) {
+            return "DECIMAL";
+        }
+        return "STRING";
     }
 
     private List<ReportColumn> resolveReportColumns(

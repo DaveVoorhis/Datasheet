@@ -3,12 +3,15 @@
  * for Derived Datasources.
  */
 
+import { createInlineFilterFieldBuilder } from "./shared/filter-expression-builder.js";
+
 export class DerivedQbeEditor {
     constructor(opts) {
         this.rootEl = opts.rootEl;
         this.getDatasources = opts.getDatasources;
         this.fetchTables = opts.fetchTables;
         this.fetchColumns = opts.fetchColumns;
+        this.fetchColumnMetas = opts.fetchColumnMetas || null;
         this.onChange = opts.onChange || (() => {});
 
         this.spec = {
@@ -18,6 +21,7 @@ export class DerivedQbeEditor {
             distinct: false,
             limit: null
         };
+        this.tableFieldMetas = new Map();
         this.nextTableSeq = 1;
     }
 
@@ -47,13 +51,85 @@ export class DerivedQbeEditor {
         };
         this.syncNextTableSeq();
 
-        // Populate missing column lists from server schemas if needed
+        // Populate missing column lists and metadata from server schemas if needed
         for (const t of this.spec.tables) {
             if (t.columns.length === 0 && t.datasourceId && t.tableName) {
                 t.columns = await this.fetchColumns(t.datasourceId, t.tableName);
             }
+            if (this.fetchColumnMetas && t.datasourceId && t.tableName) {
+                await this.loadTableFieldMetas(t.datasourceId, t.tableName);
+            }
         }
         this.render();
+    }
+
+    async loadTableFieldMetas(datasourceId, tableName) {
+        if (!this.fetchColumnMetas || !datasourceId || !tableName) return [];
+        const key = `${datasourceId.toLowerCase()}::${tableName.toLowerCase()}`;
+        if (this.tableFieldMetas.has(key)) return this.tableFieldMetas.get(key);
+        try {
+            const metas = await this.fetchColumnMetas(datasourceId, tableName);
+            if (Array.isArray(metas) && metas.length > 0) {
+                this.tableFieldMetas.set(key, metas);
+                return metas;
+            }
+        } catch {
+            // ignore schema metadata fetch errors
+        }
+        return [];
+    }
+
+    collectConditionBoxFields() {
+        const out = [];
+        const seen = new Set();
+        const multiTable = this.spec.tables.length > 1;
+        const getColType = (tbl, colName) => {
+            const key = `${String(tbl.datasourceId || "").toLowerCase()}::${String(tbl.tableName || "").toLowerCase()}`;
+            const metas = this.tableFieldMetas.get(key) || [];
+            const found = metas.find(m => m.name.toLowerCase() === String(colName).toLowerCase());
+            return found?.dataType || "STRING";
+        };
+
+        // 1. Active _var example elements from table cells
+        for (const t of this.spec.tables) {
+            for (const r of (t.rows || [])) {
+                for (const [col, val] of Object.entries(r.cells || {})) {
+                    const matches = String(val || "").match(/(?<![A-Za-z0-9_'])_[A-Za-z][A-Za-z0-9_]*/g);
+                    if (!matches) continue;
+                    const dt = getColType(t, col);
+                    for (const v of matches) {
+                        const vk = v.toLowerCase();
+                        if (seen.has(vk)) continue;
+                        seen.add(vk);
+                        out.push({
+                            name: v,
+                            label: `${v} (${t.alias}.${col})`,
+                            dataType: dt,
+                            group: "QBE Variables",
+                            sampleValues: []
+                        });
+                    }
+                }
+            }
+        }
+
+        // 2. Table columns
+        for (const t of this.spec.tables) {
+            for (const col of (t.columns || [])) {
+                const ref = multiTable ? `${t.alias}.${col}` : col;
+                const rk = ref.toLowerCase();
+                if (seen.has(rk)) continue;
+                seen.add(rk);
+                out.push({
+                    name: ref,
+                    label: ref,
+                    dataType: getColType(t, col),
+                    group: "Table Columns",
+                    sampleValues: []
+                });
+            }
+        }
+        return out;
     }
 
     getSpec() {
@@ -72,6 +148,9 @@ export class DerivedQbeEditor {
     async addTableSkeleton(datasourceId, tableName) {
         if (!datasourceId || !tableName) return;
         const cols = await this.fetchColumns(datasourceId, tableName);
+        if (this.fetchColumnMetas) {
+            await this.loadTableFieldMetas(datasourceId, tableName);
+        }
         const baseAlias = sanitizeAlias(tableName);
         let alias = baseAlias;
         let idx = 2;
@@ -506,17 +585,26 @@ export class DerivedQbeEditor {
 
         const list = document.createElement("div");
         list.className = "columns-editor";
+        const condFields = this.collectConditionBoxFields();
         this.spec.conditionBox.forEach((cond, idx) => {
+            const item = document.createElement("div");
+            item.className = "qbe-cond-item";
+
             const row = document.createElement("div");
             row.className = "qbe-cond-row";
             const condIn = document.createElement("input");
             condIn.type = "text";
+            condIn.dataset.qbeCondIdx = String(idx);
             condIn.placeholder = "e.g. _price * _stock > 500";
             condIn.value = cond || "";
             condIn.addEventListener("input", () => {
                 this.spec.conditionBox[idx] = condIn.value;
                 this.onChange();
             });
+
+            const toggleHost = document.createElement("div");
+            toggleHost.dataset.qbeCondToggle = String(idx);
+
             const delBtn = document.createElement("button");
             delBtn.type = "button";
             delBtn.className = "btn-danger-mini";
@@ -526,8 +614,32 @@ export class DerivedQbeEditor {
                 this.render();
                 this.onChange();
             });
-            row.append(condIn, delBtn);
-            list.appendChild(row);
+            row.append(condIn, toggleHost, delBtn);
+
+            const builderHost = document.createElement("div");
+            builderHost.className = "rpt-fb-panel rpt-fb-inline hidden";
+
+            createInlineFilterFieldBuilder({
+                idPrefix: `qbe-cond-${idx}`,
+                toggleHostEl: toggleHost,
+                builderHostEl: builderHost,
+                dialect: "sql",
+                fields: condFields,
+                getValue: () => this.spec.conditionBox[idx] || "",
+                setValue: (expr) => {
+                    this.spec.conditionBox[idx] = expr;
+                    condIn.value = expr;
+                },
+                setLiteralVisible: (vis) => condIn.classList.toggle("hidden", !vis),
+                onChange: (expr) => {
+                    this.spec.conditionBox[idx] = expr;
+                    this.onChange();
+                },
+                focusLiteral: () => condIn.focus()
+            });
+
+            item.append(row, builderHost);
+            list.appendChild(item);
         });
         panel.appendChild(list);
         return panel;

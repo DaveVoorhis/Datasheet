@@ -1,6 +1,7 @@
 import { actions as appActions } from "./actions.js";
-import { apiJson, fetchTablesForDatasource } from "./api.js";
+import { apiJson, fetchSchemaColumnsForDatasourceTable, fetchTablesForDatasource } from "./api.js";
 import { collectAllDatasources } from "../shared/datasource-meta.js";
+import { createInlineFilterFieldBuilder, createRuntimeFilterController } from "../shared/filter-expression-builder.js";
 import { closeWorkspacePanel, els, openWorkspacePanel } from "./dom.js";
 import { clearWorkspaceGrid, collectUniqueGroups, loadCellInfo } from "./sidebar.js";
 import { state } from "./state.js";
@@ -42,6 +43,9 @@ const SECTION_TYPES = [
 const SECTION_PLACEMENTS = ["REPORT_HEADER", "BODY", "REPORT_FOOTER"];
 
 let availableSourceTablesCache = [];
+let availableSourceFieldsCache = [];
+let activeReportGeneralFilterBuilder = null;
+let reportFilterController = null;
 
 function setReportEditorStatus(kind, msg) {
     if (!els.reportEditorStatus) return;
@@ -60,6 +64,9 @@ export async function renderReportViewer(reportSummary, options = {}) {
     purgeMountedReportCharts(els.reportViewerBody);
 
     const filter = options.filter != null ? String(options.filter) : (state.reportRuntimeFilter || "");
+    if (options.resetFilterUi) {
+        reportFilterController?.resetForReport(reportSummary.id, filter);
+    }
     const payload = {
         filter: filter.trim() || null,
         viewParams: options.viewParams || {},
@@ -85,6 +92,10 @@ export async function renderReportViewer(reportSummary, options = {}) {
 
     const evaluated = res.data;
     state.activeReportEvaluated = evaluated;
+    reportFilterController?.setFields(evaluated.filterFields, {
+        reportId: reportSummary.id,
+        fallbackColumns: evaluated.columns
+    });
     if (els.reportViewerMeta) {
         const src = evaluated.report?.datasourceId
             ? `${evaluated.report.datasourceId}.${evaluated.report.tableName}`
@@ -103,7 +114,7 @@ async function downloadReportExportFormat(format) {
     await downloadReportFile({
         reportId: state.activeView.id,
         format,
-        filter: (els.reportFilterInput?.value || "").trim(),
+        filter: reportFilterController ? reportFilterController.getValue() : (els.reportFilterInput?.value || "").trim(),
         viewParams,
         authToken: state.authToken,
         formatApiErrorMessage,
@@ -223,6 +234,41 @@ async function refreshSourceTablesForDraft(dsId) {
     return availableSourceTablesCache;
 }
 
+function buildFallbackReportFields(draft) {
+    const cols = Array.isArray(draft?.columns) ? draft.columns : [];
+    return cols
+        .filter(c => c && !c.expression && c.fieldName)
+        .map(c => {
+            const fmt = String(c.format || "AUTO").toUpperCase();
+            const dataType = fmt === "INTEGER" ? "INTEGER"
+                : (fmt === "DECIMAL" || fmt === "CURRENCY" || fmt === "PERCENT") ? "DECIMAL"
+                    : fmt === "BOOLEAN" ? "BOOLEAN"
+                        : fmt === "DATE" ? "DATE"
+                            : fmt === "TIMESTAMP" ? "TIMESTAMP"
+                                : "STRING";
+            return {
+                name: String(c.fieldName),
+                label: c.label ? String(c.label) : String(c.fieldName),
+                dataType,
+                sampleValues: []
+            };
+        });
+}
+
+async function refreshSourceSchemaForDraft(draft) {
+    if (!draft?.datasourceId || !draft?.tableName) {
+        availableSourceFieldsCache = buildFallbackReportFields(draft);
+        return availableSourceFieldsCache;
+    }
+    try {
+        const fetched = await fetchSchemaColumnsForDatasourceTable(draft.datasourceId, draft.tableName);
+        availableSourceFieldsCache = fetched.length > 0 ? fetched : buildFallbackReportFields(draft);
+    } catch {
+        availableSourceFieldsCache = buildFallbackReportFields(draft);
+    }
+    return availableSourceFieldsCache;
+}
+
 function renderReportEditorTabContent() {
     const container = els.reportEditorTabBody;
     const draft = state.reportEditorDraft;
@@ -233,6 +279,9 @@ function renderReportEditorTabContent() {
     });
 
     const tab = state.reportEditorTab || "general";
+    if (tab !== "general") {
+        activeReportGeneralFilterBuilder = null;
+    }
     if (tab === "general") {
         const dsOptions = collectAvailableDatasources();
         const hasCurrentDs = draft.datasourceId && dsOptions.some(d => d.id.toLowerCase() === draft.datasourceId.toLowerCase());
@@ -267,9 +316,6 @@ function renderReportEditorTabContent() {
                         ${tableList.map(t => `<option value="${escapeHtml(t)}">`).join("")}
                     </datalist>
                 </label>
-                <label class="form-field"><span>Default Filter Expression</span>
-                    <input id="rpt-ed-filter" type="text" value="${escapeHtml(draft.filter || "")}" placeholder="status == 'ACTIVE' and stock > 0">
-                </label>
                 <label class="form-field"><span>Page Size</span>
                     <select id="rpt-ed-pagesize">
                         ${["A4", "LETTER", "LEGAL"].map(p => `<option value="${p}" ${(draft.pageSetup?.pageSize || "A4") === p ? "selected" : ""}>${p}</option>`).join("")}
@@ -294,28 +340,58 @@ function renderReportEditorTabContent() {
                     </select>
                 </label>
             </div>
+            <div class="form-field rpt-editor-filter-field">
+                <div class="fb-field-header">
+                    <label for="rpt-ed-filter">Default Filter Expression</label>
+                    <div id="rpt-ed-filter-toggle"></div>
+                </div>
+                <input id="rpt-ed-filter" type="text" value="${escapeHtml(draft.filter || "")}" placeholder="status == 'ACTIVE' and stock > 0">
+                <div id="rpt-ed-filter-builder" class="rpt-fb-panel rpt-fb-inline hidden"></div>
+            </div>
             <label class="form-field"><span>Description</span>
                 <textarea id="rpt-ed-desc" rows="2" placeholder="Optional report description…">${escapeHtml(draft.description || "")}</textarea>
             </label>
         `;
+        const filterInputEl = container.querySelector("#rpt-ed-filter");
+        activeReportGeneralFilterBuilder = createInlineFilterFieldBuilder({
+            idPrefix: "rpt-ed-filter",
+            toggleHostEl: container.querySelector("#rpt-ed-filter-toggle"),
+            builderHostEl: container.querySelector("#rpt-ed-filter-builder"),
+            dialect: "predicate",
+            fields: availableSourceFieldsCache,
+            getValue: () => draft.filter || "",
+            setValue: (expr) => {
+                draft.filter = expr;
+                if (filterInputEl) filterInputEl.value = expr;
+            },
+            setLiteralVisible: (vis) => filterInputEl?.classList.toggle("hidden", !vis),
+            onChange: (expr) => { draft.filter = expr; },
+            focusLiteral: () => filterInputEl?.focus()
+        });
         container.querySelector("#rpt-ed-id").addEventListener("input", e => { draft.id = e.target.value; });
         container.querySelector("#rpt-ed-title").addEventListener("input", e => { draft.title = e.target.value; });
         container.querySelector("#rpt-ed-subtitle").addEventListener("input", e => { draft.subtitle = e.target.value; });
         container.querySelector("#rpt-ed-group").addEventListener("input", e => { draft.group = e.target.value.trim() || null; });
         container.querySelector("#rpt-ed-desc").addEventListener("input", e => { draft.description = e.target.value; });
-        container.querySelector("#rpt-ed-filter").addEventListener("input", e => { draft.filter = e.target.value; });
+        filterInputEl.addEventListener("input", e => { draft.filter = e.target.value; });
         container.querySelector("#rpt-ed-pagesize").addEventListener("change", e => { draft.pageSetup.pageSize = e.target.value; });
         container.querySelector("#rpt-ed-orient").addEventListener("change", e => { draft.pageSetup.orientation = e.target.value; });
         container.querySelector("#rpt-ed-theme").addEventListener("change", e => { draft.pageSetup.theme = e.target.value; });
         container.querySelector("#rpt-ed-accent").addEventListener("input", e => { draft.pageSetup.accentColor = e.target.value; });
         container.querySelector("#rpt-ed-font").addEventListener("change", e => { draft.pageSetup.fontFamily = e.target.value; });
-        container.querySelector("#rpt-ed-table").addEventListener("input", e => { draft.tableName = e.target.value; });
+        const tableInputEl = container.querySelector("#rpt-ed-table");
+        tableInputEl.addEventListener("input", e => { draft.tableName = e.target.value; });
+        tableInputEl.addEventListener("change", async () => {
+            const fields = await refreshSourceSchemaForDraft(draft);
+            activeReportGeneralFilterBuilder?.setFields(fields);
+        });
         container.querySelector("#rpt-ed-ds").addEventListener("change", async e => {
             draft.datasourceId = e.target.value;
             const tables = await refreshSourceTablesForDraft(draft.datasourceId);
             if (tables.length > 0 && !tables.includes(draft.tableName)) {
                 draft.tableName = tables[0];
             }
+            await refreshSourceSchemaForDraft(draft);
             renderReportEditorTabContent();
         });
         return;
@@ -831,6 +907,68 @@ function renderSectionsTab(container, draft) {
         });
         card.appendChild(grid);
 
+        const secTypeUpper = String(sec.sectionType || "RICH_TEXT").toUpperCase();
+        if (secTypeUpper !== "PAGE_BREAK" && secTypeUpper !== "DIVIDER") {
+            const filterField = document.createElement("div");
+            filterField.className = "form-field rpt-editor-filter-field";
+            const filterHead = document.createElement("div");
+            filterHead.className = "fb-field-header";
+            const filterLbl = document.createElement("label");
+            filterLbl.htmlFor = `rpt-sec-filter-${idx}`;
+            filterLbl.textContent = "Filter Expression (optional)";
+            const toggleHost = document.createElement("div");
+            toggleHost.dataset.secFilterToggle = String(idx);
+            filterHead.append(filterLbl, toggleHost);
+
+            const filterInp = document.createElement("input");
+            filterInp.id = `rpt-sec-filter-${idx}`;
+            filterInp.type = "text";
+            filterInp.dataset.f = "filter";
+            filterInp.dataset.secFilterIdx = String(idx);
+            filterInp.value = sec.filter || "";
+            filterInp.placeholder = "Optional section filter, e.g. status = 'ACTIVE'";
+            filterInp.addEventListener("input", () => { sec.filter = filterInp.value; });
+
+            const builderHost = document.createElement("div");
+            builderHost.className = "rpt-fb-panel rpt-fb-inline hidden";
+
+            filterField.append(filterHead, filterInp, builderHost);
+            card.appendChild(filterField);
+
+            const secBuilder = createInlineFilterFieldBuilder({
+                idPrefix: `rpt-sec-filter-${idx}`,
+                toggleHostEl: toggleHost,
+                builderHostEl: builderHost,
+                dialect: "predicate",
+                fields: availableSourceFieldsCache,
+                getValue: () => sec.filter || "",
+                setValue: (expr) => {
+                    sec.filter = expr;
+                    filterInp.value = expr;
+                },
+                setLiteralVisible: (vis) => filterInp.classList.toggle("hidden", !vis),
+                onChange: (expr) => { sec.filter = expr; },
+                focusLiteral: () => filterInp.focus()
+            });
+
+            const loadSecFields = () => {
+                if (sec.datasourceId && sec.tableName) {
+                    void fetchSchemaColumnsForDatasourceTable(sec.datasourceId, sec.tableName).then(cols => {
+                        if (builderHost.isConnected) {
+                            secBuilder.setFields(cols.length > 0 ? cols : availableSourceFieldsCache);
+                        }
+                    });
+                } else {
+                    secBuilder.setFields(availableSourceFieldsCache);
+                }
+            };
+            if (sec.datasourceId && sec.tableName) {
+                loadSecFields();
+            }
+            grid.querySelector('[data-f="datasourceId"]')?.addEventListener("change", loadSecFields);
+            grid.querySelector('[data-f="tableName"]')?.addEventListener("change", loadSecFields);
+        }
+
         const contentField = document.createElement("label");
         contentField.className = "form-field";
         contentField.innerHTML = `<span>Markdown Narrative Content (tokens: {{rowCount}}, {{agg:SUM(field)}})</span><textarea rows="2">${escapeHtml(sec.content || "")}</textarea>`;
@@ -910,6 +1048,56 @@ function renderChartsTab(container, draft) {
             });
         });
         card.appendChild(grid);
+
+        const chartFilterField = document.createElement("div");
+        chartFilterField.className = "form-field rpt-editor-filter-field";
+        const chartFilterHead = document.createElement("div");
+        chartFilterHead.className = "fb-field-header";
+        const chartFilterLbl = document.createElement("label");
+        chartFilterLbl.htmlFor = `rpt-chart-filter-${idx}`;
+        chartFilterLbl.textContent = "Filter Expression (optional)";
+        const chartToggleHost = document.createElement("div");
+        chartToggleHost.dataset.chartFilterToggle = String(idx);
+        chartFilterHead.append(chartFilterLbl, chartToggleHost);
+
+        const chartFilterInp = document.createElement("input");
+        chartFilterInp.id = `rpt-chart-filter-${idx}`;
+        chartFilterInp.type = "text";
+        chartFilterInp.dataset.f = "filter";
+        chartFilterInp.dataset.chartFilterIdx = String(idx);
+        chartFilterInp.value = ch.filter || "";
+        chartFilterInp.placeholder = "Optional chart filter, e.g. stock > 0";
+        chartFilterInp.addEventListener("input", () => { ch.filter = chartFilterInp.value; });
+
+        const chartBuilderHost = document.createElement("div");
+        chartBuilderHost.className = "rpt-fb-panel rpt-fb-inline hidden";
+
+        chartFilterField.append(chartFilterHead, chartFilterInp, chartBuilderHost);
+        card.appendChild(chartFilterField);
+
+        const chartBuilder = createInlineFilterFieldBuilder({
+            idPrefix: `rpt-chart-filter-${idx}`,
+            toggleHostEl: chartToggleHost,
+            builderHostEl: chartBuilderHost,
+            dialect: "predicate",
+            fields: availableSourceFieldsCache,
+            getValue: () => ch.filter || "",
+            setValue: (expr) => {
+                ch.filter = expr;
+                chartFilterInp.value = expr;
+            },
+            setLiteralVisible: (vis) => chartFilterInp.classList.toggle("hidden", !vis),
+            onChange: (expr) => { ch.filter = expr; },
+            focusLiteral: () => chartFilterInp.focus()
+        });
+        if (ch.datasourceId && ch.tableName) {
+            void fetchSchemaColumnsForDatasourceTable(ch.datasourceId, ch.tableName).then(cols => {
+                if (chartBuilderHost.isConnected) {
+                    chartBuilder.setFields(cols.length > 0 ? cols : availableSourceFieldsCache);
+                }
+            });
+        }
+
         stack.appendChild(card);
     });
     container.appendChild(stack);
@@ -955,6 +1143,7 @@ export async function openReportEditor(reportOrNull = null, options = {}) {
     if (els.reportEditorDeleteBtn) els.reportEditorDeleteBtn.classList.toggle("hidden", isNew);
 
     await refreshSourceTablesForDraft(state.reportEditorDraft.datasourceId);
+    await refreshSourceSchemaForDraft(state.reportEditorDraft);
     renderReportEditorTabContent();
     openWorkspacePanel(els.reportEditorPanel);
 }
@@ -993,6 +1182,7 @@ async function autoBuildReportFromCurrentSource() {
     if (prevCodeBehind && !state.reportEditorDraft.codeBehind) {
         state.reportEditorDraft.codeBehind = prevCodeBehind;
     }
+    await refreshSourceSchemaForDraft(state.reportEditorDraft);
     renderReportEditorTabContent();
     setReportEditorStatus("ok", "Populated columns, breakpoint, KPI summary bar, and default charts from table schema.");
 }
@@ -1158,24 +1348,20 @@ export function wireReportsEvents() {
         }
     });
 
-    const applyFilter = () => {
-        if (state.activeView?.kind !== "report") return;
-        state.reportRuntimeFilter = (els.reportFilterInput?.value || "").trim();
-        if (els.reportFilterClearBtn) {
-            els.reportFilterClearBtn.classList.toggle("hidden", !state.reportRuntimeFilter);
+    reportFilterController = createRuntimeFilterController({
+        idPrefix: "report-filter",
+        inputEl: els.reportFilterInput,
+        applyBtn: els.reportFilterApplyBtn,
+        clearBtn: els.reportFilterClearBtn,
+        modeExprBtn: els.reportFilterModeExprBtn,
+        modeBuilderBtn: els.reportFilterModeBuilderBtn,
+        builderSummaryEl: els.reportFilterBuilderSummary,
+        builderPanelEl: els.reportFilterBuilderPanel,
+        onApply: (expr) => {
+            if (state.activeView?.kind !== "report") return;
+            state.reportRuntimeFilter = expr;
+            void renderReportViewer(state.activeView.meta, { filter: expr });
         }
-        void renderReportViewer(state.activeView.meta, { filter: state.reportRuntimeFilter });
-    };
-    els.reportFilterApplyBtn?.addEventListener("click", applyFilter);
-    els.reportFilterInput?.addEventListener("keydown", e => {
-        if (e.key === "Enter") {
-            e.preventDefault();
-            applyFilter();
-        }
-    });
-    els.reportFilterClearBtn?.addEventListener("click", () => {
-        if (els.reportFilterInput) els.reportFilterInput.value = "";
-        applyFilter();
     });
 
     document.querySelectorAll('[data-report-tab]').forEach(btn => {

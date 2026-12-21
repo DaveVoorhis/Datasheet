@@ -3,6 +3,7 @@ import { connectionState, state } from "./state.js";
 import { isSameOriginUrl } from "../shared/dom-utils.js";
 
 const GET_ETAG_CACHE = new Map();
+const SCHEMA_COLUMNS_CACHE = new Map();
 const MAX_ETAG_CACHE_ENTRIES = 128;
 
 function extractResponseHeaders(res) {
@@ -215,6 +216,7 @@ export async function apiJson(url, options = {}) {
     if (res.ok) {
         if (effectiveIsMutation) {
             GET_ETAG_CACHE.clear();
+            SCHEMA_COLUMNS_CACHE.clear();
         } else if (method === "GET" && useEtagCache && etag) {
             storeEtagCacheEntry(cacheKey, etag, data, respHeaders);
         }
@@ -301,4 +303,85 @@ export async function fetchTablesForDatasource(datasourceId, retryFn = null) {
         isMutation: false
     });
     return (res.ok && Array.isArray(res.data?.tables)) ? res.data.tables : [];
+}
+
+function resolveSchemaUrlForDatasourceTable(datasourceId, tableName) {
+    const raw = String(datasourceId || "").trim();
+    const tbl = encodeURIComponent(String(tableName || "").trim());
+    if (!raw || !tableName) return null;
+    const lower = raw.toLowerCase();
+    if (lower === "cell:system") {
+        return `/api/v1/system/tables/${tbl}/schema`;
+    }
+    if (lower === "views") {
+        return `/api/v1/views/${tbl}/schema`;
+    }
+    if (lower.startsWith("rest:")) {
+        return `/api/v1/rest/${encodeURIComponent(raw.slice(5))}/resources/${tbl}/schema`;
+    }
+    if (lower.startsWith("ds:")) {
+        return `/api/v1/ds/${encodeURIComponent(raw.slice(3))}/tables/${tbl}/schema`;
+    }
+    if (lower.startsWith("prog:")) {
+        return `/api/v1/programmatic/${encodeURIComponent(raw.slice(5))}/tables/${tbl}/schema`;
+    }
+    if (lower.startsWith("file:")) {
+        return `/api/v1/files/${encodeURIComponent(raw.slice(5))}/tables/${tbl}/schema`;
+    }
+    if (lower.startsWith("git:")) {
+        return `/api/v1/logic/repos/${encodeURIComponent(raw.slice(4))}/tables/${tbl}/schema`;
+    }
+    if (lower === "forms") {
+        return `/api/v1/forms/tables/${tbl}/schema`;
+    }
+    if (lower.startsWith("form:")) {
+        return `/api/v1/forms/${encodeURIComponent(raw.slice(5))}/tables/${tbl}/schema`;
+    }
+    if (lower === "reports") {
+        return `/api/v1/reports/tables/${tbl}/schema`;
+    }
+    if (lower.startsWith("report:")) {
+        return `/api/v1/reports/${encodeURIComponent(raw.slice(7))}/tables/${tbl}/schema`;
+    }
+    if (lower === "applications") {
+        return `/api/v1/applications/tables/${tbl}/schema`;
+    }
+    if (lower.startsWith("app:")) {
+        return `/api/v1/applications/${encodeURIComponent(raw.slice(4))}/tables/${tbl}/schema`;
+    }
+    return `/api/v1/datasources/${encodeURIComponent(raw)}/tables/${tbl}/schema`;
+}
+
+/**
+ * Fetches normalized column metadata for any Datasheet table/view/resource so
+ * definition-time filter expression builders can offer typed fields and operators.
+ * @param {string} datasourceId
+ * @param {string} tableName
+ * @returns {Promise<Array<{name: string, label: string, dataType: string, sampleValues: string[]}>>}
+ */
+export async function fetchSchemaColumnsForDatasourceTable(datasourceId, tableName) {
+    const ds = String(datasourceId || "").trim();
+    const tbl = String(tableName || "").trim();
+    if (!ds || !tbl) return [];
+    const key = `${ds.toLowerCase()}::${tbl.toLowerCase()}`;
+    if (SCHEMA_COLUMNS_CACHE.has(key)) {
+        return SCHEMA_COLUMNS_CACHE.get(key);
+    }
+    const url = resolveSchemaUrlForDatasourceTable(ds, tbl);
+    if (!url) return [];
+    const res = await apiJson(url, { skipDisconnectModal: true, isMutation: false });
+    const cols = (res.ok && Array.isArray(res.data?.columns))
+        ? res.data.columns
+            .filter(c => c && c.name)
+            .map(c => ({
+                name: String(c.name),
+                label: String(c.name),
+                dataType: String(c.datasheetType || "STRING").toUpperCase(),
+                sampleValues: []
+            }))
+        : [];
+    if (cols.length > 0) {
+        SCHEMA_COLUMNS_CACHE.set(key, cols);
+    }
+    return cols;
 }

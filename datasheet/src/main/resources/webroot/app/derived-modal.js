@@ -10,7 +10,7 @@ import {
     migrateDatasourceViewStateKeys,
     showBanner
 } from "./utils.js";
-import { apiJson, fetchTablesForDatasource } from "./api.js";
+import { apiJson, fetchSchemaColumnsForDatasourceTable, fetchTablesForDatasource } from "./api.js";
 import { collectAllDatasources } from "../shared/datasource-meta.js";
 import {
     extractSqlParamNamesClient,
@@ -267,6 +267,7 @@ function ensureDerivedEditors() {
         return tables;
     },
     fetchColumns: fetchColumnsForDatasourceTable,
+    fetchColumnMetas: fetchSchemaColumnsForDatasourceTable,
     onChange: () => {
         if (state.deriveMode !== "GRAPH") return;
         if (pendingModeSwitch) {
@@ -328,6 +329,7 @@ function ensureDerivedEditors() {
         return tables;
     },
     fetchColumns: fetchColumnsForDatasourceTable,
+    fetchColumnMetas: fetchSchemaColumnsForDatasourceTable,
     onChange: () => {
         if (pendingModeSwitch) {
             clearPendingModeSwitch();

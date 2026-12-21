@@ -1045,6 +1045,17 @@ class FormsIntegrationAndPlaywrightTest {
 
             page.locator("#cell-insp-subform-link-mode").selectOption("PREDICATE");
             page.locator("#cell-insp-subform-predicate").fill("order_id == $parent.id && quantity >= 25");
+            // Round-trip through Subform Predicate Builder (verifies $parent.* Field RHS parsing)
+            page.locator("#cell-insp-sf-pred-toggle [data-fb-mode-btn=\"builder\"]").click();
+            assertThat(page.locator("#cell-insp-sf-pred-builder")).isVisible();
+            assertThat(page.locator("#cell-insp-sf-pred-builder .rpt-fb-rule")).hasCount(2);
+            assertThat(page.locator("#cell-insp-sf-pred-builder [data-fb-rhs-field]").first()).hasValue("$parent.id");
+            page.locator("#cell-insp-sf-pred-builder [data-fb-value]").first().fill("20");
+            assertThat(page.locator("#cell-insp-sf-pred-builder [data-fb-preview]"))
+                    .containsText("order_id = $parent.id AND quantity >= 20");
+            page.locator("#cell-insp-sf-pred-builder [data-fb-value]").first().fill("25");
+            page.locator("#cell-insp-sf-pred-toggle [data-fb-mode-btn=\"expression\"]").click();
+            assertThat(page.locator("#cell-insp-subform-predicate")).containsText("order_id = $parent.id AND quantity >= 25");
             page.locator("#cell-insp-subform-test-btn").click();
             assertThat(page.locator("#cell-insp-subform-test-result")).containsText("Matched 1 row(s)");
 
@@ -1316,9 +1327,22 @@ class FormsIntegrationAndPlaywrightTest {
                     + "}");
             assertEquals(Boolean.FALSE, hasOverflow, "Expected zero horizontal overflow in drawer body and property sections");
 
-            // Fill validation + conditional rule and click Apply & Done -> drawer closes, canvas shows ⚡ badge
+            // Fill validation + conditional rule via Builder mode (zero horizontal overflow even with Builder open)
             page.locator("#cell-insp-val-min").fill("1");
-            page.locator("#cell-insp-cond-visible").fill("stock > 0");
+            page.locator("#cell-insp-cond-visible-toggle [data-fb-mode-btn=\"builder\"]").click();
+            assertThat(page.locator("#cell-insp-cond-visible-builder")).isVisible();
+            page.locator("#cell-insp-cond-visible-builder [data-fb-field]").first().selectOption("stock");
+            page.locator("#cell-insp-cond-visible-builder [data-fb-op]").first().selectOption("gt");
+            page.locator("#cell-insp-cond-visible-builder [data-fb-value]").first().fill("0");
+            assertThat(page.locator("#cell-insp-cond-visible-builder [data-fb-preview]")).containsText("stock > 0");
+            Object hasBuilderOverflow = page.evaluate("() => {"
+                    + "const body = document.querySelector('.form-insp-drawer-body');"
+                    + "const cond = document.getElementById('cell-insp-conditional-details');"
+                    + "return (body.scrollWidth > body.clientWidth) || (cond.scrollWidth > cond.clientWidth);"
+                    + "}");
+            assertEquals(Boolean.FALSE, hasBuilderOverflow, "Expected zero horizontal overflow with Conditional Rule Builder open");
+            page.locator("#cell-insp-cond-visible-toggle [data-fb-mode-btn=\"expression\"]").click();
+            assertThat(page.locator("#cell-insp-cond-visible")).hasValue("stock > 0");
             page.locator("#cell-insp-apply-btn").click();
             assertThat(drawer).not().isVisible();
             assertThat(edgeTab).isVisible();

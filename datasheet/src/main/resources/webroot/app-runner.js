@@ -4,6 +4,7 @@ import { TEXT_POPUP_ICON_SVG } from "./app/constants.js";
 import { initThemeController } from "./app/theme.js";
 import { initPwaController } from "./app/pwa.js";
 import { isSameOriginUrl, sanitizeImageUrl } from "./shared/dom-utils.js";
+import { createRuntimeFilterController } from "./shared/filter-expression-builder.js";
 import { focusModal, restoreModalFocus, trapModalFocus } from "./shared/modal-a11y.js";
 import {
     compareGridValues,
@@ -42,6 +43,10 @@ const els = {
     formRuntimeView: document.getElementById("form-runtime-view"),
     reportViewerView: document.getElementById("app-report-viewer-view"),
     reportFilterInput: document.getElementById("app-report-filter-input"),
+    reportFilterModeExprBtn: document.getElementById("app-report-filter-mode-expr-btn"),
+    reportFilterModeBuilderBtn: document.getElementById("app-report-filter-mode-builder-btn"),
+    reportFilterBuilderSummary: document.getElementById("app-report-filter-builder-summary"),
+    reportFilterBuilderPanel: document.getElementById("app-report-filter-builder-panel"),
     reportFilterApplyBtn: document.getElementById("app-report-filter-apply-btn"),
     reportFilterClearBtn: document.getElementById("app-report-filter-clear-btn"),
     reportParamsBtn: document.getElementById("app-report-params-btn"),
@@ -166,6 +171,7 @@ let activeItem = null;
 const navHistory = [];
 let activeReportMeta = null;
 let activeReportFilter = "";
+let reportFilterController = null;
 let activeReportViewParams = {};
 let textCellContext = null;
 let viewParamsCtx = null;
@@ -1152,6 +1158,10 @@ async function executeActiveReport() {
     }
 
     const evaluated = res.data;
+    reportFilterController?.setFields(evaluated.filterFields, {
+        reportId: activeReportMeta.id,
+        fallbackColumns: evaluated.columns
+    });
     if (els.reportViewerMeta) {
         const src = evaluated.report?.datasourceId
             ? `${evaluated.report.datasourceId}.${evaluated.report.tableName}`
@@ -1199,10 +1209,14 @@ async function openAppReport(reportId, { pushHistory = true, updateUrl = true, r
         ? { ...viewParams }
         : { ...(targetReport.viewParameters || {}) };
     activeReportFilter = filter != null ? String(filter) : "";
-    if (els.reportFilterInput) {
-        els.reportFilterInput.value = activeReportFilter;
+    if (reportFilterController) {
+        reportFilterController.resetForReport(targetReport.id, activeReportFilter);
+    } else {
+        if (els.reportFilterInput) {
+            els.reportFilterInput.value = activeReportFilter;
+        }
+        els.reportFilterClearBtn?.classList.toggle("hidden", !activeReportFilter.trim());
     }
-    els.reportFilterClearBtn?.classList.toggle("hidden", !activeReportFilter.trim());
 
     const viewMeta = findRuntimeViewForReport(targetReport);
     const hasParams = Boolean(viewMeta && Array.isArray(viewMeta.parameters) && viewMeta.parameters.length > 0);
@@ -1443,22 +1457,20 @@ function wireEvents() {
         })();
     });
 
-    const applyAppReportFilter = () => {
-        if (activeItem?.kind !== "report") return;
-        activeReportFilter = (els.reportFilterInput?.value || "").trim();
-        els.reportFilterClearBtn?.classList.toggle("hidden", !activeReportFilter);
-        void executeActiveReport();
-    };
-    els.reportFilterApplyBtn?.addEventListener("click", applyAppReportFilter);
-    els.reportFilterInput?.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-            e.preventDefault();
-            applyAppReportFilter();
+    reportFilterController = createRuntimeFilterController({
+        idPrefix: "app-report-filter",
+        inputEl: els.reportFilterInput,
+        applyBtn: els.reportFilterApplyBtn,
+        clearBtn: els.reportFilterClearBtn,
+        modeExprBtn: els.reportFilterModeExprBtn,
+        modeBuilderBtn: els.reportFilterModeBuilderBtn,
+        builderSummaryEl: els.reportFilterBuilderSummary,
+        builderPanelEl: els.reportFilterBuilderPanel,
+        onApply: (expr) => {
+            if (activeItem?.kind !== "report") return;
+            activeReportFilter = expr;
+            void executeActiveReport();
         }
-    });
-    els.reportFilterClearBtn?.addEventListener("click", () => {
-        if (els.reportFilterInput) els.reportFilterInput.value = "";
-        applyAppReportFilter();
     });
     els.reportRefreshBtn?.addEventListener("click", () => {
         if (activeItem?.kind === "report") {
@@ -1490,7 +1502,7 @@ function wireEvents() {
             void downloadReportExport({
                 reportId: activeReportMeta.id,
                 format: fmt,
-                filter: (els.reportFilterInput?.value || "").trim(),
+                filter: reportFilterController ? reportFilterController.getValue() : (els.reportFilterInput?.value || "").trim(),
                 viewParams: activeReportViewParams,
                 authToken: readToken(),
                 formatApiErrorMessage,

@@ -8,6 +8,7 @@ import com.microsoft.playwright.Dialog;
 import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
+import com.microsoft.playwright.Response;
 import com.microsoft.playwright.options.BoundingBox;
 import com.microsoft.playwright.options.ColorScheme;
 import org.junit.jupiter.api.AfterAll;
@@ -890,6 +891,30 @@ class ApplicationsIntegrationAndPlaywrightTest {
             playerPage.locator("#app-report-filter-apply-btn").click();
             assertThat(playerPage.locator("#app-report-filter-clear-btn")).isVisible();
             assertThat(playerPage.locator("#app-report-viewer-body .rpt-doc")).containsText("Hardware");
+            // Verify Builder mode in Application Player + export filter propagation
+            playerPage.locator("#app-report-filter-clear-btn").click();
+            assertThat(playerPage.locator("#app-report-filter-clear-btn")).not().isVisible();
+            playerPage.locator("#app-report-filter-mode-builder-btn").click();
+            assertThat(playerPage.locator("#app-report-filter-builder-panel")).isVisible();
+            playerPage.locator("#app-report-filter-builder-panel [data-fb-field]").first().selectOption("category");
+            playerPage.locator("#app-report-filter-builder-panel [data-fb-op]").first().selectOption("eq");
+            playerPage.locator("#app-report-filter-builder-panel [data-fb-value]").first().fill("Hardware");
+            playerPage.waitForResponse(
+                    r -> r.url().contains("/api/v1/reports/inventory-executive-summary/preview") && r.status() == 200,
+                    () -> playerPage.locator("#app-report-filter-apply-btn").click());
+            assertThat(playerPage.locator("#app-report-filter-clear-btn")).isVisible();
+            assertThat(playerPage.locator("#app-report-viewer-body .rpt-doc")).containsText("Hardware");
+            Response jsonExportResp = playerPage.waitForResponse(
+                    r -> r.url().contains("/api/v1/reports/inventory-executive-summary/render")
+                            && r.url().contains("format=json"),
+                    () -> playerPage.locator("#app-report-export-json-btn").click());
+            assertEquals(200, jsonExportResp.status());
+            String decodedExportUrl = java.net.URLDecoder.decode(jsonExportResp.url(), java.nio.charset.StandardCharsets.UTF_8);
+            assertTrue(decodedExportUrl.contains("filter=category = 'Hardware'"), "Expected filter in export URL: " + decodedExportUrl);
+            playerPage.locator("#app-report-filter-mode-expr-btn").click();
+            assertThat(playerPage.locator("#app-report-filter-input")).hasValue("category = 'Hardware'");
+            playerPage.locator("#app-report-filter-clear-btn").click();
+            assertThat(playerPage.locator("#app-report-filter-clear-btn")).not().isVisible();
             assertThat(playerPage.locator("#edit-report-btn")).hasCount(0);
             assertThat(playerPage.locator("#report-editor-panel")).hasCount(0);
 

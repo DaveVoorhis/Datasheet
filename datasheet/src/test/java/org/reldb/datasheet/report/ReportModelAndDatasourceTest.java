@@ -403,6 +403,70 @@ class ReportModelAndDatasourceTest {
         }
     }
 
+    @Test
+    void evaluatedReportExposesSourceFilterableFieldsAndPreservesSamplesAcrossRuntimeFilter() throws Exception {
+        ReportCatalog catalog = new ReportCatalog();
+        ReportService service = new ReportService("test-cell", catalog);
+        DataProviderRegistry registry = createSampleRegistry(service);
+        service.setProviderRegistry(registry);
+
+        ReportDefinition report = new ReportDefinition(
+                "filter-fields-rpt",
+                "Filter Fields Test",
+                null,
+                null,
+                SALES_DS,
+                ORDERS_TABLE,
+                Map.of(),
+                null,
+                ReportPageSetup.defaults(),
+                ReportBand.defaultHeader(),
+                ReportBand.defaultFooter(),
+                List.of(
+                        new ReportColumn("region", "Sales Region", null, ReportValueFormat.TEXT, "$", null, "LEFT", null, true, "NONE", null, ReportAggregateType.NONE),
+                        new ReportColumn("qty", "Quantity", null, ReportValueFormat.INTEGER, "$", 0, "RIGHT", null, true, "NONE", null, ReportAggregateType.SUM),
+                        new ReportColumn("lineValue", "Line Value", "qty * unit_price", ReportValueFormat.CURRENCY, "$", 2, "RIGHT", null, true, "NONE", null, ReportAggregateType.SUM)),
+                List.of(),
+                List.of(),
+                List.of(),
+                ReportSummaryBar.disabled(),
+                Map.of(),
+                null,
+                null);
+
+        ReportExportService exportService = new ReportExportService(new ReportExecutionEngine(registry, null));
+        EvaluatedReport unfiltered = exportService.preview(report, Map.of(), null, false);
+        List<EvaluatedReport.FilterableField> fields = unfiltered.filterFields();
+        assertFalse(fields.isEmpty());
+
+        Map<String, EvaluatedReport.FilterableField> byName = new java.util.LinkedHashMap<>();
+        fields.forEach(f -> byName.put(f.name(), f));
+        assertTrue(byName.containsKey("region"));
+        assertTrue(byName.containsKey("qty"));
+        assertTrue(byName.containsKey("id"), "Expected omitted source column 'id'");
+        assertTrue(byName.containsKey("active"), "Expected omitted source column 'active'");
+        assertFalse(byName.containsKey("lineValue"), "Computed column must be excluded from filterFields");
+
+        EvaluatedReport.FilterableField regionField = byName.get("region");
+        assertEquals("Sales Region", regionField.label());
+        assertEquals("STRING", regionField.dataType());
+        assertEquals(List.of("East", "North", "South"), regionField.sampleValues());
+
+        assertEquals("INTEGER", byName.get("qty").dataType());
+        assertEquals(List.of("10", "12", "15", "20", "30"), byName.get("qty").sampleValues());
+        assertEquals("BOOLEAN", byName.get("active").dataType());
+        assertEquals(List.of("false", "true"), byName.get("active").sampleValues());
+
+        // Narrow to zero rows via runtime filter -> pre-runtime-filter sample values must be retained
+        EvaluatedReport emptyFiltered = exportService.preview(report, Map.of(), "region = 'Nowhere'", false);
+        assertEquals(0, emptyFiltered.totalRowCount());
+        EvaluatedReport.FilterableField regionAfterFilter = emptyFiltered.filterFields().stream()
+                .filter(f -> "region".equals(f.name()))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(List.of("East", "North", "South"), regionAfterFilter.sampleValues());
+    }
+
     private static DataProviderRegistry createSampleRegistry(ReportService reportService) {
         DataProviderRegistry registry = new DataProviderRegistry();
         registry.register(new ReportGridDataProvider(reportService));

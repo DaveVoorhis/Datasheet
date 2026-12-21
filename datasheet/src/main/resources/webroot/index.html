@@ -887,12 +887,18 @@
         <section id="report-viewer-view" class="report-viewer-view hidden" aria-label="Summary Report Viewer">
             <div class="rpt-viewer-controls">
                 <div class="rpt-filter-group">
+                    <div id="report-filter-mode-toggle" class="mode-toggle rpt-filter-mode-toggle" role="group" aria-label="Runtime filter input mode">
+                        <button id="report-filter-mode-expr-btn" class="mode-btn active" type="button" aria-pressed="true" title="Enter a literal filter expression">Expression</button>
+                        <button id="report-filter-mode-builder-btn" class="mode-btn" type="button" aria-pressed="false" title="Build filter conditions visually">Builder</button>
+                    </div>
                     <input id="report-filter-input" class="rpt-filter-input" type="text" placeholder="Runtime filter expression (e.g. stock > 20 and price >= 50)…" aria-label="Runtime report filter">
+                    <div id="report-filter-builder-summary" class="rpt-filter-builder-summary hidden" aria-live="polite"></div>
                     <button id="report-filter-apply-btn" class="btn btn-mini btn-primary" type="button">Apply Filter</button>
                     <button id="report-filter-clear-btn" class="btn btn-mini btn-secondary hidden" type="button">Clear</button>
                 </div>
                 <span id="report-viewer-meta" class="rpt-viewer-meta"></span>
             </div>
+            <div id="report-filter-builder-panel" class="rpt-fb-panel hidden" aria-label="Runtime filter expression builder"></div>
             <div id="report-viewer-body" class="rpt-viewer-body"></div>
         </section>
 

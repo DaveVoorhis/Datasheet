@@ -1121,13 +1121,21 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#derive-graph-node-preview")).containsText("SKU-1004");
         assertThat(page.locator("#derive-graph-nodes .dgraph-node[data-node-op=\"RELATION\"] .dgraph-count-pill")).hasText("4 rows");
 
-        // Edit RESTRICT node in the Graph Inspector (stock < 100 -> stock < 200); node preview follows selection & updates
+        // Edit RESTRICT node in the Graph Inspector (stock < 100 -> Builder -> stock < 200); node preview follows selection & updates
         page.locator("#derive-graph-nodes .dgraph-node[data-node-op=\"RESTRICT\"]").click();
         assertThat(page.locator("#derive-graph-node-preview")).containsText("2 row(s)");
         Locator predInput = page.locator("#derive-graph-inspector input[data-inspector-field=\"predicate\"]");
         assertThat(predInput).hasValue("stock < 100");
-        predInput.fill("stock < 200");
+        page.locator("#derive-graph-inspector [data-fb-mode-btn=\"builder\"]").click();
+        assertThat(page.locator("#derive-graph-inspector .rpt-fb-inline")).isVisible();
+        assertThat(page.locator("#derive-graph-inspector [data-fb-field]").first()).hasValue("stock");
+        assertThat(page.locator("#derive-graph-inspector [data-fb-op]").first()).hasValue("lt");
+        page.locator("#derive-graph-inspector [data-fb-value]").first().fill("200");
+        assertThat(page.locator("#derive-graph-inspector [data-fb-preview]")).containsText("stock < 200");
         assertThat(page.locator("#derive-graph-node-preview")).containsText("3 row(s)");
+        page.locator("#derive-graph-inspector [data-fb-mode-btn=\"expression\"]").click();
+        assertThat(predInput).isVisible();
+        assertThat(predInput).hasValue("stock < 200");
         page.locator("#derive-graph-node-preview [data-node-prev-close]").click();
         assertThat(page.locator("#derive-graph-node-preview")).not().isVisible();
 
@@ -1145,6 +1153,15 @@ class WebUiPlaywrightTest {
         // Edit QBE cell to filter category = 'Electronics' and remove stock filter
         qbeStockCell.fill("P.");
         page.locator("#derive-qbe-root input.qbe-cell-input[data-qbe-col=\"category\"]").fill("= 'Electronics'");
+        // Exercise QBE Condition Box Builder toggle (add, build, remove so downstream SQL stays clean)
+        page.locator("#qbe-add-cond-btn").click();
+        page.locator("#derive-qbe-root [data-qbe-cond-toggle=\"0\"] [data-fb-mode-btn=\"builder\"]").click();
+        assertThat(page.locator("#derive-qbe-root .rpt-fb-inline")).isVisible();
+        page.locator("#derive-qbe-root .rpt-fb-inline [data-fb-field]").first().selectOption("stock");
+        page.locator("#derive-qbe-root .rpt-fb-inline [data-fb-op]").first().selectOption("gt");
+        page.locator("#derive-qbe-root .rpt-fb-inline [data-fb-value]").first().fill("0");
+        assertThat(page.locator("#derive-qbe-root .rpt-fb-inline [data-fb-preview]")).containsText("stock > 0");
+        page.locator("#derive-qbe-root .qbe-cond-row .btn-danger-mini").first().click();
         page.locator("#derive-preview-btn").click();
         assertThat(page.locator("#derive-preview-box")).containsText("2 row(s)");
 

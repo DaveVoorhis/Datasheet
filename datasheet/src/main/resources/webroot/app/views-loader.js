@@ -1018,7 +1018,8 @@ export async function openReportView(reportSummary, options = {}) {
     if (typeof appActions.renderReportViewer === "function") {
         await appActions.renderReportViewer(reportSummary, {
             filter: state.reportRuntimeFilter,
-            viewParams: options.viewParams || null
+            viewParams: options.viewParams || null,
+            resetFilterUi: true
         });
     }
     updateActiveSubtitle();

@@ -17,6 +17,7 @@ import {
     isFieldWidgetBindable
 } from "./helpers.js";
 import { upgradeTextareaToCodeEditor } from "../app/cm-toolbar.js";
+import { createInlineFilterFieldBuilder } from "../shared/filter-expression-builder.js";
 
 /**
  * @typedef {import('../forms-ui.js').FormsController} FormsController
@@ -31,6 +32,8 @@ export class FormInspector {
         this.ctrl = ctrl;
         /** @type {{ widgetProps: any, subformPred: any, subformExtraPred: any }} */
         this.inlineEditors = { widgetProps: null, subformPred: null, subformExtraPred: null };
+        /** @type {Record<string, any>} */
+        this.inlineFilterBuilders = {};
         /** @type {number|null} */
         this.inlineSyncTimer = null;
     }
@@ -40,6 +43,7 @@ export class FormInspector {
             window.clearTimeout(this.inlineSyncTimer);
             this.inlineSyncTimer = null;
         }
+        this.inlineFilterBuilders = {};
         for (const key of ["widgetProps", "subformPred", "subformExtraPred"]) {
             if (this.inlineEditors[key]) {
                 try {
@@ -596,9 +600,30 @@ export class FormInspector {
                 <details id="cell-insp-conditional-details" class="form-inspector-details">
                     <summary>Conditional Rules${hasConditionalConfigured ? `<span class="form-insp-summary-dot" title="Configured"></span>` : ""}</summary>
                     <div class="form-details-body">
-                        <label class="form-field"><span>Visible When</span><input id="cell-insp-cond-visible" type="text" value="${escapeHtmlLocal(wp.visibleWhen || "")}" placeholder="status != 'CLOSED'"></label>
-                        <label class="form-field"><span>Read-Only When</span><input id="cell-insp-cond-ro" type="text" value="${escapeHtmlLocal(wp.readOnlyWhen || "")}" placeholder="!$isNew"></label>
-                        <label class="form-field"><span>Required When</span><input id="cell-insp-cond-req" type="text" value="${escapeHtmlLocal(wp.requiredWhen || "")}" placeholder="order_type == 'RESTOCK'"></label>
+                        <div class="form-field">
+                            <div class="fb-field-header">
+                                <label for="cell-insp-cond-visible">Visible When</label>
+                                <div id="cell-insp-cond-visible-toggle"></div>
+                            </div>
+                            <input id="cell-insp-cond-visible" type="text" value="${escapeHtmlLocal(wp.visibleWhen || "")}" placeholder="status != 'CLOSED'">
+                            <div id="cell-insp-cond-visible-builder" class="rpt-fb-panel rpt-fb-inline hidden"></div>
+                        </div>
+                        <div class="form-field">
+                            <div class="fb-field-header">
+                                <label for="cell-insp-cond-ro">Read-Only When</label>
+                                <div id="cell-insp-cond-ro-toggle"></div>
+                            </div>
+                            <input id="cell-insp-cond-ro" type="text" value="${escapeHtmlLocal(wp.readOnlyWhen || "")}" placeholder="!$isNew">
+                            <div id="cell-insp-cond-ro-builder" class="rpt-fb-panel rpt-fb-inline hidden"></div>
+                        </div>
+                        <div class="form-field">
+                            <div class="fb-field-header">
+                                <label for="cell-insp-cond-req">Required When</label>
+                                <div id="cell-insp-cond-req-toggle"></div>
+                            </div>
+                            <input id="cell-insp-cond-req" type="text" value="${escapeHtmlLocal(wp.requiredWhen || "")}" placeholder="order_type == 'RESTOCK'">
+                            <div id="cell-insp-cond-req-builder" class="rpt-fb-panel rpt-fb-inline hidden"></div>
+                        </div>
                     </div>
                 </details>
 
@@ -725,10 +750,14 @@ export class FormInspector {
 
                     <div data-sf-panel="PREDICATE" class="${sfLinkMode === "PREDICATE" ? "" : "hidden"}">
                         <div class="form-field">
-                            <span>Restricting Predicate Expression</span>
+                            <div class="fb-field-header">
+                                <span>Restricting Predicate Expression</span>
+                                <div id="cell-insp-sf-pred-toggle"></div>
+                            </div>
                             <textarea id="cell-insp-subform-predicate" class="spec-textarea" rows="3" spellcheck="false" placeholder="e.g. order_id == $parent.id && quantity >= 2">${escapeHtmlLocal(sfLinkMode === "PREDICATE" ? (sf.predicate || "") : "")}</textarea>
+                            <div id="cell-insp-sf-pred-builder" class="rpt-fb-panel rpt-fb-inline hidden"></div>
                         </div>
-                        <div class="form-hint">Child fields use <code>column</code> or <code>[Col Name]</code>; parent fields use <code>$parent.column</code>, <code>$parent.[Col]</code>, or <code>PARENT('column')</code>. Supports <code>==</code>, <code>!=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>&amp;&amp;</code>/<code>AND</code>, <code>||</code>/<code>OR</code>, <code>IN</code>, <code>LIKE</code>, <code>IS [NOT] NULL</code>, <code>CONTAINS</code>.</div>
+                        <div id="cell-insp-sf-pred-hint" class="form-hint">Child fields use <code>column</code> or <code>[Col Name]</code>; parent fields use <code>$parent.column</code>, <code>$parent.[Col]</code>, or <code>PARENT('column')</code>. Supports <code>==</code>, <code>!=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>&amp;&amp;</code>/<code>AND</code>, <code>||</code>/<code>OR</code>, <code>IN</code>, <code>LIKE</code>, <code>IS [NOT] NULL</code>, <code>CONTAINS</code>.</div>
                         <div id="cell-insp-sf-pred-chips" class="form-subform-chips"></div>
                     </div>
 
@@ -736,8 +765,12 @@ export class FormInspector {
                         <summary>Optional Additional Predicate Filter</summary>
                         <div class="form-details-body">
                             <div class="form-field">
-                                <span>Extra Filter Predicate</span>
+                                <div class="fb-field-header">
+                                    <span>Extra Filter Predicate</span>
+                                    <div id="cell-insp-sf-extra-pred-toggle"></div>
+                                </div>
                                 <textarea id="cell-insp-subform-extra-predicate" class="spec-textarea" rows="2" spellcheck="false" placeholder="Optional extra filter, e.g. quantity > 1 && price <= $parent.budget">${escapeHtmlLocal(sfLinkMode !== "PREDICATE" ? (sf.predicate || "") : "")}</textarea>
+                                <div id="cell-insp-sf-extra-pred-builder" class="rpt-fb-panel rpt-fb-inline hidden"></div>
                             </div>
                         </div>
                     </details>
@@ -813,6 +846,105 @@ export class FormInspector {
                 onOpenWorkbench: makeWorkbenchOpener(`Subform Extra Predicate · ${formatCellRef(r, c)}`, "sql", "subformExtraPred")
             });
         }
+
+        // Inline visual builders for widget Conditional Rules (dialect: "form")
+        const formCondFields = [
+            ...(this.ctrl.editorState.boundColumns || []).map(col => ({
+                name: col.name,
+                label: col.name,
+                dataType: String(col.datasheetType || "STRING").toUpperCase(),
+                group: "Form Fields",
+                sampleValues: []
+            })),
+            { name: "$isNew", label: "$isNew (Is New Record)", dataType: "BOOLEAN", group: "Form Context", sampleValues: [] },
+            { name: "$recordIndex", label: "$recordIndex", dataType: "INTEGER", group: "Form Context", sampleValues: [] },
+            { name: "$recordCount", label: "$recordCount", dataType: "INTEGER", group: "Form Context", sampleValues: [] }
+        ];
+        for (const [key, inputId, toggleId, builderId] of [
+            ["condVisible", "cell-insp-cond-visible", "cell-insp-cond-visible-toggle", "cell-insp-cond-visible-builder"],
+            ["condRo", "cell-insp-cond-ro", "cell-insp-cond-ro-toggle", "cell-insp-cond-ro-builder"],
+            ["condReq", "cell-insp-cond-req", "cell-insp-cond-req-toggle", "cell-insp-cond-req-builder"]
+        ]) {
+            const condInp = /** @type {HTMLInputElement | null} */ (document.getElementById(inputId));
+            const toggleHost = document.getElementById(toggleId);
+            const builderHost = document.getElementById(builderId);
+            if (condInp && toggleHost && builderHost) {
+                this.inlineFilterBuilders[key] = createInlineFilterFieldBuilder({
+                    idPrefix: inputId,
+                    toggleHostEl: toggleHost,
+                    builderHostEl: builderHost,
+                    dialect: "form",
+                    fields: formCondFields,
+                    getValue: () => condInp.value || "",
+                    setValue: (expr) => { condInp.value = expr; },
+                    setLiteralVisible: (vis) => condInp.classList.toggle("hidden", !vis),
+                    onChange: () => scheduleSilentApply(),
+                    focusLiteral: () => condInp.focus()
+                });
+            }
+        }
+
+        // Inline visual builders for subform restricting predicates (dialect: "predicate", allowParentFields: true)
+        const parentFieldMetas = (this.ctrl.editorState.boundColumns || []).map(col => ({
+            name: `$parent.${col.name}`,
+            label: `$parent.${col.name}`,
+            dataType: String(col.datasheetType || "STRING").toUpperCase(),
+            group: "Parent Record ($parent)",
+            sampleValues: []
+        }));
+        const mountSubformPredBuilder = (builderKey, idPrefix, toggleId, builderId, editorRef, fallbackId, onModeChange = null) => {
+            const toggleHost = document.getElementById(toggleId);
+            const builderHost = document.getElementById(builderId);
+            if (!toggleHost || !builderHost) return;
+            this.inlineFilterBuilders[builderKey] = createInlineFilterFieldBuilder({
+                idPrefix,
+                toggleHostEl: toggleHost,
+                builderHostEl: builderHost,
+                dialect: "predicate",
+                allowParentFields: true,
+                fields: parentFieldMetas,
+                rhsFields: parentFieldMetas,
+                getValue: () => editorRef?.getValue() ?? document.getElementById(fallbackId)?.value ?? "",
+                setValue: (expr) => {
+                    if (editorRef) {
+                        editorRef.setValue(expr, { preserveHistory: true });
+                    } else {
+                        const rawEl = document.getElementById(fallbackId);
+                        if (rawEl && "value" in rawEl) rawEl.value = expr;
+                    }
+                },
+                setLiteralVisible: (vis) => {
+                    if (editorRef?.setVisible) {
+                        editorRef.setVisible(vis);
+                    } else {
+                        document.getElementById(fallbackId)?.classList.toggle("hidden", !vis);
+                    }
+                },
+                onChange: () => scheduleSilentApply(),
+                onModeChange,
+                focusLiteral: () => editorRef?.focus?.()
+            });
+        };
+        mountSubformPredBuilder(
+            "subformPred",
+            "cell-insp-sf-pred",
+            "cell-insp-sf-pred-toggle",
+            "cell-insp-sf-pred-builder",
+            this.inlineEditors.subformPred,
+            "cell-insp-subform-predicate",
+            (nextMode) => {
+                document.getElementById("cell-insp-sf-pred-chips")?.classList.toggle("hidden", nextMode === "builder");
+                document.getElementById("cell-insp-sf-pred-hint")?.classList.toggle("hidden", nextMode === "builder");
+            }
+        );
+        mountSubformPredBuilder(
+            "subformExtraPred",
+            "cell-insp-sf-extra-pred",
+            "cell-insp-sf-extra-pred-toggle",
+            "cell-insp-sf-extra-pred-builder",
+            this.inlineEditors.subformExtraPred,
+            "cell-insp-subform-extra-predicate"
+        );
 
         const kindSel = /** @type {HTMLSelectElement | null} */ (document.getElementById("cell-insp-kind"));
         const widgetTypeSel = /** @type {HTMLSelectElement | null} */ (document.getElementById("cell-insp-widget-type"));
@@ -892,11 +1024,17 @@ export class FormInspector {
             const childDsId = curDs || targetForm?.datasourceId || null;
             const childTbl = curTbl || targetForm?.tableName || null;
 
-            const [rels, childFields] = await Promise.all([
+            const [rels, childFields, childFieldMetas] = await Promise.all([
                 this.fetchSubformRelationshipsForInspector(d.datasourceId, d.tableName, childDsId, childTbl),
-                this.fetchSubformChildFieldsForInspector(childDsId, childTbl, targetForm)
+                this.fetchSubformChildFieldsForInspector(childDsId, childTbl, targetForm),
+                this.fetchSubformChildFieldMetasForInspector(childDsId, childTbl, targetForm)
             ]);
             if (seq !== subformMetaSeq || !inspector.isConnected) return;
+
+            const combinedFields = [...childFieldMetas, ...parentFieldMetas];
+            const combinedRhsFields = [...parentFieldMetas, ...childFieldMetas];
+            this.inlineFilterBuilders.subformPred?.setFields(combinedFields, combinedRhsFields);
+            this.inlineFilterBuilders.subformExtraPred?.setFields(combinedFields, combinedRhsFields);
 
             const childDatalist = document.getElementById("cell-insp-sf-child-fields");
             if (childDatalist) {
@@ -1428,6 +1566,43 @@ export class FormInspector {
         return fields;
     }
 
+    async fetchSubformChildFieldMetasForInspector(childDs, childTbl, sfObj) {
+        const metas = [];
+        const seen = new Set();
+        const pushMeta = (name, dataType) => {
+            const trimmed = String(name || "").trim();
+            if (trimmed && !trimmed.startsWith("param.") && !seen.has(trimmed.toLowerCase())) {
+                seen.add(trimmed.toLowerCase());
+                metas.push({
+                    name: trimmed,
+                    label: trimmed,
+                    dataType: String(dataType || "STRING").toUpperCase(),
+                    group: "Subform Fields",
+                    sampleValues: []
+                });
+            }
+        };
+        if (childDs && childTbl) {
+            const key = `${childDs}|${childTbl}`.toLowerCase();
+            let schema = this.ctrl.editorState.subformSchemas[key];
+            if (!schema) {
+                const paths = resolveDatasourceApiPaths(childDs, childTbl);
+                if (paths) {
+                    const res = await this.ctrl.deps.apiJson(paths.schemaUrl, { skipDisconnectModal: true, isMutation: false });
+                    if (res.ok && res.data) {
+                        schema = res.data;
+                        this.ctrl.editorState.subformSchemas[key] = schema;
+                    }
+                }
+            }
+            for (const col of schema?.columns || []) {
+                pushMeta(col.name, col.datasheetType);
+            }
+        }
+        void sfObj;
+        return metas;
+    }
+
     buildSubformSpecFromInspector({ silent = true } = {}) {
         const subformId = (document.getElementById("cell-insp-subform-id")?.value || "").trim();
         if (!subformId) {
@@ -1459,7 +1634,7 @@ export class FormInspector {
                     }
                 }
             }
-            const extraPred = (document.getElementById("cell-insp-subform-extra-predicate")?.value || "").trim();
+            const extraPred = (this.inlineEditors.subformExtraPred?.getValue() ?? document.getElementById("cell-insp-subform-extra-predicate")?.value ?? "").trim();
             predicate = extraPred || null;
         } else if (linkMode === "FIELD_MAPPING") {
             const rows = document.querySelectorAll("#cell-insp-subform-mapping-rows .form-subform-mapping-row");

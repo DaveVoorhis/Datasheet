@@ -21,7 +21,40 @@ public record EvaluatedReport(
         List<EvaluatedSection> sections,
         Map<String, EvaluatedChart> charts,
         EvaluatedBand resolvedHeader,
-        EvaluatedBand resolvedFooter) {
+        EvaluatedBand resolvedFooter,
+        List<FilterableField> filterFields) {
+
+    public EvaluatedReport {
+        filterFields = filterFields == null ? List.of() : List.copyOf(filterFields);
+    }
+
+    public EvaluatedReport(
+            ReportDefinition report,
+            Instant generatedAt,
+            Map<String, String> resolvedViewParameters,
+            List<ReportColumn> columns,
+            int totalRowCount,
+            boolean truncated,
+            List<EvaluatedGroup> groups,
+            List<Map<String, Object>> flatRows,
+            EvaluatedSummaryBar summaryBar,
+            List<EvaluatedSection> sections,
+            Map<String, EvaluatedChart> charts,
+            EvaluatedBand resolvedHeader,
+            EvaluatedBand resolvedFooter) {
+        this(report, generatedAt, resolvedViewParameters, columns, totalRowCount, truncated,
+                groups, flatRows, summaryBar, sections, charts, resolvedHeader, resolvedFooter, List.of());
+    }
+
+    public record FilterableField(
+            String name,
+            String label,
+            String dataType,
+            List<String> sampleValues) {
+        public FilterableField {
+            sampleValues = sampleValues == null ? List.of() : List.copyOf(sampleValues);
+        }
+    }
 
     public record EvaluatedBand(
             boolean visible,

@@ -3,6 +3,8 @@
  * for Derived Datasources.
  */
 
+import { createInlineFilterFieldBuilder } from "./shared/filter-expression-builder.js";
+
 export const GRAPH_OPERATORS = [
     {
         op: "RELATION",
@@ -154,12 +156,14 @@ export class DerivedGraphEditor {
         this.getDatasources = opts.getDatasources;
         this.fetchTables = opts.fetchTables;
         this.fetchColumns = opts.fetchColumns;
+        this.fetchColumnMetas = opts.fetchColumnMetas || null;
         this.onChange = opts.onChange || (() => {});
         this.onPreviewNode = opts.onPreviewNode || (() => {});
         this.onSelectNode = opts.onSelectNode || (() => {});
 
         this.spec = { nodes: [], edges: [], outputNodeId: null };
         this.nodeSchemas = {};
+        this.relationFieldMetas = new Map();
         this.selectedNodeId = null;
         this.selectedEdgeId = null;
         this.previewNodeId = null;
@@ -875,6 +879,76 @@ export class DerivedGraphEditor {
         return merged;
     }
 
+    async ensureUpstreamFieldMetas(nodeId, visited = new Set()) {
+        if (!this.fetchColumnMetas || !nodeId || visited.has(nodeId)) return;
+        visited.add(nodeId);
+        const node = this.spec.nodes.find(n => n.id === nodeId);
+        if (!node) return;
+        if (node.op === "RELATION") {
+            const ds = node.params?.datasourceId;
+            const tbl = node.params?.tableName;
+            if (ds && tbl) {
+                const key = `${ds.toLowerCase()}::${tbl.toLowerCase()}`;
+                if (!this.relationFieldMetas.has(key)) {
+                    try {
+                        const metas = await this.fetchColumnMetas(ds, tbl);
+                        if (Array.isArray(metas) && metas.length > 0) {
+                            this.relationFieldMetas.set(key, metas);
+                        }
+                    } catch {
+                        // ignore schema fetch errors
+                    }
+                }
+            }
+            return;
+        }
+        const inEdges = this.spec.edges.filter(e => e.toNodeId === nodeId);
+        for (const e of inEdges) {
+            await this.ensureUpstreamFieldMetas(e.fromNodeId, visited);
+        }
+    }
+
+    getUpstreamFieldMetas(nodeId, visited = new Set()) {
+        const rawCols = this.getUpstreamColumns(nodeId);
+        const typeMap = new Map();
+        const collectTypes = (nid) => {
+            if (!nid || visited.has(nid)) return;
+            visited.add(nid);
+            const node = this.spec.nodes.find(n => n.id === nid);
+            if (!node) return;
+            if (node.op === "RELATION") {
+                const ds = node.params?.datasourceId;
+                const tbl = node.params?.tableName;
+                if (ds && tbl) {
+                    const key = `${ds.toLowerCase()}::${tbl.toLowerCase()}`;
+                    for (const m of (this.relationFieldMetas.get(key) || [])) {
+                        typeMap.set(m.name.toLowerCase(), m);
+                    }
+                }
+                return;
+            }
+            const inEdges = this.spec.edges.filter(e => e.toNodeId === nid);
+            for (const e of inEdges) {
+                collectTypes(e.fromNodeId);
+            }
+            if (node.op === "RENAME" && Array.isArray(node.params?.renames)) {
+                for (const r of node.params.renames) {
+                    if (r?.from && r?.to) {
+                        const prev = typeMap.get(String(r.from).toLowerCase());
+                        if (prev) typeMap.set(String(r.to).toLowerCase(), { ...prev, name: r.to, label: r.to });
+                    }
+                }
+            }
+        };
+        collectTypes(nodeId);
+        return rawCols.map(c => {
+            const found = typeMap.get(String(c).toLowerCase());
+            return found
+                ? { name: c, label: c, dataType: found.dataType || "STRING", sampleValues: [] }
+                : { name: c, label: c, dataType: "STRING", sampleValues: [] };
+        });
+    }
+
     async renderInspector() {
         if (!this.inspectorEl) return;
         const node = this.spec.nodes.find(n => n.id === this.selectedNodeId);
@@ -982,6 +1056,17 @@ export class DerivedGraphEditor {
                 const cols = (p.datasourceId && p.tableName)
                     ? await this.fetchColumns(p.datasourceId, p.tableName)
                     : [];
+                if (this.fetchColumnMetas && p.datasourceId && p.tableName) {
+                    const key = `${p.datasourceId.toLowerCase()}::${p.tableName.toLowerCase()}`;
+                    try {
+                        const metas = await this.fetchColumnMetas(p.datasourceId, p.tableName);
+                        if (Array.isArray(metas) && metas.length > 0) {
+                            this.relationFieldMetas.set(key, metas);
+                        }
+                    } catch {
+                        // ignore
+                    }
+                }
                 this.nodeSchemas[node.id] = cols;
                 colsWrap.innerHTML = cols.length
                     ? `<span class="form-hint">Attributes:</span> ${cols.map(c => `<span class="dgraph-chip">${escapeHtml(c)}</span>`).join("")}`
@@ -1014,10 +1099,18 @@ export class DerivedGraphEditor {
             body.append(dsField, tblField, aliasField, colsWrap);
             await refreshTables(p.tableName);
         } else if (node.op === "RESTRICT") {
-            const predField = document.createElement("label");
+            const predField = document.createElement("div");
             predField.className = "form-field";
-            predField.innerHTML = `<span>Selection Predicate (<code>WHERE</code>)</span>`;
+            const predHead = document.createElement("div");
+            predHead.className = "fb-field-header";
+            const predLbl = document.createElement("label");
+            predLbl.htmlFor = `dg-restrict-pred-${node.id}`;
+            predLbl.innerHTML = `Selection Predicate (<code>WHERE</code>)`;
+            const toggleHost = document.createElement("div");
+            predHead.append(predLbl, toggleHost);
+
             const predIn = document.createElement("input");
+            predIn.id = `dg-restrict-pred-${node.id}`;
             predIn.type = "text";
             predIn.dataset.inspectorField = "predicate";
             predIn.placeholder = "e.g. stock < 100 AND category = 'Electronics'";
@@ -1027,33 +1120,38 @@ export class DerivedGraphEditor {
                 this.renderNodes();
                 this.onChange();
             });
-            predField.appendChild(predIn);
+
+            const builderHost = document.createElement("div");
+            builderHost.className = "rpt-fb-panel rpt-fb-inline hidden";
+
+            predField.append(predHead, predIn, builderHost);
             body.appendChild(predField);
 
-            if (upstreamCols.length > 0) {
-                const quickRow = document.createElement("div");
-                quickRow.className = "dgraph-quick-cond";
-                const colSel = makeSelect(upstreamCols);
-                const opSel = makeSelect(["=", "!=", "<", "<=", ">", ">=", "LIKE", "IS NULL", "IS NOT NULL"]);
-                const valIn = document.createElement("input");
-                valIn.type = "text";
-                valIn.placeholder = "value";
-                const addBtn = document.createElement("button");
-                addBtn.type = "button";
-                addBtn.className = "btn-mini";
-                addBtn.textContent = "+ Append";
-                addBtn.addEventListener("click", () => {
-                    const op = opSel.value;
-                    const clause = (op === "IS NULL" || op === "IS NOT NULL")
-                        ? `${colSel.value} ${op}`
-                        : `${colSel.value} ${op} ${formatSqlVal(valIn.value)}`;
-                    p.predicate = p.predicate ? `${p.predicate} AND ${clause}` : clause;
-                    predIn.value = p.predicate;
+            const initialFields = this.getUpstreamFieldMetas(node.id);
+            const predBuilder = createInlineFilterFieldBuilder({
+                idPrefix: `dg-restrict-${node.id}`,
+                toggleHostEl: toggleHost,
+                builderHostEl: builderHost,
+                dialect: "sql",
+                fields: initialFields,
+                getValue: () => p.predicate || "",
+                setValue: (expr) => {
+                    p.predicate = expr;
+                    predIn.value = expr;
+                },
+                setLiteralVisible: (vis) => predIn.classList.toggle("hidden", !vis),
+                onChange: () => {
                     this.renderNodes();
                     this.onChange();
+                },
+                focusLiteral: () => predIn.focus()
+            });
+            if (this.fetchColumnMetas) {
+                void this.ensureUpstreamFieldMetas(node.id).then(() => {
+                    if (builderHost.isConnected) {
+                        predBuilder.setFields(this.getUpstreamFieldMetas(node.id));
+                    }
                 });
-                quickRow.append(colSel, opSel, valIn, addBtn);
-                body.appendChild(quickRow);
             }
         } else if (node.op === "PROJECT") {
             const modeField = document.createElement("label");
@@ -1253,8 +1351,86 @@ export class DerivedGraphEditor {
                 this.renderNodes();
                 this.onChange();
             });
+            const collectHavingFields = () => {
+                const out = [];
+                const seen = new Set();
+                for (const g of (p.groupBy || [])) {
+                    const clean = String(g || "").trim();
+                    if (!clean || seen.has(clean.toLowerCase())) continue;
+                    seen.add(clean.toLowerCase());
+                    out.push({ name: clean, label: clean, dataType: "STRING", group: "Group By Columns", sampleValues: [] });
+                }
+                for (const s of (p.summaries || [])) {
+                    const alias = String(s?.alias || "").trim();
+                    if (!alias || seen.has(alias.toLowerCase())) continue;
+                    seen.add(alias.toLowerCase());
+                    const fn = String(s?.func || "").toUpperCase();
+                    const dt = (fn === "COUNT" || fn === "COUNT_DISTINCT") ? "INTEGER" : "DECIMAL";
+                    out.push({ name: alias, label: alias, dataType: dt, group: "Summary Aliases", sampleValues: [] });
+                }
+                return out;
+            };
+
+            const havingField = document.createElement("div");
+            havingField.className = "form-field";
+            const havingHead = document.createElement("div");
+            havingHead.className = "fb-field-header";
+            const havingLbl = document.createElement("label");
+            havingLbl.htmlFor = `dg-summarize-having-${node.id}`;
+            havingLbl.innerHTML = `Having Filter (<code>HAVING</code>, optional)`;
+            const havingToggleHost = document.createElement("div");
+            havingHead.append(havingLbl, havingToggleHost);
+
+            const havingIn = document.createElement("input");
+            havingIn.id = `dg-summarize-having-${node.id}`;
+            havingIn.type = "text";
+            havingIn.dataset.inspectorField = "having";
+            havingIn.placeholder = "e.g. COUNT(*) > 1";
+            havingIn.value = p.having || "";
+            havingIn.addEventListener("input", () => {
+                p.having = havingIn.value;
+                this.renderNodes();
+                this.onChange();
+            });
+
+            const havingBuilderHost = document.createElement("div");
+            havingBuilderHost.className = "rpt-fb-panel rpt-fb-inline hidden";
+            havingField.append(havingHead, havingIn, havingBuilderHost);
+
+            const havingBuilder = createInlineFilterFieldBuilder({
+                idPrefix: `dg-having-${node.id}`,
+                toggleHostEl: havingToggleHost,
+                builderHostEl: havingBuilderHost,
+                dialect: "sql",
+                fields: collectHavingFields(),
+                getValue: () => p.having || "",
+                setValue: (expr) => {
+                    p.having = expr;
+                    havingIn.value = expr;
+                },
+                setLiteralVisible: (vis) => havingIn.classList.toggle("hidden", !vis),
+                onChange: () => {
+                    this.renderNodes();
+                    this.onChange();
+                },
+                focusLiteral: () => havingIn.focus()
+            });
+
+            gbIn.addEventListener("input", () => {
+                havingBuilder.setFields(collectHavingFields());
+            });
+            const origRenderSums = renderSums;
+            const refreshHavingOnSummaryEdit = () => {
+                havingBuilder.setFields(collectHavingFields());
+            };
+            sumList.addEventListener("input", refreshHavingOnSummaryEdit);
+            sumList.addEventListener("change", refreshHavingOnSummaryEdit);
+            sumList.addEventListener("click", () => window.setTimeout(refreshHavingOnSummaryEdit, 0));
+            addSumBtn.addEventListener("click", () => window.setTimeout(refreshHavingOnSummaryEdit, 0));
+            void origRenderSums;
+
             renderSums();
-            body.append(gbField, sumList, addSumBtn);
+            body.append(gbField, sumList, addSumBtn, havingField);
         } else if (node.op === "JOIN" || node.op === "MATCHING" || node.op === "NOT_MATCHING") {
             if (node.op === "JOIN") {
                 const jtField = document.createElement("label");
@@ -1444,13 +1620,6 @@ function makeDatalist(id, options) {
         dl.appendChild(opt);
     }
     return dl;
-}
-
-function formatSqlVal(raw) {
-    const s = (raw || "").trim();
-    if (!s) return "''";
-    if (/^-?\d+(\.\d+)?$/.test(s) || /^'.*'$/.test(s)) return s;
-    return `'${s.replace(/'/g, "''")}'`;
 }
 
 function sanitizeAlias(raw) {

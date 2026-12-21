@@ -365,10 +365,28 @@ class ReportsIntegrationAndPlaywrightTest {
                         () -> page.locator("#export-report-html-btn").click());
                 assertEquals(200, htmlResp.status());
 
-                // 4. Open inline 6-tab designer, walk tabs, edit title & save
+                // 4. Open inline 6-tab designer, walk tabs, verify filter Builder toggles, edit title & save
                 page.locator("#edit-report-btn").click();
                 assertThat(page.locator("#report-editor-panel")).isVisible();
-                for (String tab : List.of("bands", "columns", "breakpoints", "sections", "charts", "general")) {
+                // Exercise Default Filter Expression Builder in General tab
+                assertThat(page.locator("#rpt-ed-filter")).isVisible();
+                page.locator("#rpt-ed-filter-toggle [data-fb-mode-btn='builder']").click();
+                assertThat(page.locator("#rpt-ed-filter-builder")).isVisible();
+                assertThat(page.locator("#rpt-ed-filter")).not().isVisible();
+                page.locator("#rpt-ed-filter-builder [data-fb-field]").first().selectOption("category");
+                page.locator("#rpt-ed-filter-builder [data-fb-op]").first().selectOption("eq");
+                page.locator("#rpt-ed-filter-builder [data-fb-value]").first().fill("Hardware");
+                assertThat(page.locator("#rpt-ed-filter-builder [data-fb-preview]")).containsText("category = 'Hardware'");
+                page.locator("#rpt-ed-filter-toggle [data-fb-mode-btn='expression']").click();
+                assertThat(page.locator("#rpt-ed-filter")).isVisible();
+                assertThat(page.locator("#rpt-ed-filter")).hasValue("category = 'Hardware'");
+                page.locator("#rpt-ed-filter").fill("");
+                // Verify Sections and Charts tabs also expose Filter Expression Builder toggles
+                page.locator("#report-editor-panel [data-report-tab='sections']").click();
+                assertThat(page.locator("#report-editor-panel [data-sec-filter-toggle] [data-fb-mode-btn='builder']").first()).isVisible();
+                page.locator("#report-editor-panel [data-report-tab='charts']").click();
+                assertThat(page.locator("#report-editor-panel [data-chart-filter-toggle] [data-fb-mode-btn='builder']").first()).isVisible();
+                for (String tab : List.of("bands", "columns", "breakpoints", "general")) {
                     page.locator("#report-editor-panel [data-report-tab='" + tab + "']").click();
                 }
                 page.locator("#rpt-ed-title").fill("3D Inventory Visual Suite Updated");
@@ -408,9 +426,101 @@ class ReportsIntegrationAndPlaywrightTest {
                 // 7. Navigate via Location Bar using ds://<cellId>/reports/inventory-executive-summary
                 Locator locInput = page.locator("#ds-location-input");
                 locInput.fill("ds://pw-rpt-cell/reports/inventory-executive-summary");
-                locInput.press("Enter");
+                page.waitForResponse(
+                        r -> r.url().contains("/api/v1/reports/inventory-executive-summary/preview") && r.status() == 200,
+                        () -> locInput.press("Enter"));
                 awaitCondition(page, "#report-viewer-body .rpt-kpi-card");
                 assertThat(page.locator("#grid-title")).containsText("Inventory Executive Summary");
+
+                // 8. Dual-mode runtime filter: Expression mode + Visual Builder mode round-trip
+                assertThat(page.locator("#report-viewer-meta")).containsText("rows");
+                String unfilteredMeta = page.locator("#report-viewer-meta").textContent();
+                assertNotNull(unfilteredMeta);
+                assertThat(page.locator("#report-filter-input")).isVisible();
+                assertThat(page.locator("#report-filter-builder-panel")).not().isVisible();
+                page.locator("#report-filter-input").fill("category = 'Hardware'");
+                page.waitForResponse(
+                        r -> r.url().contains("/api/v1/reports/inventory-executive-summary/preview") && r.status() == 200,
+                        () -> page.locator("#report-filter-apply-btn").click());
+                assertThat(page.locator("#report-filter-clear-btn")).isVisible();
+                assertThat(page.locator("#report-viewer-meta")).not().hasText(unfilteredMeta);
+                page.waitForResponse(
+                        r -> r.url().contains("/api/v1/reports/inventory-executive-summary/preview") && r.status() == 200,
+                        () -> page.locator("#report-filter-clear-btn").click());
+                assertThat(page.locator("#report-filter-clear-btn")).not().isVisible();
+                assertThat(page.locator("#report-viewer-meta")).hasText(unfilteredMeta);
+
+                // Switch to Builder mode and inspect source fields (must exclude computed 'lineValue')
+                page.locator("#report-filter-mode-builder-btn").click();
+                assertThat(page.locator("#report-filter-builder-panel")).isVisible();
+                assertThat(page.locator("#report-filter-input")).not().isVisible();
+                assertThat(page.locator("#report-filter-builder-summary")).isVisible();
+                Locator firstFieldSel = page.locator("#report-filter-builder-panel [data-fb-field]").first();
+                List<String> fieldOptions = firstFieldSel.locator("option").evaluateAll(
+                        "els => els.map(e => e.value)") instanceof List<?> list
+                        ? list.stream().map(String::valueOf).toList()
+                        : List.of();
+                assertTrue(fieldOptions.contains("category"), "Expected source field 'category' in " + fieldOptions);
+                assertTrue(fieldOptions.contains("stock"), "Expected source field 'stock' in " + fieldOptions);
+                assertTrue(fieldOptions.contains("price"), "Expected source field 'price' in " + fieldOptions);
+                assertFalse(fieldOptions.contains("lineValue"), "Computed field 'lineValue' must not appear in " + fieldOptions);
+
+                // Build multi-condition filter: category = 'Hardware' AND stock > 10
+                firstFieldSel.selectOption("category");
+                page.locator("#report-filter-builder-panel [data-fb-op]").first().selectOption("eq");
+                page.locator("#report-filter-builder-panel [data-fb-value]").first().fill("Hardware");
+                page.locator("#report-filter-builder-panel [data-fb-add-rule]").click();
+                page.locator("#report-filter-builder-panel [data-fb-field]").nth(1).selectOption("stock");
+                page.locator("#report-filter-builder-panel [data-fb-op]").nth(1).selectOption("gt");
+                page.locator("#report-filter-builder-panel [data-fb-value]").nth(1).fill("10");
+                assertThat(page.locator("#report-filter-builder-panel [data-fb-preview]"))
+                        .containsText("category = 'Hardware' AND stock > 10");
+
+                page.waitForResponse(
+                        r -> r.url().contains("/api/v1/reports/inventory-executive-summary/preview") && r.status() == 200,
+                        () -> page.locator("#report-filter-apply-btn").click());
+                assertThat(page.locator("#report-filter-clear-btn")).isVisible();
+                assertThat(page.locator("#report-viewer-body")).containsText("Hardware");
+                page.locator("#theme-mode-light-btn").click();
+                assertEquals("light", page.evaluate("document.documentElement.dataset.theme"));
+                page.locator("#theme-mode-dark-btn").click();
+                assertEquals("dark", page.evaluate("document.documentElement.dataset.theme"));
+
+                // Switch back to Expression mode -> verify generated expression synced
+                page.locator("#report-filter-mode-expr-btn").click();
+                assertThat(page.locator("#report-filter-input")).isVisible();
+                assertThat(page.locator("#report-filter-input")).hasValue("category = 'Hardware' AND stock > 10");
+
+                // Mixed structured + raw arithmetic expression round-trip
+                page.locator("#report-filter-input").fill("category = 'Hardware' AND price * stock > 100");
+                page.locator("#report-filter-mode-builder-btn").click();
+                assertThat(page.locator("#report-filter-builder-panel .rpt-fb-rule")).hasCount(1);
+                assertThat(page.locator("#report-filter-builder-panel .rpt-fb-raw-row")).hasCount(1);
+                assertThat(page.locator("#report-filter-builder-panel [data-fb-raw-input]")).hasValue("price * stock > 100");
+
+                // Malformed expression warning & non-destructive return
+                page.locator("#report-filter-mode-expr-btn").click();
+                page.locator("#report-filter-input").fill("category = 'unterminated");
+                page.locator("#report-filter-mode-builder-btn").click();
+                assertThat(page.locator("#report-filter-builder-panel .rpt-fb-warn")).isVisible();
+                page.locator("#report-filter-builder-panel [data-fb-return-expr]").click();
+                assertThat(page.locator("#report-filter-input")).hasValue("category = 'unterminated");
+
+                // Clear in Builder mode resets builder state and restores unfiltered rows
+                page.locator("#report-filter-input").fill("category = 'Hardware'");
+                page.locator("#report-filter-mode-builder-btn").click();
+                page.waitForResponse(
+                        r -> r.url().contains("/api/v1/reports/inventory-executive-summary/preview") && r.status() == 200,
+                        () -> page.locator("#report-filter-apply-btn").click());
+                assertThat(page.locator("#report-filter-clear-btn")).isVisible();
+                page.waitForResponse(
+                        r -> r.url().contains("/api/v1/reports/inventory-executive-summary/preview") && r.status() == 200,
+                        () -> page.locator("#report-filter-clear-btn").click());
+                assertThat(page.locator("#report-filter-clear-btn")).not().isVisible();
+                assertThat(page.locator("#report-filter-builder-panel .rpt-fb-rule")).hasCount(1);
+                assertThat(page.locator("#report-filter-builder-panel [data-fb-value]")).hasValue("");
+                assertThat(page.locator("#report-filter-builder-panel [data-fb-preview]")).hasText("(none)");
+                assertThat(page.locator("#report-viewer-meta")).hasText(unfilteredMeta);
 
                 assertEquals(List.of(), errors, "Unexpected browser errors: " + errors);
             }

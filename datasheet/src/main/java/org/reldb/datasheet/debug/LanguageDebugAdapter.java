@@ -41,4 +41,11 @@ public interface LanguageDebugAdapter {
     List<DebugModels.DebugVariable> getVariables(String frameId, long variablesReference) throws Exception;
 
     DebugModels.DebugEvalResult evaluate(String frameId, String expression) throws Exception;
+
+    default void runToCursor(String file, int line, String threadId) throws Exception {
+        throw new UnsupportedOperationException("runToCursor not supported by " + runtime());
+    }
+
+    default void setBreakOnUncaughtExceptions(boolean enabled) throws Exception {
+    }
 }

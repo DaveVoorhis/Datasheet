@@ -3,7 +3,6 @@ package org.reldb.datasheet;
 import com.microsoft.playwright.Browser;
 import com.microsoft.playwright.BrowserContext;
 import com.microsoft.playwright.BrowserType;
-import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
 import org.junit.jupiter.api.AfterAll;
@@ -92,27 +91,33 @@ class CodeDebuggerPlaywrightTest {
     }
 
     @Test
-    void debugsJavaPluginInWorkbenchWithGutterBreakpointsWatchConsoleAndAutoOpen() throws Exception {
-        // 1. Open PriceGuardPlugin.java in Code Workbench
+    void debugsJavaPluginInRightHandPanelWithMuteAllRunToCursorFloatingBarAndDrawerFix() throws Exception {
+        // 1. Sidebar Debug button opens Code Workbench with right-hand Debugging Panel and resizer visible
+        assertThat(page.locator("#open-code-debug-btn")).isVisible();
+        page.locator("#open-code-debug-btn").click();
+        assertThat(page.locator("#code-workbench-panel")).isVisible();
+        assertThat(page.locator("#code-wb-debug-panel")).isVisible();
+        assertThat(page.locator("#code-wb-debug-resizer")).isVisible();
+        page.locator("#code-wb-close-btn").click();
+
+        // 2. Open PriceGuardPlugin.java in Code Workbench via Hook detail & toggle Debugging Panel
         page.locator("#hooks-list .nav-item[data-hook-id=\"hook-price-guard\"]").click();
         page.locator("#open-hook-code-btn").click();
         assertThat(page.locator("#code-workbench-panel")).isVisible();
         assertThat(page.locator("#code-wb-file-path")).containsText("PriceGuardPlugin.java");
         assertThat(page.locator("#code-wb-runner-toggle-btn")).isVisible();
+        assertThat(page.locator("#code-wb-debug-panel")).isVisible();
 
-        // 2. Toggle breakpoint on line 56 via gutter click (scroll line 56 into view first via goto)
+        // 3. Toggle breakpoint on line 56 via goto + F9
         page.locator("#code-wb-editor-toolbar [data-cm-action=\"goto\"]").click();
         page.keyboard().type("56");
         page.keyboard().press("Enter");
-        Locator line56Gutter = page.locator("#code-wb-editor-host .cm-debug-gutter .cm-gutterElement").filter(new Locator.FilterOptions().setHasText("")).first();
-        // Use reliable F9 shortcut on focused line 56 to toggle breakpoint
         page.keyboard().press("F9");
         assertThat(page.locator("#code-wb-editor-host .cm-debug-bp")).hasCount(1);
         assertThat(page.locator("#code-wb-debug-bp-count")).hasText("1");
-        assertNotNullLine(line56Gutter);
+        assertThat(page.locator("#code-wb-debug-breakpoints .code-dbg-bp-dot")).hasCount(1);
 
-        // 3. Open Debugger tab and edit breakpoint condition via Edit button popover
-        page.locator("#code-wb-drawer-tab-debugger").click();
+        // 4. Edit breakpoint condition via Edit button popover
         assertThat(page.locator("#code-wb-debug-breakpoints")).containsText("PriceGuardPlugin.java:56");
         page.locator("#code-wb-debug-breakpoints button:has-text(\"Edit\")").first().click();
         assertThat(page.locator("#code-wb-bp-popover")).isVisible();
@@ -120,40 +125,80 @@ class CodeDebuggerPlaywrightTest {
         page.locator("#code-wb-bp-save-btn").click();
         assertThat(page.locator("#code-wb-debug-breakpoints")).containsText("[if]");
 
-        // 4. Add a Watch expression
+        // 5. Add a Watch expression & open Console tab simultaneously with right-hand Debugging Panel
         page.locator("#code-wb-debug-watch-input").fill("newPrice > oldPrice");
         page.locator("#code-wb-debug-watch-add-btn").click();
+        page.locator("#code-wb-drawer-tab-console").click();
+        assertThat(page.locator("#code-wb-console-pane")).isVisible();
+        assertThat(page.locator("#code-wb-debug-panel")).isVisible();
 
-        // 5. Open Run / Debug bar and invoke PriceGuardPlugin with Debug Run
+        // 6. Toggle Break on Uncaught Exceptions checkbox
+        page.locator("#code-wb-debug-break-exceptions").check();
+        assertThat(page.locator("#code-wb-debug-break-exceptions")).isChecked();
+
+        // 7. Open Run / Debug bar and invoke PriceGuardPlugin with Debug Run
         page.locator("#code-wb-runner-toggle-btn").click();
         assertThat(page.locator("#code-wb-runner-bar")).isVisible();
         page.locator("#code-wb-runner-debug-run-btn").click();
 
-        // Wait until paused at line 56
+        // Wait until paused at line 56 with active runtime chip and verified breakpoint dot
         assertThat(page.locator("#code-wb-debug-status")).containsText("Paused (java)");
         assertThat(page.locator("#code-wb-debug-status")).containsText("PriceGuardPlugin.java:56");
+        assertThat(page.locator("#code-wb-debug-runtimes")).containsText("java");
+        assertThat(page.locator("#code-wb-debug-breakpoints .code-dbg-bp-dot.is-verified")).hasCount(1);
         assertThat(page.locator("#code-wb-editor-host .cm-debug-exec-line")).isVisible();
         assertThat(page.locator("#code-wb-debug-variables")).containsText("newPrice");
         assertThat(page.locator("#code-wb-debug-watch-list")).containsText("true");
         assertThat(page.locator("#code-wb-debug-stack")).containsText("PriceGuardPlugin.handleTrigger");
+        assertThat(page.locator("#code-wb-debug-break-exceptions")).isChecked();
 
-        // 6. Console REPL evaluation
-        page.locator("#code-wb-drawer-tab-console").click();
+        // 8. Console REPL evaluation while Debugging Panel stays visible side-by-side
         page.locator("#code-wb-console-input").fill("event.getColumnName()");
         page.locator("#code-wb-console-input").press("Enter");
         assertThat(page.locator("#code-wb-console-output")).containsText("price");
+        assertThat(page.locator("#code-wb-debug-variables")).containsText("newPrice");
 
-        // 7. Step Over & Continue
-        page.locator("#code-wb-debug-step-over-btn").click();
-        assertThat(page.locator("#code-wb-debug-status")).containsText("PriceGuardPlugin.java:");
+        // 9. Run to Cursor (line 57) & Continue
+        page.locator("#code-wb-editor-toolbar [data-cm-action=\"goto\"]").click();
+        page.keyboard().type("57");
+        page.keyboard().press("Enter");
+        page.locator("#code-wb-debug-run-to-cursor-btn").click();
+        assertThat(page.locator("#code-wb-debug-status")).containsText("PriceGuardPlugin.java:57");
         page.locator("#code-wb-debug-continue-btn").click();
         assertThat(page.locator("#code-wb-runner-result")).containsText("REJECTED");
 
-        // 8. Close Workbench and trigger live PATCH mutation -> auto-opens Code Workbench on hit!
+        // 10. Mute All breakpoints skips hitting line 56 without clearing it, then Unmute restores
+        page.locator("#code-wb-debug-mute-bps-btn").click();
+        assertThat(page.locator("#code-wb-debug-mute-bps-btn")).hasText("Unmute All");
+        assertThat(page.locator("#code-wb-debug-bps-muted-notice")).isVisible();
+        assertThat(page.locator("#code-wb-editor-host")).hasClass(Pattern.compile("\\bis-bps-muted\\b"));
+        assertThat(page.locator("#code-wb-debug-bp-count")).hasText("1");
+        page.locator("#code-wb-runner-payload").fill("{\"eventType\":\"UPDATE\",\"datasourceId\":\"inventory\",\"tableName\":\"Inventory\",\"columnName\":\"price\",\"oldValue\":100,\"newValue\":250}");
+        page.locator("#code-wb-runner-run-btn").click();
+        assertThat(page.locator("#code-wb-runner-result")).containsText("250.00");
+        assertThat(page.locator("#code-wb-debug-status")).containsText("Active:");
+        page.locator("#code-wb-debug-mute-bps-btn").click();
+        assertThat(page.locator("#code-wb-debug-mute-bps-btn")).hasText("Mute All");
+
+        // 11. Collapse bottom drawer and verify Build All (0 errors) keeps it collapsed (drawer desync fix)
+        page.locator("#code-wb-problems-toggle").click();
+        assertThat(page.locator("#code-wb-problems-drawer")).hasClass(Pattern.compile("\\bis-collapsed\\b"));
+        page.locator("#code-wb-build-btn").click();
+        assertThat(page.locator("#banner")).containsText("succeeded");
+        assertThat(page.locator("#code-wb-problems-drawer")).hasClass(Pattern.compile("\\bis-collapsed\\b"));
+
+        // 12. Close Workbench -> sidebar pill AND floating mini-bar are visible; clicking pill re-opens panel
         page.locator("#code-wb-close-btn").click();
         assertThat(page.locator("#code-workbench-panel")).not().isVisible();
         assertThat(page.locator("#code-debug-pill")).isVisible();
+        assertThat(page.locator("#debug-floating-bar")).isVisible();
+        page.locator("#code-debug-pill").click();
+        assertThat(page.locator("#code-workbench-panel")).isVisible();
+        assertThat(page.locator("#code-wb-debug-panel")).isVisible();
+        page.locator("#code-wb-close-btn").click();
+        assertThat(page.locator("#debug-floating-bar")).isVisible();
 
+        // 13. Trigger live PATCH mutation -> auto-opens Code Workbench with right-hand Debugging Panel
         try (HttpClient http = HttpClient.newHttpClient()) {
             HttpResponse<String> listResp = http.send(
                     HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows?limit=1"))
@@ -178,8 +223,10 @@ class CodeDebuggerPlaywrightTest {
                 }
             });
             assertThat(page.locator("#code-workbench-panel")).isVisible();
+            assertThat(page.locator("#code-wb-debug-panel")).isVisible();
             assertThat(page.locator("#code-wb-debug-status")).containsText("Paused (java)");
             assertThat(page.locator("#code-debug-pill")).hasClass(Pattern.compile("\\bis-paused\\b"));
+            assertThat(page.locator("#debug-floating-bar")).not().isVisible();
 
             // Resume and stop debugger cleanly
             page.locator("#code-wb-debug-continue-btn").click();
@@ -190,9 +237,5 @@ class CodeDebuggerPlaywrightTest {
         assertThat(page.locator("#code-wb-debug-status")).containsText("Stopped");
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
-    }
-
-    private static void assertNotNullLine(Locator loc) {
-        assertTrue(loc.count() >= 0);
     }
 }

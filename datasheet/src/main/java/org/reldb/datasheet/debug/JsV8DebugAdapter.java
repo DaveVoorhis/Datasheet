@@ -70,6 +70,8 @@ public class JsV8DebugAdapter implements LanguageDebugAdapter {
     private final Map<Long, String> varRefToObjectId = new ConcurrentHashMap<>();
     private final AtomicLong nextVarRef = new AtomicLong(1);
     private final Object bpLock = new Object();
+    private volatile String tempCdpBpId = null;
+    private volatile boolean breakOnUncaughtExceptions = false;
 
     public JsV8DebugAdapter(
             CodeWorkspaceManager codeWorkspaceManager,
@@ -145,6 +147,12 @@ public class JsV8DebugAdapter implements LanguageDebugAdapter {
 
         sendCdp("Debugger.enable", Map.of());
         sendCdp("Runtime.enable", Map.of());
+        if (breakOnUncaughtExceptions) {
+            try {
+                sendCdp("Debugger.setPauseOnExceptions", Map.of("state", "all"));
+            } catch (Exception ignored) {
+            }
+        }
         try {
             sendCdp("Debugger.setAsyncCallStackDepth", Map.of("maxDepth", 16));
         } catch (Exception ignored) {
@@ -169,6 +177,18 @@ public class JsV8DebugAdapter implements LanguageDebugAdapter {
                     }
                 }
                 cdpBpIdToModel.clear();
+                String tempId = this.tempCdpBpId;
+                this.tempCdpBpId = null;
+                if (tempId != null && !tempId.isBlank()) {
+                    try {
+                        sendCdpWithSocket(ws, "Debugger.removeBreakpoint", Map.of("breakpointId", tempId), 2);
+                    } catch (Exception ignored) {
+                    }
+                }
+                try {
+                    sendCdpWithSocket(ws, "Debugger.setPauseOnExceptions", Map.of("state", "none"), 2);
+                } catch (Exception ignored) {
+                }
                 try {
                     sendCdpWithSocket(ws, "Debugger.resume", Map.of(), 2);
                 } catch (Exception ignored) {
@@ -286,7 +306,45 @@ public class JsV8DebugAdapter implements LanguageDebugAdapter {
             case "pause" -> "Debugger.pause";
             default -> throw new IllegalArgumentException("Unsupported debug command: " + act);
         };
+        if (!"pause".equals(act)) {
+            clearTempBreakpoint();
+        }
         sendCdp(method, Map.of());
+    }
+
+    @Override
+    public void runToCursor(String file, int line, String threadId) throws Exception {
+        if (!running.get() || cdpSocket == null || pausedState == null) {
+            throw new IllegalStateException("No paused JS frame to run to cursor");
+        }
+        clearTempBreakpoint();
+        JsonNode resp = sendCdp("Debugger.setBreakpointByUrl", Map.of(
+                "lineNumber", Math.max(0, line - 1),
+                "urlRegex", buildArtifactUrlRegex(file)));
+        String cdpId = resp.path("breakpointId").asText("");
+        if (!cdpId.isBlank() && !cdpBpIdToModel.containsKey(cdpId)) {
+            tempCdpBpId = cdpId;
+        }
+        sendCdp("Debugger.resume", Map.of());
+    }
+
+    @Override
+    public void setBreakOnUncaughtExceptions(boolean enabled) throws Exception {
+        this.breakOnUncaughtExceptions = enabled;
+        if (running.get() && cdpSocket != null) {
+            sendCdp("Debugger.setPauseOnExceptions", Map.of("state", enabled ? "all" : "none"));
+        }
+    }
+
+    private void clearTempBreakpoint() {
+        String tempId = this.tempCdpBpId;
+        this.tempCdpBpId = null;
+        if (tempId != null && !tempId.isBlank() && !cdpBpIdToModel.containsKey(tempId)) {
+            try {
+                sendCdp("Debugger.removeBreakpoint", Map.of("breakpointId", tempId));
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     @Override
@@ -338,7 +396,8 @@ public class JsV8DebugAdapter implements LanguageDebugAdapter {
                 "callFrameId", effectiveFrameId,
                 "expression", expression,
                 "generatePreview", true,
-                "includeCommandLineAPI", true));
+                "includeCommandLineAPI", true,
+                "silent", true));
         if (resp.has("exceptionDetails")) {
             JsonNode ex = resp.path("exceptionDetails");
             String msg = ex.path("exception").path("description").asText(ex.path("text").asText("Evaluation error"));
@@ -458,6 +517,22 @@ public class JsV8DebugAdapter implements LanguageDebugAdapter {
         String reasonRaw = params.path("reason").asText("other");
         boolean pauseForStep = "step".equals(reasonRaw) || "ambiguous".equals(reasonRaw);
         JsonNode hitBps = params.path("hitBreakpoints");
+        String currentTempId = this.tempCdpBpId;
+        boolean hitTemp = false;
+        if (currentTempId != null) {
+            if (hitBps.isArray()) {
+                for (JsonNode hit : hitBps) {
+                    if (currentTempId.equals(hit.asText())) {
+                        hitTemp = true;
+                        break;
+                    }
+                }
+            }
+            clearTempBreakpoint();
+            if (hitTemp) {
+                pauseForStep = true;
+            }
+        }
         String hitBpModelId = null;
         if (hitBps.isArray()) {
             for (JsonNode hit : hitBps) {
@@ -470,7 +545,8 @@ public class JsV8DebugAdapter implements LanguageDebugAdapter {
                             try {
                                 JsonNode condResp = sendCdp("Debugger.evaluateOnCallFrame", Map.of(
                                         "callFrameId", topFrameId,
-                                        "expression", "Boolean(" + bp.condition() + ")"));
+                                        "expression", "Boolean(" + bp.condition() + ")",
+                                        "silent", true));
                                 if (condResp.has("exceptionDetails")) {
                                     condOk = false;
                                 } else {
@@ -535,7 +611,18 @@ public class JsV8DebugAdapter implements LanguageDebugAdapter {
             return;
         }
 
-        String reason = hitBpModelId != null ? "breakpoint" : ("other".equals(reasonRaw) ? "step" : reasonRaw);
+        boolean isException = "exception".equals(reasonRaw) || "promiseRejection".equals(reasonRaw);
+        if (isException) {
+            JsonNode exData = params.path("data");
+            String msg = exData.path("description").asText(exData.path("value").asText("Uncaught exception"));
+            listener.onConsole(new DebugModels.DebugConsoleEvent(
+                    "js", "error", "Exception: " + msg,
+                    frames.getFirst().file(), frames.getFirst().line(), System.currentTimeMillis()));
+        }
+
+        String reason = isException
+                ? "exception"
+                : (hitTemp ? "step" : (hitBpModelId != null ? "breakpoint" : ("other".equals(reasonRaw) ? "step" : reasonRaw)));
         List<DebugModels.DebugVariable> vars = List.of();
         try {
             vars = getVariables(frames.getFirst().frameId(), 0L);
@@ -566,7 +653,8 @@ public class JsV8DebugAdapter implements LanguageDebugAdapter {
                 JsonNode resp = sendCdp("Debugger.evaluateOnCallFrame", Map.of(
                         "callFrameId", callFrameId,
                         "expression", expr,
-                        "generatePreview", true));
+                        "generatePreview", true,
+                        "silent", true));
                 if (resp.has("exceptionDetails")) {
                     valStr = "<err: " + resp.path("exceptionDetails").path("text").asText("error") + ">";
                 } else {

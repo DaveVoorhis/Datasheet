@@ -32,6 +32,8 @@ public class CodeDebugRoutes implements RouteModule {
         router.get("/api/v1/code/debug/status").blockingHandler(s.blocking(this::handleStatus), false);
         router.post("/api/v1/code/debug/start").blockingHandler(s.blocking(this::handleStart), false);
         router.post("/api/v1/code/debug/stop").blockingHandler(s.blocking(this::handleStop), false);
+        router.post("/api/v1/code/debug/restart").blockingHandler(s.blocking(this::handleRestart), false);
+        router.put("/api/v1/code/debug/options").blockingHandler(s.blocking(this::handleOptions), false);
         router.get("/api/v1/code/debug/breakpoints").blockingHandler(s.blocking(this::handleGetBreakpoints), false);
         router.put("/api/v1/code/debug/breakpoints").blockingHandler(s.blocking(this::handleSetBreakpoints), false);
         router.post("/api/v1/code/debug/command").blockingHandler(s.blocking(this::handleCommand), false);
@@ -71,7 +73,7 @@ public class CodeDebugRoutes implements RouteModule {
         if (isRemoteDisallowed(ctx)) {
             JsonSupport.sendJson(ctx, 200, new DebugModels.DebugSessionStatus(
                     false, "Live debugging is only permitted from loopback connections.",
-                    false, List.of(), false, null, List.of(), Map.of()));
+                    false, List.of(), false, null, List.of(), Map.of(), false, false));
             return;
         }
         s.iamService.requireAdmin();
@@ -105,6 +107,35 @@ public class CodeDebugRoutes implements RouteModule {
             JsonSupport.sendJson(ctx, 200, s.codeDebugService.stop(rt));
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleRestart(RoutingContext ctx) {
+        if (isUnavailableOrUnauthorized(ctx, true)) return;
+        try {
+            JsonNode body = readBodyObject(ctx);
+            String rt = RouterSupport.textOrNull(body, "runtime");
+            JsonSupport.sendJson(ctx, 200, s.codeDebugService.restart(rt));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleOptions(RoutingContext ctx) {
+        if (isUnavailableOrUnauthorized(ctx, false)) return;
+        try {
+            JsonNode body = readBodyObject(ctx);
+            Boolean muted = body.has("breakpointsMuted") && !body.get("breakpointsMuted").isNull()
+                    ? body.get("breakpointsMuted").asBoolean()
+                    : null;
+            Boolean breakOnUncaught = body.has("breakOnUncaughtExceptions") && !body.get("breakOnUncaughtExceptions").isNull()
+                    ? body.get("breakOnUncaughtExceptions").asBoolean()
+                    : null;
+            JsonSupport.sendJson(ctx, 200, s.codeDebugService.updateOptions(muted, breakOnUncaught));
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
         }
     }
 
@@ -154,7 +185,13 @@ public class CodeDebugRoutes implements RouteModule {
             }
             String runtime = RouterSupport.textOrNull(body, "runtime");
             String threadId = RouterSupport.textOrNull(body, "threadId");
-            s.codeDebugService.command(action, runtime, threadId);
+            if ("runToCursor".equals(action)) {
+                String file = RouterSupport.textOrNull(body, "file");
+                int line = body.path("line").asInt(0);
+                s.codeDebugService.runToCursor(file, line, runtime, threadId);
+            } else {
+                s.codeDebugService.command(action, runtime, threadId);
+            }
             JsonSupport.sendJson(ctx, 200, Map.of("ok", true, "action", action));
         } catch (IllegalArgumentException | IllegalStateException e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());

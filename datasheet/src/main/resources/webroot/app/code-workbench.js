@@ -10,7 +10,9 @@ import {
     onBreakpointGutterContextMenu,
     onBreakpointGutterToggle,
     onHoverEvaluateExpression,
+    openDebugPanel,
     openProblemsTabInDrawer,
+    syncDebugFloatingBar,
     syncEditorDebugDecorations,
     syncRunnerAvailability
 } from "./code-debugger.js";
@@ -44,7 +46,6 @@ const wbState = {
     currentReadOnly: false,
     dirty: false,
     externalConflict: null, // { diskSha256, diskContent, reason }
-    problemsOpen: true,
     knownCodeDir: null,
     knownCustomCodeDir: null,
     suppressChange: false,
@@ -670,7 +671,6 @@ function renderProblemsDrawer() {
     const diags = getCombinedDiagnostics();
     els.codeWbProblemsCount.textContent = String(diags.length);
     els.codeWbProblemsCount.classList.toggle("is-error", diags.some(d => d.severity === "error"));
-    els.codeWbProblemsDrawer.classList.toggle("is-collapsed", !wbState.problemsOpen);
 
     els.codeWbProblemsList.innerHTML = "";
     if (diags.length === 0) {
@@ -896,7 +896,7 @@ async function saveCurrentGitFile() {
     }
     if (buildError) {
         wbState.gitDiagnostics = parseGitBuildErrorDiagnostics(target.repo, target.path, buildError);
-        wbState.problemsOpen = true;
+        openProblemsTabInDrawer();
         renderAllWorkbenchUi();
         applyDiagnosticsToEditor();
         showBanner("error", `Committed ${target.path} -> ${shortHash}, but build failed (last known-good hook remains active): ${buildError}`);
@@ -995,7 +995,6 @@ export async function saveCurrentCodeFile({ force = false } = {}) {
     }
     const errCount = Number(wbState.workspace?.errorCount || 0);
     if (errCount > 0) {
-        wbState.problemsOpen = true;
         openProblemsTabInDrawer();
         renderProblemsDrawer();
         showBanner("error", `Saved ${wbState.currentPath}, but build reported ${errCount} error(s).`);
@@ -1053,7 +1052,6 @@ async function runWorkspaceBuild({ language = null, useMaven = false } = {}) {
         applyDiagnosticsToEditor();
         const errCount = Number(wbState.workspace?.errorCount || 0);
         if (errCount > 0) {
-            wbState.problemsOpen = true;
             openProblemsTabInDrawer();
             renderProblemsDrawer();
             showBanner("error", `Build completed with ${errCount} error(s). Last known-good plugins remain active.`);
@@ -1190,6 +1188,10 @@ export async function openCodeWorkbench(opts = {}) {
         wbState.leftTab = opts.tab;
     }
     openWorkspacePanel(els.codeWorkbenchPanel);
+    if (opts.openDebug) {
+        openDebugPanel();
+    }
+    syncDebugFloatingBar();
     await refreshCodeWorkspaceState({ includeFiles: true, includeGit: true });
 
     let pathToOpen = opts.filePath || null;
@@ -1294,6 +1296,7 @@ export async function openGitFileInWorkbench(repoName, filePath, opts = {}) {
         wbState.leftTab = "files";
     }
     openWorkspacePanel(els.codeWorkbenchPanel);
+    syncDebugFloatingBar();
     await refreshCodeWorkspaceState({ includeFiles: true, includeGit: false });
 
     let content = typeof opts.initialContent === "string" ? opts.initialContent : null;
@@ -1357,6 +1360,7 @@ export async function openCodeBufferInWorkbench(opts = {}) {
         return false;
     }
     openWorkspacePanel(els.codeWorkbenchPanel);
+    syncDebugFloatingBar();
     if (!wbState.workspace) {
         void refreshCodeWorkspaceState({ includeFiles: true, includeGit: false });
     }
@@ -1626,6 +1630,7 @@ export function wireCodeWorkbenchEvents() {
             wbState.mode = "workspace";
         }
         closeWorkspacePanel(els.codeWorkbenchPanel);
+        syncDebugFloatingBar();
         if (typeof onClose === "function") onClose();
         restoreReturnPanel(returnPanelEl);
     });

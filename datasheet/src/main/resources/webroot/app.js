@@ -136,6 +136,8 @@ import {
 import {
     closeDebugWebSocket,
     initCodeDebugger,
+    openCodeDebugger,
+    syncDebugFloatingBar,
     wireCodeDebuggerEvents
 } from "./app/code-debugger.js";
 import {
@@ -1016,6 +1018,7 @@ registerActions({
     openAppView,
     openAuthModal,
     openCodeBufferInWorkbench,
+    openCodeDebugger,
     openCodeForEndpoints,
     openCodeForForm,
     openCodeForReport,
@@ -1066,6 +1069,7 @@ registerActions({
     retryConnection,
     saveTxtEditorContent,
     sendExternalEditingState,
+    syncDebugFloatingBar,
     syncErdDbSelectFromCellInfo,
     syncLocalGridEditingState,
     syncLocationBar,

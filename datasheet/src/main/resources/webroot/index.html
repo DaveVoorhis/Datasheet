@@ -387,8 +387,9 @@
                     </h2>
                     <div class="nav-section-actions">
                         <span id="code-status-pill" class="code-status-pill is-idle" title="Live code workspace status">—</span>
-                        <span id="code-debug-pill" class="code-debug-pill hidden" title="Live debugger active"></span>
+                        <button id="code-debug-pill" class="code-debug-pill hidden" type="button" title="Live debugger active — click to open Debugging Panel"></button>
                         <button id="open-code-workbench-btn" class="btn-mini" type="button" title="Open the unified Code Workbench">Edit</button>
+                        <button id="open-code-debug-btn" class="btn-mini" type="button" title="Open Code Workbench Debugging Panel">Debug</button>
                         <button id="open-code-ide-btn" class="btn-mini" type="button" title="Open code folder in your IDE or file manager">IDE</button>
                     </div>
                 </div>
@@ -2528,7 +2529,7 @@
                 </div>
                 <button id="code-wb-build-btn" class="btn btn-secondary" type="button" title="Build and reload Java, Python, JS, and endpoints">Build All</button>
                 <button id="code-wb-maven-btn" class="btn btn-secondary" type="button" title="Run Maven compile and reload dependencies">Maven</button>
-                <button id="code-wb-debug-toggle-btn" class="btn btn-secondary" type="button" title="Toggle live debugger toolbar">Debug</button>
+                <button id="code-wb-debug-toggle-btn" class="btn btn-secondary" type="button" title="Toggle right-hand Debugging Panel">Debug</button>
                 <button id="code-wb-git-toggle-btn" class="btn btn-secondary" type="button" title="Commit a Git snapshot of code/">Git <span id="code-wb-git-badge" class="code-wb-git-badge hidden"></span></button>
                 <button id="code-wb-new-btn" class="btn btn-primary" type="button">+ New Code</button>
                 <button id="code-wb-close-btn" class="btn btn-secondary" type="button">Close</button>
@@ -2561,26 +2562,7 @@
             <button id="code-wb-git-commit-btn" class="btn btn-primary" type="button">Commit</button>
             <button id="code-wb-git-cancel-btn" class="btn btn-secondary" type="button">Cancel</button>
         </div>
-        <div id="code-wb-debug-bar" class="code-wb-inline-bar code-wb-debug-bar hidden">
-            <select id="code-wb-debug-runtime-select" class="form-compact-select" aria-label="Debug runtime">
-                <option value="auto">Auto / Active</option>
-                <option value="java">Java</option>
-                <option value="python">Python</option>
-                <option value="js">JavaScript</option>
-                <option value="all">All Runtimes</option>
-            </select>
-            <button id="code-wb-debug-start-stop-btn" class="btn btn-primary btn-compact" type="button">Start Debug</button>
-            <span class="cm-toolbar-sep" aria-hidden="true"></span>
-            <button id="code-wb-debug-continue-btn" class="btn-mini" type="button" title="Continue (F5)" disabled>Continue</button>
-            <button id="code-wb-debug-step-over-btn" class="btn-mini" type="button" title="Step Over (F10)" disabled>Over</button>
-            <button id="code-wb-debug-step-into-btn" class="btn-mini" type="button" title="Step Into (F11)" disabled>Into</button>
-            <button id="code-wb-debug-step-out-btn" class="btn-mini" type="button" title="Step Out (Shift+F11)" disabled>Out</button>
-            <button id="code-wb-debug-pause-btn" class="btn-mini" type="button" title="Pause execution" disabled>Pause</button>
-            <span id="code-wb-debug-status" class="code-wb-debug-status" role="status">Stopped</span>
-            <label class="code-wb-debug-opt"><input id="code-wb-debug-auto-open" type="checkbox" checked> Auto-open on hit</label>
-            <button id="code-wb-debug-return-btn" class="btn-mini hidden" type="button">Return</button>
-        </div>
-        <div class="code-wb-body">
+        <div id="code-wb-body" class="code-wb-body">
             <aside class="code-wb-sidebar">
                 <div class="code-wb-tabs" role="tablist">
                     <button id="code-wb-tab-components" class="mode-btn active" type="button" role="tab">Components</button>
@@ -2648,37 +2630,13 @@
                             <button id="code-wb-drawer-tab-problems" class="code-wb-drawer-tab active" type="button" role="tab">
                                 Problems <span id="code-wb-problems-count" class="code-wb-problems-count">0</span>
                             </button>
-                            <button id="code-wb-drawer-tab-debugger" class="code-wb-drawer-tab" type="button" role="tab">
-                                Debugger <span id="code-wb-debug-bp-count" class="code-wb-problems-count">0</span>
-                            </button>
                             <button id="code-wb-drawer-tab-console" class="code-wb-drawer-tab" type="button" role="tab">
                                 Console <span id="code-wb-console-count" class="code-wb-problems-count">0</span>
                             </button>
                         </div>
-                        <button id="code-wb-problems-toggle" class="code-wb-problems-toggle" type="button" title="Collapse or expand bottom drawer">Toggle</button>
+                        <button id="code-wb-problems-toggle" class="code-wb-problems-toggle" type="button" aria-expanded="true" title="Collapse or expand bottom drawer">Toggle</button>
                     </div>
                     <div id="code-wb-problems-list" class="code-wb-problems-list"></div>
-                    <div id="code-wb-debugger-pane" class="code-wb-debugger-pane hidden">
-                        <div class="code-dbg-col">
-                            <div class="code-dbg-section-title">Variables</div>
-                            <div id="code-wb-debug-variables" class="code-dbg-scroll"></div>
-                            <div class="code-dbg-section-title">Watch</div>
-                            <div class="code-dbg-watch-add">
-                                <input id="code-wb-debug-watch-input" type="text" placeholder="Add watch expression…" aria-label="Add watch expression">
-                                <button id="code-wb-debug-watch-add-btn" class="btn-mini" type="button">+</button>
-                            </div>
-                            <div id="code-wb-debug-watch-list" class="code-dbg-scroll"></div>
-                        </div>
-                        <div class="code-dbg-col">
-                            <div class="code-dbg-section-title">Call Stack</div>
-                            <div id="code-wb-debug-stack" class="code-dbg-scroll"></div>
-                            <div class="code-dbg-section-title">
-                                Breakpoints
-                                <button id="code-wb-debug-clear-bps-btn" class="btn-mini" type="button">Clear All</button>
-                            </div>
-                            <div id="code-wb-debug-breakpoints" class="code-dbg-scroll"></div>
-                        </div>
-                    </div>
                     <div id="code-wb-console-pane" class="code-wb-console-pane hidden">
                         <div class="code-dbg-console-toolbar">
                             <span class="code-dbg-muted">Debug Console &amp; Logpoints</span>
@@ -2700,6 +2658,114 @@
                     </div>
                 </div>
             </div>
+            <div id="code-wb-debug-resizer"
+                 class="code-wb-debug-resizer hidden"
+                 role="separator"
+                 aria-orientation="vertical"
+                 aria-label="Resize debugging panel"
+                 aria-controls="code-wb-debug-panel"
+                 aria-valuemin="260"
+                 aria-valuemax="560"
+                 aria-valuenow="340"
+                 tabindex="0"
+                 title="Drag to resize debugging panel (double-click to reset)"></div>
+            <aside id="code-wb-debug-panel" class="code-wb-debug-panel hidden" aria-label="Debugging Panel">
+                <div class="code-dbg-panel-header">
+                    <div class="code-dbg-panel-title">
+                        <span>Debugger</span>
+                        <span id="code-wb-debug-bp-count" class="code-wb-problems-count" title="Total breakpoints">0</span>
+                    </div>
+                    <div class="code-dbg-panel-header-actions">
+                        <button id="code-wb-debug-return-btn" class="btn-mini hidden" type="button" title="Return to previous workspace view">Return</button>
+                        <button id="code-wb-debug-panel-close-btn" class="btn-mini" type="button" title="Hide Debugging Panel" aria-label="Hide Debugging Panel">×</button>
+                    </div>
+                </div>
+                <div class="code-dbg-controls">
+                    <div class="code-dbg-session-row">
+                        <select id="code-wb-debug-runtime-select" class="form-compact-select" aria-label="Debug runtime">
+                            <option value="auto">Auto / Active</option>
+                            <option value="java">Java</option>
+                            <option value="python">Python</option>
+                            <option value="js">JavaScript</option>
+                            <option value="all">All Runtimes</option>
+                        </select>
+                        <button id="code-wb-debug-start-stop-btn" class="btn btn-primary btn-compact" type="button">Start Debug</button>
+                        <button id="code-wb-debug-restart-btn" class="btn-mini" type="button" title="Restart active debug runtime(s)" disabled>↻ Restart</button>
+                    </div>
+                    <div class="code-dbg-step-row" role="group" aria-label="Debug stepping controls">
+                        <button id="code-wb-debug-continue-btn" class="btn-mini code-dbg-step-btn" type="button" title="Continue (F5 / F8)" disabled>▶ Continue</button>
+                        <button id="code-wb-debug-step-over-btn" class="btn-mini code-dbg-step-btn" type="button" title="Step Over (F10)" disabled>↷ Over</button>
+                        <button id="code-wb-debug-step-into-btn" class="btn-mini code-dbg-step-btn" type="button" title="Step Into (F11)" disabled>↓ Into</button>
+                        <button id="code-wb-debug-step-out-btn" class="btn-mini code-dbg-step-btn" type="button" title="Step Out (Shift+F11)" disabled>↑ Out</button>
+                        <button id="code-wb-debug-run-to-cursor-btn" class="btn-mini code-dbg-step-btn" type="button" title="Run to Cursor (Alt+F9)" disabled>⇥ Cursor</button>
+                        <button id="code-wb-debug-pause-btn" class="btn-mini code-dbg-step-btn" type="button" title="Pause execution" disabled>⏸ Pause</button>
+                    </div>
+                    <div class="code-dbg-status-row">
+                        <div id="code-wb-debug-status" class="code-wb-debug-status" role="status">Stopped</div>
+                        <label class="code-wb-debug-opt"><input id="code-wb-debug-auto-open" type="checkbox" checked> Auto-open on hit</label>
+                    </div>
+                </div>
+                <div id="code-wb-debug-runtimes" class="code-dbg-runtimes hidden"></div>
+                <div class="code-dbg-sections">
+                    <section class="code-dbg-section" data-dbg-section="variables">
+                        <div class="code-dbg-section-header">
+                            <button type="button" class="code-dbg-section-toggle" data-dbg-section="variables" aria-expanded="true">
+                                <span class="tree-caret" aria-hidden="true">▾</span>
+                                <span>Variables</span>
+                            </button>
+                        </div>
+                        <div class="code-dbg-section-content">
+                            <div id="code-wb-debug-variables" class="code-dbg-section-body"></div>
+                        </div>
+                    </section>
+                    <section class="code-dbg-section" data-dbg-section="watch">
+                        <div class="code-dbg-section-header">
+                            <button type="button" class="code-dbg-section-toggle" data-dbg-section="watch" aria-expanded="true">
+                                <span class="tree-caret" aria-hidden="true">▾</span>
+                                <span>Watch</span>
+                            </button>
+                        </div>
+                        <div class="code-dbg-section-content">
+                            <div class="code-dbg-watch-add">
+                                <input id="code-wb-debug-watch-input" type="text" placeholder="Add watch expression…" aria-label="Add watch expression">
+                                <button id="code-wb-debug-watch-add-btn" class="btn-mini" type="button" title="Add watch">+</button>
+                            </div>
+                            <div id="code-wb-debug-watch-list" class="code-dbg-section-body"></div>
+                        </div>
+                    </section>
+                    <section class="code-dbg-section" data-dbg-section="stack">
+                        <div class="code-dbg-section-header">
+                            <button type="button" class="code-dbg-section-toggle" data-dbg-section="stack" aria-expanded="true">
+                                <span class="tree-caret" aria-hidden="true">▾</span>
+                                <span>Call Stack</span>
+                            </button>
+                        </div>
+                        <div class="code-dbg-section-content">
+                            <div id="code-wb-debug-stack" class="code-dbg-section-body"></div>
+                        </div>
+                    </section>
+                    <section class="code-dbg-section" data-dbg-section="breakpoints">
+                        <div class="code-dbg-section-header">
+                            <button type="button" class="code-dbg-section-toggle" data-dbg-section="breakpoints" aria-expanded="true">
+                                <span class="tree-caret" aria-hidden="true">▾</span>
+                                <span>Breakpoints</span>
+                            </button>
+                            <div class="code-dbg-section-actions">
+                                <button id="code-wb-debug-mute-bps-btn" class="btn-mini" type="button" aria-pressed="false" title="Temporarily mute or unmute all breakpoints without removing them">Mute All</button>
+                                <button id="code-wb-debug-clear-bps-btn" class="btn-mini" type="button" title="Remove all breakpoints">Clear All</button>
+                            </div>
+                        </div>
+                        <div class="code-dbg-section-content">
+                            <label class="code-dbg-exception-opt" title="Pause when a plugin throws an uncaught exception (workspace exceptions in JS)">
+                                <input id="code-wb-debug-break-exceptions" type="checkbox">
+                                <span>Break on uncaught exceptions</span>
+                            </label>
+                            <div id="code-wb-debug-bps-muted-notice" class="code-dbg-muted-notice hidden">All breakpoints are muted.</div>
+                            <div id="code-wb-debug-breakpoints" class="code-dbg-section-body"></div>
+                        </div>
+                    </section>
+                </div>
+            </aside>
         </div>
     </div>
 </div>
@@ -4003,6 +4069,16 @@
             </div>
         </div>
     </div>
+</div>
+
+<!-- Compact Floating Debug Mini-Bar (shown outside Code Workbench when a debug session is active) -->
+<div id="debug-floating-bar" class="debug-floating-bar hidden" role="region" aria-label="Active debug session">
+    <span id="dbg-mini-status" class="dbg-mini-status">DBG</span>
+    <button id="dbg-mini-continue-btn" class="btn-mini hidden" type="button" title="Continue">▶ Continue</button>
+    <button id="dbg-mini-step-over-btn" class="btn-mini hidden" type="button" title="Step Over">↷ Over</button>
+    <button id="dbg-mini-mute-btn" class="btn-mini" type="button" aria-pressed="false" title="Mute or unmute all breakpoints">Mute BPs</button>
+    <button id="dbg-mini-open-btn" class="btn btn-primary btn-compact" type="button" title="Open Debugging Panel in Code Workbench">Debugger</button>
+    <button id="dbg-mini-stop-btn" class="btn-danger-mini" type="button" title="Stop live debugger">Stop</button>
 </div>
 
 <script type="module" src="app.js"></script>

@@ -1801,6 +1801,12 @@ export function wireSidebarEvents() {
     if (els.openCodeWorkbenchBtn) {
         els.openCodeWorkbenchBtn.addEventListener("click", () => appActions.openCodeWorkbench?.({}));
     }
+    if (els.openCodeDebugBtn) {
+        els.openCodeDebugBtn.addEventListener("click", () => appActions.openCodeDebugger?.());
+    }
+    if (els.codeDebugPill) {
+        els.codeDebugPill.addEventListener("click", () => appActions.openCodeDebugger?.());
+    }
     if (els.openCodeIdeBtn) {
         els.openCodeIdeBtn.addEventListener("click", () => appActions.openIdeForWorkspace?.("reveal"));
     }

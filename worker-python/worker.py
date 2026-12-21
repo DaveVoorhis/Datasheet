@@ -696,6 +696,8 @@ class WorkerDebugger:
         self.step_thread_id: Optional[int] = None
         self.step_frame: Any = None
         self.step_depth = 0
+        self.break_on_uncaught_exceptions = False
+        self.run_to_cursor_target: Optional[Tuple[str, int, Optional[int]]] = None
         self._trace_tls = threading.local()
         self._orig_stdout: Any = None
         self._stdout_tee: Optional[_DebugStdoutTee] = None
@@ -735,6 +737,7 @@ class WorkerDebugger:
             self.step_mode = "run"
             self.step_frame = None
             self.step_thread_id = None
+            self.run_to_cursor_target = None
             for pstate in self.paused_threads.values():
                 pstate["action"] = "continue"
             self.cond.notify_all()
@@ -810,7 +813,19 @@ class WorkerDebugger:
                     return {"events": [], "lastSeq": self.event_seq, "enabled": self.enabled}
                 self.cond.wait(timeout=remaining)
 
-    def send_command(self, action: str, thread_id: Optional[int] = None) -> Dict[str, Any]:
+    def set_options(self, break_on_uncaught: Optional[bool] = None) -> Dict[str, Any]:
+        with self.lock:
+            if break_on_uncaught is not None:
+                self.break_on_uncaught_exceptions = bool(break_on_uncaught)
+            return {"ok": True, "breakOnUncaughtExceptions": self.break_on_uncaught_exceptions}
+
+    def send_command(
+        self,
+        action: str,
+        thread_id: Optional[int] = None,
+        file: Optional[str] = None,
+        line: Optional[int] = None,
+    ) -> Dict[str, Any]:
         act = str(action or "continue").strip()
         with self.lock:
             if act == "pause":
@@ -823,6 +838,15 @@ class WorkerDebugger:
                 target = next(iter(self.paused_threads.values()))
             if target is None:
                 return {"ok": False, "error": "No paused Python thread"}
+            if act == "runToCursor":
+                ws_file = _normalize_py_ws_path(str(file or ""))
+                try:
+                    line_num = int(line or 0)
+                except (TypeError, ValueError):
+                    line_num = 0
+                if not ws_file or line_num <= 0:
+                    return {"ok": False, "error": "Valid file and line are required for runToCursor"}
+                target["runToCursor"] = (ws_file, line_num)
             target["action"] = act
             self.cond.notify_all()
             return {"ok": True, "action": act, "threadId": target["threadId"]}
@@ -999,6 +1023,7 @@ class WorkerDebugger:
             top_vars = self._collect_frame_locals(pstate, frame)
             self.paused_threads[tid] = pstate
             self.pause_requested = False
+            self.run_to_cursor_target = None
             payload: Dict[str, Any] = {
                 "reason": reason,
                 "threadId": tid,
@@ -1034,11 +1059,20 @@ class WorkerDebugger:
                 self.step_thread_id = tid
                 self.step_frame = frame
                 self.step_depth = depth
+                self.run_to_cursor_target = None
+            elif action == "runToCursor" and pstate.get("runToCursor"):
+                rtc_file, rtc_line = pstate["runToCursor"]
+                self.step_mode = "run"
+                self.step_thread_id = None
+                self.step_frame = None
+                self.step_depth = 0
+                self.run_to_cursor_target = (rtc_file, rtc_line, tid)
             else:
                 self.step_mode = "run"
                 self.step_thread_id = None
                 self.step_frame = None
                 self.step_depth = 0
+                self.run_to_cursor_target = None
             self._emit_locked("RESUMED", {"threadId": tid, "action": action})
 
     def run_traced(self, fn: Callable[[], Any]) -> Any:
@@ -1057,6 +1091,7 @@ class WorkerDebugger:
                 if (
                     dbg.step_mode != "run"
                     or dbg.pause_requested
+                    or dbg.run_to_cursor_target is not None
                     or ws_file in dbg.bp_files
                 ):
                     return trace_fn
@@ -1091,6 +1126,16 @@ class WorkerDebugger:
                 if dbg.pause_requested:
                     dbg._pause_at(frame, ws_file, "pause", None)
                     return trace_fn
+                rtc = dbg.run_to_cursor_target
+                if (
+                    rtc is not None
+                    and rtc[0] == ws_file
+                    and rtc[1] == int(frame.f_lineno)
+                    and (rtc[2] is None or rtc[2] == tid)
+                ):
+                    dbg.run_to_cursor_target = None
+                    dbg._pause_at(frame, ws_file, "step", None)
+                    return trace_fn
                 if dbg.step_mode != "run" and (dbg.step_thread_id is None or dbg.step_thread_id == tid):
                     depth = dbg._frame_depth(frame)
                     if dbg.step_mode == "step_into":
@@ -1116,6 +1161,27 @@ class WorkerDebugger:
         sys.settrace(trace_fn)
         try:
             return fn()
+        except Exception as exc:
+            sys.settrace(prev_trace)
+            if self.enabled and self.break_on_uncaught_exceptions:
+                tb = exc.__traceback__
+                deepest_frame = None
+                deepest_ws = None
+                while tb is not None:
+                    ws = self.resolve_ws_file(tb.tb_frame.f_code.co_filename)
+                    if ws is not None:
+                        deepest_frame = tb.tb_frame
+                        deepest_ws = ws
+                    tb = tb.tb_next
+                if deepest_frame is not None and deepest_ws is not None:
+                    self.emit_console(
+                        "error",
+                        f"Uncaught {type(exc).__name__}: {exc}",
+                        deepest_ws,
+                        int(deepest_frame.f_lineno),
+                    )
+                    self._pause_at(deepest_frame, deepest_ws, "exception", None)
+            raise
         finally:
             sys.settrace(prev_trace)
             if self._stdout_tee is not None:
@@ -1255,9 +1321,21 @@ def make_handler(state: WorkerState):
                     bps = body.get("breakpoints") if isinstance(body, dict) else []
                     self._send_json(200, {"breakpoints": state.debugger.set_breakpoints(bps if isinstance(bps, list) else [])})
                     return
+                if path == "/_debug/options":
+                    opt = body.get("breakOnUncaughtExceptions") if isinstance(body, dict) else None
+                    self._send_json(200, state.debugger.set_options(opt))
+                    return
                 if path == "/_debug/command":
                     tid = body.get("threadId")
-                    self._send_json(200, state.debugger.send_command(str(body.get("action") or "continue"), int(tid) if tid is not None else None))
+                    self._send_json(
+                        200,
+                        state.debugger.send_command(
+                            str(body.get("action") or "continue"),
+                            int(tid) if tid is not None else None,
+                            file=body.get("file"),
+                            line=body.get("line"),
+                        ),
+                    )
                     return
                 if path == "/_debug/variables":
                     frame_id = body.get("frameId")

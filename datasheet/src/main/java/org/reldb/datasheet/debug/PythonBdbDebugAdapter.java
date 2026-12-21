@@ -43,6 +43,7 @@ public class PythonBdbDebugAdapter implements LanguageDebugAdapter {
     private volatile Thread pollerThread;
     private volatile DebugModels.DebugPausedState pausedState;
     private volatile List<DebugModels.DebugBreakpoint> currentBreakpoints = List.of();
+    private volatile boolean breakOnUncaughtExceptions = false;
 
     public PythonBdbDebugAdapter(
             CodeWorkspaceManager codeWorkspaceManager,
@@ -78,6 +79,9 @@ public class PythonBdbDebugAdapter implements LanguageDebugAdapter {
 
         JsonNode enableResp = postJson("/_debug/enable", Map.of());
         lastSeq.set(enableResp.path("eventSeq").asLong(0));
+        if (breakOnUncaughtExceptions) {
+            postJson("/_debug/options", Map.of("breakOnUncaughtExceptions", true));
+        }
         containerExecutor.pushLiveWorkspaceBundleToWorker(workerBaseUrl, "python");
 
         stopLatch = new CountDownLatch(1);
@@ -190,6 +194,35 @@ public class PythonBdbDebugAdapter implements LanguageDebugAdapter {
             }
         }
         postJson("/_debug/command", body);
+    }
+
+    @Override
+    public void runToCursor(String file, int line, String threadId) throws Exception {
+        if (!running.get()) {
+            throw new IllegalStateException("Python debug session is not running");
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("action", "runToCursor");
+        body.put("file", file);
+        body.put("line", line);
+        if (threadId != null && !threadId.isBlank()) {
+            try {
+                body.put("threadId", Long.parseLong(threadId));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        JsonNode resp = postJson("/_debug/command", body);
+        if (!resp.path("ok").asBoolean(true)) {
+            throw new IllegalStateException(resp.path("error").asText("Python runToCursor failed"));
+        }
+    }
+
+    @Override
+    public void setBreakOnUncaughtExceptions(boolean enabled) throws Exception {
+        this.breakOnUncaughtExceptions = enabled;
+        if (running.get() && workerBaseUrl != null) {
+            postJson("/_debug/options", Map.of("breakOnUncaughtExceptions", enabled));
+        }
     }
 
     @Override

@@ -9,6 +9,7 @@ import com.sun.jdi.Location;
 import com.sun.jdi.ObjectReference;
 import com.sun.jdi.ReferenceType;
 import com.sun.jdi.StackFrame;
+import com.sun.jdi.StringReference;
 import com.sun.jdi.ThreadReference;
 import com.sun.jdi.VMDisconnectedException;
 import com.sun.jdi.Value;
@@ -20,6 +21,7 @@ import com.sun.jdi.event.ClassPrepareEvent;
 import com.sun.jdi.event.Event;
 import com.sun.jdi.event.EventQueue;
 import com.sun.jdi.event.EventSet;
+import com.sun.jdi.event.ExceptionEvent;
 import com.sun.jdi.event.StepEvent;
 import com.sun.jdi.event.VMDeathEvent;
 import com.sun.jdi.event.VMDisconnectEvent;
@@ -27,6 +29,7 @@ import com.sun.jdi.request.BreakpointRequest;
 import com.sun.jdi.request.ClassPrepareRequest;
 import com.sun.jdi.request.EventRequest;
 import com.sun.jdi.request.EventRequestManager;
+import com.sun.jdi.request.ExceptionRequest;
 import com.sun.jdi.request.StepRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.code.CodeWorkspaceManager;
@@ -72,6 +75,7 @@ public class JavaJdiDebugAdapter implements LanguageDebugAdapter {
     private volatile DebugModels.DebugPausedState pausedState;
 
     private final List<BreakpointRequest> activeBpRequests = new ArrayList<>();
+    private final List<BreakpointRequest> tempBpRequests = new ArrayList<>();
     private final Map<String, DebugModels.DebugBreakpoint> modelIdToBp = new ConcurrentHashMap<>();
     private final Map<BreakpointRequest, DebugModels.DebugBreakpoint> reqToBp = new ConcurrentHashMap<>();
     private final Set<String> preparedPackagePatterns = ConcurrentHashMap.newKeySet();
@@ -79,6 +83,8 @@ public class JavaJdiDebugAdapter implements LanguageDebugAdapter {
     private final Map<String, Integer> frameIdToIndex = new ConcurrentHashMap<>();
     private final Map<Long, ObjectReference> varRefToObject = new ConcurrentHashMap<>();
     private final AtomicLong nextVarRef = new AtomicLong(1);
+    private volatile boolean breakOnUncaughtExceptions = false;
+    private volatile ExceptionRequest activeExceptionRequest = null;
 
     public JavaJdiDebugAdapter(
             CodeWorkspaceManager codeWorkspaceManager,
@@ -121,6 +127,9 @@ public class JavaJdiDebugAdapter implements LanguageDebugAdapter {
         running.set(true);
 
         registerClassPrepareRequests(attached);
+        synchronized (lock) {
+            syncExceptionRequestLocked(attached);
+        }
         compositeExecutor.setJavaDebugWorkerUrl(worker.baseUrl());
         startEventLoop(attached);
 
@@ -146,6 +155,7 @@ public class JavaJdiDebugAdapter implements LanguageDebugAdapter {
                 erm.deleteAllBreakpoints();
                 erm.deleteEventRequests(new ArrayList<>(erm.classPrepareRequests()));
                 erm.deleteEventRequests(new ArrayList<>(erm.stepRequests()));
+                erm.deleteEventRequests(new ArrayList<>(erm.exceptionRequests()));
             } catch (Exception ignored) {
             }
             try {
@@ -164,6 +174,8 @@ public class JavaJdiDebugAdapter implements LanguageDebugAdapter {
         }
         synchronized (lock) {
             activeBpRequests.clear();
+            tempBpRequests.clear();
+            activeExceptionRequest = null;
             reqToBp.clear();
             preparedPackagePatterns.clear();
         }
@@ -281,6 +293,7 @@ public class JavaJdiDebugAdapter implements LanguageDebugAdapter {
                 erm.deleteEventRequest(existing);
             }
         }
+        clearTempBreakpoints();
         switch (act) {
             case "continue" -> {
             }
@@ -316,6 +329,104 @@ public class JavaJdiDebugAdapter implements LanguageDebugAdapter {
         clearPauseState();
         thread.resume();
         listener.onResumed("java");
+    }
+
+    @Override
+    public void runToCursor(String file, int line, String threadId) {
+        ThreadReference thread = this.pausedThread;
+        VirtualMachine currentVm = this.vm;
+        if (!running.get() || currentVm == null || thread == null) {
+            throw new IllegalStateException("No paused Java thread to run to cursor");
+        }
+        EventRequestManager erm = currentVm.eventRequestManager();
+        for (StepRequest existing : new ArrayList<>(erm.stepRequests())) {
+            if (existing.thread().equals(thread)) {
+                erm.deleteEventRequest(existing);
+            }
+        }
+        clearTempBreakpoints();
+        synchronized (lock) {
+            List<ReferenceType> allClasses = currentVm.allClasses();
+            for (ReferenceType rt : allClasses) {
+                if (!matchesBreakpointFile(rt, file)) {
+                    continue;
+                }
+                try {
+                    List<Location> locs = rt.locationsOfLine(line);
+                    if (locs == null || locs.isEmpty()) {
+                        continue;
+                    }
+                    BreakpointRequest req = erm.createBreakpointRequest(locs.getFirst());
+                    req.setSuspendPolicy(EventRequest.SUSPEND_EVENT_THREAD);
+                    req.addThreadFilter(thread);
+                    req.enable();
+                    tempBpRequests.add(req);
+                } catch (AbsentInformationException ignored) {
+                } catch (Exception e) {
+                    log.debug("Unable to set Java run-to-cursor breakpoint {}:{} on {}: {}",
+                            file, line, rt.name(), e.getMessage());
+                }
+            }
+            if (tempBpRequests.isEmpty()) {
+                throw new IllegalArgumentException("No executable code found at " + file + ":" + line);
+            }
+        }
+        clearPauseState();
+        thread.resume();
+        listener.onResumed("java");
+    }
+
+    @Override
+    public void setBreakOnUncaughtExceptions(boolean enabled) {
+        this.breakOnUncaughtExceptions = enabled;
+        synchronized (lock) {
+            syncExceptionRequestLocked(this.vm);
+        }
+    }
+
+    private void syncExceptionRequestLocked(VirtualMachine currentVm) {
+        if (activeExceptionRequest != null && currentVm != null) {
+            try {
+                currentVm.eventRequestManager().deleteEventRequest(activeExceptionRequest);
+            } catch (Exception ignored) {
+            }
+        }
+        activeExceptionRequest = null;
+        if (breakOnUncaughtExceptions && running.get() && currentVm != null) {
+            try {
+                ExceptionRequest er = currentVm.eventRequestManager().createExceptionRequest(null, true, true);
+                er.setSuspendPolicy(EventRequest.SUSPEND_EVENT_THREAD);
+                er.enable();
+                activeExceptionRequest = er;
+            } catch (Exception e) {
+                log.debug("Failed enabling Java exception request: {}", e.getMessage());
+            }
+        }
+    }
+
+    private void clearTempBreakpoints() {
+        VirtualMachine currentVm = this.vm;
+        synchronized (lock) {
+            if (tempBpRequests.isEmpty()) {
+                return;
+            }
+            EventRequestManager erm = currentVm != null ? currentVm.eventRequestManager() : null;
+            for (BreakpointRequest req : tempBpRequests) {
+                if (erm != null) {
+                    try {
+                        erm.deleteEventRequest(req);
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+            tempBpRequests.clear();
+        }
+    }
+
+    private boolean isTempBreakpoint(BreakpointRequest req) {
+        synchronized (lock) {
+            return tempBpRequests.contains(req);
+        }
     }
 
     @Override
@@ -407,25 +518,37 @@ public class JavaJdiDebugAdapter implements LanguageDebugAdapter {
                                 continue;
                             }
                             boolean keepSuspended = false;
-                            for (Event event : eventSet) {
-                                if (event instanceof VMDisconnectEvent || event instanceof VMDeathEvent) {
-                                    if (running.compareAndSet(true, false)) {
-                                        compositeExecutor.setJavaDebugWorkerUrl(null);
-                                        clearPauseState();
-                                        listener.onSessionStopped("java", "Java debug worker exited");
+                            try {
+                                for (Event event : eventSet) {
+                                    if (event instanceof VMDisconnectEvent || event instanceof VMDeathEvent) {
+                                        if (running.compareAndSet(true, false)) {
+                                            compositeExecutor.setJavaDebugWorkerUrl(null);
+                                            clearPauseState();
+                                            listener.onSessionStopped("java", "Java debug worker exited");
+                                        }
+                                        return;
                                     }
-                                    return;
+                                    if (event instanceof ClassPrepareEvent cpe) {
+                                        handleClassPrepare(currentVm.eventRequestManager(), cpe);
+                                    } else if (event instanceof BreakpointEvent bpe) {
+                                        keepSuspended |= handleBreakpointEvent(bpe);
+                                    } else if (event instanceof StepEvent se) {
+                                        keepSuspended |= handleStepEvent(currentVm.eventRequestManager(), se);
+                                    } else if (event instanceof ExceptionEvent ee) {
+                                        keepSuspended |= handleExceptionEvent(ee);
+                                    }
                                 }
-                                if (event instanceof ClassPrepareEvent cpe) {
-                                    handleClassPrepare(currentVm.eventRequestManager(), cpe);
-                                } else if (event instanceof BreakpointEvent bpe) {
-                                    keepSuspended |= handleBreakpointEvent(bpe);
-                                } else if (event instanceof StepEvent se) {
-                                    keepSuspended |= handleStepEvent(currentVm.eventRequestManager(), se);
+                            } catch (VMDisconnectedException e) {
+                                throw e;
+                            } catch (Exception e) {
+                                log.warn("JDI event handling error: {}", e.getMessage(), e);
+                            } finally {
+                                if (!keepSuspended) {
+                                    try {
+                                        eventSet.resume();
+                                    } catch (Exception ignored) {
+                                    }
                                 }
-                            }
-                            if (!keepSuspended) {
-                                eventSet.resume();
                             }
                         } catch (VMDisconnectedException e) {
                             if (running.compareAndSet(true, false)) {
@@ -491,32 +614,38 @@ public class JavaJdiDebugAdapter implements LanguageDebugAdapter {
         if (evaluatingThreadIds.contains(thread.uniqueID())) {
             return false;
         }
+        if (bpe.request() instanceof BreakpointRequest bpr && isTempBreakpoint(bpr)) {
+            clearTempBreakpoints();
+            pauseOnThread(thread, "step", null);
+            return true;
+        }
         DebugModels.DebugBreakpoint bp = (bpe.request() instanceof BreakpointRequest bpr) ? reqToBp.get(bpr) : null;
-        if (bp != null) {
-            evaluatingThreadIds.add(thread.uniqueID());
-            try {
-                if (bp.condition() != null && !bp.condition().isBlank()) {
-                    Value condVal = JavaJdiExpressionEvaluator.evaluate(thread, 0, bp.condition());
-                    if (!JavaJdiExpressionEvaluator.isTruthy(thread, condVal)) {
-                        return false;
-                    }
-                }
-                if (bp.logMessage() != null && !bp.logMessage().isBlank()) {
-                    String rendered = JavaJdiExpressionEvaluator.interpolateLogpoint(thread, 0, bp.logMessage());
-                    listener.onConsole(new DebugModels.DebugConsoleEvent(
-                            "java", "logpoint", rendered, bp.file(), bp.line(), System.currentTimeMillis()));
+        if (bp == null) {
+            return false;
+        }
+        evaluatingThreadIds.add(thread.uniqueID());
+        try {
+            if (bp.condition() != null && !bp.condition().isBlank()) {
+                Value condVal = JavaJdiExpressionEvaluator.evaluate(thread, 0, bp.condition());
+                if (!JavaJdiExpressionEvaluator.isTruthy(thread, condVal)) {
                     return false;
                 }
-            } catch (Exception e) {
-                listener.onConsole(new DebugModels.DebugConsoleEvent(
-                        "java", "warn", "Breakpoint condition error: " + e.getMessage(),
-                        bp.file(), bp.line(), System.currentTimeMillis()));
-                return false;
-            } finally {
-                evaluatingThreadIds.remove(thread.uniqueID());
             }
+            if (bp.logMessage() != null && !bp.logMessage().isBlank()) {
+                String rendered = JavaJdiExpressionEvaluator.interpolateLogpoint(thread, 0, bp.logMessage());
+                listener.onConsole(new DebugModels.DebugConsoleEvent(
+                        "java", "logpoint", rendered, bp.file(), bp.line(), System.currentTimeMillis()));
+                return false;
+            }
+        } catch (Exception e) {
+            listener.onConsole(new DebugModels.DebugConsoleEvent(
+                    "java", "warn", "Breakpoint condition error: " + e.getMessage(),
+                    bp.file(), bp.line(), System.currentTimeMillis()));
+            return false;
+        } finally {
+            evaluatingThreadIds.remove(thread.uniqueID());
         }
-        pauseOnThread(thread, "breakpoint", bp != null ? bp.id() : null);
+        pauseOnThread(thread, "breakpoint", bp.id());
         return true;
     }
 
@@ -534,7 +663,53 @@ public class JavaJdiDebugAdapter implements LanguageDebugAdapter {
         return true;
     }
 
+    private boolean handleExceptionEvent(ExceptionEvent ee) {
+        ThreadReference thread = ee.thread();
+        if (evaluatingThreadIds.contains(thread.uniqueID())) {
+            return false;
+        }
+        try {
+            Location catchLoc = ee.catchLocation();
+            if (catchLoc != null) {
+                String catchCls = catchLoc.declaringType().name();
+                if (!catchCls.startsWith("org.reldb.datasheet.worker.")) {
+                    return false;
+                }
+            }
+            String topWsFile = null;
+            int topLine = 1;
+            for (StackFrame sf : thread.frames()) {
+                String wsFile = locationToWorkspaceFile(sf.location());
+                if (wsFile != null) {
+                    topWsFile = wsFile;
+                    topLine = Math.max(1, sf.location().lineNumber());
+                    break;
+                }
+            }
+            if (topWsFile == null) {
+                return false;
+            }
+            ObjectReference exObj = ee.exception();
+            String exSummary = exObj.referenceType().name();
+            Field msgField = exObj.referenceType().fieldByName("detailMessage");
+            if (msgField != null) {
+                Value msgVal = exObj.getValue(msgField);
+                if (msgVal instanceof StringReference sr && sr.value() != null && !sr.value().isBlank()) {
+                    exSummary = exSummary + ": " + sr.value();
+                }
+            }
+            listener.onConsole(new DebugModels.DebugConsoleEvent(
+                    "java", "error", "Uncaught " + exSummary, topWsFile, topLine, System.currentTimeMillis()));
+            pauseOnThread(thread, "exception", null);
+            return true;
+        } catch (Exception e) {
+            log.debug("Failed inspecting Java exception event: {}", e.getMessage());
+            return false;
+        }
+    }
+
     private void pauseOnThread(ThreadReference thread, String reason, String hitBpId) {
+        clearTempBreakpoints();
         clearPauseState();
         this.pausedThread = thread;
         List<DebugModels.DebugStackFrame> frames = new ArrayList<>();

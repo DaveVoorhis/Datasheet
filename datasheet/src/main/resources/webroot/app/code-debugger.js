@@ -7,7 +7,17 @@ import { escapeHtml, formatApiErrorMessage, showBanner } from "./utils.js";
 
 const WATCH_STORAGE_KEY = "datasheet.debugWatches";
 const AUTO_OPEN_KEY = "datasheet.debugAutoOpen";
+const DEBUG_PANEL_WIDTH_KEY = "datasheet.codeDebugPanelWidth";
+const DEBUG_PANEL_DEFAULT_WIDTH = 340;
+const DEBUG_PANEL_MIN_WIDTH = 260;
+const DEBUG_PANEL_MAX_WIDTH = 560;
 const MAX_CONSOLE_ENTRIES = 500;
+
+function readDebugPanelWidth() {
+    const raw = Number(readStorage(DEBUG_PANEL_WIDTH_KEY, String(DEBUG_PANEL_DEFAULT_WIDTH)));
+    if (!Number.isFinite(raw) || raw <= 0) return DEBUG_PANEL_DEFAULT_WIDTH;
+    return Math.max(DEBUG_PANEL_MIN_WIDTH, Math.min(DEBUG_PANEL_MAX_WIDTH, Math.round(raw)));
+}
 
 const dbgState = {
     supported: true,
@@ -16,6 +26,8 @@ const dbgState = {
     activeRuntimes: [],
     paused: false,
     pausedState: null,
+    breakpointsMuted: false,
+    breakOnUncaughtExceptions: false,
     selectedFrameId: null,
     selectedFrameIndex: 0,
     frameVariables: [],
@@ -26,9 +38,11 @@ const dbgState = {
     consoleEntries: [],
     watches: loadWatches(),
     watchResults: new Map(), // expr -> { ok, value, type, error }
-    drawerTab: "problems", // "problems" | "debugger" | "console"
+    drawerTab: "problems", // "problems" | "console"
     drawerOpen: true,
-    debugBarVisible: false,
+    panelOpen: false,
+    panelWidth: readDebugPanelWidth(),
+    collapsedSections: new Set(),
     runnerBarVisible: false,
     runnerInfo: null, // { pluginName, kind, language, filePath, samplePayload, lastLivePayload }
     autoOpenOnPause: readStorage(AUTO_OPEN_KEY, "true") !== "false",
@@ -149,13 +163,15 @@ function applyStatusSnapshot(st) {
     dbgState.activeRuntimes = Array.isArray(st.activeRuntimes) ? st.activeRuntimes : [];
     dbgState.paused = Boolean(st.paused);
     dbgState.pausedState = st.pausedState || null;
+    dbgState.breakpointsMuted = Boolean(st.breakpointsMuted);
+    dbgState.breakOnUncaughtExceptions = Boolean(st.breakOnUncaughtExceptions);
     dbgState.breakpoints = Array.isArray(st.breakpoints) ? st.breakpoints : [];
     dbgState.runtimeErrors = (st.runtimeErrors && typeof st.runtimeErrors === "object") ? st.runtimeErrors : {};
     if (dbgState.paused && dbgState.pausedState) {
         dbgState.selectedFrameId = dbgState.pausedState.frames?.[0]?.frameId || null;
         dbgState.selectedFrameIndex = 0;
         dbgState.frameVariables = Array.isArray(dbgState.pausedState.variables) ? dbgState.pausedState.variables : [];
-        dbgState.debugBarVisible = true;
+        dbgState.panelOpen = true;
     } else if (!dbgState.paused) {
         dbgState.selectedFrameId = null;
         dbgState.selectedFrameIndex = 0;
@@ -165,7 +181,6 @@ function applyStatusSnapshot(st) {
         dbgState.watchResults.clear();
     }
     if (dbgState.active) {
-        dbgState.debugBarVisible = true;
         ensureDebugWebSocket();
     }
     renderAllDebugUi();
@@ -239,14 +254,12 @@ async function handlePausedEvent(ps) {
     dbgState.paused = true;
     dbgState.active = true;
     dbgState.pausedState = ps;
-    dbgState.debugBarVisible = true;
+    dbgState.panelOpen = true;
     dbgState.selectedFrameId = ps.frames?.[0]?.frameId || null;
     dbgState.selectedFrameIndex = 0;
     dbgState.frameVariables = Array.isArray(ps.variables) ? ps.variables : [];
     dbgState.varChildrenCache.clear();
     dbgState.expandedVarKeys.clear();
-    dbgState.drawerTab = "debugger";
-    dbgState.drawerOpen = true;
 
     const wbOpen = dbgState.isWorkbenchOpenFn ? dbgState.isWorkbenchOpenFn() : false;
     if (!wbOpen && dbgState.autoOpenOnPause && dbgState.openFileFn) {
@@ -254,7 +267,8 @@ async function handlePausedEvent(ps) {
         await appActions.openCodeWorkbench?.({
             filePath: ps.file,
             line: ps.line || 1,
-            column: ps.column || 1
+            column: ps.column || 1,
+            openDebug: true
         });
     } else if (wbOpen && dbgState.openFileFn) {
         const curPath = normalizeWsPath(getCurrentPath());
@@ -292,6 +306,48 @@ export function openProblemsTabInDrawer() {
     renderDrawerTabs();
 }
 
+export function openDebugPanel() {
+    dbgState.panelOpen = true;
+    renderDebugPanel();
+}
+
+export async function openCodeDebugger() {
+    const wbOpen = dbgState.isWorkbenchOpenFn ? dbgState.isWorkbenchOpenFn() : false;
+    if (!wbOpen) {
+        dbgState.returnPanelEl = getWorkspacePanels().find(p => p && p !== els.codeWorkbenchPanel && !p.classList.contains("hidden")) || null;
+    }
+    dbgState.panelOpen = true;
+    await appActions.openCodeWorkbench?.({
+        openDebug: true,
+        ...(dbgState.paused && dbgState.pausedState?.file ? {
+            filePath: dbgState.pausedState.file,
+            line: dbgState.pausedState.line || 1,
+            column: dbgState.pausedState.column || 1
+        } : {})
+    });
+    renderAllDebugUi();
+}
+
+function getDebugPanelMaxWidth() {
+    return Math.max(DEBUG_PANEL_MIN_WIDTH, Math.min(DEBUG_PANEL_MAX_WIDTH, Math.round((window.innerWidth || 1280) * 0.45)));
+}
+
+function applyDebugPanelWidth(widthPx, { persist = false } = {}) {
+    const maxW = getDebugPanelMaxWidth();
+    const clamped = Math.max(DEBUG_PANEL_MIN_WIDTH, Math.min(maxW, Math.round(Number(widthPx) || DEBUG_PANEL_DEFAULT_WIDTH)));
+    dbgState.panelWidth = clamped;
+    if (els.codeWbBody) {
+        els.codeWbBody.style.setProperty("--code-wb-debug-width", `${clamped}px`);
+    }
+    if (els.codeWbDebugResizer) {
+        els.codeWbDebugResizer.setAttribute("aria-valuemax", String(maxW));
+        els.codeWbDebugResizer.setAttribute("aria-valuenow", String(clamped));
+    }
+    if (persist) {
+        writeStorage(DEBUG_PANEL_WIDTH_KEY, String(clamped));
+    }
+}
+
 export function syncEditorDebugDecorations(cm, filePath) {
     if (!cm || typeof cm.setBreakpoints !== "function") return;
     const norm = normalizeWsPath(filePath);
@@ -317,6 +373,9 @@ export function syncEditorDebugDecorations(cm, filePath) {
 }
 
 export function syncRunnerAvailability(filePath, component) {
+    if (els.codeWbDebugRunToCursorBtn) {
+        els.codeWbDebugRunToCursorBtn.disabled = !canRunToCursor();
+    }
     if (!els.codeWbRunnerToggleBtn) return;
     const canDebug = Boolean(filePath && isDebuggableFile(filePath));
     els.codeWbRunnerToggleBtn.classList.toggle("hidden", !canDebug);
@@ -577,6 +636,9 @@ export async function startDebugging(explicitRuntimes = null) {
         showBanner("error", `Failed starting debugger: ${formatApiErrorMessage(res.data, res.status)}`);
         return false;
     }
+    if (res.data?.active) {
+        dbgState.panelOpen = true;
+    }
     applyStatusSnapshot(res.data);
     const errs = Object.entries(res.data?.runtimeErrors || {});
     if (errs.length > 0) {
@@ -597,7 +659,73 @@ export async function stopDebugging(runtime = "all") {
     if (res.ok && res.data) {
         applyStatusSnapshot(res.data);
     }
-    showBanner("ok", "Live debugger stopped.");
+    showBanner("ok", runtime && runtime !== "all" ? `Stopped ${runtime} debugger.` : "Live debugger stopped.");
+}
+
+export async function restartDebugging(runtime = "all") {
+    ensureDebugWebSocket();
+    const res = await apiJson("/api/v1/code/debug/restart", {
+        method: "POST",
+        body: JSON.stringify({ runtime }),
+        isMutation: true,
+        skipDisconnectModal: true
+    });
+    if (!res.ok) {
+        showBanner("error", `Failed restarting debugger: ${formatApiErrorMessage(res.data, res.status)}`);
+        return;
+    }
+    applyStatusSnapshot(res.data);
+    const errs = Object.entries(res.data?.runtimeErrors || {});
+    if (errs.length > 0) {
+        showBanner("warn", `Restarted with warnings: ${errs.map(([k, v]) => `${k}: ${v}`).join("; ")}`);
+    } else {
+        showBanner("ok", runtime && runtime !== "all" ? `Restarted ${runtime} debugger.` : "Live debugger restarted.");
+    }
+}
+
+async function updateDebugOptions(opts) {
+    const res = await apiJson("/api/v1/code/debug/options", {
+        method: "PUT",
+        body: JSON.stringify(opts || {}),
+        isMutation: true,
+        skipDisconnectModal: true
+    });
+    if (!res.ok) {
+        showBanner("error", `Failed updating debug options: ${formatApiErrorMessage(res.data, res.status)}`);
+        renderAllDebugUi();
+        return;
+    }
+    applyStatusSnapshot(res.data);
+}
+
+function canRunToCursor() {
+    if (!dbgState.paused || !dbgState.pausedState) return false;
+    const filePath = normalizeWsPath(getCurrentPath());
+    if (!filePath || !isDebuggableFile(filePath)) return false;
+    return inferLanguage(filePath) === dbgState.pausedState.runtime;
+}
+
+async function runToCursor() {
+    if (!canRunToCursor()) return;
+    const filePath = normalizeWsPath(getCurrentPath());
+    const cur = getCurrentCm()?.getCursor?.();
+    const line = Math.floor(Number(cur?.line) || 0);
+    if (line <= 0) return;
+    const res = await apiJson("/api/v1/code/debug/command", {
+        method: "POST",
+        body: JSON.stringify({
+            action: "runToCursor",
+            runtime: dbgState.pausedState.runtime,
+            threadId: dbgState.pausedState.threadId || null,
+            file: filePath,
+            line
+        }),
+        isMutation: true,
+        skipDisconnectModal: true
+    });
+    if (!res.ok) {
+        showBanner("error", formatApiErrorMessage(res.data, res.status));
+    }
 }
 
 async function sendDebugCommand(action) {
@@ -735,28 +863,146 @@ function renderSidebarDebugPill() {
     els.codeDebugPill.classList.toggle("is-paused", dbgState.paused);
     els.codeDebugPill.textContent = dbgState.paused ? "PAUSED" : "DBG";
     els.codeDebugPill.title = dbgState.paused
-        ? `Paused in ${dbgState.pausedState?.file || ""}:${dbgState.pausedState?.line || ""}`
-        : `Debugging active (${dbgState.activeRuntimes.join(", ")})`;
+        ? `Paused in ${dbgState.pausedState?.file || ""}:${dbgState.pausedState?.line || ""} — click to open Debugging Panel`
+        : `Debugging active (${dbgState.activeRuntimes.join(", ")}) — click to open Debugging Panel`;
 }
 
-function renderDebugBar() {
-    const bar = els.codeWbDebugBar;
+export function syncDebugFloatingBar() {
+    const bar = els.debugFloatingBar;
     if (!bar) return;
-    bar.classList.toggle("hidden", !dbgState.debugBarVisible && !dbgState.active);
+    const wbOpen = dbgState.isWorkbenchOpenFn ? dbgState.isWorkbenchOpenFn() : false;
+    const show = dbgState.active && !wbOpen;
+    bar.classList.toggle("hidden", !show);
+    if (!show) return;
+    bar.classList.toggle("is-paused", dbgState.paused);
+    if (els.dbgMiniStatus) {
+        if (dbgState.paused && dbgState.pausedState) {
+            const base = (dbgState.pausedState.file || "").split("/").pop() || dbgState.pausedState.file;
+            const prefix = dbgState.pausedState.reason === "exception" ? "EXC" : "PAUSED";
+            els.dbgMiniStatus.textContent = `${prefix} · ${base}:${dbgState.pausedState.line}`;
+            els.dbgMiniStatus.className = "dbg-mini-status is-paused";
+        } else {
+            els.dbgMiniStatus.textContent = `DBG · ${dbgState.activeRuntimes.join(", ")}`;
+            els.dbgMiniStatus.className = "dbg-mini-status";
+        }
+    }
+    els.dbgMiniContinueBtn?.classList.toggle("hidden", !dbgState.paused);
+    els.dbgMiniStepOverBtn?.classList.toggle("hidden", !dbgState.paused);
+    if (els.dbgMiniMuteBtn) {
+        els.dbgMiniMuteBtn.textContent = dbgState.breakpointsMuted ? "Unmute BPs" : "Mute BPs";
+        els.dbgMiniMuteBtn.classList.toggle("active", dbgState.breakpointsMuted);
+        els.dbgMiniMuteBtn.setAttribute("aria-pressed", dbgState.breakpointsMuted ? "true" : "false");
+    }
+}
+
+function renderRuntimesAndErrors() {
+    const el = els.codeWbDebugRuntimes;
+    if (!el) return;
+    el.innerHTML = "";
+    const active = dbgState.activeRuntimes || [];
+    const errors = Object.entries(dbgState.runtimeErrors || {});
+    if (active.length === 0 && errors.length === 0) {
+        el.classList.add("hidden");
+        return;
+    }
+    el.classList.remove("hidden");
+    if (active.length > 0) {
+        const chipsWrap = document.createElement("div");
+        chipsWrap.className = "code-dbg-rt-chips";
+        for (const rt of active) {
+            const chip = document.createElement("span");
+            const isPausedRt = dbgState.paused && dbgState.pausedState?.runtime === rt;
+            chip.className = `code-dbg-rt-chip${isPausedRt ? " is-paused" : ""}`;
+            const label = document.createElement("span");
+            label.className = "code-dbg-rt-name";
+            label.textContent = isPausedRt ? `${rt} ⏸` : `${rt} ●`;
+            const restartBtn = document.createElement("button");
+            restartBtn.type = "button";
+            restartBtn.className = "code-dbg-rt-action";
+            restartBtn.textContent = "↻";
+            restartBtn.title = `Restart ${rt} debugger`;
+            restartBtn.setAttribute("aria-label", `Restart ${rt} debugger`);
+            restartBtn.addEventListener("click", () => void restartDebugging(rt));
+            const stopBtn = document.createElement("button");
+            stopBtn.type = "button";
+            stopBtn.className = "code-dbg-rt-action is-stop";
+            stopBtn.textContent = "×";
+            stopBtn.title = `Stop ${rt} debugger`;
+            stopBtn.setAttribute("aria-label", `Stop ${rt} debugger`);
+            stopBtn.addEventListener("click", () => void stopDebugging(rt));
+            chip.append(label, restartBtn, stopBtn);
+            chipsWrap.appendChild(chip);
+        }
+        el.appendChild(chipsWrap);
+    }
+    for (const [rt, msg] of errors) {
+        const errRow = document.createElement("div");
+        errRow.className = "code-dbg-rt-error";
+        const text = document.createElement("span");
+        text.className = "code-dbg-rt-error-msg";
+        text.textContent = `${rt}: ${msg}`;
+        text.title = `${rt}: ${msg}`;
+        const retryBtn = document.createElement("button");
+        retryBtn.type = "button";
+        retryBtn.className = "btn-mini";
+        retryBtn.textContent = "Retry";
+        retryBtn.title = `Retry starting ${rt} debugger`;
+        retryBtn.addEventListener("click", () => void startDebugging([rt]));
+        errRow.append(text, retryBtn);
+        el.appendChild(errRow);
+    }
+}
+
+function renderCollapsedSections() {
+    const panel = els.codeWbDebugPanel;
+    if (!panel) return;
+    panel.querySelectorAll(".code-dbg-section[data-dbg-section]").forEach((sec) => {
+        const key = sec.dataset.dbgSection;
+        const collapsed = dbgState.collapsedSections.has(key);
+        sec.classList.toggle("is-collapsed", collapsed);
+        const btn = sec.querySelector(".code-dbg-section-toggle");
+        if (btn) {
+            btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+            const caret = btn.querySelector(".tree-caret");
+            if (caret) caret.textContent = collapsed ? "▸" : "▾";
+        }
+    });
+}
+
+function renderDebugPanel() {
+    const panel = els.codeWbDebugPanel;
+    if (!panel) return;
+    const isOpen = dbgState.panelOpen;
+    panel.classList.toggle("hidden", !isOpen);
+    els.codeWbDebugResizer?.classList.toggle("hidden", !isOpen);
+    els.codeWbBody?.classList.toggle("has-debug-panel", isOpen);
+    if (isOpen) {
+        applyDebugPanelWidth(dbgState.panelWidth, { persist: false });
+    }
     if (els.codeWbDebugToggleBtn) {
-        els.codeWbDebugToggleBtn.classList.toggle("is-debug-active", dbgState.active);
-        els.codeWbDebugToggleBtn.textContent = dbgState.active ? "Debug ●" : "Debug";
+        els.codeWbDebugToggleBtn.classList.toggle("is-debug-active", dbgState.active || isOpen);
+        els.codeWbDebugToggleBtn.textContent = dbgState.paused ? "Debug ⏸" : (dbgState.active ? "Debug ●" : "Debug");
     }
     if (els.codeWbDebugStartStopBtn) {
         els.codeWbDebugStartStopBtn.textContent = dbgState.active ? "Stop" : "Start Debug";
         els.codeWbDebugStartStopBtn.className = dbgState.active ? "btn-danger-mini" : "btn btn-primary btn-compact";
     }
+    if (els.codeWbDebugRestartBtn) els.codeWbDebugRestartBtn.disabled = !dbgState.active;
     if (els.codeWbDebugContinueBtn) els.codeWbDebugContinueBtn.disabled = !dbgState.paused;
     if (els.codeWbDebugStepOverBtn) els.codeWbDebugStepOverBtn.disabled = !dbgState.paused;
     if (els.codeWbDebugStepIntoBtn) els.codeWbDebugStepIntoBtn.disabled = !dbgState.paused;
     if (els.codeWbDebugStepOutBtn) els.codeWbDebugStepOutBtn.disabled = !dbgState.paused;
+    if (els.codeWbDebugRunToCursorBtn) els.codeWbDebugRunToCursorBtn.disabled = !canRunToCursor();
     if (els.codeWbDebugPauseBtn) els.codeWbDebugPauseBtn.disabled = !dbgState.active || dbgState.paused;
     if (els.codeWbDebugAutoOpen) els.codeWbDebugAutoOpen.checked = dbgState.autoOpenOnPause;
+    if (els.codeWbDebugBreakExceptions) els.codeWbDebugBreakExceptions.checked = dbgState.breakOnUncaughtExceptions;
+    if (els.codeWbDebugMuteBpsBtn) {
+        els.codeWbDebugMuteBpsBtn.textContent = dbgState.breakpointsMuted ? "Unmute All" : "Mute All";
+        els.codeWbDebugMuteBpsBtn.classList.toggle("active", dbgState.breakpointsMuted);
+        els.codeWbDebugMuteBpsBtn.setAttribute("aria-pressed", dbgState.breakpointsMuted ? "true" : "false");
+    }
+    els.codeWbDebugBpsMutedNotice?.classList.toggle("hidden", !dbgState.breakpointsMuted);
+    els.codeWbEditorHost?.classList.toggle("is-bps-muted", dbgState.breakpointsMuted);
     if (els.codeWbDebugReturnBtn) {
         els.codeWbDebugReturnBtn.classList.toggle("hidden", !dbgState.returnPanelEl);
     }
@@ -766,7 +1012,8 @@ function renderDebugBar() {
             els.codeWbDebugStatus.className = "code-wb-debug-status is-error";
         } else if (dbgState.paused && dbgState.pausedState) {
             const base = (dbgState.pausedState.file || "").split("/").pop() || dbgState.pausedState.file;
-            els.codeWbDebugStatus.textContent = `Paused (${dbgState.pausedState.runtime}) · ${base}:${dbgState.pausedState.line}`;
+            const reasonPrefix = dbgState.pausedState.reason === "exception" ? "Paused on exception" : "Paused";
+            els.codeWbDebugStatus.textContent = `${reasonPrefix} (${dbgState.pausedState.runtime}) · ${base}:${dbgState.pausedState.line}`;
             els.codeWbDebugStatus.className = "code-wb-debug-status is-paused";
         } else if (dbgState.active) {
             els.codeWbDebugStatus.textContent = `Active: ${dbgState.activeRuntimes.join(", ")}`;
@@ -776,17 +1023,18 @@ function renderDebugBar() {
             els.codeWbDebugStatus.className = "code-wb-debug-status";
         }
     }
+    renderRuntimesAndErrors();
+    renderCollapsedSections();
 }
 
 function renderDrawerTabs() {
     const drawer = els.codeWbProblemsDrawer;
     if (!drawer) return;
     drawer.classList.toggle("is-collapsed", !dbgState.drawerOpen);
+    els.codeWbProblemsToggle?.setAttribute("aria-expanded", dbgState.drawerOpen ? "true" : "false");
     els.codeWbDrawerTabProblems?.classList.toggle("active", dbgState.drawerTab === "problems");
-    els.codeWbDrawerTabDebugger?.classList.toggle("active", dbgState.drawerTab === "debugger");
     els.codeWbDrawerTabConsole?.classList.toggle("active", dbgState.drawerTab === "console");
     els.codeWbProblemsList?.classList.toggle("hidden", dbgState.drawerTab !== "problems");
-    els.codeWbDebuggerPane?.classList.toggle("hidden", dbgState.drawerTab !== "debugger");
     els.codeWbConsolePane?.classList.toggle("hidden", dbgState.drawerTab !== "console");
 }
 
@@ -932,10 +1180,13 @@ function renderBreakpointsList() {
     }
     for (const bp of dbgState.breakpoints) {
         const row = document.createElement("div");
-        row.className = "code-dbg-bp-row";
+        const isMuted = dbgState.breakpointsMuted;
+        const isDisabled = bp.enabled === false;
+        row.className = `code-dbg-bp-row${isMuted ? " is-muted" : ""}${isDisabled ? " is-disabled" : ""}`;
         const cb = document.createElement("input");
         cb.type = "checkbox";
-        cb.checked = bp.enabled !== false;
+        cb.checked = !isDisabled;
+        cb.setAttribute("aria-label", `Enable breakpoint at ${bp.file}:${bp.line}`);
         cb.addEventListener("change", () => {
             const filePath = normalizeWsPath(bp.file);
             const fileBps = dbgState.breakpoints
@@ -943,13 +1194,39 @@ function renderBreakpointsList() {
                 .map(b => b.id === bp.id ? { ...b, enabled: cb.checked } : b);
             void saveFileBreakpoints(filePath, fileBps);
         });
+        const dot = document.createElement("span");
+        const dotCls = ["code-dbg-bp-dot"];
+        let dotTitle = "";
+        if (isMuted) {
+            dotCls.push("is-muted");
+            dotTitle = "Muted (all breakpoints muted)";
+        } else if (isDisabled) {
+            dotCls.push("is-disabled");
+            dotTitle = "Disabled breakpoint";
+        } else if (bp.logMessage) {
+            dotCls.push("is-logpoint");
+            dotCls.push(bp.verified ? "is-verified" : "is-unverified");
+            dotTitle = bp.verified ? "Verified logpoint" : "Unverified logpoint (not yet bound)";
+        } else if (bp.condition) {
+            dotCls.push("is-conditional");
+            dotCls.push(bp.verified ? "is-verified" : "is-unverified");
+            dotTitle = bp.verified ? "Verified conditional breakpoint" : "Unverified conditional breakpoint (not yet bound)";
+        } else if (bp.verified) {
+            dotCls.push("is-verified");
+            dotTitle = "Verified breakpoint";
+        } else {
+            dotCls.push("is-unverified");
+            dotTitle = "Unverified breakpoint (class/script not loaded or debugger stopped)";
+        }
+        dot.className = dotCls.join(" ");
+        dot.title = dotTitle;
         const jump = document.createElement("button");
         jump.type = "button";
         jump.className = "code-dbg-bp-loc";
         const base = (bp.file || "").split("/").pop() || bp.file;
         const badge = bp.logMessage ? ` [log]` : (bp.condition ? ` [if]` : "");
         jump.textContent = `${base}:${bp.line}${badge}`;
-        jump.title = `${bp.file}:${bp.line}${bp.condition ? ` if ${bp.condition}` : ""}${bp.logMessage ? ` log "${bp.logMessage}"` : ""}`;
+        jump.title = `${bp.file}:${bp.line}${bp.condition ? ` if ${bp.condition}` : ""}${bp.logMessage ? ` log "${bp.logMessage}"` : ""} — ${dotTitle}`;
         jump.addEventListener("click", () => {
             void dbgState.openFileFn?.(bp.file, { line: bp.line, column: 1 });
         });
@@ -971,7 +1248,7 @@ function renderBreakpointsList() {
             );
             void saveFileBreakpoints(filePath, fileBps);
         });
-        row.append(cb, jump, editBtn, rm);
+        row.append(cb, dot, jump, editBtn, rm);
         el.appendChild(row);
     }
 }
@@ -996,7 +1273,8 @@ function renderConsoleOutput() {
 
 function renderAllDebugUi() {
     renderSidebarDebugPill();
-    renderDebugBar();
+    renderDebugPanel();
+    syncDebugFloatingBar();
     renderDrawerTabs();
     renderDrawerHeaderCounts();
     renderVariablesTree();
@@ -1011,8 +1289,12 @@ export function wireCodeDebuggerEvents() {
     dbgState.wired = true;
 
     els.codeWbDebugToggleBtn?.addEventListener("click", () => {
-        dbgState.debugBarVisible = !dbgState.debugBarVisible || dbgState.active;
-        renderDebugBar();
+        dbgState.panelOpen = !dbgState.panelOpen;
+        renderDebugPanel();
+    });
+    els.codeWbDebugPanelCloseBtn?.addEventListener("click", () => {
+        dbgState.panelOpen = false;
+        renderDebugPanel();
     });
     els.codeWbDebugStartStopBtn?.addEventListener("click", () => {
         if (dbgState.active) {
@@ -1021,22 +1303,107 @@ export function wireCodeDebuggerEvents() {
             void startDebugging();
         }
     });
+    els.codeWbDebugRestartBtn?.addEventListener("click", () => void restartDebugging("all"));
     els.codeWbDebugContinueBtn?.addEventListener("click", () => void sendDebugCommand("continue"));
     els.codeWbDebugStepOverBtn?.addEventListener("click", () => void sendDebugCommand("stepOver"));
     els.codeWbDebugStepIntoBtn?.addEventListener("click", () => void sendDebugCommand("stepInto"));
     els.codeWbDebugStepOutBtn?.addEventListener("click", () => void sendDebugCommand("stepOut"));
+    els.codeWbDebugRunToCursorBtn?.addEventListener("click", () => void runToCursor());
     els.codeWbDebugPauseBtn?.addEventListener("click", () => void sendDebugCommand("pause"));
     els.codeWbDebugAutoOpen?.addEventListener("change", () => {
         dbgState.autoOpenOnPause = Boolean(els.codeWbDebugAutoOpen.checked);
         writeStorage(AUTO_OPEN_KEY, dbgState.autoOpenOnPause ? "true" : "false");
     });
+    els.codeWbDebugBreakExceptions?.addEventListener("change", () => {
+        void updateDebugOptions({ breakOnUncaughtExceptions: Boolean(els.codeWbDebugBreakExceptions.checked) });
+    });
+    els.codeWbDebugMuteBpsBtn?.addEventListener("click", () => {
+        void updateDebugOptions({ breakpointsMuted: !dbgState.breakpointsMuted });
+    });
     els.codeWbDebugReturnBtn?.addEventListener("click", () => {
         const prev = dbgState.returnPanelEl;
         dbgState.returnPanelEl = null;
-        renderDebugBar();
+        renderDebugPanel();
         if (prev) {
             els.codeWorkbenchPanel?.classList.add("hidden");
             prev.classList.remove("hidden");
+            syncDebugFloatingBar();
+        }
+    });
+
+    // Floating mini-bar outside Code Workbench
+    els.dbgMiniContinueBtn?.addEventListener("click", () => void sendDebugCommand("continue"));
+    els.dbgMiniStepOverBtn?.addEventListener("click", () => void sendDebugCommand("stepOver"));
+    els.dbgMiniMuteBtn?.addEventListener("click", () => {
+        void updateDebugOptions({ breakpointsMuted: !dbgState.breakpointsMuted });
+    });
+    els.dbgMiniOpenBtn?.addEventListener("click", () => void openCodeDebugger());
+    els.dbgMiniStopBtn?.addEventListener("click", () => void stopDebugging("all"));
+
+    // Collapsible sections in right-hand Debugging Panel
+    els.codeWbDebugPanel?.querySelectorAll(".code-dbg-section-toggle").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            const key = btn.dataset.dbgSection;
+            if (!key) return;
+            if (dbgState.collapsedSections.has(key)) {
+                dbgState.collapsedSections.delete(key);
+            } else {
+                dbgState.collapsedSections.add(key);
+            }
+            renderCollapsedSections();
+        });
+    });
+
+    // Right-hand Debugging Panel drag resizer
+    if (els.codeWbDebugResizer) {
+        els.codeWbDebugResizer.addEventListener("pointerdown", (e) => {
+            if (e.button !== 0 || !dbgState.panelOpen) return;
+            e.preventDefault();
+            const startX = e.clientX;
+            const measured = els.codeWbDebugPanel ? els.codeWbDebugPanel.getBoundingClientRect().width : 0;
+            const startWidth = measured > 0 ? measured : dbgState.panelWidth;
+            els.codeWbBody?.classList.add("is-resizing-debug");
+            const onMove = (ev) => {
+                applyDebugPanelWidth(startWidth + (startX - ev.clientX), { persist: false });
+            };
+            const onUp = () => {
+                window.removeEventListener("pointermove", onMove);
+                window.removeEventListener("pointerup", onUp);
+                window.removeEventListener("pointercancel", onUp);
+                els.codeWbBody?.classList.remove("is-resizing-debug");
+                applyDebugPanelWidth(dbgState.panelWidth, { persist: true });
+            };
+            window.addEventListener("pointermove", onMove);
+            window.addEventListener("pointerup", onUp);
+            window.addEventListener("pointercancel", onUp);
+        });
+        els.codeWbDebugResizer.addEventListener("dblclick", () => {
+            applyDebugPanelWidth(DEBUG_PANEL_DEFAULT_WIDTH, { persist: true });
+        });
+        els.codeWbDebugResizer.addEventListener("keydown", (e) => {
+            if (!dbgState.panelOpen) return;
+            const step = e.shiftKey ? 48 : 16;
+            if (e.key === "ArrowLeft") {
+                e.preventDefault();
+                applyDebugPanelWidth(dbgState.panelWidth + step, { persist: true });
+            } else if (e.key === "ArrowRight") {
+                e.preventDefault();
+                applyDebugPanelWidth(dbgState.panelWidth - step, { persist: true });
+            } else if (e.key === "Home") {
+                e.preventDefault();
+                applyDebugPanelWidth(DEBUG_PANEL_MIN_WIDTH, { persist: true });
+            } else if (e.key === "End") {
+                e.preventDefault();
+                applyDebugPanelWidth(getDebugPanelMaxWidth(), { persist: true });
+            } else if (e.key === "Enter") {
+                e.preventDefault();
+                applyDebugPanelWidth(DEBUG_PANEL_DEFAULT_WIDTH, { persist: true });
+            }
+        });
+    }
+    window.addEventListener("resize", () => {
+        if (dbgState.panelOpen) {
+            applyDebugPanelWidth(dbgState.panelWidth, { persist: false });
         }
     });
 
@@ -1069,11 +1436,6 @@ export function wireCodeDebuggerEvents() {
     // Drawer tabs
     els.codeWbDrawerTabProblems?.addEventListener("click", () => {
         dbgState.drawerTab = "problems";
-        dbgState.drawerOpen = true;
-        renderDrawerTabs();
-    });
-    els.codeWbDrawerTabDebugger?.addEventListener("click", () => {
-        dbgState.drawerTab = "debugger";
         dbgState.drawerOpen = true;
         renderDrawerTabs();
     });
@@ -1150,7 +1512,10 @@ export function wireCodeDebuggerEvents() {
     document.addEventListener("keydown", (e) => {
         const wbOpen = dbgState.isWorkbenchOpenFn ? dbgState.isWorkbenchOpenFn() : false;
         if (!wbOpen) return;
-        if (e.key === "F9") {
+        if (e.key === "F9" && e.altKey && dbgState.paused) {
+            e.preventDefault();
+            void runToCursor();
+        } else if (e.key === "F9" && !e.altKey) {
             e.preventDefault();
             const cur = getCurrentCm()?.getCursor?.();
             if (cur?.line) onBreakpointGutterToggle(cur.line);

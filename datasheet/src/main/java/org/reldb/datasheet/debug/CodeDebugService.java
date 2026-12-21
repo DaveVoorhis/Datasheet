@@ -52,6 +52,8 @@ public final class CodeDebugService implements AutoCloseable, LanguageDebugAdapt
     private final Map<String, String> runtimeErrors = new ConcurrentHashMap<>();
     private final Map<String, Map<String, Object>> lastLivePayloads = new ConcurrentHashMap<>();
     private final CopyOnWriteArrayList<Consumer<Map<String, Object>>> subscribers = new CopyOnWriteArrayList<>();
+    private volatile boolean breakpointsMuted = false;
+    private volatile boolean breakOnUncaughtExceptions = false;
 
     public CodeDebugService(
             CodeWorkspaceManager codeWorkspaceManager,
@@ -127,7 +129,9 @@ public final class CodeDebugService implements AutoCloseable, LanguageDebugAdapt
                 paused != null,
                 paused,
                 bps,
-                new LinkedHashMap<>(runtimeErrors));
+                new LinkedHashMap<>(runtimeErrors),
+                breakpointsMuted,
+                breakOnUncaughtExceptions);
     }
 
     public DebugModels.DebugSessionStatus start(List<String> requestedRuntimes) {
@@ -146,8 +150,18 @@ public final class CodeDebugService implements AutoCloseable, LanguageDebugAdapt
                 try {
                     adapter.start();
                     adapters.put(rt, adapter);
-                    List<DebugModels.DebugBreakpoint> synced = adapter.syncBreakpoints(new ArrayList<>(breakpoints.values()));
-                    mergeVerifiedBreakpoints(rt, synced);
+                    if (breakpointsMuted) {
+                        adapter.syncBreakpoints(List.of());
+                    } else {
+                        List<DebugModels.DebugBreakpoint> synced = adapter.syncBreakpoints(new ArrayList<>(breakpoints.values()));
+                        mergeVerifiedBreakpoints(rt, synced);
+                    }
+                    try {
+                        adapter.setBreakOnUncaughtExceptions(breakOnUncaughtExceptions);
+                    } catch (Exception ex) {
+                        log.warn("Failed setting breakOnUncaughtExceptions={} on {} debug adapter: {}",
+                                breakOnUncaughtExceptions, rt, ex.getMessage());
+                    }
                 } catch (Exception e) {
                     String msg = e.getMessage() == null ? e.toString() : e.getMessage();
                     runtimeErrors.put(rt, msg);
@@ -176,6 +190,63 @@ public final class CodeDebugService implements AutoCloseable, LanguageDebugAdapt
                 if (norm != null) {
                     stopSingleAdapter(norm);
                     runtimeErrors.remove(norm);
+                }
+            }
+        }
+        DebugModels.DebugSessionStatus st = getStatus();
+        broadcast("SESSION_STATUS", statusPayload(st));
+        return st;
+    }
+
+    public DebugModels.DebugSessionStatus restart(String runtimeOrNull) {
+        if (!supported) {
+            throw new SecurityException(unsupportedReason == null ? "Live debugging is unavailable" : unsupportedReason);
+        }
+        List<String> targets;
+        String norm = normalizeRuntime(runtimeOrNull);
+        if (norm != null) {
+            targets = List.of(norm);
+        } else {
+            List<String> active = getStatus().activeRuntimes();
+            targets = active.isEmpty() ? resolveTargetRuntimes(null) : active;
+        }
+        stop(runtimeOrNull);
+        return start(targets);
+    }
+
+    public DebugModels.DebugSessionStatus updateOptions(Boolean muted, Boolean breakOnUncaught) {
+        synchronized (lock) {
+            if (muted != null && muted != breakpointsMuted) {
+                breakpointsMuted = muted;
+                if (breakpointsMuted) {
+                    for (Map.Entry<String, LanguageDebugAdapter> e : adapters.entrySet()) {
+                        if (e.getValue().isRunning()) {
+                            e.getValue().syncBreakpoints(List.of());
+                        }
+                    }
+                    for (Map.Entry<String, DebugModels.DebugBreakpoint> e : new ArrayList<>(breakpoints.entrySet())) {
+                        breakpoints.put(e.getKey(), e.getValue().withVerified(false));
+                    }
+                } else {
+                    List<DebugModels.DebugBreakpoint> all = new ArrayList<>(breakpoints.values());
+                    for (Map.Entry<String, LanguageDebugAdapter> e : adapters.entrySet()) {
+                        if (e.getValue().isRunning()) {
+                            List<DebugModels.DebugBreakpoint> synced = e.getValue().syncBreakpoints(all);
+                            mergeVerifiedBreakpoints(e.getKey(), synced);
+                        }
+                    }
+                }
+            }
+            if (breakOnUncaught != null && breakOnUncaught != breakOnUncaughtExceptions) {
+                breakOnUncaughtExceptions = breakOnUncaught;
+                for (Map.Entry<String, LanguageDebugAdapter> e : adapters.entrySet()) {
+                    if (e.getValue().isRunning()) {
+                        try {
+                            e.getValue().setBreakOnUncaughtExceptions(breakOnUncaughtExceptions);
+                        } catch (Exception ex) {
+                            log.debug("Failed updating breakOnUncaughtExceptions on {}: {}", e.getKey(), ex.getMessage());
+                        }
+                    }
                 }
             }
         }
@@ -213,14 +284,39 @@ public final class CodeDebugService implements AutoCloseable, LanguageDebugAdapt
             List<DebugModels.DebugBreakpoint> all = new ArrayList<>(breakpoints.values());
             for (Map.Entry<String, LanguageDebugAdapter> e : adapters.entrySet()) {
                 if (e.getValue().isRunning()) {
-                    List<DebugModels.DebugBreakpoint> synced = e.getValue().syncBreakpoints(all);
-                    mergeVerifiedBreakpoints(e.getKey(), synced);
+                    if (breakpointsMuted) {
+                        e.getValue().syncBreakpoints(List.of());
+                    } else {
+                        List<DebugModels.DebugBreakpoint> synced = e.getValue().syncBreakpoints(all);
+                        mergeVerifiedBreakpoints(e.getKey(), synced);
+                    }
                 }
             }
         }
         List<DebugModels.DebugBreakpoint> updated = getBreakpoints();
         broadcast("BREAKPOINTS_UPDATED", Map.of("breakpoints", updated));
         return updated;
+    }
+
+    public void runToCursor(String file, int line, String runtimeOrNull, String threadId) throws Exception {
+        if (file == null || file.isBlank() || line <= 0) {
+            throw new IllegalArgumentException("Valid 'file' and positive 'line' are required for runToCursor");
+        }
+        String normFile = DebugModels.DebugBreakpoint.normalizeFile(file);
+        String fileLang = DebugModels.DebugBreakpoint.inferLanguage(normFile);
+        String targetRt = normalizeRuntime(runtimeOrNull);
+        if (targetRt == null) {
+            targetRt = fileLang;
+        }
+        LanguageDebugAdapter target = resolvePausedOrActiveAdapter(targetRt);
+        if (target == null || !target.isPaused()) {
+            throw new IllegalStateException("Debugger must be paused to run to cursor");
+        }
+        if (fileLang != null && !target.runtime().equals(fileLang)) {
+            throw new IllegalArgumentException(
+                    "Target file language '" + fileLang + "' does not match paused runtime '" + target.runtime() + "'");
+        }
+        target.runToCursor(normFile, line, threadId);
     }
 
     public void command(String action, String runtimeOrNull, String threadId) throws Exception {
@@ -416,6 +512,8 @@ public final class CodeDebugService implements AutoCloseable, LanguageDebugAdapt
         }
         breakpoints.clear();
         lastLivePayloads.clear();
+        breakpointsMuted = false;
+        breakOnUncaughtExceptions = false;
     }
 
     private LanguageDebugAdapter createAdapter(String runtime) {

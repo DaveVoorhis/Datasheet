@@ -530,4 +530,237 @@ class CodeDebuggerIntegrationTest {
             assertEquals(403, sendJson("POST", base + "/api/v1/code/debug/start", Map.of("runtime", "js"), null).statusCode());
         }
     }
+
+    @Test
+    void supportsMuteAllBreakpointsRunToCursorExceptionsAndRestartAcrossRuntimes() throws Exception {
+        CellConfig cfg = new CellConfig("dbg-ext-cell", "127.0.0.1", 0, tempDir.resolve("ext"), true, null);
+        try (CellEngineServer server = new CellEngineServer(cfg)) {
+            server.start();
+            String base = "http://127.0.0.1:" + server.getActualPort();
+            String wsUrl = "ws://127.0.0.1:" + server.getActualPort() + "/api/v1/ws/code/debug";
+
+            String jsPath = "js/hooks/dbg-ext.js";
+            String jsSrc = String.join("\n",
+                    "\"use strict\";",                                               // 1
+                    "class DbgExtJsHook {",                                         // 2
+                    "    getName() { return \"DbgExtJsHook\"; }",                   // 3
+                    "    handleTrigger(event) {",                                  // 4
+                    "        const val = Number(event.newValue || 0);",            // 5
+                    "        if (val < 0) { throw new Error(\"neg-js\"); }",       // 6
+                    "        const doubled = val * 2;",                            // 7
+                    "        const finalVal = doubled + 10;",                      // 8
+                    "        return { status: \"MODIFIED\", modifiedValue: finalVal };", // 9
+                    "    }",                                                       // 10
+                    "}",                                                           // 11
+                    "module.exports = { DbgExtJsHook };"                           // 12
+            );
+            assertEquals(200, sendJson("PUT", base + "/api/v1/code/files/" + jsPath,
+                    Map.of("content", jsSrc, "autoBuild", true), null).statusCode());
+
+            String pyPath = "python/hooks/dbg_ext.py";
+            String pySrc = String.join("\n",
+                    "class DbgExtPyHook:",                                          // 1
+                    "    def get_name(self):",                                      // 2
+                    "        return \"DbgExtPyHook\"",                              // 3
+                    "    def handle_trigger(self, event):",                         // 4
+                    "        val = int(event.get(\"newValue\", 0))",                // 5
+                    "        try:",                                                 // 6
+                    "            _ = 1 / (1 if val != -2 else 0)",                  // 7
+                    "        except ZeroDivisionError:",                            // 8
+                    "            pass",                                             // 9
+                    "        if val == -1:",                                        // 10
+                    "            raise ValueError(\"neg-py\")",                     // 11
+                    "        doubled = val * 2",                                    // 12
+                    "        final_val = doubled + 5",                              // 13
+                    "        return {\"status\": \"MODIFIED\", \"modifiedValue\": final_val}" // 14
+            );
+            assertEquals(200, sendJson("PUT", base + "/api/v1/code/files/" + pyPath,
+                    Map.of("content", pySrc, "autoBuild", true), null).statusCode());
+
+            String javaPath = "java/src/main/java/org/reldb/datasheet/workspace/hooks/DbgExtJavaHook.java";
+            String javaSrc = String.join("\n",
+                    "package org.reldb.datasheet.workspace.hooks;",                 // 1
+                    "import org.reldb.datasheet.sdk.ActionResponse;",               // 2
+                    "import org.reldb.datasheet.sdk.CellContext;",                  // 3
+                    "import org.reldb.datasheet.sdk.CellPlugin;",                   // 4
+                    "import org.reldb.datasheet.sdk.TriggerEvent;",                 // 5
+                    "public class DbgExtJavaHook implements CellPlugin {",          // 6
+                    "    @Override public String getName() { return \"DbgExtJavaHook\"; }", // 7
+                    "    @Override public void onAttach(CellContext c) {}",         // 8
+                    "    @Override public ActionResponse handleTrigger(TriggerEvent event) {", // 9
+                    "        int val = (int) Math.round(event.getNewValue().asDouble());", // 10
+                    "        try { if (val == -2) throw new IllegalStateException(\"caught\"); } catch (IllegalStateException ignored) {}", // 11
+                    "        if (val == -1) throw new IllegalArgumentException(\"neg-java\");", // 12
+                    "        int doubled = val * 2;",                               // 13
+                    "        int finalVal = doubled + 3;",                          // 14
+                    "        return ActionResponse.modify(finalVal);",              // 15
+                    "    }",                                                        // 16
+                    "}"                                                             // 17
+            );
+            assertEquals(200, sendJson("PUT", base + "/api/v1/code/files/" + javaPath,
+                    Map.of("content", javaSrc, "autoBuild", true), null).statusCode());
+
+            try (DebugWsClient ws = new DebugWsClient(wsUrl)) {
+                ws.awaitEvent("CONNECTED", e -> "CONNECTED".equals(e.path("eventType").asText()), 5);
+
+                // Start all three runtimes
+                JsonNode startJson = JsonSupport.MAPPER.readTree(
+                        sendJson("POST", base + "/api/v1/code/debug/start",
+                                Map.of("runtimes", List.of("java", "python", "js")), null).body());
+                assertTrue(startJson.path("active").asBoolean(), startJson.toString());
+
+                // Set breakpoints across all three
+                assertEquals(200, sendJson("PUT", base + "/api/v1/code/debug/breakpoints", Map.of(
+                        "file", jsPath,
+                        "breakpoints", List.of(Map.of("file", jsPath, "line", 5, "enabled", true, "condition", "true"))
+                ), null).statusCode());
+                assertEquals(200, sendJson("PUT", base + "/api/v1/code/debug/breakpoints", Map.of(
+                        "file", pyPath,
+                        "breakpoints", List.of(Map.of("file", pyPath, "line", 5, "enabled", true))
+                ), null).statusCode());
+                assertEquals(200, sendJson("PUT", base + "/api/v1/code/debug/breakpoints", Map.of(
+                        "file", javaPath,
+                        "breakpoints", List.of(Map.of("file", javaPath, "line", 10, "enabled", true))
+                ), null).statusCode());
+
+                // 1. Mute all breakpoints -> invocations complete without pausing, preserving metadata
+                JsonNode mutedStatus = JsonSupport.MAPPER.readTree(
+                        sendJson("PUT", base + "/api/v1/code/debug/options",
+                                Map.of("breakpointsMuted", true), null).body());
+                assertTrue(mutedStatus.path("breakpointsMuted").asBoolean(), mutedStatus.toString());
+                assertEquals(3, mutedStatus.path("breakpoints").size(), mutedStatus.toString());
+
+                assertEquals(20, JsonSupport.MAPPER.readTree(sendJson("POST", base + "/api/v1/code/debug/invoke", Map.of(
+                        "pluginName", "DbgExtJsHook", "kind", "HOOK",
+                        "payload", Map.of("eventType", "UPDATE", "newValue", 5)
+                ), null).body()).path("result").path("modifiedValue").asInt());
+                assertEquals(15, JsonSupport.MAPPER.readTree(sendJson("POST", base + "/api/v1/code/debug/invoke", Map.of(
+                        "pluginName", "DbgExtPyHook", "kind", "HOOK",
+                        "payload", Map.of("eventType", "UPDATE", "newValue", 5)
+                ), null).body()).path("result").path("modifiedValue").asInt());
+                assertEquals(13, JsonSupport.MAPPER.readTree(sendJson("POST", base + "/api/v1/code/debug/invoke", Map.of(
+                        "pluginName", "DbgExtJavaHook", "kind", "HOOK",
+                        "payload", Map.of("eventType", "UPDATE", "newValue", 5)
+                ), null).body()).path("result").path("modifiedValue").asInt());
+
+                // Unmute -> breakpoints preserved and hit again
+                JsonNode unmutedStatus = JsonSupport.MAPPER.readTree(
+                        sendJson("PUT", base + "/api/v1/code/debug/options",
+                                Map.of("breakpointsMuted", false), null).body());
+                assertFalse(unmutedStatus.path("breakpointsMuted").asBoolean());
+                assertTrue(unmutedStatus.path("breakpoints").toString().contains("\"condition\":\"true\""));
+
+                // 2. Restart single runtime (js) preserves breakpoints
+                JsonNode restarted = JsonSupport.MAPPER.readTree(
+                        sendJson("POST", base + "/api/v1/code/debug/restart",
+                                Map.of("runtime", "js"), null).body());
+                assertTrue(restarted.path("active").asBoolean(), restarted.toString());
+                assertEquals(3, restarted.path("breakpoints").size());
+
+                // 3. Run to Cursor across JS, Python, Java (and verify one-shot)
+                // JS: pause at line 5, runToCursor -> line 8
+                CompletableFuture<HttpResponse<String>> jsCall = invokeAsync(base, "DbgExtJsHook", 6);
+                JsonNode jsPaused = ws.awaitEvent("JS pause 5", e -> "PAUSED".equals(e.path("eventType").asText())
+                        && "js".equals(e.path("pausedState").path("runtime").asText()), 10);
+                assertEquals(5, jsPaused.path("pausedState").path("line").asInt());
+                assertEquals(200, sendJson("POST", base + "/api/v1/code/debug/command",
+                        Map.of("action", "runToCursor", "runtime", "js", "file", jsPath, "line", 8), null).statusCode());
+                JsonNode jsCursor = ws.awaitEvent("JS runToCursor 8", e -> "PAUSED".equals(e.path("eventType").asText())
+                        && "js".equals(e.path("pausedState").path("runtime").asText()), 10);
+                assertEquals(8, jsCursor.path("pausedState").path("line").asInt());
+                assertEquals(200, sendJson("POST", base + "/api/v1/code/debug/command",
+                        Map.of("action", "continue", "runtime", "js"), null).statusCode());
+                assertEquals(22, JsonSupport.MAPPER.readTree(jsCall.get(10, TimeUnit.SECONDS).body())
+                        .path("result").path("modifiedValue").asInt());
+
+                // Python: pause at line 5, runToCursor -> line 13
+                CompletableFuture<HttpResponse<String>> pyCall = invokeAsync(base, "DbgExtPyHook", 6);
+                JsonNode pyPaused = ws.awaitEvent("PY pause 5", e -> "PAUSED".equals(e.path("eventType").asText())
+                        && "python".equals(e.path("pausedState").path("runtime").asText()), 10);
+                assertEquals(5, pyPaused.path("pausedState").path("line").asInt());
+                assertEquals(200, sendJson("POST", base + "/api/v1/code/debug/command",
+                        Map.of("action", "runToCursor", "runtime", "python", "file", pyPath, "line", 13), null).statusCode());
+                JsonNode pyCursor = ws.awaitEvent("PY runToCursor 13", e -> "PAUSED".equals(e.path("eventType").asText())
+                        && "python".equals(e.path("pausedState").path("runtime").asText()), 10);
+                assertEquals(13, pyCursor.path("pausedState").path("line").asInt());
+                assertEquals(200, sendJson("POST", base + "/api/v1/code/debug/command",
+                        Map.of("action", "continue", "runtime", "python"), null).statusCode());
+                assertEquals(17, JsonSupport.MAPPER.readTree(pyCall.get(10, TimeUnit.SECONDS).body())
+                        .path("result").path("modifiedValue").asInt());
+
+                // Java: pause at line 10, runToCursor -> line 14
+                CompletableFuture<HttpResponse<String>> javaCall = invokeAsync(base, "DbgExtJavaHook", 6);
+                JsonNode javaPaused = ws.awaitEvent("JAVA pause 10", e -> "PAUSED".equals(e.path("eventType").asText())
+                        && "java".equals(e.path("pausedState").path("runtime").asText()), 15);
+                assertEquals(10, javaPaused.path("pausedState").path("line").asInt());
+                assertEquals(200, sendJson("POST", base + "/api/v1/code/debug/command",
+                        Map.of("action", "runToCursor", "runtime", "java", "file", javaPath, "line", 14), null).statusCode());
+                JsonNode javaCursor = ws.awaitEvent("JAVA runToCursor 14", e -> "PAUSED".equals(e.path("eventType").asText())
+                        && "java".equals(e.path("pausedState").path("runtime").asText()), 10);
+                assertEquals(14, javaCursor.path("pausedState").path("line").asInt());
+                assertEquals(200, sendJson("POST", base + "/api/v1/code/debug/command",
+                        Map.of("action", "continue", "runtime", "java"), null).statusCode());
+                assertEquals(15, JsonSupport.MAPPER.readTree(javaCall.get(10, TimeUnit.SECONDS).body())
+                        .path("result").path("modifiedValue").asInt());
+
+                // 4. Mute breakpoints & enable Break on Uncaught Exceptions
+                sendJson("PUT", base + "/api/v1/code/debug/options",
+                        Map.of("breakpointsMuted", true, "breakOnUncaughtExceptions", true), null);
+
+                // Caught exceptions in Python and Java must NOT pause
+                assertEquals(1, JsonSupport.MAPPER.readTree(
+                        sendJson("POST", base + "/api/v1/code/debug/invoke", Map.of(
+                                "pluginName", "DbgExtPyHook", "kind", "HOOK",
+                                "payload", Map.of("eventType", "UPDATE", "newValue", -2)
+                        ), null).body()).path("result").path("modifiedValue").asInt());
+                assertEquals(-1, JsonSupport.MAPPER.readTree(
+                        sendJson("POST", base + "/api/v1/code/debug/invoke", Map.of(
+                                "pluginName", "DbgExtJavaHook", "kind", "HOOK",
+                                "payload", Map.of("eventType", "UPDATE", "newValue", -2)
+                        ), null).body()).path("result").path("modifiedValue").asInt());
+
+                // Uncaught exception in JS pauses with reason=exception
+                CompletableFuture<HttpResponse<String>> jsExc = invokeAsync(base, "DbgExtJsHook", -1);
+                JsonNode jsExcPaused = ws.awaitEvent("JS exception pause", e -> "PAUSED".equals(e.path("eventType").asText())
+                        && "js".equals(e.path("pausedState").path("runtime").asText())
+                        && "exception".equals(e.path("pausedState").path("reason").asText()), 10);
+                assertEquals(jsPath, jsExcPaused.path("pausedState").path("file").asText());
+                sendJson("POST", base + "/api/v1/code/debug/command", Map.of("action", "continue", "runtime", "js"), null);
+                assertNotNull(jsExc.get(10, TimeUnit.SECONDS));
+
+                // Uncaught exception in Python pauses with reason=exception
+                CompletableFuture<HttpResponse<String>> pyExc = invokeAsync(base, "DbgExtPyHook", -1);
+                JsonNode pyExcPaused = ws.awaitEvent("PY exception pause", e -> "PAUSED".equals(e.path("eventType").asText())
+                        && "python".equals(e.path("pausedState").path("runtime").asText())
+                        && "exception".equals(e.path("pausedState").path("reason").asText()), 10);
+                assertEquals(pyPath, pyExcPaused.path("pausedState").path("file").asText());
+                sendJson("POST", base + "/api/v1/code/debug/command", Map.of("action", "continue", "runtime", "python"), null);
+                assertNotNull(pyExc.get(10, TimeUnit.SECONDS));
+
+                // Uncaught exception in Java pauses with reason=exception
+                CompletableFuture<HttpResponse<String>> javaExc = invokeAsync(base, "DbgExtJavaHook", -1);
+                JsonNode javaExcPaused = ws.awaitEvent("JAVA exception pause", e -> "PAUSED".equals(e.path("eventType").asText())
+                        && "java".equals(e.path("pausedState").path("runtime").asText())
+                        && "exception".equals(e.path("pausedState").path("reason").asText()), 10);
+                assertEquals(javaPath, javaExcPaused.path("pausedState").path("file").asText());
+                sendJson("POST", base + "/api/v1/code/debug/command", Map.of("action", "continue", "runtime", "java"), null);
+                assertNotNull(javaExc.get(10, TimeUnit.SECONDS));
+
+                sendJson("POST", base + "/api/v1/code/debug/stop", Map.of("runtime", "all"), null);
+            }
+        }
+    }
+
+    private static CompletableFuture<HttpResponse<String>> invokeAsync(String base, String pluginName, int newValue) {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                return sendJson("POST", base + "/api/v1/code/debug/invoke", Map.of(
+                        "pluginName", pluginName, "kind", "HOOK",
+                        "payload", Map.of("eventType", "UPDATE", "newValue", newValue)
+                ), null);
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+    }
 }

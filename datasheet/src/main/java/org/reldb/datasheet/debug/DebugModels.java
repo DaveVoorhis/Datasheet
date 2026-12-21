@@ -112,6 +112,8 @@ public final class DebugModels {
             boolean paused,
             DebugPausedState pausedState,
             List<DebugBreakpoint> breakpoints,
-            Map<String, String> runtimeErrors) {
+            Map<String, String> runtimeErrors,
+            boolean breakpointsMuted,
+            boolean breakOnUncaughtExceptions) {
     }
 }

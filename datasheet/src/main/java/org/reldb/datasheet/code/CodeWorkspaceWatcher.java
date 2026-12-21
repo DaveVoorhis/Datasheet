@@ -39,8 +39,11 @@ public class CodeWorkspaceWatcher implements AutoCloseable {
 
     private final Path rootDir;
     private final Consumer<Set<String>> onChanged;
+    private record FileFingerprint(long mtimeMillis, long size, int contentHash) {}
+
     private final Map<WatchKey, Path> watchKeys = new ConcurrentHashMap<>();
     private final Map<String, Long> selfWriteTimestamps = new ConcurrentHashMap<>();
+    private final Map<String, FileFingerprint> selfWriteFingerprints = new ConcurrentHashMap<>();
     private final Map<String, Long> lastSeenMtimes = new ConcurrentHashMap<>();
     private final Set<String> pendingPaths = ConcurrentHashMap.newKeySet();
 
@@ -86,7 +89,7 @@ public class CodeWorkspaceWatcher implements AutoCloseable {
             String rel = entry.getKey();
             Long prev = lastSeenMtimes.get(rel);
             if (prev == null || !prev.equals(entry.getValue())) {
-                if (!isSuppressed(rel)) {
+                if (!isSuppressed(rel) && !isUnchangedSelfWrite(rel, rootDir.resolve(rel))) {
                     pendingPaths.add(rel);
                     changed = true;
                 }
@@ -138,14 +141,67 @@ public class CodeWorkspaceWatcher implements AutoCloseable {
     }
 
     public void suppressPath(String relativePath) {
-        if (relativePath == null || relativePath.isBlank()) {
+        String norm = normalizeRel(relativePath);
+        if (norm.isEmpty()) {
             return;
+        }
+        selfWriteTimestamps.put(norm, System.currentTimeMillis());
+    }
+
+    public void recordSelfWrite(String relativePath) {
+        String norm = normalizeRel(relativePath);
+        if (norm.isEmpty()) {
+            return;
+        }
+        selfWriteTimestamps.put(norm, System.currentTimeMillis());
+        pendingPaths.remove(norm);
+        Path full = rootDir.resolve(norm).normalize();
+        FileFingerprint fp = computeFingerprint(full);
+        if (fp != null) {
+            selfWriteFingerprints.put(norm, fp);
+            lastSeenMtimes.put(norm, fp.mtimeMillis());
+        } else {
+            selfWriteFingerprints.remove(norm);
+            lastSeenMtimes.remove(norm);
+        }
+    }
+
+    private static String normalizeRel(String relativePath) {
+        if (relativePath == null || relativePath.isBlank()) {
+            return "";
         }
         String norm = relativePath.replace('\\', '/').trim();
         while (norm.startsWith("/")) {
             norm = norm.substring(1);
         }
-        selfWriteTimestamps.put(norm, System.currentTimeMillis());
+        return norm;
+    }
+
+    private static FileFingerprint computeFingerprint(Path file) {
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+            return null;
+        }
+        try {
+            long mtimeMillis = Files.getLastModifiedTime(file, LinkOption.NOFOLLOW_LINKS).toMillis();
+            long size = Files.size(file);
+            int contentHash = (size <= 2_000_000L) ? java.util.Arrays.hashCode(Files.readAllBytes(file)) : 0;
+            return new FileFingerprint(mtimeMillis, size, contentHash);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private boolean isUnchangedSelfWrite(String rel, Path full) {
+        FileFingerprint recorded = selfWriteFingerprints.get(rel);
+        if (recorded == null) {
+            return false;
+        }
+        FileFingerprint current = computeFingerprint(full);
+        if (current != null && current.equals(recorded)) {
+            return true;
+        }
+        selfWriteFingerprints.remove(rel);
+        return false;
     }
 
     private void runLoop() {
@@ -181,13 +237,23 @@ public class CodeWorkspaceWatcher implements AutoCloseable {
                 if (shouldIgnoreRelativePath(rel)) {
                     continue;
                 }
-                if (kind == StandardWatchEventKinds.ENTRY_CREATE && Files.isDirectory(full, LinkOption.NOFOLLOW_LINKS)) {
-                    try {
-                        registerRecursive(full);
-                    } catch (IOException ignored) {
+                if (Files.isDirectory(full, LinkOption.NOFOLLOW_LINKS)) {
+                    if (kind == StandardWatchEventKinds.ENTRY_CREATE) {
+                        try {
+                            registerRecursive(full);
+                        } catch (IOException ignored) {
+                        }
+                    }
+                    if (kind != StandardWatchEventKinds.ENTRY_DELETE) {
+                        continue;
                     }
                 }
-                if (isSuppressed(rel)) {
+                if (kind == StandardWatchEventKinds.ENTRY_DELETE) {
+                    selfWriteFingerprints.remove(rel);
+                    if (isSuppressed(rel)) {
+                        continue;
+                    }
+                } else if (isSuppressed(rel) || isUnchangedSelfWrite(rel, full)) {
                     continue;
                 }
                 pendingPaths.add(rel);

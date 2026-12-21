@@ -7,6 +7,7 @@ import io.vertx.core.http.HttpMethod;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
 import lombok.RequiredArgsConstructor;
+import org.reldb.datasheet.app.ApplicationDefinition;
 import org.reldb.datasheet.derived.DerivedDatasourceConfig;
 import org.reldb.datasheet.derived.MissingViewParametersException;
 import org.reldb.datasheet.endpoint.EndpointDefinition;
@@ -682,6 +683,23 @@ public class FormRoutes implements RouteModule {
             FormEventRequest req = ctx.body() != null && !ctx.body().isEmpty()
                     ? JsonSupport.MAPPER.treeToValue(JsonSupport.readBodyTree(ctx), FormEventRequest.class)
                     : FormEventRequest.builder().build();
+            if (s.config.standaloneAppId() != null && s.applicationCatalog != null
+                    && s.applicationCatalog.find(s.config.standaloneAppId())
+                            .map(ApplicationDefinition::readOnly)
+                            .orElse(false)) {
+                if (!java.util.EnumSet.of(
+                        FormEventRequest.EventType.FORM_OPEN,
+                        FormEventRequest.EventType.FORM_LOAD,
+                        FormEventRequest.EventType.RECORD_CURRENT,
+                        FormEventRequest.EventType.PARAMS_CHANGED,
+                        FormEventRequest.EventType.DESCRIBE).contains(req.getEventType())) {
+                    JsonSupport.sendJson(ctx, 403, Map.of(
+                            "error", "Mutating form events are not permitted in read-only standalone application mode",
+                            "code", "STANDALONE_APP_MODE",
+                            "standaloneAppId", s.config.standaloneAppId()));
+                    return;
+                }
+            }
             FormEventResponse resp = s.formCodeBehindService.dispatchEvent(id, req);
             JsonSupport.sendJson(ctx, resp.isSuccess() ? 200 : resp.getStatusCode(), resp);
         } catch (SecurityException e) {

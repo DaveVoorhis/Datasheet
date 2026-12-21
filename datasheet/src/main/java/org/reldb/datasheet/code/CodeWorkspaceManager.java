@@ -299,6 +299,9 @@ public class CodeWorkspaceManager implements AutoCloseable {
                             watcher.suppressPath(normKey);
                         }
                         FileTreeSupport.writeStringAtomically(dest, entry.getValue());
+                        if (watcher != null) {
+                            watcher.recordSelfWrite(normKey);
+                        }
                         wroteAny = true;
                     }
                 }
@@ -1032,6 +1035,9 @@ public class CodeWorkspaceManager implements AutoCloseable {
                 return reloadEndpointsManifest();
             }
             triggerBuildForPaths(Set.of(norm));
+            if (watcher != null) {
+                watcher.recordSelfWrite(norm);
+            }
         }
         publishEvent("CODE_FILE_CHANGED", norm);
         return 0;
@@ -1715,6 +1721,9 @@ public class CodeWorkspaceManager implements AutoCloseable {
                 watcher.suppressPath(normRel);
             }
             FileTreeSupport.writeStringAtomically(target, nextContent);
+            if (watcher != null) {
+                watcher.recordSelfWrite(normRel);
+            }
             if (autoBuild) {
                 triggerBuildForPaths(Set.of(normRel));
             }
@@ -2082,6 +2091,9 @@ public class CodeWorkspaceManager implements AutoCloseable {
             watcher.suppressPath(relPath);
         }
         FileTreeSupport.writeStringAtomically(dest, content);
+        if (watcher != null) {
+            watcher.recordSelfWrite(relPath);
+        }
     }
 
     private void suppressAndDelete(Set<String> suppressed, Path target, String relPath) throws IOException {

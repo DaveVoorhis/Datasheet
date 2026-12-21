@@ -762,6 +762,16 @@ public class ApplicationAndPwaRoutes implements RouteModule {
                                 : lkp.targetDatasourceId();
                         addTableKey(allowed, tDs, lkp.targetTable());
                     }
+                    if (cell.widget() != null && cell.widget().properties() != null) {
+                        Object lkpTable = cell.widget().properties().get("lookupTableName");
+                        if (lkpTable != null && !String.valueOf(lkpTable).isBlank()) {
+                            Object lkpDs = cell.widget().properties().get("lookupDatasourceId");
+                            String tDs = (lkpDs == null || String.valueOf(lkpDs).isBlank())
+                                    ? form.datasourceId()
+                                    : String.valueOf(lkpDs);
+                            addTableKey(allowed, tDs, String.valueOf(lkpTable));
+                        }
+                    }
                 }
             }
         }

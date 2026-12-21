@@ -7179,6 +7179,15 @@ td.cell-readonly-string {
     background: var(--dirty);
 }
 
+.form-subform-computed {
+    display: inline-block;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    color: var(--text);
+    padding: 2px 4px;
+}
+
 .form-subform-input {
     width: 100%;
     min-width: 70px;
@@ -7445,6 +7454,14 @@ td.cell-readonly-string {
     display: flex;
     flex-direction: column;
     gap: 10px;
+}
+
+.form-editor-meta-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.form-editor-meta-grid .form-field {
+    min-width: 0;
 }
 
 .form-editor-mode-pane .subpanel > .subpanel-header-row,

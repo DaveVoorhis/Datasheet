@@ -276,7 +276,8 @@ export class FormActions {
         if (!form) return;
 
         if (this.ctrl.isAppReadOnly?.()
-                && (action === "NEW" || action === "DUPLICATE" || action === "SUBMIT" || action === "SAVE" || action === "DELETE")) {
+                && (action === "NEW" || action === "DUPLICATE" || action === "SUBMIT" || action === "SAVE"
+                    || action === "DELETE" || action === "CODE_BEHIND" || action === "SET_FIELDS" || action === "RESET")) {
             this.setRuntimeStatus("error", "This application is read-only.");
             return;
         }
@@ -520,6 +521,10 @@ export class FormActions {
             }
             const url = normalizedPath;
             const method = String(wProps.httpMethod || "GET").toUpperCase();
+            if (this.ctrl.isAppReadOnly?.() && method !== "GET" && method !== "HEAD") {
+                this.setRuntimeStatus("error", "This application is read-only.");
+                return;
+            }
             let bodyStr;
             if (method !== "GET" && method !== "DELETE" && wProps.requestBody != null) {
                 const bodyRaw = typeof wProps.requestBody === "string"
@@ -747,6 +752,10 @@ export class FormActions {
 
         if (action === "SUBMIT" || action === "SAVE") {
             const payload = this.buildBoundWritePayload(form);
+            if (!this.ctrl.runtimeState.isNewRecord && Object.keys(payload).length === 0) {
+                this.setRuntimeStatus("warn", "No editable fields to save.");
+                return;
+            }
             let res;
             if (this.ctrl.runtimeState.isNewRecord) {
                 res = await this.ctrl.deps.apiJson(paths.insertUrl, {

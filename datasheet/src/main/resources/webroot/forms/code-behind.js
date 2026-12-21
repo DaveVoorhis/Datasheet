@@ -239,20 +239,33 @@ export class FormCodeBehind {
 
         if (Array.isArray(resp.commands)) {
             for (const cmd of resp.commands) {
-                await this.executeCodeBehindCommand(cmd);
+                await this.executeCodeBehindCommand(cmd, resp);
             }
         }
     }
 
-    async executeCodeBehindCommand(cmd) {
+    async executeCodeBehindCommand(cmd, sourceResp = null) {
         if (!cmd || !cmd.type) return;
         const type = String(cmd.type).trim().toUpperCase();
         const args = cmd.args && typeof cmd.args === "object" ? cmd.args : {};
         switch (type) {
             case "REFRESH":
-            case "RELOAD":
-                await this.ctrl.actions.handleFormAction("REFRESH");
+            case "RELOAD": {
+                const curForm = this.ctrl.runtimeState.form;
+                const preservedMsg = sourceResp?.message ? String(sourceResp.message) : null;
+                const preservedLvlRaw = String(sourceResp?.messageLevel || "ok").toLowerCase();
+                const preservedLvl = preservedLvlRaw === "error" ? "error" : ((preservedLvlRaw === "warn" || preservedLvlRaw === "warning") ? "warn" : "ok");
+                await this.ctrl.runtime.refreshRuntimeDataPreservingState();
+                if (curForm && this.hasActiveCodeBehind(curForm) && !this.ctrl.runtimeState.isNewRecord) {
+                    const curResp = await this.dispatchCodeBehindEvent("RECORD_CURRENT");
+                    if (preservedMsg && !curResp?.error) {
+                        this.ctrl.actions.setRuntimeStatus(preservedLvl, preservedMsg);
+                    }
+                } else if (preservedMsg) {
+                    this.ctrl.actions.setRuntimeStatus(preservedLvl, preservedMsg);
+                }
                 break;
+            }
             case "NEW":
             case "NEW_RECORD":
                 await this.ctrl.actions.handleFormAction("NEW");

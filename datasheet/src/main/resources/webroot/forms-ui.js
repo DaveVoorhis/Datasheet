@@ -117,9 +117,29 @@ export class FormsController {
     recomputeDirtyFlag() {
         const vals = this.runtimeState.values || {};
         const base = this.runtimeState.baselineValues || {};
+        const form = this.runtimeState.form;
+        const schema = this.runtimeState.schema;
+        let boundFields = null;
+        if (form?.datasourceId && form?.tableName && schema && !this.codeBehind.hasActiveCodeBehind(form)) {
+            const set = new Set();
+            for (const col of schema.columns || []) {
+                if (col?.name) set.add(String(col.name).toLowerCase());
+            }
+            for (const wt of form.writeTargets || []) {
+                if (!wt || wt.enabled === false) continue;
+                if (wt.primaryKeyField) set.add(String(wt.primaryKeyField).toLowerCase());
+                for (const k of Object.keys(wt.fieldMappings || {})) {
+                    set.add(String(k).toLowerCase());
+                }
+            }
+            if (set.size > 0) {
+                boundFields = set;
+            }
+        }
         const keys = new Set([...Object.keys(vals), ...Object.keys(base)]);
         let dirty = false;
         for (const k of keys) {
+            if (boundFields && !boundFields.has(String(k).toLowerCase())) continue;
             if (normalizeComparableValue(vals[k]) !== normalizeComparableValue(base[k])) {
                 dirty = true;
                 break;

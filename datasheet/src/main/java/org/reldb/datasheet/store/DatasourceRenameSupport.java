@@ -180,7 +180,8 @@ public final class DatasourceRenameSupport {
                         cfg.columnMappings(),
                         cfg.keyColumns(),
                         cfg.continueOnError(),
-                        cfg.description()));
+                        cfg.description(),
+                        cfg.group()));
                 updatedCount++;
             }
         }
@@ -447,7 +448,8 @@ public final class DatasourceRenameSupport {
                         cfg.columnMappings(),
                         cfg.keyColumns(),
                         cfg.continueOnError(),
-                        cfg.description()));
+                        cfg.description(),
+                        cfg.group()));
                 updatedCount++;
             }
         }

@@ -1013,18 +1013,19 @@ public final class DemoBootstrapper {
                 true,
                 true,
                 List.of(FormColumn.fr(1), FormColumn.fr(1)),
-                List.of(FormRow.auto(), FormRow.auto(), FormRow.auto()),
+                List.of(FormRow.auto(), FormRow.auto(), FormRow.auto(), FormRow.auto()),
                 List.of(
                         FormCell.widget(0, 0, required(FormWidget.textInput("invoice_number", "Invoice #"))),
                         FormCell.widget(0, 1, required(FormWidget.textInput("order_number", "Order #"))),
-                        FormCell.widget(1, 0, required(FormWidget.textInput("supplier_code", "Supplier Code"))),
-                        FormCell.widget(1, 1, required(FormWidget.numberInput("amount_usd", "Amount (USD)"))),
-                        FormCell.widget(2, 0, FormWidget.select("currency", "Currency", List.of(
+                        FormCell.widget(1, 0, required(FormWidget.lookup("budget_id", "Budget", DEMO_FINANCE_DATASOURCE_ID, "Budgets", "id", "fiscal_quarter"))),
+                        FormCell.widget(1, 1, required(FormWidget.textInput("supplier_code", "Supplier Code"))),
+                        FormCell.widget(2, 0, required(FormWidget.numberInput("amount_usd", "Amount (USD)"))),
+                        FormCell.widget(2, 1, required(withDefault(FormWidget.select("currency", "Currency", List.of(
                                 FormWidgetOption.of("USD"),
                                 FormWidgetOption.of("EUR"),
                                 FormWidgetOption.of("GBP"),
-                                FormWidgetOption.of("JPY")))),
-                        FormCell.widget(2, 1, FormWidget.checkbox("paid", "Paid"))),
+                                FormWidgetOption.of("JPY"))), "USD"))),
+                        FormCell.widget(3, 0, FormWidget.checkbox("paid", "Paid"))),
                 Map.of()));
 
         saveIfMissing(formService, new FormDefinition(
@@ -1289,13 +1290,13 @@ public final class DemoBootstrapper {
                 List.of(FormColumn.fr(1), FormColumn.fr(1)),
                 List.of(FormRow.auto(), FormRow.auto(), FormRow.auto(), FormRow.auto(), FormRow.auto()),
                 List.of(
-                        FormCell.widget(0, 0, readOnly(FormWidget.textInput("sku", "SKU"))),
+                        FormCell.widget(0, 0, withProps(required(FormWidget.textInput("sku", "SKU")), Map.of("readOnlyWhen", "!$isNew"))),
                         FormCell.widget(0, 1, required(FormWidget.textInput("name", "Item Name"))),
                         FormCell.widget(1, 0, FormWidget.textInput("category", "Category")),
-                        FormCell.widget(1, 1, FormWidget.select("status", "Status", List.of(
+                        FormCell.widget(1, 1, required(withDefault(FormWidget.select("status", "Status", List.of(
                                 FormWidgetOption.of("Active"),
                                 FormWidgetOption.of("Review"),
-                                FormWidgetOption.of("Discontinued")))),
+                                FormWidgetOption.of("Discontinued"))), "Active"))),
                         FormCell.widget(2, 0, withValidation(
                                 required(FormWidget.numberInput("price", "Unit Price")),
                                 minNumberValidation(0.0, "Price must be >= 0"))),

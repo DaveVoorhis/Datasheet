@@ -1,6 +1,8 @@
 import {
     extractParentFieldsFromPredicate,
-    normalizeDateInputValue
+    normalizeDateInputValue,
+    evaluateFormExpression,
+    formatDisplayValue
 } from "../form-expr.js";
 import {
     escapeHtmlLocal,
@@ -407,12 +409,23 @@ export class FormSubforms {
         headerRight.querySelectorAll(".form-subform-add-btn").forEach(b => b.remove());
 
         const mappedChildCols = new Set(Object.keys(childColumnDefaults || {}).map(c => String(c).toLowerCase()));
+        const DISPLAY_ONLY_WIDGET_TYPES = new Set(["BADGE", "PROGRESS", "LABEL", "IMAGE", "DIVIDER", "BUTTON", "COMPUTED"]);
         const widgetCols = [];
         for (const cell of target.cells || []) {
-            if (cell.contentKind === "WIDGET" && cell.widget?.fieldName) {
+            if (cell.contentKind !== "WIDGET" || !cell.widget) continue;
+            const wt = String(cell.widget.type || "TEXT_INPUT").toUpperCase();
+            if (wt === "COMPUTED" && cell.widget.properties?.formula) {
+                widgetCols.push(cell.widget);
+            } else if (cell.widget.fieldName) {
                 const fn = cell.widget.fieldName;
-                if (!widgetCols.some(w => w.fieldName.toLowerCase() === fn.toLowerCase())) {
+                const existingIdx = widgetCols.findIndex(w => w.fieldName && w.fieldName.toLowerCase() === fn.toLowerCase());
+                if (existingIdx < 0) {
                     widgetCols.push(cell.widget);
+                } else {
+                    const existingType = String(widgetCols[existingIdx].type || "TEXT_INPUT").toUpperCase();
+                    if (DISPLAY_ONLY_WIDGET_TYPES.has(existingType) && !DISPLAY_ONLY_WIDGET_TYPES.has(wt)) {
+                        widgetCols[existingIdx] = cell.widget;
+                    }
                 }
             }
         }
@@ -427,13 +440,14 @@ export class FormSubforms {
                 properties: {}
             }));
         if (mappedChildCols.size > 0) {
-            const withoutFk = displaySpecs.filter(w => !mappedChildCols.has(String(w.fieldName).toLowerCase()));
+            const withoutFk = displaySpecs.filter(w => !w.fieldName || !mappedChildCols.has(String(w.fieldName).toLowerCase()));
             if (withoutFk.length > 0) displaySpecs = withoutFk;
         }
 
         // Preload lookup options for any LOOKUP columns (respecting custom FormFieldLookup or NONE)
         const lookupOptsMap = new Map();
         for (const spec of displaySpecs) {
+            if (!spec.fieldName || String(spec.type || "").toUpperCase() === "COMPUTED") continue;
             const subCtx = { ...ctx, form: target, schema: childSchema, values: {} };
             if (getEffectiveFieldLookup(spec, subCtx, childSchema)) {
                 const opts = await this.ctrl.widgets.resolveWidgetLookupOptions(spec, subCtx, childSchema);
@@ -478,15 +492,44 @@ export class FormSubforms {
                 const tr = document.createElement("tr");
                 if (entry.dirty || entry.isNew) tr.classList.add("is-dirty");
 
+                const rowComputedUpdaters = [];
+                const syncRowComputedAndParent = () => {
+                    for (const fn of rowComputedUpdaters) fn();
+                    if (ctx.subformData) {
+                        ctx.subformData[String(target.id).toLowerCase()] = localRows.map(lr => lr.data);
+                        this.ctrl.widgets.updateDynamicFormState(ctx);
+                    }
+                };
+
                 for (const spec of displaySpecs) {
                     const td = document.createElement("td");
+                    const wt = String(spec.type || "TEXT_INPUT").toUpperCase();
+
+                    if (wt === "COMPUTED") {
+                        const span = document.createElement("span");
+                        span.className = "form-subform-computed";
+                        const updateComputed = () => {
+                            const res = evaluateFormExpression(spec.properties?.formula || "", { values: entry.data });
+                            span.textContent = res.ok ? formatDisplayValue(res.value, spec.properties || {}) : "#ERR";
+                        };
+                        updateComputed();
+                        rowComputedUpdaters.push(updateComputed);
+                        td.appendChild(span);
+                        tr.appendChild(td);
+                        continue;
+                    }
+
                     const colMeta = findColumnSchema(childSchema, spec.fieldName);
                     const cellRo = !canWrite || Boolean(spec.readOnly) || (!entry.isNew && colMeta && !colMeta.editable);
                     const val = entry.data[spec.fieldName];
                     const lkpOpts = lookupOptsMap.get(spec.fieldName.toLowerCase());
-                    const wt = String(spec.type || "TEXT_INPUT").toUpperCase();
+                    const selectOpts = (lkpOpts && lkpOpts.length > 0)
+                        ? lkpOpts
+                        : ((wt === "SELECT" || wt === "RADIO_GROUP") && Array.isArray(spec.options) && spec.options.length > 0
+                            ? spec.options
+                            : null);
 
-                    if (lkpOpts && lkpOpts.length > 0) {
+                    if (selectOpts) {
                         const sel = document.createElement("select");
                         sel.className = "form-subform-input";
                         sel.dataset.subformField = spec.fieldName;
@@ -495,12 +538,23 @@ export class FormSubforms {
                         blank.value = "";
                         blank.textContent = "—";
                         sel.appendChild(blank);
-                        for (const o of lkpOpts) {
+                        let matchedVal = false;
+                        for (const o of selectOpts) {
                             const opt = document.createElement("option");
                             opt.value = String(o.value ?? "");
                             opt.textContent = o.label || String(o.value ?? "");
-                            if (val != null && String(val) === opt.value) opt.selected = true;
+                            if (val != null && String(val) === opt.value) {
+                                opt.selected = true;
+                                matchedVal = true;
+                            }
                             sel.appendChild(opt);
+                        }
+                        if (!matchedVal && val != null && String(val) !== "") {
+                            const extra = document.createElement("option");
+                            extra.value = String(val);
+                            extra.textContent = String(val);
+                            extra.selected = true;
+                            sel.appendChild(extra);
                         }
                         sel.addEventListener("change", () => {
                             const dt = String(colMeta?.datasheetType || "").toUpperCase();
@@ -509,6 +563,7 @@ export class FormSubforms {
                                 : ((dt === "INTEGER" || dt === "DECIMAL") && !Number.isNaN(Number(sel.value)) ? Number(sel.value) : sel.value);
                             entry.dirty = true;
                             tr.classList.add("is-dirty");
+                            syncRowComputedAndParent();
                         });
                         td.appendChild(sel);
                     } else if (wt === "CHECKBOX" || wt === "TOGGLE") {
@@ -521,6 +576,7 @@ export class FormSubforms {
                             entry.data[spec.fieldName] = chk.checked;
                             entry.dirty = true;
                             tr.classList.add("is-dirty");
+                            syncRowComputedAndParent();
                         });
                         td.appendChild(chk);
                     } else {
@@ -554,10 +610,7 @@ export class FormSubforms {
                             inp.dataset.rawValue = inp.value;
                             entry.dirty = true;
                             tr.classList.add("is-dirty");
-                            if (ctx.subformData) {
-                                ctx.subformData[String(target.id).toLowerCase()] = localRows.map(lr => lr.data);
-                                this.ctrl.widgets.updateDynamicFormState(ctx);
-                            }
+                            syncRowComputedAndParent();
                         });
 
                         if (!isNum && !isDate && typeof this.ctrl.deps.openTextCellModal === "function") {
@@ -579,10 +632,7 @@ export class FormSubforms {
                                         entry.data[spec.fieldName] = nextVal;
                                         entry.dirty = true;
                                         tr.classList.add("is-dirty");
-                                        if (ctx.subformData) {
-                                            ctx.subformData[String(target.id).toLowerCase()] = localRows.map(lr => lr.data);
-                                            this.ctrl.widgets.updateDynamicFormState(ctx);
-                                        }
+                                        syncRowComputedAndParent();
                                     }
                                 });
                             };
@@ -685,10 +735,12 @@ export class FormSubforms {
             footer.className = "form-subform-footer";
             const sums = [];
             for (const spec of displaySpecs) {
+                const wt = String(spec.type || "").toUpperCase();
+                if (!spec.fieldName || wt === "COMPUTED" || wt === "SELECT" || wt === "RADIO_GROUP") continue;
                 const colMeta = findColumnSchema(childSchema, spec.fieldName);
                 const dt = String(colMeta?.datasheetType || "").toUpperCase();
                 const isPk = (childSchema?.primaryKeyColumns || []).some(p => p.toLowerCase() === spec.fieldName.toLowerCase());
-                if (!isPk && (dt === "INTEGER" || dt === "DECIMAL" || spec.type === "NUMBER_INPUT") && !lookupOptsMap.has(spec.fieldName.toLowerCase())) {
+                if (!isPk && (dt === "INTEGER" || dt === "DECIMAL" || wt === "NUMBER_INPUT") && !lookupOptsMap.has(spec.fieldName.toLowerCase())) {
                     let sum = 0;
                     let hasAny = false;
                     for (const lr of localRows) {

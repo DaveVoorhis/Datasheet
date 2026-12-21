@@ -363,6 +363,56 @@ function clearStreamReconnectTimer() {
     }
 }
 
+function clearPendingAppStreamRefresh() {
+    if (appStreamRefreshTimer !== null) {
+        window.clearTimeout(appStreamRefreshTimer);
+        appStreamRefreshTimer = null;
+    }
+}
+
+function doesEventAffectActiveForm(evt, form) {
+    if (!form || !evt?.datasourceId) return true;
+    const evtDs = String(evt.datasourceId).trim().toLowerCase();
+    const evtTbl = evt.tableName ? String(evt.tableName).trim().toLowerCase() : "";
+    const pairs = [];
+    const addPair = (ds, tbl) => {
+        if (!ds) return;
+        const d = String(ds).trim().toLowerCase();
+        const t = tbl ? String(tbl).trim().toLowerCase() : "";
+        pairs.push([d, t]);
+    };
+    if (String(form.datasourceId || "").trim().toLowerCase() === "views") {
+        return true;
+    }
+    addPair(form.datasourceId, form.tableName);
+    for (const wt of form.writeTargets || []) {
+        if (!wt || wt.enabled === false) continue;
+        addPair(wt.datasourceId, wt.tableName);
+    }
+    for (const cell of form.cells || []) {
+        if (!cell) continue;
+        if (cell.subform) {
+            const subDs = String(cell.subform.datasourceId || "").trim().toLowerCase();
+            if (subDs === "views") return true;
+            addPair(cell.subform.datasourceId, cell.subform.tableName);
+            const subForm = cell.subform.formId ? findRuntimeForm(cell.subform.formId) : null;
+            if (subForm) {
+                if (String(subForm.datasourceId || "").trim().toLowerCase() === "views") return true;
+                addPair(subForm.datasourceId, subForm.tableName);
+            }
+        }
+        const lkp = cell.widget?.lookup;
+        if (lkp?.targetTable) {
+            addPair(lkp.targetDatasourceId || form.datasourceId, lkp.targetTable);
+        }
+        const props = cell.widget?.properties;
+        if (props?.lookupTableName) {
+            addPair(props.lookupDatasourceId || form.datasourceId, props.lookupTableName);
+        }
+    }
+    return pairs.some(([ds, tbl]) => ds === evtDs && (!evtTbl || !tbl || tbl === evtTbl));
+}
+
 function scheduleLiveStreamReconnect() {
     if (unloading || streamReconnectTimer !== null) return;
     const delayMs = Math.min(30000, 1000 * Math.pow(2, Math.min(streamReconnectAttempts, 5)));
@@ -382,14 +432,21 @@ function handleIncomingAppStreamEvent(evt) {
             void executeActiveReport();
         }
     } else if (et === "ROW_INSERTED" || et === "ROW_UPDATED" || et === "ROW_DELETED" || et === "TX_COMMITTED" || et === "DERIVED_REFRESHED" || et === "UPDATE_EXECUTED") {
-        if (appStreamRefreshTimer !== null) {
-            window.clearTimeout(appStreamRefreshTimer);
+        if (activeItem?.kind === "form") {
+            const activeForm = findRuntimeForm(activeItem.id);
+            if (activeForm && !doesEventAffectActiveForm(evt, activeForm)) {
+                return;
+            }
         }
+        clearPendingAppStreamRefresh();
         appStreamRefreshTimer = window.setTimeout(() => {
             appStreamRefreshTimer = null;
             if (activeItem?.kind === "report") {
                 void executeActiveReport();
-            } else if (activeItem?.kind === "form" && !formsController.isRuntimeDirty()) {
+            } else if (activeItem?.kind === "form"
+                    && !formsController.isRuntimeDirty()
+                    && !formsController.runtimeState?.isNewRecord
+                    && !els.formRuntimeView?.querySelector(".form-subform-table tr.is-dirty")) {
                 void formsController.refreshRuntimeDataPreservingState();
             }
         }, 180);
@@ -398,10 +455,7 @@ function handleIncomingAppStreamEvent(evt) {
 
 function closeLiveStream() {
     clearStreamReconnectTimer();
-    if (appStreamRefreshTimer !== null) {
-        window.clearTimeout(appStreamRefreshTimer);
-        appStreamRefreshTimer = null;
-    }
+    clearPendingAppStreamRefresh();
     if (wsConn) {
         try {
             wsConn.onclose = null;
@@ -1025,6 +1079,7 @@ async function openAppForm(formId, { pushHistory = true, updateUrl = true, repla
             return false;
         }
     }
+    clearPendingAppStreamRefresh();
     showBanner(null, "");
     if (els.reportViewerBody) {
         purgeMountedReportCharts(els.reportViewerBody);
@@ -1057,6 +1112,7 @@ async function executeActiveReport() {
     if (!activeReportMeta || !els.reportViewerBody) return false;
     startReportChartThemeObserver();
     purgeMountedReportCharts(els.reportViewerBody);
+    els.reportViewerBody.innerHTML = `<div class="form-hint" style="padding:12px;">Executing report…</div>`;
     if (els.reportViewerMeta) {
         els.reportViewerMeta.textContent = "Executing report…";
     }
@@ -1132,6 +1188,7 @@ async function openAppReport(reportId, { pushHistory = true, updateUrl = true, r
             return false;
         }
     }
+    clearPendingAppStreamRefresh();
     showBanner(null, "");
     els.formRuntimeView?.classList.add("hidden");
     els.reportViewerView?.classList.remove("hidden");

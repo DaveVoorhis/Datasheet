@@ -12,6 +12,8 @@ import {
     defaultRowTrack,
     generateUuidV4,
     getBadgeColorVariant,
+    isCssColorValue,
+    hexColorToRgba,
     findColumnSchema,
     isViewDatasource,
     isMultiLineText,
@@ -178,6 +180,8 @@ export class FormWidgets {
                     ctrl.disabled = effectiveDisabled || effectiveReadOnly;
                 } else if (tag === "BUTTON" && ctrl.classList.contains("form-rating-star")) {
                     ctrl.disabled = effectiveDisabled || effectiveReadOnly;
+                } else if (tag === "BUTTON") {
+                    ctrl.disabled = effectiveDisabled || Boolean(binding.blockedByReadOnly);
                 } else if ("readOnly" in ctrl) {
                     ctrl.readOnly = effectiveReadOnly || ctrl.classList.contains("is-multiline");
                     ctrl.disabled = effectiveDisabled;
@@ -203,12 +207,25 @@ export class FormWidgets {
                 if (textNode) textNode.textContent = String(patch.label);
                 else labelEl.textContent = String(patch.label);
             }
+            if (binding.buttonEl) {
+                binding.buttonEl.textContent = patch?.label != null
+                    ? String(patch.label)
+                    : (binding.baseLabel ?? binding.buttonEl.textContent);
+            }
             if (wrapEl && patch?.tooltip != null) {
                 wrapEl.title = String(patch.tooltip);
             }
-            if (wrapEl && patch?.style && typeof patch.style === "object") {
-                for (const [sk, sv] of Object.entries(patch.style)) {
-                    wrapEl.style[sk] = sv;
+            const styleTarget = binding.buttonEl || wrapEl;
+            if (styleTarget) {
+                for (const prevKey of binding._appliedPatchStyleKeys || []) {
+                    styleTarget.style[prevKey] = "";
+                }
+                binding._appliedPatchStyleKeys = [];
+                if (patch?.style && typeof patch.style === "object") {
+                    for (const [sk, sv] of Object.entries(patch.style)) {
+                        styleTarget.style[sk] = sv;
+                        binding._appliedPatchStyleKeys.push(sk);
+                    }
                 }
             }
             if (patch?.options && Array.isArray(patch.options)) {
@@ -285,7 +302,19 @@ export class FormWidgets {
                 const text = rawVal == null || String(rawVal).trim() === "" ? (props.emptyText ?? "—") : String(rawVal);
                 displayEl.textContent = text;
                 const variant = getBadgeColorVariant(text, props.colorMap);
-                displayEl.className = `form-widget-badge is-${variant}`;
+                if (isCssColorValue(variant)) {
+                    displayEl.className = "form-widget-badge is-custom-color";
+                    const bg = hexColorToRgba(variant, 0.16);
+                    const bd = hexColorToRgba(variant, 0.5);
+                    displayEl.style.backgroundColor = bg || `color-mix(in srgb, ${variant} 16%, transparent)`;
+                    displayEl.style.borderColor = bd || `color-mix(in srgb, ${variant} 50%, transparent)`;
+                    displayEl.style.color = variant;
+                } else {
+                    displayEl.style.backgroundColor = "";
+                    displayEl.style.borderColor = "";
+                    displayEl.style.color = "";
+                    displayEl.className = `form-widget-badge is-${variant}`;
+                }
             } else if (type === "LABEL" && displayEl) {
                 const raw = widget.fieldName && exprCtx.values[widget.fieldName] != null
                     ? String(exprCtx.values[widget.fieldName])
@@ -420,6 +449,17 @@ export class FormWidgets {
                 ? `form-widget-static-label form-widget-heading-${styleVariant}`
                 : "form-widget-static-label";
             lbl.textContent = widgetProps.text ?? widget.label ?? "";
+            if (widgetProps.color) {
+                lbl.style.color = String(widgetProps.color);
+            }
+            if (widgetProps.fontWeight != null && widgetProps.fontWeight !== "") {
+                lbl.style.fontWeight = String(widgetProps.fontWeight);
+            }
+            if (widgetProps.fontSize != null && widgetProps.fontSize !== "") {
+                lbl.style.fontSize = typeof widgetProps.fontSize === "number"
+                    ? `${widgetProps.fontSize}px`
+                    : String(widgetProps.fontSize);
+            }
             binding.displayEl = lbl;
             wrap.appendChild(lbl);
             return wrap;
@@ -461,11 +501,20 @@ export class FormWidgets {
                 : (variant === "secondary" ? "btn btn-secondary" : "btn btn-primary");
             btn.textContent = widget.label || widgetProps.text || "Action";
             const btnAction = String(widgetProps.action || "SUBMIT").toUpperCase();
+            const appReadOnly = Boolean(this.ctrl.isAppReadOnly?.());
+            const epMethod = String(widgetProps.endpointCall?.method || widgetProps.httpMethod || "GET").toUpperCase();
             const blockedByReadOnly = (Boolean(ctx.readOnly)
                 && (btnAction === "SUBMIT" || btnAction === "SAVE" || btnAction === "DELETE"
-                    || btnAction === "NEW" || btnAction === "DUPLICATE"))
-                || (btnAction === "RUN_UPDATE" && Boolean(this.ctrl.isAppReadOnly?.()) && !Boolean(widgetProps.dryRun));
+                    || btnAction === "NEW" || btnAction === "DUPLICATE"
+                    || btnAction === "CODE_BEHIND" || btnAction === "SET_FIELDS"))
+                || (appReadOnly && btnAction === "RESET")
+                || (appReadOnly && btnAction === "RUN_UPDATE" && !Boolean(widgetProps.dryRun))
+                || (appReadOnly && btnAction === "CALL_ENDPOINT" && epMethod !== "GET" && epMethod !== "HEAD");
             btn.disabled = isDisabled || blockedByReadOnly;
+            binding.buttonEl = btn;
+            binding.baseLabel = btn.textContent;
+            binding.blockedByReadOnly = blockedByReadOnly;
+            binding.controlEls.push(btn);
             btn.addEventListener("click", () => {
                 ctx.onAction({
                     action: widgetProps.action || "SUBMIT",

@@ -357,6 +357,36 @@ export function getBadgeColorVariant(text, colorMap) {
     return "muted";
 }
 
+export function isCssColorValue(val) {
+    if (typeof val !== "string") return false;
+    const trimmed = val.trim();
+    return /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(trimmed)
+        || /^(rgb|rgba|hsl|hsla)\(\s*[^)]+\s*\)$/i.test(trimmed);
+}
+
+export function hexColorToRgba(hex, alpha) {
+    if (typeof hex !== "string") return null;
+    const trimmed = hex.trim();
+    if (!trimmed.startsWith("#")) return null;
+    const raw = trimmed.slice(1);
+    let r;
+    let g;
+    let b;
+    if (raw.length === 3 || raw.length === 4) {
+        r = parseInt(raw[0] + raw[0], 16);
+        g = parseInt(raw[1] + raw[1], 16);
+        b = parseInt(raw[2] + raw[2], 16);
+    } else if (raw.length === 6 || raw.length === 8) {
+        r = parseInt(raw.slice(0, 2), 16);
+        g = parseInt(raw.slice(2, 4), 16);
+        b = parseInt(raw.slice(4, 6), 16);
+    } else {
+        return null;
+    }
+    if ([r, g, b].some(n => Number.isNaN(n))) return null;
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 export function findColumnSchema(schema, fieldName) {
     if (!schema || !fieldName || !Array.isArray(schema.columns)) return null;
     const lower = String(fieldName).toLowerCase();

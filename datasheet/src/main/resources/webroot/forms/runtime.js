@@ -581,9 +581,35 @@ export class FormRuntime {
         if (form.datasourceId && form.tableName) {
             const prevIdx = Number(this.ctrl.runtimeState.recordIndex || 0);
             const wasNew = Boolean(this.ctrl.runtimeState.isNewRecord);
+            const preservedUnbound = {};
+            const schema = this.ctrl.runtimeState.schema;
+            if (schema) {
+                const boundFields = new Set();
+                for (const col of schema.columns || []) {
+                    if (col?.name) boundFields.add(String(col.name).toLowerCase());
+                }
+                for (const wt of form.writeTargets || []) {
+                    if (!wt || wt.enabled === false) continue;
+                    if (wt.primaryKeyField) boundFields.add(String(wt.primaryKeyField).toLowerCase());
+                    for (const k of Object.keys(wt.fieldMappings || {})) {
+                        boundFields.add(String(k).toLowerCase());
+                    }
+                }
+                if (boundFields.size > 0) {
+                    for (const [k, v] of Object.entries(this.ctrl.runtimeState.values || {})) {
+                        if (!boundFields.has(String(k).toLowerCase())) {
+                            preservedUnbound[k] = v;
+                        }
+                    }
+                }
+            }
             await this.loadBoundDatasourceRecords(form);
             if (!wasNew && this.ctrl.runtimeState.rows.length > 0) {
                 this.setRuntimeRecord(form, Math.min(prevIdx, this.ctrl.runtimeState.rows.length - 1), { isNew: false });
+                for (const [k, v] of Object.entries(preservedUnbound)) {
+                    this.ctrl.runtimeState.values[k] = v;
+                    this.ctrl.runtimeState.baselineValues[k] = v;
+                }
             }
             this.refreshRuntimeRecordsAndCard();
         } else {
@@ -1368,14 +1394,14 @@ export class FormRuntime {
         actionsGroup.className = "form-runtime-nav-group";
 
         const appReadOnly = Boolean(this.ctrl.isAppReadOnly?.());
-        const isWritable = !appReadOnly && !form.readOnly && this.isBoundSchemaWritable();
+        const caps = this.getBoundWriteCapabilities(form);
 
         if (!appReadOnly) {
             const newBtn = document.createElement("button");
             newBtn.type = "button";
             newBtn.className = "btn-mini";
             newBtn.textContent = "+ New Record";
-            newBtn.disabled = !isWritable;
+            newBtn.disabled = !caps.canInsert;
             newBtn.addEventListener("click", () => void this.ctrl.actions.handleFormAction("NEW"));
 
             const dupBtn = document.createElement("button");
@@ -1384,14 +1410,14 @@ export class FormRuntime {
             dupBtn.className = "btn-mini";
             dupBtn.textContent = "Duplicate";
             dupBtn.title = "Clone current record into a new record";
-            dupBtn.disabled = !isWritable || isNew || rows.length === 0;
+            dupBtn.disabled = !caps.canInsert || isNew || rows.length === 0;
             dupBtn.addEventListener("click", () => void this.ctrl.actions.handleFormAction("DUPLICATE"));
 
             const saveBtn = document.createElement("button");
             saveBtn.type = "button";
             saveBtn.className = "btn btn-primary";
             saveBtn.textContent = isNew ? "Insert Record" : "Save Record";
-            saveBtn.disabled = !isWritable;
+            saveBtn.disabled = isNew ? !caps.canInsert : !caps.canUpdate;
             saveBtn.addEventListener("click", () => void this.ctrl.actions.handleFormAction("SUBMIT"));
 
             const resetBtn = document.createElement("button");
@@ -1404,7 +1430,7 @@ export class FormRuntime {
             delBtn.type = "button";
             delBtn.className = "btn-danger-mini";
             delBtn.textContent = "Delete";
-            delBtn.disabled = !isWritable || isNew || rows.length === 0;
+            delBtn.disabled = !caps.canDelete || isNew || rows.length === 0;
             delBtn.addEventListener("click", () => void this.ctrl.actions.handleFormAction("DELETE"));
 
             actionsGroup.appendChild(newBtn);
@@ -1419,6 +1445,45 @@ export class FormRuntime {
             bar.appendChild(actionsGroup);
         }
         return bar;
+    }
+
+    getBoundWriteCapabilities(form = this.ctrl.runtimeState.form) {
+        if (this.ctrl.isAppReadOnly?.() || form?.readOnly || !this.isBoundSchemaWritable()) {
+            return { canInsert: false, canUpdate: false, canDelete: false };
+        }
+        const enabledTargets = (form?.writeTargets || []).filter(t => t && t.enabled !== false);
+        if (this.ctrl.codeBehind.hasActiveCodeBehind(form)) {
+            if (enabledTargets.length > 0) {
+                return {
+                    canInsert: enabledTargets.some(t => t.allowInsert !== false),
+                    canUpdate: enabledTargets.some(t => t.allowUpdate !== false),
+                    canDelete: enabledTargets.some(t => t.allowDelete !== false)
+                };
+            }
+            return { canInsert: true, canUpdate: true, canDelete: true };
+        }
+        if (enabledTargets.length > 0) {
+            return {
+                canInsert: enabledTargets.some(t => t.allowInsert !== false),
+                canUpdate: enabledTargets.some(t => t.allowUpdate !== false),
+                canDelete: enabledTargets.some(t => t.allowDelete !== false)
+            };
+        }
+        const schema = this.ctrl.runtimeState.schema;
+        if (schema && Array.isArray(form?.cells) && form.cells.length > 0) {
+            const displayOnly = new Set(["LABEL", "DIVIDER", "IMAGE", "BUTTON", "COMPUTED", "BADGE", "PROGRESS"]);
+            const editableCols = new Set((schema.columns || []).filter(c => c.editable).map(c => String(c.name).toLowerCase()));
+            const hasEditableWidget = form.cells.some(cell => {
+                if (!cell || cell.contentKind !== "WIDGET" || !cell.widget) return false;
+                const wt = String(cell.widget.type || "TEXT_INPUT").toUpperCase();
+                if (displayOnly.has(wt) || cell.widget.readOnly === true || !cell.widget.fieldName) return false;
+                return editableCols.has(String(cell.widget.fieldName).toLowerCase());
+            });
+            if (!hasEditableWidget) {
+                return { canInsert: false, canUpdate: false, canDelete: false };
+            }
+        }
+        return { canInsert: true, canUpdate: true, canDelete: true };
     }
 
     isBoundSchemaWritable() {

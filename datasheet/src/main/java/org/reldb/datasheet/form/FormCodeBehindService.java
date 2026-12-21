@@ -12,6 +12,7 @@ import org.reldb.datasheet.iam.IamService;
 import org.reldb.datasheet.sdk.CellContext;
 import org.reldb.datasheet.sdk.FormEventRequest;
 import org.reldb.datasheet.sdk.FormEventResponse;
+import org.reldb.datasheet.util.GroupPathSupport;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -143,27 +144,37 @@ public class FormCodeBehindService {
             if (iamService != null) {
                 iamService.requireAdmin();
             }
+            Map<String, Object> target = new LinkedHashMap<>();
+            target.put("formId", form.id());
+            if (form.group() != null) {
+                target.put("group", form.group());
+            }
             Map<String, Object> scaffolded = codeWorkspaceManager.scaffoldComponent(
-                    "FORM", lang, pluginName, Map.of("formId", form.id()), requestedFilePath, true, false);
+                    "FORM", lang, pluginName, target, requestedFilePath, true, false);
             scaffolded.put("formId", form.id());
             return scaffolded;
         }
+
+        String subFolder = GroupPathSupport.toFolderSubpath(form.group());
+        String dirPrefix = subFolder.isEmpty() ? "" : subFolder + "/";
+        String pkgSuffix = GroupPathSupport.toJavaPackageSuffix(form.group());
+        String javaPkg = "org.reldb.datasheet.workspace.forms" + (pkgSuffix.isEmpty() ? "" : "." + pkgSuffix);
 
         String filePath;
         if (isNonBlank(requestedFilePath)) {
             filePath = requestedFilePath.trim();
         } else {
             filePath = switch (lang) {
-                case "python" -> "python/forms/" + toSnakeCase(pluginName) + ".py";
-                case "js" -> "js/forms/" + toKebabCase(pluginName) + ".js";
-                default -> "java/src/main/java/org/reldb/datasheet/workspace/forms/" + pluginName + ".java";
+                case "python" -> "python/forms/" + dirPrefix + toSnakeCase(pluginName) + ".py";
+                case "js" -> "js/forms/" + dirPrefix + toKebabCase(pluginName) + ".js";
+                default -> "java/src/main/java/" + javaPkg.replace('.', '/') + "/" + pluginName + ".java";
             };
         }
 
         String code = switch (lang) {
             case "python" -> generatePythonStarter(form, pluginName);
             case "js" -> generateJsStarter(form, pluginName);
-            default -> generateJavaStarter(form, pluginName);
+            default -> generateJavaStarter(form, pluginName, javaPkg);
         };
 
         String runtime = switch (lang) {
@@ -206,6 +217,9 @@ public class FormCodeBehindService {
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("formId", form.id());
+        if (form.group() != null) {
+            out.put("group", form.group());
+        }
         out.put("pluginName", pluginName);
         out.put("language", lang);
         out.put("runtime", runtime);
@@ -353,11 +367,11 @@ public class FormCodeBehindService {
         return sb.isEmpty() ? "btnAction" : sanitizeIdent(sb.toString());
     }
 
-    private static String generateJavaStarter(FormDefinition form, String pluginName) {
+    private static String generateJavaStarter(FormDefinition form, String pluginName, String javaPkg) {
         List<String> fields = collectFieldIdentifiers(form);
         List<String> buttons = collectButtonHandlers(form);
         StringBuilder sb = new StringBuilder();
-        sb.append("package org.reldb.datasheet.workspace.forms;\n\n");
+        sb.append("package ").append(javaPkg).append(";\n\n");
         sb.append("import org.reldb.datasheet.sdk.CellContext;\n");
         sb.append("import org.reldb.datasheet.sdk.FormCodeBehindPlugin;\n");
         sb.append("import org.reldb.datasheet.sdk.FormEventRequest;\n");

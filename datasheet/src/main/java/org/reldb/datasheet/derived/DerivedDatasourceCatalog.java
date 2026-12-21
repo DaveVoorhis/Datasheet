@@ -113,6 +113,7 @@ public class DerivedDatasourceCatalog {
         m.put("readOnly", cfg.effectiveReadOnly());
         m.put("configuredReadOnly", cfg.readOnly());
         m.put("description", cfg.description());
+        m.put("group", cfg.group());
         m.put("definitionMode", cfg.definitionMode().name());
         m.put("graph", cfg.graph());
         m.put("qbe", cfg.qbe());

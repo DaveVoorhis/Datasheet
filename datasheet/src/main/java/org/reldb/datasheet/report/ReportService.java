@@ -3,7 +3,9 @@ package org.reldb.datasheet.report;
 import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
+import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.api.JsonSupport;
+import org.reldb.datasheet.code.CodeWorkspaceManager;
 import org.reldb.datasheet.provider.DataProviderRegistry;
 import org.reldb.datasheet.util.InMemoryGridQueryEngine;
 import org.reldb.datasheet.sdk.CellUri;
@@ -20,6 +22,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiConsumer;
@@ -30,6 +33,7 @@ import java.util.function.Consumer;
  * datasource/view reference cascading, and the virtual {@code reports} / {@code report:<id>}
  * grid datasources for programmatic query and modification.
  */
+@Slf4j
 @RequiredArgsConstructor
 public class ReportService {
 
@@ -41,6 +45,8 @@ public class ReportService {
     private volatile BiConsumer<String, String> onReportRenamed;
     @Setter
     private volatile Consumer<String> onReportDeleted;
+    @Setter
+    private volatile CodeWorkspaceManager codeWorkspaceManager;
 
     // ==================== Lifecycle & CRUD ====================
 
@@ -70,8 +76,54 @@ public class ReportService {
                 report.summaryBar(),
                 report.properties(),
                 createdAt,
-                Instant.now().toString());
+                Instant.now().toString(),
+                report.group(),
+                report.codeBehind());
+        normalized = repackageLiveCodeBehindIfNeeded(existing.orElse(null), normalized);
         return catalog.register(normalized);
+    }
+
+    private ReportDefinition repackageLiveCodeBehindIfNeeded(ReportDefinition previous, ReportDefinition incoming) {
+        CodeWorkspaceManager cwm = this.codeWorkspaceManager;
+        ReportCodeBehindConfig cb = incoming.codeBehind();
+        if (cwm == null || cb == null || cb.pluginName() == null || cb.pluginName().isBlank()) {
+            return incoming;
+        }
+        boolean isLiveCode = (cb.gitRepo() == null || cb.gitRepo().isBlank() || "code".equalsIgnoreCase(cb.gitRepo()))
+                && (cb.gitCommitHash() == null || cb.gitCommitHash().isBlank() || "live".equalsIgnoreCase(cb.gitCommitHash()));
+        if (!isLiveCode) {
+            return incoming;
+        }
+        boolean groupChanged = previous != null && !Objects.equals(previous.group(), incoming.group());
+        boolean newlyBoundWithGroup = incoming.group() != null
+                && (previous == null
+                        || previous.codeBehind() == null
+                        || !Objects.equals(previous.codeBehind().pluginName(), cb.pluginName()));
+        if (!groupChanged && !newlyBoundWithGroup) {
+            return incoming;
+        }
+        List<ReportDefinition> samePluginOthers = catalog.listReports().stream()
+                .filter(other -> !other.id().equalsIgnoreCase(incoming.id()))
+                .filter(other -> other.codeBehind() != null
+                        && cb.pluginName().equalsIgnoreCase(other.codeBehind().pluginName())
+                        && (other.codeBehind().gitRepo() == null || "code".equalsIgnoreCase(other.codeBehind().gitRepo())))
+                .toList();
+        boolean conflictGroup = samePluginOthers.stream()
+                .anyMatch(other -> !Objects.equals(other.group(), incoming.group()));
+        if (conflictGroup) {
+            log.warn("Skipping automatic repackaging of shared report plugin '{}' for report '{}' (group='{}') because another report uses it in a different group",
+                    cb.pluginName(), incoming.id(), incoming.group());
+            return incoming;
+        }
+        Optional<String> movedPath = cwm.repackageComponentForGroup("REPORT", cb.pluginName(), cb.sourcePath(), incoming.group());
+        if (movedPath.isPresent() && !movedPath.get().equals(cb.sourcePath())) {
+            String nextPath = movedPath.get();
+            for (ReportDefinition other : samePluginOthers) {
+                catalog.register(other.withCodeBehind(other.codeBehind().withSourcePath(nextPath)));
+            }
+            return incoming.withCodeBehind(cb.withSourcePath(nextPath));
+        }
+        return incoming;
     }
 
     public synchronized void saveReports(List<ReportDefinition> reports) {
@@ -96,7 +148,7 @@ public class ReportService {
                     r.id(), r.title(), r.subtitle(), r.description(), r.datasourceId(), r.tableName(),
                     r.viewParameters(), r.filter(), r.pageSetup(), r.header(), r.footer(),
                     r.columns(), r.breakpoints(), r.sections(), r.charts(), r.summaryBar(),
-                    r.properties(), createdAt, now);
+                    r.properties(), createdAt, now, r.group(), r.codeBehind());
             seen.put(key, norm);
             normalized.add(norm);
         }
@@ -179,7 +231,9 @@ public class ReportService {
                 existing.summaryBar(),
                 existing.properties(),
                 now,
-                now);
+                now,
+                existing.group(),
+                existing.codeBehind());
         return saveReport(copy);
     }
 
@@ -373,6 +427,21 @@ public class ReportService {
 
     // ==================== Datasource / View Reference Cascading ====================
 
+    public synchronized int renameGitRepoReferences(String oldRepo, String newRepo) {
+        if (oldRepo == null || oldRepo.isBlank() || newRepo == null || newRepo.isBlank()) {
+            return 0;
+        }
+        int updated = 0;
+        for (ReportDefinition r : catalog.listReports()) {
+            ReportCodeBehindConfig cb = r.codeBehind();
+            if (cb != null && cb.gitRepo() != null && cb.gitRepo().equalsIgnoreCase(oldRepo.trim())) {
+                catalog.register(r.withCodeBehind(cb.withGitRepo(newRepo.trim())));
+                updated++;
+            }
+        }
+        return updated;
+    }
+
     public synchronized int renameDatasourceReferences(String oldDsId, String newDsId) {
         if (oldDsId == null || oldDsId.isBlank() || newDsId == null || newDsId.isBlank()) {
             return 0;
@@ -452,7 +521,7 @@ public class ReportService {
                         r.id(), r.title(), r.subtitle(), r.description(), nextDs, nextTbl,
                         r.viewParameters(), r.filter(), r.pageSetup(), r.header(), r.footer(),
                         r.columns(), r.breakpoints(), nextSections, nextCharts, r.summaryBar(),
-                        r.properties(), r.createdAt(), Instant.now().toString()));
+                        r.properties(), r.createdAt(), Instant.now().toString(), r.group(), r.codeBehind()));
                 updatedCount++;
             }
         }
@@ -519,7 +588,7 @@ public class ReportService {
                         r.id(), r.title(), r.subtitle(), r.description(), nextDs, nextTbl,
                         r.viewParameters(), r.filter(), r.pageSetup(), r.header(), r.footer(),
                         r.columns(), r.breakpoints(), nextSections, nextCharts, r.summaryBar(),
-                        r.properties(), r.createdAt(), Instant.now().toString()));
+                        r.properties(), r.createdAt(), Instant.now().toString(), r.group(), r.codeBehind()));
                 updatedCount++;
             }
         }
@@ -870,7 +939,9 @@ public class ReportService {
                     parseOptionalTyped(values.get("summaryBar"), ReportSummaryBar.class),
                     parseJsonMap(values.get("properties")),
                     null,
-                    null);
+                    null,
+                    optString(values, "group"),
+                    parseOptionalTyped(values.get("codeBehind"), ReportCodeBehindConfig.class));
         }
         return toReportHeaderRow(saveReport(created));
     }
@@ -909,11 +980,15 @@ public class ReportService {
         Map<String, Object> props = updates.containsKey("properties")
                 ? parseJsonMap(updates.get("properties"))
                 : existing.properties();
+        String group = updates.containsKey("group") ? optString(updates, "group") : existing.group();
+        ReportCodeBehindConfig codeBehind = updates.containsKey("codeBehind")
+                ? parseOptionalTyped(updates.get("codeBehind"), ReportCodeBehindConfig.class)
+                : existing.codeBehind();
         saveReport(new ReportDefinition(
                 existing.id(), title, subtitle, description, dsId, tbl, viewParams, filter,
                 pageSetup, header, footer, existing.columns(), existing.breakpoints(),
                 existing.sections(), existing.charts(), summaryBar, props,
-                existing.createdAt(), Instant.now().toString()));
+                existing.createdAt(), Instant.now().toString(), group, codeBehind));
     }
 
     // ==================== Sub-table Mutations (Columns, Breakpoints, Sections, Charts) ====================
@@ -1103,6 +1178,8 @@ public class ReportService {
         row.put("footer", toMap(report.footer()));
         row.put("summaryBar", toMap(report.summaryBar()));
         row.put("properties", report.properties().isEmpty() ? null : report.properties());
+        row.put("group", report.group());
+        row.put("codeBehind", toMap(report.codeBehind()));
         row.put("uri", CellUri.forReport(cellId, report.id()).toString());
         row.put("createdAt", report.createdAt());
         row.put("updatedAt", report.updatedAt());

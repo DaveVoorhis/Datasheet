@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.reldb.datasheet.util.GroupPathSupport;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -30,7 +31,8 @@ public record UpdateConfig(
         @JsonProperty("columnMappings") Map<String, String> columnMappings,
         @JsonProperty("keyColumns") List<String> keyColumns,
         @JsonProperty("continueOnError") boolean continueOnError,
-        @JsonProperty("description") String description) {
+        @JsonProperty("description") String description,
+        @JsonProperty("group") String group) {
 
     public static final String DATASOURCE_ID = "updates";
 
@@ -76,6 +78,23 @@ public record UpdateConfig(
                     .toList();
         }
         description = (description == null || description.isBlank()) ? null : description.trim();
+        group = GroupPathSupport.normalizeGroup(group);
+    }
+
+    public UpdateConfig(
+            String id,
+            UpdateOperation operation,
+            String sourceDatasourceId,
+            String sourceTableName,
+            Map<String, String> sourceParams,
+            String targetDatasourceId,
+            String targetTableName,
+            Map<String, String> columnMappings,
+            List<String> keyColumns,
+            boolean continueOnError,
+            String description) {
+        this(id, operation, sourceDatasourceId, sourceTableName, sourceParams,
+                targetDatasourceId, targetTableName, columnMappings, keyColumns, continueOnError, description, null);
     }
 
     private static Map<String, String> normalizeStringMap(Map<String, String> raw) {
@@ -98,19 +117,19 @@ public record UpdateConfig(
     public UpdateConfig withSource(String canonicalSourceDs, String canonicalSourceTable) {
         return new UpdateConfig(
                 id, operation, canonicalSourceDs, canonicalSourceTable, sourceParams,
-                targetDatasourceId, targetTableName, columnMappings, keyColumns, continueOnError, description);
+                targetDatasourceId, targetTableName, columnMappings, keyColumns, continueOnError, description, group);
     }
 
     public UpdateConfig withTarget(String canonicalTargetDs, String canonicalTargetTable) {
         return new UpdateConfig(
                 id, operation, sourceDatasourceId, sourceTableName, sourceParams,
-                canonicalTargetDs, canonicalTargetTable, columnMappings, keyColumns, continueOnError, description);
+                canonicalTargetDs, canonicalTargetTable, columnMappings, keyColumns, continueOnError, description, group);
     }
 
     public UpdateConfig withId(String newId) {
         return new UpdateConfig(
                 newId, operation, sourceDatasourceId, sourceTableName, sourceParams,
-                targetDatasourceId, targetTableName, columnMappings, keyColumns, continueOnError, description);
+                targetDatasourceId, targetTableName, columnMappings, keyColumns, continueOnError, description, group);
     }
 
     public static String normalizeId(String id) {

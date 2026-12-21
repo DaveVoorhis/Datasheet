@@ -21,7 +21,7 @@ import {
     openViewParamsModal,
     reloadActiveViewRows
 } from "./views-loader.js";
-import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
+import { clearWorkspaceGrid, loadCellInfo, populateGroupDatalist } from "./sidebar.js";
 import { runWithRenameLiveGuard } from "./iam-stream-logic.js";
 import { actions as appActions } from "./actions.js";
 import { upgradeTextareaToCodeEditor } from "./cm-toolbar.js";
@@ -713,6 +713,8 @@ export async function openCreateDerivedModal() {
     setDeriveSqlValue(`SELECT * FROM ${firstAlias}`);
     if (els.deriveParamsList) els.deriveParamsList.innerHTML = "";
     els.derivePk.value = "";
+    if (els.deriveGroup) els.deriveGroup.value = "";
+    populateGroupDatalist(els.viewsGroupDatalist, state.cellInfo?.derivedDatasources || []);
     els.deriveDescription.value = "";
     els.deriveMaterialized.checked = false;
     els.deriveEditable.checked = false;
@@ -760,6 +762,8 @@ export async function openEditDerivedModal(derivedSummary) {
         }
     }
     els.derivePk.value = derivedSummary.primaryKeyColumn || "";
+    if (els.deriveGroup) els.deriveGroup.value = derivedSummary.group || "";
+    populateGroupDatalist(els.viewsGroupDatalist, state.cellInfo?.derivedDatasources || []);
     els.deriveDescription.value = derivedSummary.description || "";
     els.deriveMaterialized.checked = Boolean(derivedSummary.materialized);
     els.deriveReadonly.checked = Boolean(derivedSummary.configuredReadOnly);
@@ -956,6 +960,7 @@ export function readDerivedPayload() {
         materialized: Boolean(els.deriveMaterialized.checked),
         editable: Boolean(els.deriveMaterialized.checked && els.deriveEditable.checked && !els.deriveReadonly.checked),
         readOnly: Boolean(els.deriveReadonly.checked),
+        group: (els.deriveGroup?.value || "").trim() || null,
         description: els.deriveDescription.value.trim() || null
     };
 }

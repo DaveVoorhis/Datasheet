@@ -21,6 +21,8 @@ import org.reldb.datasheet.report.ReportDefinition;
 import org.reldb.datasheet.report.ReportExportService;
 import org.reldb.datasheet.report.ReportOutputFormat;
 import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.sdk.ReportEventRequest;
+import org.reldb.datasheet.sdk.ReportEventResponse;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -70,6 +72,7 @@ public class ApplicationAndReportTools implements McpToolModule {
                         Map.entry("newId", prop("string", "New application ID (for rename or duplicate)")),
                         Map.entry("name", prop("string", "Application display name")),
                         Map.entry("description", prop("string", "Application description")),
+                        Map.entry("group", prop("string", "Optional hierarchical group path (e.g. 'Sales' or 'Sales/Invoicing')")),
                         Map.entry("version", prop("string", "Application version (default 1.0.0; also used as explicit override for release)")),
                         Map.entry("versionBumpMode", enumProp("Automatic version bump policy on export/deploy (default manual)",
                                 List.of("manual", "patch", "minor", "major"))),
@@ -128,10 +131,13 @@ public class ApplicationAndReportTools implements McpToolModule {
                 schema(Map.ofEntries(
                         Map.entry("action", enumProp("Report operation to perform", List.of(
                                 "list", "get", "create", "update", "rename", "duplicate", "delete",
-                                "generate_from_table", "preview", "render"))),
+                                "generate_from_table", "preview", "render",
+                                "list_code_behind_plugins", "describe_code_behind",
+                                "scaffold_code_behind", "invoke_event"))),
                         Map.entry("id", prop("string", "Report ID")),
                         Map.entry("newId", prop("string", "Target report ID for rename or duplicate")),
                         Map.entry("title", prop("string", "Report title (for duplicate/generate_from_table)")),
+                        Map.entry("group", prop("string", "Optional hierarchical group path (e.g. 'Sales' or 'Sales/Invoicing')")),
                         Map.entry("definition", prop("object", "Full or partial ReportDefinition JSON object")),
                         Map.entry("report", prop("object", "Optional inline ReportDefinition JSON object alias for preview/render")),
                         Map.entry("datasourceId", prop("string", "Source datasource/view ID for generate_from_table")),
@@ -148,7 +154,16 @@ public class ApplicationAndReportTools implements McpToolModule {
                         Map.entry("interactive", prop("boolean", "Include interactive Plotly charts in HTML output (default: true)")),
                         Map.entry("embedPlotlyScript", prop("boolean", "Embed Plotly bundle inline into standalone HTML (default: false)")),
                         Map.entry("outputPath", prop("string", "Optional file path inside <activeDatasheetDir>/exports/ to write rendered output bytes")),
-                        Map.entry("includeBase64", prop("boolean", "Include base64 payload for binary formats when outputPath is set"))
+                        Map.entry("includeBase64", prop("boolean", "Include base64 payload for binary formats when outputPath is set")),
+                        Map.entry("eventType", prop("string", "Report code-behind eventType (BEFORE_EXECUTE, TRANSFORM_ROWS, AFTER_EVALUATE, CUSTOM, DESCRIBE)")),
+                        Map.entry("language", enumProp("Code-behind language for scaffold_code_behind", List.of("java", "python", "js"))),
+                        Map.entry("pluginName", prop("string", "Report code-behind plugin name")),
+                        Map.entry("runtime", prop("string", "Report code-behind runtime (jvm-inprocess, jvm-container, python, js)")),
+                        Map.entry("gitRepo", prop("string", "Git repository name for scaffold_code_behind / describe_code_behind")),
+                        Map.entry("gitCommitHash", prop("string", "Optional Git commit hash for describe_code_behind")),
+                        Map.entry("filePath", prop("string", "Target file path for scaffold_code_behind")),
+                        Map.entry("commitToGit", prop("boolean", "Commit scaffolded code-behind to Git repo")),
+                        Map.entry("buildArtifact", prop("boolean", "Compile/load scaffolded artifact after committing"))
                 ), List.of("action")),
                 writeHints(true),
                 this::handleManageReport));
@@ -552,6 +567,10 @@ public class ApplicationAndReportTools implements McpToolModule {
                         optText(args, "groupByField"),
                         includeCharts,
                         false);
+                String reqGroup = optText(args, "group");
+                if (reqGroup != null) {
+                    generated = generated.withGroup(reqGroup);
+                }
                 if (!save) {
                     yield Map.of("status", "generated", "report", generated);
                 }
@@ -623,6 +642,72 @@ public class ApplicationAndReportTools implements McpToolModule {
                     out.put("base64", Base64.getEncoder().encodeToString(rendered.bytes()));
                 }
                 yield out;
+            }
+            case "list_code_behind_plugins" -> {
+                var cbSvc = ctx.getReportCodeBehindService();
+                if (cbSvc == null) {
+                    throw new IllegalStateException("ReportCodeBehindService is not initialized");
+                }
+                yield Map.of("plugins", cbSvc.listAvailableReportPlugins());
+            }
+            case "describe_code_behind" -> {
+                var cbSvc = ctx.getReportCodeBehindService();
+                if (cbSvc == null) {
+                    throw new IllegalStateException("ReportCodeBehindService is not initialized");
+                }
+                String id = optText(args, "id");
+                String pluginName = optText(args, "pluginName");
+                String runtime = optText(args, "runtime");
+                String gitRepo = optText(args, "gitRepo");
+                String gitCommit = optText(args, "gitCommitHash");
+                if (id != null) {
+                    ReportDefinition report = reportService.getReport(id);
+                    var cb = report.codeBehind();
+                    if (pluginName == null && cb != null) pluginName = cb.pluginName();
+                    if (runtime == null && cb != null) runtime = cb.runtime();
+                    if (gitRepo == null && cb != null) gitRepo = cb.gitRepo();
+                    if (gitCommit == null && cb != null) gitCommit = cb.gitCommitHash();
+                }
+                ReportEventResponse resp = cbSvc.describePlugin(pluginName, runtime, gitRepo, gitCommit);
+                yield Map.of("response", resp);
+            }
+            case "scaffold_code_behind" -> {
+                ctx.requireAdmin();
+                var cbSvc = ctx.getReportCodeBehindService();
+                if (cbSvc == null) {
+                    throw new IllegalStateException("ReportCodeBehindService is not initialized");
+                }
+                String id = requireText(args, "id");
+                ReportDefinition report = reportService.getReport(id);
+                yield cbSvc.scaffoldCodeBehind(
+                        report,
+                        optText(args, "language"),
+                        optText(args, "pluginName"),
+                        optText(args, "gitRepo"),
+                        optText(args, "filePath"),
+                        args.path("commitToGit").asBoolean(false),
+                        args.path("buildArtifact").asBoolean(false));
+            }
+            case "invoke_event" -> {
+                var cbSvc = ctx.getReportCodeBehindService();
+                if (cbSvc == null) {
+                    throw new IllegalStateException("ReportCodeBehindService is not initialized");
+                }
+                String id = requireText(args, "id");
+                ReportDefinition report = reportService.getReport(id);
+                requireReportReadPermission(report);
+                String rawEv = optText(args, "eventType");
+                ReportEventRequest.EventType evType = rawEv == null
+                        ? ReportEventRequest.EventType.CUSTOM
+                        : ReportEventRequest.EventType.valueOf(rawEv.trim().toUpperCase(Locale.ROOT));
+                ReportEventRequest req = ReportEventRequest.builder()
+                        .eventType(evType)
+                        .outputFormat(optText(args, "format"))
+                        .viewParams(readStringMap(args, "viewParams"))
+                        .runtimeFilter(optText(args, "filter"))
+                        .build();
+                ReportEventResponse resp = cbSvc.dispatchEvent(id, req);
+                yield Map.of("response", resp);
             }
             default -> throw new IllegalArgumentException("Unknown manage_report action: " + action);
         };

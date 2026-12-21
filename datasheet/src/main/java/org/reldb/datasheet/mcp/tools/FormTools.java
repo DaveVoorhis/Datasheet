@@ -62,6 +62,7 @@ public class FormTools implements McpToolModule {
                         Map.entry("id", prop("string", "Form ID (or View name for suggest_write_targets)")),
                         Map.entry("newId", prop("string", "Target form ID for duplicate or rename")),
                         Map.entry("title", prop("string", "Form title (optional for create/duplicate/generate_from_table/generate_from_endpoint)")),
+                        Map.entry("group", prop("string", "Optional hierarchical group path (e.g. 'Sales' or 'Sales/Invoicing')")),
                         Map.entry("definition", prop("object", "Full or partial FormDefinition JSON object (for create/update)")),
                         Map.entry("datasourceId", prop("string", "Source datasource ID for generate_from_table or related_tables")),
                         Map.entry("tableName", prop("string", "Source table or View name for generate_from_table / related_tables / suggest_write_targets")),
@@ -210,6 +211,10 @@ public class FormTools implements McpToolModule {
                 boolean overwrite = args.path("overwrite").asBoolean(false);
                 FormDefinition generated = formService.generateFromTable(
                         id, title, canonicalDs, schema.tableName(), schema, layout, writeTargets);
+                String reqGroup = optText(args, "group");
+                if (reqGroup != null) {
+                    generated = generated.withGroup(reqGroup);
+                }
                 if (!save) {
                     yield Map.of("status", "generated", "form", generated);
                 }
@@ -265,6 +270,10 @@ public class FormTools implements McpToolModule {
                 boolean overwrite = args.path("overwrite").asBoolean(false);
                 Map<String, Object> initialValues = readObjectMap(args, "initialValues");
                 FormDefinition generated = formService.generateFromEndpoint(descriptor, id, title, layout, initialValues);
+                String reqGroup = optText(args, "group");
+                if (reqGroup != null) {
+                    generated = generated.withGroup(reqGroup);
+                }
                 if (!save) {
                     yield Map.of("status", "generated", "form", generated, "descriptor", descriptor);
                 }

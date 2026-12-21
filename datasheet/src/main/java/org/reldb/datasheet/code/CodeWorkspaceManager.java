@@ -22,8 +22,12 @@ import org.reldb.datasheet.form.FormDefinition;
 import org.reldb.datasheet.form.FormService;
 import org.reldb.datasheet.form.FormWidget;
 import org.reldb.datasheet.form.FormWidgetType;
+import org.reldb.datasheet.report.ReportCodeBehindConfig;
+import org.reldb.datasheet.report.ReportDefinition;
+import org.reldb.datasheet.report.ReportService;
 import org.reldb.datasheet.stream.GridEventBus;
 import org.reldb.datasheet.util.FileTreeSupport;
+import org.reldb.datasheet.util.GroupPathSupport;
 import org.reldb.datasheet.sdk.CellPlugin;
 import org.reldb.datasheet.sdk.DatasheetTypeDefinition;
 import org.reldb.datasheet.sdk.DatasheetTypePlugin;
@@ -31,6 +35,9 @@ import org.reldb.datasheet.sdk.DatasourcePlugin;
 import org.reldb.datasheet.sdk.FormCodeBehindPlugin;
 import org.reldb.datasheet.sdk.FormEventRequest;
 import org.reldb.datasheet.sdk.FormEventResponse;
+import org.reldb.datasheet.sdk.ReportCodeBehindPlugin;
+import org.reldb.datasheet.sdk.ReportEventRequest;
+import org.reldb.datasheet.sdk.ReportEventResponse;
 import org.reldb.datasheet.sdk.RestEndpointPlugin;
 import org.reldb.datasheet.sdk.SdkVersion;
 
@@ -120,6 +127,8 @@ public class CodeWorkspaceManager implements AutoCloseable {
     @Setter
     private volatile FormService formService;
     @Setter
+    private volatile ReportService reportService;
+    @Setter
     private volatile Runnable onWorkspaceChanged;
 
     private final Object lifecycleLock = new Object();
@@ -208,7 +217,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
 
         // 2. Java Maven project
         Path javaDir = root.resolve("java");
-        for (String kindDir : List.of("forms", "hooks", "endpoints", "datasources", "types", "lookups", "generated")) {
+        for (String kindDir : List.of("forms", "reports", "hooks", "endpoints", "datasources", "types", "lookups", "generated")) {
             Files.createDirectories(javaDir.resolve("src/main/java/org/reldb/datasheet/workspace/" + kindDir));
         }
         Files.createDirectories(javaDir.resolve("src/main/resources"));
@@ -217,7 +226,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
 
         // 3. Python project
         Path pyDir = root.resolve("python");
-        for (String kindDir : List.of("forms", "hooks", "endpoints", "datasources", "types", "lookups", "tests")) {
+        for (String kindDir : List.of("forms", "reports", "hooks", "endpoints", "datasources", "types", "lookups", "tests")) {
             Files.createDirectories(pyDir.resolve(kindDir));
         }
         writeIfMissing(pyDir.resolve("pyproject.toml"), renderPythonPyproject(activeDatasheetId));
@@ -225,7 +234,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
 
         // 4. JavaScript / Node.js project
         Path jsDir = root.resolve("js");
-        for (String kindDir : List.of("forms", "hooks", "endpoints", "datasources", "types", "lookups", "tests")) {
+        for (String kindDir : List.of("forms", "reports", "hooks", "endpoints", "datasources", "types", "lookups", "tests")) {
             Files.createDirectories(jsDir.resolve(kindDir));
         }
         writeIfMissing(jsDir.resolve("package.json"), renderJsPackageJson(activeDatasheetId));
@@ -679,6 +688,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
             try {
                 String src = Files.readString(srcFile, StandardCharsets.UTF_8);
                 if (!src.contains("CellPlugin") && !src.contains("FormCodeBehindPlugin")
+                        && !src.contains("ReportCodeBehindPlugin")
                         && !src.contains("RestEndpointPlugin") && !src.contains("DatasourcePlugin")
                         && !src.contains("DatasheetTypePlugin")) {
                     continue;
@@ -864,6 +874,20 @@ public class CodeWorkspaceManager implements AutoCloseable {
                         desc = fp.getDescription() == null ? "" : fp.getDescription();
                         FormEventResponse d = fp.handleFormEvent(
                                 FormEventRequest.builder().eventType(FormEventRequest.EventType.DESCRIBE).build());
+                        if (d != null) {
+                            if (d.getDescription() != null && !d.getDescription().isBlank()) {
+                                desc = d.getDescription();
+                            }
+                            handlers = d.getHandlers() == null ? List.of() : d.getHandlers();
+                            events = d.getSupportedEvents() == null ? List.of() : d.getSupportedEvents();
+                        }
+                    } catch (Exception ignored) {
+                    }
+                } else if (p instanceof ReportCodeBehindPlugin rp) {
+                    try {
+                        desc = rp.getDescription() == null ? "" : rp.getDescription();
+                        ReportEventResponse d = rp.handleReportEvent(
+                                ReportEventRequest.builder().eventType(ReportEventRequest.EventType.DESCRIBE).build());
                         if (d != null) {
                             if (d.getDescription() != null && !d.getDescription().isBlank()) {
                                 desc = d.getDescription();
@@ -1196,12 +1220,52 @@ public class CodeWorkspaceManager implements AutoCloseable {
     }
 
     public List<CodeComponentDescriptor> listComponents() {
-        List<CodeComponentDescriptor> all = new ArrayList<>();
-        all.addAll(liveJavaComponents.values());
-        all.addAll(livePythonComponents.values());
-        all.addAll(liveJsComponents.values());
-        all.sort(Comparator.comparing(CodeComponentDescriptor::pluginName, String.CASE_INSENSITIVE_ORDER));
-        return all;
+        List<CodeComponentDescriptor> raw = new ArrayList<>();
+        raw.addAll(liveJavaComponents.values());
+        raw.addAll(livePythonComponents.values());
+        raw.addAll(liveJsComponents.values());
+        List<CodeComponentDescriptor> enriched = new ArrayList<>(raw.size());
+        for (CodeComponentDescriptor c : raw) {
+            String resolvedGroup = resolveComponentGroup(c);
+            enriched.add(resolvedGroup == null ? c : c.withGroup(resolvedGroup));
+        }
+        enriched.sort(Comparator.comparing(CodeComponentDescriptor::pluginName, String.CASE_INSENSITIVE_ORDER));
+        return enriched;
+    }
+
+    private String resolveComponentGroup(CodeComponentDescriptor c) {
+        if (c == null) {
+            return null;
+        }
+        String kind = c.kind() == null ? "" : c.kind().toUpperCase(Locale.ROOT);
+        if ("FORM".equals(kind) && formService != null) {
+            for (FormDefinition fm : formService.listForms()) {
+                FormCodeBehindConfig cb = fm.codeBehind();
+                if (cb == null) continue;
+                boolean matchPlugin = cb.pluginName() != null && cb.pluginName().equalsIgnoreCase(c.pluginName());
+                boolean matchPath = cb.sourcePath() != null && c.relativePath() != null
+                        && cb.sourcePath().replace('\\', '/').equals(c.relativePath().replace('\\', '/'));
+                if ((matchPlugin || matchPath) && fm.group() != null) {
+                    return fm.group();
+                }
+            }
+        }
+        if ("REPORT".equals(kind) && reportService != null) {
+            for (ReportDefinition rpt : reportService.listReports()) {
+                ReportCodeBehindConfig cb = rpt.codeBehind();
+                if (cb == null) continue;
+                boolean matchPlugin = cb.pluginName() != null && cb.pluginName().equalsIgnoreCase(c.pluginName());
+                boolean matchPath = cb.sourcePath() != null && c.relativePath() != null
+                        && cb.sourcePath().replace('\\', '/').equals(c.relativePath().replace('\\', '/'));
+                if ((matchPlugin || matchPath) && rpt.group() != null) {
+                    return rpt.group();
+                }
+            }
+        }
+        if ("FORM".equals(kind) || "REPORT".equals(kind)) {
+            return GroupPathSupport.extractGroupSubpathFromCodePath(c.relativePath());
+        }
+        return c.group();
     }
 
     public List<Map<String, Object>> listDiscoveredFormPlugins() {
@@ -1213,6 +1277,27 @@ public class CodeWorkspaceManager implements AutoCloseable {
                 m.put("runtime", d.runtime());
                 m.put("language", d.language());
                 m.put("sourcePath", d.relativePath());
+                if (d.group() != null) m.put("group", d.group());
+                m.put("liveWorkspace", true);
+                m.put("description", d.description() == null ? "" : d.description());
+                m.put("supportedEvents", d.supportedEvents());
+                m.put("handlers", d.handlers());
+                out.add(m);
+            }
+        }
+        return out;
+    }
+
+    public List<Map<String, Object>> listDiscoveredReportPlugins() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (CodeComponentDescriptor d : listComponents()) {
+            if ("REPORT".equalsIgnoreCase(d.kind())) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("pluginName", d.pluginName());
+                m.put("runtime", d.runtime());
+                m.put("language", d.language());
+                m.put("sourcePath", d.relativePath());
+                if (d.group() != null) m.put("group", d.group());
                 m.put("liveWorkspace", true);
                 m.put("description", d.description() == null ? "" : d.description());
                 m.put("supportedEvents", d.supportedEvents());
@@ -1715,27 +1800,34 @@ public class CodeWorkspaceManager implements AutoCloseable {
         String pluginName = sanitizeJavaIdent(rawName);
         String kindFolder = folderForKind(normKind);
 
+        String resolvedGroup = resolveScaffoldGroup(normKind, safeTarget);
+        boolean packagedKind = "FORM".equals(normKind) || "REPORT".equals(normKind);
+        String subFolder = packagedKind ? GroupPathSupport.toFolderSubpath(resolvedGroup) : "";
+        String subPkg = packagedKind ? GroupPathSupport.toJavaPackageSuffix(resolvedGroup) : "";
+        String dirPrefix = subFolder.isEmpty() ? "" : subFolder + "/";
+        String pkgSuffix = subPkg.isEmpty() ? "" : "." + subPkg;
+
         String filePath;
         if (requestedFilePath != null && !requestedFilePath.isBlank()) {
             filePath = normalizeRel(requestedFilePath);
         } else {
             filePath = switch (lang) {
-                case "python" -> "python/" + kindFolder + "/" + toSnakeCase(pluginName) + ".py";
-                case "js" -> "js/" + kindFolder + "/" + toKebabCase(pluginName) + ".js";
-                default -> "java/src/main/java/org/reldb/datasheet/workspace/" + kindFolder + "/" + pluginName + ".java";
+                case "python" -> "python/" + kindFolder + "/" + dirPrefix + toSnakeCase(pluginName) + ".py";
+                case "js" -> "js/" + kindFolder + "/" + dirPrefix + toKebabCase(pluginName) + ".js";
+                default -> "java/src/main/java/org/reldb/datasheet/workspace/" + kindFolder + "/" + dirPrefix + pluginName + ".java";
             };
         }
 
-        String code = generateScaffoldCode(normKind, lang, pluginName, safeTarget);
+        String code = generateScaffoldCode(normKind, lang, pluginName, safeTarget, pkgSuffix);
         String testPath = null;
         String testCode = null;
         if (withTest) {
             testPath = switch (lang) {
                 case "python" -> "python/tests/test_" + toSnakeCase(pluginName) + ".py";
                 case "js" -> "js/tests/" + toKebabCase(pluginName) + ".test.js";
-                default -> "java/src/test/java/org/reldb/datasheet/workspace/" + kindFolder + "/" + pluginName + "Test.java";
+                default -> "java/src/test/java/org/reldb/datasheet/workspace/" + kindFolder + "/" + dirPrefix + pluginName + "Test.java";
             };
-            testCode = generateScaffoldTest(normKind, lang, pluginName);
+            testCode = generateScaffoldTest(normKind, lang, pluginName, dirPrefix, pkgSuffix);
         }
 
         synchronized (lifecycleLock) {
@@ -1785,8 +1877,363 @@ public class CodeWorkspaceManager implements AutoCloseable {
         if (safeTarget.get("formId") != null) {
             out.put("formId", String.valueOf(safeTarget.get("formId")));
         }
+        if (safeTarget.get("reportId") != null) {
+            out.put("reportId", String.valueOf(safeTarget.get("reportId")));
+        }
+        if (resolvedGroup != null) {
+            out.put("group", resolvedGroup);
+        }
         publishEvent("CODE_FILE_CHANGED", filePath);
         return out;
+    }
+
+    private String resolveScaffoldGroup(String normKind, Map<String, Object> target) {
+        Object rawGroup = target.get("group");
+        if (rawGroup != null && !String.valueOf(rawGroup).isBlank()) {
+            return GroupPathSupport.normalizeGroup(String.valueOf(rawGroup));
+        }
+        if ("FORM".equals(normKind) && formService != null && target.get("formId") != null) {
+            return formService.findForm(String.valueOf(target.get("formId")).trim())
+                    .map(FormDefinition::group)
+                    .orElse(null);
+        }
+        if ("REPORT".equals(normKind) && reportService != null && target.get("reportId") != null) {
+            return reportService.findReport(String.valueOf(target.get("reportId")).trim())
+                    .map(ReportDefinition::group)
+                    .orElse(null);
+        }
+        return null;
+    }
+
+    /**
+     * Automatically moves and repackages a live {@code code/} Form or Report code-behind file
+     * (and its matching test file, plus imports across workspace source/test files) when its group changes.
+     */
+    public Optional<String> repackageComponentForGroup(
+            String kind,
+            String pluginName,
+            String currentSourcePath,
+            String targetGroup) {
+        Path root = activeCodeDir;
+        if (root == null || pluginName == null || pluginName.isBlank()) {
+            return Optional.empty();
+        }
+        String normKind = kind == null ? "" : kind.trim().toUpperCase(Locale.ROOT);
+        if (!"FORM".equals(normKind) && !"REPORT".equals(normKind)) {
+            return Optional.empty();
+        }
+        String kindFolder = folderForKind(normKind);
+        String javaRootPrefix = "java/src/main/java/org/reldb/datasheet/workspace/" + kindFolder + "/";
+        String javaTestPrefix = "java/src/test/java/org/reldb/datasheet/workspace/" + kindFolder + "/";
+        String pyRootPrefix = "python/" + kindFolder + "/";
+        String jsRootPrefix = "js/" + kindFolder + "/";
+        String baseJavaPkg = "org.reldb.datasheet.workspace." + kindFolder;
+
+        String subFolder = GroupPathSupport.toFolderSubpath(targetGroup);
+        String dirPrefix = subFolder.isEmpty() ? "" : subFolder + "/";
+        String pkgSuffix = GroupPathSupport.toJavaPackageSuffix(targetGroup);
+        String newJavaPkg = baseJavaPkg + (pkgSuffix.isEmpty() ? "" : "." + pkgSuffix);
+
+        String targetRelPath;
+        synchronized (lifecycleLock) {
+            String oldRelPath = locateRepackageSourcePath(
+                    root, pluginName.trim(), currentSourcePath, javaRootPrefix, pyRootPrefix, jsRootPrefix);
+            if (oldRelPath == null) {
+                return Optional.empty();
+            }
+            String langPrefix;
+            String lang;
+            if (oldRelPath.startsWith(javaRootPrefix)) {
+                langPrefix = javaRootPrefix;
+                lang = "java";
+            } else if (oldRelPath.startsWith(pyRootPrefix)) {
+                langPrefix = pyRootPrefix;
+                lang = "python";
+            } else if (oldRelPath.startsWith(jsRootPrefix)) {
+                langPrefix = jsRootPrefix;
+                lang = "js";
+            } else {
+                return Optional.empty();
+            }
+
+            Path oldPath = resolveSafeUserPath(root, oldRelPath);
+            String fileName = oldPath.getFileName().toString();
+            targetRelPath = langPrefix + dirPrefix + fileName;
+            if (targetRelPath.equals(oldRelPath)) {
+                return Optional.of(targetRelPath);
+            }
+            Path newPath = resolveSafeUserPath(root, targetRelPath);
+            if (Files.exists(newPath)) {
+                throw new IllegalStateException("Cannot repackage '" + pluginName + "' to '"
+                        + targetRelPath + "': target file already exists");
+            }
+
+            Set<String> suppressed = new LinkedHashSet<>();
+            suppressed.add(oldRelPath);
+            suppressed.add(targetRelPath);
+
+            try {
+                String content = Files.readString(oldPath, StandardCharsets.UTF_8);
+                if ("java".equals(lang)) {
+                    String oldRemainder = oldRelPath.substring(javaRootPrefix.length());
+                    int lastSlash = oldRemainder.lastIndexOf('/');
+                    String oldDirRel = lastSlash > 0 ? oldRemainder.substring(0, lastSlash) : "";
+                    String oldPkg = baseJavaPkg + (oldDirRel.isEmpty() ? "" : "." + oldDirRel.replace('/', '.'));
+                    String stem = fileName.endsWith(".java")
+                            ? fileName.substring(0, fileName.length() - ".java".length())
+                            : fileName;
+                    String rewritten = rewriteJavaPackage(content, newJavaPkg);
+                    suppressAndWrite(suppressed, newPath, targetRelPath, rewritten);
+                    suppressAndDelete(suppressed, oldPath, oldRelPath);
+                    pruneEmptyParentsUpTo(oldPath.getParent(), resolveSafeUserPath(root, stripTrailingSlash(javaRootPrefix)));
+
+                    // Move matching unit test if present
+                    String oldTestRel = javaTestPrefix + (oldDirRel.isEmpty() ? "" : oldDirRel + "/") + stem + "Test.java";
+                    Path oldTestPath = resolveSafeUserPath(root, oldTestRel);
+                    if (Files.isRegularFile(oldTestPath)) {
+                        String newTestRel = javaTestPrefix + dirPrefix + stem + "Test.java";
+                        Path newTestPath = resolveSafeUserPath(root, newTestRel);
+                        if (!newTestRel.equals(oldTestRel) && !Files.exists(newTestPath)) {
+                            String testSrc = Files.readString(oldTestPath, StandardCharsets.UTF_8);
+                            testSrc = rewriteJavaPackage(testSrc, newJavaPkg);
+                            testSrc = rewriteJavaImports(testSrc, oldPkg, newPkgName(newJavaPkg), stem);
+                            suppressAndWrite(suppressed, newTestPath, newTestRel, testSrc);
+                            suppressAndDelete(suppressed, oldTestPath, oldTestRel);
+                            pruneEmptyParentsUpTo(oldTestPath.getParent(), resolveSafeUserPath(root, stripTrailingSlash(javaTestPrefix)));
+                        }
+                    }
+
+                    // Rewrite exact imports in other Java source/test files
+                    rewriteImportsInJavaTree(root, root.resolve("java/src/main/java"), oldPkg, newJavaPkg, stem, suppressed);
+                    rewriteImportsInJavaTree(root, root.resolve("java/src/test/java"), oldPkg, newJavaPkg, stem, suppressed);
+                } else if ("python".equals(lang)) {
+                    String oldMod = oldRelPath.substring("python/".length());
+                    if (oldMod.endsWith(".py")) oldMod = oldMod.substring(0, oldMod.length() - 3);
+                    oldMod = oldMod.replace('/', '.');
+                    String newMod = targetRelPath.substring("python/".length());
+                    if (newMod.endsWith(".py")) newMod = newMod.substring(0, newMod.length() - 3);
+                    newMod = newMod.replace('/', '.');
+
+                    suppressAndWrite(suppressed, newPath, targetRelPath, content);
+                    suppressAndDelete(suppressed, oldPath, oldRelPath);
+                    pruneEmptyParentsUpTo(oldPath.getParent(), resolveSafeUserPath(root, stripTrailingSlash(pyRootPrefix)));
+                    rewritePythonImportsInTree(root, root.resolve("python"), oldMod, newMod, suppressed);
+                } else {
+                    String oldFromJs = oldRelPath.substring("js/".length());
+                    String newFromJs = targetRelPath.substring("js/".length());
+                    suppressAndWrite(suppressed, newPath, targetRelPath, content);
+                    suppressAndDelete(suppressed, oldPath, oldRelPath);
+                    pruneEmptyParentsUpTo(oldPath.getParent(), resolveSafeUserPath(root, stripTrailingSlash(jsRootPrefix)));
+                    rewriteJsRequiresInTests(root, root.resolve("js/tests"), oldFromJs, newFromJs, suppressed);
+                }
+
+                triggerBuildForPaths(Set.of(targetRelPath));
+            } catch (IOException e) {
+                throw new IllegalStateException("Failed repackaging '" + pluginName + "' from '"
+                        + oldRelPath + "' to '" + targetRelPath + "': " + e.getMessage(), e);
+            }
+        }
+
+        publishEvent("CODE_FILE_CHANGED", targetRelPath);
+        log.info("Repackaged {} plugin '{}' for group '{}' -> {}", normKind, pluginName, targetGroup, targetRelPath);
+        return Optional.of(targetRelPath);
+    }
+
+    private String locateRepackageSourcePath(
+            Path root,
+            String pluginName,
+            String currentSourcePath,
+            String javaRootPrefix,
+            String pyRootPrefix,
+            String jsRootPrefix) {
+        if (currentSourcePath != null && !currentSourcePath.isBlank()) {
+            String norm = normalizeRel(currentSourcePath);
+            if (isUnderAnyPrefix(norm, javaRootPrefix, pyRootPrefix, jsRootPrefix)) {
+                Path candidate = resolveSafeUserPath(root, norm);
+                if (Files.isRegularFile(candidate)) {
+                    return norm;
+                }
+            }
+        }
+        for (Map<String, CodeComponentDescriptor> map : List.of(liveJavaComponents, livePythonComponents, liveJsComponents)) {
+            for (CodeComponentDescriptor desc : map.values()) {
+                if (pluginName.equalsIgnoreCase(desc.pluginName()) && desc.relativePath() != null) {
+                    String norm = normalizeRel(desc.relativePath());
+                    if (isUnderAnyPrefix(norm, javaRootPrefix, pyRootPrefix, jsRootPrefix)) {
+                        Path candidate = resolveSafeUserPath(root, norm);
+                        if (Files.isRegularFile(candidate)) {
+                            return norm;
+                        }
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean isUnderAnyPrefix(String rel, String p1, String p2, String p3) {
+        return rel.startsWith(p1) || rel.startsWith(p2) || rel.startsWith(p3);
+    }
+
+    private void suppressAndWrite(Set<String> suppressed, Path dest, String relPath, String content) throws IOException {
+        if (watcher != null && suppressed.add(relPath)) {
+            watcher.suppressPath(relPath);
+        } else if (watcher != null) {
+            watcher.suppressPath(relPath);
+        }
+        FileTreeSupport.writeStringAtomically(dest, content);
+    }
+
+    private void suppressAndDelete(Set<String> suppressed, Path target, String relPath) throws IOException {
+        if (watcher != null) {
+            suppressed.add(relPath);
+            watcher.suppressPath(relPath);
+        }
+        Files.deleteIfExists(target);
+    }
+
+    private static String newPkgName(String pkg) {
+        return pkg;
+    }
+
+    private static String rewriteJavaPackage(String src, String newPackage) {
+        Pattern pat = Pattern.compile("(?m)^(\\s*package\\s+)([A-Za-z0-9_.]+)(\\s*;)");
+        Matcher m = pat.matcher(src);
+        if (m.find()) {
+            return m.replaceFirst(Matcher.quoteReplacement(m.group(1) + newPackage + m.group(3)));
+        }
+        return "package " + newPackage + ";\n\n" + src;
+    }
+
+    private static String rewriteJavaImports(String src, String oldPkg, String newPkg, String classStem) {
+        String oldFqcn = oldPkg + "." + classStem;
+        String newFqcn = newPkg + "." + classStem;
+        String out = src.replaceAll(
+                "(?m)^(\\s*import\\s+)" + Pattern.quote(oldFqcn) + "(\\s*;)",
+                "$1" + Matcher.quoteReplacement(newFqcn) + "$2");
+        out = out.replaceAll(
+                "(?m)^(\\s*import\\s+static\\s+)" + Pattern.quote(oldFqcn) + "\\.",
+                "$1" + Matcher.quoteReplacement(newFqcn) + ".");
+        return out;
+    }
+
+    private void rewriteImportsInJavaTree(
+            Path codeRoot,
+            Path dir,
+            String oldPkg,
+            String newPkg,
+            String classStem,
+            Set<String> suppressed) throws IOException {
+        if (!Files.isDirectory(dir)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(dir)) {
+            List<Path> files = walk.filter(Files::isRegularFile)
+                    .filter(p -> p.toString().endsWith(".java"))
+                    .toList();
+            for (Path file : files) {
+                String orig = Files.readString(file, StandardCharsets.UTF_8);
+                String updated = rewriteJavaImports(orig, oldPkg, newPkg, classStem);
+                if (!updated.equals(orig)) {
+                    String rel = normalizeRel(codeRoot.relativize(file).toString());
+                    suppressAndWrite(suppressed, file, rel, updated);
+                }
+            }
+        }
+    }
+
+    private void rewritePythonImportsInTree(
+            Path codeRoot,
+            Path pyDir,
+            String oldMod,
+            String newMod,
+            Set<String> suppressed) throws IOException {
+        if (!Files.isDirectory(pyDir)) {
+            return;
+        }
+        Pattern fromPat = Pattern.compile("(?m)^(\\s*from\\s+)" + Pattern.quote(oldMod) + "(\\s+import\\b)");
+        Pattern impPat = Pattern.compile("(?m)^(\\s*import\\s+)" + Pattern.quote(oldMod) + "(\\b)");
+        try (Stream<Path> walk = Files.walk(pyDir)) {
+            List<Path> files = walk.filter(Files::isRegularFile)
+                    .filter(p -> p.toString().endsWith(".py"))
+                    .toList();
+            for (Path file : files) {
+                String orig = Files.readString(file, StandardCharsets.UTF_8);
+                String updated = fromPat.matcher(orig).replaceAll("$1" + Matcher.quoteReplacement(newMod) + "$2");
+                updated = impPat.matcher(updated).replaceAll("$1" + Matcher.quoteReplacement(newMod) + "$2");
+                if (!updated.equals(orig)) {
+                    String rel = normalizeRel(codeRoot.relativize(file).toString());
+                    suppressAndWrite(suppressed, file, rel, updated);
+                }
+            }
+        }
+    }
+
+    private void rewriteJsRequiresInTests(
+            Path codeRoot,
+            Path testsDir,
+            String oldFromJs,
+            String newFromJs,
+            Set<String> suppressed) throws IOException {
+        if (!Files.isDirectory(testsDir)) {
+            return;
+        }
+        String oldNoExt = oldFromJs.endsWith(".js") ? oldFromJs.substring(0, oldFromJs.length() - 3) : oldFromJs;
+        String newNoExt = newFromJs.endsWith(".js") ? newFromJs.substring(0, newFromJs.length() - 3) : newFromJs;
+        String oldWithExt = "../" + oldFromJs;
+        String newWithExt = "../" + newFromJs;
+        String oldNoExtRel = "../" + oldNoExt;
+        String newNoExtRel = "../" + newNoExt;
+
+        try (Stream<Path> walk = Files.walk(testsDir)) {
+            List<Path> files = walk.filter(Files::isRegularFile)
+                    .filter(p -> p.toString().endsWith(".js") || p.toString().endsWith(".cjs"))
+                    .toList();
+            for (Path file : files) {
+                String orig = Files.readString(file, StandardCharsets.UTF_8);
+                String updated = orig
+                        .replace("\"" + oldWithExt + "\"", "\"" + newWithExt + "\"")
+                        .replace("'" + oldWithExt + "'", "'" + newWithExt + "'")
+                        .replace("\"" + oldNoExtRel + "\"", "\"" + newNoExtRel + "\"")
+                        .replace("'" + oldNoExtRel + "'", "'" + newNoExtRel + "'");
+                if (!updated.equals(orig)) {
+                    String rel = normalizeRel(codeRoot.relativize(file).toString());
+                    suppressAndWrite(suppressed, file, rel, updated);
+                }
+            }
+        }
+    }
+
+    private static String stripTrailingSlash(String path) {
+        if (path == null) return "";
+        String p = path;
+        while (p.endsWith("/")) {
+            p = p.substring(0, p.length() - 1);
+        }
+        return p;
+    }
+
+    private static void pruneEmptyParentsUpTo(Path startDir, Path stopRoot) {
+        if (startDir == null || stopRoot == null) {
+            return;
+        }
+        Path normStop = stopRoot.toAbsolutePath().normalize();
+        Path cur = startDir.toAbsolutePath().normalize();
+        while (cur != null && cur.startsWith(normStop) && !cur.equals(normStop)) {
+            try (Stream<Path> entries = Files.list(cur)) {
+                if (entries.findAny().isPresent()) {
+                    break;
+                }
+            } catch (IOException ignored) {
+                break;
+            }
+            try {
+                Files.deleteIfExists(cur);
+            } catch (IOException ignored) {
+                break;
+            }
+            cur = cur.getParent();
+        }
     }
 
     private boolean bindScaffoldedComponent(
@@ -1806,6 +2253,20 @@ public class CodeWorkspaceManager implements AutoCloseable {
                         existing.codeBehind() != null ? existing.codeBehind().fieldChangeFields() : List.of(),
                         existing.codeBehind() != null ? existing.codeBehind().config() : Map.of());
                 formService.saveForm(existing.withCodeBehind(cb));
+                notifyWorkspaceChanged();
+                return true;
+            }
+        }
+        if ("REPORT".equals(kind) && reportService != null && target.get("reportId") != null) {
+            String reportId = String.valueOf(target.get("reportId")).trim();
+            Optional<ReportDefinition> reportOpt = reportService.findReport(reportId);
+            if (reportOpt.isPresent()) {
+                ReportDefinition existing = reportOpt.get();
+                ReportCodeBehindConfig cb = new ReportCodeBehindConfig(
+                        true, pluginName, runtime, null, null, filePath,
+                        existing.codeBehind() != null ? existing.codeBehind().subscribedEvents() : List.of(),
+                        existing.codeBehind() != null ? existing.codeBehind().config() : Map.of());
+                reportService.saveReport(existing.withCodeBehind(cb));
                 notifyWorkspaceChanged();
                 return true;
             }
@@ -2299,6 +2760,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
 
     private static String inferComponentKind(CellPlugin plugin, String relPath) {
         if (plugin instanceof FormCodeBehindPlugin) return "FORM";
+        if (plugin instanceof ReportCodeBehindPlugin) return "REPORT";
         if (plugin instanceof RestEndpointPlugin) return "ENDPOINT";
         if (plugin instanceof DatasourcePlugin) return "DATASOURCE";
         if (plugin instanceof DatasheetTypePlugin) return "TYPE";
@@ -2309,6 +2771,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
         if (relPath == null) return "PLUGIN";
         String lower = relPath.toLowerCase(Locale.ROOT);
         if (lower.contains("/forms/")) return "FORM";
+        if (lower.contains("/reports/")) return "REPORT";
         if (lower.contains("/hooks/")) return "HOOK";
         if (lower.contains("/endpoints/")) return "ENDPOINT";
         if (lower.contains("/datasources/")) return "DATASOURCE";
@@ -2320,6 +2783,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
     private static String folderForKind(String kind) {
         return switch (kind) {
             case "FORM" -> "forms";
+            case "REPORT" -> "reports";
             case "ENDPOINT" -> "endpoints";
             case "DATASOURCE" -> "datasources";
             case "TYPE" -> "types";
@@ -2331,6 +2795,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
     private static String defaultPluginName(String kind, Map<String, Object> target) {
         String base = switch (kind) {
             case "FORM" -> String.valueOf(target.getOrDefault("formId", "MyForm"));
+            case "REPORT" -> target.getOrDefault("reportId", "MyReport") + "Report";
             case "HOOK" -> target.getOrDefault("tableName", "Table") + "Hook";
             case "ENDPOINT" -> "CustomEndpoint";
             case "DATASOURCE" -> "CustomDatasource";
@@ -2396,19 +2861,58 @@ public class CodeWorkspaceManager implements AutoCloseable {
         return s.isEmpty() ? "plugin" : s;
     }
 
-    private String generateScaffoldCode(String kind, String lang, String pluginName, Map<String, Object> target) {
+    private String generateScaffoldCode(String kind, String lang, String pluginName, Map<String, Object> target, String pkgSuffix) {
         String formId = target.get("formId") == null ? null : String.valueOf(target.get("formId"));
         FormDefinition form = (formId != null && formService != null) ? formService.findForm(formId).orElse(null) : null;
+        String reportId = target.get("reportId") == null ? null : String.valueOf(target.get("reportId"));
+        ReportDefinition report = (reportId != null && reportService != null) ? reportService.findReport(reportId).orElse(null) : null;
         return switch (lang) {
-            case "python" -> generatePythonScaffold(kind, pluginName, form);
-            case "js" -> generateJsScaffold(kind, pluginName, form);
-            default -> generateJavaScaffold(kind, pluginName, form);
+            case "python" -> generatePythonScaffold(kind, pluginName, form, report);
+            case "js" -> generateJsScaffold(kind, pluginName, form, report);
+            default -> generateJavaScaffold(kind, pluginName, form, report, pkgSuffix);
         };
     }
 
-    private static String generateJavaScaffold(String kind, String pluginName, FormDefinition form) {
-        String pkg = "org.reldb.datasheet.workspace." + folderForKind(kind);
+    private static String generateJavaScaffold(String kind, String pluginName, FormDefinition form, ReportDefinition report, String pkgSuffix) {
+        String pkg = "org.reldb.datasheet.workspace." + folderForKind(kind) + (pkgSuffix == null ? "" : pkgSuffix);
         return switch (kind) {
+            case "REPORT" -> """
+                    package %s;
+
+                    import org.reldb.datasheet.sdk.CellContext;
+                    import org.reldb.datasheet.sdk.ReportCodeBehindPlugin;
+                    import org.reldb.datasheet.sdk.ReportEventRequest;
+                    import org.reldb.datasheet.sdk.ReportEventResponse;
+
+                    public class %s implements ReportCodeBehindPlugin {
+
+                        private volatile CellContext ctx;
+
+                        @Override
+                        public String getName() { return "%s"; }
+
+                        @Override
+                        public String getDescription() { return "Report code-behind for %s."; }
+
+                        @Override
+                        public void onAttach(CellContext context) { this.ctx = context; }
+
+                        @Override
+                        public ReportEventResponse onBeforeExecute(ReportEventRequest req) {
+                            return ReportEventResponse.ok();
+                        }
+
+                        @Override
+                        public ReportEventResponse onTransformRows(ReportEventRequest req) {
+                            return ReportEventResponse.ok();
+                        }
+
+                        @Override
+                        public ReportEventResponse onAfterEvaluate(ReportEventRequest req) {
+                            return ReportEventResponse.ok();
+                        }
+                    }
+                    """.formatted(pkg, pluginName, pluginName, report != null ? report.id() : pluginName);
             case "FORM" -> {
                 List<String> fields = collectFormFields(form);
                 List<String> buttons = collectFormButtonHandlers(form);
@@ -2611,7 +3115,38 @@ public class CodeWorkspaceManager implements AutoCloseable {
         };
     }
 
-    private static String generatePythonScaffold(String kind, String pluginName, FormDefinition form) {
+    private static String generatePythonScaffold(String kind, String pluginName, FormDefinition form, ReportDefinition report) {
+        if ("REPORT".equals(kind)) {
+            String rid = report != null ? report.id() : pluginName;
+            return """
+                    \"""Code-behind plugin for report '%s'.\"""
+
+                    from typing import Any, Dict
+
+
+                    class %s:
+                        REPORT_PLUGIN = True
+                        DESCRIPTION = "Python report code-behind plugin for %s."
+
+                        def __init__(self) -> None:
+                            self.ctx = None
+
+                        def get_name(self) -> str:
+                            return "%s"
+
+                        def on_attach(self, context: Any) -> None:
+                            self.ctx = context
+
+                        def on_before_execute(self, request: Dict[str, Any]) -> Dict[str, Any]:
+                            return {}
+
+                        def on_transform_rows(self, request: Dict[str, Any]) -> Dict[str, Any]:
+                            return {}
+
+                        def on_after_evaluate(self, request: Dict[str, Any]) -> Dict[str, Any]:
+                            return {}
+                    """.formatted(rid, pluginName, rid, pluginName);
+        }
         if ("FORM".equals(kind)) {
             return """
                     \"""Code-behind plugin for form '%s'.\"""
@@ -2671,7 +3206,46 @@ public class CodeWorkspaceManager implements AutoCloseable {
                 """.formatted(pluginName, pluginName);
     }
 
-    private static String generateJsScaffold(String kind, String pluginName, FormDefinition form) {
+    private static String generateJsScaffold(String kind, String pluginName, FormDefinition form, ReportDefinition report) {
+        if ("REPORT".equals(kind)) {
+            String rid = report != null ? report.id() : pluginName;
+            return """
+                    "use strict";
+
+                    class %s {
+                        constructor() {
+                            this.REPORT_PLUGIN = true;
+                            this.ctx = null;
+                        }
+
+                        getName() {
+                            return "%s";
+                        }
+
+                        getDescription() {
+                            return "JavaScript report code-behind for %s.";
+                        }
+
+                        onAttach(context) {
+                            this.ctx = context;
+                        }
+
+                        onBeforeExecute(request) {
+                            return {};
+                        }
+
+                        onTransformRows(request) {
+                            return {};
+                        }
+
+                        onAfterEvaluate(request) {
+                            return {};
+                        }
+                    }
+
+                    module.exports = { %s };
+                    """.formatted(pluginName, pluginName, rid, pluginName);
+        }
         if ("FORM".equals(kind)) {
             return """
                     "use strict";
@@ -2739,9 +3313,9 @@ public class CodeWorkspaceManager implements AutoCloseable {
                 """.formatted(pluginName, pluginName, pluginName);
     }
 
-    private static String generateScaffoldTest(String kind, String lang, String pluginName) {
+    private static String generateScaffoldTest(String kind, String lang, String pluginName, String dirPrefix, String pkgSuffix) {
         if ("python".equals(lang)) {
-            String mod = folderForKind(kind) + "." + toSnakeCase(pluginName);
+            String mod = folderForKind(kind) + (pkgSuffix == null ? "" : pkgSuffix) + "." + toSnakeCase(pluginName);
             return """
                     import unittest
                     from %s import %s
@@ -2758,7 +3332,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
                     """.formatted(mod, pluginName, pluginName, pluginName, pluginName);
         }
         if ("js".equals(lang)) {
-            String rel = "../" + folderForKind(kind) + "/" + toKebabCase(pluginName) + ".js";
+            String rel = "../" + folderForKind(kind) + "/" + (dirPrefix == null ? "" : dirPrefix) + toKebabCase(pluginName) + ".js";
             return """
                     "use strict";
                     const test = require("node:test");
@@ -2771,7 +3345,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
                     });
                     """.formatted(pluginName, rel, pluginName, pluginName, pluginName);
         }
-        String pkg = "org.reldb.datasheet.workspace." + folderForKind(kind);
+        String pkg = "org.reldb.datasheet.workspace." + folderForKind(kind) + (pkgSuffix == null ? "" : pkgSuffix);
         return """
                 package %s;
 

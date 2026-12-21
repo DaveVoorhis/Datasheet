@@ -59,6 +59,7 @@ public class UpdateTools implements McpToolModule {
                         Map.entry("columnMappings", prop("object", "Optional map of inputColumn -> targetColumn")),
                         Map.entry("keyColumns", prop("object", "Optional array of input key column names for MERGE/DELETE")),
                         Map.entry("continueOnError", prop("boolean", "Continue applying remaining rows after a row error instead of rolling back (default: false)")),
+                        Map.entry("group", prop("string", "Optional hierarchical group path (e.g. 'Sales' or 'Sales/Invoicing')")),
                         Map.entry("description", prop("string", "Optional description")),
                         Map.entry("paramValues", prop("object", "Optional map of runtime parameter values when previewOnly=true")),
                         Map.entry("previewOnly", prop("boolean", "If true, dry-run preview without saving or mutating target (default: false)"))
@@ -69,7 +70,7 @@ public class UpdateTools implements McpToolModule {
         registrar.accept(new ToolSpec(
                 "update_update",
                 "Update Update Definition",
-                "Edit an existing Update's operation, source, sourceParams, target, mappings, keyColumns, error policy, description, or rename it via newId.",
+                "Edit an existing Update's operation, source, sourceParams, target, mappings, keyColumns, error policy, group, description, or rename it via newId.",
                 schema(Map.ofEntries(
                         Map.entry("id", prop("string", "Update name / ID")),
                         Map.entry("operation", enumProp("Updated operation", List.of("INSERT", "MERGE", "DELETE"))),
@@ -81,6 +82,7 @@ public class UpdateTools implements McpToolModule {
                         Map.entry("columnMappings", prop("object", "Updated map of inputColumn -> targetColumn")),
                         Map.entry("keyColumns", prop("object", "Updated array of key column names")),
                         Map.entry("continueOnError", prop("boolean", "Updated continueOnError flag")),
+                        Map.entry("group", prop("string", "Optional hierarchical group path (e.g. 'Sales' or 'Sales/Invoicing')")),
                         Map.entry("description", prop("string", "Updated description")),
                         Map.entry("newId", prop("string", "Optional new Update name to rename this Update"))
                 ), List.of("id")),
@@ -182,10 +184,11 @@ public class UpdateTools implements McpToolModule {
                 ? args.get("continueOnError").asBoolean()
                 : existing.continueOnError();
         String description = args.has("description") ? optText(args, "description") : existing.description();
+        String group = args.has("group") ? optText(args, "group") : existing.group();
 
         UpdateConfig updated = new UpdateConfig(
                 existing.id(), operation, sourceDatasourceId, sourceTableName, sourceParams,
-                targetDatasourceId, targetTableName, columnMappings, keyColumns, continueOnError, description);
+                targetDatasourceId, targetTableName, columnMappings, keyColumns, continueOnError, description, group);
         ctx.getUpdateService().createOrUpdate(updated);
 
         String newId = optText(args, "newId");

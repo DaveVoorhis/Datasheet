@@ -3,7 +3,7 @@ import { apiJson, fetchTablesForDatasource } from "./api.js";
 import { closeAllWorkspacePanels, closeWorkspacePanel, els, openWorkspacePanel } from "./dom.js";
 import { runWithRenameLiveGuard } from "./iam-stream-logic.js";
 import { recordLastDisplayedView } from "./last-view.js";
-import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
+import { clearWorkspaceGrid, loadCellInfo, populateGroupDatalist } from "./sidebar.js";
 import { state } from "./state.js";
 import { collectAllDatasources } from "../shared/datasource-meta.js";
 import {
@@ -485,6 +485,7 @@ function collectUpdatePayload() {
         columnMappings: readUpdateMappings(),
         keyColumns,
         continueOnError: Boolean(els.updateContinueOnError?.checked),
+        group: (els.updateGroup?.value || "").trim() || null,
         description: (els.updateDescription?.value || "").trim() || null
     };
 }
@@ -666,6 +667,9 @@ export function renderUpdateDetailView(updateSummary) {
         const op = String(updateSummary.operation || "INSERT").toUpperCase();
         const opCls = op === "DELETE" ? "ro" : (op === "MERGE" ? "" : "ok");
         const badges = [`<span class="ds-badge ${opCls}">${escapeHtml(op)}</span>`];
+        if (updateSummary.group) {
+            badges.push(`<span class="ds-badge" title="Group: ${escapeHtml(updateSummary.group)}">${escapeHtml(updateSummary.group)}</span>`);
+        }
         if ((updateSummary.parameters || []).length > 0) {
             badges.push(`<span class="ds-badge">PARAM</span>`);
         }
@@ -901,6 +905,8 @@ export async function openCreateUpdateModal() {
     }
     if (els.updateOperation) els.updateOperation.value = "INSERT";
     if (els.updateDescription) els.updateDescription.value = "";
+    if (els.updateGroup) els.updateGroup.value = "";
+    populateGroupDatalist(els.updatesGroupDatalist, state.cellInfo?.updates || []);
     if (els.updateKeyColumns) els.updateKeyColumns.value = "";
     if (els.updateContinueOnError) els.updateContinueOnError.checked = false;
     if (els.updatePreviewBox) {
@@ -930,6 +936,8 @@ export async function openEditUpdateModal(updateSummary) {
     }
     if (els.updateOperation) els.updateOperation.value = updateSummary.operation || "INSERT";
     if (els.updateDescription) els.updateDescription.value = updateSummary.description || "";
+    if (els.updateGroup) els.updateGroup.value = updateSummary.group || "";
+    populateGroupDatalist(els.updatesGroupDatalist, state.cellInfo?.updates || []);
     if (els.updateKeyColumns) els.updateKeyColumns.value = (updateSummary.keyColumns || []).join(", ");
     if (els.updateContinueOnError) els.updateContinueOnError.checked = Boolean(updateSummary.continueOnError);
     if (els.updatePreviewBox) {

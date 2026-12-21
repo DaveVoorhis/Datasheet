@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.reldb.datasheet.sdk.DatasheetType;
+import org.reldb.datasheet.util.GroupPathSupport;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -34,7 +35,8 @@ public record DerivedDatasourceConfig(
         @JsonProperty("definitionMode") DerivedDefinitionMode definitionMode,
         @JsonProperty("graph") DerivedGraphSpec graph,
         @JsonProperty("qbe") DerivedQbeSpec qbe,
-        @JsonProperty("parameters") List<ViewParameter> parameters) {
+        @JsonProperty("parameters") List<ViewParameter> parameters,
+        @JsonProperty("group") String group) {
 
     public static final String DATASOURCE_ID = "views";
 
@@ -121,7 +123,7 @@ public record DerivedDatasourceConfig(
             boolean readOnly,
             String description) {
         this(id, kind, sourceDatasourceId, inputs, sql, primaryKeyColumn,
-                materialized, editable, readOnly, description, DerivedDefinitionMode.SQL, null, null, List.of());
+                materialized, editable, readOnly, description, DerivedDefinitionMode.SQL, null, null, List.of(), null);
     }
 
     public DerivedDatasourceConfig(
@@ -139,7 +141,26 @@ public record DerivedDatasourceConfig(
             DerivedGraphSpec graph,
             DerivedQbeSpec qbe) {
         this(id, kind, sourceDatasourceId, inputs, sql, primaryKeyColumn,
-                materialized, editable, readOnly, description, definitionMode, graph, qbe, List.of());
+                materialized, editable, readOnly, description, definitionMode, graph, qbe, List.of(), null);
+    }
+
+    public DerivedDatasourceConfig(
+            String id,
+            DerivationKind kind,
+            String sourceDatasourceId,
+            List<DerivedInput> inputs,
+            String sql,
+            String primaryKeyColumn,
+            boolean materialized,
+            boolean editable,
+            boolean readOnly,
+            String description,
+            DerivedDefinitionMode definitionMode,
+            DerivedGraphSpec graph,
+            DerivedQbeSpec qbe,
+            List<ViewParameter> parameters) {
+        this(id, kind, sourceDatasourceId, inputs, sql, primaryKeyColumn,
+                materialized, editable, readOnly, description, definitionMode, graph, qbe, parameters, null);
     }
 
     @JsonCreator
@@ -168,6 +189,7 @@ public record DerivedDatasourceConfig(
                 : primaryKeyColumn.trim();
         description = (description == null || description.isBlank()) ? null : description.trim();
         parameters = parameters == null ? List.of() : List.copyOf(parameters);
+        group = GroupPathSupport.normalizeGroup(group);
     }
 
     public DerivedDatasourceConfig withCompiledSql(
@@ -178,7 +200,7 @@ public record DerivedDatasourceConfig(
         return new DerivedDatasourceConfig(
                 id, compiledKind, compiledSourceDsId, compiledInputs, compiledSql,
                 primaryKeyColumn, materialized, editable, readOnly, description,
-                definitionMode, graph, qbe, parameters);
+                definitionMode, graph, qbe, parameters, group);
     }
 
     public List<ViewParameter> effectiveParameters() {

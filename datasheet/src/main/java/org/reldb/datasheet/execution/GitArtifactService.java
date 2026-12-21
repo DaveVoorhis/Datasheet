@@ -396,7 +396,7 @@ public class GitArtifactService {
             String src = new String(entry.getValue(), StandardCharsets.UTF_8);
             if (!src.contains("CellPlugin") && !src.contains("RestEndpointPlugin")
                     && !src.contains("DatasourcePlugin") && !src.contains("DatasheetTypePlugin")
-                    && !src.contains("FormCodeBehindPlugin")) {
+                    && !src.contains("FormCodeBehindPlugin") && !src.contains("ReportCodeBehindPlugin")) {
                 continue;
             }
             java.util.regex.Matcher pkg = java.util.regex.Pattern.compile("\\bpackage\\s+([A-Za-z0-9_.]+)\\s*;").matcher(src);

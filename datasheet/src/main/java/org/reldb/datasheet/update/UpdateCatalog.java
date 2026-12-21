@@ -133,6 +133,7 @@ public class UpdateCatalog {
         m.put("keyColumns", cfg.keyColumns());
         m.put("continueOnError", cfg.continueOnError());
         m.put("description", cfg.description());
+        m.put("group", cfg.group());
         m.put("lastExecutedAt", e.lastExecutedAt());
         m.put("lastStatus", e.lastStatus());
         m.put("lastSummary", e.lastSummary());

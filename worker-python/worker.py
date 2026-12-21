@@ -9,6 +9,7 @@ Implements the Uniform Cell Worker HTTP contract:
   - POST /datasource/{plugin}
   - POST /type/{plugin}
   - POST /form/{plugin}
+  - POST /report/{plugin}
 """
 
 import base64
@@ -43,6 +44,7 @@ _RESERVED_HANDLER_NAMES = frozenset({
     "supportsquery", "supports_query", "handletrigger", "handle_trigger",
     "handlerequest", "handle_request", "handledatasource", "handle_datasource",
     "handletype", "handle_type", "handleformevent", "handle_form_event",
+    "handlereportevent", "handle_report_event",
     "providelookupoptions", "provide_lookup_options", "describe", "describeplugin",
 })
 
@@ -83,6 +85,7 @@ class PluginEntry:
         is_datasource: bool = False,
         is_type: bool = False,
         is_form: bool = False,
+        is_report: bool = False,
     ):
         self.name = name
         self.target = instance_or_module
@@ -90,6 +93,7 @@ class PluginEntry:
         self.is_datasource = is_datasource
         self.is_type = is_type
         self.is_form = is_form
+        self.is_report = is_report
         self._ctx_var: contextvars.ContextVar[Optional[RestCellContext]] = contextvars.ContextVar(
             f"datasheet_ctx_{id(self)}", default=None
         )
@@ -128,6 +132,20 @@ def _is_form_plugin(obj: Any) -> bool:
     if getattr(obj, "FORM_PLUGIN", False):
         return True
     return any(callable(getattr(obj, n, None)) for n in FORM_LIFECYCLE_NAMES)
+
+
+REPORT_LIFECYCLE_NAMES = (
+    "handle_report_event", "handleReportEvent",
+    "on_before_execute", "on_transform_rows", "on_after_evaluate", "on_custom_action",
+    "report_before_execute", "report_open", "report_transform_rows",
+    "report_after_evaluate", "report_render",
+)
+
+
+def _is_report_plugin(obj: Any) -> bool:
+    if getattr(obj, "REPORT_PLUGIN", False):
+        return True
+    return any(callable(getattr(obj, n, None)) for n in REPORT_LIFECYCLE_NAMES)
 
 
 def _norm(name: str) -> str:
@@ -242,6 +260,73 @@ def _normalize_form_event_response(result: Any) -> Dict[str, Any]:
     return out
 
 
+def _dispatch_python_report_event(target: Any, request: Dict[str, Any], ctx: Any) -> Any:
+    ev = str(request.get("eventType") or "CUSTOM").upper()
+    if ev == "DESCRIBE":
+        events, handlers = [], []
+        typed = {
+            "on_before_execute": "BEFORE_EXECUTE",
+            "on_transform_rows": "TRANSFORM_ROWS",
+            "on_after_evaluate": "AFTER_EVALUATE",
+            "on_custom_action": "CUSTOM",
+            "report_before_execute": "BEFORE_EXECUTE",
+            "report_open": "BEFORE_EXECUTE",
+            "report_transform_rows": "TRANSFORM_ROWS",
+            "report_after_evaluate": "AFTER_EVALUATE",
+            "report_render": "AFTER_EVALUATE",
+        }
+        for n in dir(target):
+            if n.startswith("_") or not callable(getattr(target, n, None)):
+                continue
+            if n in typed:
+                if typed[n] not in events:
+                    events.append(typed[n])
+                if n.startswith("report_"):
+                    handlers.append(n)
+            elif n.lower().startswith("report_"):
+                handlers.append(n)
+        desc = getattr(target, "DESCRIPTION", None)
+        if callable(getattr(target, "get_description", None)):
+            desc = target.get_description()
+        return {"description": desc or "", "supportedEvents": events, "handlers": sorted(handlers)}
+    table = {
+        "BEFORE_EXECUTE": ["report_before_execute", "report_open", "on_before_execute"],
+        "TRANSFORM_ROWS": ["report_transform_rows", "on_transform_rows"],
+        "AFTER_EVALUATE": ["report_after_evaluate", "report_render", "on_after_evaluate"],
+        "CUSTOM": ["on_custom_action"],
+    }
+    fn = _find_handler(target, *table.get(ev, []))
+    if fn is None:
+        return {}
+    return _call_handler(fn, request, ctx)
+
+
+def _normalize_report_event_response(result: Any) -> Dict[str, Any]:
+    if result is None:
+        return {"statusCode": 200}
+    if not isinstance(result, dict):
+        return {"statusCode": 200, "output": result}
+    keymap = {
+        "status_code": "statusCode",
+        "set_view_params": "setViewParams",
+        "override_filter": "overrideFilter",
+        "title_override": "titleOverride",
+        "subtitle_override": "subtitleOverride",
+        "header_overrides": "headerOverrides",
+        "footer_overrides": "footerOverrides",
+        "summary_bar_label_override": "summaryBarLabelOverride",
+        "section_overrides": "sectionOverrides",
+        "extra_variables": "extraVariables",
+        "message_level": "messageLevel",
+        "supported_events": "supportedEvents",
+    }
+    out: Dict[str, Any] = {}
+    for k, v in result.items():
+        out[keymap.get(k, k)] = v
+    out.setdefault("statusCode", 200)
+    return out
+
+
 def _next_load_seq() -> int:
     global _LOAD_SEQ
     with _LOAD_SEQ_LOCK:
@@ -281,7 +366,9 @@ def _discover_plugins_from_file(py_file: Path, namespace_prefix: str) -> Dict[st
             is_ep = hasattr(inst, "handle_request") or hasattr(inst, "handleRequest")
             is_ds = hasattr(inst, "handle_datasource") or hasattr(inst, "handleDatasource")
             is_tp = hasattr(inst, "handle_type") or hasattr(inst, "handleType")
-            discovered[str(name)] = PluginEntry(str(name), inst, is_ep, is_ds, is_tp, _is_form_plugin(inst))
+            discovered[str(name)] = PluginEntry(
+                str(name), inst, is_ep, is_ds, is_tp, _is_form_plugin(inst), _is_report_plugin(inst)
+            )
 
     for _, cls in inspect.getmembers(module, inspect.isclass):
         if cls.__module__ != module.__name__:
@@ -291,10 +378,13 @@ def _discover_plugins_from_file(py_file: Path, namespace_prefix: str) -> Dict[st
         has_datasource = hasattr(cls, "handle_datasource") or hasattr(cls, "handleDatasource")
         has_type = hasattr(cls, "handle_type") or hasattr(cls, "handleType")
         has_form = _is_form_plugin(cls)
-        if has_trigger or has_request or has_datasource or has_type or has_form:
+        has_report = _is_report_plugin(cls)
+        if has_trigger or has_request or has_datasource or has_type or has_form or has_report:
             inst = cls()
             name = inst.get_name() if hasattr(inst, "get_name") else getattr(inst, "NAME", cls.__name__)
-            discovered[str(name)] = PluginEntry(str(name), inst, has_request, has_datasource, has_type, has_form)
+            discovered[str(name)] = PluginEntry(
+                str(name), inst, has_request, has_datasource, has_type, has_form, has_report
+            )
 
     if not discovered and (
         hasattr(module, "handle_trigger")
@@ -302,12 +392,15 @@ def _discover_plugins_from_file(py_file: Path, namespace_prefix: str) -> Dict[st
         or hasattr(module, "handle_datasource")
         or hasattr(module, "handle_type")
         or _is_form_plugin(module)
+        or _is_report_plugin(module)
     ):
         name = getattr(module, "PLUGIN_NAME", py_file.stem)
         is_ep = hasattr(module, "handle_request")
         is_ds = hasattr(module, "handle_datasource")
         is_tp = hasattr(module, "handle_type")
-        discovered[str(name)] = PluginEntry(str(name), module, is_ep, is_ds, is_tp, _is_form_plugin(module))
+        discovered[str(name)] = PluginEntry(
+            str(name), module, is_ep, is_ds, is_tp, _is_form_plugin(module), _is_report_plugin(module)
+        )
 
     return discovered
 
@@ -551,6 +644,7 @@ def make_handler(state: WorkerState):
                 ds_names = {k for k, v in state.default_plugins.items() if v.is_datasource}
                 type_names = {k for k, v in state.default_plugins.items() if v.is_type}
                 form_names = {k for k, v in state.default_plugins.items() if v.is_form}
+                report_names = {k for k, v in state.default_plugins.items() if v.is_report}
                 for scope in state.artifact_plugins.values():
                     for k, v in scope.items():
                         all_names.add(k)
@@ -562,6 +656,8 @@ def make_handler(state: WorkerState):
                             type_names.add(k)
                         if v.is_form:
                             form_names.add(k)
+                        if v.is_report:
+                            report_names.add(k)
                 self._send_json(
                     200,
                     {
@@ -574,6 +670,7 @@ def make_handler(state: WorkerState):
                         "datasources": sorted(ds_names),
                         "typePlugins": sorted(type_names),
                         "formPlugins": sorted(form_names),
+                        "reportPlugins": sorted(report_names),
                         "loadedArtifacts": sorted(state.artifact_plugins.keys()),
                     },
                 )
@@ -628,6 +725,11 @@ def make_handler(state: WorkerState):
             if path.startswith("/form/"):
                 plugin_name = urllib.parse.unquote(path[len("/form/") :])
                 self._handle_form_event(plugin_name, artifact_key, body)
+                return
+
+            if path.startswith("/report/"):
+                plugin_name = urllib.parse.unquote(path[len("/report/") :])
+                self._handle_report_event(plugin_name, artifact_key, body)
                 return
 
             self._send_json(404, {"error": f"Not found: {path}"})
@@ -820,6 +922,29 @@ def make_handler(state: WorkerState):
                 self._send_json(200, _normalize_form_event_response(raw_res))
             except Exception as exc:
                 self._send_json(500, {"statusCode": 500, "cancel": True, "error": f"Python form error: {exc}"})
+
+        def _handle_report_event(self, plugin_name: str, artifact_key: Optional[str], request: Dict[str, Any]) -> None:
+            entry = state.resolve(plugin_name, artifact_key)
+            if entry is None:
+                self._send_json(404, {"statusCode": 404, "cancel": True, "error": f"Plugin not loaded in Python worker: {plugin_name}"})
+                return
+            if not entry.is_report:
+                self._send_json(400, {"statusCode": 400, "cancel": True, "error": f"Plugin is not a report code-behind plugin: {plugin_name}"})
+                return
+            try:
+                ctx = self._build_context(request.get("datasourceId"), request.get("transactionId"))
+                target = entry.target
+                fn = getattr(target, "handle_report_event", None) or getattr(target, "handleReportEvent", None)
+
+                def invoke(scoped: Any) -> Any:
+                    if callable(fn) and str(request.get("eventType") or "").upper() != "DESCRIBE":
+                        return _call_handler(fn, request, scoped)
+                    return _dispatch_python_report_event(target, request, scoped)
+
+                raw_res = entry.run_with_context(ctx, invoke)
+                self._send_json(200, _normalize_report_event_response(raw_res))
+            except Exception as exc:
+                self._send_json(500, {"statusCode": 500, "cancel": True, "error": f"Python report error: {exc}"})
 
         def _build_context(self, datasource_id: Optional[str], tx_id: Optional[str]) -> RestCellContext:
             auth = self.headers.get("X-Cell-Auth") or self.headers.get("Authorization")

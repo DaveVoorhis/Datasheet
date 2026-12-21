@@ -13,12 +13,13 @@ See the [root README](../README.md) and [Module Boundaries & Polyglot Runtime Ar
 | `DatasourcePlugin` | Implements programmatic `prog:<id>` virtual datasources (read-only or update-able CRUD + optional `QUERY`). |
 | `DatasheetTypePlugin` | Implements custom validated/formatted column types (`DESCRIBE`, `VALIDATE`, `PARSE`, `FORMAT`). |
 | `FormCodeBehindPlugin` | Implements form lifecycle, field change, and button click handlers (with helper `FormCodeBehindHandlerCache`). |
+| `ReportCodeBehindPlugin` | Implements report lifecycle hooks (`BEFORE_EXECUTE`, `TRANSFORM_ROWS`, `AFTER_EVALUATE`, `CUSTOM`) with helper `ReportCodeBehindHandlerCache`. |
 
 ## Core Membrane, Models & Versioning
 
 - **Cell Context Membrane:** `CellContext` provides location-transparent query, schema, guarded CRUD, remote Cell, endpoint, and transaction calls. `org.reldb.datasheet.sdk.http.RestCellContext` implements `CellContext` over HTTP for containerized/remote workers.
 - **Addressing & Schema Models:** `CellUri`, `DatasheetType`, `CellValue`, `QueryResult`, `TableMetadata`, `ColumnMetadata`, `ForeignKeyMetadata`, `ColumnLookupMetadata`, `LookupOption`, and `PluginMetadata`.
-- **Request/Response DTOs:** `TriggerEvent`, `ActionResponse`, `CellResponse`, `EndpointRequest`/`EndpointResponse`, `DatasourceRequest`/`DatasourceResponse`, `DatasheetTypeDefinition`/`Request`/`Response`, and `FormEventRequest`/`FormEventResponse`.
+- **Request/Response DTOs:** `TriggerEvent`, `ActionResponse`, `CellResponse`, `EndpointRequest`/`EndpointResponse`, `DatasourceRequest`/`DatasourceResponse`, `DatasheetTypeDefinition`/`Request`/`Response`, `FormEventRequest`/`FormEventResponse`, and `ReportEventRequest`/`ReportEventResponse`.
 - **Semantic Versioning:** `SemanticVersion`, `VersionInfo`, and `SdkVersion` (backed by filtered `META-INF/datasheet-sdk-version.properties`).
 
 ## Datasource Access & Boundaries

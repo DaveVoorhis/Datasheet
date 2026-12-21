@@ -21,6 +21,9 @@ import org.reldb.datasheet.sdk.FormCodeBehindPlugin;
 import org.reldb.datasheet.sdk.FormEventRequest;
 import org.reldb.datasheet.sdk.FormEventResponse;
 import org.reldb.datasheet.sdk.LookupOption;
+import org.reldb.datasheet.sdk.ReportCodeBehindPlugin;
+import org.reldb.datasheet.sdk.ReportEventRequest;
+import org.reldb.datasheet.sdk.ReportEventResponse;
 import org.reldb.datasheet.sdk.RestEndpointPlugin;
 import org.reldb.datasheet.sdk.SdkVersion;
 import org.reldb.datasheet.sdk.SemanticVersion;
@@ -257,6 +260,59 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
                     byName.put(fp.getName(), m);
                 } catch (Exception e) {
                     log.warn("Failed describing form plugin '{}': {}", fp.getName(), e.getMessage());
+                }
+            }
+        }
+        return List.copyOf(byName.values());
+    }
+
+    @Override
+    public ReportEventResponse executeReportEvent(
+            String pluginName,
+            String runtime,
+            String gitRepo,
+            String gitCommitHash,
+            ReportEventRequest request,
+            CellContext context) {
+        CellPlugin plugin = resolvePlugin(pluginName, null, gitRepo, gitCommitHash, runtime);
+        if (plugin == null) {
+            return ReportEventResponse.error(404, "CellPlugin not found: " + pluginName);
+        }
+        if (!(plugin instanceof ReportCodeBehindPlugin reportPlugin)) {
+            return ReportEventResponse.error(400, "Plugin does not implement ReportCodeBehindPlugin: " + pluginName);
+        }
+        ReportEventResponse response = withContext(reportPlugin, context, () -> reportPlugin.handleReportEvent(request));
+        return response == null ? ReportEventResponse.ok() : response;
+    }
+
+    @Override
+    public List<Map<String, Object>> listDiscoveredReportPlugins() {
+        java.util.LinkedHashMap<String, Map<String, Object>> byName = new java.util.LinkedHashMap<>();
+        CodeWorkspaceManager cwm = this.codeWorkspaceManager;
+        if (cwm != null) {
+            for (Map<String, Object> m : cwm.listDiscoveredReportPlugins()) {
+                if ("java".equalsIgnoreCase(String.valueOf(m.get("language")))) {
+                    byName.put(String.valueOf(m.get("pluginName")), m);
+                }
+            }
+        }
+        for (CellPlugin plugin : plugins.values()) {
+            if (plugin instanceof ReportCodeBehindPlugin rp && !byName.containsKey(rp.getName())) {
+                try {
+                    ReportEventResponse d = rp.handleReportEvent(
+                            ReportEventRequest.builder().eventType(ReportEventRequest.EventType.DESCRIBE).build());
+                    if (d == null) {
+                        continue;
+                    }
+                    Map<String, Object> m = new java.util.LinkedHashMap<>();
+                    m.put("pluginName", rp.getName());
+                    m.put("runtime", "jvm-inprocess");
+                    m.put("description", d.getDescription() == null ? "" : d.getDescription());
+                    m.put("supportedEvents", d.getSupportedEvents() == null ? List.of() : d.getSupportedEvents());
+                    m.put("handlers", d.getHandlers() == null ? List.of() : d.getHandlers());
+                    byName.put(rp.getName(), m);
+                } catch (Exception e) {
+                    log.warn("Failed describing report plugin '{}': {}", rp.getName(), e.getMessage());
                 }
             }
         }

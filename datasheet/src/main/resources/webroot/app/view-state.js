@@ -189,6 +189,7 @@ export function updateContextualControls() {
     if (els.openAppsDsBtn) els.openAppsDsBtn.classList.toggle("hidden", !isApp);
     if (els.deleteAppBtn) els.deleteAppBtn.classList.toggle("hidden", !isApp);
     if (els.editReportBtn) els.editReportBtn.classList.toggle("hidden", !isReport);
+    if (els.reportCodeBtn) els.reportCodeBtn.classList.toggle("hidden", !isReport);
     if (els.refreshReportBtn) els.refreshReportBtn.classList.toggle("hidden", !isReport);
     if (els.exportReportPdfBtn) els.exportReportPdfBtn.classList.toggle("hidden", !isReport);
     if (els.exportReportDocxBtn) els.exportReportDocxBtn.classList.toggle("hidden", !isReport);

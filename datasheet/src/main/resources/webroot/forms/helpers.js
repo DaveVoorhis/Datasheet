@@ -128,6 +128,7 @@ export function createBlankFormDraft() {
     return {
         id: "",
         title: "",
+        group: null,
         description: null,
         datasourceId: null,
         tableName: null,

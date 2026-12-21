@@ -134,7 +134,8 @@ public class ApplicationService {
                 lastReleasedVersion,
                 releases,
                 createdAt,
-                Instant.now().toString());
+                Instant.now().toString(),
+                validated.group());
         return catalog.register(normalized);
     }
 
@@ -254,7 +255,7 @@ public class ApplicationService {
                         norm.id(), norm.name(), norm.description(), norm.version(),
                         norm.homeFormId(), norm.formIds(), norm.reportIds(),
                         norm.showNavigation(), norm.readOnly(), norm.properties(),
-                        norm.icon(), norm.versionBumpMode(), lastRel, rels, createdAt, now);
+                        norm.icon(), norm.versionBumpMode(), lastRel, rels, createdAt, now, norm.group());
             }
             seen.put(key, norm);
             validated.add(norm);
@@ -322,7 +323,8 @@ public class ApplicationService {
                 null,
                 List.of(),
                 now,
-                now);
+                now,
+                existing.group());
         return saveApplication(copy);
     }
 
@@ -947,7 +949,8 @@ public class ApplicationService {
                 app.lastReleasedVersion(),
                 app.releases(),
                 app.createdAt(),
-                app.updatedAt());
+                app.updatedAt(),
+                app.group());
     }
 
     private Map<String, Object> insertApplicationRow(Map<String, Object> values) {
@@ -970,9 +973,10 @@ public class ApplicationService {
             Boolean readOnly = optBoolean(values, "readOnly");
             Map<String, Object> properties = parseJsonMap(values.get("properties"));
             String icon = optString(values, "icon");
+            String group = optString(values, "group");
             created = new ApplicationDefinition(
                     id, name, description, version, homeFormId, formIds, reportIds, showNavigation, readOnly,
-                    properties, icon, versionBumpMode, null, List.of(), null, null);
+                    properties, icon, versionBumpMode, null, List.of(), null, null, group);
         }
         return toApplicationHeaderRow(saveApplication(created));
     }
@@ -1009,6 +1013,9 @@ public class ApplicationService {
         String icon = updates.containsKey("icon")
                 ? optString(updates, "icon")
                 : existing.icon();
+        String group = updates.containsKey("group")
+                ? optString(updates, "group")
+                : existing.group();
 
         ApplicationDefinition updated = new ApplicationDefinition(
                 existing.id(),
@@ -1026,7 +1033,8 @@ public class ApplicationService {
                 existing.lastReleasedVersion(),
                 existing.releases(),
                 existing.createdAt(),
-                Instant.now().toString());
+                Instant.now().toString(),
+                group);
         saveApplication(updated);
     }
 
@@ -1185,6 +1193,7 @@ public class ApplicationService {
         row.put("id", app.id());
         row.put("name", app.name());
         row.put("description", app.description());
+        row.put("group", app.group());
         row.put("version", app.version());
         row.put("versionBumpMode", app.effectiveVersionBumpMode());
         row.put("lastReleasedVersion", app.lastReleasedVersion());

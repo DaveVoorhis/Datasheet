@@ -229,9 +229,11 @@
  * @property {(...args: any[]) => any} openCodeBufferInWorkbench
  * @property {(...args: any[]) => any} openCodeForEndpoints
  * @property {(...args: any[]) => any} openCodeForForm
+ * @property {(...args: any[]) => any} openCodeForReport
  * @property {(...args: any[]) => any} openCodeForHook
  * @property {(...args: any[]) => any} openCodeForPlugin
  * @property {(...args: any[]) => any} openCodeWorkbench
+ * @property {(...args: any[]) => any} refreshCodeWorkspaceState
  * @property {(...args: any[]) => any} openConnectSqlModal
  * @property {(...args: any[]) => any} openConnectionModal
  * @property {(...args: any[]) => any} openCreateTableModal

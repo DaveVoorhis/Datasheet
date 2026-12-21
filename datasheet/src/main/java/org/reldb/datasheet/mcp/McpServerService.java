@@ -40,6 +40,7 @@ import org.reldb.datasheet.peer.CellRegistry;
 import org.reldb.datasheet.programmatic.ProgrammaticDataService;
 import org.reldb.datasheet.programmatic.ProgrammaticDatasourceCatalog;
 import org.reldb.datasheet.provider.DataProviderRegistry;
+import org.reldb.datasheet.report.ReportCodeBehindService;
 import org.reldb.datasheet.report.ReportExportService;
 import org.reldb.datasheet.report.ReportService;
 import org.reldb.datasheet.resource.ExposedResourceService;
@@ -222,6 +223,10 @@ public class McpServerService {
         this.toolRegistry.setReportService(reportService);
         this.toolRegistry.setReportExportService(reportExportService);
         this.resourceProvider.setReportService(reportService);
+    }
+
+    public void setReportCodeBehindService(ReportCodeBehindService reportCodeBehindService) {
+        this.toolRegistry.setReportCodeBehindService(reportCodeBehindService);
     }
 
     public void setUpdateServices(

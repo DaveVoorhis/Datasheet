@@ -14,6 +14,8 @@ import org.reldb.datasheet.sdk.EndpointResponse;
 import org.reldb.datasheet.sdk.FormEventRequest;
 import org.reldb.datasheet.sdk.FormEventResponse;
 import org.reldb.datasheet.sdk.LookupOption;
+import org.reldb.datasheet.sdk.ReportEventRequest;
+import org.reldb.datasheet.sdk.ReportEventResponse;
 import org.reldb.datasheet.sdk.TriggerEvent;
 
 import java.util.List;
@@ -101,6 +103,21 @@ public interface LogicExecutor {
 
     /** Lists discovered form code-behind plugins as maps with {@code pluginName}, {@code runtime}, {@code description}, etc. */
     default List<Map<String, Object>> listDiscoveredFormPlugins() {
+        return List.of();
+    }
+
+    default ReportEventResponse executeReportEvent(
+            String pluginName,
+            String runtime,
+            String gitRepo,
+            String gitCommitHash,
+            ReportEventRequest request,
+            CellContext context) {
+        return ReportEventResponse.error(501, "Report code-behind not supported by this LogicExecutor");
+    }
+
+    /** Lists discovered report code-behind plugins as maps with {@code pluginName}, {@code runtime}, {@code description}, etc. */
+    default List<Map<String, Object>> listDiscoveredReportPlugins() {
         return List.of();
     }
 }

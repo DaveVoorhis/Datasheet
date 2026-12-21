@@ -482,6 +482,10 @@ export class FormDesignerEditor {
         const e = this.ctrl.getEls();
         if (!e.formEditorId.readOnly) e.formEditorId.value = d.id || "";
         e.formEditorTitleInput.value = d.title || "";
+        if (e.formEditorGroup) e.formEditorGroup.value = d.group || "";
+        if (e.formsGroupDatalist && typeof this.ctrl.deps.populateGroupDatalist === "function") {
+            this.ctrl.deps.populateGroupDatalist(e.formsGroupDatalist, this.ctrl.deps.getCellInfo?.()?.forms || []);
+        }
         e.formEditorDesc.value = d.description || "";
         e.formEditorReadonly.checked = Boolean(d.readOnly);
         if (e.formEditorAllowFilter) e.formEditorAllowFilter.checked = d.allowFilter !== false;
@@ -1532,6 +1536,7 @@ export class FormDesignerEditor {
         const d = this.ctrl.editorState.draft;
         d.id = (e.formEditorId.value || "").trim();
         d.title = (e.formEditorTitleInput.value || "").trim() || d.id;
+        d.group = (e.formEditorGroup?.value || "").trim() || null;
         d.description = (e.formEditorDesc.value || "").trim() || null;
         d.datasourceId = (e.formEditorDs.value || "").trim() || null;
         d.tableName = (e.formEditorTable.value || "").trim() || null;
@@ -1658,6 +1663,9 @@ export class FormDesignerEditor {
             return;
         }
         const savedForm = res.data?.form || payload;
+        if (typeof this.ctrl.deps.refreshCodeWorkspaceState === "function") {
+            await this.ctrl.deps.refreshCodeWorkspaceState({ includeFiles: true, includeGit: false });
+        }
         await this.ctrl.deps.loadCellInfo({ autoOpenDefault: false });
         if (savedForm) {
             await this.ctrl.deps.openFormView(savedForm);

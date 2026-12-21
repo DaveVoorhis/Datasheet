@@ -208,13 +208,17 @@ public class ViewRoutes implements RouteModule {
                             ? List.of()
                             : JsonSupport.MAPPER.convertValue(body.get("parameters"), new TypeReference<>() {}))
                     : existing.parameters();
+            String group = body.has("group")
+                    ? (body.get("group").isNull() || body.get("group").asText().isBlank()
+                            ? null : body.get("group").asText().trim())
+                    : existing.group();
             boolean refresh = !body.has("refresh") || body.path("refresh").asBoolean(true);
             Map<String, Object> paramValues = RouterSupport.extractParamValuesFromJson(body);
 
             DerivedDatasourceConfig updated = new DerivedDatasourceConfig(
                     existing.id(), kind, sourceDatasourceId, inputs,
                     sql, primaryKeyColumn, materialized, editable, readOnly, description,
-                    defMode, graph, qbe, parameters);
+                    defMode, graph, qbe, parameters, group);
             s.derivedDataService.createOrUpdate(updated, refresh, paramValues);
             String newId = RouterSupport.firstText(body, "newId", "newName");
             if (newId != null && !DerivedDatasourceConfig.normalizeId(newId).equals(updated.id())) {

@@ -58,6 +58,7 @@ public class DerivedViewTools implements McpToolModule {
                         Map.entry("editable", prop("boolean", "Allow hook-guarded row edits when materialized (default: false)")),
                         Map.entry("readOnly", prop("boolean", "Force read-only (default: false)")),
                         Map.entry("description", prop("string", "Optional description")),
+                        Map.entry("group", prop("string", "Optional hierarchical group path (e.g. 'Sales' or 'Sales/Invoicing')")),
                         Map.entry("parameters", objectArrayProp("Optional array of view parameters { name, type, label, description, required, defaultValue } referenced as :name in SQL/Graph/QBE")),
                         Map.entry("paramValues", prop("object", "Optional map of parameter values when previewing or materializing a parameterized view")),
                         Map.entry("previewOnly", prop("boolean", "If true, evaluate and return schema/sample rows without saving (default: false)"))
@@ -83,6 +84,7 @@ public class DerivedViewTools implements McpToolModule {
                         Map.entry("editable", prop("boolean", "Toggle row editing when materialized")),
                         Map.entry("readOnly", prop("boolean", "Toggle readOnly")),
                         Map.entry("description", prop("string", "Updated description")),
+                        Map.entry("group", prop("string", "Optional hierarchical group path (e.g. 'Sales' or 'Sales/Invoicing'; null/empty clears)")),
                         Map.entry("parameters", objectArrayProp("Updated array of view parameters { name, type, label, description, required, defaultValue }")),
                         Map.entry("paramValues", prop("object", "Optional map of parameter values for materialized refresh")),
                         Map.entry("newId", prop("string", "Optional new View name to rename this View and update references")),
@@ -179,6 +181,7 @@ public class DerivedViewTools implements McpToolModule {
         boolean editable = args.has("editable") ? args.get("editable").asBoolean() : existing.editable();
         boolean readOnly = args.has("readOnly") ? args.get("readOnly").asBoolean() : existing.readOnly();
         String description = args.has("description") ? optText(args, "description") : existing.description();
+        String group = args.has("group") ? optText(args, "group") : existing.group();
         DerivedDefinitionMode defMode = optText(args, "definitionMode") != null
                 ? DerivedDefinitionMode.valueOf(optText(args, "definitionMode").toUpperCase(Locale.ROOT))
                 : (args.has("graph") && !args.get("graph").isNull()
@@ -203,7 +206,7 @@ public class DerivedViewTools implements McpToolModule {
         DerivedDatasourceConfig updated = new DerivedDatasourceConfig(
                 existing.id(), kind, sourceDatasourceId, inputs,
                 sql, primaryKeyColumn, materialized, editable, readOnly, description,
-                defMode, graph, qbe, parameters);
+                defMode, graph, qbe, parameters, group);
         ctx.getDerivedDataService().createOrUpdate(updated, refresh, paramValues);
         String newId = optText(args, "newId");
         if (newId != null && !DerivedDatasourceConfig.normalizeId(newId).equals(updated.id())) {

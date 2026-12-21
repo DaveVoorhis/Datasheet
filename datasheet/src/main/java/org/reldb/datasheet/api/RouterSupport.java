@@ -70,6 +70,7 @@ import org.reldb.datasheet.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.provider.DataProviderRegistry;
 import org.reldb.datasheet.provider.GridDataProvider;
 import org.reldb.datasheet.report.ReportCatalog;
+import org.reldb.datasheet.report.ReportCodeBehindService;
 import org.reldb.datasheet.report.ReportDefinition;
 import org.reldb.datasheet.report.ReportExportService;
 import org.reldb.datasheet.report.ReportSchemas;
@@ -172,6 +173,7 @@ public class RouterSupport implements AutoCloseable {
     public volatile ReportService reportService;
     @Setter
     public volatile ReportExportService reportExportService;
+    public volatile ReportCodeBehindService reportCodeBehindService;
     @Setter
     public volatile ErdService erdService;
     @Setter

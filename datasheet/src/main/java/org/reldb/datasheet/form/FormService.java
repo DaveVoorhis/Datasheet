@@ -3,7 +3,9 @@ package org.reldb.datasheet.form;
 import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
+import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.api.JsonSupport;
+import org.reldb.datasheet.code.CodeWorkspaceManager;
 import org.reldb.datasheet.util.InMemoryGridQueryEngine;
 import org.reldb.datasheet.sdk.ColumnLookupMetadata;
 import org.reldb.datasheet.sdk.ColumnMetadata;
@@ -18,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiConsumer;
@@ -28,6 +31,7 @@ import java.util.stream.Collectors;
  * (resizeable rows and columns, widgets, and predefined subforms with cycle detection),
  * and relational datasource projections ({@code forms} and {@code form:<id>}).
  */
+@Slf4j
 @RequiredArgsConstructor
 public class FormService {
 
@@ -36,6 +40,8 @@ public class FormService {
     private volatile BiConsumer<String, String> onFormRenamed;
     @Setter
     private volatile BiConsumer<String, Boolean> beforeFormDelete;
+    @Setter
+    private volatile CodeWorkspaceManager codeWorkspaceManager;
 
     // ==================== Form Lifecycle & Validation ====================
 
@@ -45,7 +51,53 @@ public class FormService {
         }
         FormDefinition normalized = resolveAndValidateSubforms(form, Map.of());
         checkForCycles(normalized, Map.of());
+        Optional<FormDefinition> previousOpt = catalog.find(normalized.id());
+        normalized = repackageLiveCodeBehindIfNeeded(previousOpt.orElse(null), normalized);
         return catalog.register(normalized);
+    }
+
+    private FormDefinition repackageLiveCodeBehindIfNeeded(FormDefinition previous, FormDefinition incoming) {
+        CodeWorkspaceManager cwm = this.codeWorkspaceManager;
+        FormCodeBehindConfig cb = incoming.codeBehind();
+        if (cwm == null || cb == null || cb.pluginName() == null || cb.pluginName().isBlank()) {
+            return incoming;
+        }
+        boolean isLiveCode = (cb.gitRepo() == null || cb.gitRepo().isBlank() || "code".equalsIgnoreCase(cb.gitRepo()))
+                && (cb.gitCommitHash() == null || cb.gitCommitHash().isBlank() || "live".equalsIgnoreCase(cb.gitCommitHash()));
+        if (!isLiveCode) {
+            return incoming;
+        }
+        boolean groupChanged = previous != null && !Objects.equals(previous.group(), incoming.group());
+        boolean newlyBoundWithGroup = incoming.group() != null
+                && (previous == null
+                        || previous.codeBehind() == null
+                        || !Objects.equals(previous.codeBehind().pluginName(), cb.pluginName()));
+        if (!groupChanged && !newlyBoundWithGroup) {
+            return incoming;
+        }
+        // Guard: if another form references the exact same plugin in a different group, do not move it.
+        List<FormDefinition> samePluginOthers = catalog.listForms().stream()
+                .filter(other -> !other.id().equalsIgnoreCase(incoming.id()))
+                .filter(other -> other.codeBehind() != null
+                        && cb.pluginName().equalsIgnoreCase(other.codeBehind().pluginName())
+                        && (other.codeBehind().gitRepo() == null || "code".equalsIgnoreCase(other.codeBehind().gitRepo())))
+                .toList();
+        boolean conflictGroup = samePluginOthers.stream()
+                .anyMatch(other -> !Objects.equals(other.group(), incoming.group()));
+        if (conflictGroup) {
+            log.warn("Skipping automatic repackaging of shared form plugin '{}' for form '{}' (group='{}') because another form uses it in a different group",
+                    cb.pluginName(), incoming.id(), incoming.group());
+            return incoming;
+        }
+        Optional<String> movedPath = cwm.repackageComponentForGroup("FORM", cb.pluginName(), cb.sourcePath(), incoming.group());
+        if (movedPath.isPresent() && !movedPath.get().equals(cb.sourcePath())) {
+            String nextPath = movedPath.get();
+            for (FormDefinition other : samePluginOthers) {
+                catalog.register(other.withCodeBehind(other.codeBehind().withSourcePath(nextPath)));
+            }
+            return incoming.withCodeBehind(cb.withSourcePath(nextPath));
+        }
+        return incoming;
     }
 
     public synchronized List<FormDefinition> saveForms(List<FormDefinition> forms) {
@@ -208,7 +260,8 @@ public class FormService {
                 existing.properties(),
                 existing.viewParameters(),
                 existing.writeTargets(),
-                existing.codeBehind());
+                existing.codeBehind(),
+                existing.group());
         return saveForm(copy);
     }
 
@@ -460,7 +513,7 @@ public class FormService {
                         form.id(), form.title(), form.description(), nextDsId, nextTable,
                         form.readOnly(), form.allowFilter(), form.allowSort(),
                         form.columns(), form.rows(), nextCells, nextFormProps,
-                        form.viewParameters(), nextTargets, form.codeBehind());
+                        form.viewParameters(), nextTargets, form.codeBehind(), form.group());
                 catalog.register(updated);
                 updatedCount++;
             }
@@ -574,7 +627,7 @@ public class FormService {
                         form.id(), form.title(), form.description(), nextDsId, nextTable,
                         form.readOnly(), form.allowFilter(), form.allowSort(),
                         form.columns(), form.rows(), nextCells, form.properties(),
-                        form.viewParameters(), nextTargets, form.codeBehind());
+                        form.viewParameters(), nextTargets, form.codeBehind(), form.group());
                 catalog.register(updated);
                 updatedCount++;
             }
@@ -741,6 +794,7 @@ public class FormService {
                 Map.of("gapPx", 10),
                 null,
                 writeTargets,
+                null,
                 null);
     }
 
@@ -1038,7 +1092,7 @@ public class FormService {
         return new FormDefinition(
                 form.id(), form.title(), form.description(), form.datasourceId(), form.tableName(),
                 form.readOnly(), form.allowFilter(), form.allowSort(), updatedCols, updatedRows, keptCells, form.properties(),
-                form.viewParameters(), form.writeTargets(), form.codeBehind());
+                form.viewParameters(), form.writeTargets(), form.codeBehind(), form.group());
     }
 
     public synchronized FormDefinition setCell(String formId, FormCell cell) {
@@ -1435,10 +1489,11 @@ public class FormService {
         FormCodeBehindConfig codeBehind = updates.containsKey("codeBehind")
                 ? parseTypedObject(parseJsonAny(updates.get("codeBehind")), FormCodeBehindConfig.class)
                 : existing.codeBehind();
+        String group = updates.containsKey("group") ? optString(updates, "group") : existing.group();
         FormDefinition updated = new FormDefinition(
                 existing.id(), title, description, datasourceId, tableName,
                 readOnly, allowFilter, allowSort, existing.columns(), existing.rows(), existing.cells(), properties,
-                viewParameters, writeTargets, codeBehind);
+                viewParameters, writeTargets, codeBehind, group);
         saveForm(updated);
     }
 
@@ -1566,6 +1621,7 @@ public class FormService {
         row.put("viewParameters", form.viewParameters().isEmpty() ? null : form.viewParameters());
         row.put("writeTargets", form.writeTargets().isEmpty() ? null : form.writeTargets());
         row.put("codeBehind", form.codeBehind());
+        row.put("group", form.group());
         Map<String, Object> definitionMap = JsonSupport.MAPPER.convertValue(form, new TypeReference<>() {});
         row.put("definition", definitionMap);
         return row;
@@ -1695,7 +1751,8 @@ public class FormService {
                             : parsed.writeTargets(),
                     values.containsKey("codeBehind")
                             ? parseTypedObject(parseJsonAny(values.get("codeBehind")), FormCodeBehindConfig.class)
-                            : parsed.codeBehind());
+                            : parsed.codeBehind(),
+                    values.containsKey("group") ? optString(values, "group") : parsed.group());
         }
 
         List<FormColumn> columns = values.containsKey("columns") && values.get("columns") != null
@@ -1743,7 +1800,8 @@ public class FormService {
                 parseJsonMap(values.get("properties")),
                 parseStringMap(values.get("viewParameters")),
                 parseTypedList(values.get("writeTargets"), new TypeReference<>() {}),
-                parseTypedObject(parseJsonAny(values.get("codeBehind")), FormCodeBehindConfig.class));
+                parseTypedObject(parseJsonAny(values.get("codeBehind")), FormCodeBehindConfig.class),
+                optString(values, "group"));
     }
 
     private static FormColumn buildColumnFromValues(Map<String, Object> values, FormColumn existing) {

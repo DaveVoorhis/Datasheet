@@ -84,6 +84,7 @@ public final class ApplicationSchemas {
                         new ColumnMetadata("id", "STRING", DatasheetType.STRING, false, true, catalogScope, 128, null),
                         new ColumnMetadata("name", "STRING", DatasheetType.STRING, true, false, true, 255, null),
                         new ColumnMetadata("description", "TEXT", DatasheetType.TEXT, true, false, true, null, null),
+                        new ColumnMetadata("group", "STRING", DatasheetType.STRING, true, false, true, 240, null),
                         new ColumnMetadata("version", "STRING", DatasheetType.STRING, true, false, true, 64, "1.0.0"),
                         new ColumnMetadata("versionBumpMode", "STRING", DatasheetType.STRING, false, false, true, 16, "manual"),
                         new ColumnMetadata("lastReleasedVersion", "STRING", DatasheetType.STRING, true, false, false, 64, null),

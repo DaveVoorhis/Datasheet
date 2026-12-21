@@ -162,6 +162,14 @@
             <select id="datasheet-select" class="datasheet-select" aria-label="Active Datasheet"></select>
         </section>
 
+        <div id="sidebar-search-bar" class="sidebar-search-bar" role="search" aria-label="Filter sidebar">
+            <div class="sidebar-search-input-wrap">
+                <input id="sidebar-search-input" class="sidebar-search-input" type="search" placeholder="Search sidebar…" aria-label="Search sidebar" autocomplete="off" spellcheck="false">
+                <button id="sidebar-search-clear" class="sidebar-search-clear hidden" type="button" title="Clear sidebar search (Esc)" aria-label="Clear sidebar search">×</button>
+            </div>
+            <div id="sidebar-search-status" class="sidebar-search-status hidden" aria-live="polite"></div>
+        </div>
+
         <div id="sidebar-tree" class="sidebar-tree">
             <section class="nav-section nav-section-parent" data-section-key="datasources">
                 <div class="nav-section-header">
@@ -515,6 +523,7 @@
                 <button id="open-apps-ds-btn" class="btn btn-secondary hidden" type="button" title="Inspect application metadata as a queryable datasource">Inspect Datasource</button>
                 <button id="delete-app-btn" class="btn btn-danger hidden" type="button" title="Delete this application definition">Delete App</button>
                 <button id="edit-report-btn" class="btn btn-secondary hidden" type="button" title="Edit summary report structure, sections, and 2D/3D charts">Edit Report</button>
+                <button id="report-code-btn" class="btn btn-secondary hidden" type="button" title="Open report code-behind in Code Workbench">&lt;/&gt; Code</button>
                 <button id="refresh-report-btn" class="btn btn-secondary hidden" type="button" title="Re-run summary report query and refresh charts">Refresh Report</button>
                 <button id="export-report-pdf-btn" class="btn btn-secondary hidden" type="button" title="Export formatted summary report as PDF">PDF</button>
                 <button id="export-report-docx-btn" class="btn btn-secondary hidden" type="button" title="Export formatted summary report as Microsoft Word (.docx)">DOCX</button>
@@ -1774,10 +1783,15 @@
                     <input id="derive-pk" type="text" placeholder="Auto-detected or e.g. id">
                 </label>
                 <label class="form-field">
-                    <span>Description (optional)</span>
-                    <input id="derive-description" type="text" placeholder="Notes about this view">
+                    <span>Group (optional)</span>
+                    <input id="derive-group" type="text" list="views-group-datalist" placeholder="e.g. Sales/Invoicing">
+                    <datalist id="views-group-datalist"></datalist>
                 </label>
             </div>
+            <label class="form-field">
+                <span>Description (optional)</span>
+                <input id="derive-description" type="text" placeholder="Notes about this view">
+            </label>
 
             <div class="preset-row">
                 <label class="form-check">
@@ -1836,10 +1850,17 @@
                     </select>
                 </label>
             </div>
-            <label class="form-field">
-                <span>Description (optional)</span>
-                <input id="update-description" type="text" placeholder="What this update does">
-            </label>
+            <div class="form-grid">
+                <label class="form-field">
+                    <span>Group (optional)</span>
+                    <input id="update-group" type="text" list="updates-group-datalist" placeholder="e.g. Sales/Invoicing">
+                    <datalist id="updates-group-datalist"></datalist>
+                </label>
+                <label class="form-field">
+                    <span>Description (optional)</span>
+                    <input id="update-description" type="text" placeholder="What this update does">
+                </label>
+            </div>
             <div id="update-op-hint" class="form-hint"></div>
 
             <div class="subpanel">
@@ -2508,6 +2529,7 @@
             <span class="ds-section-label">New Code Component</span>
             <select id="code-wb-scaffold-kind" class="form-compact-select" aria-label="Component kind">
                 <option value="FORM">Form Code-Behind</option>
+                <option value="REPORT">Report Code-Behind</option>
                 <option value="HOOK">Cell-Logic Hook</option>
                 <option value="ENDPOINT">REST Endpoint</option>
                 <option value="DATASOURCE">Programmatic Datasource</option>
@@ -2520,7 +2542,7 @@
                 <option value="js">JavaScript</option>
             </select>
             <input id="code-wb-scaffold-name" type="text" aria-label="Plugin name" placeholder="PluginName (e.g. PriceCheckPlugin)">
-            <input id="code-wb-scaffold-bind" type="text" aria-label="Bind target" placeholder="Bind target (formId or ds.table.col)">
+            <input id="code-wb-scaffold-bind" type="text" aria-label="Bind target" placeholder="Bind target (formId, reportId, or ds.table.col)">
             <button id="code-wb-scaffold-submit" class="btn btn-primary" type="button">Create</button>
             <button id="code-wb-scaffold-cancel" class="btn btn-secondary" type="button">Cancel</button>
         </div>
@@ -2626,10 +2648,17 @@
                         <input id="form-editor-title-input" type="text" placeholder="Order Entry Form">
                     </label>
                 </div>
-                <label class="form-field">
-                    <span>Description</span>
-                    <input id="form-editor-desc" type="text" placeholder="Optional description">
-                </label>
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Group (optional)</span>
+                        <input id="form-editor-group" type="text" list="forms-group-datalist" placeholder="e.g. Sales/Invoicing">
+                        <datalist id="forms-group-datalist"></datalist>
+                    </label>
+                    <label class="form-field">
+                        <span>Description</span>
+                        <input id="form-editor-desc" type="text" placeholder="Optional description">
+                    </label>
+                </div>
 
                 <div class="subpanel">
                     <div class="subpanel-header-row">
@@ -3146,6 +3175,11 @@
                     <input id="app-editor-desc" type="text" placeholder="Form-only user application description">
                 </label>
             </div>
+            <label class="form-field">
+                <span>Group (optional)</span>
+                <input id="app-editor-group" type="text" list="apps-group-datalist" placeholder="e.g. Sales/Invoicing">
+                <datalist id="apps-group-datalist"></datalist>
+            </label>
             <div class="form-grid">
                 <label class="form-field">
                     <span>Version</span>
@@ -3538,6 +3572,7 @@
             <button class="mode-btn" type="button" data-report-tab="breakpoints">Breakpoints</button>
             <button class="mode-btn" type="button" data-report-tab="sections">Sections</button>
             <button class="mode-btn" type="button" data-report-tab="charts">Charts (2D &amp; 3D)</button>
+            <button class="mode-btn" type="button" data-report-tab="codeBehind">Code-Behind</button>
         </div>
         <div id="report-editor-tab-body" class="modal-form modal-scroll rpt-editor-tab-body"></div>
         <div id="report-editor-status" class="inline-status hidden"></div>

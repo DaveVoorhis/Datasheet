@@ -550,9 +550,10 @@ function renderLeftList() {
             els.codeWbList.innerHTML = `<div class="nav-empty">No live components yet. Click + New Code to scaffold one.</div>`;
             return;
         }
-        const order = ["FORM", "HOOK", "ENDPOINT", "DATASOURCE", "TYPE", "LOOKUP"];
+        const order = ["FORM", "REPORT", "HOOK", "ENDPOINT", "DATASOURCE", "TYPE", "LOOKUP"];
         const groupLabel = {
             FORM: "Form Plugins",
+            REPORT: "Report Plugins",
             HOOK: "Hook Plugins",
             ENDPOINT: "Endpoint Plugins",
             DATASOURCE: "Datasource Plugins",
@@ -566,6 +567,25 @@ function renderLeftList() {
             if (!grouped.has(k)) grouped.set(k, []);
             grouped.get(k).push(c);
         }
+        const appendCompItem = (c) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            const hasPath = Boolean(c.relativePath);
+            btn.className = `code-wb-item${wbState.currentPath === c.relativePath ? " active" : ""}${hasPath ? "" : " is-disabled"}`;
+            btn.dataset.path = c.relativePath || "";
+            const langTag = c.language === "python" ? "PY" : (c.language === "js" ? "JS" : "JAVA");
+            btn.innerHTML = `<span class="code-wb-item-name">${escapeHtml(c.pluginName || c.relativePath)}</span><span class="col-type">${escapeHtml(langTag)}</span>`;
+            if (!hasPath) {
+                btn.disabled = true;
+                btn.title = `${c.pluginName || "Component"} — No editable source file in code/`;
+            } else {
+                btn.title = `${c.group ? `[${c.group}] ` : ""}${c.relativePath}${c.description ? ` — ${c.description}` : ""}`;
+                btn.addEventListener("click", () => {
+                    void openFileInWorkbench(c.relativePath);
+                });
+            }
+            els.codeWbList.appendChild(btn);
+        };
         for (const k of [...order, "OTHER"]) {
             const items = grouped.get(k);
             if (!items || items.length === 0) continue;
@@ -573,24 +593,28 @@ function renderLeftList() {
             header.className = "code-wb-group-title";
             header.textContent = groupLabel[k] || k;
             els.codeWbList.appendChild(header);
-            for (const c of items) {
-                const btn = document.createElement("button");
-                btn.type = "button";
-                const hasPath = Boolean(c.relativePath);
-                btn.className = `code-wb-item${wbState.currentPath === c.relativePath ? " active" : ""}${hasPath ? "" : " is-disabled"}`;
-                btn.dataset.path = c.relativePath || "";
-                const langTag = c.language === "python" ? "PY" : (c.language === "js" ? "JS" : "JAVA");
-                btn.innerHTML = `<span class="code-wb-item-name">${escapeHtml(c.pluginName || c.relativePath)}</span><span class="col-type">${escapeHtml(langTag)}</span>`;
-                if (!hasPath) {
-                    btn.disabled = true;
-                    btn.title = `${c.pluginName || "Component"} — No editable source file in code/`;
-                } else {
-                    btn.title = `${c.relativePath}${c.description ? ` — ${c.description}` : ""}`;
-                    btn.addEventListener("click", () => {
-                        void openFileInWorkbench(c.relativePath);
-                    });
+            if (k === "FORM" || k === "REPORT") {
+                const subBuckets = new Map();
+                const ungrouped = [];
+                for (const c of items) {
+                    const g = String(c.group || "").trim();
+                    if (!g) ungrouped.push(c);
+                    else {
+                        if (!subBuckets.has(g)) subBuckets.set(g, []);
+                        subBuckets.get(g).push(c);
+                    }
                 }
-                els.codeWbList.appendChild(btn);
+                const sortedGroupNames = Array.from(subBuckets.keys()).sort((a, b) => a.localeCompare(b));
+                for (const gName of sortedGroupNames) {
+                    const subHdr = document.createElement("div");
+                    subHdr.className = "code-wb-subgroup-title";
+                    subHdr.textContent = gName;
+                    els.codeWbList.appendChild(subHdr);
+                    for (const c of subBuckets.get(gName)) appendCompItem(c);
+                }
+                for (const c of ungrouped) appendCompItem(c);
+            } else {
+                for (const c of items) appendCompItem(c);
             }
         }
         return;
@@ -1051,6 +1075,8 @@ async function submitScaffoldBar() {
     const target = { ...(wbState.lastScaffoldDefaults?.target || {}) };
     if (kind === "FORM" && bindRaw) {
         target.formId = bindRaw;
+    } else if (kind === "REPORT" && bindRaw) {
+        target.reportId = bindRaw;
     } else if (kind === "HOOK" && bindRaw) {
         const parts = bindRaw.split(".");
         if (parts.length >= 2) {
@@ -1383,13 +1409,59 @@ export async function openCodeForForm(formObj, handlerName = null) {
         return;
     }
     const defaultName = pluginName || `${String(formId || "Form").replace(/[^A-Za-z0-9]+/g, " ").trim().split(/\s+/).map(p => p ? p[0].toUpperCase() + p.slice(1) : "").join("")}CodeBehindPlugin`;
+    const target = formId ? { formId } : {};
+    if (formObj?.group) target.group = formObj.group;
     await openCodeWorkbench({
         scaffold: {
             kind: "FORM",
             language: (cb?.runtime || "").toLowerCase().includes("python") ? "python" : ((cb?.runtime || "").toLowerCase() === "js" ? "js" : "java"),
             pluginName: defaultName,
             bindTarget: formId,
-            target: formId ? { formId } : {}
+            target
+        }
+    });
+}
+
+export async function openCodeForReport(reportObj) {
+    const cb = reportObj?.codeBehind || null;
+    const reportId = reportObj?.id || "";
+    const pluginName = cb?.pluginName || "";
+    const sourcePath = cb?.sourcePath || "";
+    const gitRepo = (cb?.gitRepo || "").trim();
+
+    await openWorkspacePanelAndEnsureState();
+    const comps = wbState.workspace?.components || [];
+    const byPlugin = pluginName
+        ? comps.find(c => String(c.pluginName || "").toLowerCase() === pluginName.toLowerCase())
+        : null;
+    const byPath = sourcePath && wbState.files.some(f => f.path === sourcePath) ? sourcePath : null;
+
+    if (byPlugin?.relativePath) {
+        await openCodeWorkbench({ filePath: byPlugin.relativePath });
+        return;
+    }
+    if (byPath) {
+        await openCodeWorkbench({ filePath: byPath });
+        return;
+    }
+    if (gitRepo && gitRepo.toLowerCase() !== "code" && sourcePath) {
+        await openGitFileInWorkbench(gitRepo, sourcePath, {
+            commitMessage: `Update ${sourcePath} via Code Workbench`,
+            repinHooks: true,
+            tab: "files"
+        });
+        return;
+    }
+    const defaultName = pluginName || `${String(reportId || "Report").replace(/[^A-Za-z0-9]+/g, " ").trim().split(/\s+/).map(p => p ? p[0].toUpperCase() + p.slice(1) : "").join("")}ReportCodeBehindPlugin`;
+    const target = reportId ? { reportId } : {};
+    if (reportObj?.group) target.group = reportObj.group;
+    await openCodeWorkbench({
+        scaffold: {
+            kind: "REPORT",
+            language: (cb?.runtime || "").toLowerCase().includes("python") ? "python" : ((cb?.runtime || "").toLowerCase() === "js" ? "js" : "java"),
+            pluginName: defaultName,
+            bindTarget: reportId,
+            target
         }
     });
 }

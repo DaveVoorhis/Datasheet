@@ -11,6 +11,7 @@
  *   - POST /datasource/{plugin}
  *   - POST /type/{plugin}
  *   - POST /form/{plugin}
+ *   - POST /report/{plugin}
  */
 
 const { AsyncLocalStorage } = require("node:async_hooks");
@@ -47,6 +48,7 @@ const RESERVED_HANDLER_NAMES = new Set([
     "supportsquery", "supports_query", "handletrigger", "handle_trigger",
     "handlerequest", "handle_request", "handledatasource", "handle_datasource",
     "handletype", "handle_type", "handleformevent", "handle_form_event",
+    "handlereportevent", "handle_report_event",
     "providelookupoptions", "provide_lookup_options", "describe", "describeplugin"
 ]);
 
@@ -71,6 +73,7 @@ function registerExportedPlugin(targetMap, fallbackName, candidate) {
             || candidate.prototype.handleType
             || candidate.prototype.handle_type
             || FORM_LIFECYCLE.some((n) => typeof candidate.prototype[n] === "function")
+            || REPORT_LIFECYCLE.some((n) => typeof candidate.prototype[n] === "function")
         )) {
             inst = new candidate();
         } else {
@@ -85,7 +88,8 @@ function registerExportedPlugin(targetMap, fallbackName, candidate) {
     const hasDatasource = typeof inst.handleDatasource === "function" || typeof inst.handle_datasource === "function";
     const hasType = typeof inst.handleType === "function" || typeof inst.handle_type === "function";
     const hasForm = isFormPlugin(inst);
-    if (!hasTrigger && !hasRequest && !hasDatasource && !hasType && !hasForm) {
+    const hasReport = isReportPlugin(inst);
+    if (!hasTrigger && !hasRequest && !hasDatasource && !hasType && !hasForm && !hasReport) {
         return;
     }
     const name = typeof inst.getName === "function"
@@ -98,6 +102,7 @@ function registerExportedPlugin(targetMap, fallbackName, candidate) {
         isDatasource: hasDatasource,
         isType: hasType,
         isForm: hasForm,
+        isReport: hasReport,
         ctxStore: new AsyncLocalStorage(),
         ctxProxy: null
     });
@@ -146,7 +151,8 @@ function loadJsFile(filePath, targetMap) {
             }
         }
         if (typeof mod.handleTrigger === "function" || typeof mod.handleRequest === "function"
-            || typeof mod.handleDatasource === "function" || typeof mod.handleType === "function") {
+            || typeof mod.handleDatasource === "function" || typeof mod.handleType === "function"
+            || isFormPlugin(mod) || isReportPlugin(mod)) {
             registerExportedPlugin(targetMap, mod.pluginName || stem, mod);
         }
         for (const [k, v] of Object.entries(mod)) {
@@ -410,6 +416,86 @@ function normalizeFormEventResponse(result) {
     return out;
 }
 
+const REPORT_LIFECYCLE = [
+    "handleReportEvent", "handle_report_event",
+    "onBeforeExecute", "onTransformRows", "onAfterEvaluate", "onCustomAction",
+    "report_BeforeExecute", "report_Open", "report_TransformRows",
+    "report_AfterEvaluate", "report_Render"
+];
+
+function isReportPlugin(inst) {
+    if (!inst) return false;
+    if (inst.REPORT_PLUGIN === true) return true;
+    return REPORT_LIFECYCLE.some((n) => typeof inst[n] === "function");
+}
+
+async function dispatchReportEvent(target, request, ctx) {
+    const ev = String(request.eventType || "CUSTOM").toUpperCase();
+    if (ev === "DESCRIBE") {
+        const typed = {
+            onBeforeExecute: "BEFORE_EXECUTE",
+            onTransformRows: "TRANSFORM_ROWS",
+            onAfterEvaluate: "AFTER_EVALUATE",
+            onCustomAction: "CUSTOM",
+            report_BeforeExecute: "BEFORE_EXECUTE",
+            report_Open: "BEFORE_EXECUTE",
+            report_TransformRows: "TRANSFORM_ROWS",
+            report_AfterEvaluate: "AFTER_EVALUATE",
+            report_Render: "AFTER_EVALUATE"
+        };
+        const events = [];
+        const handlers = [];
+        let o = target;
+        const seen = new Set();
+        while (o && o !== Object.prototype) {
+            for (const n of Object.getOwnPropertyNames(o)) {
+                if (n === "constructor" || seen.has(n) || typeof target[n] !== "function") continue;
+                seen.add(n);
+                if (typed[n]) {
+                    if (!events.includes(typed[n])) events.push(typed[n]);
+                    if (n.startsWith("report_")) handlers.push(n);
+                } else if (/^report_/i.test(n)) {
+                    handlers.push(n);
+                }
+            }
+            o = Object.getPrototypeOf(o);
+        }
+        const desc = typeof target.getDescription === "function" ? target.getDescription() : (target.description || "");
+        return { description: desc, supportedEvents: events, handlers: handlers.sort() };
+    }
+    const table = {
+        BEFORE_EXECUTE: ["report_BeforeExecute", "report_Open", "onBeforeExecute"],
+        TRANSFORM_ROWS: ["report_TransformRows", "onTransformRows"],
+        AFTER_EVALUATE: ["report_AfterEvaluate", "report_Render", "onAfterEvaluate"],
+        CUSTOM: ["onCustomAction"]
+    };
+    const fn = findFormHandler(target, ...(table[ev] || []));
+    return fn ? fn(request, ctx) : {};
+}
+
+function normalizeReportEventResponse(result) {
+    if (result === undefined || result === null) return { statusCode: 200 };
+    if (typeof result !== "object") return { statusCode: 200, output: result };
+    const keymap = {
+        status_code: "statusCode",
+        set_view_params: "setViewParams",
+        override_filter: "overrideFilter",
+        title_override: "titleOverride",
+        subtitle_override: "subtitleOverride",
+        header_overrides: "headerOverrides",
+        footer_overrides: "footerOverrides",
+        summary_bar_label_override: "summaryBarLabelOverride",
+        section_overrides: "sectionOverrides",
+        extra_variables: "extraVariables",
+        message_level: "messageLevel",
+        supported_events: "supportedEvents"
+    };
+    const out = {};
+    for (const [k, v] of Object.entries(result)) out[keymap[k] || k] = v;
+    if (out.statusCode === undefined) out.statusCode = 200;
+    return out;
+}
+
 function decodeBase64OrUtf8(encoded) {
     const str = String(encoded);
     const compact = str.replace(/\s+/g, "");
@@ -641,11 +727,13 @@ function startWorker() {
             const datasources = new Set();
             const typePlugins = new Set();
             const formPlugins = new Set();
+            const reportPlugins = new Set();
             for (const [k, v] of defaultPlugins) {
                 if (v.isEndpoint) restEndpoints.add(k);
                 if (v.isDatasource) datasources.add(k);
                 if (v.isType) typePlugins.add(k);
                 if (v.isForm) formPlugins.add(k);
+                if (v.isReport) reportPlugins.add(k);
             }
             for (const scoped of artifactPlugins.values()) {
                 for (const [k, v] of scoped) {
@@ -654,6 +742,7 @@ function startWorker() {
                     if (v.isDatasource) datasources.add(k);
                     if (v.isType) typePlugins.add(k);
                     if (v.isForm) formPlugins.add(k);
+                    if (v.isReport) reportPlugins.add(k);
                 }
             }
             sendJson(res, 200, {
@@ -666,6 +755,7 @@ function startWorker() {
                 datasources: [...datasources].sort(),
                 typePlugins: [...typePlugins].sort(),
                 formPlugins: [...formPlugins].sort(),
+                reportPlugins: [...reportPlugins].sort(),
                 loadedArtifacts: [...artifactPlugins.keys()].sort()
             });
             return;
@@ -929,6 +1019,33 @@ function startWorker() {
                 sendJson(res, 200, normalizeFormEventResponse(raw));
             } catch (err) {
                 sendJson(res, 500, { statusCode: 500, cancel: true, error: `JS form error: ${err.message}` });
+            }
+            return;
+        }
+
+        if (pathname.startsWith("/report/")) {
+            const entry = resolvePlugin(pluginName, artifactKey);
+            if (!entry) {
+                sendJson(res, 404, { statusCode: 404, cancel: true, error: `Plugin not loaded in JS worker: ${pluginName}` });
+                return;
+            }
+            if (!entry.isReport) {
+                sendJson(res, 400, { statusCode: 400, cancel: true, error: `Plugin is not a report code-behind plugin: ${pluginName}` });
+                return;
+            }
+            try {
+                const ctx = buildContext(req, body.datasourceId || null, body.transactionId || null);
+                const target = entry.target;
+                const explicit = target.handleReportEvent || target.handle_report_event;
+                const raw = await attachScopedContext(entry, ctx, (scopedCtx) => {
+                    if (typeof explicit === "function" && String(body.eventType || "").toUpperCase() !== "DESCRIBE") {
+                        return explicit.call(target, body, scopedCtx);
+                    }
+                    return dispatchReportEvent(target, body, scopedCtx);
+                });
+                sendJson(res, 200, normalizeReportEventResponse(raw));
+            } catch (err) {
+                sendJson(res, 500, { statusCode: 500, cancel: true, error: `JS report error: ${err.message}` });
             }
             return;
         }

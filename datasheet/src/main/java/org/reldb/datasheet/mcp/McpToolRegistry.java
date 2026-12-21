@@ -48,6 +48,7 @@ import org.reldb.datasheet.peer.CellRegistry;
 import org.reldb.datasheet.programmatic.ProgrammaticDataService;
 import org.reldb.datasheet.programmatic.ProgrammaticDatasourceCatalog;
 import org.reldb.datasheet.provider.DataProviderRegistry;
+import org.reldb.datasheet.report.ReportCodeBehindService;
 import org.reldb.datasheet.report.ReportExportService;
 import org.reldb.datasheet.report.ReportService;
 import org.reldb.datasheet.resource.ExposedResourceService;
@@ -169,6 +170,7 @@ public class McpToolRegistry {
     public void setApplicationPackageService(ApplicationPackageService applicationPackageService) { context.setApplicationPackageService(applicationPackageService); }
     public void setReportService(ReportService reportService) { context.setReportService(reportService); }
     public void setReportExportService(ReportExportService reportExportService) { context.setReportExportService(reportExportService); }
+    public void setReportCodeBehindService(ReportCodeBehindService reportCodeBehindService) { context.setReportCodeBehindService(reportCodeBehindService); }
     public void setUpdateCatalog(UpdateCatalog updateCatalog) { context.setUpdateCatalog(updateCatalog); }
     public void setUpdateService(UpdateService updateService) { context.setUpdateService(updateService); }
 

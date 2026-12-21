@@ -11,6 +11,8 @@ import org.reldb.datasheet.provider.GridDataProvider;
 import org.reldb.datasheet.sdk.ColumnMetadata;
 import org.reldb.datasheet.sdk.DatasheetType;
 import org.reldb.datasheet.sdk.QueryResult;
+import org.reldb.datasheet.sdk.ReportEventRequest;
+import org.reldb.datasheet.sdk.ReportEventResponse;
 import org.reldb.datasheet.sdk.TableMetadata;
 
 import java.math.BigDecimal;
@@ -41,12 +43,23 @@ public class ReportExecutionEngine {
     private final DerivedDataService derivedDataService;
     @Setter
     private volatile IamService iamService;
+    @Setter
+    private volatile ReportCodeBehindService codeBehindService;
 
     public EvaluatedReport execute(
             ReportDefinition report,
             Map<String, String> runtimeViewParams,
             String runtimeFilter,
             boolean darkThemeCharts) throws Exception {
+        return execute(report, runtimeViewParams, runtimeFilter, darkThemeCharts, "PREVIEW");
+    }
+
+    public EvaluatedReport execute(
+            ReportDefinition report,
+            Map<String, String> runtimeViewParams,
+            String runtimeFilter,
+            boolean darkThemeCharts,
+            String outputFormat) throws Exception {
         if (report == null) {
             throw new IllegalArgumentException("Report definition must not be null");
         }
@@ -59,39 +72,176 @@ public class ReportExecutionEngine {
                 }
             });
         }
+        String effectiveRuntimeFilter = runtimeFilter;
+        ReportDefinition effectiveReport = report;
+        boolean runCodeBehind = codeBehindService != null
+                && report.codeBehind() != null
+                && report.codeBehind().isActive();
+        String fmt = (outputFormat == null || outputFormat.isBlank()) ? "PREVIEW" : outputFormat.trim().toUpperCase(Locale.ROOT);
+
+        if (runCodeBehind) {
+            ReportEventResponse beforeResp = codeBehindService.dispatchEvent(
+                    effectiveReport,
+                    ReportEventRequest.builder()
+                            .eventType(ReportEventRequest.EventType.BEFORE_EXECUTE)
+                            .outputFormat(fmt)
+                            .viewParams(mergedParams)
+                            .runtimeFilter(effectiveRuntimeFilter)
+                            .build());
+            assertCodeBehindOk("BEFORE_EXECUTE", beforeResp);
+            if (beforeResp.getSetViewParams() != null) {
+                beforeResp.getSetViewParams().forEach((k, v) -> {
+                    if (k != null && !k.isBlank() && v != null) {
+                        mergedParams.put(k.trim(), v);
+                    }
+                });
+            }
+            if (beforeResp.getExtraVariables() != null) {
+                beforeResp.getExtraVariables().forEach((k, v) -> {
+                    if (k != null && !k.isBlank() && v != null) {
+                        mergedParams.put(k.trim(), String.valueOf(v));
+                    }
+                });
+            }
+            if (beforeResp.getOverrideFilter() != null) {
+                effectiveRuntimeFilter = beforeResp.getOverrideFilter().isBlank() ? null : beforeResp.getOverrideFilter();
+            }
+            if (beforeResp.getTitleOverride() != null || beforeResp.getSubtitleOverride() != null) {
+                effectiveReport = effectiveReport.withTitleAndSubtitle(
+                        beforeResp.getTitleOverride() != null ? beforeResp.getTitleOverride() : effectiveReport.title(),
+                        beforeResp.getSubtitleOverride() != null ? beforeResp.getSubtitleOverride() : effectiveReport.subtitle());
+            }
+        }
 
         DatasetResult primary = loadDataset(
-                report.datasourceId(),
-                report.tableName(),
+                effectiveReport.datasourceId(),
+                effectiveReport.tableName(),
                 mergedParams,
-                report.filter(),
-                runtimeFilter);
+                effectiveReport.filter(),
+                effectiveRuntimeFilter);
 
-        List<ReportColumn> effectiveColumns = resolveReportColumns(report, primary.schema(), primary.rows());
+        List<ReportColumn> effectiveColumns = resolveReportColumns(effectiveReport, primary.schema(), primary.rows());
         List<Map<String, Object>> computedRows = computeColumnExpressions(primary.rows(), effectiveColumns, mergedParams);
 
-        List<Map<String, Object>> sortedRows = sortRowsForReport(computedRows, report.breakpoints(), effectiveColumns);
+        if (runCodeBehind) {
+            ReportEventResponse xformResp = codeBehindService.dispatchEvent(
+                    effectiveReport,
+                    ReportEventRequest.builder()
+                            .eventType(ReportEventRequest.EventType.TRANSFORM_ROWS)
+                            .outputFormat(fmt)
+                            .viewParams(mergedParams)
+                            .runtimeFilter(effectiveRuntimeFilter)
+                            .rows(computedRows)
+                            .build());
+            assertCodeBehindOk("TRANSFORM_ROWS", xformResp);
+            if (xformResp.getRows() != null) {
+                List<Map<String, Object>> replaced = new ArrayList<>(xformResp.getRows().size());
+                for (Map<String, Object> r : xformResp.getRows()) {
+                    replaced.add(r == null ? new LinkedHashMap<>() : new LinkedHashMap<>(r));
+                }
+                computedRows = replaced;
+                if (effectiveReport.columns().isEmpty()) {
+                    effectiveColumns = inferColumns(primary.schema(), computedRows);
+                }
+            }
+            if (xformResp.getExtraVariables() != null) {
+                xformResp.getExtraVariables().forEach((k, v) -> {
+                    if (k != null && !k.isBlank() && v != null) {
+                        mergedParams.put(k.trim(), String.valueOf(v));
+                    }
+                });
+            }
+        }
+
+        List<Map<String, Object>> sortedRows = sortRowsForReport(computedRows, effectiveReport.breakpoints(), effectiveColumns);
         List<EvaluatedReport.EvaluatedGroup> groups = buildBreakpointGroups(
-                sortedRows, report.breakpoints(), 0, effectiveColumns, report, mergedParams, now);
+                sortedRows, effectiveReport.breakpoints(), 0, effectiveColumns, effectiveReport, mergedParams, now);
 
         EvaluatedReport.EvaluatedSummaryBar summaryBar = buildSummaryBar(
-                report.summaryBar(), sortedRows, effectiveColumns, report, mergedParams, now);
+                effectiveReport.summaryBar(), sortedRows, effectiveColumns, effectiveReport, mergedParams, now);
 
         Map<String, EvaluatedReport.EvaluatedChart> chartMap = new LinkedHashMap<>();
-        for (ReportChart chart : report.charts()) {
+        for (ReportChart chart : effectiveReport.charts()) {
             EvaluatedReport.EvaluatedChart evalChart = evaluateChart(
-                    chart, report, sortedRows, mergedParams, now, darkThemeCharts);
+                    chart, effectiveReport, sortedRows, mergedParams, now, darkThemeCharts);
             chartMap.put(chart.id(), evalChart);
         }
 
         List<EvaluatedReport.EvaluatedSection> evaluatedSections = evaluateSections(
-                report, sortedRows, effectiveColumns, mergedParams, chartMap, now);
+                effectiveReport, sortedRows, effectiveColumns, mergedParams, chartMap, now);
 
-        EvaluatedReport.EvaluatedBand resolvedHeader = evaluateBand(report.header(), report, mergedParams, sortedRows, now);
-        EvaluatedReport.EvaluatedBand resolvedFooter = evaluateBand(report.footer(), report, mergedParams, sortedRows, now);
+        EvaluatedReport.EvaluatedBand resolvedHeader = evaluateBand(effectiveReport.header(), effectiveReport, mergedParams, sortedRows, now);
+        EvaluatedReport.EvaluatedBand resolvedFooter = evaluateBand(effectiveReport.footer(), effectiveReport, mergedParams, sortedRows, now);
+
+        if (runCodeBehind) {
+            Map<String, Object> summary = new LinkedHashMap<>();
+            summary.put("totalRowCount", sortedRows.size());
+            summary.put("truncated", primary.truncated());
+            summary.put("headerTitle", resolvedHeader.title());
+            summary.put("headerSubtitle", resolvedHeader.subtitle());
+            summary.put("footerLeft", resolvedFooter.leftText());
+            summary.put("footerCenter", resolvedFooter.centerText());
+            summary.put("footerRight", resolvedFooter.rightText());
+            summary.put("summaryBarLabel", summaryBar.label());
+            summary.put("sectionCount", evaluatedSections.size());
+            summary.put("chartCount", chartMap.size());
+            ReportEventResponse afterResp = codeBehindService.dispatchEvent(
+                    effectiveReport,
+                    ReportEventRequest.builder()
+                            .eventType(ReportEventRequest.EventType.AFTER_EVALUATE)
+                            .outputFormat(fmt)
+                            .viewParams(mergedParams)
+                            .runtimeFilter(effectiveRuntimeFilter)
+                            .summary(summary)
+                            .build());
+            assertCodeBehindOk("AFTER_EVALUATE", afterResp);
+            if (afterResp.getTitleOverride() != null || afterResp.getSubtitleOverride() != null) {
+                effectiveReport = effectiveReport.withTitleAndSubtitle(
+                        afterResp.getTitleOverride() != null ? afterResp.getTitleOverride() : effectiveReport.title(),
+                        afterResp.getSubtitleOverride() != null ? afterResp.getSubtitleOverride() : effectiveReport.subtitle());
+            }
+            if (afterResp.getHeaderOverrides() != null) {
+                resolvedHeader = applyBandOverrides(resolvedHeader, afterResp.getHeaderOverrides());
+            }
+            if (afterResp.getFooterOverrides() != null) {
+                resolvedFooter = applyBandOverrides(resolvedFooter, afterResp.getFooterOverrides());
+            }
+            if (afterResp.getSummaryBarLabelOverride() != null) {
+                summaryBar = new EvaluatedReport.EvaluatedSummaryBar(
+                        summaryBar.enabled(),
+                        afterResp.getSummaryBarLabelOverride(),
+                        summaryBar.position(),
+                        summaryBar.showRowCount(),
+                        summaryBar.totalRowCount(),
+                        summaryBar.metrics(),
+                        summaryBar.formattedColumnAggregates(),
+                        summaryBar.backgroundColor());
+            }
+            if (afterResp.getSectionOverrides() != null && !afterResp.getSectionOverrides().isEmpty()) {
+                Map<String, Map<String, String>> secOvs = afterResp.getSectionOverrides();
+                List<EvaluatedReport.EvaluatedSection> patched = new ArrayList<>(evaluatedSections.size());
+                for (EvaluatedReport.EvaluatedSection s : evaluatedSections) {
+                    Map<String, String> ov = secOvs.get(s.section().id());
+                    if (ov == null || ov.isEmpty()) {
+                        patched.add(s);
+                        continue;
+                    }
+                    String nextTitle = ov.getOrDefault("title", s.resolvedTitle());
+                    String nextSubtitle = ov.getOrDefault("subtitle", s.resolvedSubtitle());
+                    String nextMd = ov.containsKey("content") ? ov.get("content") : s.resolvedContentMarkdown();
+                    String nextHtml = ov.containsKey("content")
+                            ? (nextMd == null ? null : ReportExpressionEvaluator.markdownToHtml(nextMd))
+                            : s.resolvedContentHtml();
+                    patched.add(new EvaluatedReport.EvaluatedSection(
+                            s.section(), nextTitle, nextSubtitle, nextMd, nextHtml,
+                            s.metrics(), s.columns(), s.rows(), s.formattedSummaryTotals(), s.charts()));
+                }
+                evaluatedSections = patched;
+            }
+        }
 
         return new EvaluatedReport(
-                report,
+                effectiveReport,
                 now,
                 Collections.unmodifiableMap(mergedParams),
                 effectiveColumns,
@@ -104,6 +254,44 @@ public class ReportExecutionEngine {
                 Collections.unmodifiableMap(chartMap),
                 resolvedHeader,
                 resolvedFooter);
+    }
+
+    private static void assertCodeBehindOk(String phase, ReportEventResponse resp) {
+        if (resp == null) {
+            return;
+        }
+        if (resp.isCancel() || !resp.isSuccess()) {
+            String msg = (resp.getError() != null && !resp.getError().isBlank())
+                    ? resp.getError()
+                    : ((resp.getMessage() != null && !resp.getMessage().isBlank())
+                            ? resp.getMessage()
+                            : "Report code-behind cancelled execution during " + phase);
+            throw new IllegalStateException(msg);
+        }
+    }
+
+    private static EvaluatedReport.EvaluatedBand applyBandOverrides(
+            EvaluatedReport.EvaluatedBand base,
+            Map<String, String> ov) {
+        String nextRichText = ov.containsKey("richContent") ? ov.get("richContent") : base.richContentText();
+        String nextRichHtml = ov.containsKey("richContent")
+                ? (nextRichText == null ? null : ReportExpressionEvaluator.markdownToHtml(nextRichText))
+                : base.richContentHtml();
+        return new EvaluatedReport.EvaluatedBand(
+                base.visible(),
+                ov.getOrDefault("title", base.title()),
+                ov.getOrDefault("subtitle", base.subtitle()),
+                ov.getOrDefault("leftText", base.leftText()),
+                ov.getOrDefault("centerText", base.centerText()),
+                ov.getOrDefault("rightText", base.rightText()),
+                nextRichHtml,
+                nextRichText,
+                base.showGeneratedDate(),
+                base.showPageNumber(),
+                base.showPageCount(),
+                base.showLogo(),
+                base.backgroundColor(),
+                base.textColor());
     }
 
     // ==================== Dataset Loading ====================

@@ -53,6 +53,7 @@ import org.reldb.datasheet.programmatic.ProgrammaticDataService;
 import org.reldb.datasheet.programmatic.ProgrammaticDatasourceCatalog;
 import org.reldb.datasheet.provider.DataProviderRegistry;
 import org.reldb.datasheet.report.ReportCatalog;
+import org.reldb.datasheet.report.ReportCodeBehindService;
 import org.reldb.datasheet.report.ReportExportService;
 import org.reldb.datasheet.report.ReportService;
 import org.reldb.datasheet.resource.ExposedResourceService;
@@ -148,6 +149,7 @@ public class CellRouter implements AutoCloseable {
     public void setReportCatalog(ReportCatalog v) { support.reportCatalog = v; }
     public void setReportService(ReportService v) { support.reportService = v; }
     public void setReportExportService(ReportExportService v) { support.reportExportService = v; }
+    public void setReportCodeBehindService(ReportCodeBehindService v) { support.reportCodeBehindService = v; }
     public void setErdService(ErdService v) { support.erdService = v; }
     public void setErdExportService(ErdExportService v) { support.erdExportService = v; }
     public void setDatabaseMigratorService(DatabaseMigratorService v) { support.databaseMigratorService = v; }

@@ -224,7 +224,8 @@ public class DerivedDataService implements AutoCloseable {
                 existing.definitionMode(),
                 existing.graph(),
                 existing.qbe(),
-                existing.parameters());
+                existing.parameters(),
+                existing.group());
 
         if (existing.materialized()) {
             materializedCatalog.checkpointSqliteIfOpen(actualOld);

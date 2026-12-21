@@ -18,10 +18,30 @@ public record CodeComponentDescriptor(
         String description,
         List<String> handlers,
         List<String> supportedEvents,
-        boolean liveWorkspace) {
+        boolean liveWorkspace,
+        String group) {
+
+    public CodeComponentDescriptor(
+            String pluginName,
+            String kind,
+            String language,
+            String runtime,
+            String relativePath,
+            String className,
+            String description,
+            List<String> handlers,
+            List<String> supportedEvents,
+            boolean liveWorkspace) {
+        this(pluginName, kind, language, runtime, relativePath, className, description, handlers, supportedEvents, liveWorkspace, null);
+    }
 
     public CodeComponentDescriptor {
         handlers = handlers == null ? List.of() : List.copyOf(handlers);
         supportedEvents = supportedEvents == null ? List.of() : List.copyOf(supportedEvents);
+    }
+
+    public CodeComponentDescriptor withGroup(String nextGroup) {
+        return new CodeComponentDescriptor(pluginName, kind, language, runtime, relativePath, className,
+                description, handlers, supportedEvents, liveWorkspace, nextGroup);
     }
 }

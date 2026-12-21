@@ -9132,6 +9132,115 @@ a:focus-visible,
     padding: 6px 6px 2px;
 }
 
+.code-wb-subgroup-title {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--muted);
+    padding: 4px 6px 1px 12px;
+    opacity: 0.9;
+}
+
+/* ===== Sidebar Search & Hierarchical Grouping ===== */
+.sidebar-search-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 2px 0 4px 0;
+}
+
+.sidebar-search-input-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.sidebar-search-input {
+    width: 100%;
+    padding: 5px 26px 5px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.sidebar-search-input:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.16);
+}
+
+.sidebar-search-clear {
+    position: absolute;
+    right: 5px;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.sidebar-search-clear:hover {
+    background: rgba(var(--muted-rgb), 0.16);
+    color: var(--text);
+}
+
+.sidebar-search-status {
+    font-size: 10.5px;
+    color: var(--muted);
+    padding: 0 2px;
+}
+
+.nav-group-count {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--muted);
+    background: rgba(var(--muted-rgb), 0.14);
+    border-radius: 999px;
+    padding: 0 6px;
+    line-height: 1.5;
+}
+
+.tree-group .tree-group {
+    margin-top: 2px;
+}
+
+.tree-group .tree-group > .nav-group-children {
+    margin-left: 8px;
+    padding-left: 7px;
+    border-left: 1px solid rgba(var(--muted-rgb), 0.22);
+}
+
+.sidebar-search-hidden {
+    display: none !important;
+}
+
+.tree-group.sidebar-search-force-open > .nav-group-children,
+.tree-group.sidebar-search-force-open > .nav-group-children.hidden {
+    display: flex !important;
+}
+
+.nav-section.sidebar-search-force-open > .nav-section-body,
+.nav-section.sidebar-search-force-open > .nav-section-body.hidden,
+.nav-section.sidebar-search-force-open > .nav-list,
+.nav-section.sidebar-search-force-open > .nav-list.hidden {
+    display: flex !important;
+}
+
+.tree-group.sidebar-search-force-open > .nav-group-header > .nav-group-toggle > .tree-caret,
+.nav-section.sidebar-search-force-open > .nav-section-header .nav-section-toggle > .tree-caret {
+    transform: rotate(0deg) !important;
+}
+
 .code-wb-item {
     display: flex;
     align-items: center;

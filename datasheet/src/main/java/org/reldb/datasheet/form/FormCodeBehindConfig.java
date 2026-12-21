@@ -52,6 +52,11 @@ public record FormCodeBehindConfig(
                 subscribedEvents, fieldChangeFields, config);
     }
 
+    public FormCodeBehindConfig withSourcePath(String nextSourcePath) {
+        return new FormCodeBehindConfig(enabled, pluginName, runtime, gitRepo, gitCommitHash, nextSourcePath,
+                subscribedEvents, fieldChangeFields, config);
+    }
+
     private static String trim(String s) {
         return (s == null || s.isBlank()) ? null : s.trim();
     }

@@ -14,6 +14,8 @@ import org.reldb.datasheet.report.ReportExportService;
 import org.reldb.datasheet.report.ReportHtmlExporter;
 import org.reldb.datasheet.report.ReportOutputFormat;
 import org.reldb.datasheet.report.ReportSchemas;
+import org.reldb.datasheet.sdk.ReportEventRequest;
+import org.reldb.datasheet.sdk.ReportEventResponse;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.LinkedHashMap;
@@ -39,6 +41,7 @@ public class ReportRoutes implements RouteModule {
         router.post("/api/v1/reports/generate").blockingHandler(s.blocking(this::handleGenerateReport), false);
         router.post("/api/v1/reports/preview").blockingHandler(s.blocking(this::handlePreviewAdHocReport), false);
         router.post("/api/v1/reports/render").blockingHandler(s.blocking(this::handleRenderAdHocReport), false);
+        router.get("/api/v1/reports/code-behind/plugins").blockingHandler(s.blocking(this::handleListReportCodeBehindPlugins), false);
         router.get("/api/v1/reports/tables").blockingHandler(s.blocking(this::handleListReportCatalogTables), false);
         router.get("/api/v1/reports/tables/:table/schema").blockingHandler(s.blocking(this::handleReportCatalogSchema), false);
         router.get("/api/v1/reports/tables/:table/rows").blockingHandler(s.blocking(this::handleListReportCatalogRows), false);
@@ -52,6 +55,9 @@ public class ReportRoutes implements RouteModule {
         router.delete("/api/v1/reports/:id").blockingHandler(s.blocking(this::handleDeleteReport), false);
         router.post("/api/v1/reports/:id/rename").blockingHandler(s.blocking(this::handleRenameReport), false);
         router.post("/api/v1/reports/:id/duplicate").blockingHandler(s.blocking(this::handleDuplicateReport), false);
+        router.post("/api/v1/reports/:id/events").blockingHandler(s.blocking(this::handleDispatchReportEvent), false);
+        router.post("/api/v1/reports/:id/code-behind/describe").blockingHandler(s.blocking(this::handleDescribeReportCodeBehind), false);
+        router.post("/api/v1/reports/:id/code-behind/scaffold").blockingHandler(s.blocking(this::handleScaffoldReportCodeBehind), false);
         router.post("/api/v1/reports/:id/preview").blockingHandler(s.blocking(this::handlePreviewReport), false);
         router.get("/api/v1/reports/:id/render").blockingHandler(s.blocking(this::handleRenderReport), false);
         router.post("/api/v1/reports/:id/render").blockingHandler(s.blocking(this::handleRenderReport), false);
@@ -560,6 +566,95 @@ public class ReportRoutes implements RouteModule {
     private void handleDeletePerReportRow(RoutingContext ctx) {
         String dsId = ReportSchemas.REPORT_PREFIX + ReportDefinition.normalizeId(ctx.pathParam("id"));
         s.executeGuardedDelete(ctx, dsId, ctx.pathParam("table"), ctx.pathParam("pk"));
+    }
+
+    private void handleListReportCodeBehindPlugins(RoutingContext ctx) {
+        if (s.reportCodeBehindService == null) {
+            JsonSupport.sendError(ctx, 503, "ReportCodeBehindService unavailable");
+            return;
+        }
+        JsonSupport.sendJson(ctx, 200, Map.of("plugins", s.reportCodeBehindService.listAvailableReportPlugins()));
+    }
+
+    private void handleDispatchReportEvent(RoutingContext ctx) {
+        if (s.reportCodeBehindService == null) {
+            JsonSupport.sendError(ctx, 503, "ReportCodeBehindService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            JsonNode body = readOptionalBodyTree(ctx);
+            ReportEventRequest req = body.isObject() && !body.isEmpty()
+                    ? JsonSupport.MAPPER.treeToValue(body, ReportEventRequest.class)
+                    : ReportEventRequest.builder().build();
+            ReportEventResponse resp = s.reportCodeBehindService.dispatchEvent(id, req);
+            JsonSupport.sendJson(ctx, resp.isSuccess() ? 200 : resp.getStatusCode(), resp);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown report") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleDescribeReportCodeBehind(RoutingContext ctx) {
+        if (s.reportCodeBehindService == null) {
+            JsonSupport.sendError(ctx, 503, "ReportCodeBehindService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            ReportDefinition report = s.reportService.getReport(id);
+            JsonNode body = readOptionalBodyTree(ctx);
+            var cb = report.codeBehind();
+            String pluginName = RouterSupport.firstText(body, "pluginName");
+            if (pluginName == null && cb != null) pluginName = cb.pluginName();
+            String runtime = RouterSupport.firstText(body, "runtime");
+            if (runtime == null && cb != null) runtime = cb.runtime();
+            String gitRepo = RouterSupport.firstText(body, "gitRepo");
+            if (gitRepo == null && cb != null) gitRepo = cb.gitRepo();
+            String gitCommit = RouterSupport.firstText(body, "gitCommitHash");
+            if (gitCommit == null && cb != null) gitCommit = cb.gitCommitHash();
+            ReportEventResponse resp = s.reportCodeBehindService.describePlugin(pluginName, runtime, gitRepo, gitCommit);
+            JsonSupport.sendJson(ctx, resp.isSuccess() ? 200 : resp.getStatusCode(), resp);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown report") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleScaffoldReportCodeBehind(RoutingContext ctx) {
+        if (s.reportCodeBehindService == null) {
+            JsonSupport.sendError(ctx, 503, "ReportCodeBehindService unavailable");
+            return;
+        }
+        String id = ctx.pathParam("id");
+        try {
+            ReportDefinition report = s.reportService.getReport(id);
+            JsonNode body = readOptionalBodyTree(ctx);
+            String language = RouterSupport.textOrNull(body, "language");
+            String pluginName = RouterSupport.textOrNull(body, "pluginName");
+            String gitRepo = RouterSupport.textOrNull(body, "gitRepo");
+            String filePath = RouterSupport.textOrNull(body, "filePath");
+            boolean commitToGit = body.path("commitToGit").asBoolean(false);
+            boolean buildArtifact = body.path("buildArtifact").asBoolean(false);
+            Map<String, Object> result = s.reportCodeBehindService.scaffoldCodeBehind(
+                    report, language, pluginName, gitRepo, filePath, commitToGit, buildArtifact);
+            JsonSupport.sendJson(ctx, 200, result);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            int code = e.getMessage() != null && e.getMessage().startsWith("Unknown report") ? 404 : 400;
+            JsonSupport.sendError(ctx, code, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
     }
 
     private static ReportDefinition extractReportFromBody(JsonNode body) throws Exception {

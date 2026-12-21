@@ -16,6 +16,8 @@ import org.reldb.datasheet.sdk.EndpointResponse;
 import org.reldb.datasheet.sdk.FormEventRequest;
 import org.reldb.datasheet.sdk.FormEventResponse;
 import org.reldb.datasheet.sdk.LookupOption;
+import org.reldb.datasheet.sdk.ReportEventRequest;
+import org.reldb.datasheet.sdk.ReportEventResponse;
 import org.reldb.datasheet.sdk.TriggerEvent;
 
 import java.io.Closeable;
@@ -394,6 +396,51 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
             byName.putIfAbsent(String.valueOf(m.get("pluginName")), m);
         }
         return List.copyOf(byName.values());
+    }
+
+    @Override
+    public ReportEventResponse executeReportEvent(
+            String pluginName,
+            String runtime,
+            String gitRepo,
+            String gitCommitHash,
+            ReportEventRequest request,
+            CellContext context) {
+        String norm = normalizeHookOrBindingRuntime(runtime, pluginName, gitRepo, gitCommitHash);
+        if ("python".equals(norm) || "js".equals(norm) || "jvm-container".equals(norm)) {
+            return containerExecutor.executeReportEvent(pluginName, norm, gitRepo, gitCommitHash, request, context);
+        }
+        if (isPinnedArtifact(gitRepo, gitCommitHash)) {
+            return inProcessExecutor.executeReportEvent(pluginName, norm, gitRepo, gitCommitHash, request, context);
+        }
+        ReportEventResponse inProc = inProcessExecutor.executeReportEvent(pluginName, norm, gitRepo, gitCommitHash, request, context);
+        if (inProc.getStatusCode() != 404) {
+            return inProc;
+        }
+        for (String rt : List.of("python", "js", "jvm-container")) {
+            if (workerPool.hasWorkers(rt) && containerExecutor.listPluginsForRuntime(rt).contains(pluginName)) {
+                return containerExecutor.executeReportEvent(pluginName, rt, null, null, request, context);
+            }
+        }
+        return inProc;
+    }
+
+    @Override
+    public List<Map<String, Object>> listDiscoveredReportPlugins() {
+        Map<String, Map<String, Object>> byKey = new LinkedHashMap<>();
+        CodeWorkspaceManager cwm = this.codeWorkspaceManager;
+        if (cwm != null) {
+            for (Map<String, Object> m : cwm.listDiscoveredReportPlugins()) {
+                byKey.put(m.get("pluginName") + "@" + m.get("runtime"), m);
+            }
+        }
+        for (Map<String, Object> m : inProcessExecutor.listDiscoveredReportPlugins()) {
+            byKey.putIfAbsent(m.get("pluginName") + "@" + m.get("runtime"), m);
+        }
+        for (Map<String, Object> m : containerExecutor.listDiscoveredReportPlugins()) {
+            byKey.putIfAbsent(m.get("pluginName") + "@" + m.get("runtime"), m);
+        }
+        return List.copyOf(byKey.values());
     }
 
     @Override

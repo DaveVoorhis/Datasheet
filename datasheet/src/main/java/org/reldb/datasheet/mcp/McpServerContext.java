@@ -40,6 +40,7 @@ import org.reldb.datasheet.programmatic.ProgrammaticDataService;
 import org.reldb.datasheet.programmatic.ProgrammaticDatasourceCatalog;
 import org.reldb.datasheet.provider.DataProviderRegistry;
 import org.reldb.datasheet.provider.GridDataProvider;
+import org.reldb.datasheet.report.ReportCodeBehindService;
 import org.reldb.datasheet.report.ReportExportService;
 import org.reldb.datasheet.report.ReportSchemas;
 import org.reldb.datasheet.report.ReportService;
@@ -126,6 +127,7 @@ public class McpServerContext {
     @Setter private volatile CodeWorkspaceManager codeWorkspaceManager;
     @Setter private volatile ReportService reportService;
     @Setter private volatile ReportExportService reportExportService;
+    @Setter private volatile ReportCodeBehindService reportCodeBehindService;
     @Setter private volatile UpdateCatalog updateCatalog;
     @Setter private volatile UpdateService updateService;
 

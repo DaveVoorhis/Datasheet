@@ -603,4 +603,46 @@ class ApplicationModelAndDatasourceTest {
         assertNull(clone.lastReleasedVersion());
         assertTrue(clone.releases().isEmpty());
     }
+
+    @Test
+    void supportsHierarchicalGroupsAcrossModelLifecycleAndVirtualDatasource() {
+        FormCatalog formCatalog = new FormCatalog();
+        FormService formService = new FormService(formCatalog);
+        formService.saveForm(new FormDefinition(
+                "grp-form", "Group Form", null, "db", "Items", false,
+                List.of(FormColumn.fr(1)), List.of(FormRow.auto()),
+                List.of(FormCell.widget(0, 0, FormWidget.textInput("id", "ID"))), Map.of()));
+        ApplicationCatalog appCatalog = new ApplicationCatalog();
+        ApplicationService service = new ApplicationService("cell-grp", appCatalog, formCatalog);
+        ApplicationGridDataProvider provider = new ApplicationGridDataProvider(service);
+
+        // Virtual schema exposes editable group column
+        TableMetadata schema = provider.inspectTable("applications", "Applications");
+        assertTrue(schema.columns().stream().anyMatch(c -> "group".equals(c.name()) && c.editable()));
+
+        // Insert with unnormalized group path
+        provider.insertRow("applications", "Applications", Map.of(
+                "id", "ops-app",
+                "name", "Ops App",
+                "homeFormId", "grp-form",
+                "group", " Operations \\ Portals / Core "), null);
+        ApplicationDefinition saved = service.getApplication("ops-app");
+        assertEquals("Operations/Portals/Core", saved.group());
+
+        // withGroup updates and clears cleanly
+        assertEquals("Sales/Field", saved.withGroup("Sales / Field").group());
+        assertNull(saved.withGroup("   ").group());
+
+        // Duplicate and rename preserve group
+        ApplicationDefinition dup = service.duplicateApplication("ops-app", "ops-app-copy", "Ops App Copy");
+        assertEquals("Operations/Portals/Core", dup.group());
+        ApplicationDefinition renamed = service.renameApplication("ops-app-copy", "ops-app-renamed");
+        assertEquals("Operations/Portals/Core", renamed.group());
+
+        // Update group via virtual datasource row (catalog and per-app)
+        provider.updateRow("applications", "Applications", "ops-app", Map.of("group", "Finance/Reporting"), null, null);
+        assertEquals("Finance/Reporting", service.getApplication("ops-app").group());
+        provider.updateRow("app:ops-app", "Application", "ops-app", Map.of("group", ""), null, null);
+        assertNull(service.getApplication("ops-app").group());
+    }
 }

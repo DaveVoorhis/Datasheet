@@ -30,6 +30,7 @@ export const state = {
     expandedTreeGroups: readStorageSet("datasheet.expandedTreeGroups"),
     sidebarCollapsed: readStorage("datasheet.sidebarCollapsed", "false") === "true",
     sidebarWidth: parseInt(readStorage("datasheet.sidebarWidth", "290"), 10) || 290,
+    sidebarSearchQuery: "",
     /** @type {any} */
     schema: null,
     rows: [],

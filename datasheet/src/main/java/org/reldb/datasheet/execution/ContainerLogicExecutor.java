@@ -21,6 +21,8 @@ import org.reldb.datasheet.sdk.EndpointResponse;
 import org.reldb.datasheet.sdk.FormEventRequest;
 import org.reldb.datasheet.sdk.FormEventResponse;
 import org.reldb.datasheet.sdk.LookupOption;
+import org.reldb.datasheet.sdk.ReportEventRequest;
+import org.reldb.datasheet.sdk.ReportEventResponse;
 import org.reldb.datasheet.sdk.TriggerEvent;
 
 import java.io.Closeable;
@@ -296,6 +298,40 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
                 for (String pluginName : fetchWorkerNames(node.baseUrl(), "formPlugins")) {
                     FormEventResponse d = executeFormEvent(pluginName, rt, null, null,
                             FormEventRequest.builder().eventType(FormEventRequest.EventType.DESCRIBE).build(), null);
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("pluginName", pluginName);
+                    m.put("runtime", rt);
+                    m.put("description", d.getDescription() == null ? "" : d.getDescription());
+                    m.put("supportedEvents", d.getSupportedEvents() == null ? List.of() : d.getSupportedEvents());
+                    m.put("handlers", d.getHandlers() == null ? List.of() : d.getHandlers());
+                    out.add(m);
+                }
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    @Override
+    public ReportEventResponse executeReportEvent(
+            String pluginName,
+            String runtime,
+            String gitRepo,
+            String gitCommitHash,
+            ReportEventRequest request,
+            CellContext context) {
+        return postToWorker(
+                resolveEffectiveRuntime(runtime), "/report/", pluginName, gitRepo, gitCommitHash,
+                request, ReportEventResponse.class, ReportEventResponse::error);
+    }
+
+    @Override
+    public List<Map<String, Object>> listDiscoveredReportPlugins() {
+        List<Map<String, Object>> out = new java.util.ArrayList<>();
+        for (String rt : List.of("jvm-container", "python", "js")) {
+            for (WorkerPoolRegistry.WorkerNode node : workerPool.listWorkers(rt)) {
+                for (String pluginName : fetchWorkerNames(node.baseUrl(), "reportPlugins")) {
+                    ReportEventResponse d = executeReportEvent(pluginName, rt, null, null,
+                            ReportEventRequest.builder().eventType(ReportEventRequest.EventType.DESCRIBE).build(), null);
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("pluginName", pluginName);
                     m.put("runtime", rt);

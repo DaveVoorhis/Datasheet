@@ -22,6 +22,9 @@ import org.reldb.datasheet.sdk.FormCodeBehindPlugin;
 import org.reldb.datasheet.sdk.FormEventRequest;
 import org.reldb.datasheet.sdk.FormEventResponse;
 import org.reldb.datasheet.sdk.QueryResult;
+import org.reldb.datasheet.sdk.ReportCodeBehindPlugin;
+import org.reldb.datasheet.sdk.ReportEventRequest;
+import org.reldb.datasheet.sdk.ReportEventResponse;
 import org.reldb.datasheet.sdk.RestEndpointPlugin;
 import org.reldb.datasheet.sdk.SdkVersion;
 import org.reldb.datasheet.sdk.SemanticVersion;
@@ -107,9 +110,10 @@ public final class CellWorkerMain {
             Set<String> dsPlugins = new LinkedHashSet<>();
             Set<String> typePlugins = new LinkedHashSet<>();
             Set<String> formPlugins = new LinkedHashSet<>();
-            collectCapabilities(defaultPlugins, allPlugins, restPlugins, dsPlugins, typePlugins, formPlugins);
+            Set<String> reportPlugins = new LinkedHashSet<>();
+            collectCapabilities(defaultPlugins, allPlugins, restPlugins, dsPlugins, typePlugins, formPlugins, reportPlugins);
             artifactBundles.values().forEach(b ->
-                    collectCapabilities(b.plugins(), allPlugins, restPlugins, dsPlugins, typePlugins, formPlugins));
+                    collectCapabilities(b.plugins(), allPlugins, restPlugins, dsPlugins, typePlugins, formPlugins, reportPlugins));
 
             Map<String, Object> health = new LinkedHashMap<>();
             health.put("status", "UP");
@@ -122,6 +126,7 @@ public final class CellWorkerMain {
             health.put("datasources", dsPlugins.stream().sorted().toList());
             health.put("typePlugins", typePlugins.stream().sorted().toList());
             health.put("formPlugins", formPlugins.stream().sorted().toList());
+            health.put("reportPlugins", reportPlugins.stream().sorted().toList());
             health.put("loadedArtifacts", artifactBundles.keySet().stream().sorted().toList());
             sendJson(exchange, 200, mapper.writeValueAsBytes(health));
         });
@@ -414,6 +419,47 @@ public final class CellWorkerMain {
             }
         });
 
+        server.createContext("/report/", exchange -> {
+            if (rejectUnlessPostAndSecret(exchange, workerSecret, mapper)) {
+                return;
+            }
+            String pluginName = decodePluginName(exchange, "/report/");
+            String artifactKey = resolveArtifactKey(exchange);
+            CellPlugin plugin = resolvePlugin(pluginName, artifactKey, artifactBundles, defaultPlugins);
+            if (plugin == null) {
+                sendJson(exchange, 404, mapper.writeValueAsBytes(
+                        ReportEventResponse.error(404, "Plugin not loaded in worker: " + pluginName)));
+                return;
+            }
+            if (!(plugin instanceof ReportCodeBehindPlugin reportPlugin)) {
+                sendJson(exchange, 400, mapper.writeValueAsBytes(
+                        ReportEventResponse.error(400, "Plugin does not implement ReportCodeBehindPlugin: " + pluginName)));
+                return;
+            }
+            try {
+                ReportEventRequest request = mapper.readValue(readBodyLimited(exchange), ReportEventRequest.class);
+                String apiUrl = resolveCellApiUrl(exchange, cellApiUrl);
+                String authToken = resolveBearerToken(exchange, apiUrl, configuredOrigin);
+                RestCellContext ctx = new RestCellContext(cellId, apiUrl, request.getDatasourceId(), authToken);
+                if (request.getTransactionId() != null) {
+                    ctx.joinTransaction(request.getTransactionId());
+                }
+                ReportEventResponse response = withPluginContext(pluginContexts, reportPlugin, ctx,
+                        () -> reportPlugin.handleReportEvent(request));
+                if (response == null) {
+                    response = ReportEventResponse.ok();
+                }
+                sendJson(exchange, 200, mapper.writeValueAsBytes(response));
+            } catch (BodyTooLargeException e) {
+                sendJson(exchange, 413, mapper.writeValueAsBytes(ReportEventResponse.error(413, e.getMessage())));
+            } catch (Throwable e) {
+                log.error("Error invoking report code-behind plugin {}", pluginName, e);
+                byte[] err = mapper.writeValueAsBytes(
+                        ReportEventResponse.error(500, "Worker report error: " + e.getMessage()));
+                sendJson(exchange, 500, err);
+            }
+        });
+
         server.start();
         log.info("Datasheet Cell Worker started on {}:{} (cellId={}, apiUrl={}, plugins={})",
                 host, server.getAddress().getPort(), cellId, cellApiUrl, defaultPlugins.keySet());
@@ -452,13 +498,15 @@ public final class CellWorkerMain {
             Set<String> restPlugins,
             Set<String> dsPlugins,
             Set<String> typePlugins,
-            Set<String> formPlugins) {
+            Set<String> formPlugins,
+            Set<String> reportPlugins) {
         plugins.forEach((k, v) -> {
             allPlugins.add(k);
             if (v instanceof RestEndpointPlugin) restPlugins.add(k);
             if (v instanceof DatasourcePlugin) dsPlugins.add(k);
             if (v instanceof DatasheetTypePlugin) typePlugins.add(k);
             if (v instanceof FormCodeBehindPlugin) formPlugins.add(k);
+            if (v instanceof ReportCodeBehindPlugin) reportPlugins.add(k);
         });
     }
 

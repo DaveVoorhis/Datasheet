@@ -157,10 +157,14 @@ public class UpdateRoutes implements RouteModule {
                     ? (body.get("description").isNull() || body.get("description").asText().isBlank()
                             ? null : body.get("description").asText().trim())
                     : existing.description();
+            String group = body.has("group")
+                    ? (body.get("group").isNull() || body.get("group").asText().isBlank()
+                            ? null : body.get("group").asText().trim())
+                    : existing.group();
 
             UpdateConfig updated = new UpdateConfig(
                     existing.id(), operation, sourceDatasourceId, sourceTableName, sourceParams,
-                    targetDatasourceId, targetTableName, columnMappings, keyColumns, continueOnError, description);
+                    targetDatasourceId, targetTableName, columnMappings, keyColumns, continueOnError, description, group);
             s.updateService.createOrUpdate(updated);
 
             String newId = RouterSupport.firstText(body, "newId", "newName");

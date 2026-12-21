@@ -61,6 +61,7 @@ import org.reldb.datasheet.provider.ReportGridDataProvider;
 import org.reldb.datasheet.provider.RestGridDataProvider;
 import org.reldb.datasheet.provider.SystemGridDataProvider;
 import org.reldb.datasheet.report.ReportCatalog;
+import org.reldb.datasheet.report.ReportCodeBehindService;
 import org.reldb.datasheet.report.ReportExecutionEngine;
 import org.reldb.datasheet.report.ReportExportService;
 import org.reldb.datasheet.report.ReportService;
@@ -151,6 +152,8 @@ public class CellEngineServer implements AutoCloseable {
     private final ReportExecutionEngine reportExecutionEngine;
     @Getter
     private final ReportExportService reportExportService;
+    @Getter
+    private final ReportCodeBehindService reportCodeBehindService;
     @Getter
     private final ErdService erdService;
     @Getter
@@ -302,6 +305,9 @@ public class CellEngineServer implements AutoCloseable {
             this.codeWorkspaceManager.setEventBus(eventBus);
             this.codeWorkspaceManager.setHookRegistry(hookRegistry);
             this.codeWorkspaceManager.setFormService(formService);
+            this.codeWorkspaceManager.setReportService(reportService);
+            this.formService.setCodeWorkspaceManager(codeWorkspaceManager);
+            this.reportService.setCodeWorkspaceManager(codeWorkspaceManager);
 
             CompositeLogicExecutor compositeExecutor = new CompositeLogicExecutor(runtimeMode, workerPool, gitArtifactService);
             compositeExecutor.setWorkerSecret(this.localWorkerManager.getWorkerSecret());
@@ -356,6 +362,10 @@ public class CellEngineServer implements AutoCloseable {
             this.formCodeBehindService = new FormCodeBehindService(
                     formService, logicExecutor, mutationService, gitManager, gitArtifactService, iamService);
             this.formCodeBehindService.setCodeWorkspaceManager(codeWorkspaceManager);
+            this.reportCodeBehindService = new ReportCodeBehindService(
+                    reportService, logicExecutor, mutationService, gitManager, gitArtifactService, iamService);
+            this.reportCodeBehindService.setCodeWorkspaceManager(codeWorkspaceManager);
+            this.reportExecutionEngine.setCodeBehindService(reportCodeBehindService);
             this.formViewWriteService = new FormViewWriteService(
                     formService, formCodeBehindService, derivedCatalog, derivedDataService,
                     providerRegistry, mutationService, lookupService, iamService);
@@ -446,6 +456,7 @@ public class CellEngineServer implements AutoCloseable {
             this.mcpService.setApplicationService(applicationService);
             this.mcpService.setApplicationPackageService(applicationPackageService);
             this.mcpService.setReportServices(reportService, reportExportService);
+            this.mcpService.setReportCodeBehindService(reportCodeBehindService);
             this.mcpService.setUpdateServices(updateCatalog, updateService);
             this.mcpService.setFormCodeBehindService(formCodeBehindService);
             this.mcpService.setFormViewWriteService(formViewWriteService);
@@ -525,6 +536,7 @@ public class CellEngineServer implements AutoCloseable {
         cellRouter.setReportCatalog(reportCatalog);
         cellRouter.setReportService(reportService);
         cellRouter.setReportExportService(reportExportService);
+        cellRouter.setReportCodeBehindService(reportCodeBehindService);
         cellRouter.setErdService(erdService);
         cellRouter.setErdExportService(erdExportService);
         cellRouter.setDatabaseMigratorService(databaseMigratorService);

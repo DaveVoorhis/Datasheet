@@ -1010,30 +1010,36 @@ export async function renderSidebar(info) {
     if (els.derivedNav) {
         els.derivedNav.innerHTML = "";
         const derivedSources = info.derivedDatasources || [];
+        populateGroupDatalist(els.viewsGroupDatalist, derivedSources);
         if (derivedSources.length === 0) {
             const empty = document.createElement("div");
             empty.className = "nav-empty";
             empty.textContent = "No views — click + View";
             els.derivedNav.appendChild(empty);
         } else {
-            for (const d of derivedSources) {
-                const btn = document.createElement("button");
-                btn.className = "nav-item";
-                btn.dataset.navKey = `views:${d.id}`;
-                const paramNames = (d.parameters || []).map(p => `:${p.name}`).join(", ");
-                btn.title = [d.description || d.sql || d.id, paramNames ? `Parameters: ${paramNames}` : ""].filter(Boolean).join(" · ");
-                const matBadgeText = d.materialized
-                    ? (d.editable && !d.readOnly ? "MAT·RW" : "MAT")
-                    : "LIVE";
-                const matBadgeCls = `ds-badge${d.materialized && d.editable && !d.readOnly ? " ok" : ""}`;
-                const modeLabel = (d.definitionMode && d.definitionMode !== "SQL")
-                    ? d.definitionMode
-                    : (d.kind === "CROSS_SOURCE_SQL" ? "X-SQL" : "VIEW");
-                const paramBadge = (d.parameters || []).length > 0 ? `<span class="ds-badge">PARAM</span>` : "";
-                btn.innerHTML = `<span>${escapeHtml(d.id)}</span><span class="nav-item-badges">${paramBadge}<span class="${matBadgeCls}">${matBadgeText}</span><span class="col-type">${escapeHtml(modeLabel)}</span></span>`;
-                btn.addEventListener("click", () => void openDerivedTable(d));
-                els.derivedNav.appendChild(btn);
-            }
+            buildGroupedNavTree(els.derivedNav, derivedSources, {
+                keyPrefix: "views-grp",
+                getGroupPath: d => d.group || "",
+                renderItem: d => {
+                    const btn = document.createElement("button");
+                    btn.className = "nav-item";
+                    btn.dataset.navKey = `views:${d.id}`;
+                    const paramNames = (d.parameters || []).map(p => `:${p.name}`).join(", ");
+                    btn.title = [d.group ? `[${d.group}]` : "", d.description || d.sql || d.id, paramNames ? `Parameters: ${paramNames}` : ""].filter(Boolean).join(" · ");
+                    const matBadgeText = d.materialized
+                        ? (d.editable && !d.readOnly ? "MAT·RW" : "MAT")
+                        : "LIVE";
+                    const matBadgeCls = `ds-badge${d.materialized && d.editable && !d.readOnly ? " ok" : ""}`;
+                    const modeLabel = (d.definitionMode && d.definitionMode !== "SQL")
+                        ? d.definitionMode
+                        : (d.kind === "CROSS_SOURCE_SQL" ? "X-SQL" : "VIEW");
+                    const paramBadge = (d.parameters || []).length > 0 ? `<span class="ds-badge">PARAM</span>` : "";
+                    btn.innerHTML = `<span class="nav-item-text">${escapeHtml(d.id)}</span><span class="nav-item-badges">${paramBadge}<span class="${matBadgeCls}">${matBadgeText}</span><span class="col-type">${escapeHtml(modeLabel)}</span></span>`;
+                    btn.dataset.searchText = [d.id, d.group, d.description, d.sourceDatasourceId, d.kind, modeLabel, paramNames].filter(Boolean).join(" ").toLowerCase();
+                    btn.addEventListener("click", () => void openDerivedTable(d));
+                    return btn;
+                }
+            });
         }
     }
 
@@ -1041,31 +1047,38 @@ export async function renderSidebar(info) {
     if (els.updatesNav) {
         els.updatesNav.innerHTML = "";
         const updatesList = info.updates || [];
+        populateGroupDatalist(els.updatesGroupDatalist, updatesList);
         if (updatesList.length === 0) {
             const empty = document.createElement("div");
             empty.className = "nav-empty";
             empty.textContent = "No updates — click + Update";
             els.updatesNav.appendChild(empty);
         } else {
-            for (const u of updatesList) {
-                const btn = document.createElement("button");
-                btn.type = "button";
-                btn.className = "nav-item";
-                btn.dataset.navKey = `updates:${u.id}`;
-                const op = String(u.operation || "INSERT").toUpperCase();
-                const paramNames = (u.parameters || []).map(p => `:${p.name}`).join(", ");
-                btn.title = [
-                    u.description || `${op}: ${u.sourceDatasourceId}/${u.sourceTableName} → ${u.targetDatasourceId}/${u.targetTableName}`,
-                    `Source: ${u.sourceDatasourceId}/${u.sourceTableName}`,
-                    `Target: ${u.targetDatasourceId}/${u.targetTableName}`,
-                    paramNames ? `Parameters: ${paramNames}` : ""
-                ].filter(Boolean).join(" · ");
-                const opCls = op === "DELETE" ? "ds-badge ro" : (op === "MERGE" ? "ds-badge" : "ds-badge ok");
-                const paramBadge = (u.parameters || []).length > 0 ? `<span class="ds-badge">PARAM</span>` : "";
-                btn.innerHTML = `<span class="nav-item-text">${escapeHtml(u.id)}</span><span class="nav-item-badges">${paramBadge}<span class="${opCls}">${escapeHtml(op)}</span></span>`;
-                btn.addEventListener("click", () => void appActions.openUpdateView?.(u));
-                els.updatesNav.appendChild(btn);
-            }
+            buildGroupedNavTree(els.updatesNav, updatesList, {
+                keyPrefix: "updates-grp",
+                getGroupPath: u => u.group || "",
+                renderItem: u => {
+                    const btn = document.createElement("button");
+                    btn.type = "button";
+                    btn.className = "nav-item";
+                    btn.dataset.navKey = `updates:${u.id}`;
+                    const op = String(u.operation || "INSERT").toUpperCase();
+                    const paramNames = (u.parameters || []).map(p => `:${p.name}`).join(", ");
+                    btn.title = [
+                        u.group ? `[${u.group}]` : "",
+                        u.description || `${op}: ${u.sourceDatasourceId}/${u.sourceTableName} → ${u.targetDatasourceId}/${u.targetTableName}`,
+                        `Source: ${u.sourceDatasourceId}/${u.sourceTableName}`,
+                        `Target: ${u.targetDatasourceId}/${u.targetTableName}`,
+                        paramNames ? `Parameters: ${paramNames}` : ""
+                    ].filter(Boolean).join(" · ");
+                    const opCls = op === "DELETE" ? "ds-badge ro" : (op === "MERGE" ? "ds-badge" : "ds-badge ok");
+                    const paramBadge = (u.parameters || []).length > 0 ? `<span class="ds-badge">PARAM</span>` : "";
+                    btn.innerHTML = `<span class="nav-item-text">${escapeHtml(u.id)}</span><span class="nav-item-badges">${paramBadge}<span class="${opCls}">${escapeHtml(op)}</span></span>`;
+                    btn.dataset.searchText = [u.id, u.group, op, u.description, u.sourceDatasourceId, u.sourceTableName, u.targetDatasourceId, u.targetTableName, paramNames].filter(Boolean).join(" ").toLowerCase();
+                    btn.addEventListener("click", () => void appActions.openUpdateView?.(u));
+                    return btn;
+                }
+            });
         }
     }
 
@@ -1073,49 +1086,56 @@ export async function renderSidebar(info) {
     if (els.formsNav) {
         els.formsNav.innerHTML = "";
         const formsList = info.forms || [];
+        populateGroupDatalist(els.formsGroupDatalist, formsList);
         if (formsList.length === 0) {
             const empty = document.createElement("div");
             empty.className = "nav-empty";
             empty.textContent = "No forms — click + Form";
             els.formsNav.appendChild(empty);
         } else {
-            for (const f of formsList) {
-                const btn = document.createElement("button");
-                btn.type = "button";
-                btn.className = "nav-item";
-                btn.dataset.navKey = `forms:${f.id}`;
-                const isBound = Boolean(f.datasourceId && f.tableName);
-                const isReadOnly = Boolean(f.readOnly);
-                const epBinding = f.properties?.endpointBinding || null;
-                const hasCodeBehind = Boolean(f.codeBehind && f.codeBehind.enabled !== false && f.codeBehind.pluginName);
-                const hasSubforms = Array.isArray(f.cells) && f.cells.some(c => c && (c.contentKind === "SUBFORM" || c.subform));
-                const bindingHint = isBound
-                    ? `${f.datasourceId}.${f.tableName}`
-                    : (epBinding
-                        ? (epBinding.scope === "REST_OPERATION"
-                            ? `REST Operation: rest:${epBinding.restId} ${epBinding.operationName || epBinding.pathTemplate}`
-                            : `Endpoint: ${epBinding.method || "GET"} /endpoints${epBinding.pathTemplate || ""}`)
-                        : "Unbound");
-                btn.title = [
-                    f.title || f.id,
-                    f.description,
-                    bindingHint,
-                    hasCodeBehind ? `Code-Behind: ${f.codeBehind.pluginName}` : ""
-                ].filter(Boolean).join(" · ");
-                const badges = [];
-                if (hasCodeBehind) badges.push(`<span class="ds-badge">CB</span>`);
-                if (hasSubforms) badges.push(`<span class="ds-badge sys">SUB</span>`);
-                if (isReadOnly) badges.push(`<span class="ds-badge ro">RO</span>`);
-                if (!isBound) {
-                    if (epBinding) badges.push(`<span class="ds-badge">API</span>`);
-                    else badges.push(`<span class="ds-badge off">UNBOUND</span>`);
+            buildGroupedNavTree(els.formsNav, formsList, {
+                keyPrefix: "forms-grp",
+                getGroupPath: f => f.group || "",
+                renderItem: f => {
+                    const btn = document.createElement("button");
+                    btn.type = "button";
+                    btn.className = "nav-item";
+                    btn.dataset.navKey = `forms:${f.id}`;
+                    const isBound = Boolean(f.datasourceId && f.tableName);
+                    const isReadOnly = Boolean(f.readOnly);
+                    const epBinding = f.properties?.endpointBinding || null;
+                    const hasCodeBehind = Boolean(f.codeBehind && f.codeBehind.enabled !== false && f.codeBehind.pluginName);
+                    const hasSubforms = Array.isArray(f.cells) && f.cells.some(c => c && (c.contentKind === "SUBFORM" || c.subform));
+                    const bindingHint = isBound
+                        ? `${f.datasourceId}.${f.tableName}`
+                        : (epBinding
+                            ? (epBinding.scope === "REST_OPERATION"
+                                ? `REST Operation: rest:${epBinding.restId} ${epBinding.operationName || epBinding.pathTemplate}`
+                                : `Endpoint: ${epBinding.method || "GET"} /endpoints${epBinding.pathTemplate || ""}`)
+                            : "Unbound");
+                    btn.title = [
+                        f.title || f.id,
+                        f.group ? `[${f.group}]` : "",
+                        f.description,
+                        bindingHint,
+                        hasCodeBehind ? `Code-Behind: ${f.codeBehind.pluginName}` : ""
+                    ].filter(Boolean).join(" · ");
+                    const badges = [];
+                    if (hasCodeBehind) badges.push(`<span class="ds-badge">CB</span>`);
+                    if (hasSubforms) badges.push(`<span class="ds-badge sys">SUB</span>`);
+                    if (isReadOnly) badges.push(`<span class="ds-badge ro">RO</span>`);
+                    if (!isBound) {
+                        if (epBinding) badges.push(`<span class="ds-badge">API</span>`);
+                        else badges.push(`<span class="ds-badge off">UNBOUND</span>`);
+                    }
+                    const badgesHtml = badges.length > 0 ? `<span class="nav-item-badges">${badges.join("")}</span>` : "";
+                    const displayText = f.title && f.title !== f.id ? f.title : f.id;
+                    btn.innerHTML = `<span class="nav-item-text">${escapeHtml(displayText)}</span>${badgesHtml}`;
+                    btn.dataset.searchText = [f.id, f.title, f.group, f.description, bindingHint, hasCodeBehind ? f.codeBehind.pluginName : ""].filter(Boolean).join(" ").toLowerCase();
+                    btn.addEventListener("click", () => void openFormView(f));
+                    return btn;
                 }
-                const badgesHtml = badges.length > 0 ? `<span class="nav-item-badges">${badges.join("")}</span>` : "";
-                const displayText = f.title && f.title !== f.id ? f.title : f.id;
-                btn.innerHTML = `<span class="nav-item-text">${escapeHtml(displayText)}</span>${badgesHtml}`;
-                btn.addEventListener("click", () => void openFormView(f));
-                els.formsNav.appendChild(btn);
-            }
+            });
         }
     }
 
@@ -1123,34 +1143,41 @@ export async function renderSidebar(info) {
     if (els.appsNav) {
         els.appsNav.innerHTML = "";
         const appsList = info.applications || [];
+        populateGroupDatalist(els.appsGroupDatalist, appsList);
         if (appsList.length === 0) {
             const empty = document.createElement("div");
             empty.className = "nav-empty";
             empty.textContent = "No apps — click + App";
             els.appsNav.appendChild(empty);
         } else {
-            for (const app of appsList) {
-                const btn = document.createElement("button");
-                btn.type = "button";
-                btn.className = "nav-item";
-                btn.dataset.navKey = `app:${app.id}`;
-                btn.title = [
-                    app.name || app.id,
-                    `Home: ${app.homeFormId}`,
-                    app.description
-                ].filter(Boolean).join(" · ");
-                const badges = [];
-                if (app.readOnly) badges.push(`<span class="ds-badge ro">RO</span>`);
-                badges.push(`<span class="col-type">v${escapeHtml(app.version || "1.0.0")}</span>`);
-                const displayText = app.name && app.name !== app.id ? app.name : app.id;
-                const iconSrc = app.icon || app.iconUrl || "";
-                const iconHtml = iconSrc
-                    ? `<img class="app-nav-icon" src="${escapeHtml(iconSrc)}" alt="">`
-                    : "";
-                btn.innerHTML = `<span class="nav-item-label">${iconHtml}<span class="nav-item-text">${escapeHtml(displayText)}</span></span><span class="nav-item-badges">${badges.join("")}</span>`;
-                btn.addEventListener("click", () => void openAppView(app));
-                els.appsNav.appendChild(btn);
-            }
+            buildGroupedNavTree(els.appsNav, appsList, {
+                keyPrefix: "apps-grp",
+                getGroupPath: a => a.group || "",
+                renderItem: app => {
+                    const btn = document.createElement("button");
+                    btn.type = "button";
+                    btn.className = "nav-item";
+                    btn.dataset.navKey = `app:${app.id}`;
+                    btn.title = [
+                        app.name || app.id,
+                        app.group ? `[${app.group}]` : "",
+                        `Home: ${app.homeFormId}`,
+                        app.description
+                    ].filter(Boolean).join(" · ");
+                    const badges = [];
+                    if (app.readOnly) badges.push(`<span class="ds-badge ro">RO</span>`);
+                    badges.push(`<span class="col-type">v${escapeHtml(app.version || "1.0.0")}</span>`);
+                    const displayText = app.name && app.name !== app.id ? app.name : app.id;
+                    const iconSrc = app.icon || app.iconUrl || "";
+                    const iconHtml = iconSrc
+                        ? `<img class="app-nav-icon" src="${escapeHtml(iconSrc)}" alt="">`
+                        : "";
+                    btn.innerHTML = `<span class="nav-item-label">${iconHtml}<span class="nav-item-text">${escapeHtml(displayText)}</span></span><span class="nav-item-badges">${badges.join("")}</span>`;
+                    btn.dataset.searchText = [app.id, app.name, app.group, app.description, app.homeFormId, app.version].filter(Boolean).join(" ").toLowerCase();
+                    btn.addEventListener("click", () => void openAppView(app));
+                    return btn;
+                }
+            });
         }
     }
 
@@ -1164,24 +1191,33 @@ export async function renderSidebar(info) {
             empty.textContent = "No reports — click + Report";
             els.reportsNav.appendChild(empty);
         } else {
-            for (const r of reportsList) {
-                const btn = document.createElement("button");
-                btn.type = "button";
-                btn.className = "nav-item";
-                btn.dataset.navKey = `report:${r.id}`;
-                const chartCount = (r.charts || []).length;
-                const srcHint = r.datasourceId ? `${r.datasourceId}.${r.tableName}` : "Custom";
-                btn.title = [
-                    r.title || r.id,
-                    r.description,
-                    `Source: ${srcHint}`,
-                    chartCount > 0 ? `${chartCount} chart(s)` : ""
-                ].filter(Boolean).join(" · ");
-                const displayText = r.title && r.title !== r.id ? r.title : r.id;
-                btn.innerHTML = `<span class="nav-item-text">${escapeHtml(displayText)}</span>`;
-                btn.addEventListener("click", () => void openReportView(r));
-                els.reportsNav.appendChild(btn);
-            }
+            buildGroupedNavTree(els.reportsNav, reportsList, {
+                keyPrefix: "reports-grp",
+                getGroupPath: r => r.group || "",
+                renderItem: r => {
+                    const btn = document.createElement("button");
+                    btn.type = "button";
+                    btn.className = "nav-item";
+                    btn.dataset.navKey = `report:${r.id}`;
+                    const chartCount = (r.charts || []).length;
+                    const srcHint = r.datasourceId ? `${r.datasourceId}.${r.tableName}` : "Custom";
+                    const hasCodeBehind = Boolean(r.codeBehind && r.codeBehind.enabled !== false && r.codeBehind.pluginName);
+                    btn.title = [
+                        r.title || r.id,
+                        r.group ? `[${r.group}]` : "",
+                        r.description,
+                        `Source: ${srcHint}`,
+                        chartCount > 0 ? `${chartCount} chart(s)` : "",
+                        hasCodeBehind ? `Code-Behind: ${r.codeBehind.pluginName}` : ""
+                    ].filter(Boolean).join(" · ");
+                    const displayText = r.title && r.title !== r.id ? r.title : r.id;
+                    const cbBadge = hasCodeBehind ? `<span class="nav-item-badges"><span class="ds-badge">CB</span></span>` : "";
+                    btn.innerHTML = `<span class="nav-item-text">${escapeHtml(displayText)}</span>${cbBadge}`;
+                    btn.dataset.searchText = [r.id, r.title, r.subtitle, r.group, r.description, srcHint, hasCodeBehind ? r.codeBehind.pluginName : ""].filter(Boolean).join(" ").toLowerCase();
+                    btn.addEventListener("click", () => void openReportView(r));
+                    return btn;
+                }
+            });
         }
     }
 
@@ -1305,8 +1341,183 @@ export async function renderSidebar(info) {
 
     syncTreeSectionsVisibility();
     highlightActiveNav(false);
+    applySidebarSearchFilter();
     if (typeof appActions.renderLocationDatalist === "function") {
         appActions.renderLocationDatalist(info);
+    }
+}
+
+export function collectUniqueGroups(items) {
+    const set = new Set();
+    for (const item of (items || [])) {
+        const g = String(item?.group || "").trim();
+        if (g) {
+            set.add(g);
+            const parts = g.split("/").map(p => p.trim()).filter(Boolean);
+            for (let i = 1; i < parts.length; i++) {
+                set.add(parts.slice(0, i).join("/"));
+            }
+        }
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+}
+
+export function populateGroupDatalist(datalistEl, items) {
+    if (!datalistEl) return;
+    const groups = collectUniqueGroups(items);
+    datalistEl.innerHTML = groups.map(g => `<option value="${escapeHtml(g)}"></option>`).join("");
+}
+
+function buildGroupedNavTree(container, items, { keyPrefix, getGroupPath, renderItem, defaultCollapsed = false }) {
+    const rootNode = { children: new Map(), items: [], totalCount: 0 };
+    for (const item of items) {
+        const rawGroup = String(getGroupPath(item) || "").trim();
+        const segs = rawGroup ? rawGroup.split("/").map(s => s.trim()).filter(Boolean) : [];
+        let cursor = rootNode;
+        cursor.totalCount++;
+        let accPath = "";
+        for (const seg of segs) {
+            accPath = accPath ? `${accPath}/${seg}` : seg;
+            if (!cursor.children.has(seg)) {
+                cursor.children.set(seg, { name: seg, path: accPath, children: new Map(), items: [], totalCount: 0 });
+            }
+            cursor = cursor.children.get(seg);
+            cursor.totalCount++;
+        }
+        cursor.items.push(item);
+    }
+
+    const renderNodeChildren = (node, targetEl) => {
+        const sortedGroups = Array.from(node.children.values()).sort((a, b) =>
+            a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+        for (const grp of sortedGroups) {
+            const tempWrap = document.createElement("div");
+            renderNodeChildren(grp, tempWrap);
+            const childFrag = Array.from(tempWrap.children);
+            const countBadge = document.createElement("span");
+            countBadge.className = "nav-group-count";
+            countBadge.textContent = String(grp.totalCount);
+            const groupEl = buildCollapsibleNavGroup({
+                groupKey: `${keyPrefix}:${grp.path}`,
+                titleText: grp.name,
+                titleAttr: grp.path,
+                badges: [countBadge],
+                children: childFrag,
+                defaultCollapsed
+            });
+            groupEl.dataset.groupPath = grp.path;
+            groupEl.dataset.groupSearchText = `${grp.name} ${grp.path}`.toLowerCase();
+            targetEl.appendChild(groupEl);
+        }
+        for (const item of node.items) {
+            targetEl.appendChild(renderItem(item));
+        }
+    };
+
+    renderNodeChildren(rootNode, container);
+}
+
+let sidebarSearchDebounce = null;
+
+export function applySidebarSearchFilter(rawQuery = state.sidebarSearchQuery) {
+    const query = String(rawQuery ?? "");
+    state.sidebarSearchQuery = query;
+    const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const hasQuery = tokens.length > 0;
+
+    if (els.sidebarSearchClear) {
+        els.sidebarSearchClear.classList.toggle("hidden", !query.length);
+    }
+    const treeRoot = document.getElementById("sidebar-tree");
+    if (!treeRoot) return;
+
+    if (!hasQuery) {
+        treeRoot.querySelectorAll(".sidebar-search-hidden").forEach(el => el.classList.remove("sidebar-search-hidden"));
+        treeRoot.querySelectorAll(".sidebar-search-force-open").forEach(el => el.classList.remove("sidebar-search-force-open"));
+        if (els.sidebarSearchStatus) {
+            els.sidebarSearchStatus.textContent = "";
+            els.sidebarSearchStatus.classList.add("hidden");
+        }
+        return;
+    }
+
+    const matchesTokens = (text) => tokens.every(tok => text.includes(tok));
+    let totalMatches = 0;
+
+    const filterGroup = (groupEl, ancestorText) => {
+        const ownText = `${ancestorText} ${groupEl.dataset.groupSearchText || ""} ${groupEl.querySelector(":scope > .nav-group-header .nav-group-title")?.textContent || ""}`.toLowerCase();
+        const childrenWrap = groupEl.querySelector(":scope > .nav-group-children");
+        if (!childrenWrap) {
+            groupEl.classList.add("sidebar-search-hidden");
+            groupEl.classList.remove("sidebar-search-force-open");
+            return 0;
+        }
+        let matchCount = 0;
+        for (const child of Array.from(childrenWrap.children)) {
+            if (child.classList.contains("tree-group")) {
+                matchCount += filterGroup(child, ownText);
+            } else if (child.classList.contains("nav-item")) {
+                const hay = `${ownText} ${child.dataset.searchText || ""} ${child.dataset.navKey || ""} ${child.textContent || ""} ${child.title || ""}`.toLowerCase();
+                const hit = matchesTokens(hay);
+                child.classList.toggle("sidebar-search-hidden", !hit);
+                if (hit) matchCount++;
+            } else if (child.classList.contains("nav-empty")) {
+                child.classList.add("sidebar-search-hidden");
+            }
+        }
+        if (matchCount > 0) {
+            groupEl.classList.remove("sidebar-search-hidden");
+            groupEl.classList.add("sidebar-search-force-open");
+        } else {
+            groupEl.classList.add("sidebar-search-hidden");
+            groupEl.classList.remove("sidebar-search-force-open");
+        }
+        return matchCount;
+    };
+
+    const filterSection = (sectionEl, ancestorText) => {
+        const titleEl = sectionEl.querySelector(":scope > .nav-section-header .nav-section-title");
+        const ownText = `${ancestorText} ${sectionEl.dataset.sectionKey || ""} ${titleEl?.textContent || ""}`.toLowerCase();
+        const bodyEl = sectionEl.querySelector(":scope > .nav-section-body");
+        if (!bodyEl) {
+            sectionEl.classList.add("sidebar-search-hidden");
+            sectionEl.classList.remove("sidebar-search-force-open");
+            return 0;
+        }
+        let matchCount = 0;
+        for (const child of Array.from(bodyEl.children)) {
+            if (child.classList.contains("nav-section")) {
+                matchCount += filterSection(child, ownText);
+            } else if (child.classList.contains("tree-group")) {
+                matchCount += filterGroup(child, ownText);
+            } else if (child.classList.contains("nav-item")) {
+                const hay = `${ownText} ${child.dataset.searchText || ""} ${child.dataset.navKey || ""} ${child.textContent || ""} ${child.title || ""}`.toLowerCase();
+                const hit = matchesTokens(hay);
+                child.classList.toggle("sidebar-search-hidden", !hit);
+                if (hit) matchCount++;
+            } else if (child.classList.contains("nav-empty")) {
+                child.classList.add("sidebar-search-hidden");
+            }
+        }
+        if (matchCount > 0) {
+            sectionEl.classList.remove("sidebar-search-hidden");
+            sectionEl.classList.add("sidebar-search-force-open");
+        } else {
+            sectionEl.classList.add("sidebar-search-hidden");
+            sectionEl.classList.remove("sidebar-search-force-open");
+        }
+        return matchCount;
+    };
+
+    for (const topSection of Array.from(treeRoot.querySelectorAll(":scope > .nav-section"))) {
+        totalMatches += filterSection(topSection, "");
+    }
+
+    if (els.sidebarSearchStatus) {
+        els.sidebarSearchStatus.classList.remove("hidden");
+        els.sidebarSearchStatus.textContent = totalMatches === 0
+            ? "No matching sidebar items"
+            : `${totalMatches} match${totalMatches === 1 ? "" : "es"}`;
     }
 }
 
@@ -1341,12 +1552,29 @@ export function renderCodeSection(info) {
         empty.className = "nav-empty";
         empty.textContent = "No live code files yet";
         els.codeNav.appendChild(empty);
+        applySidebarSearchFilter();
         return;
     }
-    const sorted = [...comps].sort((a, b) =>
-        String(a.kind || "").localeCompare(String(b.kind || ""))
-        || String(a.pluginName || "").localeCompare(String(b.pluginName || "")));
-    for (const comp of sorted) {
+    const kindOrder = ["FORM", "REPORT", "HOOK", "ENDPOINT", "DATASOURCE", "TYPE", "LOOKUP"];
+    const kindTitles = {
+        FORM: "Forms",
+        REPORT: "Reports",
+        HOOK: "Hooks",
+        ENDPOINT: "Endpoints",
+        DATASOURCE: "Datasources",
+        TYPE: "Types",
+        LOOKUP: "Lookups",
+        OTHER: "Other"
+    };
+    const buckets = new Map();
+    for (const comp of comps) {
+        const rawKind = String(comp.kind || "").toUpperCase();
+        const k = kindOrder.includes(rawKind) ? rawKind : "OTHER";
+        if (!buckets.has(k)) buckets.set(k, []);
+        buckets.get(k).push(comp);
+    }
+
+    const makeCompBtn = (comp) => {
         const btn = document.createElement("button");
         btn.type = "button";
         const hasPath = Boolean(comp.relativePath);
@@ -1355,17 +1583,52 @@ export function renderCodeSection(info) {
         btn.dataset.codePath = comp.relativePath || "";
         const langTag = comp.language === "python" ? "PY" : (comp.language === "js" ? "JS" : "JAVA");
         btn.innerHTML = `<span class="nav-item-text">${escapeHtml(comp.pluginName || comp.relativePath)}</span><span class="nav-item-badges"><span class="col-type">${escapeHtml(langTag)}</span></span>`;
+        btn.dataset.searchText = [comp.pluginName, comp.kind, comp.group, comp.language, comp.relativePath, comp.description].filter(Boolean).join(" ").toLowerCase();
         if (!hasPath) {
             btn.disabled = true;
             btn.title = `${comp.kind || "CODE"} · ${comp.pluginName || "Component"} — No editable source file in code/`;
         } else {
-            btn.title = `${comp.kind || "CODE"} · ${comp.relativePath}`;
+            btn.title = `${comp.kind || "CODE"}${comp.group ? ` · [${comp.group}]` : ""} · ${comp.relativePath}`;
             btn.addEventListener("click", () => {
                 appActions.openCodeWorkbench?.({ filePath: comp.relativePath, pluginName: comp.pluginName || null });
             });
         }
-        els.codeNav.appendChild(btn);
+        return btn;
+    };
+
+    for (const k of [...kindOrder, "OTHER"]) {
+        const list = buckets.get(k);
+        if (!list || list.length === 0) continue;
+        list.sort((a, b) => String(a.pluginName || "").localeCompare(String(b.pluginName || "")));
+        const bodyContainer = document.createElement("div");
+        if (k === "FORM" || k === "REPORT") {
+            buildGroupedNavTree(bodyContainer, list, {
+                keyPrefix: `code-grp:${k.toLowerCase()}`,
+                getGroupPath: c => c.group || "",
+                renderItem: makeCompBtn,
+                defaultCollapsed: false
+            });
+        } else {
+            for (const comp of list) {
+                bodyContainer.appendChild(makeCompBtn(comp));
+            }
+        }
+        const children = Array.from(bodyContainer.children);
+        const countBadge = document.createElement("span");
+        countBadge.className = "nav-group-count";
+        countBadge.textContent = String(list.length);
+        const kindGroup = buildCollapsibleNavGroup({
+            groupKey: `code-kind:${k}`,
+            titleText: kindTitles[k] || k,
+            titleAttr: `${kindTitles[k] || k} (${list.length})`,
+            badges: [countBadge],
+            children,
+            defaultCollapsed: false
+        });
+        kindGroup.dataset.groupSearchText = `${k} ${kindTitles[k] || k}`.toLowerCase();
+        els.codeNav.appendChild(kindGroup);
     }
+    applySidebarSearchFilter();
 }
 
 export function syncSystemDatasourcesVisibility() {
@@ -1487,6 +1750,40 @@ export function applySidebarCollapsedState() {
 }
 
 export function wireSidebarEvents() {
+    // Sidebar search wiring
+    if (els.sidebarSearchInput) {
+        els.sidebarSearchInput.addEventListener("input", () => {
+            const val = els.sidebarSearchInput.value || "";
+            if (els.sidebarSearchClear) {
+                els.sidebarSearchClear.classList.toggle("hidden", !val.length);
+            }
+            window.clearTimeout(sidebarSearchDebounce);
+            sidebarSearchDebounce = window.setTimeout(() => {
+                applySidebarSearchFilter(val);
+            }, 60);
+        });
+        els.sidebarSearchInput.addEventListener("keydown", (e) => {
+            if (e.key === "Escape") {
+                e.preventDefault();
+                window.clearTimeout(sidebarSearchDebounce);
+                els.sidebarSearchInput.value = "";
+                applySidebarSearchFilter("");
+            } else if (e.key === "Enter") {
+                window.clearTimeout(sidebarSearchDebounce);
+                applySidebarSearchFilter(els.sidebarSearchInput.value || "");
+            }
+        });
+    }
+    if (els.sidebarSearchClear) {
+        els.sidebarSearchClear.addEventListener("click", () => {
+            window.clearTimeout(sidebarSearchDebounce);
+            if (els.sidebarSearchInput) {
+                els.sidebarSearchInput.value = "";
+                els.sidebarSearchInput.focus();
+            }
+            applySidebarSearchFilter("");
+        });
+    }
     // Collapsible sidebar section toggles
     document.querySelectorAll(".nav-section-toggle[data-section-key]").forEach(btn => {
         btn.addEventListener("click", () => {

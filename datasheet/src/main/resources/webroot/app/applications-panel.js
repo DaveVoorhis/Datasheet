@@ -1,6 +1,7 @@
 import { actions as appActions } from "./actions.js";
 import { apiJson } from "./api.js";
 import { closeWorkspacePanel, els, openWorkspacePanel } from "./dom.js";
+import { populateGroupDatalist } from "./sidebar.js";
 import { state } from "./state.js";
 import {
     clearBanner,
@@ -313,6 +314,14 @@ export function renderAppDetailView(appSummary) {
         roBadge.className = `ds-badge ${appSummary.readOnly ? "ro" : ""}`;
         roBadge.textContent = appSummary.readOnly ? "DATA RO" : "DATA RW";
         els.appDetailBadges.appendChild(roBadge);
+
+        if (appSummary.group) {
+            const grpBadge = document.createElement("span");
+            grpBadge.className = "ds-badge";
+            grpBadge.textContent = appSummary.group;
+            grpBadge.title = `Group: ${appSummary.group}`;
+            els.appDetailBadges.appendChild(grpBadge);
+        }
     }
     if (els.appDetailLaunchUrl) els.appDetailLaunchUrl.textContent = launchUrl;
     if (els.appDetailUri) els.appDetailUri.textContent = dsUri;
@@ -460,6 +469,10 @@ export function openAppEditor(existingApp = null) {
     if (els.appEditorDesc) {
         els.appEditorDesc.value = isEdit ? (existingApp.description || "") : "";
     }
+    if (els.appEditorGroup) {
+        els.appEditorGroup.value = isEdit ? (existingApp.group || "") : "";
+    }
+    populateGroupDatalist(els.appsGroupDatalist, getAppList());
     if (els.appEditorHomeForm) {
         els.appEditorHomeForm.innerHTML = "";
         for (const f of forms) {
@@ -651,6 +664,7 @@ async function submitAppEditor() {
         id: state.appEditingId || id,
         name: String(els.appEditorName?.value || "").trim() || (state.appEditingId || id),
         description: String(els.appEditorDesc?.value || "").trim() || null,
+        group: String(els.appEditorGroup?.value || "").trim() || null,
         version: String(els.appEditorVersion?.value || "").trim() || "1.0.0",
         versionBumpMode: els.appEditorVersionBumpMode?.value || "manual",
         homeFormId,

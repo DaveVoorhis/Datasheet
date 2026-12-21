@@ -107,6 +107,7 @@ import {
     clearWorkspaceGrid,
     highlightActiveNav,
     loadCellInfo,
+    populateGroupDatalist,
     renderEngineVersionBadge,
     wireSidebarEvents
 } from "./app/sidebar.js";
@@ -115,11 +116,13 @@ import {
     openCodeBufferInWorkbench,
     openCodeForEndpoints,
     openCodeForForm,
+    openCodeForReport,
     openCodeForHook,
     openCodeForPlugin,
     openCodeWorkbench,
     openGitFileInWorkbench,
     openIdeForWorkspace,
+    refreshCodeWorkspaceState,
     wireCodeWorkbenchEvents
 } from "./app/code-workbench.js";
 import {
@@ -234,6 +237,9 @@ function initControllers() {
         openViewParamsModal: (viewSummary, opts) => openViewParamsModal(viewSummary, opts),
         openGitFileEditorByPath: (repo, path, content) => openGitFileEditorByPath(repo, path, content),
         openCodeForForm: (formObj, handlerName) => openCodeForForm(formObj, handlerName),
+        openCodeForReport: (reportObj) => openCodeForReport(reportObj),
+        refreshCodeWorkspaceState: (opts) => refreshCodeWorkspaceState(opts),
+        populateGroupDatalist: (el, items) => populateGroupDatalist(el, items),
         openCodeWorkbench: (opts) => openCodeWorkbench(opts),
         openCodeBufferInWorkbench: (opts) => openCodeBufferInWorkbench(opts),
         getTextPopupIconSvg: () => TEXT_POPUP_ICON_SVG
@@ -994,9 +1000,11 @@ registerActions({
     openCodeBufferInWorkbench,
     openCodeForEndpoints,
     openCodeForForm,
+    openCodeForReport,
     openCodeForHook,
     openCodeForPlugin,
     openCodeWorkbench,
+    refreshCodeWorkspaceState,
     openGitFileInWorkbench,
     openConnectionModal,
     openConnectSqlModal,

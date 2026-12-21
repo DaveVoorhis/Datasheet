@@ -1,7 +1,8 @@
+import { actions as appActions } from "./actions.js";
 import { apiJson, fetchTablesForDatasource } from "./api.js";
 import { collectAllDatasources } from "../shared/datasource-meta.js";
 import { closeWorkspacePanel, els, openWorkspacePanel } from "./dom.js";
-import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
+import { clearWorkspaceGrid, collectUniqueGroups, loadCellInfo } from "./sidebar.js";
 import { state } from "./state.js";
 import {
     confirmDestructiveAction,
@@ -126,7 +127,9 @@ function createEmptyReportDraft(seedTarget = null) {
         id: defaultId,
         title: seedTarget?.tableName ? `${seedTarget.tableName} Summary Report` : "New Summary Report",
         subtitle: "",
+        group: null,
         description: "",
+        codeBehind: null,
         datasourceId: seedTarget?.datasourceId || "",
         tableName: seedTarget?.tableName || "",
         viewParameters: {},
@@ -245,6 +248,12 @@ function renderReportEditorTabContent() {
                 <label class="form-field"><span>Subtitle</span>
                     <input id="rpt-ed-subtitle" type="text" value="${escapeHtml(draft.subtitle || "")}" placeholder="Optional subtitle">
                 </label>
+                <label class="form-field"><span>Group (optional)</span>
+                    <input id="rpt-ed-group" type="text" list="reports-group-datalist" value="${escapeHtml(draft.group || "")}" placeholder="e.g. Sales/Invoicing">
+                    <datalist id="reports-group-datalist">
+                        ${collectUniqueGroups(state.cellInfo?.reports || []).map(g => `<option value="${escapeHtml(g)}"></option>`).join("")}
+                    </datalist>
+                </label>
                 <label class="form-field"><span>Primary Datasource</span>
                     <select id="rpt-ed-ds">
                         <option value="">-- Unbound / Sections Only --</option>
@@ -292,6 +301,7 @@ function renderReportEditorTabContent() {
         container.querySelector("#rpt-ed-id").addEventListener("input", e => { draft.id = e.target.value; });
         container.querySelector("#rpt-ed-title").addEventListener("input", e => { draft.title = e.target.value; });
         container.querySelector("#rpt-ed-subtitle").addEventListener("input", e => { draft.subtitle = e.target.value; });
+        container.querySelector("#rpt-ed-group").addEventListener("input", e => { draft.group = e.target.value.trim() || null; });
         container.querySelector("#rpt-ed-desc").addEventListener("input", e => { draft.description = e.target.value; });
         container.querySelector("#rpt-ed-filter").addEventListener("input", e => { draft.filter = e.target.value; });
         container.querySelector("#rpt-ed-pagesize").addEventListener("change", e => { draft.pageSetup.pageSize = e.target.value; });
@@ -419,6 +429,207 @@ function renderReportEditorTabContent() {
     }
     if (tab === "charts") {
         renderChartsTab(container, draft);
+        return;
+    }
+    if (tab === "codeBehind") {
+        renderReportCodeBehindTab(container, draft);
+    }
+}
+
+let reportPluginsCache = [];
+
+async function renderReportCodeBehindTab(container, draft) {
+    const cb = draft.codeBehind || {
+        enabled: false,
+        pluginName: "",
+        runtime: "jvm-inprocess",
+        gitRepo: "",
+        gitCommitHash: "",
+        sourcePath: "",
+        subscribedEvents: [],
+        config: {}
+    };
+    const ensureCb = () => {
+        if (!draft.codeBehind) {
+            draft.codeBehind = {
+                enabled: false,
+                pluginName: "",
+                runtime: "jvm-inprocess",
+                gitRepo: null,
+                gitCommitHash: null,
+                sourcePath: null,
+                subscribedEvents: [],
+                config: {}
+            };
+        }
+        return draft.codeBehind;
+    };
+    const events = ["BEFORE_EXECUTE", "TRANSFORM_ROWS", "AFTER_EVALUATE", "CUSTOM"];
+    const selectedSet = new Set(Array.isArray(cb.subscribedEvents) ? cb.subscribedEvents : []);
+    container.innerHTML = `
+        <div class="subpanel">
+            <div class="subpanel-header-row">
+                <span class="ds-section-label">Report Code-Behind Plugin</span>
+                <div class="form-grid-toolbar">
+                    <select id="rpt-cb-scaffold-lang" class="form-compact-select" aria-label="Scaffold language">
+                        <option value="java">Java</option>
+                        <option value="python">Python</option>
+                        <option value="js">JavaScript</option>
+                    </select>
+                    <button id="rpt-cb-scaffold-btn" class="btn btn-mini btn-primary" type="button">Scaffold Starter Code</button>
+                    <button id="rpt-cb-inspect-btn" class="btn btn-mini btn-secondary" type="button">Inspect</button>
+                    <button id="rpt-cb-open-code-btn" class="btn btn-mini btn-secondary" type="button">&lt;/&gt; Open Code</button>
+                </div>
+            </div>
+            <label class="form-check">
+                <input id="rpt-cb-enabled" type="checkbox" ${cb.enabled && cb.pluginName ? "checked" : ""}>
+                <span>Enable code-behind hooks during report preview and export</span>
+            </label>
+            <div class="rpt-editor-grid" style="margin-top:8px;">
+                <label class="form-field"><span>Plugin Name</span>
+                    <input id="rpt-cb-plugin" type="text" list="rpt-cb-plugin-list" value="${escapeHtml(cb.pluginName || "")}" placeholder="QuarterlyReportPlugin">
+                    <datalist id="rpt-cb-plugin-list">
+                        ${reportPluginsCache.map(p => `<option value="${escapeHtml(p.pluginName)}"></option>`).join("")}
+                    </datalist>
+                </label>
+                <label class="form-field"><span>Runtime</span>
+                    <select id="rpt-cb-runtime">
+                        ${["jvm-inprocess", "jvm-container", "python", "js"].map(rt => `<option value="${rt}" ${(cb.runtime || "jvm-inprocess") === rt ? "selected" : ""}>${rt}</option>`).join("")}
+                    </select>
+                </label>
+                <label class="form-field"><span>Git Repo (blank for live code/)</span>
+                    <input id="rpt-cb-git-repo" type="text" value="${escapeHtml(cb.gitRepo || "")}" placeholder="code">
+                </label>
+                <label class="form-field"><span>Git Commit (optional)</span>
+                    <input id="rpt-cb-git-commit" type="text" value="${escapeHtml(cb.gitCommitHash || "")}" placeholder="live">
+                </label>
+                <label class="form-field"><span>Source Path (auto-managed by group)</span>
+                    <input id="rpt-cb-source-path" type="text" value="${escapeHtml(cb.sourcePath || "")}" readonly placeholder="Auto-populated on scaffold">
+                </label>
+            </div>
+            <div class="form-field" style="margin-top:8px;">
+                <span>Subscribed Events (leave all unchecked to receive every event)</span>
+                <div id="rpt-cb-events" class="preset-row">
+                    ${events.map(ev => `<label class="form-check"><input type="checkbox" data-rpt-cb-event="${ev}" ${selectedSet.has(ev) ? "checked" : ""}><span>${ev}</span></label>`).join("")}
+                </div>
+            </div>
+            <div id="rpt-cb-info" class="inline-status hidden" style="margin-top:8px;"></div>
+        </div>
+    `;
+    const infoBox = container.querySelector("#rpt-cb-info");
+    const showInfo = (kind, msg) => {
+        if (!infoBox) return;
+        infoBox.textContent = msg;
+        infoBox.className = `inline-status ${kind}`;
+    };
+
+    container.querySelector("#rpt-cb-enabled")?.addEventListener("change", e => {
+        ensureCb().enabled = e.target.checked;
+    });
+    container.querySelector("#rpt-cb-plugin")?.addEventListener("input", e => {
+        const val = e.target.value.trim();
+        if (val) {
+            const c = ensureCb();
+            c.pluginName = val;
+        } else if (draft.codeBehind) {
+            draft.codeBehind.pluginName = null;
+        }
+    });
+    container.querySelector("#rpt-cb-runtime")?.addEventListener("change", e => {
+        ensureCb().runtime = e.target.value;
+    });
+    container.querySelector("#rpt-cb-git-repo")?.addEventListener("input", e => {
+        ensureCb().gitRepo = e.target.value.trim() || null;
+    });
+    container.querySelector("#rpt-cb-git-commit")?.addEventListener("input", e => {
+        ensureCb().gitCommitHash = e.target.value.trim() || null;
+    });
+    container.querySelectorAll("[data-rpt-cb-event]").forEach(box => {
+        box.addEventListener("change", () => {
+            ensureCb().subscribedEvents = Array.from(container.querySelectorAll("[data-rpt-cb-event]:checked"))
+                .map(el => el.getAttribute("data-rpt-cb-event"))
+                .filter(Boolean);
+        });
+    });
+
+    container.querySelector("#rpt-cb-open-code-btn")?.addEventListener("click", () => {
+        void appActions.openCodeForReport?.(draft);
+    });
+    container.querySelector("#rpt-cb-inspect-btn")?.addEventListener("click", async () => {
+        const pluginName = draft.codeBehind?.pluginName;
+        if (!pluginName) {
+            showInfo("warn", "Enter or select a plugin name first.");
+            return;
+        }
+        const reportId = state.reportEditingId || draft.id;
+        if (!state.reportEditingId) {
+            showInfo("warn", "Save the report before inspecting its code-behind binding.");
+            return;
+        }
+        const res = await apiJson(`/api/v1/reports/${encodeURIComponent(reportId)}/code-behind/describe`, {
+            method: "POST",
+            body: JSON.stringify({
+                pluginName,
+                runtime: draft.codeBehind?.runtime || "jvm-inprocess",
+                gitRepo: draft.codeBehind?.gitRepo || null,
+                gitCommitHash: draft.codeBehind?.gitCommitHash || null
+            }),
+            isMutation: false
+        });
+        if (!res.ok) {
+            showInfo("error", formatApiErrorMessage(res.data, "Inspect failed"));
+            return;
+        }
+        const evs = (res.data?.supportedEvents || []).join(", ") || "none";
+        const handlers = (res.data?.handlers || []).join(", ") || "none";
+        showInfo("ok", `${res.data?.description || pluginName} · Events: ${evs} · Handlers: ${handlers}`);
+    });
+    container.querySelector("#rpt-cb-scaffold-btn")?.addEventListener("click", async () => {
+        const reportId = state.reportEditingId;
+        if (!reportId) {
+            showInfo("warn", "Save the report first so code-behind can be scaffolded into its group package.");
+            return;
+        }
+        const lang = container.querySelector("#rpt-cb-scaffold-lang")?.value || "java";
+        const res = await apiJson(`/api/v1/reports/${encodeURIComponent(reportId)}/code-behind/scaffold`, {
+            method: "POST",
+            body: JSON.stringify({
+                language: lang,
+                pluginName: draft.codeBehind?.pluginName || null,
+                gitRepo: draft.codeBehind?.gitRepo || null
+            }),
+            actionLabel: `Scaffold report code-behind (${lang})`,
+            isMutation: true
+        });
+        if (!res.ok) {
+            showInfo("error", formatApiErrorMessage(res.data, "Scaffold failed"));
+            return;
+        }
+        draft.codeBehind = {
+            enabled: true,
+            pluginName: res.data.pluginName,
+            runtime: res.data.runtime || "jvm-inprocess",
+            gitRepo: res.data.gitRepo || null,
+            gitCommitHash: res.data.gitCommitHash || null,
+            sourcePath: res.data.filePath || null,
+            subscribedEvents: draft.codeBehind?.subscribedEvents || [],
+            config: draft.codeBehind?.config || {}
+        };
+        if (typeof appActions.refreshCodeWorkspaceState === "function") {
+            await appActions.refreshCodeWorkspaceState({ includeFiles: true, includeGit: false });
+        }
+        renderReportEditorTabContent();
+        showInfo("ok", `Scaffolded ${res.data.pluginName} at ${res.data.filePath}. Save the report to persist the binding.`);
+    });
+
+    // Refresh plugin list asynchronously
+    const pluginsRes = await apiJson("/api/v1/reports/code-behind/plugins", { isMutation: false, skipDisconnectModal: true });
+    if (pluginsRes.ok && Array.isArray(pluginsRes.data?.plugins)) {
+        reportPluginsCache = pluginsRes.data.plugins;
+        const dl = container.querySelector("#rpt-cb-plugin-list");
+        if (dl) {
+            dl.innerHTML = reportPluginsCache.map(p => `<option value="${escapeHtml(p.pluginName)}"></option>`).join("");
+        }
     }
 }
 
@@ -773,7 +984,15 @@ async function autoBuildReportFromCurrentSource() {
         setReportEditorStatus("error", formatApiErrorMessage(res.data, "Failed auto-building report"));
         return;
     }
+    const prevGroup = draft.group;
+    const prevCodeBehind = draft.codeBehind;
     state.reportEditorDraft = normalizeDraftFromReport(res.data.report);
+    if (prevGroup && !state.reportEditorDraft.group) {
+        state.reportEditorDraft.group = prevGroup;
+    }
+    if (prevCodeBehind && !state.reportEditorDraft.codeBehind) {
+        state.reportEditorDraft.codeBehind = prevCodeBehind;
+    }
     renderReportEditorTabContent();
     setReportEditorStatus("ok", "Populated columns, breakpoint, KPI summary bar, and default charts from table schema.");
 }
@@ -839,6 +1058,9 @@ async function saveReportFromEditor() {
     }
     const saved = res.data.report;
     try {
+        if (typeof appActions.refreshCodeWorkspaceState === "function") {
+            await appActions.refreshCodeWorkspaceState({ includeFiles: true, includeGit: false });
+        }
         await loadCellInfo({ autoOpenDefault: false });
         await openReportView(saved);
     } finally {
@@ -908,6 +1130,13 @@ export function wireReportsEvents() {
             x => String(x.id || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
         ) || state.activeView.meta;
         if (r) void openReportEditor(r);
+    });
+    els.reportCodeBtn?.addEventListener("click", () => {
+        if (state.activeView?.kind !== "report") return;
+        const r = (state.cellInfo?.reports || []).find(
+            x => String(x.id || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
+        ) || state.activeView.meta;
+        if (r) void appActions.openCodeForReport?.(r);
     });
     els.refreshReportBtn?.addEventListener("click", () => {
         if (state.activeView?.kind === "report") {

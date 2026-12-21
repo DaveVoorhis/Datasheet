@@ -8,6 +8,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import org.reldb.datasheet.form.FormDefinition;
 import org.reldb.datasheet.report.ReportDefinition;
 import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.util.GroupPathSupport;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -45,7 +46,8 @@ public record ApplicationDefinition(
         @JsonProperty("lastReleasedVersion") String lastReleasedVersion,
         @JsonProperty("releases") List<ApplicationRelease> releases,
         @JsonProperty("createdAt") String createdAt,
-        @JsonProperty("updatedAt") String updatedAt) {
+        @JsonProperty("updatedAt") String updatedAt,
+        @JsonProperty("group") String group) {
 
     private static final int MAX_RELEASES = 200;
     private static final Pattern SAFE_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
@@ -88,6 +90,28 @@ public record ApplicationDefinition(
         String now = Instant.now().toString();
         createdAt = (createdAt == null || createdAt.isBlank()) ? now : createdAt.trim();
         updatedAt = (updatedAt == null || updatedAt.isBlank()) ? now : updatedAt.trim();
+        group = GroupPathSupport.normalizeGroup(group);
+    }
+
+    public ApplicationDefinition(
+            String id,
+            String name,
+            String description,
+            String version,
+            String homeFormId,
+            List<String> formIds,
+            List<String> reportIds,
+            Boolean showNavigation,
+            Boolean readOnly,
+            Map<String, Object> properties,
+            String icon,
+            String versionBumpMode,
+            String lastReleasedVersion,
+            List<ApplicationRelease> releases,
+            String createdAt,
+            String updatedAt) {
+        this(id, name, description, version, homeFormId, formIds, reportIds, showNavigation, readOnly, properties,
+                icon, versionBumpMode, lastReleasedVersion, releases, createdAt, updatedAt, null);
     }
 
     public ApplicationDefinition(
@@ -259,7 +283,15 @@ public record ApplicationDefinition(
                 updatedId, name, description, version, homeFormId, formIds, reportIds,
                 showNavigation, readOnly, properties, icon,
                 versionBumpMode, lastReleasedVersion, releases,
-                createdAt, Instant.now().toString());
+                createdAt, Instant.now().toString(), group);
+    }
+
+    public ApplicationDefinition withGroup(String updatedGroup) {
+        return new ApplicationDefinition(
+                id, name, description, version, homeFormId, formIds, reportIds,
+                showNavigation, readOnly, properties, icon,
+                versionBumpMode, lastReleasedVersion, releases,
+                createdAt, Instant.now().toString(), updatedGroup);
     }
 
     public ApplicationDefinition withHomeFormId(String updatedHomeFormId) {
@@ -267,7 +299,7 @@ public record ApplicationDefinition(
                 id, name, description, version, updatedHomeFormId, formIds, reportIds,
                 showNavigation, readOnly, properties, icon,
                 versionBumpMode, lastReleasedVersion, releases,
-                createdAt, Instant.now().toString());
+                createdAt, Instant.now().toString(), group);
     }
 
     public ApplicationDefinition withFormIds(List<String> updatedFormIds) {
@@ -275,7 +307,7 @@ public record ApplicationDefinition(
                 id, name, description, version, homeFormId, updatedFormIds, reportIds,
                 showNavigation, readOnly, properties, icon,
                 versionBumpMode, lastReleasedVersion, releases,
-                createdAt, Instant.now().toString());
+                createdAt, Instant.now().toString(), group);
     }
 
     public ApplicationDefinition withReportIds(List<String> updatedReportIds) {
@@ -283,7 +315,7 @@ public record ApplicationDefinition(
                 id, name, description, version, homeFormId, formIds, updatedReportIds,
                 showNavigation, readOnly, properties, icon,
                 versionBumpMode, lastReleasedVersion, releases,
-                createdAt, Instant.now().toString());
+                createdAt, Instant.now().toString(), group);
     }
 
     public ApplicationDefinition withIcon(String updatedIcon) {
@@ -291,7 +323,7 @@ public record ApplicationDefinition(
                 id, name, description, version, homeFormId, formIds, reportIds,
                 showNavigation, readOnly, properties, updatedIcon,
                 versionBumpMode, lastReleasedVersion, releases,
-                createdAt, Instant.now().toString());
+                createdAt, Instant.now().toString(), group);
     }
 
     public ApplicationDefinition withVersion(String nextVersion) {
@@ -317,6 +349,6 @@ public record ApplicationDefinition(
                 id, name, description, targetVer, homeFormId, formIds, reportIds,
                 showNavigation, readOnly, properties, icon,
                 versionBumpMode, nextLastRel, nextReleases,
-                createdAt, Instant.now().toString());
+                createdAt, Instant.now().toString(), group);
     }
 }

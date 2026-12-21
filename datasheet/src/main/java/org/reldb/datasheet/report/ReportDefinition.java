@@ -6,6 +6,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.util.GroupPathSupport;
 
 import java.time.Instant;
 import java.util.Collections;
@@ -42,7 +43,9 @@ public record ReportDefinition(
         @JsonProperty("summaryBar") ReportSummaryBar summaryBar,
         @JsonProperty("properties") Map<String, Object> properties,
         @JsonProperty("createdAt") String createdAt,
-        @JsonProperty("updatedAt") String updatedAt) {
+        @JsonProperty("updatedAt") String updatedAt,
+        @JsonProperty("group") String group,
+        @JsonProperty("codeBehind") ReportCodeBehindConfig codeBehind) {
 
     private static final Pattern SAFE_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
 
@@ -80,6 +83,33 @@ public record ReportDefinition(
         String now = Instant.now().toString();
         createdAt = (createdAt == null || createdAt.isBlank()) ? now : createdAt.trim();
         updatedAt = (updatedAt == null || updatedAt.isBlank()) ? now : updatedAt.trim();
+        group = GroupPathSupport.normalizeGroup(group);
+    }
+
+    public ReportDefinition(
+            String id,
+            String title,
+            String subtitle,
+            String description,
+            String datasourceId,
+            String tableName,
+            Map<String, String> viewParameters,
+            String filter,
+            ReportPageSetup pageSetup,
+            ReportBand header,
+            ReportBand footer,
+            List<ReportColumn> columns,
+            List<ReportBreakpoint> breakpoints,
+            List<ReportSection> sections,
+            List<ReportChart> charts,
+            ReportSummaryBar summaryBar,
+            Map<String, Object> properties,
+            String createdAt,
+            String updatedAt) {
+        this(id, title, subtitle, description, datasourceId, tableName,
+                viewParameters, filter, pageSetup, header, footer,
+                columns, breakpoints, sections, charts, summaryBar, properties,
+                createdAt, updatedAt, null, null);
     }
 
     public static String normalizeId(String raw) {
@@ -102,7 +132,7 @@ public record ReportDefinition(
                 updatedId, title, subtitle, description, datasourceId, tableName,
                 viewParameters, filter, pageSetup, header, footer,
                 columns, breakpoints, sections, charts, summaryBar, properties,
-                createdAt, Instant.now().toString());
+                createdAt, Instant.now().toString(), group, codeBehind);
     }
 
     public ReportDefinition withColumns(List<ReportColumn> updatedColumns) {
@@ -110,7 +140,7 @@ public record ReportDefinition(
                 id, title, subtitle, description, datasourceId, tableName,
                 viewParameters, filter, pageSetup, header, footer,
                 updatedColumns, breakpoints, sections, charts, summaryBar, properties,
-                createdAt, Instant.now().toString());
+                createdAt, Instant.now().toString(), group, codeBehind);
     }
 
     public ReportDefinition withBreakpoints(List<ReportBreakpoint> updatedBreakpoints) {
@@ -118,7 +148,7 @@ public record ReportDefinition(
                 id, title, subtitle, description, datasourceId, tableName,
                 viewParameters, filter, pageSetup, header, footer,
                 columns, updatedBreakpoints, sections, charts, summaryBar, properties,
-                createdAt, Instant.now().toString());
+                createdAt, Instant.now().toString(), group, codeBehind);
     }
 
     public ReportDefinition withSections(List<ReportSection> updatedSections) {
@@ -126,7 +156,7 @@ public record ReportDefinition(
                 id, title, subtitle, description, datasourceId, tableName,
                 viewParameters, filter, pageSetup, header, footer,
                 columns, breakpoints, updatedSections, charts, summaryBar, properties,
-                createdAt, Instant.now().toString());
+                createdAt, Instant.now().toString(), group, codeBehind);
     }
 
     public ReportDefinition withCharts(List<ReportChart> updatedCharts) {
@@ -134,7 +164,31 @@ public record ReportDefinition(
                 id, title, subtitle, description, datasourceId, tableName,
                 viewParameters, filter, pageSetup, header, footer,
                 columns, breakpoints, sections, updatedCharts, summaryBar, properties,
-                createdAt, Instant.now().toString());
+                createdAt, Instant.now().toString(), group, codeBehind);
+    }
+
+    public ReportDefinition withGroup(String nextGroup) {
+        return new ReportDefinition(
+                id, title, subtitle, description, datasourceId, tableName,
+                viewParameters, filter, pageSetup, header, footer,
+                columns, breakpoints, sections, charts, summaryBar, properties,
+                createdAt, Instant.now().toString(), nextGroup, codeBehind);
+    }
+
+    public ReportDefinition withCodeBehind(ReportCodeBehindConfig nextCodeBehind) {
+        return new ReportDefinition(
+                id, title, subtitle, description, datasourceId, tableName,
+                viewParameters, filter, pageSetup, header, footer,
+                columns, breakpoints, sections, charts, summaryBar, properties,
+                createdAt, Instant.now().toString(), group, nextCodeBehind);
+    }
+
+    public ReportDefinition withTitleAndSubtitle(String nextTitle, String nextSubtitle) {
+        return new ReportDefinition(
+                id, nextTitle, nextSubtitle, description, datasourceId, tableName,
+                viewParameters, filter, pageSetup, header, footer,
+                columns, breakpoints, sections, charts, summaryBar, properties,
+                createdAt, updatedAt, group, codeBehind);
     }
 
     private static Map<String, String> normalizeStringMap(Map<String, String> raw) {

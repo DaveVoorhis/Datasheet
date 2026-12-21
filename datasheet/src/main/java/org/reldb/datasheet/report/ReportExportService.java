@@ -55,7 +55,8 @@ public class ReportExportService {
             ExportOptions options) throws Exception {
         ExportOptions effOpts = options == null ? ExportOptions.defaultFor(format) : options;
         EvaluatedReport evaluated = executionEngine.execute(
-                report, runtimeViewParams, runtimeFilter, effOpts.darkThemeCharts());
+                report, runtimeViewParams, runtimeFilter, effOpts.darkThemeCharts(),
+                format == null ? "HTML" : format.name());
         return render(evaluated, format, effOpts);
     }
 

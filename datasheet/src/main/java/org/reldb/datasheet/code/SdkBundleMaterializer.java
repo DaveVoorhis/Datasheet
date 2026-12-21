@@ -109,6 +109,42 @@ public class SdkBundleMaterializer {
                 commands: List[Dict[str, Any]]
 
 
+            class ReportEventRequest(TypedDict, total=False):
+                eventType: str
+                reportId: str
+                reportTitle: Optional[str]
+                reportGroup: Optional[str]
+                datasourceId: Optional[str]
+                tableName: Optional[str]
+                outputFormat: Optional[str]
+                viewParams: Dict[str, str]
+                runtimeFilter: Optional[str]
+                rows: List[Dict[str, Any]]
+                summary: Dict[str, Any]
+                config: Dict[str, Any]
+                payload: Dict[str, Any]
+                transactionId: Optional[str]
+
+
+            class ReportEventResponse(TypedDict, total=False):
+                statusCode: int
+                cancel: bool
+                error: Optional[str]
+                message: Optional[str]
+                messageLevel: Optional[str]
+                setViewParams: Dict[str, str]
+                overrideFilter: Optional[str]
+                titleOverride: Optional[str]
+                subtitleOverride: Optional[str]
+                rows: Optional[List[Dict[str, Any]]]
+                headerOverrides: Dict[str, str]
+                footerOverrides: Dict[str, str]
+                summaryBarLabelOverride: Optional[str]
+                sectionOverrides: Dict[str, Dict[str, str]]
+                extraVariables: Dict[str, Any]
+                output: Any
+
+
             class EndpointRequest(TypedDict, total=False):
                 method: str
                 path: str
@@ -181,6 +217,8 @@ public class SdkBundleMaterializer {
                 EndpointResponse,
                 FormEventRequest,
                 FormEventResponse,
+                ReportEventRequest,
+                ReportEventResponse,
                 TriggerEvent,
             )
 
@@ -190,6 +228,8 @@ public class SdkBundleMaterializer {
                 "ActionResponse",
                 "FormEventRequest",
                 "FormEventResponse",
+                "ReportEventRequest",
+                "ReportEventResponse",
                 "EndpointRequest",
                 "EndpointResponse",
                 "DatasourceRequest",
@@ -277,6 +317,42 @@ public class SdkBundleMaterializer {
                 focusTarget?: string;
                 output?: unknown;
                 commands?: FormCommand[];
+            }
+
+            export interface ReportEventRequest {
+                eventType?: "DESCRIBE" | "BEFORE_EXECUTE" | "TRANSFORM_ROWS" | "AFTER_EVALUATE" | "CUSTOM" | string;
+                reportId?: string;
+                reportTitle?: string | null;
+                reportGroup?: string | null;
+                datasourceId?: string | null;
+                tableName?: string | null;
+                outputFormat?: string | null;
+                viewParams?: Record<string, string>;
+                runtimeFilter?: string | null;
+                rows?: Array<Record<string, unknown>>;
+                summary?: Record<string, unknown>;
+                config?: Record<string, unknown>;
+                payload?: Record<string, unknown>;
+                transactionId?: string | null;
+            }
+
+            export interface ReportEventResponse {
+                statusCode?: number;
+                cancel?: boolean;
+                error?: string;
+                message?: string;
+                messageLevel?: "info" | "ok" | "warn" | "error";
+                setViewParams?: Record<string, string>;
+                overrideFilter?: string | null;
+                titleOverride?: string | null;
+                subtitleOverride?: string | null;
+                rows?: Array<Record<string, unknown>>;
+                headerOverrides?: Record<string, string>;
+                footerOverrides?: Record<string, string>;
+                summaryBarLabelOverride?: string | null;
+                sectionOverrides?: Record<string, Record<string, string>>;
+                extraVariables?: Record<string, unknown>;
+                output?: unknown;
             }
 
             export interface EndpointRequest {

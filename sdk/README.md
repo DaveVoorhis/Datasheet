@@ -16,7 +16,7 @@ See the [root README](../README.md) and [Module Boundaries & Polyglot Runtime Ar
 
 ## Core Membrane, Models & Versioning
 
-- **Cell Context Membrane:** `CellContext` provides location-transparent query, schema, guarded CRUD, remote Cell, endpoint, and transaction calls. `org.reldb.datasheet.cell.sdk.http.RestCellContext` implements `CellContext` over HTTP for containerized/remote workers.
+- **Cell Context Membrane:** `CellContext` provides location-transparent query, schema, guarded CRUD, remote Cell, endpoint, and transaction calls. `org.reldb.datasheet.sdk.http.RestCellContext` implements `CellContext` over HTTP for containerized/remote workers.
 - **Addressing & Schema Models:** `CellUri`, `DatasheetType`, `CellValue`, `QueryResult`, `TableMetadata`, `ColumnMetadata`, `ForeignKeyMetadata`, `ColumnLookupMetadata`, `LookupOption`, and `PluginMetadata`.
 - **Request/Response DTOs:** `TriggerEvent`, `ActionResponse`, `CellResponse`, `EndpointRequest`/`EndpointResponse`, `DatasourceRequest`/`DatasourceResponse`, `DatasheetTypeDefinition`/`Request`/`Response`, and `FormEventRequest`/`FormEventResponse`.
 - **Semantic Versioning:** `SemanticVersion`, `VersionInfo`, and `SdkVersion` (backed by filtered `META-INF/datasheet-sdk-version.properties`).

@@ -1,0 +1,396 @@
+package org.reldb.datasheet;
+
+import org.reldb.datasheet.app.SplashSupport;
+import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.mcp.McpStdioTransport;
+import org.reldb.datasheet.sdk.SdkVersion;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.awt.Desktop;
+import java.awt.GraphicsEnvironment;
+import java.awt.desktop.AppReopenedListener;
+import java.io.InputStream;
+import java.io.PrintStream;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Map;
+import java.util.Properties;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.reldb.datasheet.server.BrowserLauncher;
+import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.DesktopSplashController;
+import org.reldb.datasheet.server.EarlyStartupHttpHost;
+import org.reldb.datasheet.server.EngineVersion;
+import org.reldb.datasheet.server.SeedDataInitializer;
+import org.reldb.datasheet.server.StartupProgress;
+import org.reldb.datasheet.server.VertxRuntimeDefaults;
+
+/**
+ * Main entry point for starting a standalone Datasheet Cell Engine,
+ * or running as a local MCP stdio server ({@code --mcp-stdio}).
+ *
+ * <p>Automatically launches the default web browser once the HTTP server is
+ * listening unless {@code --noopen} (or {@code DATASHEET_OPEN_BROWSER=false})
+ * is specified, or {@code --mcp-stdio} mode is active.
+ *
+ * <p>By default, shuts down automatically once the frontend closes unless
+ * {@code --daemon} (or {@code DATASHEET_DAEMON=true}) is specified.
+ */
+public final class Datasheet {
+
+    static {
+        VertxRuntimeDefaults.configure();
+    }
+
+    public static void main(String[] args) throws Exception {
+        if (hasAnyFlag(args, "--version", "-V")) {
+            System.out.println(formatVersionBanner());
+            return;
+        }
+        if (hasAnyFlag(args, "--help", "-h", "-?")) {
+            printUsage();
+            return;
+        }
+
+        Map<String, String> env = System.getenv();
+        boolean stdioMode = isStdioMode(args, env);
+        boolean shutdownByHook = run(args, env, System.getProperties());
+        if (!stdioMode && !shutdownByHook) {
+            System.exit(0);
+        }
+    }
+
+    static boolean run(String[] args, Map<String, String> env, Properties sysProps) throws Exception {
+        boolean stdioMode = isStdioMode(args, env);
+        boolean daemonMode = isDaemonMode(args, env);
+        boolean openBrowser = !stdioMode && shouldOpenBrowser(args, env);
+        boolean splashEnabled = isSplashEnabled(args, env, sysProps);
+
+        InputStream protocolIn = System.in;
+        PrintStream protocolOut = System.out;
+        if (stdioMode) {
+            // Configure logging to stderr BEFORE Logback initializes and reserve stdout strictly for MCP JSON-RPC.
+            System.setProperty("DATASHEET_LOG_TARGET", "System.err");
+            System.setOut(System.err);
+        }
+
+        Logger log = LoggerFactory.getLogger(Datasheet.class);
+        CellConfig config = CellConfig.from(args, env, sysProps);
+        if (stdioMode && !CellConfig.hasExplicitPort(args, env, sysProps)) {
+            config = config.withHostPort("127.0.0.1", 0);
+        }
+
+        Path seedDir = CellConfig.resolveSeedDir(args, env, sysProps);
+        Path deployAppPath = CellConfig.resolveDeployAppPath(args, env, sysProps);
+
+        if (stdioMode) {
+            PrintStream originalOut = System.out;
+            CountDownLatch stdioShutdown = new CountDownLatch(1);
+            Thread shutdownHook = new Thread(stdioShutdown::countDown, "cell-stdio-shutdown");
+            try {
+                if (seedDir != null) {
+                    SeedDataInitializer.seedIfNeeded(config.dataDir(), seedDir);
+                }
+                Runtime.getRuntime().addShutdownHook(shutdownHook);
+                try (CellEngineServer server = new CellEngineServer(config)) {
+                    server.setStartupDeployAppPath(deployAppPath);
+                    server.start();
+                    new McpStdioTransport(server.getMcpService(), protocolIn, protocolOut).run();
+                } finally {
+                    removeShutdownHookQuietly(shutdownHook);
+                }
+            } finally {
+                System.setOut(originalOut);
+            }
+            return false;
+        }
+
+        if (!splashEnabled) {
+            if (seedDir != null) {
+                SeedDataInitializer.seedIfNeeded(config.dataDir(), seedDir);
+            }
+            return runDirect(config, deployAppPath, daemonMode, openBrowser, log);
+        }
+
+        return runWithSplash(config, seedDir, deployAppPath, daemonMode, openBrowser, sysProps, log);
+    }
+
+    private static boolean runDirect(
+            CellConfig config,
+            Path deployAppPath,
+            boolean daemonMode,
+            boolean openBrowser,
+            Logger log) throws Exception {
+        CountDownLatch shutdownLatch = new CountDownLatch(1);
+        CountDownLatch closedLatch = new CountDownLatch(1);
+        AtomicBoolean shutdownInitiatedByHook = new AtomicBoolean(false);
+        try (CellEngineServer server = new CellEngineServer(config)) {
+            server.setStartupDeployAppPath(deployAppPath);
+            Thread shutdownHook = createShutdownHook(config, shutdownLatch, closedLatch, shutdownInitiatedByHook, log);
+            Runtime.getRuntime().addShutdownHook(shutdownHook);
+
+            if (!daemonMode) {
+                server.setOnAllFrontendsClosed(() -> {
+                    log.info("Frontend closed; shutting down Datasheet Cell Engine '{}'...", config.cellId());
+                    shutdownLatch.countDown();
+                });
+            }
+
+            try {
+                server.start();
+                if (openBrowser) {
+                    registerDesktopLifecycleHandlers(server, shutdownLatch);
+                    BrowserLauncher.openAsync(server.getSelfUrl());
+                }
+                shutdownLatch.await();
+            } finally {
+                removeShutdownHookQuietly(shutdownHook);
+            }
+        } finally {
+            closedLatch.countDown();
+        }
+        return shutdownInitiatedByHook.get();
+    }
+
+    private static boolean runWithSplash(
+            CellConfig config,
+            Path seedDir,
+            Path deployAppPath,
+            boolean daemonMode,
+            boolean openBrowser,
+            Properties sysProps,
+            Logger log) throws Exception {
+        SplashSupport.SplashConfig branding = SplashSupport.resolvePreStartup(config, seedDir, sysProps);
+        boolean firstLaunch = StartupProgress.detectFirstLaunch(config.dataDir());
+        StartupProgress progress = new StartupProgress(firstLaunch, branding.message());
+
+        CountDownLatch shutdownLatch = new CountDownLatch(1);
+        CountDownLatch closedLatch = new CountDownLatch(1);
+        AtomicBoolean shutdownInitiatedByHook = new AtomicBoolean(false);
+        Thread shutdownHook = createShutdownHook(config, shutdownLatch, closedLatch, shutdownInitiatedByHook, log);
+        Runtime.getRuntime().addShutdownHook(shutdownHook);
+
+        CellEngineServer server = null;
+        try (DesktopSplashController desktopSplash = DesktopSplashController.attach(
+                branding, progress, openBrowser && branding.enabled());
+             EarlyStartupHttpHost earlyHost = new EarlyStartupHttpHost(
+                     branding, progress, desktopSplash::markBrowserConnected)) {
+            try {
+                earlyHost.start(config.host(), config.port());
+            } catch (Exception bindErr) {
+                progress.markFailed(bindErr.getMessage());
+                desktopSplash.showStartupError(
+                        branding.title() + " — Startup Error",
+                        "Unable to start local server on port " + config.port() + ": " + bindErr.getMessage(),
+                        openBrowser);
+                throw bindErr;
+            }
+
+            if (openBrowser) {
+                progress.update(StartupProgress.Phase.OPENING_BROWSER, "Opening browser…", 12);
+                BrowserLauncher.openAsync(earlyHost.getSelfUrl());
+                desktopSplash.scheduleAutoDismiss(Duration.ofSeconds(6));
+            }
+
+            try {
+                if (seedDir != null) {
+                    progress.update(
+                            StartupProgress.Phase.SEEDING,
+                            firstLaunch ? "Installing initial application data (first launch)…" : "Checking workspace data…");
+                    SeedDataInitializer.seedIfNeeded(config.dataDir(), seedDir);
+                }
+
+                server = new CellEngineServer(config, earlyHost, progress);
+                server.setStartupDeployAppPath(deployAppPath);
+                if (!daemonMode) {
+                    server.setOnAllFrontendsClosed(() -> {
+                        log.info("Frontend closed; shutting down Datasheet Cell Engine '{}'...", config.cellId());
+                        shutdownLatch.countDown();
+                    });
+                }
+                if (openBrowser) {
+                    registerDesktopLifecycleHandlers(server, shutdownLatch);
+                    server.getFrontendSessionTracker().setOnFirstFrontendActivity(desktopSplash::markBrowserConnected);
+                }
+                server.start();
+            } catch (Exception startErr) {
+                progress.markFailed(startErr.getMessage());
+                if (openBrowser) {
+                    desktopSplash.showStartupError(
+                            branding.title() + " — Startup Error",
+                            "Failed to initialize application: " + startErr.getMessage(),
+                            true);
+                }
+                throw startErr;
+            }
+
+            shutdownLatch.await();
+        } finally {
+            if (server != null) {
+                try {
+                    server.close();
+                } catch (Throwable e) {
+                    log.warn("Error closing Datasheet Cell Engine '{}'", config.cellId(), e);
+                }
+            }
+            removeShutdownHookQuietly(shutdownHook);
+            closedLatch.countDown();
+        }
+        return shutdownInitiatedByHook.get();
+    }
+
+    private static Thread createShutdownHook(
+            CellConfig config,
+            CountDownLatch shutdownLatch,
+            CountDownLatch closedLatch,
+            AtomicBoolean shutdownInitiatedByHook,
+            Logger log) {
+        return new Thread(() -> {
+            shutdownInitiatedByHook.set(true);
+            log.info("Shutting down Datasheet Cell Engine '{}'...", config.cellId());
+            shutdownLatch.countDown();
+            try {
+                if (!closedLatch.await(15, TimeUnit.SECONDS)) {
+                    log.warn("Timed out waiting for Datasheet Cell Engine '{}' to finish shutting down", config.cellId());
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, "cell-engine-shutdown");
+    }
+
+    private static void removeShutdownHookQuietly(Thread shutdownHook) {
+        try {
+            Runtime.getRuntime().removeShutdownHook(shutdownHook);
+        } catch (IllegalStateException ignored) {
+            // JVM shutdown already in progress.
+        }
+    }
+
+    static boolean isSplashEnabled(String[] args, Map<String, String> env, Properties sysProps) {
+        if (isStdioMode(args, env)) {
+            return false;
+        }
+        if (hasAnyFlag(args, "--no-splash", "--nosplash")) {
+            return false;
+        }
+        String envVal = env != null ? env.get("DATASHEET_SPLASH") : null;
+        if (envVal != null && !envVal.isBlank()) {
+            return Boolean.parseBoolean(envVal.trim());
+        }
+        String propVal = sysProps != null ? sysProps.getProperty("datasheet.splash") : null;
+        if (propVal != null && !propVal.isBlank()) {
+            return Boolean.parseBoolean(propVal.trim());
+        }
+        return true;
+    }
+
+    static boolean isStdioMode(String[] args, Map<String, String> env) {
+        return hasAnyFlag(args, "--mcp-stdio")
+                || (env != null && Boolean.parseBoolean(env.getOrDefault("DATASHEET_MCP_STDIO", "false")));
+    }
+
+    static boolean isDaemonMode(String[] args, Map<String, String> env) {
+        boolean daemon = env != null && Boolean.parseBoolean(env.getOrDefault("DATASHEET_DAEMON", "false"));
+        if (args != null) {
+            for (String arg : args) {
+                if ("--daemon".equalsIgnoreCase(arg)) {
+                    daemon = true;
+                } else if ("--no-daemon".equalsIgnoreCase(arg) || "--nodaemon".equalsIgnoreCase(arg)) {
+                    daemon = false;
+                }
+            }
+        }
+        return daemon;
+    }
+
+    static boolean shouldOpenBrowser(String[] args, Map<String, String> env) {
+        if (isStdioMode(args, env)) {
+            return false;
+        }
+        boolean open = env == null || Boolean.parseBoolean(env.getOrDefault("DATASHEET_OPEN_BROWSER", "true"));
+        if (args != null) {
+            for (String arg : args) {
+                if ("--noopen".equalsIgnoreCase(arg) || "--no-open".equalsIgnoreCase(arg)) {
+                    open = false;
+                } else if ("--open".equalsIgnoreCase(arg)) {
+                    open = true;
+                }
+            }
+        }
+        return open;
+    }
+
+    private static void registerDesktopLifecycleHandlers(CellEngineServer server, CountDownLatch shutdownLatch) {
+        if (!"false".equalsIgnoreCase(System.getProperty("apple.awt.UIElement"))) {
+            return;
+        }
+        try {
+            if (GraphicsEnvironment.isHeadless() || !Desktop.isDesktopSupported()) {
+                return;
+            }
+            Desktop desktop = Desktop.getDesktop();
+            if (desktop.isSupported(Desktop.Action.APP_QUIT_HANDLER)) {
+                desktop.setQuitHandler((_, response) -> {
+                    shutdownLatch.countDown();
+                    response.performQuit();
+                });
+            }
+            if (desktop.isSupported(Desktop.Action.APP_EVENT_REOPENED)) {
+                desktop.addAppEventListener((AppReopenedListener) _ -> {
+                    server.getFrontendSessionTracker().notePageLoad();
+                    BrowserLauncher.openAsync(server.getSelfUrl());
+                });
+            }
+        } catch (Throwable ignored) {
+            // Desktop lifecycle integration is optional (e.g. headless or non-macOS environments).
+        }
+    }
+
+    static String formatVersionBanner() {
+        return "Datasheet Cell Engine " + EngineVersion.versionString()
+                + " (SDK " + SdkVersion.versionString() + ")";
+    }
+
+    private static void printUsage() {
+        System.out.println("""
+                Usage: Datasheet [options]
+                  --data-dir <path>         Root Datasheet data directory (env: DATASHEET_DATA_DIR)
+                  --seed-dir <path>         Bundled seed datasheet/app dir or .dsapp.zip copied on first launch (env: DATASHEET_SEED_DIR)
+                  --app, --standalone-app <id>
+                                            Run in form-only standalone application mode for app <id> (env: DATASHEET_STANDALONE_APP)
+                  --deploy-app <path>       Deploy a .dsapp.zip bundle on startup (env: DATASHEET_DEPLOY_APP)
+                  --host <addr>             HTTP bind address (default: 127.0.0.1, env: DATASHEET_HOST)
+                  --port <port>             HTTP listen port (default: 8080, env: DATASHEET_PORT)
+                  --cell-id <id>            Cell identifier (default: local-cell, env: DATASHEET_CELL_ID)
+                  --cors-origins <list>     Comma-separated allowed CORS origins (env: DATASHEET_CORS_ORIGINS)
+                  --bootstrap               Seed demo Inventory datasheet when empty (default: true)
+                  --no-bootstrap            Do not seed demo Inventory datasheet when empty
+                  --noopen, --no-open       Start without opening the default web browser
+                  --no-splash, --nosplash   Disable native JVM splash screen and early startup page (env: DATASHEET_SPLASH=false)
+                  --open                    Force opening the default web browser on startup
+                  --daemon                  Keep backend running after the frontend closes (env: DATASHEET_DAEMON)
+                  --no-daemon, --nodaemon   Shut down backend when the frontend closes
+                  --mcp-stdio               Run MCP JSON-RPC 2.0 server over stdin/stdout
+                  --version, -V             Print Datasheet Engine and SDK version and exit
+                  -h, --help, -?            Show this help message
+                """);
+    }
+
+    private static boolean hasAnyFlag(String[] args, String... flags) {
+        if (args == null) {
+            return false;
+        }
+        for (String arg : args) {
+            for (String flag : flags) {
+                if (flag.equalsIgnoreCase(arg)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+}

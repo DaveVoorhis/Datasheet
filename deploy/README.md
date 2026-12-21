@@ -1,7 +1,7 @@
 # deploy
 
 This directory contains documentation and packaging scripts 
-for building standalone, launchable `CellEngineMain` Datasheet applications and
+for building standalone, launchable `Datasheet` applications and
 standalone applications built as datasheets.
 
 ## Scripts

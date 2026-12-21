@@ -12,10 +12,10 @@ Three governing principles shape the design:
 
 ```bash
 # 1. Build (skipping tests for fastest first launch)
-mvn -pl engine -am package -DskipTests
+mvn -pl datasheet -am package -DskipTests
 
 # 2. Launch locally (binds 127.0.0.1:8080 and opens the Grid UI)
-java -jar engine/target/datasheet-engine-<version>-all.jar
+java -jar datasheet/target/datasheet-<version>-all.jar
 ```
 
 Run headless without opening a browser using `--noopen --daemon`. Set `DATASHEET_HOST=0.0.0.0` to accept remote connections, and enable `DATASHEET_AUTH_ENABLED=true` whenever exposing a Cell beyond localhost.
@@ -26,9 +26,9 @@ Run headless without opening a browser using `--noopen --daemon`. Set `DATASHEET
 | --- | --- |
 | **Cell** | An autonomous instance of The Datasheet—identical whether running locally on a laptop or on a shared server. |
 | **Datasheet** | A persisted workspace directory (`<dataDir>/datasheets/<id>/manifest.json` or a mounted external directory) bundling datasources, Views, Forms, Applications, Reports, `code/`, hooks, lookups, endpoints, and migrations. |
-| **Cell Engine** | The Java / Vert.x host server (`engine` / `datasheet-engine`, versioned via `EngineVersion`) managing providers, migrations, execution, routing, security, transactions, and the Web/MCP APIs. |
+| **Cell Engine** | The Java / Vert.x host server (`datasheet` / `org.reldb.datasheet`, versioned via `EngineVersion`) managing providers, migrations, execution, routing, security, transactions, and the Web/MCP APIs. |
 | **Cell API** | The uniform HTTP/WebSocket/SSE surface exposed by every Cell (`/api/v1/*`, `/endpoints/*`, `/apps/<appId>`, `/mcp`, and `/api/v1/version`). |
-| **Cell SDK** | The minimal contract library (`sdk` / `org.reldb.datasheet.cell.sdk`, versioned via `SdkVersion`) defining plugin SPIs, DTOs, `CellUri`, SemVer helpers, and the `CellContext` membrane. |
+| **Cell SDK** | The minimal contract library (`sdk` / `org.reldb.datasheet.sdk`, versioned via `SdkVersion`) defining plugin SPIs, DTOs, `CellUri`, SemVer helpers, and the `CellContext` membrane. |
 | **Cell Logic** | Version-controlled hooks, dynamic lookups, custom column types, programmatic datasources, form code-behind, and REST endpoint handlers running in Java, Python, or Node.js. |
 | **Cell URI** | Location-transparent addressing using `ds://<cell-id>/<resource>` across workspaces, tables, SQL sessions, ERDs, Views, Forms, Applications, Reports, Types, `ds://` feeds, endpoints, and Git files. |
 | **Summary Report** | A multi-band analytical report (`ReportDefinition`, `ds://<cell-id>/reports/<id>`) with headers, footers, multi-level breakpoints, KPI bars, narrative sections, 22 2D/3D chart types, and PDF/DOCX/DOC/HTML/JSON export. |
@@ -54,12 +54,12 @@ Datasheet/
 ├── worker-python/   # Zero-dependency Python worker (ds-runtime-python + Dockerfile)
 ├── worker-js/       # Zero-dependency Node.js worker (ds-runtime-js + Dockerfile)
 ├── deploy/          # Multi-arch distribution builders, fetchJDKs.sh, updateVersion.sh, native launchers
-└── engine/          # Vert.x Cell Engine, 11 GridDataProviders, Code Workbench, ERD, Forms/Apps/Reports, MCP & Web UI
+└── datasheet/       # Vert.x Cell Engine, 11 GridDataProviders, Code Workbench, ERD, Forms/Apps/Reports, MCP & Web UI
 ```
 
 ### Module Guides
 
-- [engine/README.md](engine/README.md) — Core Vert.x Cell Engine, packages, and web frontend.
+- [datasheet/README.md](datasheet/README.md) — Core Vert.x Cell Engine, packages, and web frontend.
 - [sdk/README.md](sdk/README.md) — Plugin contract library, `CellContext`, and SemVer helpers.
 - [worker/README.md](worker/README.md) — Isolated JVM worker (`ds-runtime-jvm`).
 - [worker-python/README.md](worker-python/README.md) — Python worker (`ds-runtime-python`).
@@ -89,7 +89,7 @@ It also runs headless Chromium UI suites via **Playwright for Java**, including 
 On a fresh machine where Playwright browsers are not yet cached, install headless Chromium once:
 
 ```bash
-mvn -pl engine test-compile exec:java \
+mvn -pl datasheet test-compile exec:java \
   -Dexec.classpathScope=test \
   -Dexec.mainClass=com.microsoft.playwright.CLI \
   -Dexec.args="install chromium"
@@ -98,7 +98,7 @@ mvn -pl engine test-compile exec:java \
 To run only the main browser UI suite:
 
 ```bash
-mvn -pl engine test -Dtest=WebUiPlaywrightTest
+mvn -pl datasheet test -Dtest=WebUiPlaywrightTest
 ```
 
 ## Run Locally
@@ -106,10 +106,10 @@ mvn -pl engine test -Dtest=WebUiPlaywrightTest
 Start a local Cell Engine (auto-seeding demo resources when `--data-dir` is empty):
 
 ```bash
-java -jar engine/target/datasheet-engine-<version>-all.jar
+java -jar datasheet/target/datasheet-<version>-all.jar
 ```
 
-By default, `CellEngineMain`:
+By default, `Datasheet`:
 
 - Shows a native splash screen and early startup progress page (`EarlyStartupHttpHost`, disabled via `--no-splash` or `DATASHEET_SPLASH=false`).
 - Opens **http://localhost:8080/** (or the configured host/port) in your default browser once listening (disable via `--noopen` or `DATASHEET_OPEN_BROWSER=false`).
@@ -320,7 +320,7 @@ Every Cell Engine includes a built-in **Model Context Protocol (MCP)** server en
 - **Local Stdio (`--mcp-stdio`):** Runs JSON-RPC 2.0 over `stdin`/`stdout` with logs routed strictly to `stderr`:
 
 ```bash
-java -jar engine/target/datasheet-engine-<version>-all.jar --mcp-stdio
+java -jar datasheet/target/datasheet-<version>-all.jar --mcp-stdio
 ```
 
 #### Example Client Configurations
@@ -334,7 +334,7 @@ java -jar engine/target/datasheet-engine-<version>-all.jar --mcp-stdio
       "command": "java",
       "args": [
         "-jar",
-        "/absolute/path/to/engine/target/datasheet-engine-<version>-all.jar",
+        "/absolute/path/to/datasheet/target/datasheet-<version>-all.jar",
         "--mcp-stdio"
       ],
       "env": {
@@ -395,7 +395,7 @@ node worker-js/worker.js
 DATASHEET_WORKER_URL=http://localhost:9090 \
 DATASHEET_PYTHON_WORKER_URL=http://localhost:9091 \
 DATASHEET_JS_WORKER_URL=http://localhost:9092 \
-  java -jar engine/target/datasheet-engine-<version>-all.jar --noopen --daemon
+  java -jar datasheet/target/datasheet-<version>-all.jar --noopen --daemon
 ```
 
 ## Configuration (Environment Variables)
@@ -518,12 +518,12 @@ All executable datasheet code (hooks, `endpoints.json`, endpoint handlers, progr
   - **`worker`:** JDK `HttpServer` + Virtual Threads fat JAR (`cell-worker.jar`) with commit-scoped `URLClassLoader` isolation (`PluginJarLoader`).
   - **`worker-python`:** Zero-dependency Python `ThreadingHTTPServer` (`worker.py`, `cell_context.py`) using `importlib` commit isolation and `contextvars` context proxies.
   - **`worker-js`:** Zero-dependency Node.js `http` server (`worker.js`, `cell-context.js`) using isolated module loading and `AsyncLocalStorage` context proxies.
-- **`engine` (`datasheet-engine`):** Stateful host owning `EngineVersion`, Vert.x routing, the 11 `GridDataProvider`s, service subsystems, SLF4J/Logback logging (`log4j-to-slf4j`, `jcl-over-slf4j`, `openhtmltopdf-slf4j`), and the modular ES web frontend. `CompositeLogicExecutor` dispatches across `InProcessLogicExecutor` (`ServiceLoader` + commit-pinned `URLClassLoader`s), `ContainerLogicExecutor`, and round-robin `WorkerPoolRegistry` pools, while `GitArtifactService` caches immutable commit artifacts (`javax.tools.ToolProvider` `.java` compilation with generated `META-INF/services`, prebuilt `.jar`, or `.py`/`.js` scripts). `LocalWorkerManager` lazily spawns loopback-only Python/Node.js workers when no external worker pool is configured (outside `jvm-container` strict mode).
+- **`datasheet`:** Stateful host owning `EngineVersion`, Vert.x routing, the 11 `GridDataProvider`s, service subsystems, SLF4J/Logback logging (`log4j-to-slf4j`, `jcl-over-slf4j`, `openhtmltopdf-slf4j`), and the modular ES web frontend. `CompositeLogicExecutor` dispatches across `InProcessLogicExecutor` (`ServiceLoader` + commit-pinned `URLClassLoader`s), `ContainerLogicExecutor`, and round-robin `WorkerPoolRegistry` pools, while `GitArtifactService` caches immutable commit artifacts (`javax.tools.ToolProvider` `.java` compilation with generated `META-INF/services`, prebuilt `.jar`, or `.py`/`.js` scripts). `LocalWorkerManager` lazily spawns loopback-only Python/Node.js workers when no external worker pool is configured (outside `jvm-container` strict mode).
 
 ### Runtime Internals & Subsystems
 
 - **Request & Guarded Mutation Flow:** `CellRouter` (18 `RouteModule`s, CORS/security headers) → `IamService` / `JwtVerifier` (offline `HS*`/`RS*`/`ES*` JWT & RBAC; `HealthAndSessionRoutes` stays public; `ApplicationAndPwaRoutes.enforceStandaloneMode` returns `403` in `--app` mode) → `GuardedMutationService` (permission check → `HookRegistry` triggers via `LogicExecutor` → reject with `422` or commit through `GridDataProvider` → broadcast via `GridEventBus`).
-- **Startup & Shutdown Lifecycle:** `CellEngineMain` launches `EarlyStartupHttpHost` + `DesktopSplashController` to serve live SSE startup progress (returning `503` on API/MCP routes) before atomically swapping to `CellRouter` via `handoffTo()`. `FrontendSessionTracker` shuts the engine down when browser sessions close unless `--daemon` is active.
+- **Startup & Shutdown Lifecycle:** `Datasheet` launches `EarlyStartupHttpHost` + `DesktopSplashController` to serve live SSE startup progress (returning `503` on API/MCP routes) before atomically swapping to `CellRouter` via `handoffTo()`. `FrontendSessionTracker` shuts the engine down when browser sessions close unless `--daemon` is active.
 
 | Subsystem | Key Classes / Modules | Core Mechanism |
 | --- | --- | --- |
@@ -535,7 +535,7 @@ All executable datasheet code (hooks, `endpoints.json`, endpoint handlers, progr
 | **Forms, Apps & Reports** | `FormService`, `SubformQueryService`, `FormViewWriteService`, `EndpointFormGenerator`, `ApplicationService`, `PwaSupport`, `ApplicationPackageService`, `ReportExecutionEngine`, `ReportExportService` | Grid forms, zero-eval subform predicates (`FormPredicateEvaluator` / `form-expr.js`), View write-back, endpoint-calling forms, PWA/icon/bundle packaging, and 2D/3D report IR exported to HTML/PDF/DOCX/DOC/JSON. |
 | **Datasource Renaming** | `DatasheetManager`, `DatasourceRenameSupport` | Atomic cascading renames across all 7 datasource kinds with transitive rename history returning HTTP `410 Gone`. |
 | **MCP Server** | `McpServerService`, `McpHttpTransport`, `McpStdioTransport`, `McpToolRegistry` | Transport-agnostic JSON-RPC 2.0 over HTTP/SSE/stdio; 50 tools across 9 `McpToolModule`s, `McpResourceProvider`, and `McpPromptProvider`. |
-| **Modular Web Frontend** | `webroot/{shared,app,forms}/*`, `theme-init.js`, `txt-editor-tools.js` | Native ES modules, bundled CodeMirror (`engine/tools/codemirror-bundle/`), Light/Dark theming, and inline workspace panels. |
+| **Modular Web Frontend** | `webroot/{shared,app,forms}/*`, `theme-init.js`, `txt-editor-tools.js` | Native ES modules, bundled CodeMirror (`datasheet/tools/codemirror-bundle/`), Light/Dark theming, and inline workspace panels. |
 
 ## Future Roadmap
 

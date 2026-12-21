@@ -126,7 +126,7 @@ Options:
   --icon-ico <path>       Custom Windows .ico icon file
   --splash-png <path>     Custom splash screen PNG (auto-uses sibling @2x PNG if present)
   --jvm-opts <opts>       Additional JVM options to include in .ini files
-  --app-args <args>       Additional CellEngineMain CLI arguments
+  --app-args <args>       Additional Datasheet CLI arguments
   --product-dir <path>    Output directory (default: deploy/product)
   --openjdks-dir <path>   Directory with <os>-<arch>/ JDKs for cross-platform jlink
                           (populate with ./fetchJDKs.sh; default: ~/Documents/OpenJDKs)
@@ -884,12 +884,12 @@ if [ "$SKIP_BUILD" != "true" ]; then
     if [ "$WITH_TESTS" = "true" ]; then
         JAVA_HOME="$HOST_JDK" PATH="$HOST_JDK/bin:$PATH" mvn clean install
     else
-        JAVA_HOME="$HOST_JDK" PATH="$HOST_JDK/bin:$PATH" mvn -pl engine -am clean package -DskipTests
+        JAVA_HOME="$HOST_JDK" PATH="$HOST_JDK/bin:$PATH" mvn -pl datasheet -am clean package -DskipTests
     fi
     popd
 fi
 
-ENGINE_JAR="$REPO_ROOT/engine/target/datasheet-engine-${POM_VERSION}-all.jar"
+ENGINE_JAR="$REPO_ROOT/datasheet/target/datasheet-${POM_VERSION}-all.jar"
 if [ ! -f "$ENGINE_JAR" ]; then
     echo "Error: Engine shaded JAR not found at $ENGINE_JAR" >&2
     exit 1
@@ -908,7 +908,7 @@ if [ -z "$SPLASH_PNG" ]; then
         SPLASH_GEN_ARGS+=(--app-id "$APP_ID")
     fi
     "$HOST_JDK/bin/java" -Djava.awt.headless=true -cp "$ENGINE_JAR" \
-        org.reldb.datasheet.cell.engine.app.SplashSupport "${SPLASH_GEN_ARGS[@]}"
+        org.reldb.datasheet.app.SplashSupport "${SPLASH_GEN_ARGS[@]}"
     if [ -f "$TEMP_SPLASH_DIR/splash.png" ]; then
         SPLASH_PNG="$TEMP_SPLASH_DIR/splash.png"
     fi
@@ -986,15 +986,15 @@ populate_lib_dir() {
 
     case "$platform" in
         linux)
-            printf 'jre/bin/java%s --enable-native-access=ALL-UNNAMED -Ddatasheet.packaged=true -Ddatasheet.app.name="%s"%s%s%s -cp "lib/*" org.reldb.datasheet.cell.engine.CellEngineMain%s\n' \
+            printf 'jre/bin/java%s --enable-native-access=ALL-UNNAMED -Ddatasheet.packaged=true -Ddatasheet.app.name="%s"%s%s%s -cp "lib/*" org.reldb.datasheet.Datasheet%s\n' \
                 "$splash_opt_unix" "$APP_NAME" "$seed_props" "$app_props" "$extra_jvm" "$extra_args" > "$lib_dir/$ini_name"
             ;;
         macos)
-            printf 'jre/bin/java%s --enable-native-access=ALL-UNNAMED -Ddatasheet.packaged=true -Ddatasheet.app.name="%s" -Dapple.awt.UIElement=false -Xdock:name="%s" -Xdock:icon=../Resources/DatasheetAppIcon.icns%s%s%s -cp "lib/*" org.reldb.datasheet.cell.engine.CellEngineMain%s\n' \
+            printf 'jre/bin/java%s --enable-native-access=ALL-UNNAMED -Ddatasheet.packaged=true -Ddatasheet.app.name="%s" -Dapple.awt.UIElement=false -Xdock:name="%s" -Xdock:icon=../Resources/DatasheetAppIcon.icns%s%s%s -cp "lib/*" org.reldb.datasheet.Datasheet%s\n' \
                 "$splash_opt_unix" "$APP_NAME" "$APP_NAME" "$seed_props" "$app_props" "$extra_jvm" "$extra_args" > "$lib_dir/$ini_name"
             ;;
         windows)
-            printf 'jre\\bin\\java%s --enable-native-access=ALL-UNNAMED -Ddatasheet.packaged=true -Ddatasheet.app.name="%s" -Dfile.encoding=UTF-8%s%s%s -cp "lib\\*" org.reldb.datasheet.cell.engine.CellEngineMain%s' \
+            printf 'jre\\bin\\java%s --enable-native-access=ALL-UNNAMED -Ddatasheet.packaged=true -Ddatasheet.app.name="%s" -Dfile.encoding=UTF-8%s%s%s -cp "lib\\*" org.reldb.datasheet.Datasheet%s' \
                 "$splash_opt_win" "$APP_NAME" "$seed_props" "$app_props" "$extra_jvm" "$extra_args" > "$lib_dir/$ini_name"
             ;;
     esac
@@ -1056,7 +1056,7 @@ EOF
             if [ -n "$JVM_OPTS" ]; then
                 printf ' %s' "$JVM_OPTS"
             fi
-            printf ' -cp "lib/*" org.reldb.datasheet.cell.engine.CellEngineMain'
+            printf ' -cp "lib/*" org.reldb.datasheet.Datasheet'
             if [ -n "$APP_ARGS" ]; then
                 printf ' %s' "$APP_ARGS"
             fi
@@ -1180,7 +1180,7 @@ EOF
             if [ -n "$JVM_OPTS" ]; then
                 printf ' %s' "$JVM_OPTS"
             fi
-            printf ' -cp "lib/*" org.reldb.datasheet.cell.engine.CellEngineMain'
+            printf ' -cp "lib/*" org.reldb.datasheet.Datasheet'
             if [ -n "$APP_ARGS" ]; then
                 printf ' %s' "$APP_ARGS"
             fi
@@ -1350,7 +1350,7 @@ package_server_unix() {
         python3 - "$server_args" "$stage/"*.sh <<'PY'
 import sys
 extra = sys.argv[1]
-needle = "org.reldb.datasheet.cell.engine.CellEngineMain"
+needle = "org.reldb.datasheet.Datasheet"
 for path in sys.argv[2:]:
     with open(path, "r", encoding="utf-8") as f:
         text = f.read()
@@ -1390,7 +1390,7 @@ package_server_windows() {
         python3 - "$win_server_args" "$stage/"*.cmd <<'PY'
 import sys
 extra = sys.argv[1]
-needle = "org.reldb.datasheet.cell.engine.CellEngineMain"
+needle = "org.reldb.datasheet.Datasheet"
 for path in sys.argv[2:]:
     with open(path, "r", encoding="utf-8") as f:
         text = f.read()

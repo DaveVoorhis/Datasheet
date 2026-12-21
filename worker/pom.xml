@@ -54,7 +54,7 @@
                             <shadedClassifierName>all</shadedClassifierName>
                             <transformers>
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
-                                    <mainClass>org.reldb.datasheet.cell.worker.CellWorkerMain</mainClass>
+                                    <mainClass>org.reldb.datasheet.worker.CellWorkerMain</mainClass>
                                     <manifestEntries>
                                         <Enable-Native-Access>ALL-UNNAMED</Enable-Native-Access>
                                         <Implementation-Title>${project.name}</Implementation-Title>

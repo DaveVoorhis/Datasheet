@@ -25,7 +25,7 @@
     <modules>
         <module>sdk</module>
         <module>worker</module>
-        <module>engine</module>
+        <module>datasheet</module>
     </modules>
 
     <properties>

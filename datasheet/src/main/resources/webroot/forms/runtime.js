@@ -1,5 +1,6 @@
 import {
-    interpolateFormTemplate
+    interpolateFormTemplate,
+    formatDisplayValue
 } from "../form-expr.js";
 import { extractTabularResponseRows } from "../shared/endpoint-form-utils.js";
 import {
@@ -10,8 +11,215 @@ import {
     generateUuidV4,
     normalizeComparableValue,
     isViewDatasource,
-    buildViewParamsQueryString
+    buildViewParamsQueryString,
+    getBadgeColorVariant
 } from "./helpers.js";
+
+const ACTION_RESULT_ACRONYMS = new Map([
+    ["sku", "SKU"],
+    ["id", "ID"],
+    ["usd", "USD"],
+    ["eur", "EUR"],
+    ["gbp", "GBP"],
+    ["jpy", "JPY"],
+    ["fx", "FX"],
+    ["url", "URL"],
+    ["uri", "URI"],
+    ["http", "HTTP"],
+    ["api", "API"],
+    ["uuid", "UUID"],
+    ["etag", "ETag"]
+]);
+
+function humanizeActionResultKey(key) {
+    const raw = String(key ?? "").trim();
+    if (!raw) return "";
+    const spaced = raw
+        .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+        .replace(/[_-]+/g, " ")
+        .trim();
+    return spaced.split(/\s+/).map(part => {
+        const lower = part.toLowerCase();
+        if (ACTION_RESULT_ACRONYMS.has(lower)) {
+            return ACTION_RESULT_ACRONYMS.get(lower);
+        }
+        return part.charAt(0).toUpperCase() + part.slice(1);
+    }).join(" ");
+}
+
+function formatPercentValue(num, scale = true) {
+    if (!Number.isFinite(num)) return String(num);
+    const pct = (scale && Math.abs(num) <= 1) ? num * 100 : num;
+    return `${Number(pct.toFixed(2))}%`;
+}
+
+function lookupActionPayloadValue(payload, path) {
+    if (!payload || typeof payload !== "object" || !path) return { found: false, value: undefined };
+    const parts = String(path).split(".");
+    let cur = payload;
+    for (const part of parts) {
+        if (cur == null || typeof cur !== "object" || !Object.prototype.hasOwnProperty.call(cur, part)) {
+            return { found: false, value: undefined };
+        }
+        cur = cur[part];
+    }
+    return { found: true, value: cur };
+}
+
+function formatActionResultFieldHtml(key, value, spec = null) {
+    if (value === null || value === undefined || value === "") {
+        return `<span class="form-action-kv-empty">—</span>`;
+    }
+    const keyStr = String(key || "");
+    const keyLower = keyStr.toLowerCase();
+    if (typeof value === "boolean") {
+        const trueLabel = spec?.trueLabel || (keyLower === "instock" ? "In Stock" : "Yes");
+        const falseLabel = spec?.falseLabel || (keyLower === "instock" ? "Out of Stock" : "No");
+        return `<span class="form-widget-badge ${value ? "is-green" : "is-red"}">${escapeHtmlLocal(value ? trueLabel : falseLabel)}</span>`;
+    }
+    const fmt = spec?.format ? String(spec.format).toLowerCase() : "";
+    if (fmt === "currency") {
+        return escapeHtmlLocal(formatDisplayValue(value, { format: "currency", currencySymbol: spec?.currencySymbol || "$" }));
+    }
+    if (fmt === "percent") {
+        const n = Number(value);
+        return escapeHtmlLocal(Number.isFinite(n) ? formatPercentValue(n, spec?.scale !== false) : String(value));
+    }
+    if (fmt === "integer") {
+        const n = Number(value);
+        return escapeHtmlLocal(Number.isFinite(n) ? Math.round(n).toLocaleString() : String(value));
+    }
+    if (fmt === "number") {
+        const n = Number(value);
+        return escapeHtmlLocal(Number.isFinite(n) ? n.toLocaleString() : String(value));
+    }
+    if (fmt === "badge") {
+        const variant = getBadgeColorVariant(value, spec?.colorMap || null);
+        return `<span class="form-widget-badge is-${escapeHtmlLocal(variant)}">${escapeHtmlLocal(String(value))}</span>`;
+    }
+    if (fmt === "date" || fmt === "datetime") {
+        return escapeHtmlLocal(formatDisplayValue(value, { format: fmt }));
+    }
+    if (typeof value === "number" && Number.isFinite(value)) {
+        if (/^(discount|discount_?rate|.*_?rate|.*_?pct|.*_?percent)$/i.test(keyStr) && value >= 0 && value <= 1) {
+            return escapeHtmlLocal(formatPercentValue(value, true));
+        }
+        if (/(price|subtotal|total|amount|cost|spend|spent|allocated|budget|revenue|balance|_usd)$/i.test(keyStr)
+                && !/(count|qty|quantity|stock|units|days|ms|id)$/i.test(keyStr)) {
+            return escapeHtmlLocal(formatDisplayValue(value, { format: "currency" }));
+        }
+        return escapeHtmlLocal(value.toLocaleString());
+    }
+    if (typeof value === "string" && keyLower === "status" && value.length <= 24) {
+        const variant = getBadgeColorVariant(value, null);
+        return `<span class="form-widget-badge is-${escapeHtmlLocal(variant)}">${escapeHtmlLocal(value)}</span>`;
+    }
+    return escapeHtmlLocal(String(value));
+}
+
+function renderActionResultObjectSection(entries, highlightKeys = new Set()) {
+    if (entries.length === 0) return "";
+    const cards = entries.map(([k, v, spec]) => {
+        const label = spec?.label || humanizeActionResultKey(k);
+        const isHighlight = Boolean(spec?.highlight || highlightKeys.has(String(k).toLowerCase()));
+        const valHtml = formatActionResultFieldHtml(k, v, spec);
+        return `
+            <div class="form-action-kv-card${isHighlight ? " is-highlight" : ""}">
+                <span class="form-action-kv-label">${escapeHtmlLocal(label)}</span>
+                <span class="form-action-kv-value">${valHtml}</span>
+            </div>
+        `;
+    }).join("");
+    return `<div class="form-action-kv-grid">${cards}</div>`;
+}
+
+function renderNestedActionArrayHtml(arr) {
+    if (!Array.isArray(arr) || arr.length === 0) {
+        return `<span class="form-action-kv-empty">—</span>`;
+    }
+    const allObjects = arr.every(item => item && typeof item === "object" && !Array.isArray(item));
+    if (!allObjects) {
+        return `<div class="form-action-kv-chips">${arr.map(item => `<span class="table-chip">${escapeHtmlLocal(item == null ? "" : (typeof item === "object" ? JSON.stringify(item) : String(item)))}</span>`).join("")}</div>`;
+    }
+    const colSet = new Set();
+    for (const row of arr) {
+        for (const k of Object.keys(row)) colSet.add(k);
+    }
+    const cols = Array.from(colSet);
+    const thead = `<thead><tr>${cols.map(c => `<th>${escapeHtmlLocal(humanizeActionResultKey(c))}</th>`).join("")}</tr></thead>`;
+    const tbody = `<tbody>${arr.map(row => `<tr>${cols.map(c => `<td>${formatActionResultFieldHtml(c, row[c])}</td>`).join("")}</tr>`).join("")}</tbody>`;
+    return `<div class="update-result-table-wrap"><table class="try-resp-grid">${thead}${tbody}</table></div>`;
+}
+
+function buildObjectActionSummaryHtml(payload, resultFields = null) {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+        return "";
+    }
+    if (Array.isArray(resultFields) && resultFields.length > 0) {
+        const entries = [];
+        for (const spec of resultFields) {
+            if (!spec || spec.hide || !spec.key) continue;
+            const found = lookupActionPayloadValue(payload, spec.key);
+            if (found.found) {
+                entries.push([spec.key, found.value, spec]);
+            }
+        }
+        if (entries.length > 0) {
+            return renderActionResultObjectSection(entries);
+        }
+    }
+
+    const scalars = [];
+    const nestedObjects = [];
+    const nestedArrays = [];
+    const lowerKeys = new Set(Object.keys(payload).map(k => k.toLowerCase()));
+    const hasPricingContext = lowerKeys.has("unitprice") || lowerKeys.has("unit_price") || lowerKeys.has("subtotal");
+    const highlightKeys = new Set();
+    if (hasPricingContext) {
+        highlightKeys.add("total");
+        highlightKeys.add("nettotal");
+        highlightKeys.add("net_total");
+        highlightKeys.add("estimatedtotal");
+        highlightKeys.add("estimated_total");
+    }
+
+    for (const [k, v] of Object.entries(payload)) {
+        if (Array.isArray(v)) {
+            nestedArrays.push([k, v]);
+        } else if (v && typeof v === "object") {
+            nestedObjects.push([k, v]);
+        } else {
+            scalars.push([k, v, null]);
+        }
+    }
+
+    const parts = [];
+    if (scalars.length > 0) {
+        parts.push(renderActionResultObjectSection(scalars, highlightKeys));
+    }
+    for (const [k, obj] of nestedObjects) {
+        const inner = Object.entries(obj).map(([ik, iv]) => [
+            ik,
+            (iv && typeof iv === "object") ? JSON.stringify(iv) : iv,
+            null
+        ]);
+        parts.push(`
+            <div class="form-action-kv-section">
+                <div class="form-action-kv-section-title">${escapeHtmlLocal(humanizeActionResultKey(k))}</div>
+                ${renderActionResultObjectSection(inner)}
+            </div>
+        `);
+    }
+    for (const [k, arr] of nestedArrays) {
+        parts.push(`
+            <div class="form-action-kv-section">
+                <div class="form-action-kv-section-title">${escapeHtmlLocal(humanizeActionResultKey(k))}</div>
+                ${renderNestedActionArrayHtml(arr)}
+            </div>
+        `);
+    }
+    return parts.join("");
+}
 
 /**
  * @typedef {import('../forms-ui.js').FormsController} FormsController
@@ -229,6 +437,7 @@ export class FormRuntime {
     }
 
     async loadBoundDatasourceRecords(form, { append = false } = {}) {
+        const startForm = this.ctrl.runtimeState.form;
         const paths = resolveDatasourceApiPaths(form.datasourceId, form.tableName);
         if (!paths) return;
 
@@ -281,6 +490,7 @@ export class FormRuntime {
         }
 
         const [, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
+        if (this.ctrl.runtimeState.form !== startForm) return;
         if (rowsRes.ok && Array.isArray(rowsRes.data?.rows)) {
             if (!this.ctrl.runtimeState.schema && rowsRes.data?.schema) {
                 this.ctrl.runtimeState.schema = rowsRes.data.schema;
@@ -604,6 +814,9 @@ export class FormRuntime {
                 }
             }
             await this.loadBoundDatasourceRecords(form);
+            if (this.ctrl.runtimeState.form !== form) {
+                return;
+            }
             if (!wasNew && this.ctrl.runtimeState.rows.length > 0) {
                 this.setRuntimeRecord(form, Math.min(prevIdx, this.ctrl.runtimeState.rows.length - 1), { isNew: false });
                 for (const [k, v] of Object.entries(preservedUnbound)) {
@@ -858,22 +1071,35 @@ export class FormRuntime {
             return;
         }
 
+        const isPlainObject = Boolean(out.payload && typeof out.payload === "object" && !Array.isArray(out.payload));
         const tabular = extractTabularResponseRows(out.payload);
+        const summaryHtml = isPlainObject ? buildObjectActionSummaryHtml(out.payload, out.resultFields) : "";
+        const hasSummary = Boolean(isPlainObject && summaryHtml);
+        const defaultMode = hasSummary ? "summary" : (tabular ? "table" : "json");
+        const headerTitle = out.displayTitle || out.title || "Action Result";
+        const showEndpointSub = Boolean(out.displayTitle && out.title && out.displayTitle !== out.title);
         const statusHtml = out.statusCode != null
             ? `<span class="status-badge ${out.ok === false ? "err" : "ok"}">HTTP ${escapeHtmlLocal(String(out.statusCode))}</span>`
             : "";
         const etagHtml = out.etag
             ? `<span class="status-badge etag-badge" title="Response ETag header">ETag ${escapeHtmlLocal(String(out.etag))}</span>`
             : "";
-        const toggleHtml = tabular
-            ? `<div class="mode-toggle form-action-result-toggle" role="group" aria-label="Result view mode">
-                    <button type="button" class="mode-btn active" id="form-action-result-json-btn">JSON</button>
-                    <button type="button" class="mode-btn" id="form-action-result-table-btn">Table</button>
-               </div>`
+        const toggleButtons = [];
+        if (hasSummary) {
+            toggleButtons.push(`<button type="button" class="mode-btn${defaultMode === "summary" ? " active" : ""}" id="form-action-result-summary-btn">Summary</button>`);
+        }
+        if (tabular) {
+            toggleButtons.push(`<button type="button" class="mode-btn${defaultMode === "table" ? " active" : ""}" id="form-action-result-table-btn">Table</button>`);
+        }
+        if (hasSummary || tabular) {
+            toggleButtons.push(`<button type="button" class="mode-btn${defaultMode === "json" ? " active" : ""}" id="form-action-result-json-btn">JSON</button>`);
+        }
+        const toggleHtml = toggleButtons.length > 0
+            ? `<div class="mode-toggle form-action-result-toggle" role="group" aria-label="Result view mode">${toggleButtons.join("")}</div>`
             : "";
         el.innerHTML = `
-            <div class="subpanel-header-row" style="margin-bottom:6px; gap:8px;">
-                <span class="ds-section-label">${escapeHtmlLocal(out.title || "Action Result")}</span>
+            <div class="subpanel-header-row" style="margin-bottom:${showEndpointSub ? "2px" : "6px"}; gap:8px;">
+                <span class="ds-section-label">${escapeHtmlLocal(headerTitle)}</span>
                 <div class="form-grid-toolbar" style="gap:6px;">
                     ${toggleHtml}
                     ${etagHtml}
@@ -882,8 +1108,10 @@ export class FormRuntime {
                     <button type="button" class="btn-mini" id="form-action-result-close">Dismiss</button>
                 </div>
             </div>
-            <pre class="form-action-result-pre" id="form-action-result-pre">${escapeHtmlLocal(formattedJson)}</pre>
-            <div class="form-action-result-table hidden" id="form-action-result-table"></div>
+            ${showEndpointSub ? `<div class="form-action-result-endpoint form-hint">${escapeHtmlLocal(out.title)}</div>` : ""}
+            ${hasSummary ? `<div id="form-action-result-summary" class="form-action-result-summary${defaultMode === "summary" ? "" : " hidden"}">${summaryHtml}</div>` : ""}
+            <pre class="form-action-result-pre${defaultMode === "json" ? "" : " hidden"}" id="form-action-result-pre">${escapeHtmlLocal(formattedJson)}</pre>
+            <div class="form-action-result-table${defaultMode === "table" ? "" : " hidden"}" id="form-action-result-table"></div>
         `;
         document.getElementById("form-action-result-copy")?.addEventListener("click", async () => {
             try {
@@ -897,50 +1125,49 @@ export class FormRuntime {
             this.ctrl.runtimeState.actionOutput = null;
             this.renderActionResultDrawer();
         });
-        if (tabular) {
-            const jsonBtn = document.getElementById("form-action-result-json-btn");
-            const tableBtn = document.getElementById("form-action-result-table-btn");
-            const preEl = document.getElementById("form-action-result-pre");
-            const tableWrap = document.getElementById("form-action-result-table");
-            if (tableWrap) {
-                const table = document.createElement("table");
-                table.className = "try-resp-grid";
-                const thead = document.createElement("thead");
-                const hr = document.createElement("tr");
-                for (const col of tabular.columns) {
-                    const th = document.createElement("th");
-                    th.textContent = col;
-                    hr.appendChild(th);
-                }
-                thead.appendChild(hr);
-                table.appendChild(thead);
-                const tbody = document.createElement("tbody");
-                for (const row of tabular.rows) {
-                    const tr = document.createElement("tr");
-                    for (const col of tabular.columns) {
-                        const td = document.createElement("td");
-                        const val = row[col];
-                        td.textContent = val == null ? "" : (typeof val === "object" ? JSON.stringify(val) : String(val));
-                        tr.appendChild(td);
-                    }
-                    tbody.appendChild(tr);
-                }
-                table.appendChild(tbody);
-                tableWrap.appendChild(table);
+        const summaryBtn = document.getElementById("form-action-result-summary-btn");
+        const tableBtn = document.getElementById("form-action-result-table-btn");
+        const jsonBtn = document.getElementById("form-action-result-json-btn");
+        const summaryEl = document.getElementById("form-action-result-summary");
+        const preEl = document.getElementById("form-action-result-pre");
+        const tableWrap = document.getElementById("form-action-result-table");
+        if (tabular && tableWrap) {
+            const table = document.createElement("table");
+            table.className = "try-resp-grid";
+            const thead = document.createElement("thead");
+            const hr = document.createElement("tr");
+            for (const col of tabular.columns) {
+                const th = document.createElement("th");
+                th.textContent = col;
+                hr.appendChild(th);
             }
-            jsonBtn?.addEventListener("click", () => {
-                jsonBtn.classList.add("active");
-                tableBtn?.classList.remove("active");
-                preEl?.classList.remove("hidden");
-                tableWrap?.classList.add("hidden");
-            });
-            tableBtn?.addEventListener("click", () => {
-                tableBtn.classList.add("active");
-                jsonBtn?.classList.remove("active");
-                preEl?.classList.add("hidden");
-                tableWrap?.classList.remove("hidden");
-            });
+            thead.appendChild(hr);
+            table.appendChild(thead);
+            const tbody = document.createElement("tbody");
+            for (const row of tabular.rows) {
+                const tr = document.createElement("tr");
+                for (const col of tabular.columns) {
+                    const td = document.createElement("td");
+                    const val = row[col];
+                    td.textContent = val == null ? "" : (typeof val === "object" ? JSON.stringify(val) : String(val));
+                    tr.appendChild(td);
+                }
+                tbody.appendChild(tr);
+            }
+            table.appendChild(tbody);
+            tableWrap.appendChild(table);
         }
+        const setMode = (mode) => {
+            summaryBtn?.classList.toggle("active", mode === "summary");
+            tableBtn?.classList.toggle("active", mode === "table");
+            jsonBtn?.classList.toggle("active", mode === "json");
+            summaryEl?.classList.toggle("hidden", mode !== "summary");
+            tableWrap?.classList.toggle("hidden", mode !== "table");
+            preEl?.classList.toggle("hidden", mode !== "json");
+        };
+        summaryBtn?.addEventListener("click", () => setMode("summary"));
+        tableBtn?.addEventListener("click", () => setMode("table"));
+        jsonBtn?.addEventListener("click", () => setMode("json"));
     }
 
     navigateRecord(nextIndex) {

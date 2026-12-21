@@ -361,6 +361,12 @@ export class FormActions {
             return;
         }
         if (action === "CALL_ENDPOINT") {
+            const rawDisplayTitle = wProps.resultTitle
+                || (widget?.label ? String(widget.label).replace(/^Fetch\s+/i, "").trim() : "");
+            const displayTitle = rawDisplayTitle && rawDisplayTitle.toLowerCase() !== "action"
+                ? rawDisplayTitle
+                : null;
+            const resultFields = Array.isArray(wProps.resultFields) ? wProps.resultFields : null;
             if (wProps.endpointCall && typeof wProps.endpointCall === "object") {
                 const callCfg = wProps.endpointCall;
                 const method = String(callCfg.method || wProps.httpMethod || "GET").toUpperCase();
@@ -430,6 +436,8 @@ export class FormActions {
                     const title = `${method} rest:${restId}${built.resolvedPath}${built.queryString}`;
                     this.ctrl.runtimeState.actionOutput = {
                         title,
+                        displayTitle,
+                        resultFields,
                         statusCode: upstreamStatus,
                         etag: etagHeader,
                         ok,
@@ -475,6 +483,8 @@ export class FormActions {
                 const title = `${method} ${url}`;
                 this.ctrl.runtimeState.actionOutput = {
                     title,
+                    displayTitle,
+                    resultFields,
                     statusCode: res.status,
                     etag: hostedEtag,
                     ok: hostedOk,
@@ -545,6 +555,8 @@ export class FormActions {
             const rawEtag = res.etag || null;
             this.ctrl.runtimeState.actionOutput = {
                 title: `${method} ${url}`,
+                displayTitle,
+                resultFields,
                 statusCode: res.status,
                 etag: rawEtag,
                 ok: true,

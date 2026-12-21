@@ -7229,6 +7229,86 @@ td.cell-readonly-string {
     color: var(--text);
 }
 
+.form-action-result-endpoint {
+    font-size: 11px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--muted);
+    margin-bottom: 8px;
+}
+
+.form-action-result-summary {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.form-action-kv-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 8px;
+}
+
+.form-action-kv-card {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 9px 11px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg);
+    min-width: 0;
+}
+
+.form-action-kv-card.is-highlight {
+    border-color: rgba(var(--accent-rgb), 0.45);
+    background: rgba(var(--accent-rgb), 0.08);
+}
+
+.form-action-kv-label {
+    font-size: 11px;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.form-action-kv-value {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+.form-action-kv-card.is-highlight .form-action-kv-value {
+    font-size: 18px;
+    font-weight: 700;
+}
+
+.form-action-kv-empty {
+    color: var(--muted);
+    font-weight: 400;
+}
+
+.form-action-kv-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.form-action-kv-section-title {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.form-action-kv-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
 .form-grid-2 {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

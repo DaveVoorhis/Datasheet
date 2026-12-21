@@ -221,10 +221,21 @@ class DemoApplicationsEndToEndPlaywrightTest {
         }
         assertTrue(unexpectedDialogs.isEmpty(), "Unexpected confirm dialogs on Restock: " + unexpectedDialogs);
 
-        // Fetch Live Quote endpoint
+        // Fetch Live Quote endpoint (renders human-friendly Summary by default with JSON toggle)
         page.locator("#form-runtime-card-wrap button:has-text('Fetch Live Quote')").click();
         assertThat(page.locator("#form-action-result")).isVisible();
-        assertThat(page.locator("#form-action-result")).containsText("SKU-1002");
+        assertThat(page.locator("#form-action-result")).containsText("Live Inventory Quote");
+        assertThat(page.locator("#form-action-result-summary")).isVisible();
+        assertThat(page.locator("#form-action-result-pre")).not().isVisible();
+        assertThat(page.locator("#form-action-result-summary")).containsText("SKU-1002");
+        assertThat(page.locator("#form-action-result-summary")).containsText("$120.00");
+        assertThat(page.locator("#form-action-result-summary")).containsText("In Stock");
+        page.locator("#form-action-result-json-btn").click();
+        assertThat(page.locator("#form-action-result-pre")).isVisible();
+        assertThat(page.locator("#form-action-result-pre")).containsText("\"sku\": \"SKU-1002\"");
+        page.locator("#form-action-result-summary-btn").click();
+        assertThat(page.locator("#form-action-result-summary")).isVisible();
+        assertThat(page.locator("#form-action-result-pre")).not().isVisible();
 
         // 3. stock-search-view-form
         page.locator("#app-form-nav [data-app-form-id=\"stock-search-view-form\"]").click();
@@ -597,7 +608,19 @@ class DemoApplicationsEndToEndPlaywrightTest {
 
         page.locator("#form-runtime-card-wrap button:has-text('Fetch Server Quote')").click();
         assertThat(page.locator("#form-action-result")).isVisible();
-        assertThat(page.locator("#form-action-result")).containsText("SKU-1001");
+        assertThat(page.locator("#form-action-result")).containsText("Server Quote");
+        assertThat(page.locator("#form-action-result-summary")).isVisible();
+        assertThat(page.locator("#form-action-result-pre")).not().isVisible();
+        assertThat(page.locator("#form-action-result-summary")).containsText("SKU-1001");
+        assertThat(page.locator("#form-action-result-summary")).containsText("$405.00");
+        assertThat(page.locator("#form-action-result-summary")).containsText("10%");
+        assertThat(page.locator("#form-action-result-summary")).containsText("In Stock");
+        page.locator("#form-action-result-json-btn").click();
+        assertThat(page.locator("#form-action-result-pre")).isVisible();
+        assertThat(page.locator("#form-action-result-pre")).containsText("\"sku\": \"SKU-1001\"");
+        page.locator("#form-action-result-summary-btn").click();
+        assertThat(page.locator("#form-action-result-summary")).isVisible();
+        assertThat(page.locator("#form-action-result-pre")).not().isVisible();
 
         page.locator("#form-runtime-card-wrap button:has-text('Reset')").click();
         assertThat(page.locator("#form-runtime-card-wrap .form-grid-cell[data-row=\"2\"][data-col=\"0\"] .form-widget-computed")).hasText("$450.00");

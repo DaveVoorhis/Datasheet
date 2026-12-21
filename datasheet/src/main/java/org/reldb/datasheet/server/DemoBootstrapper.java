@@ -1262,7 +1262,10 @@ public final class DemoBootstrapper {
                                 "btnRestock")),
                         FormCell.widget(4, 2, withProps(
                                 FormWidget.button("Fetch Live Quote", "CALL_ENDPOINT"),
-                                Map.of("endpointPath", "/endpoints/quotes/{{sku}}")))),
+                                Map.of(
+                                        "endpointPath", "/endpoints/quotes/{{sku}}",
+                                        "resultTitle", "Live Inventory Quote",
+                                        "resultFields", quoteResultFields())))),
                 Map.of("recordLabelTemplate", "{{sku}} — {{name}}"),
                 Map.of(),
                 List.of(),
@@ -1394,7 +1397,10 @@ public final class DemoBootstrapper {
                                 Map.of("format", "currency"))),
                         FormCell.widget(3, 0, withProps(
                                 FormWidget.button("Fetch Server Quote", "CALL_ENDPOINT"),
-                                Map.of("endpointPath", "/endpoints/quotes/{{sku}}?qty={{qty}}&discount={{discount}}"))),
+                                Map.of(
+                                        "endpointPath", "/endpoints/quotes/{{sku}}?qty={{qty}}&discount={{discount}}",
+                                        "resultTitle", "Server Quote",
+                                        "resultFields", quoteResultFields()))),
                         FormCell.widget(3, 1, FormWidget.button("Reset", "RESET"))),
                 Map.of()));
 
@@ -1474,6 +1480,19 @@ public final class DemoBootstrapper {
                                 null,
                                 null))),
                 Map.of()));
+    }
+
+    private static List<Map<String, Object>> quoteResultFields() {
+        return List.of(
+                Map.of("key", "sku", "label", "SKU"),
+                Map.of("key", "name", "label", "Item"),
+                Map.of("key", "unitPrice", "label", "Unit Price", "format", "currency"),
+                Map.of("key", "quantity", "label", "Quantity", "format", "integer"),
+                Map.of("key", "discountRate", "label", "Discount", "format", "percent"),
+                Map.of("key", "subtotal", "label", "Subtotal", "format", "currency"),
+                Map.of("key", "total", "label", "Quote Total", "format", "currency", "highlight", true),
+                Map.of("key", "inStock", "label", "Availability", "trueLabel", "In Stock", "falseLabel", "Out of Stock"),
+                Map.of("key", "availableStock", "label", "Available Stock", "format", "integer"));
     }
 
     /**

@@ -1009,8 +1009,38 @@ function renderEdgesIntoLayers(edgesLayer, labelsLayer) {
     }
 }
 
+const ERD_ROW_LEFT_PAD = 10;
+const ERD_BADGE_GAP = 5;
+
+function badgeWidth(text) {
+    return text.length * 6 + 8;
+}
+
+function columnBadgeGutter(col) {
+    let gutter = 0;
+    if (col.primaryKey && col.foreignKey) {
+        gutter += badgeWidth("PFK") + ERD_BADGE_GAP;
+    } else if (col.primaryKey) {
+        gutter += badgeWidth("PK") + ERD_BADGE_GAP;
+    } else if (col.foreignKey) {
+        gutter += badgeWidth("FK") + ERD_BADGE_GAP;
+    }
+    if (col.unique && !col.primaryKey) {
+        gutter += badgeWidth("UQ") + ERD_BADGE_GAP;
+    }
+    return gutter;
+}
+
+function entityBadgeGutter(cols) {
+    let maxGutter = 0;
+    for (const col of cols) {
+        maxGutter = Math.max(maxGutter, columnBadgeGutter(col));
+    }
+    return maxGutter;
+}
+
 function appendBadge(parent, x, y, text, bg, fg) {
-    const bw = text.length * 6 + 8;
+    const bw = badgeWidth(text);
     parent.appendChild(svgEl("rect", { x: x.toFixed(1), y: y.toFixed(1), width: bw.toFixed(1), height: 15, rx: 3, fill: bg }));
     const tEl = svgEl("text", {
         x: (x + bw / 2).toFixed(1),
@@ -1160,6 +1190,7 @@ export function renderCurrentErdDiagram({ preserveTransform = true } = {}) {
         if (isDetailed) {
             const rowTop = box.headerHeight + 5;
             const cols = entity.columns || [];
+            const nameX = ERD_ROW_LEFT_PAD + entityBadgeGutter(cols);
             for (let i = 0; i < cols.length; i++) {
                 const col = cols[i];
                 const ry = rowTop + i * box.rowHeight;
@@ -1173,24 +1204,26 @@ export function renderCurrentErdDiagram({ preserveTransform = true } = {}) {
                     }));
                 }
                 const textY = ry + box.rowHeight / 2 + 4;
-                let cursorX = 10;
+                let cursorX = ERD_ROW_LEFT_PAD;
                 if (col.primaryKey && col.foreignKey) {
-                    cursorX += appendBadge(inner, cursorX, ry + 4, "PFK", t.pfkBg, t.pfkFg) + 5;
+                    appendBadge(inner, cursorX, ry + 4, "PFK", t.pfkBg, t.pfkFg);
                 } else if (col.primaryKey) {
-                    cursorX += appendBadge(inner, cursorX, ry + 4, "PK", t.pkBg, t.pkFg) + 5;
-                } else if (col.foreignKey) {
-                    cursorX += appendBadge(inner, cursorX, ry + 4, "FK", t.fkBg, t.fkFg) + 5;
-                }
-                if (col.unique && !col.primaryKey) {
-                    cursorX += appendBadge(inner, cursorX, ry + 4, "UQ", t.uqBg, t.uqFg) + 5;
+                    appendBadge(inner, cursorX, ry + 4, "PK", t.pkBg, t.pkFg);
+                } else {
+                    if (col.foreignKey) {
+                        cursorX += appendBadge(inner, cursorX, ry + 4, "FK", t.fkBg, t.fkFg) + ERD_BADGE_GAP;
+                    }
+                    if (col.unique) {
+                        appendBadge(inner, cursorX, ry + 4, "UQ", t.uqBg, t.uqFg);
+                    }
                 }
 
                 const typeLabel = col.dataType || "";
                 const rightReserve = Math.min(box.width * 0.42, typeLabel.length * 6.2 + (!col.nullable ? 22 : 10));
-                const maxNameW = Math.max(40, (box.width - rightReserve - 10) - cursorX);
+                const maxNameW = Math.max(40, (box.width - rightReserve - 10) - nameX);
                 const colText = svgEl("text", {
                     "data-erd-attr": col.name,
-                    x: cursorX.toFixed(1),
+                    x: nameX.toFixed(1),
                     y: textY.toFixed(1),
                     "font-family": "-apple-system,BlinkMacSystemFont,Segoe UI,Arial,sans-serif",
                     "font-size": 11.5,

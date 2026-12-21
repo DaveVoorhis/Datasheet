@@ -28,6 +28,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.erd.ErdCanvasRenderer;
+import org.reldb.datasheet.erd.ErdLayoutEngine;
+import org.reldb.datasheet.erd.ErdMode;
+import org.reldb.datasheet.erd.ErdModel;
+import org.reldb.datasheet.erd.ErdSvgRenderer;
 import org.reldb.datasheet.iam.JwtVerifier;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
@@ -62,6 +67,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.reldb.datasheet.server.CellEngineServer;
 
@@ -585,6 +591,49 @@ class ErdIntegrationAndPlaywrightTest {
 
                 // 2. Detailed mode shows attributes; Overview mode hides all attributes
                 assertTrue(page.locator("#erd-svg [data-erd-attr]").count() > 20);
+                String alignmentCheckError = (String) page.evaluate("""
+                        () => {
+                            const svg = document.querySelector('#erd-svg');
+                            const entities = Array.from(svg.querySelectorAll('[data-erd-entity]'));
+                            if (entities.length === 0) return 'No entities rendered';
+                            for (const g of entities) {
+                                const name = g.getAttribute('data-erd-entity');
+                                const attrs = Array.from(g.querySelectorAll('[data-erd-attr]'));
+                                if (attrs.length === 0) return `Entity ${name} has no attributes`;
+                                const attrXs = attrs.map(a => parseFloat(a.getAttribute('x')));
+                                const firstAttrX = attrXs[0];
+                                for (const x of attrXs) {
+                                    if (Math.abs(x - firstAttrX) > 0.01) {
+                                        return `Entity ${name} misaligned attr x values: ${attrXs.join(', ')}`;
+                                    }
+                                }
+                                if (name === 'Orders' && Math.abs(firstAttrX - 35.0) > 0.01) {
+                                    return `Expected Orders attr x=35.0, got ${firstAttrX}`;
+                                }
+                                if (name === 'StockLevels' && Math.abs(firstAttrX - 41.0) > 0.01) {
+                                    return `Expected StockLevels attr x=41.0, got ${firstAttrX}`;
+                                }
+                                const screenXs = attrs.map(a => a.getBoundingClientRect().x);
+                                const firstScreenX = screenXs[0];
+                                for (const sx of screenXs) {
+                                    if (Math.abs(sx - firstScreenX) > 0.5) {
+                                        return `Entity ${name} misaligned screen x values: ${screenXs.join(', ')}`;
+                                    }
+                                }
+                                const badges = Array.from(g.querySelectorAll('rect'))
+                                    .filter(r => r.getAttribute('height') === '15');
+                                const minAttrLeft = Math.min(...attrs.map(a => a.getBoundingClientRect().left));
+                                for (const b of badges) {
+                                    const br = b.getBoundingClientRect();
+                                    if (br.right > minAttrLeft + 0.01) {
+                                        return `Entity ${name} badge overlaps attribute (badge.right=${br.right}, attr.left=${minAttrLeft})`;
+                                    }
+                                }
+                            }
+                            return null;
+                        }
+                        """);
+                assertNull(alignmentCheckError, "Playwright ERD attribute alignment failed: " + alignmentCheckError);
                 page.locator("#erd-mode-overview-btn").click();
                 assertEquals(6, page.locator("#erd-svg [data-erd-entity]").count());
                 assertEquals(0, page.locator("#erd-svg [data-erd-attr]").count());
@@ -671,6 +720,105 @@ class ErdIntegrationAndPlaywrightTest {
                 assertEquals(4, page.locator("#erd-svg [data-erd-entity]").count());
                 assertEquals(3, page.locator("#erd-svg [data-erd-rel]").count());
             }
+        }
+    }
+
+    @Test
+    void erdEntityAttributeNamesAlignHorizontally() throws Exception {
+        List<ErdModel.ErdEntity> entities = List.of(
+                new ErdModel.ErdEntity("PkEntity", "TABLE", List.of("id"), List.of(
+                        new ErdModel.ErdColumn("id", "INTEGER", "INTEGER", "LONG", true, false, true, false, true, null, null),
+                        new ErdModel.ErdColumn("label", "TEXT", "TEXT", "STRING", false, false, false, true, false, null, null)
+                )),
+                new ErdModel.ErdEntity("PfkEntity", "TABLE", List.of("parent_id"), List.of(
+                        new ErdModel.ErdColumn("parent_id", "INTEGER", "INTEGER", "LONG", true, true, true, false, false, null, null),
+                        new ErdModel.ErdColumn("note_with_a_long_unbadged_name", "TEXT", "TEXT", "STRING", false, false, false, true, false, null, null)
+                )),
+                new ErdModel.ErdEntity("FkUqEntity", "TABLE", List.of(), List.of(
+                        new ErdModel.ErdColumn("ref_id", "INTEGER", "INTEGER", "LONG", false, true, true, false, false, null, null),
+                        new ErdModel.ErdColumn("other_id", "INTEGER", "INTEGER", "LONG", false, true, false, true, false, null, null),
+                        new ErdModel.ErdColumn("code", "TEXT", "TEXT", "STRING", false, false, true, false, false, null, null),
+                        new ErdModel.ErdColumn("description", "TEXT", "TEXT", "STRING", false, false, false, true, false, null, null)
+                )),
+                new ErdModel.ErdEntity("UnbadgedView", "VIEW", List.of(), List.of(
+                        new ErdModel.ErdColumn("col_a", "TEXT", "TEXT", "STRING", false, false, false, true, false, null, null),
+                        new ErdModel.ErdColumn("col_b", "INTEGER", "INTEGER", "LONG", false, false, false, true, false, null, null)
+                ))
+        );
+        ErdModel.ErdLayout layout = ErdLayoutEngine.computeLayout(entities, List.of(), ErdMode.DETAILED, null);
+        ErdModel model = new ErdModel(
+                "align-test",
+                "SQLite",
+                false,
+                "2026-12-21T00:00:00Z",
+                entities,
+                List.of(),
+                layout,
+                ErdLayoutEngine.computeLayout(entities, List.of(), ErdMode.OVERVIEW, null),
+                new ErdModel.ErdStats(3, 1, 10, 2, 0));
+
+        String svg = ErdSvgRenderer.renderSvg(model, layout, ErdMode.DETAILED, false);
+        DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+        dbf.setNamespaceAware(true);
+        Document doc = dbf.newDocumentBuilder().parse(new ByteArrayInputStream(svg.getBytes(StandardCharsets.UTF_8)));
+
+        Map<String, Double> expectedOffsets = Map.of(
+                "UnbadgedView", 10.0,
+                "PkEntity", 35.0,
+                "PfkEntity", 41.0,
+                "FkUqEntity", 60.0
+        );
+        Map<String, ErdModel.EntityBox> boxesByName = new java.util.HashMap<>();
+        for (ErdModel.EntityBox box : layout.boxes()) {
+            boxesByName.put(box.entityName(), box);
+        }
+
+        NodeList entityGroups = doc.getElementsByTagNameNS("*", "g");
+        int checkedEntities = 0;
+        for (int i = 0; i < entityGroups.getLength(); i++) {
+            Element g = (Element) entityGroups.item(i);
+            String entityName = g.getAttribute("data-erd-entity");
+            if (entityName.isEmpty()) {
+                continue;
+            }
+            checkedEntities++;
+            ErdModel.EntityBox box = boxesByName.get(entityName);
+            assertNotNull(box, "Missing box for " + entityName);
+            double expectedX = box.x() + expectedOffsets.get(entityName);
+
+            NodeList texts = g.getElementsByTagNameNS("*", "text");
+            int attrCount = 0;
+            for (int t = 0; t < texts.getLength(); t++) {
+                Element textEl = (Element) texts.item(t);
+                if (!textEl.hasAttribute("data-erd-attr")) {
+                    continue;
+                }
+                attrCount++;
+                double attrX = Double.parseDouble(textEl.getAttribute("x"));
+                assertEquals(expectedX, attrX, 0.1,
+                        entityName + "." + textEl.getAttribute("data-erd-attr") + " x coordinate mismatch");
+            }
+            assertTrue(attrCount > 0, "Expected attribute elements for " + entityName);
+
+            NodeList rects = g.getElementsByTagNameNS("*", "rect");
+            for (int r = 0; r < rects.getLength(); r++) {
+                Element rectEl = (Element) rects.item(r);
+                double rh = Double.parseDouble(rectEl.getAttribute("height"));
+                double ry = Double.parseDouble(rectEl.getAttribute("y"));
+                if (Math.abs(rh - 15.0) < 0.01 && ry > box.y() + box.headerHeight()) {
+                    double rx = Double.parseDouble(rectEl.getAttribute("x"));
+                    double rw = Double.parseDouble(rectEl.getAttribute("width"));
+                    assertTrue(rx + rw <= expectedX - 4.5,
+                            entityName + " badge overlaps nameX (badgeRight=" + (rx + rw) + ", nameX=" + expectedX + ")");
+                }
+            }
+        }
+        assertEquals(entities.size(), checkedEntities, "Expected all entities checked in SVG DOM");
+
+        for (boolean dark : List.of(false, true)) {
+            ErdCanvasRenderer.RenderedImage png = ErdCanvasRenderer.renderPng(model, layout, ErdMode.DETAILED, dark);
+            assertTrue(png.pngBytes().length > 100, "Expected non-empty PNG bytes for dark=" + dark);
+            assertTrue(png.pixelWidth() > 0 && png.pixelHeight() > 0, "Expected positive PNG dimensions for dark=" + dark);
         }
     }
 

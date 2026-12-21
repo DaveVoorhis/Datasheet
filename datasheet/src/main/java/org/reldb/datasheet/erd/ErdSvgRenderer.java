@@ -164,6 +164,8 @@ public final class ErdSvgRenderer {
             if (effMode == ErdMode.DETAILED) {
                 double rowTop = box.y() + box.headerHeight() + 5.0;
                 List<ErdModel.ErdColumn> cols = entity.columns();
+                double badgeGutter = ErdLayoutEngine.entityBadgeGutter(entity);
+                double nameX = box.x() + ErdLayoutEngine.ROW_LEFT_PAD + badgeGutter;
                 for (int i = 0; i < cols.size(); i++) {
                     ErdModel.ErdColumn col = cols.get(i);
                     double ry = rowTop + i * box.rowHeight();
@@ -173,26 +175,27 @@ public final class ErdSvgRenderer {
                                 .append("\" fill=\"").append(t.rowStripeHex).append("\"/>\n");
                     }
                     double textY = ry + box.rowHeight() / 2.0 + 4.0;
-                    double cursorX = box.x() + 10.0;
-
+                    double cursorX = box.x() + ErdLayoutEngine.ROW_LEFT_PAD;
                     if (col.primaryKey() && col.foreignKey()) {
-                        cursorX += appendBadge(sb, cursorX, ry + 4.0, "PFK", t.pfkBgHex, t.pfkFgHex) + 5.0;
+                        appendBadge(sb, cursorX, ry + 4.0, "PFK", t.pfkBgHex, t.pfkFgHex);
                     } else if (col.primaryKey()) {
-                        cursorX += appendBadge(sb, cursorX, ry + 4.0, "PK", t.pkBgHex, t.pkFgHex) + 5.0;
-                    } else if (col.foreignKey()) {
-                        cursorX += appendBadge(sb, cursorX, ry + 4.0, "FK", t.fkBgHex, t.fkFgHex) + 5.0;
-                    }
-                    if (col.unique() && !col.primaryKey()) {
-                        cursorX += appendBadge(sb, cursorX, ry + 4.0, "UQ", t.uqBgHex, t.uqFgHex) + 5.0;
+                        appendBadge(sb, cursorX, ry + 4.0, "PK", t.pkBgHex, t.pkFgHex);
+                    } else {
+                        if (col.foreignKey()) {
+                            cursorX += appendBadge(sb, cursorX, ry + 4.0, "FK", t.fkBgHex, t.fkFgHex) + ErdLayoutEngine.BADGE_GAP;
+                        }
+                        if (col.unique()) {
+                            appendBadge(sb, cursorX, ry + 4.0, "UQ", t.uqBgHex, t.uqFgHex);
+                        }
                     }
 
                     String typeLabel = col.dataType() == null ? "" : col.dataType();
                     double rightReserve = Math.min(box.width() * 0.42, typeLabel.length() * 6.2 + (!col.nullable() ? 22.0 : 10.0));
-                    double maxNameW = Math.max(40.0, (box.x() + box.width() - rightReserve - 10.0) - cursorX);
+                    double maxNameW = Math.max(40.0, (box.x() + box.width() - rightReserve - 10.0) - nameX);
                     String colLabel = truncate(col.name(), maxNameW, 6.9);
 
                     sb.append("      <text data-erd-attr=\"").append(esc(col.name()))
-                            .append("\" x=\"").append(fmt(cursorX)).append("\" y=\"").append(fmt(textY))
+                            .append("\" x=\"").append(fmt(nameX)).append("\" y=\"").append(fmt(textY))
                             .append("\" font-family=\"-apple-system,BlinkMacSystemFont,Segoe UI,Arial,sans-serif\" ")
                             .append("font-size=\"11.5\" font-weight=\"").append(col.primaryKey() ? "700" : "400")
                             .append("\" fill=\"").append(col.primaryKey() ? t.textPrimaryHex : t.textSecondaryHex)
@@ -250,7 +253,7 @@ public final class ErdSvgRenderer {
     }
 
     private static double appendBadge(StringBuilder sb, double x, double y, String label, String bg, String fg) {
-        double bw = label.length() * 6.0 + 8.0;
+        double bw = ErdLayoutEngine.badgeWidth(label);
         sb.append("      <rect x=\"").append(fmt(x)).append("\" y=\"").append(fmt(y))
                 .append("\" width=\"").append(fmt(bw)).append("\" height=\"15\" rx=\"3\" fill=\"").append(bg).append("\"/>\n");
         sb.append("      <text x=\"").append(fmt(x + bw / 2.0)).append("\" y=\"").append(fmt(y + 10.7))

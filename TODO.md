@@ -1,6 +1,5 @@
 ## Features
 
 - Provide sidebar search and optional grouping within forms, views and reports to help manage large quantities of these. The code behind the forms and reports should automatically be packaged based on the groupings, and should show as groups in the sidebar.
-- On the ERD entities, the attribute names should align horizontally
 
 ## Bugs

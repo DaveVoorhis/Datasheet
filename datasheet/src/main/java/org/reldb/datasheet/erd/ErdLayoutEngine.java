@@ -26,6 +26,8 @@ import java.util.Set;
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class ErdLayoutEngine {
 
+    static final double ROW_LEFT_PAD = 10.0;
+    static final double BADGE_GAP = 5.0;
     private static final double PAD = 48.0;
     private static final double DET_HEADER_H = 38.0;
     private static final double DET_ROW_H = 24.0;
@@ -220,22 +222,45 @@ public final class ErdLayoutEngine {
         return out;
     }
 
+    static double badgeWidth(String label) {
+        return label.length() * 6.0 + 8.0;
+    }
+
+    static double columnBadgeGutter(ErdModel.ErdColumn col) {
+        double gutter = 0.0;
+        if (col.primaryKey() && col.foreignKey()) {
+            gutter += badgeWidth("PFK") + BADGE_GAP;
+        } else if (col.primaryKey()) {
+            gutter += badgeWidth("PK") + BADGE_GAP;
+        } else if (col.foreignKey()) {
+            gutter += badgeWidth("FK") + BADGE_GAP;
+        }
+        if (col.unique() && !col.primaryKey()) {
+            gutter += badgeWidth("UQ") + BADGE_GAP;
+        }
+        return gutter;
+    }
+
+    static double entityBadgeGutter(ErdModel.ErdEntity entity) {
+        double maxGutter = 0.0;
+        for (ErdModel.ErdColumn col : entity.columns()) {
+            maxGutter = Math.max(maxGutter, columnBadgeGutter(col));
+        }
+        return maxGutter;
+    }
+
     private static double[] measureBox(ErdModel.ErdEntity entity, ErdMode mode) {
         if (mode == ErdMode.OVERVIEW) {
             double titleW = entity.name().length() * 8.4 + 38.0 + (entity.isView() ? 46.0 : 0.0);
             return new double[]{clamp(titleW, OV_MIN_W, OV_MAX_W), OV_HEADER_H};
         }
         double maxW = entity.name().length() * 8.6 + 44.0 + (entity.isView() ? 46.0 : 0.0);
+        double badgeGutter = entityBadgeGutter(entity);
         for (ErdModel.ErdColumn col : entity.columns()) {
-            int badgeChars = 0;
-            if (col.primaryKey() && col.foreignKey()) badgeChars += 4;
-            else if (col.primaryKey() || col.foreignKey()) badgeChars += 3;
-            if (col.unique() && !col.primaryKey()) badgeChars += 3;
-            double badgePx = badgeChars > 0 ? badgeChars * 7.2 + 18.0 : 12.0;
-            double namePx = col.name().length() * 7.3;
+            double namePx = col.name().length() * (col.primaryKey() ? 7.6 : 7.3);
             String typeLabel = col.dataType() == null ? "" : col.dataType();
             double typePx = typeLabel.length() * 6.4 + (!col.nullable() ? 22.0 : 0.0);
-            maxW = Math.max(maxW, 20.0 + badgePx + namePx + 22.0 + typePx + 14.0);
+            maxW = Math.max(maxW, ROW_LEFT_PAD + badgeGutter + namePx + 24.0 + typePx + 14.0);
         }
         int rowCount = Math.max(1, entity.columns().size());
         double height = DET_HEADER_H + DET_BODY_PAD + rowCount * DET_ROW_H;

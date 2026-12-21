@@ -216,6 +216,9 @@ public final class ErdCanvasRenderer {
             if (mode == ErdMode.DETAILED) {
                 double rowTop = box.y() + box.headerHeight() + 5.0;
                 List<ErdModel.ErdColumn> cols = entity.columns();
+                g2.setFont(pillFont);
+                double badgeGutter = entityBadgeGutter(g2.getFontMetrics(), cols);
+                double nameX = box.x() + ErdLayoutEngine.ROW_LEFT_PAD + badgeGutter;
                 for (int i = 0; i < cols.size(); i++) {
                     ErdModel.ErdColumn col = cols.get(i);
                     double ry = rowTop + i * box.rowHeight();
@@ -224,16 +227,18 @@ public final class ErdCanvasRenderer {
                         g2.fillRect((int) Math.floor(box.x() + 1), (int) Math.floor(ry),
                                 (int) Math.ceil(box.width() - 2), (int) Math.ceil(box.rowHeight()));
                     }
-                    double cursorX = box.x() + 10.0;
+                    double cursorX = box.x() + ErdLayoutEngine.ROW_LEFT_PAD;
                     if (col.primaryKey() && col.foreignKey()) {
-                        cursorX += drawBadge(g2, pillFont, cursorX, ry + 4.5, "PFK", t.pfkBgHex, t.pfkFgHex) + 5.0;
+                        drawBadge(g2, pillFont, cursorX, ry + 4.5, "PFK", t.pfkBgHex, t.pfkFgHex);
                     } else if (col.primaryKey()) {
-                        cursorX += drawBadge(g2, pillFont, cursorX, ry + 4.5, "PK", t.pkBgHex, t.pkFgHex) + 5.0;
-                    } else if (col.foreignKey()) {
-                        cursorX += drawBadge(g2, pillFont, cursorX, ry + 4.5, "FK", t.fkBgHex, t.fkFgHex) + 5.0;
-                    }
-                    if (col.unique() && !col.primaryKey()) {
-                        cursorX += drawBadge(g2, pillFont, cursorX, ry + 4.5, "UQ", t.uqBgHex, t.uqFgHex) + 5.0;
+                        drawBadge(g2, pillFont, cursorX, ry + 4.5, "PK", t.pkBgHex, t.pkFgHex);
+                    } else {
+                        if (col.foreignKey()) {
+                            cursorX += drawBadge(g2, pillFont, cursorX, ry + 4.5, "FK", t.fkBgHex, t.fkFgHex) + ErdLayoutEngine.BADGE_GAP;
+                        }
+                        if (col.unique()) {
+                            drawBadge(g2, pillFont, cursorX, ry + 4.5, "UQ", t.uqBgHex, t.uqFgHex);
+                        }
                     }
 
                     String typeLabel = col.dataType() == null ? "" : col.dataType();
@@ -248,9 +253,9 @@ public final class ErdCanvasRenderer {
                     g2.setFont(col.primaryKey() ? colBoldFont : colPlainFont);
                     FontMetrics colFm = g2.getFontMetrics();
                     double colY = ry + (box.rowHeight() + colFm.getAscent() - colFm.getDescent()) / 2.0;
-                    double maxNameW = Math.max(40.0, (box.x() + box.width() - actualTypeW - nnReserve - 16.0) - cursorX);
+                    double maxNameW = Math.max(40.0, (box.x() + box.width() - actualTypeW - nnReserve - 16.0) - nameX);
                     g2.setColor(col.primaryKey() ? textPrimary : textSecondary);
-                    g2.drawString(ellipsize(col.name(), colFm, maxNameW), (float) cursorX, (float) colY);
+                    g2.drawString(ellipsize(col.name(), colFm, maxNameW), (float) nameX, (float) colY);
 
                     g2.setFont(typeFont);
                     g2.setColor(textMuted);
@@ -297,6 +302,29 @@ public final class ErdCanvasRenderer {
         }
     }
 
+    private static double badgeWidth(FontMetrics fm, String text) {
+        return Math.max(20.0, fm.stringWidth(text) + 8.0);
+    }
+
+    private static double entityBadgeGutter(FontMetrics pillFm, List<ErdModel.ErdColumn> cols) {
+        double maxGutter = 0.0;
+        for (ErdModel.ErdColumn col : cols) {
+            double gutter = 0.0;
+            if (col.primaryKey() && col.foreignKey()) {
+                gutter += badgeWidth(pillFm, "PFK") + ErdLayoutEngine.BADGE_GAP;
+            } else if (col.primaryKey()) {
+                gutter += badgeWidth(pillFm, "PK") + ErdLayoutEngine.BADGE_GAP;
+            } else if (col.foreignKey()) {
+                gutter += badgeWidth(pillFm, "FK") + ErdLayoutEngine.BADGE_GAP;
+            }
+            if (col.unique() && !col.primaryKey()) {
+                gutter += badgeWidth(pillFm, "UQ") + ErdLayoutEngine.BADGE_GAP;
+            }
+            maxGutter = Math.max(maxGutter, gutter);
+        }
+        return maxGutter;
+    }
+
     private static double drawBadge(
             Graphics2D g2,
             Font font,
@@ -307,7 +335,7 @@ public final class ErdCanvasRenderer {
             String fgHex) {
         g2.setFont(font);
         FontMetrics fm = g2.getFontMetrics();
-        double bw = Math.max(20.0, fm.stringWidth(text) + 8.0);
+        double bw = badgeWidth(fm, text);
         g2.setColor(ErdVisualTheme.awt(bgHex));
         g2.fill(new RoundRectangle2D.Double(x, y, bw, 15.0, 5, 5));
         g2.setColor(ErdVisualTheme.awt(fgHex));

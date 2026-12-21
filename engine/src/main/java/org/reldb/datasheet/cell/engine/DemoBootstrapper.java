@@ -85,7 +85,7 @@ import java.util.Map;
  *     <li>External REST datasources ({@code rest:inventory-api} [RW] and {@code rest:cell-directory} [RO]).</li>
  *     <li>Exposed {@code ds://} resources and linked {@code ds://} datasources ({@code ds:shared-finance}, {@code ds:shared-notes}).</li>
  *     <li>Derived Views across SQL, Graph, QBE, live, materialized, parameterized, and SQL+Programmatic joins.</li>
- *     <li>Predefined Forms across master-detail (inbound FK, outbound FK, cross-DB attribute mapping, and predicate expressions), code-behind, parametric View write targets, programmatic datasources, read-only cards, and unbound calculators.</li>
+ *     <li>Predefined Forms across master-detail (inbound FK, outbound FK, cross-DB attribute mapping, and predicate expressions), code-behind, parametric View write targets, programmatic datasources, read-only cards, unbound calculators, and {@code RUN_UPDATE} Update-runner action buttons.</li>
  * </ul>
  */
 @Slf4j
@@ -939,7 +939,7 @@ public final class DemoBootstrapper {
      * Seeds a curated set of demo Forms covering reusable subforms, master-detail linking modes
      * (inbound FK, outbound FK, cross-database attribute mapping, and predicate expression),
      * code-behind event handlers, parameterized View write targets, programmatic datasources,
-     * read-only inspection cards, and unbound calculated forms.
+     * read-only inspection cards, unbound calculated forms, and {@code RUN_UPDATE} Update-runner action buttons.
      */
     public static void seedDemoForms(FormService formService, String runtimeMode) {
         if (formService == null) {
@@ -1287,7 +1287,7 @@ public final class DemoBootstrapper {
                 true,
                 true,
                 List.of(FormColumn.fr(1), FormColumn.fr(1)),
-                List.of(FormRow.auto(), FormRow.auto(), FormRow.auto(), FormRow.auto()),
+                List.of(FormRow.auto(), FormRow.auto(), FormRow.auto(), FormRow.auto(), FormRow.auto()),
                 List.of(
                         FormCell.widget(0, 0, readOnly(FormWidget.textInput("sku", "SKU"))),
                         FormCell.widget(0, 1, required(FormWidget.textInput("name", "Item Name"))),
@@ -1304,7 +1304,28 @@ public final class DemoBootstrapper {
                                 minNumberValidation(0.0, "Stock must be >= 0"))),
                         FormCell.widget(3, 0, 1, 2, withProps(
                                 FormWidget.computed("On-Hand Value", "price * stock"),
-                                Map.of("format", "currency")))),
+                                Map.of("format", "currency"))),
+                        FormCell.widget(4, 0, withTooltip(
+                                FormWidget.runUpdateButton(
+                                        "Preview Sync (>= Current Stock)",
+                                        "sync-inventory-from-search",
+                                        Map.of("min_stock", "=stock"),
+                                        true,
+                                        false),
+                                "Dry-run sync-inventory-from-search using this record's stock as :min_stock")),
+                        FormCell.widget(4, 1, withTooltip(
+                                withProps(
+                                        FormWidget.runUpdateButton(
+                                                "Sync Inventory (>= Current Stock)",
+                                                "sync-inventory-from-search",
+                                                Map.of("min_stock", "=stock"),
+                                                false,
+                                                true),
+                                        Map.of(
+                                                "confirmMessage", "Merge Inventory items with stock >= {{stock}} (from {{sku}})?",
+                                                "refreshForm", true,
+                                                "showResult", true)),
+                                "Run sync-inventory-from-search using this record's stock as :min_stock"))),
                 Map.of("recordLabelTemplate", "{{sku}} — {{name}}"),
                 Map.of("min_stock", "20"),
                 List.of(new FormWriteTarget(
@@ -1375,6 +1396,83 @@ public final class DemoBootstrapper {
                                 Map.of("endpointPath", "/endpoints/quotes/{{sku}}?qty={{qty}}&discount={{discount}}"))),
                         FormCell.widget(3, 1, FormWidget.button("Reset", "RESET"))),
                 Map.of()));
+
+        // 9. Unbound operations console showcasing parameterized RUN_UPDATE buttons, dry-run preview, confirmation, and subform refresh
+        saveIfMissing(formService, new FormDefinition(
+                "stock-update-console",
+                "Stock & Alerts Update Console",
+                "Unbound operations console demonstrating parameterized RUN_UPDATE buttons, dry-run previews, confirmations, and live subform refresh",
+                null,
+                null,
+                false,
+                true,
+                true,
+                List.of(FormColumn.fr(1), FormColumn.fr(1)),
+                List.of(FormRow.auto(), FormRow.auto(), FormRow.auto(), FormRow.auto()),
+                List.of(
+                        FormCell.widget(0, 0, withTooltip(
+                                withValidation(
+                                        withDefault(FormWidget.numberInput("min_stock", "Minimum Stock Threshold"), 100),
+                                        minNumberValidation(0.0, "Minimum stock must be >= 0")),
+                                "Passed to sync-inventory-from-search as :min_stock")),
+                        FormCell.widget(0, 1, withProps(
+                                FormWidget.computed("Current Work Notes", "SUBFORM_COUNT('work-notes-form')"),
+                                Map.of("format", "number"))),
+                        FormCell.widget(1, 0, withTooltip(
+                                FormWidget.runUpdateButton(
+                                        "Preview Inventory Sync",
+                                        "sync-inventory-from-search",
+                                        Map.of("min_stock", "=min_stock"),
+                                        true,
+                                        false),
+                                "Dry-run sync-inventory-from-search using :min_stock from this form")),
+                        FormCell.widget(1, 1, withTooltip(
+                                withProps(
+                                        FormWidget.runUpdateButton(
+                                                "Sync Matching Inventory",
+                                                "sync-inventory-from-search",
+                                                Map.of("min_stock", "=min_stock"),
+                                                false,
+                                                true),
+                                        Map.of(
+                                                "confirmMessage", "Merge Inventory items with stock >= {{min_stock}} via sync-inventory-from-search?",
+                                                "refreshForm", true,
+                                                "showResult", true)),
+                                "Execute parameterized MERGE Update sync-inventory-from-search")),
+                        FormCell.widget(2, 0, withTooltip(
+                                FormWidget.runUpdateButton(
+                                        "Preview Low-Stock Alerts",
+                                        "log-low-stock-work-notes",
+                                        Map.of(),
+                                        true,
+                                        false),
+                                "Preview rows that log-low-stock-work-notes would insert into WorkNotes")),
+                        FormCell.widget(2, 1, withTooltip(
+                                withProps(
+                                        FormWidget.runUpdateButton(
+                                                "Log Low-Stock Work Notes",
+                                                "log-low-stock-work-notes",
+                                                Map.of(),
+                                                false,
+                                                true),
+                                        Map.of(
+                                                "confirmMessage", "Insert current low-stock alerts into Operational Work Notes?",
+                                                "refreshForm", true,
+                                                "showResult", true)),
+                                "Insert low-stock alerts into prog:work-notes / WorkNotes and auto-refresh the table below")),
+                        FormCell.subform(3, 0, 1, 2, new SubformRef(
+                                "work-notes-form",
+                                "Operational Work Notes (Auto-Refreshed After Update)",
+                                null,
+                                null,
+                                Map.of(),
+                                null,
+                                Boolean.TRUE,
+                                "TABULAR",
+                                "NONE",
+                                null,
+                                null))),
+                Map.of()));
     }
 
     /**
@@ -1390,19 +1488,20 @@ public final class DemoBootstrapper {
                 demoApplication(
                         "operations-portal",
                         "Operations Portal",
-                        "Operational console for Orders, Inventory, Stock Search, Work Notes, Quick Quotes, and Summary Reports",
+                        "Operational console for Orders, Inventory, Stock Search, Work Notes, Quick Quotes, Update Actions, and Summary Reports",
                         "1.0.0",
                         "manual",
                         List.of(new ApplicationRelease(
                                 "1.0.0", "2026-01-15T09:00:00Z",
                                 "Initial multi-form operations portal release", "release", null)),
                         "order-entry-master-detail",
-                        List.of(
+                        existingForms(applicationService,
                                 "order-entry-master-detail",
                                 "inventory-manager-cb",
                                 "stock-search-view-form",
                                 "work-notes-form",
-                                "quick-quote-calculator"),
+                                "quick-quote-calculator",
+                                "stock-update-console"),
                         existingReports(applicationService,
                                 "inventory-executive-summary",
                                 "orders-fulfillment-trends"),
@@ -1419,7 +1518,7 @@ public final class DemoBootstrapper {
                                 "1.0.0", "2026-01-20T11:00:00Z",
                                 "Initial finance budgets and order predicate review console", "release", null)),
                         "cost-center-budgets",
-                        List.of(
+                        existingForms(applicationService,
                                 "cost-center-budgets",
                                 "order-predicate-review"),
                         existingReports(applicationService,
@@ -1442,7 +1541,7 @@ public final class DemoBootstrapper {
                                         "1.2.0", "2026-02-12T15:15:00Z",
                                         "Added warehouse location hub card and stock capacity view", "bundle", null)),
                         "stock-search-view-form",
-                        List.of(
+                        existingForms(applicationService,
                                 "stock-search-view-form",
                                 "inventory-manager-cb",
                                 "location-detail-subform"),
@@ -1466,7 +1565,7 @@ public final class DemoBootstrapper {
                                         "1.0.1", "2026-02-05T16:45:00Z",
                                         "Refined live /endpoints/quotes server calculation integration", "standalone", null)),
                         "quick-quote-calculator",
-                        List.of("quick-quote-calculator"),
+                        existingForms(applicationService, "quick-quote-calculator"),
                         List.of(),
                         false,
                         false,
@@ -1485,7 +1584,7 @@ public final class DemoBootstrapper {
                                         "1.1.0", "2026-02-14T09:30:00Z",
                                         "Linked master-detail Orders form for fulfillment follow-ups", "release", null)),
                         "work-notes-form",
-                        List.of(
+                        existingForms(applicationService,
                                 "work-notes-form",
                                 "order-entry-master-detail"),
                         List.of(),
@@ -1500,6 +1599,12 @@ public final class DemoBootstrapper {
             }
         }
         return added;
+    }
+
+    private static List<String> existingForms(ApplicationService applicationService, String... ids) {
+        return java.util.Arrays.stream(ids)
+                .filter(applicationService::hasForm)
+                .toList();
     }
 
     private static List<String> existingReports(ApplicationService applicationService, String... ids) {
@@ -1591,6 +1696,12 @@ public final class DemoBootstrapper {
     private static FormWidget withWidgetId(FormWidget w, String widgetId) {
         return new FormWidget(w.type(), widgetId, w.label(), w.fieldName(), w.placeholder(),
                 w.defaultValue(), w.required(), w.readOnly(), w.disabled(), w.visible(), w.tooltip(),
+                w.options(), w.validation(), w.alignment(), w.properties(), w.lookup());
+    }
+
+    private static FormWidget withTooltip(FormWidget w, String tooltip) {
+        return new FormWidget(w.type(), w.widgetId(), w.label(), w.fieldName(), w.placeholder(),
+                w.defaultValue(), w.required(), w.readOnly(), w.disabled(), w.visible(), tooltip,
                 w.options(), w.validation(), w.alignment(), w.properties(), w.lookup());
     }
 

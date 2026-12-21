@@ -60,6 +60,10 @@ public class ApplicationService {
         return reportCatalog != null && reportId != null && reportCatalog.contains(reportId);
     }
 
+    public boolean hasForm(String formId) {
+        return formCatalog != null && formId != null && formCatalog.contains(formId);
+    }
+
     /**
      * Resolved forms, reports, and view dependencies for launching an application.
      */
@@ -71,7 +75,21 @@ public class ApplicationService {
             Set<String> referencedViewNames,
             List<String> navigableReportIds,
             List<String> allowedReportIds,
-            List<ReportDefinition> reports) {
+            List<ReportDefinition> reports,
+            Set<String> referencedUpdateIds) {
+
+        public ResolvedApplicationForms(
+                List<String> navigableFormIds,
+                List<String> includedFormIds,
+                List<String> allowedFormIds,
+                List<FormDefinition> forms,
+                Set<String> referencedViewNames,
+                List<String> navigableReportIds,
+                List<String> allowedReportIds,
+                List<ReportDefinition> reports) {
+            this(navigableFormIds, includedFormIds, allowedFormIds, forms, referencedViewNames,
+                    navigableReportIds, allowedReportIds, reports, Set.of());
+        }
     }
 
     /**
@@ -327,6 +345,7 @@ public class ApplicationService {
         List<String> includedIds = new ArrayList<>();
         Set<String> includedSeen = new LinkedHashSet<>();
         List<String> referencedReportIds = new ArrayList<>();
+        Set<String> referencedUpdateIds = new LinkedHashSet<>();
         Queue<String> queue = new ArrayDeque<>(navigableIds);
         while (!queue.isEmpty()) {
             String candidate = queue.poll();
@@ -368,6 +387,15 @@ public class ApplicationService {
                                 String rawUri = String.valueOf(uriObj);
                                 extractFormIdFromUri(rawUri).ifPresent(queue::add);
                                 extractReportIdFromUri(rawUri).ifPresent(referencedReportIds::add);
+                            }
+                        }
+                        case "RUN_UPDATE" -> {
+                            Object targetObj = w.properties().get("updateId");
+                            if (targetObj != null) {
+                                String raw = normalizeUpdateIdRef(String.valueOf(targetObj));
+                                if (!raw.isEmpty() && !raw.contains("{{")) {
+                                    referencedUpdateIds.add(raw);
+                                }
                             }
                         }
                         default -> {
@@ -470,7 +498,19 @@ public class ApplicationService {
                 Set.copyOf(viewNames),
                 List.copyOf(navigableReportIds),
                 List.copyOf(allowedReportIds),
-                List.copyOf(resolvedReports));
+                List.copyOf(resolvedReports),
+                Set.copyOf(referencedUpdateIds));
+    }
+
+    private static String normalizeUpdateIdRef(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String trimmed = raw.trim();
+        if (trimmed.length() >= 8 && trimmed.regionMatches(true, 0, "updates/", 0, 8)) {
+            trimmed = trimmed.substring(8).trim();
+        }
+        return trimmed;
     }
 
     public synchronized void renameFormReferences(String oldFormId, String newFormId) {

@@ -1448,7 +1448,12 @@ export async function reloadActiveViewRows(options = {}) {
                 ? `Form: ${latest.title} (${latest.id})`
                 : `Form: ${latest.id}`;
             updateActiveSubtitle();
-            await controllers.formsController.renderRuntimeView(latest);
+            const curFormId = controllers.formsController.runtimeState?.form?.id;
+            if (preserveSchema && curFormId && String(curFormId).toLowerCase() === String(latest.id).toLowerCase()) {
+                await controllers.formsController.refreshRuntimeDataPreservingState();
+            } else {
+                await controllers.formsController.renderRuntimeView(latest);
+            }
         }
         return true;
     } else if (kind === "form-ds") {

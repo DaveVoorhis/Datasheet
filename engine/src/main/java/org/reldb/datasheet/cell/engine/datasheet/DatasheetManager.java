@@ -1649,11 +1649,13 @@ public class DatasheetManager {
                 : (isGit
                         ? typeService.renameGitRepoReferences(oldRepoName, newRepoName)
                         : typeService.renameDatasourceReferences(oldCanonicalDs, newCanonicalDs)));
-        int updatedForms = (isUpdate || formService == null) ? 0 : (isView
-                ? formService.renameViewReferences(oldViewName, newViewName)
-                : (isGit
-                        ? formService.renameGitRepoReferences(oldRepoName, newRepoName)
-                        : formService.renameDatasourceReferences(oldCanonicalDs, newCanonicalDs)));
+        int updatedForms = formService == null ? 0 : (isUpdate
+                ? formService.renameUpdateReferences(oldUpdateName, newUpdateName)
+                : (isView
+                        ? formService.renameViewReferences(oldViewName, newViewName)
+                        : (isGit
+                                ? formService.renameGitRepoReferences(oldRepoName, newRepoName)
+                                : formService.renameDatasourceReferences(oldCanonicalDs, newCanonicalDs))));
         int updatedReports = (isUpdate || reportService == null) ? 0 : (isView
                 ? reportService.renameViewReferences(oldViewName, newViewName)
                 : reportService.renameDatasourceReferences(oldCanonicalDs, newCanonicalDs));

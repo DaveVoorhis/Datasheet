@@ -461,12 +461,18 @@ export class FormWidgets {
                 : (variant === "secondary" ? "btn btn-secondary" : "btn btn-primary");
             btn.textContent = widget.label || widgetProps.text || "Action";
             const btnAction = String(widgetProps.action || "SUBMIT").toUpperCase();
-            const blockedByReadOnly = Boolean(ctx.readOnly)
+            const blockedByReadOnly = (Boolean(ctx.readOnly)
                 && (btnAction === "SUBMIT" || btnAction === "SAVE" || btnAction === "DELETE"
-                    || btnAction === "NEW" || btnAction === "DUPLICATE");
+                    || btnAction === "NEW" || btnAction === "DUPLICATE"))
+                || (btnAction === "RUN_UPDATE" && Boolean(this.ctrl.isAppReadOnly?.()) && !Boolean(widgetProps.dryRun));
             btn.disabled = isDisabled || blockedByReadOnly;
             btn.addEventListener("click", () => {
-                ctx.onAction({ action: widgetProps.action || "SUBMIT", widget });
+                ctx.onAction({
+                    action: widgetProps.action || "SUBMIT",
+                    widget,
+                    ctxValues: ctx.values,
+                    ctxParentValues: ctx.parentValues
+                });
             });
             wrap.appendChild(btn);
             return wrap;

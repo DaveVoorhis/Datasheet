@@ -161,6 +161,8 @@ class FormsIntegrationAndPlaywrightTest {
             assertThat(page.locator("#forms-nav .nav-item[data-nav-key=\"forms:inventory-manager-cb\"]")).containsText("CB");
             assertThat(page.locator("#forms-nav .nav-item[data-nav-key=\"forms:location-detail-subform\"]")).containsText("RO");
             assertThat(page.locator("#forms-nav .nav-item[data-nav-key=\"forms:quick-quote-calculator\"]")).containsText("UNBOUND");
+            assertThat(page.locator("#forms-nav .nav-item[data-nav-key=\"forms:stock-update-console\"]")).containsText("SUB");
+            assertThat(page.locator("#forms-nav .nav-item[data-nav-key=\"forms:stock-update-console\"]")).containsText("UNBOUND");
 
             formsToggle.click();
             assertThat(formsToggle).hasAttribute("aria-expanded", "false");
@@ -202,6 +204,7 @@ class FormsIntegrationAndPlaywrightTest {
 
             // Test spreadsheet-like column and row resizing by dragging borders
             Locator colResizer0 = page.locator("#form-editor-grid-canvas .form-sheet-col-resizer[data-col-resizer=\"0\"]");
+            colResizer0.scrollIntoViewIfNeeded();
             BoundingBox colBox = colResizer0.boundingBox();
             assertNotNull(colBox);
             double colStartX = colBox.x + colBox.width / 2.0;
@@ -214,6 +217,7 @@ class FormsIntegrationAndPlaywrightTest {
                     .containsText("200px");
 
             Locator rowResizer0 = page.locator("#form-editor-grid-canvas .form-sheet-row-resizer[data-row-resizer=\"0\"]");
+            rowResizer0.scrollIntoViewIfNeeded();
             BoundingBox rowBox = rowResizer0.boundingBox();
             assertNotNull(rowBox);
             double rowStartX = rowBox.x + rowBox.width / 2.0;
@@ -799,17 +803,21 @@ class FormsIntegrationAndPlaywrightTest {
 
             // Verify Bug #2: spacing between panels inside the form editor modal
             BoundingBox renameBox = page.locator("#form-editor-rename-wrap").boundingBox();
-            BoundingBox topMetaBox = page.locator("#form-editor-visual-pane > .form-grid-3").boundingBox();
+            BoundingBox topMetaBox = page.locator("#form-editor-visual-pane > .form-grid").boundingBox();
+            BoundingBox descMetaBox = page.locator("#form-editor-visual-pane > .form-field").boundingBox();
             BoundingBox bindingSubpanelBox = page.locator("#form-editor-visual-pane > .subpanel").nth(0).boundingBox();
             BoundingBox designerSubpanelBox = page.locator("#form-editor-visual-pane > .subpanel").nth(1).boundingBox();
             assertNotNull(renameBox);
             assertNotNull(topMetaBox);
+            assertNotNull(descMetaBox);
             assertNotNull(bindingSubpanelBox);
             assertNotNull(designerSubpanelBox);
             assertTrue(topMetaBox.y - (renameBox.y + renameBox.height) >= 8.0,
                     "Expected gap below rename panel, got " + (topMetaBox.y - (renameBox.y + renameBox.height)));
-            assertTrue(bindingSubpanelBox.y - (topMetaBox.y + topMetaBox.height) >= 8.0,
-                    "Expected gap above binding panel, got " + (bindingSubpanelBox.y - (topMetaBox.y + topMetaBox.height)));
+            assertTrue(descMetaBox.y - (topMetaBox.y + topMetaBox.height) >= 8.0,
+                    "Expected gap between ID/Title row and Description, got " + (descMetaBox.y - (topMetaBox.y + topMetaBox.height)));
+            assertTrue(bindingSubpanelBox.y - (descMetaBox.y + descMetaBox.height) >= 8.0,
+                    "Expected gap above binding panel, got " + (bindingSubpanelBox.y - (descMetaBox.y + descMetaBox.height)));
             assertTrue(designerSubpanelBox.y - (bindingSubpanelBox.y + bindingSubpanelBox.height) >= 8.0,
                     "Expected gap between subpanels, got " + (designerSubpanelBox.y - (bindingSubpanelBox.y + bindingSubpanelBox.height)));
 
@@ -1069,7 +1077,7 @@ class FormsIntegrationAndPlaywrightTest {
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
             JsonNode formsList = getJson(http, baseUrl + "/api/v1/forms").path("forms");
-            assertEquals(11, formsList.size());
+            assertEquals(12, formsList.size());
             JsonNode info = getJson(http, baseUrl + "/api/v1/cell/info");
             assertEquals(5, info.path("derivedDatasources").size());
 
@@ -1091,6 +1099,8 @@ class FormsIntegrationAndPlaywrightTest {
             assertThat(page.locator("#forms-nav .nav-item[data-nav-key=\"forms:inventory-manager-cb\"]")).containsText("CB");
             assertThat(page.locator("#forms-nav .nav-item[data-nav-key=\"forms:location-detail-subform\"]")).containsText("RO");
             assertThat(page.locator("#forms-nav .nav-item[data-nav-key=\"forms:quick-quote-calculator\"]")).containsText("UNBOUND");
+            assertThat(page.locator("#forms-nav .nav-item[data-nav-key=\"forms:stock-update-console\"]")).containsText("SUB");
+            assertThat(page.locator("#forms-nav .nav-item[data-nav-key=\"forms:stock-update-console\"]")).containsText("UNBOUND");
 
             // 2. Master-Detail Order Entry: Outbound FK Location card + Inbound FK OrderItems + Cross-DB Finance Invoices
             page.locator("#forms-nav .nav-item[data-nav-key=\"forms:order-entry-master-detail\"]").click();
@@ -1159,6 +1169,29 @@ class FormsIntegrationAndPlaywrightTest {
             assertThat(page.locator("#form-action-result")).isVisible();
             assertThat(page.locator("#form-action-result")).containsText("SKU-1001");
 
+            // 9. Unbound operations console showcasing parameterized RUN_UPDATE preview, confirmation, and subform refresh
+            page.locator("#forms-nav .nav-item[data-nav-key=\"forms:stock-update-console\"]").click();
+            assertThat(page.locator("#form-runtime-view .form-grid-cell[data-row=\"0\"][data-col=\"1\"] .form-widget-computed")).hasText("2");
+            assertThat(page.locator("#form-runtime-view .form-subform-table tbody tr")).hasCount(2);
+            page.locator("#form-runtime-view button:has-text(\"Preview Inventory Sync\")").click();
+            assertThat(page.locator("#form-action-result")).isVisible();
+            assertThat(page.locator("#form-action-result")).containsText("DRY RUN");
+            assertThat(page.locator("#form-action-result")).containsText("min_stock = 100");
+            assertThat(page.locator("#form-action-result")).containsText("2");
+            page.locator("#form-runtime-view .form-grid-cell[data-row=\"0\"][data-col=\"0\"] input").fill("200");
+            page.locator("#form-runtime-view button:has-text(\"Preview Inventory Sync\")").click();
+            assertThat(page.locator("#form-action-result")).containsText("min_stock = 200");
+            page.onceDialog(dialog -> {
+                assertTrue(dialog.message().contains("Insert current low-stock alerts into Operational Work Notes?"),
+                        "Unexpected confirm dialog: " + dialog.message());
+                dialog.accept();
+            });
+            page.locator("#form-runtime-view button:has-text(\"Log Low-Stock Work Notes\")").click();
+            assertThat(page.locator("#form-action-result")).isVisible();
+            assertThat(page.locator("#form-action-result")).containsText("OK");
+            assertThat(page.locator("#form-runtime-view .form-subform-table tbody tr")).hasCount(6);
+            assertThat(page.locator("#form-runtime-view .form-grid-cell[data-row=\"0\"][data-col=\"1\"] .form-widget-computed")).hasText("6");
+
             assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
         }
     }
@@ -1198,6 +1231,18 @@ class FormsIntegrationAndPlaywrightTest {
             assertNotNull(canvasPaneBox);
             assertTrue(canvasPaneBox.width > subpanelBox.width * 0.90,
                     "Expected full-width canvas pane (>90% of subpanel), got " + canvasPaneBox.width + " / " + subpanelBox.width);
+
+            // Description spans full width on its own row beneath Form ID and Title
+            BoundingBox idBox = page.locator("#form-editor-id").boundingBox();
+            BoundingBox titleBox = page.locator("#form-editor-title-input").boundingBox();
+            BoundingBox descBox = page.locator("#form-editor-desc").boundingBox();
+            assertNotNull(idBox);
+            assertNotNull(titleBox);
+            assertNotNull(descBox);
+            assertTrue(descBox.y > idBox.y && descBox.y > titleBox.y,
+                    "Expected Description below Form ID and Title, got id.y=" + idBox.y + ", title.y=" + titleBox.y + ", desc.y=" + descBox.y);
+            assertTrue(descBox.width >= subpanelBox.width * 0.95,
+                    "Expected full-width Description (>=95% of subpanel), got " + descBox.width + " / " + subpanelBox.width);
 
             // Single-click updates selection & edge tab cell badge without opening drawer
             Locator targetWidgetCell = page.locator("#form-editor-grid-canvas .form-design-cell.is-widget").nth(1);

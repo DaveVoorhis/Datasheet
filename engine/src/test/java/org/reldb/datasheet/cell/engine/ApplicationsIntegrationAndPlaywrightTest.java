@@ -277,12 +277,18 @@ class ApplicationsIntegrationAndPlaywrightTest {
             JsonNode sharedRows = getJson(http, baseUrl + "/api/v1/resources/shared-apps/tables/Applications/rows");
             assertTrue(sharedRows.path("rows").size() >= 4);
 
-            // Runtime bundle contains resolved subforms + views + reports
+            // Runtime bundle contains resolved subforms + views + reports + updates
             JsonNode rt = getJson(http, baseUrl + "/api/v1/applications/operations-portal/runtime");
             assertEquals("order-entry-master-detail", rt.path("homeFormId").asText());
             List<String> allowedIds = new ArrayList<>();
             rt.path("allowedFormIds").forEach(n -> allowedIds.add(n.asText()));
             assertTrue(allowedIds.contains("orderitems-subform"), "allowedIds=" + allowedIds);
+            assertTrue(allowedIds.contains("stock-update-console"), "allowedIds=" + allowedIds);
+            List<String> allowedUpdates = new ArrayList<>();
+            rt.path("allowedUpdateIds").forEach(n -> allowedUpdates.add(n.asText()));
+            assertTrue(allowedUpdates.contains("sync-inventory-from-search"), "allowedUpdates=" + allowedUpdates);
+            assertTrue(allowedUpdates.contains("log-low-stock-work-notes"), "allowedUpdates=" + allowedUpdates);
+            assertFalse(allowedUpdates.contains("delete-orders-from-pipeline"), "allowedUpdates=" + allowedUpdates);
             List<String> allowedReports = new ArrayList<>();
             rt.path("allowedReportIds").forEach(n -> allowedReports.add(n.asText()));
             assertTrue(allowedReports.contains("inventory-executive-summary"), "allowedReports=" + allowedReports);
@@ -636,6 +642,10 @@ class ApplicationsIntegrationAndPlaywrightTest {
                     HttpResponse.BodyHandlers.ofByteArray());
             assertEquals(200, allowedChartPng.statusCode());
             assertTrue(allowedChartPng.headers().firstValue("Content-Type").orElse("").contains("image/png"));
+            HttpResponse<String> allowedUpdatePreview = postJson(http,
+                    baseUrl + "/api/v1/updates/sync-inventory-from-search/preview",
+                    Map.of("paramValues", Map.of("min_stock", 100)));
+            assertEquals(200, allowedUpdatePreview.statusCode(), allowedUpdatePreview.body());
 
             // Blocked design/workbench/MCP/disallowed-form/disallowed-report/icon-mutation routes return 403 STANDALONE_APP_MODE
             for (HttpRequest req : List.of(
@@ -657,6 +667,9 @@ class ApplicationsIntegrationAndPlaywrightTest {
                             .PUT(HttpRequest.BodyPublishers.ofString("{}")).build(),
                     HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/reports/stock-3d-analytics")).GET().build(),
                     HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/reports/stock-3d-analytics/preview"))
+                            .header("Content-Type", "application/json")
+                            .POST(HttpRequest.BodyPublishers.ofString("{}")).build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/updates/delete-orders-from-pipeline/preview"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString("{}")).build(),
                     HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/reports/inventory-executive-summary"))

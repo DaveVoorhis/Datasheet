@@ -573,4 +573,60 @@ class FormModelAndValidationTest {
         assertEquals("order_id == $parent.id && quantity >= $parent.min_qty",
                 afterRename.getCell(1, 0).subform().predicate());
     }
+
+    @Test
+    void runUpdateButtonFactorySerializationAndRenamePropagation() throws Exception {
+        FormCatalog catalog = new FormCatalog();
+        FormService service = new FormService(catalog);
+
+        FormWidget btnSimple = FormWidget.runUpdateButton("Sync Now", "updates/sync-stock");
+        assertEquals("RUN_UPDATE", btnSimple.properties().get("action"));
+        assertEquals("sync-stock", btnSimple.properties().get("updateId"));
+        assertFalse(btnSimple.properties().containsKey("dryRun"));
+        assertFalse(btnSimple.properties().containsKey("confirm"));
+
+        FormWidget btnFull = FormWidget.runUpdateButton(
+                "Preview Restock",
+                "  UPDATES/restock-items  ",
+                Map.of("min_stock", "=threshold + 5", "tag", "{{tag}}"),
+                true,
+                true);
+        assertEquals("RUN_UPDATE", btnFull.properties().get("action"));
+        assertEquals("restock-items", btnFull.properties().get("updateId"));
+        assertEquals(Boolean.TRUE, btnFull.properties().get("dryRun"));
+        assertEquals(Boolean.TRUE, btnFull.properties().get("confirm"));
+
+        String btnJson = JsonSupport.MAPPER.writeValueAsString(btnFull);
+        FormWidget parsedBtn = JsonSupport.MAPPER.readValue(btnJson, FormWidget.class);
+        assertEquals("RUN_UPDATE", parsedBtn.properties().get("action"));
+        assertEquals("restock-items", parsedBtn.properties().get("updateId"));
+        assertEquals(Map.of("min_stock", "=threshold + 5", "tag", "{{tag}}"), parsedBtn.properties().get("paramMappings"));
+
+        FormDefinition formWithPrefixed = new FormDefinition(
+                "upd-form-a", "Update Form A", null, null, null, false,
+                List.of(FormColumn.fr(1), FormColumn.fr(1), FormColumn.fr(1)), List.of(FormRow.auto()),
+                List.of(
+                        FormCell.widget(0, 0, FormWidget.runUpdateButton("Run Bare", "restock-items")),
+                        FormCell.widget(0, 1, new FormWidget(FormWidgetType.BUTTON, null, "Run Prefixed",
+                                null, null, null, false, false, false, true, null, List.of(), null, null,
+                                Map.of("action", "RUN_UPDATE", "updateId", "updates/RESTOCK-ITEMS"), null)),
+                        FormCell.widget(0, 2, FormWidget.button("Other", "SUBMIT"))),
+                Map.of());
+        FormDefinition untouchedForm = new FormDefinition(
+                "upd-form-b", "Update Form B", null, null, null, false,
+                List.of(FormColumn.fr(1)), List.of(FormRow.auto()),
+                List.of(FormCell.widget(0, 0, FormWidget.runUpdateButton("Other Update", "other-upd"))),
+                Map.of());
+        service.saveForm(formWithPrefixed);
+        service.saveForm(untouchedForm);
+
+        int renamedCount = service.renameUpdateReferences("updates/restock-items", "updates/restock-v2");
+        assertEquals(1, renamedCount);
+
+        FormDefinition updatedA = service.getForm("upd-form-a");
+        assertEquals("restock-v2", updatedA.getCell(0, 0).widget().properties().get("updateId"));
+        assertEquals("updates/restock-v2", updatedA.getCell(0, 1).widget().properties().get("updateId"));
+        assertEquals("SUBMIT", updatedA.getCell(0, 2).widget().properties().get("action"));
+        assertEquals("other-upd", service.getForm("upd-form-b").getCell(0, 0).widget().properties().get("updateId"));
+    }
 }

@@ -574,6 +574,23 @@ export class FormRuntime {
         return bar;
     }
 
+    async refreshRuntimeDataPreservingState() {
+        const form = this.ctrl.runtimeState.form;
+        if (!form) return;
+        this.ctrl.runtimeState.lookupCache = {};
+        if (form.datasourceId && form.tableName) {
+            const prevIdx = Number(this.ctrl.runtimeState.recordIndex || 0);
+            const wasNew = Boolean(this.ctrl.runtimeState.isNewRecord);
+            await this.loadBoundDatasourceRecords(form);
+            if (!wasNew && this.ctrl.runtimeState.rows.length > 0) {
+                this.setRuntimeRecord(form, Math.min(prevIdx, this.ctrl.runtimeState.rows.length - 1), { isNew: false });
+            }
+            this.refreshRuntimeRecordsAndCard();
+        } else {
+            this.refreshRuntimeRecordsAndCard();
+        }
+    }
+
     refreshRuntimeRecordsAndCard() {
         const form = this.ctrl.runtimeState.form;
         if (!form) return;
@@ -659,6 +676,162 @@ export class FormRuntime {
         const formattedJson = typeof out.payload === "string"
             ? out.payload
             : JSON.stringify(out.payload, null, 2);
+
+        if (out.kind === "UPDATE_RESULT" && out.payload && typeof out.payload.inputRowCount === "number") {
+            const d = out.payload;
+            const isDryRun = Boolean(d.dryRun);
+            const failCount = (d.rejectedCount || 0) + (d.errorCount || 0);
+            const appliedCount = (d.insertedCount || 0) + (d.updatedCount || 0) + (d.deletedCount || 0);
+            let outcomeText = "OK";
+            let outcomeCls = "ok";
+            if (isDryRun) {
+                outcomeText = "DRY RUN";
+                outcomeCls = failCount > 0 ? "warn" : "ok";
+            } else if (d.rolledBack) {
+                outcomeText = "ROLLED BACK";
+                outcomeCls = "err";
+            } else if (failCount > 0) {
+                outcomeText = appliedCount > 0 ? "PARTIAL" : "ERROR";
+                outcomeCls = appliedCount > 0 ? "warn" : "err";
+            }
+            const statusHtml = out.statusCode != null
+                ? `<span class="status-badge ${out.ok === false ? "err" : "ok"}">HTTP ${escapeHtmlLocal(String(out.statusCode))}</span>`
+                : "";
+            const canRunNow = Boolean(isDryRun && out.updateContext && !this.ctrl.isAppReadOnly?.());
+            const runNowHtml = canRunNow
+                ? `<button type="button" class="btn-mini btn-primary" id="form-action-result-run-update-now">Run Update Now</button>`
+                : "";
+            const metrics = [
+                ["Input Rows", d.inputRowCount ?? 0],
+                ["Inserted", d.insertedCount ?? 0],
+                ["Updated", d.updatedCount ?? 0],
+                ["Deleted", d.deletedCount ?? 0],
+                ["Unchanged", d.unchangedCount ?? 0],
+                ["Unmatched", d.unmatchedCount ?? 0],
+                ["Rejected", d.rejectedCount ?? 0],
+                ["Errors", d.errorCount ?? 0]
+            ];
+            const metricsHtml = metrics.map(([label, val]) => `
+                <div class="update-metric-card">
+                    <span class="update-metric-label">${escapeHtmlLocal(label)}</span>
+                    <span class="update-metric-value">${escapeHtmlLocal(String(val))}</span>
+                </div>
+            `).join("");
+            const metaParts = [
+                (d.sourceDatasourceId && d.sourceTableName && d.targetDatasourceId && d.targetTableName)
+                    ? `${d.sourceDatasourceId}/${d.sourceTableName} → ${d.targetDatasourceId}/${d.targetTableName}`
+                    : "",
+                (d.matchedColumns || []).length > 0 ? `Matched: ${d.matchedColumns.join(", ")}` : "",
+                (d.ignoredColumns || []).length > 0 ? `Ignored: ${d.ignoredColumns.join(", ")}` : "",
+                `Duration: ${d.durationMs ?? 0} ms`
+            ].filter(Boolean).join(" · ");
+            const resolvedEntries = Object.entries(d.resolvedParameters || d.resolvedParams || {});
+            const paramsChipsHtml = resolvedEntries.length > 0
+                ? `<div class="form-update-result-params">${resolvedEntries.map(([k, v]) => `<span class="table-chip">${escapeHtmlLocal(k)} = ${escapeHtmlLocal(v == null ? "" : String(v))}</span>`).join("")}</div>`
+                : "";
+            const warningsHtml = (d.warnings || []).length > 0
+                ? `<div class="inline-status warn">${d.warnings.map(w => `<div>${escapeHtmlLocal(String(w))}</div>`).join("")}</div>`
+                : "";
+            const outcomes = Array.isArray(d.sampleOutcomes) ? d.sampleOutcomes : [];
+            const rowsHtml = outcomes.map(o => {
+                const act = String(o.action || "").toUpperCase();
+                let cls = "is-unchanged";
+                if (act.includes("INSERT")) cls = "is-insert";
+                else if (act.includes("UPDATE") || act.includes("MERGE")) cls = "is-update";
+                else if (act.includes("DELETE")) cls = "is-delete";
+                else if (act.includes("UNMATCH")) cls = "is-unmatched";
+                else if (act.includes("REJECT") || act.includes("ERROR")) cls = "is-error";
+                const valuesStr = o.mappedValues ? JSON.stringify(o.mappedValues) : (o.inputRow ? JSON.stringify(o.inputRow) : "");
+                return `
+                    <tr>
+                        <td>${escapeHtmlLocal(String(o.rowIndex ?? ""))}</td>
+                        <td><span class="update-action-badge ${cls}">${escapeHtmlLocal(act)}</span></td>
+                        <td><code>${escapeHtmlLocal(o.primaryKey || "—")}</code></td>
+                        <td><code>${escapeHtmlLocal(valuesStr)}</code></td>
+                        <td>${escapeHtmlLocal(o.message || "")}${o.rejectedColumn ? ` <span class="ds-badge ro">${escapeHtmlLocal(String(o.rejectedColumn))}</span>` : ""}</td>
+                    </tr>
+                `;
+            }).join("");
+            const tableHtml = outcomes.length > 0
+                ? `<div class="update-result-table-wrap">
+                        <table class="migrator-col-table">
+                            <thead>
+                                <tr><th>#</th><th>Action</th><th>Key</th><th>Values</th><th>Message</th></tr>
+                            </thead>
+                            <tbody>${rowsHtml}</tbody>
+                        </table>
+                   </div>
+                   ${d.outcomesTruncated ? `<div class="form-hint">Showing first ${outcomes.length} row outcome(s).</div>` : ""}`
+                : `<div class="form-hint">No row outcomes produced.</div>`;
+
+            el.innerHTML = `
+                <div class="subpanel-header-row" style="margin-bottom:6px; gap:8px;">
+                    <span class="ds-section-label">${escapeHtmlLocal(out.title || "Update Result")}</span>
+                    <div class="form-grid-toolbar" style="gap:6px;">
+                        <div class="mode-toggle form-action-result-toggle" role="group" aria-label="Result view mode">
+                            <button type="button" class="mode-btn active" id="form-action-result-summary-btn">Summary</button>
+                            <button type="button" class="mode-btn" id="form-action-result-json-btn">JSON</button>
+                        </div>
+                        <span class="status-badge ${outcomeCls}">${escapeHtmlLocal(outcomeText)}</span>
+                        ${statusHtml}
+                        ${runNowHtml}
+                        <button type="button" class="btn-mini" id="form-action-result-copy">Copy</button>
+                        <button type="button" class="btn-mini" id="form-action-result-close">Dismiss</button>
+                    </div>
+                </div>
+                <div id="form-action-result-summary">
+                    ${metaParts ? `<div class="form-update-result-meta form-hint">${escapeHtmlLocal(metaParts)}</div>` : ""}
+                    ${paramsChipsHtml}
+                    <div class="update-metrics-grid">${metricsHtml}</div>
+                    ${warningsHtml}
+                    ${tableHtml}
+                </div>
+                <pre class="form-action-result-pre hidden" id="form-action-result-pre">${escapeHtmlLocal(formattedJson)}</pre>
+            `;
+            document.getElementById("form-action-result-copy")?.addEventListener("click", async () => {
+                try {
+                    await navigator.clipboard.writeText(formattedJson);
+                    this.ctrl.actions.setRuntimeStatus("ok", "Copied response to clipboard.");
+                } catch {
+                    // ignore clipboard failure
+                }
+            });
+            document.getElementById("form-action-result-close")?.addEventListener("click", () => {
+                this.ctrl.runtimeState.actionOutput = null;
+                this.renderActionResultDrawer();
+            });
+            const summaryBtn = document.getElementById("form-action-result-summary-btn");
+            const jsonBtn = document.getElementById("form-action-result-json-btn");
+            const summaryEl = document.getElementById("form-action-result-summary");
+            const preEl = document.getElementById("form-action-result-pre");
+            summaryBtn?.addEventListener("click", () => {
+                summaryBtn.classList.add("active");
+                jsonBtn?.classList.remove("active");
+                summaryEl?.classList.remove("hidden");
+                preEl?.classList.add("hidden");
+            });
+            jsonBtn?.addEventListener("click", () => {
+                jsonBtn.classList.add("active");
+                summaryBtn?.classList.remove("active");
+                summaryEl?.classList.add("hidden");
+                preEl?.classList.remove("hidden");
+            });
+            document.getElementById("form-action-result-run-update-now")?.addEventListener("click", () => {
+                if (this.ctrl.runtimeState.form && out.updateContext) {
+                    void this.ctrl.actions.executeRunUpdateAction(
+                        this.ctrl.runtimeState.form,
+                        out.updateContext.widget,
+                        {
+                            dryRun: false,
+                            paramValuesOverride: out.updateContext.resolvedParams,
+                            skipValidation: true
+                        }
+                    );
+                }
+            });
+            return;
+        }
+
         const tabular = extractTabularResponseRows(out.payload);
         const statusHtml = out.statusCode != null
             ? `<span class="status-badge ${out.ok === false ? "err" : "ok"}">HTTP ${escapeHtmlLocal(String(out.statusCode))}</span>`

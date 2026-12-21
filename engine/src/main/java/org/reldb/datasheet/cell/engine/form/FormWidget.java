@@ -176,6 +176,46 @@ public record FormWidget(
                 false, false, false, true, null, List.of(), null, null, props);
     }
 
+    public static FormWidget runUpdateButton(String label, String updateId) {
+        return runUpdateButton(label, updateId, Map.of(), false, false);
+    }
+
+    public static FormWidget runUpdateButton(
+            String label,
+            String updateId,
+            Map<String, Object> paramMappings,
+            boolean dryRun,
+            boolean confirm) {
+        Map<String, Object> props = new LinkedHashMap<>();
+        props.put("action", "RUN_UPDATE");
+        String normalizedId = normalizeUpdateIdRef(updateId);
+        if (normalizedId != null) {
+            props.put("updateId", normalizedId);
+        }
+        if (paramMappings != null && !paramMappings.isEmpty()) {
+            props.put("paramMappings", new LinkedHashMap<>(paramMappings));
+        }
+        if (dryRun) {
+            props.put("dryRun", true);
+        }
+        if (confirm) {
+            props.put("confirm", true);
+        }
+        return new FormWidget(FormWidgetType.BUTTON, null, label, null, null, null,
+                false, false, false, true, null, List.of(), null, null, props);
+    }
+
+    private static String normalizeUpdateIdRef(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        if (trimmed.length() >= 8 && trimmed.regionMatches(true, 0, "updates/", 0, 8)) {
+            trimmed = trimmed.substring(8).trim();
+        }
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
     public static FormWidget image(String src, String alt) {
         Map<String, Object> props = new LinkedHashMap<>();
         if (src != null && !src.isBlank()) {

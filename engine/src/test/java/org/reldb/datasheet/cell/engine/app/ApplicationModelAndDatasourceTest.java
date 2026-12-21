@@ -112,8 +112,11 @@ class ApplicationModelAndDatasourceTest {
         // Leaf subform + button-navigable target + unbound form outside nav list
         formService.saveForm(new FormDefinition(
                 "order-lines", "Lines", null, "inv", "OrderLines", false,
-                List.of(FormColumn.fr(1)), List.of(FormRow.auto()),
-                List.of(FormCell.widget(0, 0, FormWidget.textInput("sku", "SKU"))), Map.of()));
+                List.of(FormColumn.fr(1), FormColumn.fr(1)), List.of(FormRow.auto()),
+                List.of(
+                        FormCell.widget(0, 0, FormWidget.textInput("sku", "SKU")),
+                        FormCell.widget(0, 1, FormWidget.runUpdateButton("Line Sync", "updates/subform-sync"))),
+                Map.of()));
 
         formService.saveForm(new FormDefinition(
                 "customer-popup", "Customer", null, "views", "CustomerSummary", false,
@@ -122,7 +125,7 @@ class ApplicationModelAndDatasourceTest {
 
         formService.saveForm(new FormDefinition(
                 "order-home", "Orders", null, "inv", "Orders", false,
-                List.of(FormColumn.fr(1), FormColumn.fr(1)), List.of(FormRow.auto(), FormRow.auto()),
+                List.of(FormColumn.fr(1), FormColumn.fr(1), FormColumn.fr(1), FormColumn.fr(1)), List.of(FormRow.auto(), FormRow.auto()),
                 List.of(
                         FormCell.subform(0, 0, SubformRef.of("order-lines", Map.of("id", "order_id"))),
                         FormCell.widget(0, 1, new FormWidget(FormWidgetType.BUTTON, null, "Open Customer", null, null, null,
@@ -133,7 +136,11 @@ class ApplicationModelAndDatasourceTest {
                                 Map.of("action", "OPEN_URI", "targetUri", "ds://test-cell/forms/extra-audit"), null)),
                         FormCell.widget(1, 1, new FormWidget(FormWidgetType.BUTTON, null, "Open Summary Report", null, null, null,
                                 false, false, false, true, null, List.of(), null, null,
-                                Map.of("action", "OPEN_URI", "targetUri", "ds://test-cell/reports/linked-summary"), null))
+                                Map.of("action", "OPEN_URI", "targetUri", "ds://test-cell/reports/linked-summary"), null)),
+                        FormCell.widget(1, 2, FormWidget.runUpdateButton("Run Home Sync", "home-sync")),
+                        FormCell.widget(1, 3, new FormWidget(FormWidgetType.BUTTON, null, "Dynamic Sync", null, null, null,
+                                false, false, false, true, null, List.of(), null, null,
+                                Map.of("action", "RUN_UPDATE", "updateId", "sync-{{region}}"), null))
                 ), Map.of()));
 
         reportService.saveReport(new ReportDefinition(
@@ -168,6 +175,7 @@ class ApplicationModelAndDatasourceTest {
                 resolved.includedFormIds());
         assertEquals(List.of("exec-summary"), resolved.navigableReportIds());
         assertEquals(List.of("exec-summary", "linked-summary"), resolved.allowedReportIds());
+        assertEquals(java.util.Set.of("home-sync", "subform-sync"), resolved.referencedUpdateIds());
         assertTrue(resolved.referencedViewNames().contains("CustomerSummary"));
         assertTrue(resolved.referencedViewNames().contains("ExecSummaryView"));
 

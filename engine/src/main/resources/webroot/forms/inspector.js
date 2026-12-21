@@ -2,6 +2,7 @@ import {
     FORM_WIDGET_TYPES,
     ACTION_TYPES
 } from "./constants.js";
+import { normalizeUpdateId } from "./actions.js";
 import {
     setElementClass,
     formatCellRef,
@@ -205,6 +206,30 @@ export class FormInspector {
             || (wa.horizontal && wa.horizontal !== "STRETCH")
             || (wa.vertical && wa.vertical !== "MIDDLE")
         );
+        const btnAction = String(wp.action || "SUBMIT").toUpperCase();
+        const availableUpdates = Array.isArray(this.ctrl.deps.getCellInfo()?.updates)
+            ? this.ctrl.deps.getCellInfo().updates
+            : [];
+        const savedUpdateId = normalizeUpdateId(wp.updateId || "");
+        const matchedUpdate = savedUpdateId
+            ? availableUpdates.find(u => normalizeUpdateId(u?.id).toLowerCase() === savedUpdateId.toLowerCase()) || null
+            : null;
+        const formFieldNamesSet = new Set();
+        for (const col of this.ctrl.editorState.boundColumns || []) {
+            if (col?.name) formFieldNamesSet.add(String(col.name));
+        }
+        for (const cell of d.cells || []) {
+            if (cell?.contentKind === "WIDGET" && cell.widget?.fieldName) {
+                formFieldNamesSet.add(String(cell.widget.fieldName));
+            }
+        }
+        const updateFieldDatalistHtml = Array.from(formFieldNamesSet)
+            .map(fn => `<option value="{{${escapeHtmlLocal(fn)}}}"></option>`)
+            .join("");
+        const updateParamDatalistHtml = (matchedUpdate?.parameters || [])
+            .map(p => `<option value="${escapeHtmlLocal(p.name)}"></option>`)
+            .join("");
+        const updateContinueVal = wp.continueOnError === true ? "true" : (wp.continueOnError === false ? "false" : "");
 
         inspector.innerHTML = `
             <div class="form-insp-drawer-header">
@@ -396,7 +421,7 @@ export class FormInspector {
                             <label class="form-field">
                                 <span>Button Action</span>
                                 <select id="cell-insp-btn-action">
-                                    ${ACTION_TYPES.map(a => `<option value="${a}"${String(wp.action || "SUBMIT").toUpperCase() === a ? " selected" : ""}>${a}</option>`).join("")}
+                                    ${ACTION_TYPES.map(a => `<option value="${a}"${btnAction === a ? " selected" : ""}>${a}</option>`).join("")}
                                 </select>
                             </label>
                             <label class="form-field">
@@ -408,32 +433,81 @@ export class FormInspector {
                                 </select>
                             </label>
                         </div>
-                        <div class="form-grid">
+                        <div id="cell-insp-btn-other-fields" class="${btnAction === "RUN_UPDATE" ? "hidden" : ""}">
+                            <div class="form-grid">
+                                <label class="form-field">
+                                    <span>Endpoint Path / Target Form / URI</span>
+                                    <input id="cell-insp-btn-target" type="text" value="${escapeHtmlLocal(wp.endpointPath || wp.targetFormId || wp.targetUri || "")}" placeholder="/endpoints/quotes/{{sku}} or formId">
+                                </label>
+                                <label class="form-field">
+                                    <span>HTTP Method (for CALL_ENDPOINT)</span>
+                                    <select id="cell-insp-btn-method">
+                                        ${["GET", "POST", "PUT", "PATCH", "DELETE"].map(m => `<option value="${m}"${String(wp.endpointCall?.method || wp.httpMethod || "GET").toUpperCase() === m ? " selected" : ""}>${m}</option>`).join("")}
+                                    </select>
+                                </label>
+                            </div>
+                            ${wp.endpointCall ? `<div class="form-hint">Bound endpoint call: <code>${escapeHtmlLocal(wp.endpointCall.scope === "REST_OPERATION" ? `rest:${wp.endpointCall.restId} · ${wp.endpointCall.operationName || wp.endpointCall.pathTemplate}` : `/endpoints${wp.endpointCall.pathTemplate || ""}`)}</code> (${escapeHtmlLocal(wp.endpointCall.bodyMode || "NONE")})</div>` : ""}
+                            <div class="form-grid">
+                                <label class="form-field">
+                                    <span>Set Fields JSON (for SET_FIELDS)</span>
+                                    <input id="cell-insp-btn-setfields" type="text" value="${escapeHtmlLocal(wp.setFields ? JSON.stringify(wp.setFields) : "")}" placeholder='{"status":"APPROVED"}'>
+                                </label>
+                            </div>
                             <label class="form-field">
-                                <span>Endpoint Path / Target Form / URI</span>
-                                <input id="cell-insp-btn-target" type="text" value="${escapeHtmlLocal(wp.endpointPath || wp.targetFormId || wp.targetUri || "")}" placeholder="/endpoints/quotes/{{sku}} or formId">
+                                <span>Code-Behind Handler (for CODE_BEHIND)</span>
+                                <div class="input-action-row">
+                                    <input id="cell-insp-btn-handler" type="text" value="${escapeHtmlLocal(wp.handlerName || "")}" placeholder="btnCalculate_Click">
+                                    <button type="button" id="cell-insp-btn-edit-handler" class="btn-mini" title="Jump to this handler in Code Workbench">Edit Handler</button>
+                                </div>
                             </label>
+                        </div>
+                        <div id="cell-insp-btn-run-update-panel" class="form-btn-update-panel${btnAction === "RUN_UPDATE" ? "" : " hidden"}">
                             <label class="form-field">
-                                <span>HTTP Method (for CALL_ENDPOINT)</span>
-                                <select id="cell-insp-btn-method">
-                                    ${["GET", "POST", "PUT", "PATCH", "DELETE"].map(m => `<option value="${m}"${String(wp.endpointCall?.method || wp.httpMethod || "GET").toUpperCase() === m ? " selected" : ""}>${m}</option>`).join("")}
+                                <span>Target Update</span>
+                                <select id="cell-insp-btn-update-id">
+                                    <option value="">— Select an Update —</option>
+                                    ${availableUpdates.map(u => {
+                                        const uid = normalizeUpdateId(u?.id);
+                                        const label = `${uid} (${u.operation || "INSERT"}: ${u.sourceDatasourceId || "?"}/${u.sourceTableName || "?"} → ${u.targetDatasourceId || "?"}/${u.targetTableName || "?"})`;
+                                        return `<option value="${escapeHtmlLocal(uid)}"${savedUpdateId.toLowerCase() === uid.toLowerCase() ? " selected" : ""}>${escapeHtmlLocal(label)}</option>`;
+                                    }).join("")}
+                                    ${savedUpdateId && !matchedUpdate ? `<option value="${escapeHtmlLocal(savedUpdateId)}" selected>${escapeHtmlLocal(savedUpdateId)} (unresolved)</option>` : ""}
                                 </select>
                             </label>
-                        </div>
-                        ${wp.endpointCall ? `<div class="form-hint">Bound endpoint call: <code>${escapeHtmlLocal(wp.endpointCall.scope === "REST_OPERATION" ? `rest:${wp.endpointCall.restId} · ${wp.endpointCall.operationName || wp.endpointCall.pathTemplate}` : `/endpoints${wp.endpointCall.pathTemplate || ""}`)}</code> (${escapeHtmlLocal(wp.endpointCall.bodyMode || "NONE")})</div>` : ""}
-                        <div class="form-grid">
-                            <label class="form-field">
-                                <span>Set Fields JSON (for SET_FIELDS)</span>
-                                <input id="cell-insp-btn-setfields" type="text" value="${escapeHtmlLocal(wp.setFields ? JSON.stringify(wp.setFields) : "")}" placeholder='{"status":"APPROVED"}'>
-                            </label>
-                        </div>
-                        <label class="form-field">
-                            <span>Code-Behind Handler (for CODE_BEHIND)</span>
-                            <div class="input-action-row">
-                                <input id="cell-insp-btn-handler" type="text" value="${escapeHtmlLocal(wp.handlerName || "")}" placeholder="btnCalculate_Click">
-                                <button type="button" id="cell-insp-btn-edit-handler" class="btn-mini" title="Jump to this handler in Code Workbench">Edit Handler</button>
+                            <div id="cell-insp-btn-update-summary" class="form-hint"></div>
+                            <div class="subpanel-header-row" style="margin-top:4px;">
+                                <span class="form-hint">Parameter Mappings (literal, <code>{{field}}</code>, or <code>=expr</code>)</span>
+                                <div class="inline-actions">
+                                    <button id="cell-insp-btn-update-autofill-params" type="button" class="btn-mini" title="Add rows for the selected Update's parameters">Auto-fill Params</button>
+                                    <button id="cell-insp-btn-update-add-param" type="button" class="btn-mini">+ Add Param</button>
+                                </div>
                             </div>
-                        </label>
+                            <div id="cell-insp-btn-update-params" class="form-subform-mapping-list"></div>
+                            <datalist id="cell-insp-btn-update-param-datalist">${updateParamDatalistHtml}</datalist>
+                            <datalist id="cell-insp-btn-update-field-datalist">${updateFieldDatalistHtml}</datalist>
+                            <div class="form-grid">
+                                <label class="form-check"><input id="cell-insp-btn-update-confirm" type="checkbox"${wp.confirm ? " checked" : ""}><span>Confirm before running</span></label>
+                                <label class="form-check"><input id="cell-insp-btn-update-dryrun" type="checkbox"${wp.dryRun ? " checked" : ""}><span>Dry-run preview mode</span></label>
+                            </div>
+                            <div class="form-grid">
+                                <label class="form-check"><input id="cell-insp-btn-update-refresh" type="checkbox"${wp.refreshForm !== false ? " checked" : ""}><span>Refresh form after execution</span></label>
+                                <label class="form-check"><input id="cell-insp-btn-update-showresult" type="checkbox"${wp.showResult !== false ? " checked" : ""}><span>Show result drawer</span></label>
+                            </div>
+                            <div class="form-grid">
+                                <label class="form-field">
+                                    <span>Confirm Message (optional)</span>
+                                    <input id="cell-insp-btn-update-confirm-msg" type="text" value="${escapeHtmlLocal(wp.confirmMessage || "")}" placeholder="Run restock for {{sku}}?">
+                                </label>
+                                <label class="form-field">
+                                    <span>Error Handling</span>
+                                    <select id="cell-insp-btn-update-continue">
+                                        <option value=""${updateContinueVal === "" ? " selected" : ""}>Update default</option>
+                                        <option value="false"${updateContinueVal === "false" ? " selected" : ""}>Rollback on error</option>
+                                        <option value="true"${updateContinueVal === "true" ? " selected" : ""}>Continue on error</option>
+                                    </select>
+                                </label>
+                            </div>
+                        </div>
                     </div>
 
                     <div class="form-insp-ctx${wType === "LABEL" ? "" : " hidden"}" data-ctx-types="LABEL">
@@ -1000,6 +1074,124 @@ export class FormInspector {
                 void this.ctrl.deps.openCodeForForm(this.ctrl.editorState.draft, handlerName);
             }
         });
+
+        const btnActionSel = /** @type {HTMLSelectElement | null} */ (document.getElementById("cell-insp-btn-action"));
+        const btnUpdateSel = /** @type {HTMLSelectElement | null} */ (document.getElementById("cell-insp-btn-update-id"));
+        const btnUpdateParamsHost = document.getElementById("cell-insp-btn-update-params");
+        const btnUpdateSummaryEl = document.getElementById("cell-insp-btn-update-summary");
+
+        const findSelectedUpdateMeta = () => {
+            const targetId = normalizeUpdateId(btnUpdateSel?.value || "");
+            if (!targetId) return null;
+            return availableUpdates.find(u => normalizeUpdateId(u?.id).toLowerCase() === targetId.toLowerCase()) || null;
+        };
+
+        const addRunUpdateParamRow = (paramName = "", exprVal = "", placeholder = "{{field}} or =expr or literal", { focus = false } = {}) => {
+            if (!btnUpdateParamsHost) return;
+            const row = this.createRunUpdateParamRow(
+                paramName,
+                exprVal,
+                placeholder,
+                () => this.applyInspectorToDraft(r, c, { silent: true, rerenderInspector: false }),
+                () => {
+                    this.applyInspectorToDraft(r, c, { silent: true, rerenderInspector: false });
+                }
+            );
+            btnUpdateParamsHost.appendChild(row);
+            if (focus) {
+                row.querySelector(".cell-insp-upd-param-name")?.focus();
+            }
+        };
+
+        const refreshRunUpdateSummaryAndDatalist = () => {
+            const meta = findSelectedUpdateMeta();
+            const paramDl = document.getElementById("cell-insp-btn-update-param-datalist");
+            if (paramDl) {
+                paramDl.innerHTML = (meta?.parameters || [])
+                    .map(p => `<option value="${escapeHtmlLocal(p.name)}"></option>`)
+                    .join("");
+            }
+            if (!btnUpdateSummaryEl) return;
+            if (!btnUpdateSel?.value) {
+                btnUpdateSummaryEl.textContent = availableUpdates.length === 0
+                    ? "No Updates defined in this Datasheet yet."
+                    : "Choose an Update to run when this button is clicked.";
+            } else if (!meta) {
+                btnUpdateSummaryEl.textContent = `Update '${btnUpdateSel.value}' was not found in the current Datasheet.`;
+            } else {
+                const pCount = (meta.parameters || []).length;
+                const pNames = pCount > 0 ? ` · Params: ${(meta.parameters || []).map(p => p.name).join(", ")}` : "";
+                btnUpdateSummaryEl.textContent = `${meta.operation || "INSERT"}: ${meta.sourceDatasourceId}/${meta.sourceTableName} → ${meta.targetDatasourceId}/${meta.targetTableName}${pNames}`;
+            }
+        };
+
+        const autoFillUpdateParams = () => {
+            const meta = findSelectedUpdateMeta();
+            if (!meta || !btnUpdateParamsHost) return;
+            const params = Array.isArray(meta.parameters) ? meta.parameters : [];
+            if (params.length === 0) return;
+            const existingKeys = new Set();
+            btnUpdateParamsHost.querySelectorAll(".cell-insp-upd-param-name").forEach(inp => {
+                const v = String(/** @type {HTMLInputElement} */ (inp).value || "").trim().toLowerCase();
+                if (v) existingKeys.add(v);
+            });
+            // Remove blank placeholder rows before appending
+            btnUpdateParamsHost.querySelectorAll(".form-subform-mapping-row").forEach(rowEl => {
+                const n = String(/** @type {HTMLInputElement | null} */ (rowEl.querySelector(".cell-insp-upd-param-name"))?.value || "").trim();
+                const v = String(/** @type {HTMLInputElement | null} */ (rowEl.querySelector(".cell-insp-upd-param-val"))?.value || "").trim();
+                if (!n && !v) rowEl.remove();
+            });
+            const lowerFieldMap = new Map();
+            for (const fn of formFieldNamesSet) {
+                lowerFieldMap.set(fn.toLowerCase(), fn);
+            }
+            for (const p of params) {
+                const pName = String(p.name || "").trim();
+                if (!pName || existingKeys.has(pName.toLowerCase())) continue;
+                const matchedField = lowerFieldMap.get(pName.toLowerCase());
+                const suggestedExpr = matchedField ? `{{${matchedField}}}` : "";
+                const ph = p.defaultValue ? `Default: ${p.defaultValue} (or {{field}} / =expr)` : "{{field}} or =expr or literal";
+                addRunUpdateParamRow(pName, suggestedExpr, ph);
+            }
+            this.applyInspectorToDraft(r, c, { silent: true, rerenderInspector: false });
+        };
+
+        if (btnUpdateParamsHost) {
+            const existingParamEntries = wp.paramMappings && typeof wp.paramMappings === "object"
+                ? Object.entries(wp.paramMappings)
+                : [];
+            for (const [pKey, pVal] of existingParamEntries) {
+                const valStr = pVal == null ? "" : (typeof pVal === "string" ? pVal : String(pVal));
+                addRunUpdateParamRow(pKey, valStr);
+            }
+        }
+        refreshRunUpdateSummaryAndDatalist();
+
+        btnActionSel?.addEventListener("change", () => {
+            const curAct = String(btnActionSel.value || "SUBMIT").toUpperCase();
+            setElementClass(document.getElementById("cell-insp-btn-run-update-panel"), "hidden", curAct !== "RUN_UPDATE");
+            setElementClass(document.getElementById("cell-insp-btn-other-fields"), "hidden", curAct === "RUN_UPDATE");
+            if (curAct === "RUN_UPDATE") {
+                refreshRunUpdateSummaryAndDatalist();
+            }
+            this.applyInspectorToDraft(r, c, { silent: true, rerenderInspector: false });
+        });
+        btnUpdateSel?.addEventListener("change", () => {
+            refreshRunUpdateSummaryAndDatalist();
+            const hasNonEmptyRow = Array.from(btnUpdateParamsHost?.querySelectorAll(".cell-insp-upd-param-name") || [])
+                .some(inp => String(/** @type {HTMLInputElement} */ (inp).value || "").trim() !== "");
+            if (!hasNonEmptyRow) {
+                autoFillUpdateParams();
+            } else {
+                this.applyInspectorToDraft(r, c, { silent: true, rerenderInspector: false });
+            }
+        });
+        document.getElementById("cell-insp-btn-update-add-param")?.addEventListener("click", () => {
+            addRunUpdateParamRow("", "", "{{field}} or =expr or literal", { focus: true });
+        });
+        document.getElementById("cell-insp-btn-update-autofill-params")?.addEventListener("click", () => {
+            autoFillUpdateParams();
+        });
         document.getElementById("cell-insp-lookup-test-btn")?.addEventListener("click", () => {
             void (async () => {
                 this.applyInspectorToDraft(r, c, { silent: true, rerenderInspector: false });
@@ -1078,8 +1270,12 @@ export class FormInspector {
                 || ctrl.id === "cell-insp-widget-type"
                 || ctrl.id === "cell-insp-subform-link-mode"
                 || ctrl.id === "cell-insp-subform-fk-select"
+                || ctrl.id === "cell-insp-btn-action"
+                || ctrl.id === "cell-insp-btn-update-id"
                 || ctrl.classList.contains("cell-insp-sf-map-parent")
-                || ctrl.classList.contains("cell-insp-sf-map-child")) {
+                || ctrl.classList.contains("cell-insp-sf-map-child")
+                || ctrl.classList.contains("cell-insp-upd-param-name")
+                || ctrl.classList.contains("cell-insp-upd-param-val")) {
                 return;
             }
             ctrl.addEventListener("change", () => {
@@ -1093,6 +1289,45 @@ export class FormInspector {
                 this.closeInspector({ restoreFocus: true });
             }
         });
+    }
+
+    createRunUpdateParamRow(paramName, exprVal, placeholder, onChange, onRemove) {
+        const row = document.createElement("div");
+        row.className = "form-subform-mapping-row";
+
+        const nameInp = document.createElement("input");
+        nameInp.type = "text";
+        nameInp.className = "cell-insp-upd-param-name";
+        nameInp.setAttribute("list", "cell-insp-btn-update-param-datalist");
+        nameInp.placeholder = "param_name";
+        nameInp.value = paramName || "";
+
+        const arrow = document.createElement("span");
+        arrow.className = "form-subform-map-arrow";
+        arrow.textContent = "=";
+
+        const valInp = document.createElement("input");
+        valInp.type = "text";
+        valInp.className = "cell-insp-upd-param-val";
+        valInp.setAttribute("list", "cell-insp-btn-update-field-datalist");
+        valInp.placeholder = placeholder || "{{field}} or =expr or literal";
+        valInp.value = exprVal || "";
+
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "btn-mini cell-insp-upd-param-remove";
+        removeBtn.title = "Remove parameter mapping";
+        removeBtn.textContent = "×";
+
+        nameInp.addEventListener("change", onChange);
+        valInp.addEventListener("change", onChange);
+        removeBtn.addEventListener("click", () => {
+            row.remove();
+            onRemove();
+        });
+
+        row.append(nameInp, arrow, valInp, removeBtn);
+        return row;
     }
 
     createSubformMappingRow(parentVal, childVal, onChange, onRemove) {
@@ -1460,37 +1695,87 @@ export class FormInspector {
             }
             if (widgetType === "BUTTON") {
                 const act = document.getElementById("cell-insp-btn-action")?.value || "SUBMIT";
+                const propsEditorFocused = Boolean(
+                    this.inlineEditors.widgetProps?.view?.hasFocus
+                    || document.activeElement?.id === "cell-insp-widget-props"
+                );
                 properties.action = act;
                 setOptStr("cell-insp-btn-variant", "variant");
-                const tgt = document.getElementById("cell-insp-btn-target")?.value.trim() || "";
-                const btnMethod = document.getElementById("cell-insp-btn-method")?.value?.toUpperCase() || "";
-                if (act === "CALL_ENDPOINT") {
-                    const existingWidget = (d.cells || []).find(cell => cell.row === r && cell.column === c)?.widget || null;
-                    if (tgt) properties.endpointPath = tgt;
-                    if (btnMethod) {
-                        properties.httpMethod = btnMethod;
-                        if (properties.endpointCall && typeof properties.endpointCall === "object") {
-                            properties.endpointCall = { ...properties.endpointCall, method: btnMethod };
+                if (act === "RUN_UPDATE") {
+                    if (!propsEditorFocused) {
+                        const selUpdId = normalizeUpdateId(document.getElementById("cell-insp-btn-update-id")?.value || "");
+                        if (selUpdId) properties.updateId = selUpdId;
+                        else delete properties.updateId;
+
+                        const paramMappings = {};
+                        document.querySelectorAll("#cell-insp-btn-update-params .form-subform-mapping-row").forEach(rowEl => {
+                            const pName = (/** @type {HTMLInputElement | null} */ (rowEl.querySelector(".cell-insp-upd-param-name"))?.value || "").trim();
+                            const pExpr = (/** @type {HTMLInputElement | null} */ (rowEl.querySelector(".cell-insp-upd-param-val"))?.value || "").trim();
+                            if (pName && pExpr !== "") {
+                                paramMappings[pName] = pExpr;
+                            }
+                        });
+                        if (Object.keys(paramMappings).length > 0) properties.paramMappings = paramMappings;
+                        else delete properties.paramMappings;
+
+                        const confirmChk = document.getElementById("cell-insp-btn-update-confirm")?.checked;
+                        if (confirmChk) properties.confirm = true;
+                        else delete properties.confirm;
+
+                        setOptStr("cell-insp-btn-update-confirm-msg", "confirmMessage");
+
+                        const dryRunChk = document.getElementById("cell-insp-btn-update-dryrun")?.checked;
+                        if (dryRunChk) properties.dryRun = true;
+                        else delete properties.dryRun;
+
+                        const refreshChk = document.getElementById("cell-insp-btn-update-refresh");
+                        if (refreshChk) {
+                            if (refreshChk.checked) delete properties.refreshForm;
+                            else properties.refreshForm = false;
+                        }
+
+                        const showResultChk = document.getElementById("cell-insp-btn-update-showresult");
+                        if (showResultChk) {
+                            if (showResultChk.checked) delete properties.showResult;
+                            else properties.showResult = false;
+                        }
+
+                        const contVal = document.getElementById("cell-insp-btn-update-continue")?.value;
+                        if (contVal === "true") properties.continueOnError = true;
+                        else if (contVal === "false") properties.continueOnError = false;
+                        else delete properties.continueOnError;
+                    }
+                } else {
+                    const tgt = document.getElementById("cell-insp-btn-target")?.value.trim() || "";
+                    const btnMethod = document.getElementById("cell-insp-btn-method")?.value?.toUpperCase() || "";
+                    if (act === "CALL_ENDPOINT") {
+                        const existingWidget = (d.cells || []).find(cell => cell.row === r && cell.column === c)?.widget || null;
+                        if (tgt) properties.endpointPath = tgt;
+                        if (btnMethod) {
+                            properties.httpMethod = btnMethod;
+                            if (properties.endpointCall && typeof properties.endpointCall === "object") {
+                                properties.endpointCall = { ...properties.endpointCall, method: btnMethod };
+                            }
+                        }
+                        if (existingWidget?.properties?.endpointCall && !properties.endpointCall) {
+                            properties.endpointCall = existingWidget.properties.endpointCall;
+                        }
+                        if (existingWidget?.properties?.requestBody !== undefined && properties.requestBody === undefined) {
+                            properties.requestBody = existingWidget.properties.requestBody;
+                        }
+                        if (existingWidget?.properties?.responseMappings !== undefined && properties.responseMappings === undefined) {
+                            properties.responseMappings = existingWidget.properties.responseMappings;
                         }
                     }
-                    if (existingWidget?.properties?.endpointCall && !properties.endpointCall) {
-                        properties.endpointCall = existingWidget.properties.endpointCall;
+                    else if (act === "OPEN_FORM") { if (tgt) properties.targetFormId = tgt; }
+                    else if (act === "OPEN_URI") { if (tgt) properties.targetUri = tgt; }
+                    setOptStr("cell-insp-btn-handler", "handlerName");
+                    const sfRaw = document.getElementById("cell-insp-btn-setfields")?.value.trim();
+                    if (sfRaw) {
+                        try { properties.setFields = JSON.parse(sfRaw); } catch { /* ignore until valid */ }
+                    } else {
+                        delete properties.setFields;
                     }
-                    if (existingWidget?.properties?.requestBody !== undefined && properties.requestBody === undefined) {
-                        properties.requestBody = existingWidget.properties.requestBody;
-                    }
-                    if (existingWidget?.properties?.responseMappings !== undefined && properties.responseMappings === undefined) {
-                        properties.responseMappings = existingWidget.properties.responseMappings;
-                    }
-                }
-                else if (act === "OPEN_FORM") { if (tgt) properties.targetFormId = tgt; }
-                else if (act === "OPEN_URI") { if (tgt) properties.targetUri = tgt; }
-                setOptStr("cell-insp-btn-handler", "handlerName");
-                const sfRaw = document.getElementById("cell-insp-btn-setfields")?.value.trim();
-                if (sfRaw) {
-                    try { properties.setFields = JSON.parse(sfRaw); } catch { /* ignore until valid */ }
-                } else {
-                    delete properties.setFields;
                 }
             }
             if (widgetType === "RATING") {

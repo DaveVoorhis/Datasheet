@@ -1,5 +1,6 @@
 import {
     evaluateFormCondition,
+    evaluateFormExpression,
     interpolateFormTemplate
 } from "../form-expr.js";
 import { buildStructuredEndpointRequest } from "../shared/endpoint-form-utils.js";
@@ -10,6 +11,86 @@ import {
     findColumnSchema,
     isViewDatasource
 } from "./helpers.js";
+
+/**
+ * Strips whitespace and an optional leading `updates/` prefix (case-insensitive).
+ * @param {any} raw
+ * @returns {string}
+ */
+export function normalizeUpdateId(raw) {
+    if (raw == null) return "";
+    let s = String(raw).trim();
+    if (/^updates\//i.test(s)) {
+        s = s.slice("updates/".length).trim();
+    }
+    return s;
+}
+
+/**
+ * Evaluates RUN_UPDATE `paramMappings` against a form expression context.
+ * @param {any} paramMappings
+ * @param {Record<string, any>} exprCtx
+ * @returns {{ ok: boolean, params?: Record<string, any>, error?: string, paramName?: string }}
+ */
+export function resolveRunUpdateParams(paramMappings, exprCtx = {}) {
+    /** @type {Record<string, any>} */
+    const params = {};
+    if (!paramMappings || typeof paramMappings !== "object" || Array.isArray(paramMappings)) {
+        return { ok: true, params };
+    }
+    for (const [rawKey, rawSpec] of Object.entries(paramMappings)) {
+        let key = String(rawKey || "").trim();
+        if (/^param\./i.test(key)) {
+            key = key.slice("param.".length).trim();
+        }
+        if (!key) continue;
+        if (rawSpec === null || rawSpec === undefined) continue;
+        if (typeof rawSpec !== "string") {
+            params[key] = rawSpec;
+            continue;
+        }
+        const trimmed = rawSpec.trim();
+        if (!trimmed) continue;
+        if (trimmed.startsWith("=")) {
+            const evalRes = evaluateFormExpression(trimmed, exprCtx);
+            if (!evalRes.ok) {
+                return {
+                    ok: false,
+                    paramName: key,
+                    error: `Invalid expression for parameter '${key}': ${evalRes.error}`
+                };
+            }
+            if (evalRes.value !== null && evalRes.value !== undefined && String(evalRes.value).trim() !== "") {
+                params[key] = evalRes.value;
+            }
+            continue;
+        }
+        const singleTemplateMatch = trimmed.match(/^\{\{([\s\S]*?)}}$/);
+        if (singleTemplateMatch && !singleTemplateMatch[1].includes("{{") && !singleTemplateMatch[1].includes("}}")) {
+            const evalRes = evaluateFormExpression(singleTemplateMatch[1], exprCtx);
+            if (!evalRes.ok) {
+                return {
+                    ok: false,
+                    paramName: key,
+                    error: `Invalid expression for parameter '${key}': ${evalRes.error}`
+                };
+            }
+            if (evalRes.value !== null && evalRes.value !== undefined && String(evalRes.value).trim() !== "") {
+                params[key] = evalRes.value;
+            }
+            continue;
+        }
+        if (rawSpec.includes("{{")) {
+            const interpolated = interpolateFormTemplate(rawSpec, exprCtx);
+            if (interpolated.trim() !== "") {
+                params[key] = interpolated;
+            }
+            continue;
+        }
+        params[key] = rawSpec;
+    }
+    return { ok: true, params };
+}
 
 /**
  * @typedef {import('../forms-ui.js').FormsController} FormsController
@@ -481,6 +562,13 @@ export class FormActions {
             this.setRuntimeStatus("ok", `Endpoint ${method} ${url} succeeded.`);
             return;
         }
+        if (action === "RUN_UPDATE") {
+            await this.executeRunUpdateAction(form, widget, {
+                ctxValues: isObj ? rawAction.ctxValues : null,
+                ctxParentValues: isObj ? rawAction.ctxParentValues : null
+            });
+            return;
+        }
         if (action === "OPEN_FORM") {
             const targetId = String(wProps.targetFormId || "").trim();
             if (!targetId) {
@@ -693,6 +781,225 @@ export class FormActions {
             this.ctrl.runtime.refreshRuntimeRecordsAndCard();
             this.setRuntimeStatus("ok", "Record saved.");
         }
+    }
+
+    async executeRunUpdateAction(form, widget, overrides = {}) {
+        const wProps = widget?.properties || {};
+        const exprCtx = {
+            values: overrides.ctxValues || this.ctrl.runtimeState.values || {},
+            parentValues: overrides.ctxParentValues || null,
+            subforms: this.ctrl.runtimeState.subformData || {},
+            isNewRecord: Boolean(this.ctrl.runtimeState.isNewRecord),
+            recordIndex: Number(this.ctrl.runtimeState.recordIndex ?? 0),
+            recordCount: Number(this.ctrl.runtimeState.rows?.length ?? 0)
+        };
+
+        const rawUpdateId = overrides.updateId ?? wProps.updateId ?? "";
+        const interpolatedId = typeof rawUpdateId === "string" && rawUpdateId.includes("{{")
+            ? interpolateFormTemplate(rawUpdateId, exprCtx)
+            : rawUpdateId;
+        const updateId = normalizeUpdateId(interpolatedId);
+        if (!updateId) {
+            this.setRuntimeStatus("error", "Button RUN_UPDATE requires properties.updateId.");
+            return;
+        }
+
+        const effectiveDryRun = overrides.dryRun !== undefined
+            ? Boolean(overrides.dryRun)
+            : Boolean(wProps.dryRun);
+
+        if (!effectiveDryRun && this.ctrl.isAppReadOnly?.()) {
+            this.setRuntimeStatus("error", "This application is read-only.");
+            return;
+        }
+
+        const shouldValidate = !overrides.skipValidation && (
+            wProps.validateForm === true || (!form.datasourceId && wProps.validateForm !== false)
+        );
+        if (shouldValidate) {
+            const vRes = await this.validateRuntimeValues(form);
+            if (!vRes.valid) {
+                this.paintRuntimeValidationErrors(vRes.errors, vRes.firstField);
+                this.setRuntimeStatus("error", Object.values(vRes.errors)[0]);
+                return;
+            }
+            this.paintRuntimeValidationErrors({}, null);
+        }
+
+        let resolvedParams;
+        if (overrides.paramValuesOverride && typeof overrides.paramValuesOverride === "object") {
+            resolvedParams = { ...overrides.paramValuesOverride };
+        } else {
+            const pRes = resolveRunUpdateParams(wProps.paramMappings, exprCtx);
+            if (!pRes.ok) {
+                this.setRuntimeStatus("error", pRes.error || "Invalid RUN_UPDATE parameter expression.");
+                return;
+            }
+            resolvedParams = pRes.params || {};
+        }
+
+        const updateMeta = (this.ctrl.deps.getCellInfo()?.updates || [])
+            .find(u => normalizeUpdateId(u?.id).toLowerCase() === updateId.toLowerCase()) || null;
+
+        const lookupParamCI = (obj, name) => {
+            if (!obj || typeof obj !== "object" || !name) return undefined;
+            if (Object.prototype.hasOwnProperty.call(obj, name)) return obj[name];
+            const lower = String(name).toLowerCase();
+            for (const [k, v] of Object.entries(obj)) {
+                if (k.toLowerCase() === lower) return v;
+            }
+            return undefined;
+        };
+
+        const openMissingParamsPrompt = (metaForPrompt, initialMap) => {
+            if (typeof this.ctrl.deps.openViewParamsModal !== "function") return false;
+            const pList = Array.isArray(metaForPrompt?.parameters) ? metaForPrompt.parameters : [];
+            if (pList.length === 0) return false;
+            this.ctrl.deps.openViewParamsModal(metaForPrompt, {
+                mode: effectiveDryRun ? "update-preview" : "update",
+                paramStore: {},
+                initialValues: initialMap,
+                title: `${effectiveDryRun ? "Preview" : "Run"} Parameters · Update ${updateId}`,
+                footerHint: `Enter parameter values to ${effectiveDryRun ? "preview" : "run"} Update '${updateId}'.`,
+                submitLabel: effectiveDryRun ? "Run Dry-Run Preview" : "Run Update",
+                onConfirm: async (entered) => {
+                    const merged = { ...resolvedParams };
+                    for (const [k, v] of Object.entries(entered || {})) {
+                        if (v !== null && v !== undefined && String(v).trim() !== "") {
+                            merged[k] = v;
+                        }
+                    }
+                    await this.executeRunUpdateAction(form, widget, {
+                        ...overrides,
+                        updateId,
+                        dryRun: effectiveDryRun,
+                        paramValuesOverride: merged,
+                        skipValidation: true
+                    });
+                }
+            });
+            return true;
+        };
+
+        if (!overrides.paramValuesOverride && updateMeta && Array.isArray(updateMeta.parameters) && updateMeta.parameters.length > 0) {
+            const mergedInitial = {};
+            for (const p of updateMeta.parameters) {
+                const val = lookupParamCI(resolvedParams, p.name);
+                if (val !== undefined && val !== null && String(val).trim() !== "") {
+                    mergedInitial[p.name] = String(val);
+                } else if (p.defaultValue !== undefined && p.defaultValue !== null && String(p.defaultValue).trim() !== "") {
+                    mergedInitial[p.name] = String(p.defaultValue);
+                } else {
+                    mergedInitial[p.name] = "";
+                }
+            }
+            const missingRequired = updateMeta.parameters.some(
+                p => p.required !== false && (mergedInitial[p.name] == null || String(mergedInitial[p.name]).trim() === "")
+            );
+            if (missingRequired && openMissingParamsPrompt(updateMeta, mergedInitial)) {
+                return;
+            }
+        }
+
+        if (!effectiveDryRun && Boolean(wProps.confirm) && !overrides.skipConfirm) {
+            let msg;
+            if (typeof wProps.confirmMessage === "string" && wProps.confirmMessage.trim() !== "") {
+                msg = interpolateFormTemplate(wProps.confirmMessage, exprCtx);
+            } else {
+                const opLabel = updateMeta?.operation ? `${updateMeta.operation} ` : "";
+                const flowLabel = (updateMeta?.sourceDatasourceId && updateMeta?.sourceTableName
+                    && updateMeta?.targetDatasourceId && updateMeta?.targetTableName)
+                    ? ` (${updateMeta.sourceDatasourceId}/${updateMeta.sourceTableName} → ${updateMeta.targetDatasourceId}/${updateMeta.targetTableName})`
+                    : "";
+                const paramEntries = Object.entries(resolvedParams);
+                const paramNote = paramEntries.length > 0
+                    ? `\nParameters: ${paramEntries.map(([k, v]) => `${k}=${v}`).join(", ")}`
+                    : "";
+                msg = `Run ${opLabel}Update '${updateId}'${flowLabel}?${paramNote}`;
+            }
+            if (!window.confirm(msg)) {
+                return;
+            }
+        }
+
+        const bodyObj = { paramValues: resolvedParams, dryRun: effectiveDryRun };
+        if (typeof wProps.continueOnError === "boolean") {
+            bodyObj.continueOnError = wProps.continueOnError;
+        }
+        const endpoint = `/api/v1/updates/${encodeURIComponent(updateId)}/${effectiveDryRun ? "preview" : "execute"}`;
+        const res = await this.ctrl.deps.apiJson(endpoint, {
+            method: "POST",
+            body: JSON.stringify(bodyObj),
+            actionLabel: `${effectiveDryRun ? "Preview" : "Execute"} update ${updateId}`,
+            isMutation: !effectiveDryRun
+        });
+
+        if (res.status === 400 && res.data?.code === "MISSING_UPDATE_PARAMETERS") {
+            const promptMeta = updateMeta || {
+                id: updateId,
+                parameters: Array.isArray(res.data?.parameters) ? res.data.parameters : []
+            };
+            const initialMap = {};
+            for (const p of promptMeta.parameters || []) {
+                const val = lookupParamCI(resolvedParams, p.name);
+                initialMap[p.name] = val != null ? String(val) : (p.defaultValue != null ? String(p.defaultValue) : "");
+            }
+            if (openMissingParamsPrompt(promptMeta, initialMap)) {
+                return;
+            }
+            this.setRuntimeStatus("error", res.data?.error || this.ctrl.deps.formatApiErrorMessage(res.data, res.status));
+            return;
+        }
+
+        if (res.data && typeof res.data.inputRowCount === "number") {
+            const d = res.data;
+            const failCount = (d.rejectedCount || 0) + (d.errorCount || 0);
+            const appliedCount = (d.insertedCount || 0) + (d.updatedCount || 0) + (d.deletedCount || 0);
+            let statusKind = "ok";
+            let statusMsg;
+            if (d.rolledBack) {
+                statusKind = "error";
+                statusMsg = `Update '${updateId}' rolled back due to row rejection/error.`;
+            } else if (effectiveDryRun) {
+                statusKind = failCount > 0 ? "warn" : "ok";
+                statusMsg = `Preview for '${updateId}': ${d.inputRowCount} input row(s) (+${d.insertedCount || 0} / ~${d.updatedCount || 0} / -${d.deletedCount || 0}${failCount > 0 ? `, ${failCount} rejected/failed` : ""}).`;
+            } else if (failCount > 0) {
+                if (!res.ok || appliedCount === 0) {
+                    statusKind = "error";
+                    statusMsg = `Update '${updateId}' failed: ${failCount} rejected/failed.`;
+                } else {
+                    statusKind = "warn";
+                    statusMsg = `Update '${updateId}' partially applied: +${d.insertedCount || 0} / ~${d.updatedCount || 0} / -${d.deletedCount || 0} (${failCount} rejected/failed).`;
+                }
+            } else {
+                statusMsg = `Update '${updateId}' executed: +${d.insertedCount || 0} / ~${d.updatedCount || 0} / -${d.deletedCount || 0}.`;
+            }
+
+            if (wProps.showResult !== false) {
+                this.ctrl.runtimeState.actionOutput = {
+                    kind: "UPDATE_RESULT",
+                    title: `${effectiveDryRun ? "Dry-Run Preview" : "Update"}: ${updateId}`,
+                    statusCode: res.status,
+                    ok: Boolean(res.ok && !d.rolledBack && failCount === 0),
+                    payload: d,
+                    updateContext: effectiveDryRun
+                        ? { updateId, widget, resolvedParams: { ...resolvedParams } }
+                        : null
+                };
+            }
+            this.setRuntimeStatus(statusKind, statusMsg);
+            if (!effectiveDryRun && wProps.refreshForm !== false && !d.rolledBack) {
+                await this.ctrl.runtime.refreshRuntimeDataPreservingState();
+                if (!this.ctrl.isAppMode?.()) {
+                    void this.ctrl.deps.loadCellInfo?.({ autoOpenDefault: false });
+                }
+            } else {
+                this.ctrl.runtime.renderActionResultDrawer();
+            }
+            return;
+        }
+
+        this.setRuntimeStatus("error", res.data?.reason || this.ctrl.deps.formatApiErrorMessage(res.data, res.status));
     }
 
     buildBoundWritePayload(form) {

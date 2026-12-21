@@ -5,6 +5,10 @@ import {
     CODE_BEHIND_EVENTS
 } from "./constants.js";
 import {
+    normalizeUpdateId,
+    resolveRunUpdateParams
+} from "./actions.js";
+import {
     setElementClass,
     columnLetters,
     escapeHtmlLocal,
@@ -1189,6 +1193,29 @@ export class FormDesignerEditor {
                     if (act === "RESET") {
                         this.ctrl.editorState.previewValues = null;
                         await this.renderEditorPreview();
+                        return;
+                    }
+                    if (act === "RUN_UPDATE") {
+                        const widget = typeof actionPayload === "object" ? actionPayload.widget : null;
+                        const wProps = widget?.properties || {};
+                        const updId = normalizeUpdateId(wProps.updateId || "");
+                        const pRes = resolveRunUpdateParams(wProps.paramMappings, {
+                            values: this.ctrl.editorState.previewValues || {},
+                            subforms: this.ctrl.editorState.previewSubformData || {},
+                            isNewRecord: ctx.isNewRecord
+                        });
+                        if (!updId) {
+                            previewStatus.className = "inline-status error";
+                            previewStatus.textContent = "Preview RUN_UPDATE requires properties.updateId.";
+                        } else if (!pRes.ok) {
+                            previewStatus.className = "inline-status error";
+                            previewStatus.textContent = pRes.error || "Invalid RUN_UPDATE parameter expression.";
+                        } else {
+                            previewStatus.className = "inline-status ok";
+                            const modeLabel = wProps.dryRun ? "dry-run preview" : "execute";
+                            previewStatus.textContent = `Preview RUN_UPDATE '${updId}' (${modeLabel}) with params ${JSON.stringify(pRes.params || {})}`;
+                        }
+                        previewStatus.classList.remove("hidden");
                         return;
                     }
                     const vRes = await this.ctrl.actions.validateRuntimeValues(draft, this.ctrl.editorState.previewValues, {

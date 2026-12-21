@@ -140,6 +140,10 @@ export class FormsController {
         return this.runtime.renderRuntimeView(form, options);
     }
 
+    async refreshRuntimeDataPreservingState() {
+        return this.runtime.refreshRuntimeDataPreservingState();
+    }
+
     openEditor(existingForm = null) {
         if (this.isAppMode() || !this.designerEditor) return;
         return this.designerEditor.openEditor(existingForm);

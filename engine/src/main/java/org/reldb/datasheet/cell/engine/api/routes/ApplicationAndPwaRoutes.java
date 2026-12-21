@@ -510,6 +510,24 @@ public class ApplicationAndPwaRoutes implements RouteModule {
                 }
                 yield segs.length == 6 && "rows".equalsIgnoreCase(segs[4]) && isBoundRowAccessAllowed(method, ro);
             }
+            case "updates" -> {
+                if (segs.length == 4 && isGet) {
+                    String updateId = decodeUpdateId(segs[3]);
+                    yield isUpdateAllowedInStandalone(standaloneAppId, updateId);
+                }
+                if (segs.length == 5 && isPost) {
+                    String updateId = decodeUpdateId(segs[3]);
+                    if (!isUpdateAllowedInStandalone(standaloneAppId, updateId)) {
+                        yield false;
+                    }
+                    String leaf = segs[4].toLowerCase(java.util.Locale.ROOT);
+                    if ("preview".equals(leaf)) {
+                        yield true;
+                    }
+                    yield !ro && ("execute".equals(leaf) || "invoke".equals(leaf));
+                }
+                yield false;
+            }
             case "datasources" -> isBoundTableRouteAllowed(segs, "tables", "", method, ro, standaloneAppId);
             case "ds" -> isBoundTableRouteAllowed(segs, "tables", "ds:", method, ro, standaloneAppId);
             case "programmatic" -> isBoundTableRouteAllowed(segs, "tables", "prog:", method, ro, standaloneAppId);
@@ -830,6 +848,28 @@ public class ApplicationAndPwaRoutes implements RouteModule {
         String norm = ReportDefinition.normalizeId(requestedReportId);
         ApplicationService.ResolvedApplicationForms resolved = s.applicationService.resolveApplicationForms(appOpt.get());
         return resolved.allowedReportIds().stream().anyMatch(r -> r.equalsIgnoreCase(norm));
+    }
+
+    private boolean isUpdateAllowedInStandalone(String appId, String requestedUpdateId) {
+        if (requestedUpdateId == null || requestedUpdateId.isBlank()
+                || s.applicationService == null || s.applicationCatalog == null) {
+            return false;
+        }
+        Optional<ApplicationDefinition> appOpt = s.applicationCatalog.find(appId);
+        if (appOpt.isEmpty()) {
+            return false;
+        }
+        String norm = requestedUpdateId.trim();
+        ApplicationService.ResolvedApplicationForms resolved = s.applicationService.resolveApplicationForms(appOpt.get());
+        return resolved.referencedUpdateIds().stream().anyMatch(u -> u.equalsIgnoreCase(norm));
+    }
+
+    private static String decodeUpdateId(String rawSeg) {
+        String decoded = UrlPathSupport.decodePathSegment(rawSeg).trim();
+        if (decoded.length() >= 8 && decoded.regionMatches(true, 0, "updates/", 0, 8)) {
+            decoded = decoded.substring(8).trim();
+        }
+        return decoded;
     }
 
     private void handleListApplications(RoutingContext ctx) {
@@ -1290,6 +1330,13 @@ public class ApplicationAndPwaRoutes implements RouteModule {
                 s.derivedCatalog.findEntry(viewName)
                         .ifPresent(entry -> views.add(DerivedDatasourceCatalog.summaryMap(entry)));
             }
+            List<Map<String, Object>> updates = new ArrayList<>();
+            if (s.updateCatalog != null && s.updateService != null) {
+                for (String updateId : resolved.referencedUpdateIds()) {
+                    s.updateCatalog.findEntry(updateId)
+                            .ifPresent(entry -> updates.add(s.updateService.summaryMap(entry)));
+                }
+            }
             List<DatasheetTypeDefinition> types = s.typeService != null ? s.typeService.listAllTypes() : List.of();
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("cellId", s.config.cellId());
@@ -1305,6 +1352,8 @@ public class ApplicationAndPwaRoutes implements RouteModule {
             out.put("navigableReportIds", resolved.navigableReportIds());
             out.put("allowedReportIds", resolved.allowedReportIds());
             out.put("reports", resolved.reports().stream().map(s::toReportSummary).toList());
+            out.put("allowedUpdateIds", List.copyOf(resolved.referencedUpdateIds()));
+            out.put("updates", updates);
             out.put("views", views);
             out.put("types", types);
             out.put("datasheetTypes", types);

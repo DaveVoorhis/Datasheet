@@ -883,6 +883,9 @@ export class FormDesignerCanvas {
                     if (wp.formula) badgeParts.push("fx");
                     if (wp.visibleWhen || wp.readOnlyWhen || wp.requiredWhen) badgeParts.push("⚡");
                     if (w.type === "LOOKUP" || wp.autoLookup || wp.lookupDatasourceId) badgeParts.push("🔗");
+                    if (w.type === "BUTTON" && String(wp.action || "").toUpperCase() === "RUN_UPDATE") {
+                        badgeParts.push(wp.updateId ? `↻ ${wp.updateId}${wp.dryRun ? " (preview)" : ""}` : "RUN_UPDATE");
+                    }
                     if (w.fieldName) badgeParts.push(w.fieldName);
                     if (badgeParts.length > 0) {
                         badges = `<span class="form-design-cell-badges">${escapeHtmlLocal(badgeParts.join(" · "))}</span>`;

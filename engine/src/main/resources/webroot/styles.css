@@ -10006,3 +10006,24 @@ a:focus-visible,
     border-color: var(--warn-text-bright);
 }
 
+.form-btn-update-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg);
+}
+
+.form-update-result-meta {
+    margin-bottom: 6px;
+}
+
+.form-update-result-params {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+

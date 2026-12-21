@@ -354,6 +354,7 @@ function startHeartbeat() {
 
 let streamReconnectTimer = null;
 let streamReconnectAttempts = 0;
+let appStreamRefreshTimer = null;
 
 function clearStreamReconnectTimer() {
     if (streamReconnectTimer !== null) {
@@ -380,17 +381,27 @@ function handleIncomingAppStreamEvent(evt) {
         if (activeItem?.kind === "report") {
             void executeActiveReport();
         }
-    } else if (et === "ROW_INSERTED" || et === "ROW_UPDATED" || et === "ROW_DELETED" || et === "TX_COMMITTED" || et === "DERIVED_REFRESHED") {
-        if (activeItem?.kind === "report") {
-            void executeActiveReport();
-        } else if (activeItem?.kind === "form" && !formsController.isRuntimeDirty()) {
-            void formsController.actions?.handleFormAction?.("REFRESH");
+    } else if (et === "ROW_INSERTED" || et === "ROW_UPDATED" || et === "ROW_DELETED" || et === "TX_COMMITTED" || et === "DERIVED_REFRESHED" || et === "UPDATE_EXECUTED") {
+        if (appStreamRefreshTimer !== null) {
+            window.clearTimeout(appStreamRefreshTimer);
         }
+        appStreamRefreshTimer = window.setTimeout(() => {
+            appStreamRefreshTimer = null;
+            if (activeItem?.kind === "report") {
+                void executeActiveReport();
+            } else if (activeItem?.kind === "form" && !formsController.isRuntimeDirty()) {
+                void formsController.refreshRuntimeDataPreservingState();
+            }
+        }, 180);
     }
 }
 
 function closeLiveStream() {
     clearStreamReconnectTimer();
+    if (appStreamRefreshTimer !== null) {
+        window.clearTimeout(appStreamRefreshTimer);
+        appStreamRefreshTimer = null;
+    }
     if (wsConn) {
         try {
             wsConn.onclose = null;
@@ -426,7 +437,7 @@ function connectSseFallback() {
         } catch { /* ignore keepalive/non-json frames */ }
     };
     es.onmessage = onMsg;
-    for (const evtName of ["ROW_INSERTED", "ROW_UPDATED", "ROW_DELETED", "TX_COMMITTED", "DERIVED_REFRESHED", "DATASOURCE_RENAMED", "REPORT_SAVED", "REPORT_RENAMED", "APP_SAVED"]) {
+    for (const evtName of ["ROW_INSERTED", "ROW_UPDATED", "ROW_DELETED", "TX_COMMITTED", "DERIVED_REFRESHED", "UPDATE_EXECUTED", "DATASOURCE_RENAMED", "REPORT_SAVED", "REPORT_RENAMED", "APP_SAVED"]) {
         es.addEventListener(evtName, onMsg);
     }
     es.onerror = () => {
@@ -785,6 +796,7 @@ const formsController = new FormsController({
         cellId: runtimeData?.cellId || "",
         forms: runtimeData?.forms || [],
         derivedDatasources: runtimeData?.views || [],
+        updates: runtimeData?.updates || [],
         types: runtimeData?.types || [],
         datasheetTypes: runtimeData?.datasheetTypes || runtimeData?.types || []
     }),

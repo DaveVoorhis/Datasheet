@@ -262,6 +262,59 @@ public class FormService {
         return renameReferences(true, oldViewName.trim(), newViewName.trim());
     }
 
+    public synchronized int renameUpdateReferences(String oldUpdateId, String newUpdateId) {
+        String oldBare = stripUpdatePrefix(oldUpdateId);
+        String newBare = stripUpdatePrefix(newUpdateId);
+        if (oldBare.isEmpty() || newBare.isEmpty()) {
+            return 0;
+        }
+        int updated = 0;
+        for (FormDefinition form : catalog.listForms()) {
+            boolean formChanged = false;
+            List<FormCell> nextCells = new ArrayList<>(form.cells().size());
+            for (FormCell cell : form.cells()) {
+                if (cell.contentKind() == FormCellContentKind.WIDGET
+                        && cell.widget() != null
+                        && cell.widget().type() == FormWidgetType.BUTTON) {
+                    FormWidget w = cell.widget();
+                    Map<String, Object> props = w.properties();
+                    String action = String.valueOf(props.getOrDefault("action", "")).trim();
+                    if ("RUN_UPDATE".equalsIgnoreCase(action) && props.get("updateId") != null) {
+                        String rawRef = String.valueOf(props.get("updateId")).trim();
+                        boolean hasPrefix = rawRef.length() >= 8 && rawRef.regionMatches(true, 0, "updates/", 0, 8);
+                        String bareRef = hasPrefix ? rawRef.substring(8).trim() : rawRef;
+                        if (bareRef.equalsIgnoreCase(oldBare)) {
+                            Map<String, Object> nextProps = new LinkedHashMap<>(props);
+                            nextProps.put("updateId", hasPrefix ? "updates/" + newBare : newBare);
+                            nextCells.add(FormCell.widget(
+                                    cell.row(), cell.column(), cell.effectiveRowSpan(), cell.effectiveColSpan(),
+                                    w.withPropertiesAndLookup(nextProps, w.lookup())));
+                            formChanged = true;
+                            continue;
+                        }
+                    }
+                }
+                nextCells.add(cell);
+            }
+            if (formChanged) {
+                catalog.register(form.withCells(nextCells));
+                updated++;
+            }
+        }
+        return updated;
+    }
+
+    private static String stripUpdatePrefix(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String trimmed = raw.trim();
+        if (trimmed.length() >= 8 && trimmed.regionMatches(true, 0, "updates/", 0, 8)) {
+            trimmed = trimmed.substring(8).trim();
+        }
+        return trimmed;
+    }
+
     private int renameReferences(boolean isView, String oldTarget, String newTarget) {
         int updatedCount = 0;
         for (FormDefinition form : catalog.listForms()) {

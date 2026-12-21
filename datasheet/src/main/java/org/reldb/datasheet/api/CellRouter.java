@@ -19,6 +19,7 @@ import org.reldb.datasheet.catalog.SchemaIntrospector;
 import org.reldb.datasheet.catalog.SqlSessionManager;
 import org.reldb.datasheet.code.CodeWorkspaceManager;
 import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.debug.CodeDebugService;
 import org.reldb.datasheet.store.DatasheetManager;
 import org.reldb.datasheet.derived.DerivedDataService;
 import org.reldb.datasheet.derived.DerivedDatasourceCatalog;
@@ -68,6 +69,7 @@ import org.reldb.datasheet.update.UpdateCatalog;
 import org.reldb.datasheet.update.UpdateService;
 import org.reldb.datasheet.api.routes.ApplicationAndPwaRoutes;
 import org.reldb.datasheet.api.routes.CellInfoAndDatasheetRoutes;
+import org.reldb.datasheet.api.routes.CodeDebugRoutes;
 import org.reldb.datasheet.api.routes.CodeWorkspaceRoutes;
 import org.reldb.datasheet.api.routes.DatabaseMigratorRoutes;
 import org.reldb.datasheet.api.routes.ErdRoutes;
@@ -160,6 +162,7 @@ public class CellRouter implements AutoCloseable {
     public void setSqlSessionManager(SqlSessionManager v) { support.sqlSessionManager = v; }
     public void setFrontendTracker(FrontendSessionTracker v) { support.frontendTracker = v; }
     public void setCodeWorkspaceManager(CodeWorkspaceManager v) { support.codeWorkspaceManager = v; }
+    public void setCodeDebugService(CodeDebugService v) { support.codeDebugService = v; }
     public void setUpdateCatalog(UpdateCatalog v) { support.updateCatalog = v; }
     public void setUpdateService(UpdateService v) { support.updateService = v; }
 
@@ -208,6 +211,7 @@ public class CellRouter implements AutoCloseable {
         new SystemAndEndpointRoutes(support).register(router);
         new LogicAndGitRoutes(support).register(router);
         new CodeWorkspaceRoutes(support).register(router);
+        new CodeDebugRoutes(support).register(router);
         new PeerAndTransactionRoutes(support).register(router);
 
         // 5. Model Context Protocol (MCP) Server Surface

@@ -771,6 +771,46 @@ function startWorker() {
             return;
         }
 
+        if (pathname === "/_debug/enable") {
+            if (process.env.DATASHEET_WORKER_DEBUG_ALLOWED !== "true") {
+                sendJson(res, 403, { error: "Local worker debugging is disabled" });
+                return;
+            }
+            try {
+                const inspector = require("node:inspector");
+                if (!inspector.url()) {
+                    inspector.open(0, "127.0.0.1", false);
+                }
+                sendJson(res, 200, {
+                    enabled: true,
+                    wsUrl: inspector.url(),
+                    artifactsRoot: fs.existsSync(path.resolve(pluginDir, "artifacts"))
+                        ? fs.realpathSync(path.resolve(pluginDir, "artifacts"))
+                        : path.resolve(pluginDir, "artifacts")
+                });
+            } catch (err) {
+                sendJson(res, 500, { error: `Failed enabling Node inspector: ${err.message}` });
+            }
+            return;
+        }
+
+        if (pathname === "/_debug/disable") {
+            if (process.env.DATASHEET_WORKER_DEBUG_ALLOWED !== "true") {
+                sendJson(res, 403, { error: "Local worker debugging is disabled" });
+                return;
+            }
+            try {
+                const inspector = require("node:inspector");
+                if (inspector.url()) {
+                    inspector.close();
+                }
+            } catch {
+                // ignore inspector close errors
+            }
+            sendJson(res, 200, { enabled: false });
+            return;
+        }
+
         let body;
         try {
             body = await readJsonBody(req);
@@ -830,8 +870,15 @@ function startWorker() {
                 }
 
                 const scoped = new Map();
+                const fileMap = {};
                 for (const f of written.sort()) {
                     const rel = path.relative(targetDir, f);
+                    const normRel = rel.replace(/\\/g, "/");
+                    try {
+                        fileMap[normRel] = fs.realpathSync(f);
+                    } catch {
+                        fileMap[normRel] = path.resolve(f);
+                    }
                     if (isTestOrInternalJs(rel)) {
                         continue;
                     }
@@ -841,7 +888,8 @@ function startWorker() {
                 sendJson(res, 200, {
                     status: "LOADED",
                     artifactKey,
-                    plugins: [...scoped.keys()].sort()
+                    plugins: [...scoped.keys()].sort(),
+                    fileMap
                 });
             } catch (err) {
                 sendJson(res, err.message && err.message.startsWith("Invalid") ? 400 : 500, {
@@ -865,6 +913,8 @@ function startWorker() {
                 pluginName = decodePluginSegment(pathname, "/type/");
             } else if (pathname.startsWith("/form/")) {
                 pluginName = decodePluginSegment(pathname, "/form/");
+            } else if (pathname.startsWith("/report/")) {
+                pluginName = decodePluginSegment(pathname, "/report/");
             }
         } catch (err) {
             sendJson(res, 400, { error: `Malformed plugin path: ${err.message}` });

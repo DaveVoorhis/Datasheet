@@ -55,6 +55,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Lightweight HTTP listener running inside a containerized JVM worker ({@code ds-runtime-jvm}).
@@ -88,7 +89,16 @@ public final class CellWorkerMain {
         Map<CellPlugin, ThreadLocalCellContext> pluginContexts = new ConcurrentHashMap<>();
 
         HttpServer server = HttpServer.create(new InetSocketAddress(host, port), 0);
-        server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
+        if ("true".equalsIgnoreCase(env("DATASHEET_WORKER_PLATFORM_THREADS", "false"))) {
+            AtomicInteger seq = new AtomicInteger(1);
+            server.setExecutor(Executors.newCachedThreadPool(r -> {
+                Thread t = new Thread(r, "debug-worker-http-" + seq.getAndIncrement());
+                t.setDaemon(true);
+                return t;
+            }));
+        } else {
+            server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
+        }
 
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             log.info("Shutting down Datasheet Cell Worker...");
@@ -202,6 +212,19 @@ public final class CellWorkerMain {
                 if (previous != null) {
                     previous.plugins().values().forEach(pluginContexts::remove);
                     previous.close();
+                }
+                int jvmRevIdx = artifactKey.indexOf(":jvm:r");
+                if (artifactKey.startsWith("workspace:") && jvmRevIdx > "workspace:".length()) {
+                    String prefix = artifactKey.substring(0, jvmRevIdx + ":jvm:r".length());
+                    for (String existingKey : List.copyOf(artifactBundles.keySet())) {
+                        if (!existingKey.equals(artifactKey) && existingKey.startsWith(prefix)) {
+                            PluginJarLoader.LoadedBundle stale = artifactBundles.remove(existingKey);
+                            if (stale != null) {
+                                stale.plugins().values().forEach(pluginContexts::remove);
+                                stale.close();
+                            }
+                        }
+                    }
                 }
                 byte[] res = mapper.writeValueAsBytes(Map.of(
                         "status", "LOADED",
@@ -461,7 +484,7 @@ public final class CellWorkerMain {
         });
 
         server.start();
-        log.info("Datasheet Cell Worker started on {}:{} (cellId={}, apiUrl={}, plugins={})",
+        log.info("Datasheet Cell Worker listening on {}:{} (cellId={}, apiUrl={}, plugins={})",
                 host, server.getAddress().getPort(), cellId, cellApiUrl, defaultPlugins.keySet());
     }
 

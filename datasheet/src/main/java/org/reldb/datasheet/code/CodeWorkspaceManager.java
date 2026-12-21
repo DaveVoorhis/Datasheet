@@ -60,8 +60,10 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -130,6 +132,10 @@ public class CodeWorkspaceManager implements AutoCloseable {
     private volatile ReportService reportService;
     @Setter
     private volatile Runnable onWorkspaceChanged;
+    @Setter
+    private volatile java.util.function.Consumer<String> onCodeReloadedListener;
+    @Setter
+    private volatile Runnable onWorkspaceSwitchedListener;
 
     private final Object lifecycleLock = new Object();
     private volatile String activeDatasheetId = "default";
@@ -172,6 +178,14 @@ public class CodeWorkspaceManager implements AutoCloseable {
      * loading or building projects, reloading {@code code/endpoints.json}, and starting file watching.
      */
     public void activateWorkspace(String datasheetId, Path codeDir, String customCodeDirSpec) {
+        Runnable switched = this.onWorkspaceSwitchedListener;
+        if (switched != null) {
+            try {
+                switched.run();
+            } catch (Exception e) {
+                log.debug("Workspace switch listener failed: {}", e.getMessage());
+            }
+        }
         synchronized (lifecycleLock) {
             closeWatcher();
             releaseLiveJavaLoader();
@@ -408,6 +422,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
                             List.of(),
                             root.relativize(existingJar.get()).toString().replace('\\', '/')));
                     publishEvent("CODE_RELOADED", "java");
+                    notifyCodeReloaded("java");
                     return;
                 } catch (Exception e) {
                     log.debug("Prebuilt jar reuse failed; recompiling: {}", e.getMessage());
@@ -485,6 +500,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
                     Instant.now().toString(), pluginNames, List.of(),
                     root.relativize(jarOut).toString().replace('\\', '/')));
             publishEvent("CODE_RELOADED", "java");
+            notifyCodeReloaded("java");
             log.info("Built live Java workspace ({}) -> {} plugin(s): {}", buildTool, pluginNames.size(), pluginNames);
         } catch (Exception e) {
             diagnostics.add(new CodeDiagnostic("java", "java/pom.xml", 1, 1, "error",
@@ -532,6 +548,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
                 opts.add("-classpath");
                 opts.add(cp);
             }
+            opts.add("-g");
             opts.add("-proc:none");
             opts.add("-Xlint:-options");
             Boolean ok = compiler.getTask(null, fm, collector, opts, null, units).call();
@@ -969,6 +986,9 @@ public class CodeWorkspaceManager implements AutoCloseable {
                 hasErrors ? "ERROR" : "OK", rev,
                 Instant.now().toString(), pluginNames, diags, null));
         publishEvent(hasErrors ? "CODE_BUILD_ERROR" : "CODE_RELOADED", "python");
+        if (!hasErrors) {
+            notifyCodeReloaded("python");
+        }
     }
 
     private void buildJsInternal() {
@@ -1023,6 +1043,77 @@ public class CodeWorkspaceManager implements AutoCloseable {
                 hasErrors ? "ERROR" : "OK", rev,
                 Instant.now().toString(), pluginNames, diags, null));
         publishEvent(hasErrors ? "CODE_BUILD_ERROR" : "CODE_RELOADED", "js");
+        if (!hasErrors) {
+            notifyCodeReloaded("js");
+        }
+    }
+
+    private void notifyCodeReloaded(String language) {
+        var listener = this.onCodeReloadedListener;
+        if (listener != null) {
+            try {
+                listener.accept(language);
+            } catch (Exception e) {
+                log.debug("Code reload listener error for {}: {}", language, e.getMessage());
+            }
+        }
+    }
+
+    public boolean hasLiveJavaPlugin(String pluginName) {
+        if (pluginName == null || pluginName.isBlank()) {
+            return false;
+        }
+        return liveJavaComponents.containsKey(pluginName) || liveJavaPlugins.containsKey(pluginName);
+    }
+
+    public Optional<CodeComponentDescriptor> findComponentByPlugin(String pluginName) {
+        if (pluginName == null || pluginName.isBlank()) {
+            return Optional.empty();
+        }
+        for (CodeComponentDescriptor c : listComponents()) {
+            if (pluginName.equals(c.pluginName()) || pluginName.equalsIgnoreCase(c.pluginName())) {
+                return Optional.of(c);
+            }
+        }
+        return Optional.empty();
+    }
+
+    public Optional<CodeComponentDescriptor> findComponentByPath(String relativePath) {
+        if (relativePath == null || relativePath.isBlank()) {
+            return Optional.empty();
+        }
+        String norm = relativePath.replace('\\', '/').trim();
+        for (CodeComponentDescriptor c : listComponents()) {
+            if (c.relativePath() != null && c.relativePath().replace('\\', '/').equalsIgnoreCase(norm)) {
+                return Optional.of(c);
+            }
+        }
+        return Optional.empty();
+    }
+
+    public List<String> listJavaSourcePackagePrefixes() {
+        Path root = activeCodeDir;
+        if (root == null) {
+            return List.of("org.reldb.datasheet.workspace");
+        }
+        Set<String> prefixes = new LinkedHashSet<>();
+        prefixes.add("org.reldb.datasheet.workspace");
+        Path srcRoot = root.resolve("java/src/main/java");
+        Pattern pkgPat = Pattern.compile("\\bpackage\\s+([A-Za-z0-9_.]+)\\s*;");
+        for (Path src : collectFilesWithExtensions(srcRoot, Set.of(".java"))) {
+            try {
+                String stripped = stripJavaComments(Files.readString(src, StandardCharsets.UTF_8));
+                Matcher m = pkgPat.matcher(stripped);
+                if (m.find()) {
+                    String pkg = m.group(1);
+                    if (!pkg.startsWith("org.reldb.datasheet.workspace")) {
+                        prefixes.add(pkg);
+                    }
+                }
+            } catch (IOException ignored) {
+            }
+        }
+        return List.copyOf(prefixes);
     }
 
     public int syncAfterExternalGitCommit(String relativePath) {
@@ -1372,11 +1463,22 @@ public class CodeWorkspaceManager implements AutoCloseable {
         Path jar = this.liveJavaJarPath;
         if (jar != null && Files.isRegularFile(jar)) {
             try {
+                Map<String, String> jars = new LinkedHashMap<>();
                 String b64 = java.util.Base64.getEncoder().encodeToString(Files.readAllBytes(jar));
+                jars.put(jar.getFileName().toString(), b64);
+                Path root = activeCodeDir;
+                if (root != null) {
+                    for (Path dep : collectExtraJavaDependencyJars(root.resolve("java"))) {
+                        if (Files.isRegularFile(dep)) {
+                            jars.putIfAbsent(dep.getFileName().toString(),
+                                    java.util.Base64.getEncoder().encodeToString(Files.readAllBytes(dep)));
+                        }
+                    }
+                }
                 return Optional.of(new LiveWorkerBundle(
                         "workspace:" + activeDatasheetId + ":jvm:r" + javaRev.get(),
                         "jvm",
-                        Map.of(jar.getFileName().toString(), b64)));
+                        jars));
             } catch (IOException ignored) {
             }
         }
@@ -1425,16 +1527,12 @@ public class CodeWorkspaceManager implements AutoCloseable {
 
     public List<Map<String, Object>> listFiles() throws IOException {
         Path root = requireActiveCodeDir();
-        List<Map<String, Object>> files = new ArrayList<>();
-        try (Stream<Path> walk = Files.walk(root)) {
-            List<Path> sorted = walk
-                    .filter(p -> !p.equals(root))
-                    .filter(p -> !Files.isSymbolicLink(p))
-                    .filter(Files::isRegularFile)
-                    .filter(p -> !isExcludedTreePath(root, p))
-                    .sorted()
-                    .toList();
-            for (Path p : sorted) {
+        List<Path> collected = new ArrayList<>();
+        collectWorkspaceFiles(root, root, collected);
+        collected.sort(Comparator.naturalOrder());
+        List<Map<String, Object>> files = new ArrayList<>(collected.size());
+        for (Path p : collected) {
+            try {
                 String rel = root.relativize(p).toString().replace('\\', '/');
                 long size = Files.size(p);
                 long mtime = Files.getLastModifiedTime(p).toMillis();
@@ -1445,9 +1543,28 @@ public class CodeWorkspaceManager implements AutoCloseable {
                 row.put("mtimeMs", mtime);
                 row.put("generated", rel.endsWith("/WorkspaceSchema.java"));
                 files.add(row);
+            } catch (NoSuchFileException ignored) {
+                // Skip transiently deleted files during concurrent edits or builds
             }
         }
         return files;
+    }
+
+    private static void collectWorkspaceFiles(Path root, Path dir, List<Path> out) {
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
+            for (Path entry : stream) {
+                if (Files.isSymbolicLink(entry) || isExcludedTreePath(root, entry)) {
+                    continue;
+                }
+                if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) {
+                    collectWorkspaceFiles(root, entry, out);
+                } else if (Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) {
+                    out.add(entry);
+                }
+            }
+        } catch (IOException ignored) {
+            // Skip transiently deleted or inaccessible directories during concurrent edits or builds
+        }
     }
 
     public Map<String, Object> searchFiles(

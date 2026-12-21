@@ -126,6 +126,11 @@ import {
     wireCodeWorkbenchEvents
 } from "./app/code-workbench.js";
 import {
+    closeDebugWebSocket,
+    initCodeDebugger,
+    wireCodeDebuggerEvents
+} from "./app/code-debugger.js";
+import {
     closeLiveStream,
     connectLiveStream,
     openAuthModal,
@@ -984,6 +989,7 @@ registerActions({
     clearPendingModeSwitch,
     clearWorkspaceGrid,
     closeLiveStream,
+    closeDebugWebSocket,
     connectLiveStream,
     getDirtyPendingInserts,
     handleCodeStreamEvent,
@@ -1081,6 +1087,7 @@ wireApplicationsEvents();
 wireReportsEvents();
 wireErdViewerEvents();
 wireCodeWorkbenchEvents();
+wireCodeDebuggerEvents();
 wireMigratorEvents();
 initThemeController(els.themeToggle);
 initPwaController({
@@ -1091,4 +1098,6 @@ initPwaController({
     onInstalled: () => showBanner("ok", "The Datasheet has been installed as a browser app.")
 });
 
-void bootstrapApp();
+void bootstrapApp().then(() => {
+    void initCodeDebugger();
+});

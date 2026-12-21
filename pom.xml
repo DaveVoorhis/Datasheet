@@ -62,6 +62,11 @@
                 <artifactId>datasheet-sdk</artifactId>
                 <version>${project.version}</version>
             </dependency>
+            <dependency>
+                <groupId>org.reldb.datasheet</groupId>
+                <artifactId>datasheet-worker</artifactId>
+                <version>${project.version}</version>
+            </dependency>
 
             <!-- Jackson (imported before Vert.x so patched Jackson 2.x LTS overrides Vert.x's older Jackson BOM) -->
             <dependency>

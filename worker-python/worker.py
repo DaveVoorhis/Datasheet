@@ -14,6 +14,7 @@ Implements the Uniform Cell Worker HTTP contract:
 
 import base64
 import binascii
+import collections
 import contextvars
 import hmac
 import importlib.util
@@ -24,10 +25,11 @@ import re
 import signal
 import sys
 import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from cell_context import RestCellContext
 
@@ -100,7 +102,7 @@ class PluginEntry:
         self._ctx_proxy: Optional[_ContextProxy] = None
         self._attach_lock = threading.Lock()
 
-    def run_with_context(self, ctx: RestCellContext, fn: Callable[[Any], Any]) -> Any:
+    def run_with_context(self, ctx: RestCellContext, fn: Callable[[Any], Any], debugger: Optional[Any] = None) -> Any:
         token = self._ctx_var.set(ctx)
         try:
             if self._ctx_proxy is None:
@@ -113,6 +115,8 @@ class PluginEntry:
                         elif hasattr(target, "onAttach"):
                             target.onAttach(proxy)
                         self._ctx_proxy = proxy
+            if debugger is not None and debugger.enabled:
+                return debugger.run_traced(lambda: fn(self._ctx_proxy))
             return fn(self._ctx_proxy)
         finally:
             self._ctx_var.reset(token)
@@ -602,6 +606,523 @@ def _origin_of(url: str) -> Optional[str]:
         return None
 
 
+_LOGPOINT_EXPR_RE = re.compile(r"\{([^{}]+)\}")
+
+
+def _normalize_py_ws_path(raw_path: str) -> str:
+    p = str(raw_path or "").replace("\\", "/").strip().lstrip("/")
+    if not p:
+        return ""
+    if not p.startswith("python/"):
+        p = "python/" + p
+    return p
+
+
+def _format_debug_value(val: Any, max_len: int = 200) -> Tuple[str, str, bool]:
+    tname = type(val).__name__
+    try:
+        text = repr(val)
+    except Exception as exc:
+        text = f"<unrepresentable {tname}: {exc}>"
+    if len(text) > max_len:
+        text = text[: max_len - 1] + "…"
+    expandable = False
+    if isinstance(val, (dict, list, tuple, set, frozenset)):
+        expandable = len(val) > 0
+    elif hasattr(val, "__dict__") and not isinstance(val, (str, bytes, int, float, bool, type(None))):
+        try:
+            expandable = bool(vars(val))
+        except Exception:
+            expandable = False
+    return tname, text, expandable
+
+
+class _DebugStdoutTee:
+    """Forwards stdout to original stream while emitting CONSOLE events for active debug threads."""
+
+    def __init__(self, orig: Any, debugger: "WorkerDebugger"):
+        self._orig = orig
+        self._debugger = debugger
+        self._buf = threading.local()
+
+    def write(self, data: Any) -> int:
+        res = self._orig.write(data)
+        if data and getattr(self._debugger._trace_tls, "active", False):
+            text = str(data)
+            cur = getattr(self._buf, "text", "") + text
+            if "\n" in cur:
+                parts = cur.split("\n")
+                for line in parts[:-1]:
+                    if line != "":
+                        self._debugger.emit_console("stdout", line, None, None)
+                self._buf.text = parts[-1]
+            else:
+                self._buf.text = cur
+        return res
+
+    def flush_thread_buffer(self) -> None:
+        rem = getattr(self._buf, "text", "")
+        if rem:
+            self._buf.text = ""
+            self._debugger.emit_console("stdout", rem, None, None)
+
+    def flush(self) -> None:
+        try:
+            self._orig.flush()
+        except Exception:
+            pass
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._orig, name)
+
+
+class WorkerDebugger:
+    """Inert-by-default stdlib sys.settrace debugger compatible with Python 3.9+."""
+
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.cond = threading.Condition(self.lock)
+        self.enabled = False
+        self.abs_to_ws: Dict[str, str] = {}
+        self.artifact_prefixes: Dict[str, str] = {}
+        self.file_cache: Dict[str, str] = {}
+        self.breakpoints: Dict[Tuple[str, int], Dict[str, Any]] = {}
+        self.bp_files: set = set()
+        self.events: Any = collections.deque(maxlen=1000)
+        self.event_seq = 0
+        self.paused_threads: Dict[int, Dict[str, Any]] = {}
+        self.pause_requested = False
+        self.step_mode = "run"  # run | step_over | step_into | step_out
+        self.step_thread_id: Optional[int] = None
+        self.step_frame: Any = None
+        self.step_depth = 0
+        self._trace_tls = threading.local()
+        self._orig_stdout: Any = None
+        self._stdout_tee: Optional[_DebugStdoutTee] = None
+
+    def register_artifact_files(self, artifact_key: str, target_dir: Path, file_map: Dict[str, str]) -> None:
+        real_dir = os.path.realpath(str(target_dir))
+        with self.lock:
+            old_prefix = self.artifact_prefixes.get(artifact_key)
+            if old_prefix:
+                stale = [k for k in self.abs_to_ws if k.startswith(old_prefix + os.sep) or k == old_prefix]
+                for k in stale:
+                    del self.abs_to_ws[k]
+            self.artifact_prefixes[artifact_key] = real_dir
+            for rel_name, real_path in file_map.items():
+                ws_rel = _normalize_py_ws_path(rel_name)
+                if ws_rel:
+                    self.abs_to_ws[os.path.realpath(real_path)] = ws_rel
+            self.file_cache.clear()
+
+    def enable(self) -> Dict[str, Any]:
+        with self.lock:
+            if not self.enabled:
+                self.enabled = True
+                self.pause_requested = False
+                self.step_mode = "run"
+                self.step_frame = None
+                self.step_thread_id = None
+                self._orig_stdout = sys.stdout
+                self._stdout_tee = _DebugStdoutTee(self._orig_stdout, self)
+                sys.stdout = self._stdout_tee
+            return {"enabled": True, "eventSeq": self.event_seq}
+
+    def disable(self) -> Dict[str, Any]:
+        with self.lock:
+            self.enabled = False
+            self.pause_requested = False
+            self.step_mode = "run"
+            self.step_frame = None
+            self.step_thread_id = None
+            for pstate in self.paused_threads.values():
+                pstate["action"] = "continue"
+            self.cond.notify_all()
+            if self._orig_stdout is not None and sys.stdout is self._stdout_tee:
+                sys.stdout = self._orig_stdout
+            self._orig_stdout = None
+            self._stdout_tee = None
+            return {"enabled": False}
+
+    def set_breakpoints(self, bp_list: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        results: List[Dict[str, Any]] = []
+        new_map: Dict[Tuple[str, int], Dict[str, Any]] = {}
+        new_files: set = set()
+        with self.lock:
+            known_ws = set(self.abs_to_ws.values())
+            for raw in bp_list or []:
+                ws_file = _normalize_py_ws_path(str(raw.get("file") or ""))
+                try:
+                    line = int(raw.get("line") or 0)
+                except (TypeError, ValueError):
+                    continue
+                if not ws_file or line <= 0:
+                    continue
+                bp_id = str(raw.get("id") or f"{ws_file}:{line}")
+                enabled = bool(raw.get("enabled", True))
+                condition = str(raw.get("condition") or "").strip() or None
+                log_msg = str(raw.get("logMessage") or "").strip() or None
+                verified = ws_file in known_ws
+                bp = {
+                    "id": bp_id,
+                    "file": ws_file,
+                    "line": line,
+                    "enabled": enabled,
+                    "condition": condition,
+                    "logMessage": log_msg,
+                    "verified": verified,
+                }
+                new_map[(ws_file, line)] = bp
+                if enabled:
+                    new_files.add(ws_file)
+                results.append(dict(bp))
+            self.breakpoints = new_map
+            self.bp_files = new_files
+        return results
+
+    def _emit_locked(self, event_type: str, payload: Dict[str, Any]) -> None:
+        self.event_seq += 1
+        evt = dict(payload)
+        evt["seq"] = self.event_seq
+        evt["eventType"] = event_type
+        evt["runtime"] = "python"
+        self.events.append(evt)
+        self.cond.notify_all()
+
+    def emit_console(self, level: str, message: str, ws_file: Optional[str], line: Optional[int]) -> None:
+        with self.lock:
+            payload: Dict[str, Any] = {"level": level, "message": message}
+            if ws_file:
+                payload["file"] = ws_file
+            if line is not None:
+                payload["line"] = line
+            self._emit_locked("CONSOLE", payload)
+
+    def poll_events(self, since_seq: int, timeout_sec: float) -> Dict[str, Any]:
+        deadline = time.monotonic() + max(0.0, min(timeout_sec, 30.0))
+        with self.lock:
+            while True:
+                matched = [e for e in self.events if e["seq"] > since_seq]
+                if matched or not self.enabled:
+                    return {"events": matched, "lastSeq": self.event_seq, "enabled": self.enabled}
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return {"events": [], "lastSeq": self.event_seq, "enabled": self.enabled}
+                self.cond.wait(timeout=remaining)
+
+    def send_command(self, action: str, thread_id: Optional[int] = None) -> Dict[str, Any]:
+        act = str(action or "continue").strip()
+        with self.lock:
+            if act == "pause":
+                self.pause_requested = True
+                return {"ok": True, "action": "pause"}
+            target = None
+            if thread_id is not None and thread_id in self.paused_threads:
+                target = self.paused_threads[thread_id]
+            elif self.paused_threads:
+                target = next(iter(self.paused_threads.values()))
+            if target is None:
+                return {"ok": False, "error": "No paused Python thread"}
+            target["action"] = act
+            self.cond.notify_all()
+            return {"ok": True, "action": act, "threadId": target["threadId"]}
+
+    def resolve_ws_file(self, co_filename: str) -> Optional[str]:
+        if not co_filename:
+            return None
+        cached = self.file_cache.get(co_filename)
+        if cached is not None:
+            return cached if cached else None
+        real = os.path.realpath(co_filename)
+        ws = self.abs_to_ws.get(real)
+        if ws is None:
+            norm = real.replace("\\", "/")
+            m = re.search(r"/artifacts/workspace_[^/]+/(.+)$", norm)
+            if m:
+                ws = _normalize_py_ws_path(m.group(1))
+        self.file_cache[co_filename] = ws or ""
+        return ws
+
+    def _frame_depth(self, frame: Any) -> int:
+        depth = 0
+        cur = frame
+        while cur is not None:
+            if self.resolve_ws_file(cur.f_code.co_filename) is not None:
+                depth += 1
+            cur = cur.f_back
+        return depth
+
+    def _register_var_handle(self, pstate: Dict[str, Any], value: Any) -> int:
+        pstate["next_var_ref"] += 1
+        ref = pstate["next_var_ref"]
+        pstate["var_handles"][ref] = value
+        return ref
+
+    def _make_var_dict(self, pstate: Dict[str, Any], name: str, value: Any) -> Dict[str, Any]:
+        tname, preview, expandable = _format_debug_value(value)
+        ref = self._register_var_handle(pstate, value) if expandable else 0
+        return {
+            "name": str(name),
+            "type": tname,
+            "value": preview,
+            "variablesReference": ref,
+        }
+
+    def _collect_frame_locals(self, pstate: Dict[str, Any], frame: Any) -> List[Dict[str, Any]]:
+        out: List[Dict[str, Any]] = []
+        try:
+            items = list(frame.f_locals.items())
+        except Exception:
+            return out
+        for k, v in items:
+            ks = str(k)
+            if ks.startswith("__") and ks.endswith("__") and ks != "__name__":
+                continue
+            out.append(self._make_var_dict(pstate, ks, v))
+        return out
+
+    def get_variables(self, frame_id: Optional[str], variables_ref: int) -> List[Dict[str, Any]]:
+        with self.lock:
+            pstate = next(iter(self.paused_threads.values()), None)
+            if pstate is None:
+                return []
+            if variables_ref and variables_ref > 0:
+                target = pstate["var_handles"].get(variables_ref)
+                if target is None:
+                    return []
+                out: List[Dict[str, Any]] = []
+                if isinstance(target, dict):
+                    for i, (k, v) in enumerate(target.items()):
+                        if i >= 100:
+                            break
+                        out.append(self._make_var_dict(pstate, repr(k) if not isinstance(k, str) else k, v))
+                elif isinstance(target, (list, tuple)):
+                    for i, v in enumerate(target[:100]):
+                        out.append(self._make_var_dict(pstate, f"[{i}]", v))
+                elif isinstance(target, (set, frozenset)):
+                    for i, v in enumerate(target):
+                        if i >= 100:
+                            break
+                        out.append(self._make_var_dict(pstate, f"[{i}]", v))
+                elif hasattr(target, "__dict__"):
+                    try:
+                        for i, (k, v) in enumerate(vars(target).items()):
+                            if i >= 100:
+                                break
+                            out.append(self._make_var_dict(pstate, k, v))
+                    except Exception:
+                        pass
+                return out
+            if frame_id and frame_id in pstate["frame_map"]:
+                return self._collect_frame_locals(pstate, pstate["frame_map"][frame_id])
+            top = pstate.get("frame")
+            if top is not None:
+                return self._collect_frame_locals(pstate, top)
+            return []
+
+    def evaluate(self, frame_id: Optional[str], expression: str) -> Dict[str, Any]:
+        expr = str(expression or "").strip()
+        if not expr:
+            return {"ok": False, "error": "Empty expression"}
+        with self.lock:
+            pstate = next(iter(self.paused_threads.values()), None)
+            if pstate is None:
+                return {"ok": False, "error": "No paused Python frame"}
+            frame = pstate["frame_map"].get(frame_id) if frame_id else pstate.get("frame")
+            if frame is None:
+                return {"ok": False, "error": f"Frame not found: {frame_id}"}
+            f_globals = frame.f_globals
+            f_locals = frame.f_locals
+        prev_trace = sys.gettrace()
+        sys.settrace(None)
+        try:
+            try:
+                val = eval(expr, f_globals, f_locals)
+            except SyntaxError:
+                exec(expr, f_globals, f_locals)
+                return {"ok": True, "value": "None", "type": "NoneType", "variablesReference": 0}
+            tname, preview, expandable = _format_debug_value(val, max_len=400)
+            ref = 0
+            if expandable:
+                with self.lock:
+                    cur = next(iter(self.paused_threads.values()), None)
+                    if cur is pstate:
+                        ref = self._register_var_handle(pstate, val)
+            return {"ok": True, "value": preview, "type": tname, "variablesReference": ref}
+        except Exception as exc:
+            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        finally:
+            sys.settrace(prev_trace)
+
+    def _safe_eval_expr(self, expr: str, frame: Any) -> Tuple[bool, Any, Optional[str]]:
+        prev_trace = sys.gettrace()
+        sys.settrace(None)
+        try:
+            return True, eval(expr, frame.f_globals, frame.f_locals), None
+        except Exception as exc:
+            return False, None, f"{type(exc).__name__}: {exc}"
+        finally:
+            sys.settrace(prev_trace)
+
+    def _pause_at(self, frame: Any, ws_file: str, reason: str, hit_bp_id: Optional[str]) -> None:
+        tid = threading.get_ident()
+        depth = self._frame_depth(frame)
+        with self.lock:
+            if not self.enabled:
+                return
+            pstate: Dict[str, Any] = {
+                "threadId": tid,
+                "frame": frame,
+                "frame_map": {},
+                "var_handles": {},
+                "next_var_ref": 0,
+                "action": None,
+            }
+            frames_payload: List[Dict[str, Any]] = []
+            cur = frame
+            idx = 0
+            while cur is not None:
+                c_ws = self.resolve_ws_file(cur.f_code.co_filename)
+                if c_ws is not None:
+                    fid = f"{tid}:{idx}"
+                    pstate["frame_map"][fid] = cur
+                    frames_payload.append({
+                        "frameId": fid,
+                        "name": cur.f_code.co_name,
+                        "file": c_ws,
+                        "line": int(cur.f_lineno),
+                        "column": 1,
+                        "inWorkspace": True,
+                    })
+                    idx += 1
+                cur = cur.f_back
+            top_vars = self._collect_frame_locals(pstate, frame)
+            self.paused_threads[tid] = pstate
+            self.pause_requested = False
+            payload: Dict[str, Any] = {
+                "reason": reason,
+                "threadId": tid,
+                "file": ws_file,
+                "line": int(frame.f_lineno),
+                "column": 1,
+                "frames": frames_payload,
+                "variables": top_vars,
+            }
+            if hit_bp_id:
+                payload["hitBreakpointId"] = hit_bp_id
+            self._emit_locked("PAUSED", payload)
+
+            while pstate["action"] is None and self.enabled:
+                self.cond.wait(timeout=0.5)
+
+            action = pstate["action"] or "continue"
+            self.paused_threads.pop(tid, None)
+            pstate["var_handles"].clear()
+            pstate["frame_map"].clear()
+            if action == "stepOver":
+                self.step_mode = "step_over"
+                self.step_thread_id = tid
+                self.step_frame = frame
+                self.step_depth = depth
+            elif action == "stepInto":
+                self.step_mode = "step_into"
+                self.step_thread_id = tid
+                self.step_frame = frame
+                self.step_depth = depth
+            elif action == "stepOut":
+                self.step_mode = "step_out"
+                self.step_thread_id = tid
+                self.step_frame = frame
+                self.step_depth = depth
+            else:
+                self.step_mode = "run"
+                self.step_thread_id = None
+                self.step_frame = None
+                self.step_depth = 0
+            self._emit_locked("RESUMED", {"threadId": tid, "action": action})
+
+    def run_traced(self, fn: Callable[[], Any]) -> Any:
+        if not self.enabled:
+            return fn()
+        tid = threading.get_ident()
+        dbg = self
+
+        def trace_fn(frame: Any, event: str, arg: Any):
+            if not dbg.enabled:
+                return None
+            if event == "call":
+                ws_file = dbg.resolve_ws_file(frame.f_code.co_filename)
+                if ws_file is None:
+                    return None
+                if (
+                    dbg.step_mode != "run"
+                    or dbg.pause_requested
+                    or ws_file in dbg.bp_files
+                ):
+                    return trace_fn
+                return None
+            ws_file = dbg.resolve_ws_file(frame.f_code.co_filename)
+            if ws_file is None:
+                return None
+            if event == "line":
+                bp = dbg.breakpoints.get((ws_file, int(frame.f_lineno)))
+                if bp is not None and bp.get("enabled"):
+                    cond_expr = bp.get("condition")
+                    cond_ok = True
+                    if cond_expr:
+                        ok, val, err = dbg._safe_eval_expr(cond_expr, frame)
+                        if not ok:
+                            dbg.emit_console("warn", f"Breakpoint condition error: {err}", ws_file, int(frame.f_lineno))
+                            cond_ok = False
+                        else:
+                            cond_ok = bool(val)
+                    if cond_ok:
+                        log_msg = bp.get("logMessage")
+                        if log_msg:
+                            def _repl(match: Any) -> str:
+                                expr_text = match.group(1).strip()
+                                ok2, val2, err2 = dbg._safe_eval_expr(expr_text, frame)
+                                return str(val2) if ok2 else f"<err: {err2}>"
+                            rendered = _LOGPOINT_EXPR_RE.sub(_repl, log_msg)
+                            dbg.emit_console("logpoint", rendered, ws_file, int(frame.f_lineno))
+                        else:
+                            dbg._pause_at(frame, ws_file, "breakpoint", bp.get("id"))
+                            return trace_fn
+                if dbg.pause_requested:
+                    dbg._pause_at(frame, ws_file, "pause", None)
+                    return trace_fn
+                if dbg.step_mode != "run" and (dbg.step_thread_id is None or dbg.step_thread_id == tid):
+                    depth = dbg._frame_depth(frame)
+                    if dbg.step_mode == "step_into":
+                        dbg._pause_at(frame, ws_file, "step", None)
+                    elif dbg.step_mode == "step_over" and (frame is dbg.step_frame or depth < dbg.step_depth):
+                        dbg._pause_at(frame, ws_file, "step", None)
+                    elif dbg.step_mode == "step_out" and depth < dbg.step_depth:
+                        dbg._pause_at(frame, ws_file, "step", None)
+            elif event == "return":
+                if dbg.step_mode == "step_over" and frame is dbg.step_frame and (dbg.step_thread_id is None or dbg.step_thread_id == tid):
+                    parent_ws = dbg.resolve_ws_file(frame.f_back.f_code.co_filename) if frame.f_back else None
+                    if parent_ws is not None:
+                        dbg.step_mode = "step_out"
+                    else:
+                        dbg.step_mode = "run"
+                        dbg.step_frame = None
+                        dbg.step_thread_id = None
+            return trace_fn
+
+        prev_active = getattr(self._trace_tls, "active", False)
+        self._trace_tls.active = True
+        prev_trace = sys.gettrace()
+        sys.settrace(trace_fn)
+        try:
+            return fn()
+        finally:
+            sys.settrace(prev_trace)
+            if self._stdout_tee is not None:
+                self._stdout_tee.flush_thread_buffer()
+            self._trace_tls.active = prev_active
+
+
 class WorkerState:
     def __init__(
         self,
@@ -616,6 +1137,7 @@ class WorkerState:
         self.configured_origin = _origin_of(cell_api_url)
         self.worker_secret = worker_secret
         self.plugin_dir = plugin_dir.resolve()
+        self.debugger = WorkerDebugger()
         self.default_plugins: Dict[str, PluginEntry] = {}
         if builtin_dir and builtin_dir.is_dir():
             self.default_plugins.update(_load_directory(builtin_dir, "builtin"))
@@ -675,7 +1197,32 @@ def make_handler(state: WorkerState):
                     },
                 )
                 return
+            if parsed.path == "/_debug/events":
+                if not self._check_debug_allowed_and_secret():
+                    return
+                query = urllib.parse.parse_qs(parsed.query)
+                try:
+                    since = int((query.get("since") or ["0"])[0])
+                except ValueError:
+                    since = 0
+                try:
+                    timeout_sec = float((query.get("timeout") or ["15"])[0])
+                except ValueError:
+                    timeout_sec = 15.0
+                self._send_json(200, state.debugger.poll_events(since, timeout_sec))
+                return
             self._send_json(404, {"error": f"Not found: {parsed.path}"})
+
+        def _check_debug_allowed_and_secret(self) -> bool:
+            if os.environ.get("DATASHEET_WORKER_DEBUG_ALLOWED") != "true":
+                self._send_json(403, {"error": "Local worker debugging is disabled"})
+                return False
+            if state.worker_secret:
+                supplied = self.headers.get("X-Worker-Secret") or ""
+                if not hmac.compare_digest(state.worker_secret, supplied):
+                    self._send_json(401, {"error": "Unauthorized worker request"})
+                    return False
+            return True
 
         def do_POST(self) -> None:
             if state.worker_secret:
@@ -692,6 +1239,37 @@ def make_handler(state: WorkerState):
             except ValueError as err:
                 status = 413 if "exceeds" in str(err) else 400
                 self._send_json(status, {"error": f"Invalid request body: {err}"})
+                return
+
+            if path.startswith("/_debug/"):
+                if os.environ.get("DATASHEET_WORKER_DEBUG_ALLOWED") != "true":
+                    self._send_json(403, {"error": "Local worker debugging is disabled"})
+                    return
+                if path == "/_debug/enable":
+                    self._send_json(200, state.debugger.enable())
+                    return
+                if path == "/_debug/disable":
+                    self._send_json(200, state.debugger.disable())
+                    return
+                if path == "/_debug/breakpoints":
+                    bps = body.get("breakpoints") if isinstance(body, dict) else []
+                    self._send_json(200, {"breakpoints": state.debugger.set_breakpoints(bps if isinstance(bps, list) else [])})
+                    return
+                if path == "/_debug/command":
+                    tid = body.get("threadId")
+                    self._send_json(200, state.debugger.send_command(str(body.get("action") or "continue"), int(tid) if tid is not None else None))
+                    return
+                if path == "/_debug/variables":
+                    frame_id = body.get("frameId")
+                    var_ref = int(body.get("variablesReference") or 0)
+                    self._send_json(200, {"variables": state.debugger.get_variables(str(frame_id) if frame_id else None, var_ref)})
+                    return
+                if path == "/_debug/evaluate":
+                    frame_id = body.get("frameId")
+                    expr = str(body.get("expression") or "")
+                    self._send_json(200, state.debugger.evaluate(str(frame_id) if frame_id else None, expr))
+                    return
+                self._send_json(404, {"error": f"Not found: {path}"})
                 return
 
             if path == "/artifacts/load":
@@ -749,6 +1327,7 @@ def make_handler(state: WorkerState):
                 _clear_directory_py_files(target_dir)
 
                 written: List[Path] = []
+                file_map: Dict[str, str] = {}
                 files_map = body.get("files")
                 if isinstance(files_map, dict):
                     for rel_name, encoded in files_map.items():
@@ -758,6 +1337,7 @@ def make_handler(state: WorkerState):
                             dest.parent.mkdir(parents=True, exist_ok=True)
                             dest.write_bytes(_decode_b64_or_utf8(encoded))
                             written.append(dest)
+                            file_map[norm_rel.lstrip("/")] = os.path.realpath(str(dest))
 
                 content_b64 = body.get("contentBase64")
                 source_text = body.get("source")
@@ -767,15 +1347,19 @@ def make_handler(state: WorkerState):
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_bytes(base64.b64decode(content_b64, validate=True))
                     written.append(dest)
+                    file_map[str(raw_file_name).replace("\\", "/").lstrip("/")] = os.path.realpath(str(dest))
                 elif source_text is not None:
                     dest = _resolve_confined_relative_py(target_dir, raw_file_name, f"{safe_key}.py")
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_text(str(source_text), encoding="utf-8")
                     written.append(dest)
+                    file_map[str(raw_file_name).replace("\\", "/").lstrip("/")] = os.path.realpath(str(dest))
 
                 if not written:
                     self._send_json(400, {"error": "No .py files provided in artifact payload"})
                     return
+
+                state.debugger.register_artifact_files(artifact_key, target_dir, file_map)
 
                 with _SYS_MODULES_LOCK:
                     sdk_dir = (os.environ.get("DATASHEET_SDK_PYTHON_DIR") or "").strip()
@@ -798,6 +1382,7 @@ def make_handler(state: WorkerState):
                         "status": "LOADED",
                         "artifactKey": artifact_key,
                         "plugins": sorted(loaded.keys()),
+                        "fileMap": file_map,
                     },
                 )
             except (ValueError, binascii.Error) as exc:
@@ -816,7 +1401,7 @@ def make_handler(state: WorkerState):
                 fn = getattr(target, "handle_trigger", None) or getattr(target, "handleTrigger", None)
                 if fn is None:
                     raise RuntimeError(f"Plugin '{plugin_name}' does not define handle_trigger")
-                raw_res = entry.run_with_context(ctx, lambda scoped: _call_handler(fn, event, scoped))
+                raw_res = entry.run_with_context(ctx, lambda scoped: _call_handler(fn, event, scoped), state.debugger)
                 self._send_json(200, _normalize_action_response(raw_res))
             except Exception as exc:
                 self._send_json(500, {"status": "REJECTED", "reason": f"Python worker error: {exc}"})
@@ -839,7 +1424,7 @@ def make_handler(state: WorkerState):
                 ctx = self._build_context(request.get("datasourceId"), request.get("transactionId"))
                 target = entry.target
                 fn = getattr(target, "handle_request", None) or getattr(target, "handleRequest")
-                raw_res = entry.run_with_context(ctx, lambda scoped: _call_handler(fn, request, scoped))
+                raw_res = entry.run_with_context(ctx, lambda scoped: _call_handler(fn, request, scoped), state.debugger)
                 self._send_json(200, _normalize_endpoint_response(raw_res))
             except Exception as exc:
                 self._send_json(
@@ -865,7 +1450,7 @@ def make_handler(state: WorkerState):
                 ctx = self._build_context(request.get("datasourceId"), request.get("transactionId"))
                 target = entry.target
                 fn = getattr(target, "handle_datasource", None) or getattr(target, "handleDatasource")
-                raw_res = entry.run_with_context(ctx, lambda scoped: _call_handler(fn, request, scoped))
+                raw_res = entry.run_with_context(ctx, lambda scoped: _call_handler(fn, request, scoped), state.debugger)
                 op = str(request.get("operation") or "LIST_TABLES").upper()
                 self._send_json(200, _normalize_datasource_response(raw_res, target, op))
             except Exception as exc:
@@ -892,7 +1477,12 @@ def make_handler(state: WorkerState):
                 ctx = self._build_context(request.get("datasourceId"), None)
                 target = entry.target
                 fn = getattr(target, "handle_type", None) or getattr(target, "handleType")
-                raw_res = entry.run_with_context(ctx, lambda scoped: _call_handler(fn, request, scoped))
+                op_upper = str(request.get("operation") or "").upper()
+                raw_res = entry.run_with_context(
+                    ctx,
+                    lambda scoped: _call_handler(fn, request, scoped),
+                    None if op_upper == "DESCRIBE" else state.debugger,
+                )
                 self._send_json(200, _normalize_type_response(raw_res))
             except Exception as exc:
                 self._send_json(
@@ -918,7 +1508,8 @@ def make_handler(state: WorkerState):
                         return _call_handler(fn, request, scoped)
                     return _dispatch_python_form_event(target, request, scoped)
 
-                raw_res = entry.run_with_context(ctx, invoke)
+                is_desc = str(request.get("eventType") or "").upper() == "DESCRIBE"
+                raw_res = entry.run_with_context(ctx, invoke, None if is_desc else state.debugger)
                 self._send_json(200, _normalize_form_event_response(raw_res))
             except Exception as exc:
                 self._send_json(500, {"statusCode": 500, "cancel": True, "error": f"Python form error: {exc}"})
@@ -941,7 +1532,8 @@ def make_handler(state: WorkerState):
                         return _call_handler(fn, request, scoped)
                     return _dispatch_python_report_event(target, request, scoped)
 
-                raw_res = entry.run_with_context(ctx, invoke)
+                is_desc = str(request.get("eventType") or "").upper() == "DESCRIBE"
+                raw_res = entry.run_with_context(ctx, invoke, None if is_desc else state.debugger)
                 self._send_json(200, _normalize_report_event_response(raw_res))
             except Exception as exc:
                 self._send_json(500, {"statusCode": 500, "cancel": True, "error": f"Python report error: {exc}"})

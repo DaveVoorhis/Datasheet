@@ -5,6 +5,15 @@ import { copyText, escapeHtml, formatApiErrorMessage, showBanner, confirmDestruc
 import { loadCellInfo } from "./sidebar.js";
 import { actions as appActions } from "./actions.js";
 import { createToolbarCodeEditor, langFromPath } from "./cm-toolbar.js";
+import {
+    configureCodeDebugger,
+    onBreakpointGutterContextMenu,
+    onBreakpointGutterToggle,
+    onHoverEvaluateExpression,
+    openProblemsTabInDrawer,
+    syncEditorDebugDecorations,
+    syncRunnerAvailability
+} from "./code-debugger.js";
 
 /** @type {any} */
 let cmInstance = null;
@@ -100,6 +109,10 @@ async function ensureEditorMounted(initialValue, lang, readOnly) {
         value: initialValue || "",
         language: lang || "plain",
         readOnly: Boolean(readOnly),
+        debugGutter: true,
+        onBreakpointToggle: (line, ev) => onBreakpointGutterToggle(line, ev),
+        onBreakpointContextMenu: (line, ev) => onBreakpointGutterContextMenu(line, ev),
+        onHoverEvaluate: (expr, line) => onHoverEvaluateExpression(expr, line),
         onChange: (nextVal) => handleEditorContentChanged(nextVal),
         onSave: () => {
             void saveActiveTarget();
@@ -793,6 +806,11 @@ async function openFileInWorkbench(relPath, { line = null, column = null, search
     updateFileHeaderUi();
     renderConflictBanner();
     applyDiagnosticsToEditor();
+    syncEditorDebugDecorations(cmInstance, wbState.currentPath);
+    const matchingComp = (wbState.workspace?.components || []).find(
+        c => c.relativePath && String(c.relativePath).toLowerCase() === String(wbState.currentPath || "").toLowerCase()
+    ) || null;
+    syncRunnerAvailability(wbState.currentPath, matchingComp);
 
     let targetLine = line;
     let targetCol = column || 1;
@@ -978,6 +996,7 @@ export async function saveCurrentCodeFile({ force = false } = {}) {
     const errCount = Number(wbState.workspace?.errorCount || 0);
     if (errCount > 0) {
         wbState.problemsOpen = true;
+        openProblemsTabInDrawer();
         renderProblemsDrawer();
         showBanner("error", `Saved ${wbState.currentPath}, but build reported ${errCount} error(s).`);
     } else {
@@ -1035,6 +1054,7 @@ async function runWorkspaceBuild({ language = null, useMaven = false } = {}) {
         const errCount = Number(wbState.workspace?.errorCount || 0);
         if (errCount > 0) {
             wbState.problemsOpen = true;
+            openProblemsTabInDrawer();
             renderProblemsDrawer();
             showBanner("error", `Build completed with ${errCount} error(s). Last known-good plugins remain active.`);
         } else {
@@ -1312,6 +1332,8 @@ export async function openGitFileInWorkbench(repoName, filePath, opts = {}) {
     updateFileHeaderUi();
     renderConflictBanner();
     applyDiagnosticsToEditor();
+    syncEditorDebugDecorations(cmInstance, null);
+    syncRunnerAvailability(null, null);
 
     let targetLine = opts.line || null;
     let targetCol = opts.column || 1;
@@ -1363,6 +1385,8 @@ export async function openCodeBufferInWorkbench(opts = {}) {
     await ensureEditorMounted(content, wbState.currentLang, wbState.currentReadOnly);
     renderAllWorkbenchUi();
     applyDiagnosticsToEditor();
+    syncEditorDebugDecorations(cmInstance, null);
+    syncRunnerAvailability(null, null);
     cmInstance?.focus();
     return true;
 }
@@ -1584,6 +1608,14 @@ export function wireCodeWorkbenchEvents() {
     if (wbState.wired) return;
     wbState.wired = true;
 
+    configureCodeDebugger({
+        getEditor: () => cmInstance,
+        getCurrentPath: () => wbState.currentPath,
+        getMode: () => wbState.mode,
+        openFile: (filePath, opts) => openFileInWorkbench(filePath, opts),
+        isWorkbenchOpen: () => isCodeWorkbenchOpen()
+    });
+
     els.codeWbCloseBtn?.addEventListener("click", () => {
         if (!confirmDiscardIfDirty()) return;
         const returnPanelEl = wbState.mode === "buffer" ? wbState.bufferTarget?.returnPanelEl : null;
@@ -1689,10 +1721,6 @@ export function wireCodeWorkbenchEvents() {
         void appActions.openSqlSessionWithQuery?.(sqlText, { run: true });
     });
     els.codeWbDeleteBtn?.addEventListener("click", () => void deleteCurrentCodeFile());
-    els.codeWbProblemsToggle?.addEventListener("click", () => {
-        wbState.problemsOpen = !wbState.problemsOpen;
-        renderProblemsDrawer();
-    });
     els.codeWbConflictReloadBtn?.addEventListener("click", () => {
         const c = wbState.externalConflict;
         if (!c) return;

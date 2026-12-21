@@ -24,6 +24,7 @@ import org.reldb.datasheet.catalog.SchemaIntrospector;
 import org.reldb.datasheet.catalog.SqlSessionManager;
 import org.reldb.datasheet.code.CodeWorkspaceManager;
 import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.debug.CodeDebugService;
 import org.reldb.datasheet.store.DatasourceRenameRecord;
 import org.reldb.datasheet.store.DatasourceRenamedException;
 import org.reldb.datasheet.store.DatasheetManager;
@@ -199,6 +200,8 @@ public class RouterSupport implements AutoCloseable {
     public volatile FrontendSessionTracker frontendTracker;
     @Setter
     public volatile CodeWorkspaceManager codeWorkspaceManager;
+    @Setter
+    public volatile CodeDebugService codeDebugService;
     @Setter
     public volatile UpdateCatalog updateCatalog;
     @Setter

@@ -387,6 +387,7 @@
                     </h2>
                     <div class="nav-section-actions">
                         <span id="code-status-pill" class="code-status-pill is-idle" title="Live code workspace status">—</span>
+                        <span id="code-debug-pill" class="code-debug-pill hidden" title="Live debugger active"></span>
                         <button id="open-code-workbench-btn" class="btn-mini" type="button" title="Open the unified Code Workbench">Edit</button>
                         <button id="open-code-ide-btn" class="btn-mini" type="button" title="Open code folder in your IDE or file manager">IDE</button>
                     </div>
@@ -2526,6 +2527,7 @@
                 </div>
                 <button id="code-wb-build-btn" class="btn btn-secondary" type="button" title="Build and reload Java, Python, JS, and endpoints">Build All</button>
                 <button id="code-wb-maven-btn" class="btn btn-secondary" type="button" title="Run Maven compile and reload dependencies">Maven</button>
+                <button id="code-wb-debug-toggle-btn" class="btn btn-secondary" type="button" title="Toggle live debugger toolbar">Debug</button>
                 <button id="code-wb-git-toggle-btn" class="btn btn-secondary" type="button" title="Commit a Git snapshot of code/">Git <span id="code-wb-git-badge" class="code-wb-git-badge hidden"></span></button>
                 <button id="code-wb-new-btn" class="btn btn-primary" type="button">+ New Code</button>
                 <button id="code-wb-close-btn" class="btn btn-secondary" type="button">Close</button>
@@ -2557,6 +2559,25 @@
             <input id="code-wb-git-msg" type="text" aria-label="Commit message" placeholder="Commit message (e.g. Add discount guard)">
             <button id="code-wb-git-commit-btn" class="btn btn-primary" type="button">Commit</button>
             <button id="code-wb-git-cancel-btn" class="btn btn-secondary" type="button">Cancel</button>
+        </div>
+        <div id="code-wb-debug-bar" class="code-wb-inline-bar code-wb-debug-bar hidden">
+            <select id="code-wb-debug-runtime-select" class="form-compact-select" aria-label="Debug runtime">
+                <option value="auto">Auto / Active</option>
+                <option value="java">Java</option>
+                <option value="python">Python</option>
+                <option value="js">JavaScript</option>
+                <option value="all">All Runtimes</option>
+            </select>
+            <button id="code-wb-debug-start-stop-btn" class="btn btn-primary btn-compact" type="button">Start Debug</button>
+            <span class="cm-toolbar-sep" aria-hidden="true"></span>
+            <button id="code-wb-debug-continue-btn" class="btn-mini" type="button" title="Continue (F5)" disabled>Continue</button>
+            <button id="code-wb-debug-step-over-btn" class="btn-mini" type="button" title="Step Over (F10)" disabled>Over</button>
+            <button id="code-wb-debug-step-into-btn" class="btn-mini" type="button" title="Step Into (F11)" disabled>Into</button>
+            <button id="code-wb-debug-step-out-btn" class="btn-mini" type="button" title="Step Out (Shift+F11)" disabled>Out</button>
+            <button id="code-wb-debug-pause-btn" class="btn-mini" type="button" title="Pause execution" disabled>Pause</button>
+            <span id="code-wb-debug-status" class="code-wb-debug-status" role="status">Stopped</span>
+            <label class="code-wb-debug-opt"><input id="code-wb-debug-auto-open" type="checkbox" checked> Auto-open on hit</label>
+            <button id="code-wb-debug-return-btn" class="btn-mini hidden" type="button">Return</button>
         </div>
         <div class="code-wb-body">
             <aside class="code-wb-sidebar">
@@ -2592,6 +2613,7 @@
                     <div class="code-wb-file-actions">
                         <input id="code-wb-file-commit-msg" class="code-wb-file-commit-msg hidden" type="text" aria-label="Git commit message" placeholder="Commit message…">
                         <button id="code-wb-run-sql-btn" class="btn btn-secondary hidden" type="button" title="Open and run this SQL in SQL Session">Run SQL</button>
+                        <button id="code-wb-runner-toggle-btn" class="btn btn-secondary hidden" type="button" title="Invoke this plugin with a sample or last-live event payload">Run / Debug</button>
                         <button id="code-wb-delete-btn" class="btn-danger-mini" type="button" disabled>Delete</button>
                         <button id="code-wb-save-btn" class="btn btn-primary" type="button" disabled>Save &amp; Reload</button>
                     </div>
@@ -2604,13 +2626,77 @@
                         <button id="code-wb-conflict-overwrite-btn" class="btn-danger-mini" type="button">Overwrite</button>
                     </div>
                 </div>
+                <div id="code-wb-runner-bar" class="code-wb-runner-bar hidden">
+                    <div class="code-wb-runner-head">
+                        <span id="code-wb-runner-plugin" class="code-wb-runner-plugin">Plugin</span>
+                        <div class="code-wb-runner-btns">
+                            <button id="code-wb-runner-sample-btn" class="btn-mini" type="button">Sample</button>
+                            <button id="code-wb-runner-last-live-btn" class="btn-mini" type="button" disabled>Last Live</button>
+                            <button id="code-wb-runner-run-btn" class="btn-mini" type="button">Run</button>
+                            <button id="code-wb-runner-debug-run-btn" class="btn btn-primary btn-compact" type="button">Debug Run</button>
+                            <button id="code-wb-runner-close-btn" class="btn-mini" type="button">×</button>
+                        </div>
+                    </div>
+                    <textarea id="code-wb-runner-payload" class="code-wb-runner-payload" rows="4" aria-label="Debug invocation JSON payload" spellcheck="false">{}</textarea>
+                    <div id="code-wb-runner-result" class="code-wb-runner-result" role="status"></div>
+                </div>
                 <div id="code-wb-editor-host" class="code-wb-editor-host"></div>
                 <div id="code-wb-problems-drawer" class="code-wb-problems-drawer">
-                    <button id="code-wb-problems-toggle" class="code-wb-problems-toggle" type="button">
-                        <span>Problems &amp; Diagnostics</span>
-                        <span id="code-wb-problems-count" class="code-wb-problems-count">0</span>
-                    </button>
+                    <div class="code-wb-drawer-header">
+                        <div class="code-wb-drawer-tabs" role="tablist">
+                            <button id="code-wb-drawer-tab-problems" class="code-wb-drawer-tab active" type="button" role="tab">
+                                Problems <span id="code-wb-problems-count" class="code-wb-problems-count">0</span>
+                            </button>
+                            <button id="code-wb-drawer-tab-debugger" class="code-wb-drawer-tab" type="button" role="tab">
+                                Debugger <span id="code-wb-debug-bp-count" class="code-wb-problems-count">0</span>
+                            </button>
+                            <button id="code-wb-drawer-tab-console" class="code-wb-drawer-tab" type="button" role="tab">
+                                Console <span id="code-wb-console-count" class="code-wb-problems-count">0</span>
+                            </button>
+                        </div>
+                        <button id="code-wb-problems-toggle" class="code-wb-problems-toggle" type="button" title="Collapse or expand bottom drawer">Toggle</button>
+                    </div>
                     <div id="code-wb-problems-list" class="code-wb-problems-list"></div>
+                    <div id="code-wb-debugger-pane" class="code-wb-debugger-pane hidden">
+                        <div class="code-dbg-col">
+                            <div class="code-dbg-section-title">Variables</div>
+                            <div id="code-wb-debug-variables" class="code-dbg-scroll"></div>
+                            <div class="code-dbg-section-title">Watch</div>
+                            <div class="code-dbg-watch-add">
+                                <input id="code-wb-debug-watch-input" type="text" placeholder="Add watch expression…" aria-label="Add watch expression">
+                                <button id="code-wb-debug-watch-add-btn" class="btn-mini" type="button">+</button>
+                            </div>
+                            <div id="code-wb-debug-watch-list" class="code-dbg-scroll"></div>
+                        </div>
+                        <div class="code-dbg-col">
+                            <div class="code-dbg-section-title">Call Stack</div>
+                            <div id="code-wb-debug-stack" class="code-dbg-scroll"></div>
+                            <div class="code-dbg-section-title">
+                                Breakpoints
+                                <button id="code-wb-debug-clear-bps-btn" class="btn-mini" type="button">Clear All</button>
+                            </div>
+                            <div id="code-wb-debug-breakpoints" class="code-dbg-scroll"></div>
+                        </div>
+                    </div>
+                    <div id="code-wb-console-pane" class="code-wb-console-pane hidden">
+                        <div class="code-dbg-console-toolbar">
+                            <span class="code-dbg-muted">Debug Console &amp; Logpoints</span>
+                            <button id="code-wb-console-clear-btn" class="btn-mini" type="button">Clear</button>
+                        </div>
+                        <div id="code-wb-console-output" class="code-dbg-console-output"></div>
+                        <input id="code-wb-console-input" class="code-dbg-console-input" type="text" placeholder="Evaluate expression when paused (press Enter)…" aria-label="Debug console expression">
+                    </div>
+                </div>
+                <div id="code-wb-bp-popover" class="code-wb-bp-popover hidden" role="dialog" aria-label="Edit breakpoint">
+                    <div id="code-wb-bp-popover-title" class="code-wb-bp-popover-title">Breakpoint</div>
+                    <label class="code-wb-debug-opt"><input id="code-wb-bp-enabled" type="checkbox" checked> Enabled</label>
+                    <input id="code-wb-bp-condition" type="text" placeholder="Condition (e.g. newPrice > 100)" aria-label="Breakpoint condition">
+                    <input id="code-wb-bp-log-message" type="text" placeholder="Logpoint message (e.g. price={newPrice})" aria-label="Logpoint message">
+                    <div class="code-wb-bp-popover-actions">
+                        <button id="code-wb-bp-save-btn" class="btn btn-primary btn-compact" type="button">Save</button>
+                        <button id="code-wb-bp-remove-btn" class="btn-danger-mini" type="button">Remove</button>
+                        <button id="code-wb-bp-cancel-btn" class="btn-mini" type="button">Cancel</button>
+                    </div>
                 </div>
             </div>
         </div>

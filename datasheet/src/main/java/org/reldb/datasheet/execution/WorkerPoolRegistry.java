@@ -140,6 +140,12 @@ public class WorkerPoolRegistry {
                 .add(artifactKey);
     }
 
+    public void clearPushedArtifacts(String workerBaseUrl) {
+        if (workerBaseUrl != null && !workerBaseUrl.isBlank()) {
+            pushedArtifacts.remove(normalizeBaseUrl(workerBaseUrl));
+        }
+    }
+
     public Set<String> loadedArtifactsFor(String workerBaseUrl) {
         Set<String> set = pushedArtifacts.get(normalizeBaseUrl(workerBaseUrl));
         return set == null ? Set.of() : Set.copyOf(set);

@@ -64,6 +64,10 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
     private volatile CodeWorkspaceManager codeWorkspaceManager;
     @lombok.Setter
     private volatile LocalWorkerManager localWorkerManager;
+    @lombok.Setter
+    private volatile String javaDebugWorkerBaseUrl;
+    @lombok.Setter
+    private volatile java.util.function.Predicate<String> debugTimeoutExtendedPredicate;
 
     public ContainerLogicExecutor(String workerBaseUrl) {
         this("jvm-container", createSinglePool(workerBaseUrl), null);
@@ -439,27 +443,40 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
             Class<T> responseType,
             BiFunction<Integer, String, T> errorFactory,
             boolean rejectOnHttpError) {
-        boolean isLiveWorkspace = !isPinnedCommit(gitCommitHash)
-                && (gitRepo == null || gitRepo.isBlank() || "code".equalsIgnoreCase(gitRepo.trim()));
-        if (isLiveWorkspace && !workerPool.hasWorkers(runtime)) {
-            LocalWorkerManager lwm = this.localWorkerManager;
-            CodeWorkspaceManager cwm = this.codeWorkspaceManager;
-            if (lwm != null && cwm != null && cwm.getLiveWorkerBundle(runtime).isPresent()) {
-                lwm.ensureLocalWorker(runtime, cwm.getActiveCodeDir());
+        boolean isJavaDebug = "jvm-debug".equalsIgnoreCase(runtime);
+        String workerBaseUrl;
+        if (isJavaDebug) {
+            workerBaseUrl = this.javaDebugWorkerBaseUrl;
+            if (workerBaseUrl == null || workerBaseUrl.isBlank()) {
+                return errorFactory.apply(503, "Local Java debug worker is not running");
             }
+        } else {
+            boolean isLiveWorkspace = !isPinnedCommit(gitCommitHash)
+                    && (gitRepo == null || gitRepo.isBlank() || "code".equalsIgnoreCase(gitRepo.trim()));
+            if (isLiveWorkspace && !workerPool.hasWorkers(runtime)) {
+                LocalWorkerManager lwm = this.localWorkerManager;
+                CodeWorkspaceManager cwm = this.codeWorkspaceManager;
+                if (lwm != null && cwm != null && cwm.getLiveWorkerBundle(runtime).isPresent()) {
+                    lwm.ensureLocalWorker(runtime, cwm.getActiveCodeDir());
+                }
+            }
+            Optional<WorkerPoolRegistry.WorkerNode> nodeOpt = workerPool.nextWorker(runtime);
+            if (nodeOpt.isEmpty()) {
+                return errorFactory.apply(503, "No worker available for runtime '" + runtime + "'");
+            }
+            workerBaseUrl = nodeOpt.get().baseUrl();
         }
-        Optional<WorkerPoolRegistry.WorkerNode> nodeOpt = workerPool.nextWorker(runtime);
-        if (nodeOpt.isEmpty()) {
-            return errorFactory.apply(503, "No worker available for runtime '" + runtime + "'");
-        }
-        String workerBaseUrl = nodeOpt.get().baseUrl();
+        String bundleRuntime = isJavaDebug ? "jvm-container" : runtime;
+        boolean extendedTimeout = isJavaDebug
+                || (debugTimeoutExtendedPredicate != null && debugTimeoutExtendedPredicate.test(runtime));
+        Duration requestTimeout = extendedTimeout ? Duration.ofMinutes(30) : Duration.ofSeconds(20);
         try {
-            String artifactKey = ensureArtifactPrepared(workerBaseUrl, runtime, gitRepo, gitCommitHash);
+            String artifactKey = ensureArtifactPrepared(workerBaseUrl, bundleRuntime, gitRepo, gitCommitHash);
             String payload = JsonSupport.MAPPER.writeValueAsString(requestPayload);
             URI uri = URI.create(workerBaseUrl + pathPrefix + UrlPathSupport.encodePathSegment(pluginName));
             HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(uri)
                     .header("Content-Type", "application/json")
-                    .timeout(Duration.ofSeconds(20))
+                    .timeout(requestTimeout)
                     .POST(HttpRequest.BodyPublishers.ofString(payload));
             applyHeaders(reqBuilder, artifactKey);
 
@@ -529,13 +546,41 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
         return artifact.artifactKey();
     }
 
+    public JsonNode pushLiveWorkspaceBundleToWorker(String workerBaseUrl, String runtime) {
+        CodeWorkspaceManager cwm = this.codeWorkspaceManager;
+        if (cwm == null || workerBaseUrl == null || workerBaseUrl.isBlank()) {
+            return null;
+        }
+        String normRt = "jvm-debug".equalsIgnoreCase(runtime) || "java".equalsIgnoreCase(runtime)
+                ? "jvm-container"
+                : runtime;
+        Optional<CodeWorkspaceManager.LiveWorkerBundle> liveOpt = cwm.getLiveWorkerBundle(normRt);
+        if (liveOpt.isEmpty()) {
+            return null;
+        }
+        CodeWorkspaceManager.LiveWorkerBundle live = liveOpt.get();
+        return pushRawFiles(workerBaseUrl, live.artifactKey(), live.runtimeKind(), live.filesBase64(), false);
+    }
+
     private void pushRawFilesIfNeeded(
             String workerBaseUrl,
             String artifactKey,
             String runtimeKind,
             Map<String, String> filesBase64) {
-        if (filesBase64 == null || filesBase64.isEmpty() || workerPool.isArtifactPushed(workerBaseUrl, artifactKey)) {
-            return;
+        pushRawFiles(workerBaseUrl, artifactKey, runtimeKind, filesBase64, true);
+    }
+
+    private JsonNode pushRawFiles(
+            String workerBaseUrl,
+            String artifactKey,
+            String runtimeKind,
+            Map<String, String> filesBase64,
+            boolean skipIfPushed) {
+        if (filesBase64 == null || filesBase64.isEmpty()) {
+            return null;
+        }
+        if (skipIfPushed && workerPool.isArtifactPushed(workerBaseUrl, artifactKey)) {
+            return null;
         }
         try {
             Map<String, Object> body = new LinkedHashMap<>();
@@ -556,6 +601,12 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
             if (resp.statusCode() < 300) {
                 workerPool.markArtifactPushed(workerBaseUrl, artifactKey);
                 log.info("Pushed live workspace artifact {} to worker {}", artifactKey, workerBaseUrl);
+                if (resp.body() != null && !resp.body().isBlank()) {
+                    try {
+                        return JsonSupport.MAPPER.readTree(resp.body());
+                    } catch (Exception ignored) {
+                    }
+                }
             } else {
                 log.warn("Worker {} rejected live workspace artifact {} (HTTP {}): {}",
                         workerBaseUrl, artifactKey, resp.statusCode(), resp.body());
@@ -564,6 +615,7 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
             log.warn("Failed pushing live workspace artifact {} to worker {}: {}",
                     artifactKey, workerBaseUrl, e.getMessage());
         }
+        return null;
     }
 
     private void pushArtifactIfNeeded(String workerBaseUrl, GitArtifactService.BuiltArtifact artifact) {
@@ -633,6 +685,9 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
     }
 
     private String resolveEffectiveRuntime(String requestedRuntime) {
+        if ("jvm-debug".equalsIgnoreCase(requestedRuntime)) {
+            return "jvm-debug";
+        }
         if (requestedRuntime == null || requestedRuntime.isBlank()) {
             return defaultRuntime;
         }

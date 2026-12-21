@@ -516,6 +516,7 @@ export function wireConnectionEvents() {
         stopAuthKeepaliveLoop();
         stopHeartbeatLoop();
         appActions.closeLiveStream();
+        appActions.closeDebugWebSocket?.();
     });
     window.addEventListener("pagehide", () => {
         state.unloading = true;
@@ -523,6 +524,7 @@ export function wireConnectionEvents() {
         stopAuthKeepaliveLoop();
         stopHeartbeatLoop();
         appActions.closeLiveStream();
+        appActions.closeDebugWebSocket?.();
     });
     window.addEventListener("pageshow", (event) => {
         if (event.persisted) {

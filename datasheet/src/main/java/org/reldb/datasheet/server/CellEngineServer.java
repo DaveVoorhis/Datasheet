@@ -15,6 +15,7 @@ import org.reldb.datasheet.catalog.SqlSessionManager;
 import org.reldb.datasheet.code.CodeWorkspaceManager;
 import org.reldb.datasheet.code.LocalWorkerManager;
 import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.debug.CodeDebugService;
 import org.reldb.datasheet.store.DatasheetManager;
 import org.reldb.datasheet.derived.DerivedDataService;
 import org.reldb.datasheet.derived.DerivedDatasourceCatalog;
@@ -181,6 +182,8 @@ public class CellEngineServer implements AutoCloseable {
     @Getter
     private final CodeWorkspaceManager codeWorkspaceManager;
     @Getter
+    private final CodeDebugService codeDebugService;
+    @Getter
     private final LogicExecutor logicExecutor;
     @Getter
     private final CellRegistry cellRegistry;
@@ -346,6 +349,15 @@ public class CellEngineServer implements AutoCloseable {
             this.peerClient = new PeerCellClient(cellRegistry, config.cellId(), restDataService);
             this.mutationService = new GuardedMutationService(
                     config.cellId(), providerRegistry, dataService, hookRegistry, logicExecutor, peerClient, externalDsDataService);
+            this.codeDebugService = new CodeDebugService(
+                    this.codeWorkspaceManager,
+                    this.localWorkerManager,
+                    compositeExecutor,
+                    this.hookRegistry,
+                    this.mutationService,
+                    strictContainer,
+                    config.standaloneAppId());
+            compositeExecutor.setLastLivePayloadListener(this.codeDebugService::recordLastLivePayload);
             this.mutationService.setEventBus(eventBus);
             this.mutationService.setTypeService(typeService);
             this.updateCatalog = new UpdateCatalog();
@@ -547,6 +559,7 @@ public class CellEngineServer implements AutoCloseable {
         cellRouter.setSqlSessionManager(sqlSessionManager);
         cellRouter.setFrontendTracker(frontendSessionTracker);
         cellRouter.setCodeWorkspaceManager(codeWorkspaceManager);
+        cellRouter.setCodeDebugService(codeDebugService);
         cellRouter.setUpdateCatalog(updateCatalog);
         cellRouter.setUpdateService(updateService);
 
@@ -670,6 +683,7 @@ public class CellEngineServer implements AutoCloseable {
         if (externalDsDataService instanceof AutoCloseable c) {
             closeQuietly("external ds data service", c);
         }
+        closeQuietly("code debug service", codeDebugService);
         closeQuietly("code workspace manager", codeWorkspaceManager);
         closeQuietly("local worker manager", localWorkerManager);
         if (logicExecutor instanceof AutoCloseable closeable) {

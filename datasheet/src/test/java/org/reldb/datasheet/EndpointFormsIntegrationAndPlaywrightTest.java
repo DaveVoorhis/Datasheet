@@ -246,7 +246,7 @@ class EndpointFormsIntegrationAndPlaywrightTest {
     }
 
     @Test
-    void playwrightTryDrawerAndGeneratedFormsWorkEndToEnd(@TempDir Path tempDir) throws Exception {
+    void playwrightTryEndpointAndGeneratedFormsWorkEndToEnd(@TempDir Path tempDir) throws Exception {
         try (CellEngineServer server = new CellEngineServer(new CellConfig("pw-ep-cell", "127.0.0.1", 0, tempDir, true, null));
              BrowserContext ctx = browser.newContext();
              Page page = ctx.newPage()) {
@@ -258,13 +258,14 @@ class EndpointFormsIntegrationAndPlaywrightTest {
             page.navigate(baseUrl);
             assertThat(page.locator("#cell-badge")).containsText("pw-ep-cell");
 
-            // 1. Hosted Endpoint Try Drawer: Form tab active by default, live URL sync, invoke GET /quotes/:sku
+            // 1. Hosted Endpoint Try Endpoint: Form tab active by default, live URL sync, invoke GET /quotes/:sku
             page.locator("#endpoints-nav .nav-item").click();
             assertThat(page.locator("#grid-title")).hasText("cell:system / Endpoints");
 
             Locator quoteRow = page.locator("#grid-body tr", new Page.LocatorOptions().setHasText("ep-get-quote"));
             quoteRow.locator("button", new Locator.LocatorOptions().setHasText("Try")).click();
-            assertThat(page.locator("#try-drawer")).isVisible();
+            assertThat(page.locator("#try-endpoint")).isVisible();
+            assertTryEndpointFillsWorkspaceBelowLocationBar(page);
             assertThat(page.locator("#try-mode-form-btn")).hasClass(java.util.regex.Pattern.compile(".*active.*"));
             assertThat(page.locator("#try-form-pane")).isVisible();
 
@@ -282,6 +283,9 @@ class EndpointFormsIntegrationAndPlaywrightTest {
             assertThat(page.locator("#try-status-badge")).hasText("Invalid input");
             assertThat(page.locator(".try-form-field[data-try-field=\"sku\"] .try-field-error")).containsText("required");
             page.locator("#try-close-btn").click();
+            assertThat(page.locator("#try-endpoint")).not().isVisible();
+            assertThat(page.locator("header.toolbar")).isVisible();
+            assertThat(page.locator("#grid-container")).isVisible();
 
             // 2. Hosted Endpoint low-stock response Table toggle
             Locator lowStockRow = page.locator("#grid-body tr", new Page.LocatorOptions().setHasText("ep-low-stock"));
@@ -318,12 +322,13 @@ class EndpointFormsIntegrationAndPlaywrightTest {
             assertThat(page.locator("#form-action-result")).isVisible();
             assertThat(page.locator("#form-action-result")).containsText("HTTP 200");
 
-            // 4. External REST Operation Try Drawer + Create Form -> save -> invoke
+            // 4. External REST Operation Try Endpoint + Create Form -> save -> invoke
             page.locator("#rest-nav .nav-item[data-nav-key=\"rest-ops:inventory-api:Operations\"]").click();
             assertThat(page.locator("#grid-title")).hasText("rest:inventory-api / Operations");
             Locator opRow = page.locator("#grid-body tr", new Page.LocatorOptions().setHasText("getQuote"));
             opRow.locator("button", new Locator.LocatorOptions().setHasText("Try")).click();
-            assertThat(page.locator("#try-drawer")).isVisible();
+            assertThat(page.locator("#try-endpoint")).isVisible();
+            assertTryEndpointFillsWorkspaceBelowLocationBar(page);
             page.locator("#try-field-qty").fill("3");
             page.locator("#try-send-btn").click();
             assertThat(page.locator("#try-status-badge")).hasText("HTTP 200");
@@ -358,8 +363,62 @@ class EndpointFormsIntegrationAndPlaywrightTest {
             assertThat(page.locator("#form-editor-id")).hasValue("rest-inventory-api-adjustskuprice-form");
             page.locator("#form-editor-close").click();
 
+            // 6. rest:cell-directory / Operations Try Endpoint fills workspace below location bar and closes via Escape
+            page.locator("#rest-nav .nav-item[data-nav-key=\"rest-ops:cell-directory:Operations\"]").click();
+            assertThat(page.locator("#grid-title")).hasText("rest:cell-directory / Operations");
+            page.locator("#grid-body tr").nth(0).locator("button", new Locator.LocatorOptions().setHasText("Try")).click();
+            assertThat(page.locator("#try-endpoint")).isVisible();
+            assertTryEndpointFillsWorkspaceBelowLocationBar(page);
+            page.keyboard().press("Escape");
+            assertThat(page.locator("#try-endpoint")).not().isVisible();
+            assertThat(page.locator("header.toolbar")).isVisible();
+            assertThat(page.locator("#grid-container")).isVisible();
+
             assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
         }
+    }
+
+    private static void assertTryEndpointFillsWorkspaceBelowLocationBar(Page page) {
+        assertThat(page.locator("header.toolbar")).not().isVisible();
+        assertThat(page.locator("#grid-container")).not().isVisible();
+        Object layoutObj = page.evaluate("""
+                () => {
+                    const el = document.querySelector('#try-endpoint');
+                    const ws = document.querySelector('main.workspace');
+                    const sidebar = document.getElementById('sidebar');
+                    const loc = document.querySelector('.location-bar');
+                    const toolbar = document.querySelector('header.toolbar');
+                    const grid = document.getElementById('grid-container');
+                    const cs = getComputedStyle(el);
+                    const er = el.getBoundingClientRect();
+                    const wr = ws.getBoundingClientRect();
+                    const sr = sidebar.getBoundingClientRect();
+                    const lr = loc.getBoundingClientRect();
+                    return {
+                        insideWorkspace: ws.contains(el),
+                        isFixed: cs.position === 'fixed',
+                        hasWorkspacePanelClass: el.classList.contains('workspace-panel'),
+                        toolbarHidden: getComputedStyle(toolbar).display === 'none',
+                        gridHidden: getComputedStyle(grid).display === 'none',
+                        leftOk: er.left >= sr.right - 2,
+                        topAlignedToLocationBar: Math.abs(er.top - lr.bottom) <= 2,
+                        fillsClientHeight: Math.abs(er.bottom - wr.bottom) <= 2
+                    };
+                }
+                """);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> layout = (Map<String, Object>) layoutObj;
+        assertNotNull(layout);
+        assertEquals(Boolean.TRUE, layout.get("insideWorkspace"), "#try-endpoint must be inside <main.workspace>");
+        assertEquals(Boolean.FALSE, layout.get("isFixed"), "#try-endpoint must not use position: fixed");
+        assertEquals(Boolean.TRUE, layout.get("hasWorkspacePanelClass"), "#try-endpoint must use .workspace-panel");
+        assertEquals(Boolean.TRUE, layout.get("toolbarHidden"), "#try-endpoint must hide header.toolbar");
+        assertEquals(Boolean.TRUE, layout.get("gridHidden"), "#try-endpoint must hide #grid-container");
+        assertEquals(Boolean.TRUE, layout.get("leftOk"), "#try-endpoint must sit inside main area right of #sidebar");
+        assertEquals(Boolean.TRUE, layout.get("topAlignedToLocationBar"),
+                "#try-endpoint must start immediately below .location-bar");
+        assertEquals(Boolean.TRUE, layout.get("fillsClientHeight"),
+                "#try-endpoint must fill client height below .location-bar");
     }
 
     private static String findFirstEndpointCallRestId(JsonNode cells) {

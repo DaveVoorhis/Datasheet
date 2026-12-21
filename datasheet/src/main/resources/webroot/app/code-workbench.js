@@ -131,11 +131,7 @@ function confirmDiscardIfDirty() {
 
 function restoreReturnPanel(returnPanelEl) {
     if (!returnPanelEl) return;
-    if (returnPanelEl === els.tryDrawer) {
-        els.tryDrawer?.classList.remove("hidden");
-    } else {
-        openWorkspacePanel(returnPanelEl);
-    }
+    openWorkspacePanel(returnPanelEl);
 }
 
 function getCombinedDiagnostics() {
@@ -1311,9 +1307,6 @@ export async function openCodeBufferInWorkbench(opts = {}) {
     if (!els.codeWorkbenchPanel) return false;
     if (!opts.force && !confirmDiscardIfDirty()) {
         return false;
-    }
-    if (opts.returnPanelEl === els.tryDrawer && els.tryDrawer) {
-        els.tryDrawer.classList.add("hidden");
     }
     openWorkspacePanel(els.codeWorkbenchPanel);
     if (!wbState.workspace) {

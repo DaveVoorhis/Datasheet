@@ -1870,7 +1870,7 @@ export function renderRestParamsBar(restId, resourceMeta) {
         btn.className = "btn btn-secondary";
         btn.textContent = `${act.method} ${act.name}`;
         btn.title = act.description || act.pathTemplate;
-        btn.addEventListener("click", () => appActions.openRestProxyTryDrawer(restId, act));
+        btn.addEventListener("click", () => appActions.openRestProxyTryEndpoint(restId, act));
         els.paramsBar.appendChild(btn);
     }
 }

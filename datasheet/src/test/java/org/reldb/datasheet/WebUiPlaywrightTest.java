@@ -393,18 +393,21 @@ class WebUiPlaywrightTest {
     }
 
     @Test
-    void navigatesEndpointsTryDrawerAndAddsColumn() {
-        // 1. Open Hosted Endpoints and invoke GET /quotes/:sku via Try drawer
+    void navigatesEndpointsTryEndpointAndAddsColumn() {
+        // 1. Open Hosted Endpoints and invoke GET /quotes/:sku via Try Endpoint
         page.locator("#endpoints-nav .nav-item").click();
         assertThat(page.locator("#grid-title")).hasText("cell:system / Endpoints");
         assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(8);
 
         page.locator("#grid-body tr").nth(0).locator("button", new Locator.LocatorOptions().setHasText("Try")).click();
-        assertThat(page.locator("#try-drawer")).isVisible();
+        assertThat(page.locator("#try-endpoint")).isVisible();
+        assertInlineWorkspacePanel("#try-endpoint");
         page.locator("#try-send-btn").click();
         assertThat(page.locator("#try-status-badge")).hasText("HTTP 200");
         assertThat(page.locator("#try-response-body")).containsText("SKU-1001");
         page.locator("#try-close-btn").click();
+        assertThat(page.locator("#try-endpoint")).not().isVisible();
+        assertThat(page.locator("header.toolbar")).isVisible();
 
         // 2. Switch back to Inventory and add a column via + Add Column modal
         page.locator("#sql-nav .nav-item", new Page.LocatorOptions().setHasText("Inventory")).click();

@@ -647,8 +647,7 @@ body {
 .workspace.has-workspace-panel #report-viewer-view,
 .workspace.has-workspace-panel #erd-viewer-view,
 .workspace.has-workspace-panel #txt-editor-view,
-.workspace.has-workspace-panel #pagination-bar,
-.workspace.has-workspace-panel #try-drawer {
+.workspace.has-workspace-panel #pagination-bar {
     display: none !important;
 }
 
@@ -1335,15 +1334,13 @@ td.dirty {
 .method-badge.PUT, .method-badge.PATCH { background: rgba(var(--warn-rgb), 0.2); color: var(--warn-text); }
 .method-badge.DELETE { background: rgba(var(--err-rgb), 0.2); color: var(--err-text); }
 
-/* Inline Try / Invoke Drawer */
-.try-drawer {
-    border-top: 2px solid var(--accent-dark);
-    background: var(--panel-alt);
-    padding: 12px 20px;
+/* Try Endpoint (Hosted REST Endpoint / External API Operation) */
+.try-endpoint {
+    flex: 1;
+    min-height: 0;
+    background: var(--bg);
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    max-height: 52vh;
     overflow: hidden;
 }
 
@@ -1351,6 +1348,10 @@ td.dirty {
     display: flex;
     flex-direction: column;
     gap: 6px;
+    padding: 12px 20px;
+    background: var(--panel-alt);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
 }
 
 .try-title-row {
@@ -1383,10 +1384,12 @@ td.dirty {
 }
 
 .try-body {
+    flex: 1;
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 12px;
-    min-height: 170px;
+    gap: 16px;
+    min-height: 0;
+    padding: 14px 20px 18px 20px;
     overflow: hidden;
 }
 
@@ -1399,15 +1402,16 @@ td.dirty {
 }
 
 .try-req-pane {
-    overflow: auto;
+    overflow: hidden;
 }
 
 .try-form-pane {
+    flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     gap: 10px;
     overflow: auto;
-    max-height: 34vh;
     padding-right: 4px;
 }
 
@@ -1417,6 +1421,25 @@ td.dirty {
     gap: 6px;
     min-height: 0;
     flex: 1;
+}
+
+.try-pane-label {
+    font-size: 11px;
+    text-transform: uppercase;
+    color: var(--muted);
+    flex-shrink: 0;
+}
+
+.try-raw-pane .cm-inline-frame {
+    flex: 1;
+    min-height: 0;
+}
+
+.try-raw-pane .cm-inline-frame .cm-inline-host {
+    flex: 1;
+    height: auto;
+    min-height: 160px;
+    resize: none;
 }
 
 .try-form-section {
@@ -1556,6 +1579,7 @@ td.dirty {
     justify-content: space-between;
     align-items: center;
     gap: 8px;
+    flex-shrink: 0;
 }
 
 .try-resp-controls {
@@ -1586,7 +1610,7 @@ td.dirty {
     display: flex;
     align-items: center;
     gap: 6px;
-    margin-bottom: 6px;
+    flex-shrink: 0;
 }
 
 .try-etag-label {
@@ -1610,6 +1634,7 @@ td.dirty {
 #try-request-body,
 .try-response-pre {
     flex: 1;
+    min-height: 0;
     margin: 0;
     background: var(--bg);
     border: 1px solid var(--border);
@@ -1620,10 +1645,17 @@ td.dirty {
     font-size: 12px;
     overflow: auto;
     resize: none;
-    max-height: 30vh;
 }
 
-.try-response-table,
+.try-response-table {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+}
+
 .form-action-result-table {
     flex: 1;
     overflow: auto;

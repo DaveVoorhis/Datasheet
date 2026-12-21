@@ -185,7 +185,7 @@ import {
     wireMigratorEvents
 } from "./app/migrator-modal.js";
 import { openSqlSessionPanel, openSqlSessionWithQuery, syncSqlSessionUiFromCellInfo, wireSqlSessionsEvents } from "./app/sql-sessions.js";
-import { openHostedTryDrawer, openRestProxyTryDrawer, wireTryDrawerEvents } from "./app/try-drawer.js";
+import { openHostedTryEndpoint, openRestProxyTryEndpoint, wireTryEndpointEvents } from "./app/try-endpoint.js";
 import { wireTypesModalEvents } from "./app/types-modal.js";
 import { wireDatasheetWorkspaceEvents } from "./app/datasheet-workspace.js";
 import { openSchemaModal, wireSchemaModalEvents } from "./app/schema-modal.js";
@@ -873,9 +873,9 @@ function wireGlobalShortcuts({ txtEditor, textCellEditor }) {
                 restoreModalFocus(els.authModal);
                 return;
             }
-            if (els.tryDrawer && !els.tryDrawer.classList.contains("hidden")) {
+            if (els.tryEndpoint && !els.tryEndpoint.classList.contains("hidden")) {
                 e.preventDefault();
-                els.tryDrawer.classList.add("hidden");
+                closeWorkspacePanel(els.tryEndpoint);
                 return;
             }
         }
@@ -1011,14 +1011,14 @@ registerActions({
     openFileModal,
     openFormView,
     openGitEditor,
-    openHostedTryDrawer,
+    openHostedTryEndpoint,
     openIdeForWorkspace,
     openJsonCellModal,
     openLogicModal,
     openReportDatasourceTable,
     openReportEditor,
     openReportView,
-    openRestProxyTryDrawer,
+    openRestProxyTryEndpoint,
     openSqlSessionPanel,
     openSqlSessionWithQuery,
     openSqlTable,
@@ -1064,7 +1064,7 @@ wireProgModalEvents();
 wireRestModalsEvents();
 wireSqlModalsEvents();
 wireSqlSessionsEvents();
-wireTryDrawerEvents();
+wireTryEndpointEvents();
 wireTypesModalEvents();
 wireDatasheetWorkspaceEvents();
 wireSchemaModalEvents();

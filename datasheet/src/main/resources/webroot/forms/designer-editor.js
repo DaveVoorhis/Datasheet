@@ -1048,8 +1048,8 @@ export class FormDesignerEditor {
             this.ctrl.deps.showBanner?.("error", this.ctrl.deps.formatApiErrorMessage(res.data, res.status));
             return;
         }
-        const tryDrawer = document.getElementById("try-drawer");
-        tryDrawer?.classList.add("hidden");
+        const tryEndpoint = document.getElementById("try-endpoint");
+        this.ctrl.deps.closeWorkspacePanel(tryEndpoint);
         this.openEditorWithGeneratedForm(res.data.form);
     }
 

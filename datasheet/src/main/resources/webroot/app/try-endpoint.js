@@ -1,4 +1,4 @@
-import { els } from "./dom.js";
+import { closeWorkspacePanel, els, openWorkspacePanel } from "./dom.js";
 import { state } from "./state.js";
 import { apiJson } from "./api.js";
 import { actions as appActions } from "./actions.js";
@@ -36,14 +36,13 @@ function ensureTryBodyEditor() {
     if (!els.tryRequestBody) return null;
     tryBodyEditor = upgradeTextareaToCodeEditor(els.tryRequestBody, {
         language: "json",
-        compact: true,
         onOpenWorkbench: (ed) => {
             void appActions.openCodeBufferInWorkbench?.({
                 title: `Request JSON Body · ${state.tryTarget?.method || ""} ${els.tryUrlInput?.value || ""}`.trim(),
                 content: ed.getValue(),
                 language: "json",
                 saveLabel: "Apply Request Body",
-                returnPanelEl: els.tryDrawer,
+                returnPanelEl: els.tryEndpoint,
                 onSave: (next) => {
                     setTryBodyValue(next);
                     if (tryMode === "form") {
@@ -594,7 +593,7 @@ async function fetchEnrichedFormSpec(url, seq) {
     }
 }
 
-export function openHostedTryDrawer(endpointRow) {
+export function openHostedTryEndpoint(endpointRow) {
     const method = (endpointRow.method || "GET").toUpperCase();
     state.tryTarget = { mode: "hosted", method, row: endpointRow };
     els.tryMethodBadge.textContent = method;
@@ -617,14 +616,14 @@ export function openHostedTryDrawer(endpointRow) {
     els.tryStatusBadge.textContent = "Ready";
     els.tryStatusBadge.className = "status-badge";
     els.tryResponseBody.textContent = "Click \"Send Request\" to invoke this hosted Cell endpoint.";
-    els.tryDrawer.classList.remove("hidden");
+    openWorkspacePanel(els.tryEndpoint);
 
     if (endpointRow.endpointId) {
         void fetchEnrichedFormSpec(`/api/v1/endpoints/${encodeURIComponent(endpointRow.endpointId)}/form-spec`, seq);
     }
 }
 
-export function openRestProxyTryDrawer(restId, operation) {
+export function openRestProxyTryEndpoint(restId, operation) {
     const method = (operation.method || "POST").toUpperCase();
     state.tryTarget = { mode: "rest-proxy", restId, method, operation };
     els.tryMethodBadge.textContent = method;
@@ -647,7 +646,7 @@ export function openRestProxyTryDrawer(restId, operation) {
     els.tryStatusBadge.textContent = `Proxy via rest:${restId}`;
     els.tryStatusBadge.className = "status-badge";
     els.tryResponseBody.textContent = `Click "Send Request" to proxy ${method} via rest:${restId} (server-side auth applied automatically).`;
-    els.tryDrawer.classList.remove("hidden");
+    openWorkspacePanel(els.tryEndpoint);
 
     if (operation.name) {
         void fetchEnrichedFormSpec(
@@ -840,10 +839,10 @@ function resetTryEtagUi() {
     if (els.tryEtagInput) els.tryEtagInput.value = "";
 }
 
-export function wireTryDrawerEvents() {
+export function wireTryEndpointEvents() {
     ensureTryBodyEditor();
-    // Try drawer events
-    els.tryCloseBtn.addEventListener("click", () => els.tryDrawer.classList.add("hidden"));
+    // Try endpoint events
+    els.tryCloseBtn.addEventListener("click", () => closeWorkspacePanel(els.tryEndpoint));
     els.trySendBtn.addEventListener("click", () => void sendTryRequest());
     els.tryUseLastEtagBtn?.addEventListener("click", () => {
         if (els.tryEtagInput && lastResponseEtag) {

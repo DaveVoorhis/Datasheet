@@ -4,5 +4,3 @@
 - On the ERD entities, the attribute names should align horizontally
 
 ## Bugs
-
-- Content for "Try" on "rest:cell-directory / Operations" opens halfway down the content area. It should fill the content area below the Location bar.

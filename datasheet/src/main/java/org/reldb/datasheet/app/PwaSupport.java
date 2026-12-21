@@ -98,7 +98,7 @@ public final class PwaSupport {
             "/app/schema-modal.js",
             "/app/sql-modals.js",
             "/app/sql-sessions.js",
-            "/app/try-drawer.js",
+            "/app/try-endpoint.js",
             "/app/types-modal.js",
             "/app/types.js",
             "/app/view-state.js",

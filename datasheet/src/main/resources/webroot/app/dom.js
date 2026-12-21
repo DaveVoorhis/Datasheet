@@ -782,8 +782,8 @@ export const els = {
     editGitRenameInput: document.getElementById("edit-git-rename-input"),
     editGitRenameBtn: document.getElementById("edit-git-rename-btn"),
     editGitError: document.getElementById("edit-git-error"),
-    // Try Drawer
-    tryDrawer: document.getElementById("try-drawer"),
+    // Try Endpoint
+    tryEndpoint: document.getElementById("try-endpoint"),
     tryMethodBadge: document.getElementById("try-method-badge"),
     tryUrlInput: document.getElementById("try-url-input"),
     tryModeFormBtn: document.getElementById("try-mode-form-btn"),
@@ -1148,7 +1148,7 @@ export function getWorkspacePanels() {
         els.editRestModal, els.editDsModal, els.progModal, els.fileModal, els.editGitModal,
         els.logicModal, els.typesModal, els.sqlSessionPanel, els.formEditorPanel,
         els.appEditorPanel, els.appDeployPanel, els.appReleasePanel, els.reportEditorPanel,
-        els.codeWorkbenchPanel, els.migratorPanel
+        els.codeWorkbenchPanel, els.migratorPanel, els.tryEndpoint
     ].filter(Boolean);
 }
 

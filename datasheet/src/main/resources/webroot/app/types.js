@@ -242,10 +242,10 @@
  * @property {(...args: any[]) => any} openFileModal
  * @property {(...args: any[]) => any} openGitEditor
  * @property {(...args: any[]) => any} openGitFileInWorkbench
- * @property {(...args: any[]) => any} openHostedTryDrawer
+ * @property {(...args: any[]) => any} openHostedTryEndpoint
  * @property {(...args: any[]) => any} openJsonCellModal
  * @property {(...args: any[]) => any} openLogicModal
- * @property {(...args: any[]) => any} openRestProxyTryDrawer
+ * @property {(...args: any[]) => any} openRestProxyTryEndpoint
  * @property {(...args: any[]) => any} openSqlSessionPanel
  * @property {(...args: any[]) => any} openSqlSessionWithQuery
  * @property {(...args: any[]) => any} openTextCellModal

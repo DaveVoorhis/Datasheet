@@ -1,6 +1,6 @@
 /**
  * Pure ES helpers for auto-generated REST endpoint & external REST operation forms.
- * Shared across the inline Try Drawer, Form Runtime, and Form Designer.
+ * Shared across Try Endpoint, Form Runtime, and Form Designer.
  */
 
 const UNSAFE_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -543,7 +543,7 @@ function parseMaybeJson(val) {
 
 /**
  * Builds an immediate client-side endpoint descriptor from an Endpoints row or RestActionMapping
- * so the Try Drawer renders structured fields instantly before `/form-spec` resolves.
+ * so Try Endpoint renders structured fields instantly before `/form-spec` resolves.
  * @param {"hosted"|"rest-proxy"} mode
  * @param {any} sourceObj
  * @param {string | null} restId

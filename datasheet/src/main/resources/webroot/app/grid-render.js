@@ -490,9 +490,9 @@ export function renderGridBody() {
             tryBtn.textContent = "Try";
             tryBtn.addEventListener("click", () => {
                 if (isRestOps) {
-                    appActions.openRestProxyTryDrawer(state.activeView.id, row);
+                    appActions.openRestProxyTryEndpoint(state.activeView.id, row);
                 } else {
-                    appActions.openHostedTryDrawer(row);
+                    appActions.openHostedTryEndpoint(row);
                 }
             });
             tdAct.appendChild(tryBtn);

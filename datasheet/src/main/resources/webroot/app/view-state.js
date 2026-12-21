@@ -1,6 +1,6 @@
 import { actions as appActions } from "./actions.js";
 import { controllers } from "./controllers.js";
-import { els } from "./dom.js";
+import { closeWorkspacePanel, els } from "./dom.js";
 import { isSimpleServerFilterExpr } from "./filter-utils.js";
 import { recordLastDisplayedView } from "./last-view.js";
 import { state } from "./state.js";
@@ -336,7 +336,7 @@ export function updateContextualControls() {
     }
 
     if (!isEndpoints && !isRestOps && !isRest) {
-        els.tryDrawer.classList.add("hidden");
+        closeWorkspacePanel(els.tryEndpoint);
     }
 }
 

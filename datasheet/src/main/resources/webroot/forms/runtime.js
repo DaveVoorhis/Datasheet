@@ -3,6 +3,7 @@ import {
     formatDisplayValue
 } from "../form-expr.js";
 import { extractTabularResponseRows } from "../shared/endpoint-form-utils.js";
+import { renderUpdateOutcomesGridHtml } from "../shared/update-result-renderer.js";
 import {
     setElementClass,
     escapeHtmlLocal,
@@ -971,37 +972,7 @@ export class FormRuntime {
             const warningsHtml = (d.warnings || []).length > 0
                 ? `<div class="inline-status warn">${d.warnings.map(w => `<div>${escapeHtmlLocal(String(w))}</div>`).join("")}</div>`
                 : "";
-            const outcomes = Array.isArray(d.sampleOutcomes) ? d.sampleOutcomes : [];
-            const rowsHtml = outcomes.map(o => {
-                const act = String(o.action || "").toUpperCase();
-                let cls = "is-unchanged";
-                if (act.includes("INSERT")) cls = "is-insert";
-                else if (act.includes("UPDATE") || act.includes("MERGE")) cls = "is-update";
-                else if (act.includes("DELETE")) cls = "is-delete";
-                else if (act.includes("UNMATCH")) cls = "is-unmatched";
-                else if (act.includes("REJECT") || act.includes("ERROR")) cls = "is-error";
-                const valuesStr = o.mappedValues ? JSON.stringify(o.mappedValues) : (o.inputRow ? JSON.stringify(o.inputRow) : "");
-                return `
-                    <tr>
-                        <td>${escapeHtmlLocal(String(o.rowIndex ?? ""))}</td>
-                        <td><span class="update-action-badge ${cls}">${escapeHtmlLocal(act)}</span></td>
-                        <td><code>${escapeHtmlLocal(o.primaryKey || "—")}</code></td>
-                        <td><code>${escapeHtmlLocal(valuesStr)}</code></td>
-                        <td>${escapeHtmlLocal(o.message || "")}${o.rejectedColumn ? ` <span class="ds-badge ro">${escapeHtmlLocal(String(o.rejectedColumn))}</span>` : ""}</td>
-                    </tr>
-                `;
-            }).join("");
-            const tableHtml = outcomes.length > 0
-                ? `<div class="update-result-table-wrap">
-                        <table class="migrator-col-table">
-                            <thead>
-                                <tr><th>#</th><th>Action</th><th>Key</th><th>Values</th><th>Message</th></tr>
-                            </thead>
-                            <tbody>${rowsHtml}</tbody>
-                        </table>
-                   </div>
-                   ${d.outcomesTruncated ? `<div class="form-hint">Showing first ${outcomes.length} row outcome(s).</div>` : ""}`
-                : `<div class="form-hint">No row outcomes produced.</div>`;
+            const tableHtml = renderUpdateOutcomesGridHtml(d);
 
             el.innerHTML = `
                 <div class="subpanel-header-row" style="margin-bottom:6px; gap:8px;">

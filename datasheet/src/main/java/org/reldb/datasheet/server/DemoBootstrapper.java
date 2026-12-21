@@ -63,6 +63,7 @@ import org.reldb.datasheet.rest.RestResourceMapping;
 import org.reldb.datasheet.system.SystemSchemas;
 import org.reldb.datasheet.type.CustomDatasheetTypeConfig;
 import org.reldb.datasheet.type.DatasheetTypeService;
+import org.reldb.datasheet.update.UpdateCatalog;
 import org.reldb.datasheet.update.UpdateConfig;
 import org.reldb.datasheet.update.UpdateService;
 import org.reldb.datasheet.sdk.CellUri;
@@ -97,6 +98,13 @@ public final class DemoBootstrapper {
     public static final String DEMO_TABLE_NAME = "Inventory";
     public static final String DEMO_REPO_NAME = "code";
     public static final String DEMO_POLICIES_REPO_NAME = "ops-policies";
+
+    private static final String LEGACY_INVENTORY_STOCK_SEARCH_SQL =
+            "SELECT id, sku, name, category, price, stock, status FROM Inventory WHERE stock >= :min_stock ORDER BY id ASC";
+    private static final String INVENTORY_STOCK_SEARCH_SQL =
+            "SELECT id, sku, name, category, price, stock, status, CASE WHEN stock >= 100 THEN 'Active' ELSE status END AS synced_status FROM Inventory WHERE stock >= :min_stock ORDER BY id ASC";
+    private static final String LEGACY_SYNC_INVENTORY_DESC =
+            "Merge matching rows from the parameterized inventory-stock-search View (:min_stock) back into Inventory.";
 
     public record BootstrapContext(
             Path datasheetDataDir,
@@ -915,23 +923,7 @@ public final class DemoBootstrapper {
         }
 
         if (!derivedCatalog.contains("inventory-stock-search")) {
-            ctx.derivedDataService().createOrUpdate(new DerivedDatasourceConfig(
-                    "inventory-stock-search",
-                    DerivedDatasourceConfig.DerivationKind.SQL_QUERY,
-                    DEMO_DATASOURCE_ID,
-                    List.of(),
-                    "SELECT id, sku, name, category, price, stock, status FROM Inventory WHERE stock >= :min_stock ORDER BY id ASC",
-                    "id",
-                    false,
-                    false,
-                    true,
-                    "Parameterized live SQL View filtering Inventory by minimum stock level",
-                    DerivedDefinitionMode.SQL,
-                    null,
-                    null,
-                    List.of(new DerivedDatasourceConfig.ViewParameter(
-                            "min_stock", DatasheetType.INTEGER, "Min Stock", "Minimum units in stock", true, "20"))),
-                    false);
+            ctx.derivedDataService().createOrUpdate(buildInventoryStockSearchConfig(), false);
         }
     }
 
@@ -1750,18 +1742,7 @@ public final class DemoBootstrapper {
                         List.of(),
                         false,
                         "Insert low-stock alerts from the low-stock-alerts View into the WorkNotes programmatic plugin."),
-                new UpdateConfig(
-                        "sync-inventory-from-search",
-                        UpdateConfig.UpdateOperation.MERGE,
-                        DerivedDatasourceConfig.DATASOURCE_ID,
-                        "inventory-stock-search",
-                        Map.of(),
-                        DEMO_DATASOURCE_ID,
-                        "Inventory",
-                        Map.of(),
-                        List.of(),
-                        false,
-                        "Merge matching rows from the parameterized inventory-stock-search View (:min_stock) back into Inventory."),
+                buildSyncInventoryUpdateConfig(),
                 new UpdateConfig(
                         "delete-orders-from-pipeline",
                         UpdateConfig.UpdateOperation.DELETE,
@@ -1784,6 +1765,83 @@ public final class DemoBootstrapper {
             }
         }
         return count;
+    }
+
+    private static DerivedDatasourceConfig buildInventoryStockSearchConfig() {
+        return new DerivedDatasourceConfig(
+                "inventory-stock-search",
+                DerivedDatasourceConfig.DerivationKind.SQL_QUERY,
+                DEMO_DATASOURCE_ID,
+                List.of(),
+                INVENTORY_STOCK_SEARCH_SQL,
+                "id",
+                false,
+                false,
+                true,
+                "Parameterized live SQL View filtering Inventory by minimum stock level",
+                DerivedDefinitionMode.SQL,
+                null,
+                null,
+                List.of(new DerivedDatasourceConfig.ViewParameter(
+                        "min_stock", DatasheetType.INTEGER, "Min Stock", "Minimum units in stock", true, "20")));
+    }
+
+    private static UpdateConfig buildSyncInventoryUpdateConfig() {
+        Map<String, String> mappings = new LinkedHashMap<>();
+        mappings.put("id", "id");
+        mappings.put("sku", "sku");
+        mappings.put("name", "name");
+        mappings.put("category", "category");
+        mappings.put("price", "price");
+        mappings.put("stock", "stock");
+        mappings.put("synced_status", "status");
+        return new UpdateConfig(
+                "sync-inventory-from-search",
+                UpdateConfig.UpdateOperation.MERGE,
+                DerivedDatasourceConfig.DATASOURCE_ID,
+                "inventory-stock-search",
+                Map.of(),
+                DEMO_DATASOURCE_ID,
+                "Inventory",
+                mappings,
+                List.of(),
+                false,
+                "Merge matching rows from the parameterized inventory-stock-search View (:min_stock) back into Inventory, promoting high-stock items (stock >= 100) from Review to Active.");
+    }
+
+    /**
+     * Upgrades untouched legacy demo {@code inventory-stock-search} and {@code sync-inventory-from-search}
+     * definitions so existing demo workspaces also display real {@code old → new} MERGE diffs out of the box.
+     */
+    public static boolean upgradeLegacyDemoSyncUpdateIfUntouched(
+            DerivedDatasourceCatalog derivedCatalog,
+            DerivedDataService derivedDataService,
+            UpdateCatalog updateCatalog,
+            UpdateService updateService) {
+        if (derivedCatalog == null || derivedDataService == null || updateCatalog == null || updateService == null) {
+            return false;
+        }
+        if (!derivedCatalog.contains("inventory-stock-search") || !updateCatalog.contains("sync-inventory-from-search")) {
+            return false;
+        }
+        DerivedDatasourceConfig view = derivedCatalog.get("inventory-stock-search");
+        UpdateConfig upd = updateCatalog.get("sync-inventory-from-search");
+        boolean isLegacyView = view.sql() != null && LEGACY_INVENTORY_STOCK_SEARCH_SQL.equals(view.sql().trim());
+        boolean isLegacyUpdate = upd.columnMappings().isEmpty()
+                && "inventory-stock-search".equalsIgnoreCase(upd.sourceTableName())
+                && "Inventory".equalsIgnoreCase(upd.targetTableName())
+                && LEGACY_SYNC_INVENTORY_DESC.equals(upd.description());
+        if (!isLegacyView || !isLegacyUpdate) {
+            return false;
+        }
+        try {
+            derivedDataService.createOrUpdate(buildInventoryStockSearchConfig(), false);
+            updateService.createOrUpdate(buildSyncInventoryUpdateConfig());
+            return true;
+        } catch (Exception e) {
+            log.warn("Skipped upgrading legacy demo 'sync-inventory-from-search' update: {}", e.getMessage());
+            return false;
+        }
     }
 
     public static void seedDemoTypes(DatasheetTypeService typeService) {

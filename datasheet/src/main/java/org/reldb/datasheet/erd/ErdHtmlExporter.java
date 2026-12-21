@@ -48,7 +48,7 @@ public final class ErdHtmlExporter {
         sb.append("*{box-sizing:border-box;}\n");
         sb.append("body{margin:0;padding:24px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;background:")
                 .append(pageBg).append(";color:").append(textCol).append(";line-height:1.45;}\n");
-        sb.append(".erd-doc{max-width:1600px;margin:0 auto;display:flex;flex-direction:column;gap:16px;}\n");
+        sb.append(".erd-doc{width:100%;display:flex;flex-direction:column;gap:16px;}\n");
         sb.append(".erd-banner{background:").append(darkTheme ? "#162033" : "#0f172a").append(";color:#f8fafc;padding:18px 22px;border-radius:10px;border:1px solid ").append(borderCol).append(";display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;}\n");
         sb.append(".erd-banner h1{margin:0;font-size:20px;font-weight:700;}\n");
         sb.append(".erd-banner-meta{font-size:12.5px;color:#cbd5e1;margin-top:4px;}\n");

@@ -732,6 +732,7 @@ public class UpdateService {
         }
 
         // Row exists: strip PK columns from update payload
+        Map<String, Object> existingRow = existingOpt.get();
         Map<String, Object> updates = new LinkedHashMap<>();
         Set<String> pkLower = new LinkedHashSet<>();
         targetPkCols.forEach(c -> pkLower.add(c.toLowerCase(Locale.ROOT)));
@@ -744,8 +745,9 @@ public class UpdateService {
             return new UpdateExecutionResult.RowOutcome(
                     rowIndex, "UNCHANGED", pkDisplay, inRow, updates, "No non-key columns to update", null);
         }
+        Map<String, Object> existingValues = extractMatchingValues(existingRow, updates.keySet());
         if (dryRun) {
-            return new UpdateExecutionResult.RowOutcome(rowIndex, "UPDATE", pkDisplay, inRow, updates, null, null);
+            return new UpdateExecutionResult.RowOutcome(rowIndex, "UPDATE", pkDisplay, inRow, updates, existingValues, null, null);
         }
 
         GuardedMutationService.MutationResult res;
@@ -764,10 +766,11 @@ public class UpdateService {
                     pkDisplay,
                     inRow,
                     updates,
+                    existingValues,
                     res.rejectionReason(),
                     res.rejectedColumn());
         }
-        return new UpdateExecutionResult.RowOutcome(rowIndex, "UPDATE", pkDisplay, inRow, res.row() != null ? res.row() : updates, null, null);
+        return new UpdateExecutionResult.RowOutcome(rowIndex, "UPDATE", pkDisplay, inRow, res.row() != null ? res.row() : updates, existingValues, null, null);
     }
 
     private UpdateExecutionResult.RowOutcome processDeleteRow(
@@ -1166,6 +1169,18 @@ public class UpdateService {
             }
         }
         return null;
+    }
+
+    private static Map<String, Object> extractMatchingValues(Map<String, Object> existingRow, Set<String> columns) {
+        if (existingRow == null || columns == null || columns.isEmpty()) {
+            return null;
+        }
+        Map<String, Object> matched = new LinkedHashMap<>();
+        for (String col : columns) {
+            String actualKey = findKeyCaseInsensitive(existingRow, col);
+            matched.put(col, actualKey != null ? existingRow.get(actualKey) : null);
+        }
+        return matched;
     }
 
     private static Object findValueCaseInsensitive(Map<String, Object> map, String key) {

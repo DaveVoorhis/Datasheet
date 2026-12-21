@@ -44,8 +44,20 @@ public record UpdateExecutionResult(
             String primaryKey,
             Map<String, Object> inputRow,
             Map<String, Object> mappedValues,
+            Map<String, Object> existingValues,
             String message,
             String rejectedColumn) {
+
+        public RowOutcome(
+                int rowIndex,
+                String action,
+                String primaryKey,
+                Map<String, Object> inputRow,
+                Map<String, Object> mappedValues,
+                String message,
+                String rejectedColumn) {
+            this(rowIndex, action, primaryKey, inputRow, mappedValues, null, message, rejectedColumn);
+        }
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)

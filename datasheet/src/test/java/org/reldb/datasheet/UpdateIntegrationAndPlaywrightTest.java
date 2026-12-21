@@ -162,6 +162,11 @@ class UpdateIntegrationAndPlaywrightTest {
             assertEquals("views", dryJson.path("sourceDatasourceId").asText());
             assertEquals("low-stock-alerts", dryJson.path("sourceTableName").asText());
             assertEquals(4, dryJson.path("insertedCount").asInt(), dryRes.body());
+            assertTrue(dryJson.path("sampleOutcomes").isArray() && dryJson.path("sampleOutcomes").size() == 4, dryRes.body());
+            for (JsonNode outcome : dryJson.path("sampleOutcomes")) {
+                assertTrue(outcome.path("existingValues").isMissingNode(),
+                        "INSERT dry-run should omit existingValues: " + outcome);
+            }
             assertEquals(2, json(get(base, "/api/v1/programmatic/work-notes/tables/WorkNotes/rows")).path("rows").size());
 
             // 4. Live execute INSERT View -> Programmatic WorkNotes
@@ -174,7 +179,12 @@ class UpdateIntegrationAndPlaywrightTest {
             HttpResponse<String> syncPreview = post(base,
                     "/api/v1/updates/sync-inventory-from-search/preview?param.min_stock=100", Map.of());
             assertEquals(200, syncPreview.statusCode(), syncPreview.body());
-            assertEquals(2, json(syncPreview).path("updatedCount").asInt(), syncPreview.body());
+            JsonNode syncPreviewJson = json(syncPreview);
+            assertEquals(2, syncPreviewJson.path("updatedCount").asInt(), syncPreview.body());
+            assertEquals("Active", syncPreviewJson.path("sampleOutcomes").get(0).path("existingValues").path("status").asText(), syncPreview.body());
+            assertEquals("Active", syncPreviewJson.path("sampleOutcomes").get(0).path("mappedValues").path("status").asText(), syncPreview.body());
+            assertEquals("Review", syncPreviewJson.path("sampleOutcomes").get(1).path("existingValues").path("status").asText(), syncPreview.body());
+            assertEquals("Active", syncPreviewJson.path("sampleOutcomes").get(1).path("mappedValues").path("status").asText(), syncPreview.body());
 
             // 6. Seeded Graph View-backed DELETE preview leaves Orders untouched
             HttpResponse<String> delOrdersPreview = post(base, "/api/v1/updates/delete-orders-from-pipeline/preview", Map.of());
@@ -201,7 +211,12 @@ class UpdateIntegrationAndPlaywrightTest {
             HttpResponse<String> mergePreview = post(base, "/api/v1/updates/restock-low-inventory/preview",
                     Map.of("paramValues", Map.of("max_stock", 50, "add_qty", 10)));
             assertEquals(200, mergePreview.statusCode(), mergePreview.body());
-            assertEquals(2, json(mergePreview).path("updatedCount").asInt(), mergePreview.body());
+            JsonNode mergePreviewJson = json(mergePreview);
+            assertEquals(2, mergePreviewJson.path("updatedCount").asInt(), mergePreview.body());
+            assertEquals(48, mergePreviewJson.path("sampleOutcomes").get(0).path("existingValues").path("stock").asInt(), mergePreview.body());
+            assertEquals(58, mergePreviewJson.path("sampleOutcomes").get(0).path("mappedValues").path("stock").asInt(), mergePreview.body());
+            assertEquals(15, mergePreviewJson.path("sampleOutcomes").get(1).path("existingValues").path("stock").asInt(), mergePreview.body());
+            assertEquals(25, mergePreviewJson.path("sampleOutcomes").get(1).path("mappedValues").path("stock").asInt(), mergePreview.body());
 
             HttpResponse<String> mergeExec = post(base, "/api/v1/updates/restock-low-inventory/execute",
                     Map.of("paramValues", Map.of("max_stock", 50, "add_qty", 10)));
@@ -223,6 +238,22 @@ class UpdateIntegrationAndPlaywrightTest {
                     "targetDatasourceId", "inventory",
                     "targetTableName", "StockLevels"));
             assertEquals(201, createComp.statusCode(), createComp.body());
+            HttpResponse<String> previewComp = post(base, "/api/v1/updates/upsert-stock-levels/preview", Map.of());
+            assertEquals(200, previewComp.statusCode(), previewComp.body());
+            JsonNode compPreviewJson = json(previewComp);
+            assertEquals(1, compPreviewJson.path("updatedCount").asInt(), previewComp.body());
+            assertEquals(1, compPreviewJson.path("insertedCount").asInt(), previewComp.body());
+            for (JsonNode o : compPreviewJson.path("sampleOutcomes")) {
+                if ("UPDATE".equals(o.path("action").asText())) {
+                    assertEquals(80, o.path("existingValues").path("quantity").asInt(), o.toString());
+                    assertEquals(25, o.path("existingValues").path("reorder_point").asInt(), o.toString());
+                    assertEquals("A1-04", o.path("existingValues").path("bin_code").asText(), o.toString());
+                    assertEquals(99, o.path("mappedValues").path("quantity").asInt(), o.toString());
+                } else if ("INSERT".equals(o.path("action").asText())) {
+                    assertTrue(o.path("existingValues").isMissingNode(),
+                            "MERGE INSERT outcome should omit existingValues: " + o);
+                }
+            }
             HttpResponse<String> execComp = post(base, "/api/v1/updates/upsert-stock-levels/execute", Map.of());
             assertEquals(200, execComp.statusCode(), execComp.body());
             JsonNode compJson = json(execComp);
@@ -859,10 +890,46 @@ class UpdateIntegrationAndPlaywrightTest {
             page.locator("#ds-location-input").press("Enter");
             assertThat(page.locator("#params-bar input[data-update-param=\"min_stock\"]")).hasValue("100");
 
-            // Dry-run preview
+            // Dry-run preview renders columnar grid + Grid | JSON toggle + explicit all-noop UPDATE cues
             page.locator("#update-params-bar-preview-btn").click();
             assertThat(page.locator("#update-result-section")).isVisible();
             assertThat(page.locator("#update-result-section")).containsText("Dry-Run Preview Result");
+            assertThat(page.locator("#update-result-section .update-result-grid")).isVisible();
+            var updateViewBox = page.locator("#update-detail-view").boundingBox();
+            var updateResultBox = page.locator("#update-result-section").boundingBox();
+            assertNotNull(updateViewBox);
+            assertNotNull(updateResultBox);
+            assertTrue(updateResultBox.width >= updateViewBox.width - 90.0,
+                    "Expected #update-result-section width (" + updateResultBox.width
+                            + ") to fill #update-detail-view (" + updateViewBox.width + ")");
+            assertThat(page.locator("#update-result-section [data-update-diff-summary=\"all-noop\"]")).isVisible();
+            assertThat(page.locator("#update-result-section [data-update-diff-summary=\"all-noop\"]")).containsText("no field values will change");
+            assertThat(page.locator("#update-result-section .update-result-grid tbody tr.is-noop-update")).hasCount(2);
+            assertThat(page.locator("#update-result-section .update-action-note.is-noop").first()).hasText("No changes");
+            List<String> previewHeaders = page.locator("#update-result-section .update-result-grid thead th")
+                    .allInnerTexts().stream().map(String::trim).toList();
+            assertTrue(previewHeaders.contains("sku"), "headers=" + previewHeaders);
+            assertTrue(previewHeaders.contains("stock"), "headers=" + previewHeaders);
+            assertFalse(previewHeaders.contains("Values"), "Unexpected JSON Values column in " + previewHeaders);
+
+            page.locator("#update-result-section [data-update-result-mode=\"json\"]").click();
+            assertThat(page.locator("#update-result-section [data-update-result-pane=\"json\"]")).isVisible();
+            assertThat(page.locator("#update-result-section [data-update-result-pane=\"json\"]")).containsText("\"dryRun\": true");
+            assertThat(page.locator("#update-result-section [data-update-result-pane=\"grid\"]")).not().isVisible();
+            page.locator("#update-result-section [data-update-result-mode=\"grid\"]").click();
+            assertThat(page.locator("#update-result-section [data-update-result-pane=\"grid\"]")).isVisible();
+
+            // Seeded demo MERGE update shows mixed changed + unchanged UPDATE rows out of the box
+            page.locator("#updates-nav .nav-item[data-nav-key=\"updates:sync-inventory-from-search\"]").click();
+            page.locator("#update-params-bar-preview-btn").click();
+            assertThat(page.locator("#update-result-section [data-update-diff-summary=\"mixed\"]")).isVisible();
+            assertThat(page.locator("#update-result-section .update-result-grid tbody tr.is-noop-update")).hasCount(2);
+            assertThat(page.locator("#update-result-section .update-result-grid tbody tr.is-changed-update")).hasCount(1);
+            assertThat(page.locator("#update-result-section .update-result-grid tbody tr.is-changed-update .update-action-note.is-changed")).hasText("1 change");
+            assertThat(page.locator("#update-result-section .update-result-grid td.is-diff-changed")).hasCount(1);
+            assertThat(page.locator("#update-result-section .update-result-grid td.is-diff-changed .update-diff-old")).hasText("Review");
+            assertThat(page.locator("#update-result-section .update-result-grid td.is-diff-changed .update-diff-new")).hasText("Active");
+            page.locator("#updates-nav .nav-item[data-nav-key=\"updates:ui-sync-merge\"]").click();
 
             // Run Update (auto-accepted confirm dialog)
             page.locator("#update-params-bar-run-btn").click();
@@ -901,7 +968,113 @@ class UpdateIntegrationAndPlaywrightTest {
             page.locator("#delete-update-btn").click();
             assertThat(page.locator("#updates-nav .nav-item[data-nav-key=\"updates:ui-sync-v2\"]")).hasCount(0);
 
+            // Verify MERGE dry-run renders old -> new cell diffs and muted unchanged cells
+            createInventorySqlView(base, "restock-ui-view",
+                    "SELECT id, sku, stock + 10 AS stock FROM Inventory WHERE id IN (2, 3) ORDER BY id",
+                    null);
+            HttpResponse<String> createRestockUi = post(base, "/api/v1/updates", Map.of(
+                    "id", "restock-ui",
+                    "operation", "MERGE",
+                    "sourceDatasourceId", "views",
+                    "sourceTableName", "restock-ui-view",
+                    "targetDatasourceId", "inventory",
+                    "targetTableName", "Inventory"));
+            assertEquals(201, createRestockUi.statusCode(), createRestockUi.body());
+
+            page.reload();
+            page.locator("#updates-nav .nav-item[data-nav-key=\"updates:restock-ui\"]").click();
+            page.locator("#preview-update-btn").click();
+            assertThat(page.locator("#update-result-section .update-result-grid")).isVisible();
+            var diffCells = page.locator("#update-result-section .update-result-grid td.is-diff-changed");
+            assertThat(diffCells).hasCount(2);
+            assertThat(diffCells.nth(0).locator(".update-diff-old")).hasText("48");
+            assertThat(diffCells.nth(0).locator(".update-diff-new")).hasText("58");
+            assertThat(diffCells.nth(1).locator(".update-diff-old")).hasText("15");
+            assertThat(diffCells.nth(1).locator(".update-diff-new")).hasText("25");
+            var sameCells = page.locator("#update-result-section .update-result-grid td.is-diff-same");
+            assertThat(sameCells).hasCount(2);
+            assertThat(sameCells.locator(".update-diff-arrow")).hasCount(0);
+
             assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+        }
+    }
+
+    @Test
+    void legacyDemoSyncUpdateUpgradesOnRestartOnlyWhenUntouched(@TempDir Path tempDir) throws Exception {
+        Path cellDir = tempDir.resolve("cell");
+        CellConfig cfg = new CellConfig("upd-upgrade", "127.0.0.1", 0, cellDir, true, null);
+
+        // 1. Seed a legacy untouched inventory-stock-search + sync-inventory-from-search and restart
+        try (CellEngineServer server = new CellEngineServer(cfg)) {
+            server.start();
+            String base = server.getSelfUrl();
+            assertEquals(200, send(base, "PUT", "/api/v1/views/inventory-stock-search", Map.of(
+                    "id", "inventory-stock-search",
+                    "kind", "SQL_QUERY",
+                    "sourceDatasourceId", "inventory",
+                    "sql", "SELECT id, sku, name, category, price, stock, status FROM Inventory WHERE stock >= :min_stock ORDER BY id ASC",
+                    "primaryKeyColumn", "id",
+                    "materialized", false,
+                    "readOnly", true,
+                    "description", "Parameterized live SQL View filtering Inventory by minimum stock level",
+                    "parameters", List.of(Map.of(
+                            "name", "min_stock", "type", "INTEGER", "label", "Min Stock",
+                            "description", "Minimum units in stock", "required", true, "defaultValue", "20"))),
+                    null, null).statusCode());
+            assertEquals(200, send(base, "PUT", "/api/v1/updates/sync-inventory-from-search", Map.of(
+                    "id", "sync-inventory-from-search",
+                    "operation", "MERGE",
+                    "sourceDatasourceId", "views",
+                    "sourceTableName", "inventory-stock-search",
+                    "targetDatasourceId", "inventory",
+                    "targetTableName", "Inventory",
+                    "columnMappings", Map.of(),
+                    "description", "Merge matching rows from the parameterized inventory-stock-search View (:min_stock) back into Inventory."),
+                    null, null).statusCode());
+        }
+
+        try (CellEngineServer restarted = new CellEngineServer(cfg)) {
+            restarted.start();
+            String base = restarted.getSelfUrl();
+            JsonNode upgraded = json(get(base, "/api/v1/updates/sync-inventory-from-search"));
+            assertEquals("status", upgraded.path("columnMappings").path("synced_status").asText(), upgraded.toString());
+            HttpResponse<String> previewRes = post(base, "/api/v1/updates/sync-inventory-from-search/preview?param.min_stock=100", Map.of());
+            assertEquals(200, previewRes.statusCode(), previewRes.body());
+            JsonNode preview = json(previewRes);
+            assertEquals("Review", preview.path("sampleOutcomes").get(1).path("existingValues").path("status").asText(), preview.toString());
+            assertEquals("Active", preview.path("sampleOutcomes").get(1).path("mappedValues").path("status").asText(), preview.toString());
+
+            // 2. Customize the update description -> subsequent restart must NOT overwrite it
+            assertEquals(200, send(base, "PUT", "/api/v1/updates/sync-inventory-from-search", Map.of(
+                    "id", "sync-inventory-from-search",
+                    "operation", "MERGE",
+                    "sourceDatasourceId", "views",
+                    "sourceTableName", "inventory-stock-search",
+                    "targetDatasourceId", "inventory",
+                    "targetTableName", "Inventory",
+                    "columnMappings", Map.of(),
+                    "description", "User-customized sync"),
+                    null, null).statusCode());
+            assertEquals(200, send(base, "PUT", "/api/v1/views/inventory-stock-search", Map.of(
+                    "id", "inventory-stock-search",
+                    "kind", "SQL_QUERY",
+                    "sourceDatasourceId", "inventory",
+                    "sql", "SELECT id, sku, name, category, price, stock, status FROM Inventory WHERE stock >= :min_stock ORDER BY id ASC",
+                    "primaryKeyColumn", "id",
+                    "materialized", false,
+                    "readOnly", true,
+                    "parameters", List.of(Map.of(
+                            "name", "min_stock", "type", "INTEGER", "label", "Min Stock",
+                            "description", "Minimum units in stock", "required", true, "defaultValue", "20"))),
+                    null, null).statusCode());
+        }
+
+        try (CellEngineServer restartedAgain = new CellEngineServer(cfg)) {
+            restartedAgain.start();
+            String base = restartedAgain.getSelfUrl();
+            JsonNode kept = json(get(base, "/api/v1/updates/sync-inventory-from-search"));
+            assertEquals("User-customized sync", kept.path("description").asText(), kept.toString());
+            assertTrue(kept.path("columnMappings").isEmpty(), kept.toString());
         }
     }
 }

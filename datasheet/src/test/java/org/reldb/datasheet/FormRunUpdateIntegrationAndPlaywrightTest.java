@@ -27,6 +27,7 @@ import java.util.Map;
 
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.reldb.datasheet.server.CellEngineServer;
 
@@ -229,6 +230,12 @@ class FormRunUpdateIntegrationAndPlaywrightTest {
                 assertThat(page.locator("#form-action-result")).isVisible();
                 assertThat(page.locator("#form-action-result")).containsText("DRY RUN");
                 assertThat(page.locator("#form-action-result .update-metrics-grid")).isVisible();
+                assertThat(page.locator("#form-action-result-summary .update-result-grid")).isVisible();
+                List<String> formPreviewHeaders = page.locator("#form-action-result-summary .update-result-grid thead th")
+                        .allInnerTexts().stream().map(String::trim).toList();
+                assertTrue(formPreviewHeaders.contains("note"), "headers=" + formPreviewHeaders);
+                assertTrue(formPreviewHeaders.contains("stock"), "headers=" + formPreviewHeaders);
+                assertFalse(formPreviewHeaders.contains("Values"), "Unexpected JSON Values column in " + formPreviewHeaders);
                 assertEquals(0, server.getDataService().executeQuery("inventory", "SELECT COUNT(*) AS cnt FROM RunUpdateLog")
                         .getValue(0, "cnt").asInt());
 

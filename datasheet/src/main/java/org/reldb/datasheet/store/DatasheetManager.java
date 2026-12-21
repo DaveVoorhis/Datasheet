@@ -199,6 +199,12 @@ public class DatasheetManager {
                                 seededUpdates, manifest.id());
                     }
                 }
+                if (DemoBootstrapper.upgradeLegacyDemoSyncUpdateIfUntouched(
+                        derivedCatalog, derivedDataService, updateCatalog, updateService)) {
+                    changed = true;
+                    log.info("Upgraded default demo 'sync-inventory-from-search' update to display MERGE diffs in '{}'",
+                            manifest.id());
+                }
                 if (codeWorkspaceManager != null && codeWorkspaceManager.getActiveCodeDir() != null) {
                     Path codeDir = codeWorkspaceManager.getActiveCodeDir();
                     Path quoteFile = codeDir.resolve("java/src/main/java/org/reldb/datasheet/workspace/endpoints/InventoryQuotePlugin.java");

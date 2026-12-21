@@ -685,7 +685,7 @@ public final class ReportHtmlExporter {
                 .append("; font-family: ").append(fontStack)
                 .append("; font-size: ").append(printMode ? "9.5pt" : "13px")
                 .append("; line-height: 1.45; color: #0f172a; background: ").append(printMode ? "#ffffff" : "#f1f5f9").append("; }\n");
-        css.append(".rpt-sheet { max-width: 1120px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 28px 32px; box-shadow: 0 8px 28px rgba(15,23,42,0.08); }\n");
+        css.append(".rpt-sheet { width: 100%; box-sizing: border-box; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 28px 32px; box-shadow: 0 8px 28px rgba(15,23,42,0.08); }\n");
         css.append(".rpt-band-table { width: 100%; border-collapse: collapse; }\n");
         css.append(".rpt-band-left { text-align: left; width: 34%; }\n");
         css.append(".rpt-band-center { text-align: center; width: 32%; }\n");

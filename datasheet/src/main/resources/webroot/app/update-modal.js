@@ -6,6 +6,7 @@ import { recordLastDisplayedView } from "./last-view.js";
 import { clearWorkspaceGrid, loadCellInfo, populateGroupDatalist } from "./sidebar.js";
 import { state } from "./state.js";
 import { collectAllDatasources } from "../shared/datasource-meta.js";
+import { renderUpdateOutcomesGridHtml } from "../shared/update-result-renderer.js";
 import {
     clearBanner,
     confirmDestructiveAction,
@@ -518,40 +519,8 @@ export function renderUpdateExecutionResult(result, targetEl = els.updateResultS
         ? `<div class="inline-status warn">${result.warnings.map(w => `<div>${escapeHtml(w)}</div>`).join("")}</div>`
         : "";
 
-    const outcomes = result.sampleOutcomes || [];
-    const rowsHtml = outcomes.map(o => {
-        const action = String(o.action || "").toUpperCase();
-        let cls = "is-unchanged";
-        if (action.includes("INSERT")) cls = "is-insert";
-        else if (action.includes("UPDATE") || action.includes("MERGE")) cls = "is-update";
-        else if (action.includes("DELETE")) cls = "is-delete";
-        else if (action.includes("UNMATCH")) cls = "is-unmatched";
-        else if (action.includes("REJECT") || action.includes("ERROR")) cls = "is-error";
-        const valuesStr = o.mappedValues ? JSON.stringify(o.mappedValues) : (o.inputRow ? JSON.stringify(o.inputRow) : "");
-        return `
-            <tr>
-                <td>${escapeHtml(String(o.rowIndex ?? ""))}</td>
-                <td><span class="update-action-badge ${cls}">${escapeHtml(action)}</span></td>
-                <td><code>${escapeHtml(o.primaryKey || "—")}</code></td>
-                <td><code>${escapeHtml(valuesStr)}</code></td>
-                <td>${escapeHtml(o.message || "")}${o.rejectedColumn ? ` <span class="ds-badge ro">${escapeHtml(o.rejectedColumn)}</span>` : ""}</td>
-            </tr>
-        `;
-    }).join("");
-
-    const tableHtml = outcomes.length > 0
-        ? `
-            <div class="update-result-table-wrap">
-                <table class="migrator-col-table">
-                    <thead>
-                        <tr><th>#</th><th>Action</th><th>Key</th><th>Values</th><th>Message</th></tr>
-                    </thead>
-                    <tbody>${rowsHtml}</tbody>
-                </table>
-            </div>
-            ${result.outcomesTruncated ? `<div class="form-hint">Showing first ${outcomes.length} row outcome(s).</div>` : ""}
-        `
-        : `<div class="form-hint">No row outcomes produced.</div>`;
+    const tableHtml = renderUpdateOutcomesGridHtml(result);
+    const formattedJson = JSON.stringify(result, null, 2);
 
     const matchedInfo = [
         (result.matchedColumns || []).length > 0 ? `Matched columns: ${result.matchedColumns.join(", ")}` : "",
@@ -561,15 +530,54 @@ export function renderUpdateExecutionResult(result, targetEl = els.updateResultS
 
     targetEl.innerHTML = `
         <div class="subpanel">
-            <div class="nav-section-header">
+            <div class="nav-section-header update-result-header">
                 <span class="ds-section-label">${escapeHtml(title)}</span>
-                <span class="form-hint">${escapeHtml(matchedInfo)}</span>
+                <div class="update-result-controls">
+                    <span class="form-hint">${escapeHtml(matchedInfo)}</span>
+                    <div class="mode-toggle" role="group" aria-label="Result view mode">
+                        <button type="button" class="mode-btn active" data-update-result-mode="grid" aria-pressed="true">Grid</button>
+                        <button type="button" class="mode-btn" data-update-result-mode="json" aria-pressed="false">JSON</button>
+                    </div>
+                    <button type="button" class="btn-mini" data-update-result-copy>Copy JSON</button>
+                </div>
             </div>
             <div class="update-metrics-grid">${metricsHtml}</div>
             ${warningsHtml}
-            ${tableHtml}
+            <div class="update-result-grid-pane" data-update-result-pane="grid">${tableHtml}</div>
+            <pre class="update-result-json-pre hidden" data-update-result-pane="json">${escapeHtml(formattedJson)}</pre>
         </div>
     `;
+
+    const modeButtons = targetEl.querySelectorAll("[data-update-result-mode]");
+    const gridPane = targetEl.querySelector('[data-update-result-pane="grid"]');
+    const jsonPane = targetEl.querySelector('[data-update-result-pane="json"]');
+    for (const btn of modeButtons) {
+        btn.addEventListener("click", () => {
+            const mode = btn.dataset.updateResultMode;
+            for (const b of modeButtons) {
+                const isActive = b.dataset.updateResultMode === mode;
+                b.classList.toggle("active", isActive);
+                b.setAttribute("aria-pressed", isActive ? "true" : "false");
+            }
+            gridPane?.classList.toggle("hidden", mode !== "grid");
+            jsonPane?.classList.toggle("hidden", mode !== "json");
+        });
+    }
+
+    const copyBtn = targetEl.querySelector("[data-update-result-copy]");
+    if (copyBtn) {
+        copyBtn.addEventListener("click", async () => {
+            const copied = await copyText(formattedJson);
+            if (!copied) return;
+            const prev = copyBtn.textContent;
+            copyBtn.textContent = "Copied";
+            window.setTimeout(() => {
+                if (copyBtn.isConnected) {
+                    copyBtn.textContent = prev;
+                }
+            }, 1500);
+        });
+    }
 }
 
 function renderUpdateParamsBar(updateSummary) {

@@ -537,10 +537,6 @@ All executable datasheet code (hooks, `endpoints.json`, endpoint handlers, progr
 | **MCP Server** | `McpServerService`, `McpHttpTransport`, `McpStdioTransport`, `McpToolRegistry` | Transport-agnostic JSON-RPC 2.0 over HTTP/SSE/stdio; 50 tools across 9 `McpToolModule`s, `McpResourceProvider`, and `McpPromptProvider`. |
 | **Modular Web Frontend** | `webroot/{shared,app,forms}/*`, `theme-init.js`, `txt-editor-tools.js` | Native ES modules, bundled CodeMirror (`datasheet/tools/codemirror-bundle/`), Light/Dark theming, and inline workspace panels. |
 
-## Future Roadmap
-
-- **Live Multi-User Presence & Optimistic Concurrency:** Cell-level presence cursors and optimistic conflict detection for collaborative editing across hook-guarded relational tables.
-
 ## License
 
 Licensed under the [Apache License, Version 2.0](LICENSE).

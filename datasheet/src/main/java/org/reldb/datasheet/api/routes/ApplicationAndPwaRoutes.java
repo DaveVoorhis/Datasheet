@@ -410,7 +410,18 @@ public class ApplicationAndPwaRoutes implements RouteModule {
                     && ("open".equalsIgnoreCase(segs[3]) || "close".equalsIgnoreCase(segs[3]));
             case "iam" -> segs.length == 4 && isGet
                     && ("status".equalsIgnoreCase(segs[3]) || "whoami".equalsIgnoreCase(segs[3]));
-            case "stream" -> segs.length == 4 && isGet && "events".equalsIgnoreCase(segs[3]);
+            case "stream" -> {
+                if (segs.length != 4) {
+                    yield false;
+                }
+                if ("events".equalsIgnoreCase(segs[3])) {
+                    yield isGet;
+                }
+                if ("editing".equalsIgnoreCase(segs[3])) {
+                    yield isGet || (!ro && isPost);
+                }
+                yield false;
+            }
             case "ws" -> segs.length == 4 && isGet && "grid".equalsIgnoreCase(segs[3]);
             case "applications" -> {
                 if (segs.length == 4 && isGet && "standalone".equalsIgnoreCase(segs[3])) {

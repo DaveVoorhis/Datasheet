@@ -3,6 +3,7 @@ import {
     formatDisplayValue
 } from "../form-expr.js";
 import { extractTabularResponseRows } from "../shared/endpoint-form-utils.js";
+import { buildEditingMapFromPayload, formatEditorsSummary } from "../shared/row-editing-utils.js";
 import { renderUpdateOutcomesGridHtml } from "../shared/update-result-renderer.js";
 import {
     setElementClass,
@@ -260,6 +261,10 @@ export class FormRuntime {
         this.ctrl.runtimeState.isNewRecord = false;
         this.ctrl.runtimeState.fieldErrors = {};
         this.ctrl.runtimeState.isDirty = false;
+        this.ctrl.runtimeState.rowEtags = new Map();
+        this.ctrl.runtimeState.currentRowEtag = null;
+        this.ctrl.runtimeState.staleRecordEvent = null;
+        this.ctrl.runtimeState.remoteRowEditors = new Map();
         this.ctrl.runtimeState.subformData = {};
         this.ctrl.runtimeState.lookupCache = {};
         this.ctrl.runtimeState.actionOutput = null;
@@ -499,10 +504,85 @@ export class FormRuntime {
             this.ctrl.runtimeState.allRows = append
                 ? [...this.ctrl.runtimeState.allRows, ...rowsRes.data.rows]
                 : rowsRes.data.rows;
+            this.registerRuntimeRowEtags(rowsRes.data.rows, rowsRes.data.rowEtags, append);
+            this.ctrl.runtimeState.staleRecordEvent = null;
             this.ctrl.runtimeState.pageInfo = rowsRes.data.pageInfo || null;
             this.applyRuntimeFiltersAndSort();
+            if (!append) {
+                void this.refreshFormEditingSnapshot(form);
+            }
         } else if (!rowsRes.ok) {
             this.ctrl.actions.setRuntimeStatus("error", rowsRes.data?.error || this.ctrl.deps.formatApiErrorMessage(rowsRes.data, rowsRes.status));
+        }
+    }
+
+    registerRuntimeRowEtags(rows, rowEtags, append = false) {
+        if (!append || !(this.ctrl.runtimeState.rowEtags instanceof Map)) {
+            this.ctrl.runtimeState.rowEtags = new Map();
+        }
+        if (!Array.isArray(rows) || !Array.isArray(rowEtags)) return;
+        const pkCol = this.ctrl.runtimeState.schema?.primaryKeyColumns?.[0] || null;
+        if (!pkCol) return;
+        for (let i = 0; i < rows.length; i++) {
+            const etag = rowEtags[i];
+            const pk = rows[i]?.[pkCol];
+            if (etag && pk != null) {
+                this.ctrl.runtimeState.rowEtags.set(String(pk), String(etag));
+            }
+        }
+    }
+
+    async refreshFormEditingSnapshot(form = this.ctrl.runtimeState.form) {
+        const fetchSnap = this.ctrl.deps.fetchTableEditingSnapshot;
+        if (typeof fetchSnap !== "function" || !form?.datasourceId || !form?.tableName) {
+            this.ctrl.runtimeState.remoteRowEditors = new Map();
+            this.updateConcurrencyPills();
+            return;
+        }
+        const snap = await fetchSnap(form.datasourceId, form.tableName);
+        if (this.ctrl.runtimeState.form !== form) return;
+        const selfId = typeof this.ctrl.deps.getClientId === "function" ? this.ctrl.deps.getClientId() : "";
+        this.ctrl.runtimeState.remoteRowEditors = buildEditingMapFromPayload(snap?.editingRows, selfId);
+        this.updateConcurrencyPills();
+    }
+
+    updateConcurrencyPills() {
+        const form = this.ctrl.runtimeState.form;
+        const remotePill = document.getElementById("form-remote-editing-pill");
+        const stalePill = document.getElementById("form-stale-pill");
+        const pk = (!this.ctrl.runtimeState.isNewRecord && form)
+            ? this.ctrl.codeBehind.getCurrentRuntimePrimaryKey(form)
+            : null;
+
+        if (remotePill) {
+            const editorsMap = this.ctrl.runtimeState.remoteRowEditors instanceof Map
+                ? this.ctrl.runtimeState.remoteRowEditors
+                : new Map();
+            const selfId = typeof this.ctrl.deps.getClientId === "function" ? this.ctrl.deps.getClientId() : "";
+            const rowEditors = pk != null ? editorsMap.get(String(pk)) : null;
+            const summary = rowEditors ? formatEditorsSummary(rowEditors, selfId) : "";
+            if (summary) {
+                remotePill.textContent = `Editing: ${summary}`;
+                remotePill.title = `${summary} has unsaved edits on record ${pk}`;
+                remotePill.classList.remove("hidden");
+            } else {
+                remotePill.textContent = "";
+                remotePill.title = "";
+                remotePill.classList.add("hidden");
+            }
+        }
+
+        if (stalePill) {
+            const stale = this.ctrl.runtimeState.staleRecordEvent;
+            if (stale && this.ctrl.runtimeState.isDirty) {
+                stalePill.textContent = stale.eventType === "ROW_DELETED"
+                    ? "Deleted remotely"
+                    : "Updated remotely";
+                stalePill.classList.remove("hidden");
+            } else {
+                stalePill.textContent = "";
+                stalePill.classList.add("hidden");
+            }
         }
     }
 
@@ -572,9 +652,21 @@ export class FormRuntime {
         this.ctrl.runtimeState.baselineValues = isNew ? {} : cloneFormDef(nextValues);
         this.ctrl.runtimeState.lastCommittedValues = cloneFormDef(nextValues);
         this.ctrl.runtimeState.isDirty = Boolean(valuesOverride && isNew);
+        this.ctrl.runtimeState.staleRecordEvent = null;
+        if (isNew) {
+            this.ctrl.runtimeState.currentRowEtag = null;
+        } else {
+            const pkCol = this.ctrl.runtimeState.schema?.primaryKeyColumns?.[0] || null;
+            const pkVal = pkCol ? rows[this.ctrl.runtimeState.recordIndex]?.[pkCol] : null;
+            this.ctrl.runtimeState.currentRowEtag = (pkVal != null && this.ctrl.runtimeState.rowEtags instanceof Map)
+                ? (this.ctrl.runtimeState.rowEtags.get(String(pkVal)) || null)
+                : null;
+        }
         this.ctrl.runtimeState.fieldErrors = {};
         this.ctrl.runtimeState.subformData = {};
         this.ctrl.runtimeState.widgetStatePatches = {};
+        this.ctrl.syncLocalFormEditingState?.();
+        this.updateConcurrencyPills();
     }
 
     collectDefaultValues(form, { forNewRecord = false } = {}) {
@@ -1587,6 +1679,21 @@ export class FormRuntime {
         dirtyPill.className = `form-dirty-pill${this.ctrl.runtimeState.isDirty ? "" : " hidden"}`;
         dirtyPill.textContent = "Unsaved changes";
         navGroup.appendChild(dirtyPill);
+
+        const remoteEditingPill = document.createElement("span");
+        remoteEditingPill.id = "form-remote-editing-pill";
+        remoteEditingPill.className = "form-remote-editing-pill hidden";
+        remoteEditingPill.setAttribute("role", "status");
+        navGroup.appendChild(remoteEditingPill);
+
+        const stalePill = document.createElement("span");
+        stalePill.id = "form-stale-pill";
+        stalePill.className = "form-stale-pill hidden";
+        stalePill.setAttribute("role", "status");
+        stalePill.title = "This record changed on the server while you were editing";
+        navGroup.appendChild(stalePill);
+
+        queueMicrotask(() => this.updateConcurrencyPills());
 
         const actionsGroup = document.createElement("div");
         actionsGroup.className = "form-runtime-nav-group";

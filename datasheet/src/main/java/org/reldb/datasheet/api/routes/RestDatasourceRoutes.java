@@ -345,7 +345,7 @@ public class RestDatasourceRoutes implements RouteModule {
             s.iamService.requireTablePermission("rest:" + RestDatasourceCatalog.normalizeId(id), resource, "read");
             QueryResult result = s.restDataService.listRows(
                     id, resource, RouterSupport.collectQueryParams(ctx), limit, offset, cursor, sortBy, sortDir, filter, filterColumn);
-            JsonSupport.sendJson(ctx, 200, result);
+            JsonSupport.sendJson(ctx, 200, RouterSupport.withRowEtags(result));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {

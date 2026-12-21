@@ -72,6 +72,7 @@ import org.reldb.datasheet.resource.ExternalDsDataService;
 import org.reldb.datasheet.rest.RestDataService;
 import org.reldb.datasheet.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.stream.GridEventBus;
+import org.reldb.datasheet.stream.RowEditingRegistry;
 import org.reldb.datasheet.tx.TransactionCoordinator;
 import org.reldb.datasheet.tx.TxBranchManager;
 import org.reldb.datasheet.type.DatasheetTypeService;
@@ -208,6 +209,8 @@ public class CellEngineServer implements AutoCloseable {
     @Getter
     private final GridEventBus eventBus;
     @Getter
+    private final RowEditingRegistry rowEditingRegistry;
+    @Getter
     private final IamService iamService;
     @Getter
     private final FrontendSessionTracker frontendSessionTracker;
@@ -247,6 +250,7 @@ public class CellEngineServer implements AutoCloseable {
         try {
             this.frontendSessionTracker = new FrontendSessionTracker(vertx);
             this.eventBus = new GridEventBus(config.cellId());
+            this.rowEditingRegistry = new RowEditingRegistry(vertx, eventBus);
             this.iamService = new IamService(config);
             this.catalog = new DatasourceCatalog();
             this.restCatalog = new RestDatasourceCatalog();
@@ -360,6 +364,7 @@ public class CellEngineServer implements AutoCloseable {
             compositeExecutor.setLastLivePayloadListener(this.codeDebugService::recordLastLivePayload);
             this.mutationService.setEventBus(eventBus);
             this.mutationService.setTypeService(typeService);
+            this.mutationService.setRowEditingRegistry(rowEditingRegistry);
             this.updateCatalog = new UpdateCatalog();
             this.updateService = new UpdateService(
                     updateCatalog, derivedCatalog, providerRegistry,
@@ -430,6 +435,7 @@ public class CellEngineServer implements AutoCloseable {
             this.datasheetManager.setTypeService(typeService);
             this.datasheetManager.setCodeWorkspaceManager(codeWorkspaceManager);
             this.databaseMigratorService.setDatasheetManager(datasheetManager);
+            this.mutationService.setActiveDatasheetIdSupplier(datasheetManager::getActiveId);
             this.codeWorkspaceManager.setOnWorkspaceChanged(datasheetManager::persistActive);
             this.applicationPackageService = new ApplicationPackageService(
                     config, datasheetManager, applicationCatalog, applicationService, formService);
@@ -558,6 +564,7 @@ public class CellEngineServer implements AutoCloseable {
         cellRouter.setTypeService(typeService);
         cellRouter.setSqlSessionManager(sqlSessionManager);
         cellRouter.setFrontendTracker(frontendSessionTracker);
+        cellRouter.setRowEditingRegistry(rowEditingRegistry);
         cellRouter.setCodeWorkspaceManager(codeWorkspaceManager);
         cellRouter.setCodeDebugService(codeDebugService);
         cellRouter.setUpdateCatalog(updateCatalog);
@@ -574,9 +581,11 @@ public class CellEngineServer implements AutoCloseable {
             }
             // Start session tracking only after handoff so startup-page reloads cannot trigger shutdown.
             frontendSessionTracker.start();
+            rowEditingRegistry.start();
             earlyHost.handoffTo(fullRouter);
         } else {
             frontendSessionTracker.start();
+            rowEditingRegistry.start();
             CompletableFuture<HttpServer> started = new CompletableFuture<>();
             vertx.createHttpServer()
                     .requestHandler(fullRouter)
@@ -651,6 +660,11 @@ public class CellEngineServer implements AutoCloseable {
 
     @Override
     public void close() {
+        try {
+            rowEditingRegistry.close();
+        } catch (Throwable e) {
+            log.warn("Error closing row editing registry", e);
+        }
         try {
             frontendSessionTracker.close();
         } catch (Throwable e) {

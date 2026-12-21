@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 import org.reldb.datasheet.api.HttpEtagSupport;
 import org.reldb.datasheet.api.JsonSupport;
+import org.reldb.datasheet.api.PreconditionFailedException;
 import org.reldb.datasheet.api.RouterSupport;
 
 /**
@@ -795,14 +796,29 @@ public class FormRoutes implements RouteModule {
             String pk = RouterSupport.textOrNull(body, "primaryKey");
             String txId = RouterSupport.firstText(body, "transactionId", "txId");
             if (txId == null) txId = ctx.request().getHeader("X-Datasheet-Tx");
+            String ifMatch = ctx.request().getHeader("If-Match");
+            if (ifMatch == null || ifMatch.isBlank()) {
+                ifMatch = RouterSupport.firstText(body, "ifMatch", "expectedEtag");
+            }
+            Map<String, Object> expectedValues = body.has("expectedValues") && body.get("expectedValues").isObject()
+                    ? JsonSupport.MAPPER.convertValue(body.get("expectedValues"), new TypeReference<>() {})
+                    : Map.of();
+            boolean optimisticLock = body.path("optimisticLock").asBoolean(false);
             Map<String, Object> result = s.formViewWriteService.saveRecord(
-                    id, isNew, values, originalValues, pk, viewParams, subforms, txId);
+                    id, isNew, values, originalValues, pk, viewParams, subforms, txId,
+                    ifMatch, expectedValues, optimisticLock);
             int status = result.get("httpStatus") instanceof Number n ? n.intValue() : 200;
             if (status == 200 && s.formService.findForm(id)
                     .map(f -> DerivedDatasourceConfig.DATASOURCE_ID.equalsIgnoreCase(f.datasourceId())).orElse(false)) {
                 s.datasheetManager.persistActive();
             }
+            if (result.get("etag") instanceof String etag && !etag.isBlank()) {
+                ctx.response().putHeader("ETag", etag);
+            }
             JsonSupport.sendJson(ctx, status, result);
+        } catch (PreconditionFailedException pfe) {
+            HttpEtagSupport.sendPreconditionFailed(
+                    ctx, pfe.getStatusCode(), pfe.getCurrentEtag(), pfe.getMessage(), pfe.getDetails());
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (MissingViewParametersException e) {
@@ -841,14 +857,26 @@ public class FormRoutes implements RouteModule {
             String pk = RouterSupport.textOrNull(body, "primaryKey");
             String txId = RouterSupport.firstText(body, "transactionId", "txId");
             if (txId == null) txId = ctx.request().getHeader("X-Datasheet-Tx");
+            String ifMatch = ctx.request().getHeader("If-Match");
+            if (ifMatch == null || ifMatch.isBlank()) {
+                ifMatch = RouterSupport.firstText(body, "ifMatch", "expectedEtag");
+            }
+            Map<String, Object> expectedValues = body.has("expectedValues") && body.get("expectedValues").isObject()
+                    ? JsonSupport.MAPPER.convertValue(body.get("expectedValues"), new TypeReference<>() {})
+                    : Map.of();
+            boolean optimisticLock = body.path("optimisticLock").asBoolean(false);
             Map<String, Object> result = s.formViewWriteService.deleteRecord(
-                    id, values, originalValues, pk, viewParams, subforms, txId);
+                    id, values, originalValues, pk, viewParams, subforms, txId,
+                    ifMatch, expectedValues, optimisticLock);
             int status = result.get("httpStatus") instanceof Number n ? n.intValue() : 200;
             if (status == 200 && s.formService.findForm(id)
                     .map(f -> DerivedDatasourceConfig.DATASOURCE_ID.equalsIgnoreCase(f.datasourceId())).orElse(false)) {
                 s.datasheetManager.persistActive();
             }
             JsonSupport.sendJson(ctx, status, result);
+        } catch (PreconditionFailedException pfe) {
+            HttpEtagSupport.sendPreconditionFailed(
+                    ctx, pfe.getStatusCode(), pfe.getCurrentEtag(), pfe.getMessage(), pfe.getDetails());
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (MissingViewParametersException e) {

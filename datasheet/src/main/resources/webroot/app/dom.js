@@ -836,6 +836,7 @@ export const els = {
     connRetryBtn: document.getElementById("conn-retry-btn"),
     // Live Stream, IAM Auth & Polyglot Logic Modals
     streamStatusPill: document.getElementById("stream-status-pill"),
+    gridEditingPill: document.getElementById("grid-editing-pill"),
     authModal: document.getElementById("auth-modal"),
     authModalClose: document.getElementById("auth-modal-close"),
     authStatusSummary: document.getElementById("auth-status-summary"),

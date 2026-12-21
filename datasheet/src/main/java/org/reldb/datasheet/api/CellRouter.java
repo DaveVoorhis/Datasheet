@@ -63,6 +63,7 @@ import org.reldb.datasheet.resource.ExternalDsDataService;
 import org.reldb.datasheet.rest.RestDataService;
 import org.reldb.datasheet.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.stream.GridEventBus;
+import org.reldb.datasheet.stream.RowEditingRegistry;
 import org.reldb.datasheet.tx.TransactionCoordinator;
 import org.reldb.datasheet.type.DatasheetTypeService;
 import org.reldb.datasheet.update.UpdateCatalog;
@@ -161,6 +162,7 @@ public class CellRouter implements AutoCloseable {
     public void setTypeService(DatasheetTypeService v) { support.typeService = v; }
     public void setSqlSessionManager(SqlSessionManager v) { support.sqlSessionManager = v; }
     public void setFrontendTracker(FrontendSessionTracker v) { support.frontendTracker = v; }
+    public void setRowEditingRegistry(RowEditingRegistry v) { support.rowEditingRegistry = v; }
     public void setCodeWorkspaceManager(CodeWorkspaceManager v) { support.codeWorkspaceManager = v; }
     public void setCodeDebugService(CodeDebugService v) { support.codeDebugService = v; }
     public void setUpdateCatalog(UpdateCatalog v) { support.updateCatalog = v; }

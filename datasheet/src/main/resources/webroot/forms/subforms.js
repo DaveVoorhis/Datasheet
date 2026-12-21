@@ -241,6 +241,7 @@ export class FormSubforms {
 
         const childSchema = data.schema || null;
         const matchedRows = Array.isArray(data.rows) ? data.rows : [];
+        const matchedRowEtags = Array.isArray(data.rowEtags) ? data.rowEtags : [];
         const childColumnDefaults = data.childColumnDefaults || {};
         const resolvedViewParams = data.resolvedViewParams || {};
 
@@ -270,6 +271,7 @@ export class FormSubforms {
                 paths,
                 childSchema,
                 rows: matchedRows,
+                rowEtags: matchedRowEtags,
                 childColumnDefaults,
                 resolvedViewParams,
                 canWrite,
@@ -286,6 +288,7 @@ export class FormSubforms {
                 paths,
                 childSchema,
                 rows: matchedRows,
+                rowEtags: matchedRowEtags,
                 childColumnDefaults,
                 resolvedViewParams,
                 canWrite,
@@ -296,25 +299,36 @@ export class FormSubforms {
         }
     }
 
-    async saveSubformRow({ target, subDsId, subTable, paths, childSchema, pkCol, rowValues, originalValues, isNew, resolvedViewParams }) {
+    async saveSubformRow({ target, subDsId, subTable, paths, childSchema, pkCol, rowValues, originalValues, isNew, resolvedViewParams, rowEtag = null }) {
         const useFormWrite = isViewDatasource(subDsId)
             || (Array.isArray(target.writeTargets) && target.writeTargets.some(wt => wt && wt.enabled !== false))
             || this.ctrl.codeBehind.hasActiveCodeBehind(target);
 
         if (useFormWrite) {
+            const isSubView = isViewDatasource(subDsId);
             const pkVal = (!isNew && rowValues?.[pkCol] != null) ? String(rowValues[pkCol]) : null;
             const res = await this.ctrl.deps.apiJson(`/api/v1/forms/${encodeURIComponent(target.id)}/records/save`, {
                 method: "POST",
+                headers: (!isNew && !isSubView && rowEtag) ? { "If-Match": rowEtag } : {},
                 body: JSON.stringify({
                     isNewRecord: Boolean(isNew),
                     values: rowValues || {},
                     originalValues: originalValues || {},
                     primaryKey: pkVal,
-                    viewParams: resolvedViewParams || {}
+                    viewParams: resolvedViewParams || {},
+                    ...(!isNew && !isSubView && rowEtag ? { ifMatch: rowEtag } : {}),
+                    ...(!isNew && isSubView ? { optimisticLock: true } : {})
                 }),
                 actionLabel: `${isNew ? "Insert" : "Update"} ${subTable} row`,
                 isMutation: true
             });
+            if (res.status === 412) {
+                return {
+                    ok: false,
+                    conflict: true,
+                    error: `Conflict saving ${subTable}: this row was changed remotely. Reload to see the latest values.`
+                };
+            }
             if (!res.ok || res.data?.cancelled) {
                 return {
                     ok: false,
@@ -343,10 +357,18 @@ export class FormSubforms {
             }
             res = await this.ctrl.deps.apiJson(paths.rowUrl(pk), {
                 method: "PATCH",
+                headers: rowEtag ? { "If-Match": rowEtag } : {},
                 body: JSON.stringify(payload),
                 actionLabel: `Update ${subTable} row`,
                 isMutation: true
             });
+        }
+        if (res.status === 412) {
+            return {
+                ok: false,
+                conflict: true,
+                error: `Conflict saving ${subTable}: this row was changed remotely. Reload to see the latest values.`
+            };
         }
         if (!res.ok) {
             return { ok: false, error: res.data?.reason || this.ctrl.deps.formatApiErrorMessage(res.data, res.status) };
@@ -354,7 +376,7 @@ export class FormSubforms {
         return { ok: true };
     }
 
-    async deleteSubformRow({ target, subDsId, subTable, paths, pkCol, rowValues, originalValues, resolvedViewParams }) {
+    async deleteSubformRow({ target, subDsId, subTable, paths, pkCol, rowValues, originalValues, resolvedViewParams, rowEtag = null }) {
         const pk = rowValues?.[pkCol];
         if (pk == null) {
             return { ok: false, error: "Cannot delete subform row without primary key." };
@@ -370,17 +392,28 @@ export class FormSubforms {
 
         let res;
         if (useFormWrite) {
+            const isSubView = isViewDatasource(subDsId);
             res = await this.ctrl.deps.apiJson(`/api/v1/forms/${encodeURIComponent(target.id)}/records/delete`, {
                 method: "POST",
+                headers: (!isSubView && rowEtag) ? { "If-Match": rowEtag } : {},
                 body: JSON.stringify({
                     values: rowValues || {},
                     originalValues: originalValues || {},
                     primaryKey: String(pk),
-                    viewParams: resolvedViewParams || {}
+                    viewParams: resolvedViewParams || {},
+                    ...(!isSubView && rowEtag ? { ifMatch: rowEtag } : {}),
+                    ...(isSubView ? { optimisticLock: true } : {})
                 }),
                 actionLabel: `Delete ${subTable} row`,
                 isMutation: true
             });
+            if (res.status === 412) {
+                return {
+                    ok: false,
+                    conflict: true,
+                    error: `Conflict deleting ${subTable}: this row was changed remotely. Reload to see the latest values.`
+                };
+            }
             if (!res.ok || res.data?.cancelled) {
                 return {
                     ok: false,
@@ -395,9 +428,17 @@ export class FormSubforms {
         }
         res = await this.ctrl.deps.apiJson(paths.rowUrl(pk), {
             method: "DELETE",
+            headers: rowEtag ? { "If-Match": rowEtag } : {},
             actionLabel: `Delete ${subTable} row`,
             isMutation: true
         });
+        if (res.status === 412) {
+            return {
+                ok: false,
+                conflict: true,
+                error: `Conflict deleting ${subTable}: this row was changed remotely. Reload to see the latest values.`
+            };
+        }
         if (!res.ok) {
             return { ok: false, error: res.data?.reason || this.ctrl.deps.formatApiErrorMessage(res.data, res.status) };
         }
@@ -405,7 +446,7 @@ export class FormSubforms {
     }
 
     async renderTabularSubform(params) {
-        const { headerRight, body, target, subDsId, subTable, paths, childSchema, rows, childColumnDefaults, resolvedViewParams, canWrite, ctx, reloadSelf } = params;
+        const { headerRight, body, target, subDsId, subTable, paths, childSchema, rows, rowEtags = [], childColumnDefaults, resolvedViewParams, canWrite, ctx, reloadSelf } = params;
         headerRight.querySelectorAll(".form-subform-add-btn").forEach(b => b.remove());
 
         const mappedChildCols = new Set(Object.keys(childColumnDefaults || {}).map(c => String(c).toLowerCase()));
@@ -456,7 +497,7 @@ export class FormSubforms {
             }
         }
 
-        const localRows = rows.map(r => ({ data: { ...r }, originalData: { ...r }, isNew: false, dirty: false }));
+        const localRows = rows.map((r, i) => ({ data: { ...r }, originalData: { ...r }, etag: rowEtags[i] || null, isNew: false, dirty: false }));
         const pkCol = childSchema?.primaryKeyColumns?.[0] || "id";
 
         const renderTable = () => {
@@ -679,7 +720,7 @@ export class FormSubforms {
                             const res = await this.saveSubformRow({
                                 target, subDsId, subTable, paths, childSchema, pkCol,
                                 rowValues: entry.data, originalValues: entry.originalData,
-                                isNew: entry.isNew, resolvedViewParams
+                                isNew: entry.isNew, resolvedViewParams, rowEtag: entry.etag || null
                             });
                             if (!res.ok) {
                                 this.ctrl.actions.setRuntimeStatus("error", res.error);
@@ -709,7 +750,8 @@ export class FormSubforms {
                             }
                             const res = await this.deleteSubformRow({
                                 target, subDsId, subTable, paths, pkCol,
-                                rowValues: entry.data, originalValues: entry.originalData, resolvedViewParams
+                                rowValues: entry.data, originalValues: entry.originalData, resolvedViewParams,
+                                rowEtag: entry.etag || null
                             });
                             if (res.cancelled) return;
                             if (!res.ok) {
@@ -783,7 +825,7 @@ export class FormSubforms {
     }
 
     renderSingleCardSubform(params) {
-        const { headerRight, body, target, subDsId, subTable, paths, childSchema, rows, childColumnDefaults, resolvedViewParams, canWrite, nextVisited, ctx, reloadSelf } = params;
+        const { headerRight, body, target, subDsId, subTable, paths, childSchema, rows, rowEtags = [], childColumnDefaults, resolvedViewParams, canWrite, nextVisited, ctx, reloadSelf } = params;
         headerRight?.querySelectorAll(".form-subform-add-btn").forEach(b => b.remove());
         let idx = 0;
         let isNew = rows.length === 0;
@@ -862,7 +904,8 @@ export class FormSubforms {
                     void (async () => {
                         const res = await this.saveSubformRow({
                             target, subDsId, subTable, paths, childSchema, pkCol,
-                            rowValues: childValues, originalValues, isNew, resolvedViewParams
+                            rowValues: childValues, originalValues, isNew, resolvedViewParams,
+                            rowEtag: isNew ? null : (rowEtags[idx] || null)
                         });
                         if (!res.ok) {
                             this.ctrl.actions.setRuntimeStatus("error", res.error);
@@ -882,7 +925,8 @@ export class FormSubforms {
                     void (async () => {
                         const res = await this.deleteSubformRow({
                             target, subDsId, subTable, paths, pkCol,
-                            rowValues: childValues, originalValues, resolvedViewParams
+                            rowValues: childValues, originalValues, resolvedViewParams,
+                            rowEtag: isNew ? null : (rowEtags[idx] || null)
                         });
                         if (res.cancelled) return;
                         if (!res.ok) {

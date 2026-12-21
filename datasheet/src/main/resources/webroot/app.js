@@ -21,6 +21,7 @@ import {
 import { apiJson } from "./app/api.js";
 import {
     dismissConnectionModal,
+    getFrontendClientId,
     markConnectionRestored,
     notifyFrontendOpened,
     openConnectionModal,
@@ -33,6 +34,13 @@ import {
     updateCellBadgeConnectionState,
     wireConnectionEvents
 } from "./app/connection.js";
+import {
+    fetchTableEditingSnapshot,
+    handleRowEditingEvent,
+    refreshActiveGridEditingSnapshot,
+    sendExternalEditingState,
+    syncLocalGridEditingState
+} from "./app/row-editing.js";
 import {
     getDirtyPendingInserts,
     isFullyLoadedLocally,
@@ -247,7 +255,10 @@ function initControllers() {
         populateGroupDatalist: (el, items) => populateGroupDatalist(el, items),
         openCodeWorkbench: (opts) => openCodeWorkbench(opts),
         openCodeBufferInWorkbench: (opts) => openCodeBufferInWorkbench(opts),
-        getTextPopupIconSvg: () => TEXT_POPUP_ICON_SVG
+        getTextPopupIconSvg: () => TEXT_POPUP_ICON_SVG,
+        getClientId: () => getFrontendClientId(),
+        reportRowEditing: (dsId, tbl, rowKeys, surface = "form") => sendExternalEditingState(dsId, tbl, rowKeys, surface),
+        fetchTableEditingSnapshot: (dsId, tbl) => fetchTableEditingSnapshot(dsId, tbl)
     });
 
     const txtEditor = new TxtEditorController({
@@ -993,6 +1004,7 @@ registerActions({
     connectLiveStream,
     getDirtyPendingInserts,
     handleCodeStreamEvent,
+    handleRowEditingEvent,
     highlightActiveNav,
     loadCellInfo,
     markConnectionRestored,
@@ -1040,6 +1052,7 @@ registerActions({
     openTextCellModal,
     openUpdateView,
     refreshActiveErdView,
+    refreshActiveGridEditingSnapshot,
     refreshDerivedDatasource,
     reloadActiveViewRows,
     renderAppDetailView,
@@ -1052,7 +1065,9 @@ registerActions({
     reportConnectionFailure,
     retryConnection,
     saveTxtEditorContent,
+    sendExternalEditingState,
     syncErdDbSelectFromCellInfo,
+    syncLocalGridEditingState,
     syncLocationBar,
     syncMigratorUiFromCellInfo,
     syncSqlSessionUiFromCellInfo,

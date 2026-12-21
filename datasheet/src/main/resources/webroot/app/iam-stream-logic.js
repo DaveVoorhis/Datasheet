@@ -130,6 +130,30 @@ export function cancelPendingStreamRefresh() {
     }
 }
 
+function showStaleRowBanner(pkKey, deleted) {
+    if (!els.banner) return;
+    els.banner.className = "banner warn banner-with-action";
+    els.banner.innerHTML = "";
+    const msg = document.createElement("span");
+    msg.textContent = deleted
+        ? `Row ${pkKey} was deleted remotely while you have unsaved edits. Commit to resolve or discard and reload.`
+        : `Row ${pkKey} was updated remotely while you have unsaved edits. Commit to resolve or reload.`;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn-mini banner-action-btn";
+    btn.textContent = "Reload";
+    btn.addEventListener("click", () => {
+        if (!window.confirm("Discard your unsaved edits and reload the latest rows from the server?")) {
+            return;
+        }
+        state.dirtyEdits.clear();
+        state.staleRows.clear();
+        appActions.updateCommitButton?.();
+        void reloadActiveViewRows({ preserveSchema: true, preserveScroll: true });
+    });
+    els.banner.append(msg, btn);
+}
+
 export async function runWithRenameLiveGuard(task) {
     cancelPendingStreamRefresh();
     state.renameInFlight = true;
@@ -143,21 +167,28 @@ export async function runWithRenameLiveGuard(task) {
 
 export function handleIncomingStreamEvent(evt) {
     if (!evt || typeof evt !== "object") return;
-    if (evt.eventType === "PONG" || evt.type === "pong") {
+    const eventType = String(evt.eventType || evt.type || "").toUpperCase();
+    if (eventType === "PONG") {
         onHeartbeatPong();
         return;
     }
-    if (evt.eventType === "CONNECTED" || evt.eventType === "SUBSCRIBED" || evt.type === "subscribed") {
+    if (eventType === "CONNECTED" || eventType === "SUBSCRIBED") {
+        return;
+    }
+    if (eventType === "ROW_EDITING") {
+        appActions.handleRowEditingEvent?.(evt);
         return;
     }
     state.streamEventCount += 1;
     updateStreamPill();
 
     if (connectionState.disconnected || state.unloading || state.renameInFlight) return;
-    const eventType = String(evt.eventType || "");
     if (eventType === "CODE_RELOADED" || eventType === "CODE_BUILD_ERROR" || eventType === "CODE_FILE_CHANGED") {
         appActions.handleCodeStreamEvent?.(evt);
         return;
+    }
+    if (eventType === "ROW_UPDATED" || eventType === "ROW_DELETED") {
+        controllers.formsController?.handleRemoteRowEvent?.(evt);
     }
     if (eventType === "DATASOURCE_RENAMED") {
         if (state.streamRefreshTimer !== null) {
@@ -210,6 +241,34 @@ export function handleIncomingStreamEvent(evt) {
         isSchemaEvent;
 
     if (!shouldRefreshGrid && !shouldRefreshMeta) return;
+    if ((eventType === "ROW_UPDATED" || eventType === "ROW_DELETED") && matchesActiveDs && state.dirtyEdits.size > 0 && evt.rowKey != null) {
+        const activeTbl = state.activeView?.meta?.name || state.activeView?.table || state.activeView?.id;
+        const matchesTable = !evt.tableName || !activeTbl
+            || String(evt.tableName).toLowerCase() === String(activeTbl).toLowerCase();
+        if (matchesTable) {
+            const pkKey = String(evt.rowKey);
+            let touchesDirty = false;
+            for (const edit of state.dirtyEdits.values()) {
+                if (edit && String(edit.pk) === pkKey) {
+                    touchesDirty = true;
+                    break;
+                }
+            }
+            if (touchesDirty) {
+                state.staleRows.set(pkKey, {
+                    eventType,
+                    serverRow: evt.row || null,
+                    detectedAt: Date.now()
+                });
+                const tr = els.gridBody?.querySelector(`tr[data-pk-key="${CSS.escape(pkKey)}"]`);
+                if (tr) {
+                    tr.classList.add("row-stale");
+                    tr.querySelectorAll("td.dirty").forEach(td => td.classList.add("cell-stale"));
+                }
+                showStaleRowBanner(pkKey, eventType === "ROW_DELETED");
+            }
+        }
+    }
     if (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || state.activeLookupDropdown || isTxtEditorDirty() || controllers.formsController.isRuntimeDirty()) return;
 
     if (state.streamRefreshTimer !== null) {
@@ -266,6 +325,7 @@ export function connectSseFallback() {
     es.addEventListener("ROW_INSERTED", onMsg);
     es.addEventListener("ROW_UPDATED", onMsg);
     es.addEventListener("ROW_DELETED", onMsg);
+    es.addEventListener("ROW_EDITING", onMsg);
     es.addEventListener("TX_COMMITTED", onMsg);
     es.addEventListener("DERIVED_REFRESHED", onMsg);
     es.addEventListener("UPDATE_SAVED", onMsg);
@@ -342,6 +402,9 @@ export function connectLiveStream() {
             } catch {
                 // ignore
             }
+            appActions.syncLocalGridEditingState?.({ force: true });
+            void appActions.refreshActiveGridEditingSnapshot?.();
+            controllers.formsController?.syncLocalFormEditingState?.({ force: true });
         };
         ws.onmessage = (e) => {
             if (typeof e.data !== "string") return;

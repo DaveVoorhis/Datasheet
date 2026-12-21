@@ -100,6 +100,21 @@ public final class HttpEtagSupport {
         }
     }
 
+    public static String strongEtagForRow(Map<String, Object> row) {
+        return row == null ? null : strongEtagForJson(row);
+    }
+
+    public static List<String> strongRowEtags(List<Map<String, Object>> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return List.of();
+        }
+        List<String> etags = new ArrayList<>(rows.size());
+        for (Map<String, Object> row : rows) {
+            etags.add(strongEtagForRow(row));
+        }
+        return etags;
+    }
+
     public static String suffixStrongEtag(String etag, String suffix) {
         if (etag == null || etag.isBlank() || suffix == null || suffix.isEmpty()) {
             return etag;
@@ -206,10 +221,6 @@ public final class HttpEtagSupport {
             return false;
         }
         return !parseHeaderTokens(ctx.request().headers().getAll("If-Match")).isEmpty();
-    }
-
-    public static boolean hasIfMatch(Map<String, String> headers) {
-        return !parseHeaderTokens(headerValuesIgnoreCase(headers, "If-Match")).isEmpty();
     }
 
     public static boolean hasIfMatch(Collection<String> headerValues) {

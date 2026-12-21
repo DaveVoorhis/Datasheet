@@ -13,6 +13,9 @@ import org.reldb.datasheet.sdk.QueryResult;
 import org.reldb.datasheet.sdk.TableMetadata;
 
 import java.math.BigDecimal;
+import java.sql.Array;
+import java.sql.Blob;
+import java.sql.Clob;
 import java.sql.Connection;
 import java.sql.Date;
 import java.sql.PreparedStatement;
@@ -20,6 +23,7 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Struct;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -27,11 +31,13 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -459,6 +465,16 @@ public class JdbcDataService {
             Map<String, Object> pkValues,
             Map<String, Object> updates,
             String txId) throws SQLException {
+        return updateRowByPrimaryKeyMapIfMatches(datasourceId, tableName, pkValues, updates, null, txId);
+    }
+
+    public int updateRowByPrimaryKeyMapIfMatches(
+            String datasourceId,
+            String tableName,
+            Map<String, Object> pkValues,
+            Map<String, Object> updates,
+            Map<String, Object> expectedSnapshot,
+            String txId) throws SQLException {
         if (catalog.getConfig(datasourceId).readOnly()) {
             throw new SecurityException("Datasource '" + datasourceId + "' is read-only");
         }
@@ -477,6 +493,13 @@ public class JdbcDataService {
         }
         List<String> whereParts = new ArrayList<>();
         buildPrimaryKeyWhereClause(meta, pkValues, mysql, whereParts, params);
+        if (expectedSnapshot != null && !expectedSnapshot.isEmpty()) {
+            Set<String> pkColsLower = new HashSet<>();
+            for (String pkCol : meta.primaryKeyColumns()) {
+                pkColsLower.add(pkCol.toLowerCase(Locale.ROOT));
+            }
+            appendSnapshotWherePredicates(meta, pkColsLower, expectedSnapshot, mysql, whereParts, params);
+        }
 
         String sql = "UPDATE " + quoteId(meta.tableName(), mysql)
                 + " SET " + String.join(", ", assignments)
@@ -499,6 +522,15 @@ public class JdbcDataService {
             String tableName,
             Map<String, Object> pkValues,
             String txId) throws SQLException {
+        return deleteRowByPrimaryKeyMapIfMatches(datasourceId, tableName, pkValues, null, txId);
+    }
+
+    public int deleteRowByPrimaryKeyMapIfMatches(
+            String datasourceId,
+            String tableName,
+            Map<String, Object> pkValues,
+            Map<String, Object> expectedSnapshot,
+            String txId) throws SQLException {
         if (catalog.getConfig(datasourceId).readOnly()) {
             throw new SecurityException("Datasource '" + datasourceId + "' is read-only");
         }
@@ -507,6 +539,13 @@ public class JdbcDataService {
         List<String> whereParts = new ArrayList<>();
         List<Object> params = new ArrayList<>();
         buildPrimaryKeyWhereClause(meta, pkValues, mysql, whereParts, params);
+        if (expectedSnapshot != null && !expectedSnapshot.isEmpty()) {
+            Set<String> pkColsLower = new HashSet<>();
+            for (String pkCol : meta.primaryKeyColumns()) {
+                pkColsLower.add(pkCol.toLowerCase(Locale.ROOT));
+            }
+            appendSnapshotWherePredicates(meta, pkColsLower, expectedSnapshot, mysql, whereParts, params);
+        }
 
         String sql = "DELETE FROM " + quoteId(meta.tableName(), mysql)
                 + " WHERE " + String.join(" AND ", whereParts);
@@ -646,6 +685,16 @@ public class JdbcDataService {
             String primaryKeyValue,
             Map<String, Object> updates,
             String txId) throws SQLException {
+        return updateRowIfMatches(datasourceId, tableName, primaryKeyValue, updates, null, txId);
+    }
+
+    public int updateRowIfMatches(
+            String datasourceId,
+            String tableName,
+            String primaryKeyValue,
+            Map<String, Object> updates,
+            Map<String, Object> expectedSnapshot,
+            String txId) throws SQLException {
         if (catalog.getConfig(datasourceId).readOnly()) {
             throw new SecurityException("Datasource '" + datasourceId + "' is read-only");
         }
@@ -664,11 +713,17 @@ public class JdbcDataService {
             assignments.add(quoteId(col.name(), mysql) + " = ?");
             params.add(coerceValue(col, entry.getValue()));
         }
+        List<String> whereParts = new ArrayList<>();
+        whereParts.add(quoteId(pkCol, mysql) + " = ?");
         params.add(coerceValue(meta.findColumn(pkCol).orElse(null), primaryKeyValue));
+        if (expectedSnapshot != null && !expectedSnapshot.isEmpty()) {
+            appendSnapshotWherePredicates(
+                    meta, Set.of(pkCol.toLowerCase(Locale.ROOT)), expectedSnapshot, mysql, whereParts, params);
+        }
 
         String sql = "UPDATE " + quoteId(meta.tableName(), mysql)
                 + " SET " + String.join(", ", assignments)
-                + " WHERE " + quoteId(pkCol, mysql) + " = ?";
+                + " WHERE " + String.join(" AND ", whereParts);
 
         boolean inTx = isTransactional(txId);
         Connection conn = acquireConnection(datasourceId, txId, true);
@@ -694,6 +749,15 @@ public class JdbcDataService {
             String tableName,
             String primaryKeyValue,
             String txId) throws SQLException {
+        return deleteRowIfMatches(datasourceId, tableName, primaryKeyValue, null, txId);
+    }
+
+    public int deleteRowIfMatches(
+            String datasourceId,
+            String tableName,
+            String primaryKeyValue,
+            Map<String, Object> expectedSnapshot,
+            String txId) throws SQLException {
         if (catalog.getConfig(datasourceId).readOnly()) {
             throw new SecurityException("Datasource '" + datasourceId + "' is read-only");
         }
@@ -702,17 +766,68 @@ public class JdbcDataService {
         Object typedPk = coerceValue(meta.findColumn(pkCol).orElse(null), primaryKeyValue);
 
         boolean mysql = isMysql(datasourceId);
+        List<String> whereParts = new ArrayList<>();
+        List<Object> params = new ArrayList<>();
+        whereParts.add(quoteId(pkCol, mysql) + " = ?");
+        params.add(typedPk);
+        if (expectedSnapshot != null && !expectedSnapshot.isEmpty()) {
+            appendSnapshotWherePredicates(
+                    meta, Set.of(pkCol.toLowerCase(Locale.ROOT)), expectedSnapshot, mysql, whereParts, params);
+        }
+
         String sql = "DELETE FROM " + quoteId(meta.tableName(), mysql)
-                + " WHERE " + quoteId(pkCol, mysql) + " = ?";
+                + " WHERE " + String.join(" AND ", whereParts);
         boolean inTx = isTransactional(txId);
         Connection conn = acquireConnection(datasourceId, txId, true);
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setObject(1, typedPk);
+            bindParameters(ps, params);
             return ps.executeUpdate();
         } finally {
             if (!inTx) {
                 conn.close();
             }
+        }
+    }
+
+    private static void appendSnapshotWherePredicates(
+            TableMetadata meta,
+            Set<String> skipColsLower,
+            Map<String, Object> expectedSnapshot,
+            boolean mysql,
+            List<String> whereParts,
+            List<Object> params) {
+        for (Map.Entry<String, Object> entry : expectedSnapshot.entrySet()) {
+            String key = entry.getKey();
+            if (key == null || key.isBlank()) {
+                continue;
+            }
+            ColumnMetadata col = meta.findColumn(key).orElse(null);
+            if (col == null) {
+                continue;
+            }
+            if (skipColsLower != null && skipColsLower.contains(col.name().toLowerCase(Locale.ROOT))) {
+                continue;
+            }
+            if (col.datasheetType() == DatasheetType.JSON) {
+                continue;
+            }
+            Object val = entry.getValue();
+            if (val == null) {
+                whereParts.add(quoteId(col.name(), mysql) + " IS NULL");
+                continue;
+            }
+            boolean skip = switch (val) {
+                case byte[] _, Blob _, Clob _, Array _, Struct _ -> true;
+                case Double d when d.isNaN() || d.isInfinite() -> true;
+                case Float f when f.isNaN() || f.isInfinite() -> true;
+                case String s when s.length() > 4096 -> true;
+                default -> false;
+            };
+            if (skip) {
+                continue;
+            }
+            whereParts.add(quoteId(col.name(), mysql) + " = ?");
+            params.add(val);
         }
     }
 

@@ -2,6 +2,8 @@ package org.reldb.datasheet.execution;
 
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
+import org.reldb.datasheet.api.HttpEtagSupport;
+import org.reldb.datasheet.api.PreconditionFailedException;
 import org.reldb.datasheet.catalog.JdbcDataService;
 import org.reldb.datasheet.peer.PeerCellClient;
 import org.reldb.datasheet.provider.DataProviderRegistry;
@@ -9,6 +11,7 @@ import org.reldb.datasheet.provider.GridDataProvider;
 import org.reldb.datasheet.resource.ExternalDsDataService;
 import org.reldb.datasheet.resource.RemoteRejectionException;
 import org.reldb.datasheet.stream.GridEventBus;
+import org.reldb.datasheet.stream.RowEditingRegistry;
 import org.reldb.datasheet.type.DatasheetTypeService;
 import org.reldb.datasheet.sdk.ActionResponse;
 import org.reldb.datasheet.sdk.CellContext;
@@ -17,13 +20,16 @@ import org.reldb.datasheet.sdk.DatasheetType;
 import org.reldb.datasheet.sdk.TableMetadata;
 import org.reldb.datasheet.sdk.TriggerEvent;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 /**
  * Single hook-enforced mutation gate shared across Grid UI REST calls,
@@ -68,6 +74,10 @@ public class GuardedMutationService {
     private volatile GridEventBus eventBus;
     @Setter
     private volatile DatasheetTypeService typeService;
+    @Setter
+    private volatile RowEditingRegistry rowEditingRegistry;
+    @Setter
+    private volatile Supplier<String> activeDatasheetIdSupplier;
 
     public CellContext createContext(String defaultDatasourceId, String txId) {
         LocalCellContext ctx = new LocalCellContext(
@@ -141,6 +151,18 @@ public class GuardedMutationService {
 
         try {
             Map<String, Object> inserted = provider.insertRow(datasourceId, tableName, effective, txId);
+            if ((txId == null || txId.isBlank()) && schema != null && schema.primaryKeyColumns().size() == 1) {
+                String pkCol = schema.primaryKeyColumns().getFirst();
+                Object pkVal = findCaseInsensitive(inserted, pkCol);
+                if (pkVal != null) {
+                    try {
+                        inserted = provider.findByPrimaryKey(datasourceId, tableName, String.valueOf(pkVal))
+                                .orElse(inserted);
+                    } catch (Exception ignored) {
+                        // Fall back to raw inserted map when read-back is unsupported by a provider
+                    }
+                }
+            }
             if (eventBus != null && (txId == null || txId.isBlank())) {
                 eventBus.publish("ROW_INSERTED", datasourceId, tableName, null, inserted, null);
             }
@@ -157,19 +179,41 @@ public class GuardedMutationService {
             Map<String, Object> updates,
             String methodOverride,
             String txId) throws Exception {
+        return updateRow(datasourceId, tableName, pk, updates, methodOverride, txId, RowPrecondition.NONE);
+    }
+
+    public MutationResult updateRow(
+            String datasourceId,
+            String tableName,
+            String pk,
+            Map<String, Object> updates,
+            String methodOverride,
+            String txId,
+            RowPrecondition precondition) throws Exception {
         if (updates == null || updates.isEmpty()) {
             throw new IllegalArgumentException("Update body must include at least one column update");
         }
+        RowPrecondition effPre = precondition == null ? RowPrecondition.NONE : precondition;
         GridDataProvider provider = providerRegistry.resolve(datasourceId);
         Optional<Map<String, Object>> existingOpt = provider.findByPrimaryKey(datasourceId, tableName, pk, txId);
         if (existingOpt.isEmpty()) {
+            if (!effPre.isEmpty()) {
+                throw new PreconditionFailedException(
+                        412,
+                        null,
+                        "Row '" + pk + "' no longer exists (deleted concurrently)",
+                        buildPreconditionDetails(datasourceId, tableName, pk, null, effPre.ifMatch(), true, List.of()));
+            }
             return MutationResult.notFound("Row not found for primary key: " + pk);
         }
 
         Map<String, Object> existingRow = existingOpt.get();
+        TableMetadata schema = safeInspectSchema(provider, datasourceId, tableName);
+        String currentEtag = HttpEtagSupport.strongEtagForRow(existingRow);
+        verifyPrecondition(effPre, datasourceId, tableName, pk, schema, existingRow, currentEtag);
+
         Map<String, Object> candidateUpdates = new LinkedHashMap<>(updates);
         if (typeService != null) {
-            TableMetadata schema = safeInspectSchema(provider, datasourceId, tableName);
             Map<String, Object> mergedContext = mergeRow(existingRow, candidateUpdates);
             DatasheetTypeService.ValidationOutcome typeOutcome =
                     typeService.validateAndNormalizeRow(schema, datasourceId, tableName, candidateUpdates, mergedContext);
@@ -180,8 +224,10 @@ public class GuardedMutationService {
         }
         Map<String, Object> approvedUpdates = new LinkedHashMap<>();
 
-        ActionResponse tableVerdict = runTableLevelHooks(
-                TriggerEvent.EventType.UPDATE, datasourceId, tableName, pk, existingRow, txId);
+        List<PluginHook> tableHooks = findTableLevelHooks(datasourceId, tableName);
+        boolean ranHooks = !tableHooks.isEmpty();
+        ActionResponse tableVerdict = executeHookList(
+                tableHooks, TriggerEvent.EventType.UPDATE, datasourceId, tableName, pk, null, null, null, existingRow, txId);
         if (tableVerdict.isRejected()) {
             return MutationResult.rejected(null, tableVerdict.getReason());
         }
@@ -190,18 +236,28 @@ public class GuardedMutationService {
             Object oldVal = findCaseInsensitive(existingRow, col);
             Object newVal = entry.getValue();
 
-            ActionResponse verdict = runColumnOnlyHooks(
-                    TriggerEvent.EventType.UPDATE, datasourceId, tableName, pk,
-                    col, oldVal, newVal, existingRow, txId);
+            List<PluginHook> colHooks = findColumnOnlyHooks(datasourceId, tableName, col);
+            if (!colHooks.isEmpty()) {
+                ranHooks = true;
+            }
+            ActionResponse verdict = executeHookList(
+                    colHooks, TriggerEvent.EventType.UPDATE, datasourceId, tableName, pk, col, oldVal, newVal, existingRow, txId);
             if (verdict.isRejected()) {
                 return MutationResult.rejected(col, verdict.getReason());
             }
             approvedUpdates.put(col, verdict.isModified() ? verdict.getModifiedValue() : newVal);
         }
 
+        boolean useCas = !effPre.isEmpty() || ranHooks;
         try {
-            int affected = provider.updateRow(datasourceId, tableName, pk, approvedUpdates, methodOverride, txId);
+            int affected = useCas
+                    ? provider.updateRowIfMatches(datasourceId, tableName, pk, approvedUpdates, existingRow, methodOverride, txId)
+                    : provider.updateRow(datasourceId, tableName, pk, approvedUpdates, methodOverride, txId);
             if (affected == 0) {
+                if (useCas) {
+                    throw buildConcurrentModificationException(
+                            provider, datasourceId, tableName, pk, schema, existingRow, effPre, txId);
+                }
                 return MutationResult.notFound("Row not found for primary key: " + pk);
             }
             Map<String, Object> updatedRow = (txId != null && !txId.isBlank())
@@ -228,26 +284,62 @@ public class GuardedMutationService {
             String tableName,
             String pk,
             String txId) throws Exception {
+        return deleteRow(datasourceId, tableName, pk, txId, RowPrecondition.NONE);
+    }
+
+    public MutationResult deleteRow(
+            String datasourceId,
+            String tableName,
+            String pk,
+            String txId,
+            RowPrecondition precondition) throws Exception {
+        RowPrecondition effPre = precondition == null ? RowPrecondition.NONE : precondition;
         GridDataProvider provider = providerRegistry.resolve(datasourceId);
         Optional<Map<String, Object>> existingOpt = provider.findByPrimaryKey(datasourceId, tableName, pk, txId);
         if (existingOpt.isEmpty()) {
+            if (!effPre.isEmpty()) {
+                throw new PreconditionFailedException(
+                        412,
+                        null,
+                        "Row '" + pk + "' no longer exists (deleted concurrently)",
+                        buildPreconditionDetails(datasourceId, tableName, pk, null, effPre.ifMatch(), true, List.of()));
+            }
             return MutationResult.notFound("Row not found for primary key: " + pk);
         }
-        ActionResponse verdict = runHooks(
-                TriggerEvent.EventType.DELETE, datasourceId, tableName, pk,
-                null, null, null, existingOpt.get(), txId);
+        Map<String, Object> existingRow = existingOpt.get();
+        TableMetadata schema = safeInspectSchema(provider, datasourceId, tableName);
+        String currentEtag = HttpEtagSupport.strongEtagForRow(existingRow);
+        verifyPrecondition(effPre, datasourceId, tableName, pk, schema, existingRow, currentEtag);
+
+        List<PluginHook> deleteHooks = findMatchingHooks(datasourceId, tableName, null);
+        boolean ranHooks = !deleteHooks.isEmpty();
+        ActionResponse verdict = executeHookList(
+                deleteHooks, TriggerEvent.EventType.DELETE, datasourceId, tableName, pk, null, null, null, existingRow, txId);
         if (verdict.isRejected()) {
             return MutationResult.rejected(null, verdict.getReason());
         }
+        boolean useCas = !effPre.isEmpty() || ranHooks;
         try {
-            int deleted = provider.deleteRow(datasourceId, tableName, pk, txId);
+            int deleted = useCas
+                    ? provider.deleteRowIfMatches(datasourceId, tableName, pk, existingRow, txId)
+                    : provider.deleteRow(datasourceId, tableName, pk, txId);
             if (deleted == 0) {
+                if (useCas) {
+                    throw buildConcurrentModificationException(
+                            provider, datasourceId, tableName, pk, schema, existingRow, effPre, txId);
+                }
                 return MutationResult.notFound("Row not found for primary key: " + pk);
             }
-            if (eventBus != null && (txId == null || txId.isBlank())) {
-                eventBus.publish("ROW_DELETED", datasourceId, tableName, pk, existingOpt.get(), null);
+            if (txId == null || txId.isBlank()) {
+                if (eventBus != null) {
+                    eventBus.publish("ROW_DELETED", datasourceId, tableName, pk, existingRow, null);
+                }
+                if (rowEditingRegistry != null) {
+                    String dsScope = activeDatasheetIdSupplier != null ? activeDatasheetIdSupplier.get() : null;
+                    rowEditingRegistry.clearRow(dsScope, datasourceId, tableName, pk);
+                }
             }
-            return MutationResult.approved(deleted, existingOpt.get());
+            return MutationResult.approved(deleted, existingRow);
         } catch (RemoteRejectionException ex) {
             return MutationResult.rejected(ex.getRejectedColumn(), ex.getReason());
         }
@@ -367,6 +459,18 @@ public class GuardedMutationService {
         return String.join("|", parts);
     }
 
+    private List<PluginHook> findTableLevelHooks(String datasourceId, String tableName) {
+        return findMatchingHooks(datasourceId, tableName, null).stream()
+                .filter(h -> h.columnName() == null || h.columnName().isBlank())
+                .toList();
+    }
+
+    private List<PluginHook> findColumnOnlyHooks(String datasourceId, String tableName, String columnName) {
+        return findMatchingHooks(datasourceId, tableName, columnName).stream()
+                .filter(h -> h.columnName() != null && !h.columnName().isBlank())
+                .toList();
+    }
+
     private ActionResponse runTableLevelHooks(
             TriggerEvent.EventType type,
             String datasourceId,
@@ -374,10 +478,9 @@ public class GuardedMutationService {
             String rowKey,
             Map<String, Object> row,
             String txId) {
-        List<PluginHook> tableHooks = findMatchingHooks(datasourceId, tableName, null).stream()
-                .filter(h -> h.columnName() == null || h.columnName().isBlank())
-                .toList();
-        return executeHookList(tableHooks, type, datasourceId, tableName, rowKey, null, null, null, row, txId);
+        return executeHookList(
+                findTableLevelHooks(datasourceId, tableName),
+                type, datasourceId, tableName, rowKey, null, null, null, row, txId);
     }
 
     private ActionResponse runColumnOnlyHooks(
@@ -390,10 +493,197 @@ public class GuardedMutationService {
             Object newValue,
             Map<String, Object> row,
             String txId) {
-        List<PluginHook> colHooks = findMatchingHooks(datasourceId, tableName, columnName).stream()
-                .filter(h -> h.columnName() != null && !h.columnName().isBlank())
-                .toList();
-        return executeHookList(colHooks, type, datasourceId, tableName, rowKey, columnName, oldValue, newValue, row, txId);
+        return executeHookList(
+                findColumnOnlyHooks(datasourceId, tableName, columnName),
+                type, datasourceId, tableName, rowKey, columnName, oldValue, newValue, row, txId);
+    }
+
+    private void verifyPrecondition(
+            RowPrecondition effPre,
+            String datasourceId,
+            String tableName,
+            String pk,
+            TableMetadata schema,
+            Map<String, Object> existingRow,
+            String currentEtag) {
+        if (effPre.hasIfMatch()) {
+            if (!HttpEtagSupport.matchesIfMatch(List.of(effPre.ifMatch()), currentEtag)) {
+                List<Map<String, Object>> conflicts = effPre.hasExpectedValues()
+                        ? computeColumnConflicts(schema, existingRow, effPre.expectedValues())
+                        : List.of();
+                throw new PreconditionFailedException(
+                        412,
+                        currentEtag,
+                        "Row '" + pk + "' was modified concurrently (If-Match ETag mismatch)",
+                        buildPreconditionDetails(datasourceId, tableName, pk, existingRow, effPre.ifMatch(), false, conflicts));
+            }
+        }
+        if (effPre.hasExpectedValues()) {
+            List<Map<String, Object>> conflicts = computeColumnConflicts(schema, existingRow, effPre.expectedValues());
+            if (!conflicts.isEmpty()) {
+                String colNames = String.join(", ", conflicts.stream()
+                        .map(c -> String.valueOf(c.get("column")))
+                        .toList());
+                throw new PreconditionFailedException(
+                        412,
+                        currentEtag,
+                        "Row '" + pk + "' changed concurrently on column(s): " + colNames,
+                        buildPreconditionDetails(datasourceId, tableName, pk, existingRow, effPre.ifMatch(), false, conflicts));
+            }
+        }
+    }
+
+    private PreconditionFailedException buildConcurrentModificationException(
+            GridDataProvider provider,
+            String datasourceId,
+            String tableName,
+            String pk,
+            TableMetadata schema,
+            Map<String, Object> existingRow,
+            RowPrecondition effPre,
+            String txId) throws Exception {
+        Optional<Map<String, Object>> latestOpt = provider.findByPrimaryKey(datasourceId, tableName, pk, txId);
+        if (latestOpt.isPresent()) {
+            Map<String, Object> latestRow = latestOpt.get();
+            String latestEtag = HttpEtagSupport.strongEtagForRow(latestRow);
+            List<Map<String, Object>> conflicts = computeColumnConflicts(schema, latestRow, existingRow);
+            return new PreconditionFailedException(
+                    412,
+                    latestEtag,
+                    "Concurrent modification detected while saving row '" + pk + "'",
+                    buildPreconditionDetails(datasourceId, tableName, pk, latestRow, effPre.ifMatch(), false, conflicts));
+        }
+        return new PreconditionFailedException(
+                412,
+                null,
+                "Row '" + pk + "' was deleted concurrently",
+                buildPreconditionDetails(datasourceId, tableName, pk, null, effPre.ifMatch(), true, List.of()));
+    }
+
+    private static Map<String, Object> buildPreconditionDetails(
+            String datasourceId,
+            String tableName,
+            String pk,
+            Map<String, Object> currentRow,
+            String expectedEtag,
+            boolean rowDeleted,
+            List<Map<String, Object>> conflicts) {
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("datasourceId", datasourceId);
+        details.put("tableName", tableName);
+        details.put("primaryKey", pk);
+        details.put("rowDeleted", rowDeleted);
+        if (expectedEtag != null && !expectedEtag.isBlank()) {
+            details.put("expectedEtag", expectedEtag);
+        }
+        if (currentRow != null) {
+            details.put("currentRow", currentRow);
+        }
+        if (conflicts != null && !conflicts.isEmpty()) {
+            details.put("conflicts", conflicts);
+        }
+        return details;
+    }
+
+    private static List<Map<String, Object>> computeColumnConflicts(
+            TableMetadata schema,
+            Map<String, Object> actualRow,
+            Map<String, Object> expectedValues) {
+        List<Map<String, Object>> conflicts = new ArrayList<>();
+        if (expectedValues == null || expectedValues.isEmpty()) {
+            return conflicts;
+        }
+        for (Map.Entry<String, Object> entry : expectedValues.entrySet()) {
+            String colName = entry.getKey();
+            if (colName == null || colName.isBlank()) {
+                continue;
+            }
+            ColumnMetadata col = schema == null ? null : schema.findColumn(colName).orElse(null);
+            Object expected = entry.getValue();
+            Object actual = findCaseInsensitive(actualRow, col != null ? col.name() : colName);
+            if (!valuesEquivalent(expected, actual, col)) {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("column", col != null ? col.name() : colName);
+                item.put("expected", expected);
+                item.put("actual", actual);
+                conflicts.add(item);
+            }
+        }
+        return conflicts;
+    }
+
+    private static boolean valuesEquivalent(Object expected, Object actual, ColumnMetadata col) {
+        if (expected == null || actual == null) {
+            return expected == null && actual == null;
+        }
+        if (expected.equals(actual)) {
+            return true;
+        }
+        if (isNumericLike(expected) && isNumericLike(actual)) {
+            BigDecimal bdA = toBigDecimalOrNull(expected);
+            BigDecimal bdB = toBigDecimalOrNull(actual);
+            if (bdA != null && bdB != null) {
+                return bdA.compareTo(bdB) == 0;
+            }
+        }
+        if ((col != null && col.datasheetType() == DatasheetType.BOOLEAN)
+                || expected instanceof Boolean || actual instanceof Boolean) {
+            Boolean bA = toBooleanOrNull(expected);
+            Boolean bB = toBooleanOrNull(actual);
+            if (bA != null && bB != null) {
+                return bA.equals(bB);
+            }
+        }
+        if (col != null && col.datasheetType() == DatasheetType.UUID) {
+            return String.valueOf(expected).trim().equalsIgnoreCase(String.valueOf(actual).trim());
+        }
+        return Objects.equals(String.valueOf(expected), String.valueOf(actual));
+    }
+
+    private static boolean isNumericLike(Object val) {
+        return val instanceof Number || val instanceof String;
+    }
+
+    private static BigDecimal toBigDecimalOrNull(Object val) {
+        if (val instanceof BigDecimal bd) {
+            return bd;
+        }
+        if (val instanceof Number n) {
+            double d = n.doubleValue();
+            if (Double.isNaN(d) || Double.isInfinite(d)) {
+                return null;
+            }
+            return new BigDecimal(n.toString());
+        }
+        if (val instanceof String s) {
+            String trimmed = s.trim();
+            if (trimmed.isEmpty()) {
+                return null;
+            }
+            try {
+                return new BigDecimal(trimmed);
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static Boolean toBooleanOrNull(Object val) {
+        if (val instanceof Boolean b) {
+            return b;
+        }
+        if (val instanceof Number n) {
+            if (n.intValue() == 1 && n.doubleValue() == 1.0) return Boolean.TRUE;
+            if (n.intValue() == 0 && n.doubleValue() == 0.0) return Boolean.FALSE;
+            return null;
+        }
+        if (val instanceof String s) {
+            String trimmed = s.trim().toLowerCase(Locale.ROOT);
+            if ("true".equals(trimmed) || "1".equals(trimmed)) return Boolean.TRUE;
+            if ("false".equals(trimmed) || "0".equals(trimmed)) return Boolean.FALSE;
+        }
+        return null;
     }
 
     public ActionResponse runHooks(

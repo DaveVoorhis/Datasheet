@@ -120,6 +120,11 @@
  * @property {Record<string, any>} values
  * @property {Record<string, any>} baselineValues
  * @property {boolean} isDirty
+ * @property {Map<string, string>} rowEtags
+ * @property {string|null} currentRowEtag
+ * @property {any} staleRecordEvent
+ * @property {Map<string, any[]>} remoteRowEditors
+ * @property {string} _lastReportedEditingSig
  * @property {Record<string, string>} fieldErrors
  * @property {boolean} showRecordList
  * @property {Record<string, any>} subformData
@@ -212,6 +217,9 @@
  * @property {(viewSummary: any, opts?: any) => void} openViewParamsModal
  * @property {(repo: string, path: string, content?: string) => Promise<any>} openGitFileEditorByPath
  * @property {() => string} getTextPopupIconSvg
+ * @property {() => string} [getClientId]
+ * @property {(dsId: string|null, tableName: string|null, rowKeys: string[], surface?: string) => void} [reportRowEditing]
+ * @property {(dsId: string, tableName: string) => Promise<any>} [fetchTableEditingSnapshot]
  */
 
 export {};

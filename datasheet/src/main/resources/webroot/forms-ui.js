@@ -1,4 +1,5 @@
 import { createBlankFormDraft, normalizeComparableValue } from "./forms/helpers.js";
+import { buildEditingMapFromPayload } from "./shared/row-editing-utils.js";
 import { FormRuntime } from "./forms/runtime.js";
 import { FormCodeBehind } from "./forms/code-behind.js";
 import { FormWidgets } from "./forms/widgets.js";
@@ -31,6 +32,11 @@ export class FormsController {
             values: {},
             baselineValues: {},
             isDirty: false,
+            rowEtags: new Map(),
+            currentRowEtag: null,
+            staleRecordEvent: null,
+            remoteRowEditors: new Map(),
+            _lastReportedEditingSig: "",
             fieldErrors: {},
             showRecordList: false,
             subformData: {},
@@ -150,6 +156,88 @@ export class FormsController {
         if (pill) {
             pill.classList.toggle("hidden", !dirty);
         }
+        this.syncLocalFormEditingState();
+    }
+
+    syncLocalFormEditingState({ force = false } = {}) {
+        const report = this.deps.reportRowEditing;
+        if (typeof report !== "function") return;
+        const form = this.runtimeState.form;
+        const dsId = form?.datasourceId ? String(form.datasourceId).trim() : "";
+        const tbl = form?.tableName ? String(form.tableName).trim() : "";
+        const pk = (!this.runtimeState.isNewRecord && this.runtimeState.isDirty)
+            ? this.codeBehind.getCurrentRuntimePrimaryKey(form)
+            : null;
+        const rowKeys = (dsId && tbl && pk != null && String(pk).trim() !== "")
+            ? [String(pk).trim()]
+            : [];
+        const sig = rowKeys.length > 0
+            ? `${dsId.toLowerCase()}::${tbl.toLowerCase()}::${rowKeys[0]}`
+            : "";
+        if (!force && sig === this.runtimeState._lastReportedEditingSig) {
+            return;
+        }
+        this.runtimeState._lastReportedEditingSig = sig;
+        if (rowKeys.length === 0) {
+            report(null, null, [], this.isAppMode() ? "app" : "form");
+        } else {
+            report(dsId, tbl, rowKeys, this.isAppMode() ? "app" : "form");
+        }
+    }
+
+    clearLocalFormEditingState() {
+        const report = this.deps.reportRowEditing;
+        if (typeof report !== "function") return;
+        if (this.runtimeState._lastReportedEditingSig !== "") {
+            this.runtimeState._lastReportedEditingSig = "";
+            report(null, null, [], this.isAppMode() ? "app" : "form");
+        }
+    }
+
+    handleRowEditingEvent(evt) {
+        if (!evt || typeof evt !== "object") return;
+        const form = this.runtimeState.form;
+        if (!form?.datasourceId || !form?.tableName) return;
+        if (!evt.datasourceId || !evt.tableName) return;
+        if (String(evt.datasourceId).toLowerCase() !== String(form.datasourceId).toLowerCase()
+                || String(evt.tableName).toLowerCase() !== String(form.tableName).toLowerCase()) {
+            return;
+        }
+        const selfId = typeof this.deps.getClientId === "function" ? this.deps.getClientId() : "";
+        this.runtimeState.remoteRowEditors = buildEditingMapFromPayload(evt.row?.editingRows, selfId);
+        this.runtime.updateConcurrencyPills();
+    }
+
+    handleRemoteRowEvent(evt) {
+        if (!evt || typeof evt !== "object") return;
+        const et = String(evt.eventType || "").toUpperCase();
+        if (et !== "ROW_UPDATED" && et !== "ROW_DELETED") return;
+        const form = this.runtimeState.form;
+        if (!form?.datasourceId || !form?.tableName || !this.runtimeState.isDirty || this.runtimeState.isNewRecord) {
+            return;
+        }
+        if (!evt.datasourceId || !evt.tableName) return;
+        if (String(evt.datasourceId).toLowerCase() !== String(form.datasourceId).toLowerCase()
+                || String(evt.tableName).toLowerCase() !== String(form.tableName).toLowerCase()) {
+            return;
+        }
+        const pk = this.codeBehind.getCurrentRuntimePrimaryKey(form);
+        if (pk == null || evt.rowKey == null || String(pk) !== String(evt.rowKey)) {
+            return;
+        }
+        this.runtimeState.staleRecordEvent = {
+            eventType: et,
+            rowKey: String(evt.rowKey),
+            row: evt.row || null,
+            detectedAt: Date.now()
+        };
+        this.runtime.updateConcurrencyPills();
+        this.actions.setRuntimeStatus(
+            "warn",
+            et === "ROW_DELETED"
+                ? `Record '${evt.rowKey}' was deleted remotely while you were editing. Save to resolve or click Reset.`
+                : `Record '${evt.rowKey}' was updated remotely while you were editing. Save to resolve conflict.`
+        );
     }
 
     async applyExternalGlobalFilter(filterText) {

@@ -69,10 +69,13 @@ public class HealthAndSessionRoutes implements RouteModule {
     }
 
     private void handleHeartbeat(RoutingContext ctx) {
-        if (s.frontendTracker != null) {
-            String clientId = ctx.queryParams().get("clientId");
-            if (clientId != null && !clientId.isBlank()) {
+        String clientId = ctx.queryParams().get("clientId");
+        if (clientId != null && !clientId.isBlank()) {
+            if (s.frontendTracker != null) {
                 s.frontendTracker.clientHeartbeat(clientId);
+            }
+            if (s.rowEditingRegistry != null) {
+                s.rowEditingRegistry.touchClient(clientId);
             }
         }
         ctx.response()
@@ -95,10 +98,13 @@ public class HealthAndSessionRoutes implements RouteModule {
     }
 
     private void handleFrontendClose(RoutingContext ctx) {
-        if (s.frontendTracker != null) {
-            String clientId = extractFrontendClientId(ctx);
-            if (clientId != null) {
+        String clientId = extractFrontendClientId(ctx);
+        if (clientId != null) {
+            if (s.frontendTracker != null) {
                 s.frontendTracker.clientClosed(clientId);
+            }
+            if (s.rowEditingRegistry != null) {
+                s.rowEditingRegistry.clearClient(clientId);
             }
         }
         ctx.response()

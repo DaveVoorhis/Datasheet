@@ -113,7 +113,29 @@ public class JdbcGridDataProvider implements GridDataProvider {
     }
 
     @Override
+    public int updateRowIfMatches(
+            String datasourceId,
+            String tableName,
+            String primaryKey,
+            Map<String, Object> updates,
+            Map<String, Object> expectedSnapshot,
+            String methodOverride,
+            String txId) throws Exception {
+        return dataService.updateRowIfMatches(datasourceId, tableName, primaryKey, updates, expectedSnapshot, txId);
+    }
+
+    @Override
     public int deleteRow(String datasourceId, String tableName, String primaryKey, String txId) throws Exception {
         return dataService.deleteRow(datasourceId, tableName, primaryKey, txId);
+    }
+
+    @Override
+    public int deleteRowIfMatches(
+            String datasourceId,
+            String tableName,
+            String primaryKey,
+            Map<String, Object> expectedSnapshot,
+            String txId) throws Exception {
+        return dataService.deleteRowIfMatches(datasourceId, tableName, primaryKey, expectedSnapshot, txId);
     }
 }

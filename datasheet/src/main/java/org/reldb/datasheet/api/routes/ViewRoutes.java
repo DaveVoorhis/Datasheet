@@ -340,6 +340,11 @@ public class ViewRoutes implements RouteModule {
             if (s.derivedCatalog.findEntry(id).map(e -> e.config().materialized()).orElse(false)) {
                 s.datasheetManager.persistActive();
             }
+            if (result.get("rows") instanceof List<?> rowsObj) {
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> rowMaps = (List<Map<String, Object>>) rowsObj;
+                result.put("rowEtags", HttpEtagSupport.strongRowEtags(rowMaps));
+            }
             JsonSupport.sendJson(ctx, 200, result);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
@@ -376,7 +381,7 @@ public class ViewRoutes implements RouteModule {
             QueryResult result = s.derivedDataService.listRows(
                     id, RouterSupport.extractViewParamValues(ctx), q.limit(), q.offset(), q.cursor(),
                     q.sortBy(), q.sortDir(), q.filter(), q.filterColumn(), q.includeTotal());
-            JsonSupport.sendJson(ctx, 200, result);
+            JsonSupport.sendJson(ctx, 200, RouterSupport.withRowEtags(result));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (MissingViewParametersException e) {

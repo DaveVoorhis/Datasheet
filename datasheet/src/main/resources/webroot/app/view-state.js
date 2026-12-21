@@ -396,11 +396,13 @@ export function ensureTrailingBlankRow() {
 
 export function resetPendingChanges() {
     state.dirtyEdits.clear();
+    state.staleRows.clear();
     state.pendingInserts = [];
     state.txtEditorOriginal = "";
     state.txtEditorMeta = null;
     controllers.txtEditor.clear();
     appActions.updateCommitButton();
+    appActions.syncLocalGridEditingState?.();
 }
 
 export function isServerPaginatedView() {

@@ -6,6 +6,7 @@ import org.reldb.datasheet.api.HttpEtagSupport;
 import org.reldb.datasheet.api.PreconditionFailedException;
 import org.reldb.datasheet.execution.GuardedMutationService;
 import org.reldb.datasheet.execution.LogicExecutor;
+import org.reldb.datasheet.execution.RowPrecondition;
 import org.reldb.datasheet.iam.IamService;
 import org.reldb.datasheet.provider.DataProviderRegistry;
 import org.reldb.datasheet.provider.GridDataProvider;
@@ -166,18 +167,11 @@ public class EndpointDispatcher {
                     if (pk == null) {
                         yield EndpointResponse.error(400, verb + " TABLE_RESOURCE requires a path parameter such as :id or :pk");
                     }
-                    if (HttpEtagSupport.hasIfMatch(request.getHeaders())) {
-                        String currentEtag = provider.findByPrimaryKey(canonicalDsId, table, pk)
-                                .map(HttpEtagSupport::strongEtagForJson)
-                                .orElse(null);
-                        if (!HttpEtagSupport.matchesIfMatch(request.getHeaders(), currentEtag)) {
-                            EndpointResponse failed = EndpointResponse.preconditionFailed(
-                                    "Precondition failed (If-Match mismatch) for row: " + pk);
-                            yield currentEtag != null ? failed.withEtag(currentEtag) : failed;
-                        }
-                    }
+                    RowPrecondition pre = RowPrecondition.ofIfMatch(
+                            HttpEtagSupport.firstHeaderIgnoreCase(request.getHeaders(), "If-Match"));
                     Map<String, Object> updates = request.bodyAsMap();
-                    var res = mutationService.updateRow(canonicalDsId, table, pk, updates, verb, request.getTransactionId());
+                    var res = mutationService.updateRow(
+                            canonicalDsId, table, pk, updates, verb, request.getTransactionId(), pre);
                     if (res.notFound()) {
                         yield EndpointResponse.error(404, res.rejectionReason());
                     }
@@ -188,24 +182,21 @@ public class EndpointDispatcher {
                     out.put("status", "APPROVED");
                     out.put("updated", res.affected());
                     out.put("row", res.row());
+                    String newEtag = HttpEtagSupport.strongEtagForRow(res.row());
+                    if (newEtag != null) {
+                        out.put("etag", newEtag);
+                    }
                     EndpointResponse ok = EndpointResponse.ok(out);
-                    yield res.row() != null ? ok.withEtag(HttpEtagSupport.strongEtagForJson(res.row())) : ok;
+                    yield newEtag != null ? ok.withEtag(newEtag) : ok;
                 }
                 case "DELETE" -> {
                     if (pk == null) {
                         yield EndpointResponse.error(400, "DELETE TABLE_RESOURCE requires a path parameter such as :id or :pk");
                     }
-                    if (HttpEtagSupport.hasIfMatch(request.getHeaders())) {
-                        String currentEtag = provider.findByPrimaryKey(canonicalDsId, table, pk)
-                                .map(HttpEtagSupport::strongEtagForJson)
-                                .orElse(null);
-                        if (!HttpEtagSupport.matchesIfMatch(request.getHeaders(), currentEtag)) {
-                            EndpointResponse failed = EndpointResponse.preconditionFailed(
-                                    "Precondition failed (If-Match mismatch) for row: " + pk);
-                            yield currentEtag != null ? failed.withEtag(currentEtag) : failed;
-                        }
-                    }
-                    var res = mutationService.deleteRow(canonicalDsId, table, pk, request.getTransactionId());
+                    RowPrecondition pre = RowPrecondition.ofIfMatch(
+                            HttpEtagSupport.firstHeaderIgnoreCase(request.getHeaders(), "If-Match"));
+                    var res = mutationService.deleteRow(
+                            canonicalDsId, table, pk, request.getTransactionId(), pre);
                     if (res.notFound()) {
                         yield EndpointResponse.error(404, res.rejectionReason());
                     }
@@ -223,6 +214,9 @@ public class EndpointDispatcher {
             body.put("code", "PRECONDITION_FAILED");
             if (pfe.getCurrentEtag() != null) {
                 body.put("currentEtag", pfe.getCurrentEtag());
+            }
+            if (pfe.getDetails() != null && !pfe.getDetails().isEmpty()) {
+                body.putAll(pfe.getDetails());
             }
             EndpointResponse resp = EndpointResponse.status(pfe.getStatusCode(), body);
             return pfe.getCurrentEtag() != null ? resp.withEtag(pfe.getCurrentEtag()) : resp;

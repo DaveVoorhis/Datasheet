@@ -159,7 +159,7 @@ public class ExposedAndExternalDsRoutes implements RouteModule {
             QueryResult result = s.exposedResourceService.listRows(
                     name, table, RouterSupport.collectQueryParams(ctx), q.limit(), q.offset(),
                     q.cursor(), q.sortBy(), q.sortDir(), q.filter(), q.filterColumn(), q.includeTotal());
-            JsonSupport.sendJson(ctx, 200, result);
+            JsonSupport.sendJson(ctx, 200, RouterSupport.withRowEtags(result));
         } catch (Exception e) {
             RouterSupport.sendResourceException(ctx, e, 500);
         }
@@ -170,12 +170,20 @@ public class ExposedAndExternalDsRoutes implements RouteModule {
         String table = ctx.pathParam("table");
         String pk = ctx.pathParam("pk");
         try {
-            Optional<Map<String, Object>> row = s.exposedResourceService.findByPrimaryKey(name, table, pk);
-            if (row.isEmpty()) {
+            Optional<Map<String, Object>> rowOpt = s.exposedResourceService.findByPrimaryKey(name, table, pk);
+            if (rowOpt.isEmpty()) {
                 JsonSupport.sendError(ctx, 404, "Row not found for primary key: " + pk);
                 return;
             }
-            JsonSupport.sendJsonWithEtag(ctx, 200, Map.of("row", row.get()), "no-cache");
+            Map<String, Object> row = rowOpt.get();
+            String etag = HttpEtagSupport.strongEtagForRow(row);
+            if (HttpEtagSupport.sendNotModifiedIfMatches(ctx, etag, "no-cache")) {
+                return;
+            }
+            ctx.response()
+                    .putHeader("ETag", etag)
+                    .putHeader("Cache-Control", "no-cache");
+            JsonSupport.sendJson(ctx, 200, Map.of("row", row, "etag", etag));
         } catch (Exception e) {
             RouterSupport.sendResourceException(ctx, e, 500);
         }
@@ -202,23 +210,7 @@ public class ExposedAndExternalDsRoutes implements RouteModule {
         String pk = ctx.pathParam("pk");
         String override = HttpMethod.PUT.equals(ctx.request().method()) ? "PUT" : null;
         resolveWritableResource(ctx, name, table)
-                .ifPresent(res -> {
-                    if (HttpEtagSupport.hasIfMatch(ctx)) {
-                        try {
-                            String currentEtag = s.exposedResourceService.findByPrimaryKey(name, table, pk)
-                                    .map(r -> HttpEtagSupport.strongEtagForJson(Map.of("row", r)))
-                                    .orElse(null);
-                            if (HttpEtagSupport.sendPreconditionFailedIfMismatch(ctx, currentEtag,
-                                    "resource '" + name + "/" + table + "/" + pk + "'")) {
-                                return;
-                            }
-                        } catch (Exception e) {
-                            RouterSupport.sendResourceException(ctx, e, 500);
-                            return;
-                        }
-                    }
-                    s.executeGuardedUpdate(ctx, res.datasourceId(), table, pk, override);
-                });
+                .ifPresent(res -> s.executeGuardedUpdate(ctx, res.datasourceId(), table, pk, override));
     }
 
     private void handleDeleteExposedResourceRow(RoutingContext ctx) {
@@ -226,23 +218,7 @@ public class ExposedAndExternalDsRoutes implements RouteModule {
         String table = ctx.pathParam("table");
         String pk = ctx.pathParam("pk");
         resolveWritableResource(ctx, name, table)
-                .ifPresent(res -> {
-                    if (HttpEtagSupport.hasIfMatch(ctx)) {
-                        try {
-                            String currentEtag = s.exposedResourceService.findByPrimaryKey(name, table, pk)
-                                    .map(r -> HttpEtagSupport.strongEtagForJson(Map.of("row", r)))
-                                    .orElse(null);
-                            if (HttpEtagSupport.sendPreconditionFailedIfMismatch(ctx, currentEtag,
-                                    "resource '" + name + "/" + table + "/" + pk + "'")) {
-                                return;
-                            }
-                        } catch (Exception e) {
-                            RouterSupport.sendResourceException(ctx, e, 500);
-                            return;
-                        }
-                    }
-                    s.executeGuardedDelete(ctx, res.datasourceId(), table, pk);
-                });
+                .ifPresent(res -> s.executeGuardedDelete(ctx, res.datasourceId(), table, pk));
     }
 
     private void handleQueryExposedResource(RoutingContext ctx) {
@@ -470,7 +446,7 @@ public class ExposedAndExternalDsRoutes implements RouteModule {
             QueryResult result = s.externalDsDataService.listRows(
                     id, table, RouterSupport.collectQueryParams(ctx), q.limit(), q.offset(),
                     q.cursor(), q.sortBy(), q.sortDir(), q.filter(), q.filterColumn(), q.includeTotal());
-            JsonSupport.sendJson(ctx, 200, result);
+            JsonSupport.sendJson(ctx, 200, RouterSupport.withRowEtags(result));
         } catch (Exception e) {
             if (!s.externalDsCatalog.contains(id) && s.rejectIfDatasourceRenamed(ctx, "DS", id)) {
                 return;

@@ -433,6 +433,13 @@ function handleIncomingAppStreamEvent(evt) {
     if (!evt || typeof evt !== "object") return;
     const et = String(evt.eventType || evt.type || "").toUpperCase();
     if (!et || et === "CONNECTED" || et === "SUBSCRIBED" || et === "PONG") return;
+    if (et === "ROW_EDITING") {
+        formsController.handleRowEditingEvent(evt);
+        return;
+    }
+    if (et === "ROW_UPDATED" || et === "ROW_DELETED") {
+        formsController.handleRemoteRowEvent(evt);
+    }
     if (et === "REPORT_SAVED" || et === "REPORT_RENAMED") {
         if (activeItem?.kind === "report") {
             void executeActiveReport();
@@ -497,7 +504,7 @@ function connectSseFallback() {
         } catch { /* ignore keepalive/non-json frames */ }
     };
     es.onmessage = onMsg;
-    for (const evtName of ["ROW_INSERTED", "ROW_UPDATED", "ROW_DELETED", "TX_COMMITTED", "DERIVED_REFRESHED", "UPDATE_EXECUTED", "DATASOURCE_RENAMED", "REPORT_SAVED", "REPORT_RENAMED", "APP_SAVED"]) {
+    for (const evtName of ["ROW_INSERTED", "ROW_UPDATED", "ROW_DELETED", "ROW_EDITING", "TX_COMMITTED", "DERIVED_REFRESHED", "UPDATE_EXECUTED", "DATASOURCE_RENAMED", "REPORT_SAVED", "REPORT_RENAMED", "APP_SAVED"]) {
         es.addEventListener(evtName, onMsg);
     }
     es.onerror = () => {
@@ -532,6 +539,8 @@ function connectLiveStream() {
             try {
                 ws.send(JSON.stringify({ type: "subscribe", datasourceId: "*" }));
             } catch { /* ignore */ }
+            formsController.syncLocalFormEditingState({ force: true });
+            void formsController.runtime.refreshFormEditingSnapshot();
         };
         ws.onmessage = (e) => {
             if (typeof e.data !== "string") return;
@@ -904,7 +913,49 @@ const formsController = new FormsController({
     openTextCellModal,
     openViewParamsModal,
     openGitFileEditorByPath: async () => {},
-    getTextPopupIconSvg: () => TEXT_POPUP_ICON_SVG
+    getTextPopupIconSvg: () => TEXT_POPUP_ICON_SVG,
+    getClientId: () => clientId,
+    reportRowEditing: (dsId, tableName, rowKeys, surface = "app") => {
+        const payload = {
+            type: "editing",
+            clientId,
+            datasourceId: dsId || null,
+            tableName: tableName || null,
+            rowKeys: Array.isArray(rowKeys) ? rowKeys : [],
+            surface
+        };
+        if (wsConn && wsConn.readyState === WebSocket.OPEN) {
+            try {
+                wsConn.send(JSON.stringify(payload));
+                return;
+            } catch { /* fall through */ }
+        }
+        if (unloading) return;
+        void apiJson("/api/v1/stream/editing", {
+            method: "POST",
+            body: JSON.stringify({
+                clientId,
+                datasourceId: payload.datasourceId,
+                tableName: payload.tableName,
+                rowKeys: payload.rowKeys,
+                surface
+            }),
+            skipDisconnectModal: true,
+            skipAuthPrompt: true
+        });
+    },
+    fetchTableEditingSnapshot: async (dsId, tableName) => {
+        if (!dsId || !tableName) return null;
+        const qs = new URLSearchParams({
+            datasourceId: String(dsId),
+            tableName: String(tableName)
+        });
+        const res = await apiJson(`/api/v1/stream/editing?${qs.toString()}`, {
+            skipDisconnectModal: true,
+            skipAuthPrompt: true
+        });
+        return res.ok ? res.data : null;
+    }
 });
 
 function renderNavBar() {
@@ -1199,6 +1250,7 @@ async function openAppReport(reportId, { pushHistory = true, updateUrl = true, r
         }
     }
     clearPendingAppStreamRefresh();
+    formsController.clearLocalFormEditingState();
     showBanner(null, "");
     els.formRuntimeView?.classList.add("hidden");
     els.reportViewerView?.classList.remove("hidden");
@@ -1571,11 +1623,13 @@ function wireEvents() {
 
     window.addEventListener("pagehide", () => {
         unloading = true;
+        formsController.clearLocalFormEditingState();
         notifyFrontendClosed();
         closeLiveStream();
     });
     window.addEventListener("beforeunload", () => {
         unloading = true;
+        formsController.clearLocalFormEditingState();
         notifyFrontendClosed();
         closeLiveStream();
     });

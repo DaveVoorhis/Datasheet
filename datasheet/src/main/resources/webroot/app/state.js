@@ -35,7 +35,10 @@ export const state = {
     schema: null,
     rows: [],
     fileRowKeyMap: new WeakMap(),
-    dirtyEdits: new Map(), // key: `${pk}::${col}` -> { pk, col, value }
+    dirtyEdits: new Map(), // key: `${pk}::${col}` -> { pk, col, value, original? }
+    rowEtags: new Map(), // String(pk) -> strong ETag
+    staleRows: new Map(), // String(pk) -> { eventType, serverRow, detectedAt }
+    remoteRowEditors: new Map(), // String(pk) -> Editor[]
     pendingInserts: [], // Array of { tempId: number, values: Record<string, any>, touched: Set<string> }
     nextTempRowId: 1,
     sortSpecs: [], // Array of { col: string, dir: 'asc'|'desc' }

@@ -46,6 +46,8 @@ import {
     closeLookupDropdown,
     isStringAttributeColumn
 } from "./grid-lookups.js";
+import { formatEditorsSummary } from "../shared/row-editing-utils.js";
+import { getFrontendClientId } from "./connection.js";
 import { commitDirtyEdits, deleteRow, renderPendingInsertRow, updateCommitButton } from "./grid-mutations.js";
 
 const mainGridColDnd = createColumnDragController({
@@ -417,8 +419,22 @@ export function renderGridBody() {
         }
         const pkVal = getRowKey(row, schema);
         const pkKey = pkVal != null ? String(pkVal) : null;
-        if (showDeleteCol && pkKey !== null) {
+        if (pkKey !== null) {
             tr.dataset.pkKey = pkKey;
+        }
+        const isStaleRow = pkKey !== null && state.staleRows instanceof Map && state.staleRows.has(pkKey);
+        if (isStaleRow) {
+            tr.classList.add("row-stale");
+        }
+        const remoteEditors = pkKey !== null && state.remoteRowEditors instanceof Map
+            ? state.remoteRowEditors.get(pkKey)
+            : null;
+        const remoteSummary = remoteEditors ? formatEditorsSummary(remoteEditors, getFrontendClientId()) : "";
+        if (remoteSummary) {
+            tr.classList.add("row-remote-editing");
+            tr.dataset.remoteEditors = remoteSummary;
+        }
+        if (showDeleteCol && pkKey !== null) {
             if (state.selectedRowPks.has(pkKey)) {
                 tr.classList.add("row-multi-selected");
             }
@@ -481,6 +497,14 @@ export function renderGridBody() {
             tdGutter.textContent = rowNumText;
             tdGutter.title = "Click to select row";
         }
+        if (remoteSummary) {
+            const dot = document.createElement("span");
+            dot.className = "row-editing-dot";
+            const label = `Unsaved edits by ${remoteSummary}`;
+            dot.title = label;
+            dot.setAttribute("aria-label", label);
+            tdGutter.appendChild(dot);
+        }
         tr.appendChild(tdGutter);
 
         if (showTryCol) {
@@ -512,6 +536,9 @@ export function renderGridBody() {
             const displayVal = pendingEdit ? pendingEdit.value : val;
             if (pendingEdit) {
                 td.classList.add("dirty");
+                if (isStaleRow) {
+                    td.classList.add("cell-stale");
+                }
             }
             if (state.activeCell && !state.activeCell.isNew && state.activeCell.rowIdx === rowIdx && state.activeCell.colName === col.name) {
                 tr.classList.add("is-active-row");
@@ -550,10 +577,13 @@ export function renderGridBody() {
                     const key = `${pkVal}::${col.name}`;
                     if (cb.checked === original) {
                         state.dirtyEdits.delete(key);
-                        td.classList.remove("dirty");
+                        td.classList.remove("dirty", "cell-stale");
                     } else {
-                        state.dirtyEdits.set(key, { pk: pkVal, col: col.name, value: cb.checked });
+                        state.dirtyEdits.set(key, { pk: pkVal, col: col.name, value: cb.checked, original: val });
                         td.classList.add("dirty");
+                        if (pkKey !== null && state.staleRows.has(pkKey)) {
+                            td.classList.add("cell-stale");
+                        }
                     }
                     updateCommitButton();
                     updateGridStats(visibleRows);
@@ -604,10 +634,13 @@ export function renderGridBody() {
                     const key = `${pkVal}::${col.name}`;
                     if (input.value === input.dataset.original) {
                         state.dirtyEdits.delete(key);
-                        td.classList.remove("dirty");
+                        td.classList.remove("dirty", "cell-stale");
                     } else {
-                        state.dirtyEdits.set(key, { pk: pkVal, col: col.name, value: input.value });
+                        state.dirtyEdits.set(key, { pk: pkVal, col: col.name, value: input.value, original: val });
                         td.classList.add("dirty");
+                        if (pkKey !== null && state.staleRows.has(pkKey)) {
+                            td.classList.add("cell-stale");
+                        }
                     }
                     updateCommitButton();
                     updateGridStats(visibleRows);

@@ -10,7 +10,9 @@ import lombok.RequiredArgsConstructor;
 import org.reldb.datasheet.iam.IamPrincipal;
 import org.reldb.datasheet.stream.GridChangeEvent;
 import org.reldb.datasheet.stream.GridEventBus;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -29,7 +31,130 @@ public class StreamingRoutes implements RouteModule {
     @Override
     public void register(Router router) {
         router.get("/api/v1/stream/events").handler(this::handleSseEvents);
+        router.get("/api/v1/stream/editing").blockingHandler(s.blocking(this::handleGetEditingSnapshot), false);
+        router.post("/api/v1/stream/editing").blockingHandler(s.blocking(this::handleUpdateEditingState), false);
         router.get("/api/v1/ws/grid").handler(this::handleWebSocketGrid);
+    }
+
+    private void handleGetEditingSnapshot(RoutingContext ctx) {
+        String rawDs = ctx.queryParams().get("datasourceId");
+        String tableName = ctx.queryParams().get("tableName");
+        if (rawDs == null || rawDs.isBlank() || tableName == null || tableName.isBlank()) {
+            JsonSupport.sendError(ctx, 400, "Query parameters 'datasourceId' and 'tableName' are required");
+            return;
+        }
+        String canonicalDs = canonicalizeDatasourceId(rawDs);
+        IamPrincipal principal = currentPrincipal(ctx);
+        if (s.iamService != null && s.iamService.isAuthEnabled()
+                && !s.iamService.hasTablePermission(principal, canonicalDs, tableName, "read")) {
+            JsonSupport.sendError(ctx, 403, "Forbidden: missing read permission on " + canonicalDs);
+            return;
+        }
+        String datasheetId = activeDatasheetId();
+        Map<String, List<Map<String, Object>>> editingRows = s.rowEditingRegistry != null
+                ? s.rowEditingRegistry.snapshotForTable(datasheetId, canonicalDs, tableName.trim())
+                : Map.of();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("datasheetId", datasheetId);
+        out.put("datasourceId", canonicalDs);
+        out.put("tableName", tableName.trim());
+        out.put("editingRows", editingRows);
+        JsonSupport.sendJson(ctx, 200, out);
+    }
+
+    private void handleUpdateEditingState(RoutingContext ctx) {
+        if (s.rowEditingRegistry == null) {
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "ok"));
+            return;
+        }
+        JsonNode body;
+        try {
+            body = JsonSupport.readBodyTree(ctx);
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, "Invalid JSON payload: " + e.getMessage());
+            return;
+        }
+        String clientId = RouterSupport.textOrNull(body, "clientId");
+        if (clientId == null) {
+            clientId = ctx.queryParams().get("clientId");
+        }
+        if (clientId == null || clientId.isBlank()) {
+            JsonSupport.sendError(ctx, 400, "Missing 'clientId'");
+            return;
+        }
+        String rawDs = RouterSupport.textOrNull(body, "datasourceId");
+        String tableName = RouterSupport.textOrNull(body, "tableName");
+        String surface = RouterSupport.textOrNull(body, "surface");
+        List<String> rowKeys = readRowKeys(body);
+        if (rawDs == null || tableName == null) {
+            if (rowKeys.isEmpty()) {
+                s.rowEditingRegistry.clearClient(clientId);
+                JsonSupport.sendJson(ctx, 200, Map.of("status", "ok"));
+                return;
+            }
+            JsonSupport.sendError(ctx, 400, "'datasourceId' and 'tableName' are required when rowKeys is non-empty");
+            return;
+        }
+        String canonicalDs = canonicalizeDatasourceId(rawDs);
+        IamPrincipal principal = currentPrincipal(ctx);
+        if (!rowKeys.isEmpty() && s.iamService != null && s.iamService.isAuthEnabled()
+                && !s.iamService.hasTablePermission(principal, canonicalDs, tableName, "update")) {
+            JsonSupport.sendError(ctx, 403, "Forbidden: missing update permission on " + canonicalDs);
+            return;
+        }
+        s.rowEditingRegistry.updateClientEditing(
+                clientId,
+                principal.subject(),
+                principal.authenticated(),
+                surface,
+                activeDatasheetId(),
+                canonicalDs,
+                tableName,
+                rowKeys);
+        JsonSupport.sendJson(ctx, 200, Map.of("status", "ok"));
+    }
+
+    private IamPrincipal currentPrincipal(RoutingContext ctx) {
+        IamPrincipal p = ctx.get(RouterSupport.CTX_PRINCIPAL);
+        if (p != null) {
+            return p;
+        }
+        return s.iamService != null ? s.iamService.currentPrincipalOrDefault() : IamPrincipal.ANONYMOUS_LOCAL_ADMIN;
+    }
+
+    private String activeDatasheetId() {
+        String id = s.datasheetManager != null ? s.datasheetManager.getActiveId() : null;
+        return (id == null || id.isBlank()) ? "default" : id;
+    }
+
+    private String canonicalizeDatasourceId(String rawDs) {
+        if (rawDs == null) {
+            return "";
+        }
+        String trimmed = rawDs.trim();
+        if (s.providerRegistry != null && !trimmed.isEmpty()) {
+            try {
+                return s.providerRegistry.resolve(trimmed).canonicalizeDatasourceId(trimmed);
+            } catch (Exception ignored) {
+            }
+        }
+        return trimmed;
+    }
+
+    private static List<String> readRowKeys(JsonNode node) {
+        if (node == null || !node.has("rowKeys") || !node.get("rowKeys").isArray()) {
+            return List.of();
+        }
+        List<String> keys = new ArrayList<>();
+        for (JsonNode item : node.get("rowKeys")) {
+            if (item != null && !item.isNull()) {
+                String text = item.asText("").trim();
+                if (!text.isEmpty()) {
+                    keys.add(text);
+                }
+            }
+        }
+        return keys;
     }
 
 
@@ -94,9 +219,13 @@ public class StreamingRoutes implements RouteModule {
         Runnable cleanup = () -> {
             ctx.vertx().cancelTimer(keepaliveId);
             sub.close();
-            if (socketClosed.compareAndSet(false, true)
-                    && s.frontendTracker != null && clientId != null && !clientId.isBlank()) {
-                s.frontendTracker.socketDisconnected(clientId);
+            if (socketClosed.compareAndSet(false, true) && clientId != null && !clientId.isBlank()) {
+                if (s.frontendTracker != null) {
+                    s.frontendTracker.socketDisconnected(clientId);
+                }
+                if (s.rowEditingRegistry != null) {
+                    s.rowEditingRegistry.clearClient(clientId);
+                }
             }
         };
         resp.closeHandler(_ -> cleanup.run());
@@ -134,6 +263,7 @@ public class StreamingRoutes implements RouteModule {
         AtomicReference<String> dsFilterRef = new AtomicReference<>(initialDs);
         AtomicReference<String> tableFilterRef = new AtomicReference<>(initialTable);
         AtomicReference<PayloadCodec.Format> formatRef = new AtomicReference<>(initialFormat);
+        AtomicReference<String> editingClientIdRef = new AtomicReference<>(clientId);
 
         io.vertx.core.Context vertxCtx = ctx.vertx().getOrCreateContext();
         ctx.request().toWebSocket().onSuccess(ws -> {
@@ -179,14 +309,19 @@ public class StreamingRoutes implements RouteModule {
 
             ws.textMessageHandler(msg -> {
                 lastActivityMs.set(System.currentTimeMillis());
-                handleWsClientMessage(ws, principal, clientId, msg, dsFilterRef, tableFilterRef, formatRef);
+                handleWsClientMessage(ws, principal, clientId, editingClientIdRef, msg, dsFilterRef, tableFilterRef, formatRef);
             });
             Runnable onWsClose = () -> {
                 ctx.vertx().cancelTimer(pingTimerId);
                 sub.close();
-                if (socketClosed.compareAndSet(false, true)
-                        && s.frontendTracker != null && clientId != null && !clientId.isBlank()) {
-                    s.frontendTracker.socketDisconnected(clientId);
+                if (socketClosed.compareAndSet(false, true)) {
+                    if (s.frontendTracker != null && clientId != null && !clientId.isBlank()) {
+                        s.frontendTracker.socketDisconnected(clientId);
+                    }
+                    String editingCid = editingClientIdRef.get();
+                    if (s.rowEditingRegistry != null && editingCid != null && !editingCid.isBlank()) {
+                        s.rowEditingRegistry.clearClient(editingCid);
+                    }
                 }
             };
             ws.closeHandler(_ -> onWsClose.run());
@@ -202,6 +337,7 @@ public class StreamingRoutes implements RouteModule {
             io.vertx.core.http.ServerWebSocket ws,
             IamPrincipal principal,
             String clientId,
+            AtomicReference<String> editingClientIdRef,
             String rawMsg,
             AtomicReference<String> dsFilterRef,
             AtomicReference<String> tableFilterRef,
@@ -210,10 +346,57 @@ public class StreamingRoutes implements RouteModule {
             JsonNode node = JsonSupport.MAPPER.readTree(rawMsg);
             String type = RouterSupport.textOrNull(node, "type");
             if ("ping".equalsIgnoreCase(type)) {
-                if (s.frontendTracker != null && clientId != null && !clientId.isBlank()) {
-                    s.frontendTracker.clientHeartbeat(clientId);
+                if (clientId != null && !clientId.isBlank()) {
+                    if (s.frontendTracker != null) {
+                        s.frontendTracker.clientHeartbeat(clientId);
+                    }
+                    if (s.rowEditingRegistry != null) {
+                        s.rowEditingRegistry.touchClient(clientId);
+                    }
                 }
                 sendWsFrame(ws, formatRef.get(), Map.of("eventType", "PONG", "cellId", s.config.cellId()));
+            } else if ("editing".equalsIgnoreCase(type)) {
+                if (s.rowEditingRegistry == null) {
+                    return;
+                }
+                String effClientId = (clientId != null && !clientId.isBlank())
+                        ? clientId
+                        : RouterSupport.textOrNull(node, "clientId");
+                if (effClientId == null || effClientId.isBlank()) {
+                    return;
+                }
+                editingClientIdRef.compareAndSet(null, effClientId);
+                String rawDs = RouterSupport.textOrNull(node, "datasourceId");
+                String tableName = RouterSupport.textOrNull(node, "tableName");
+                String surface = RouterSupport.textOrNull(node, "surface");
+                List<String> rowKeys = readRowKeys(node);
+                if (rawDs == null || tableName == null) {
+                    if (rowKeys.isEmpty()) {
+                        s.rowEditingRegistry.clearClient(effClientId);
+                    }
+                    return;
+                }
+                String canonicalDs = canonicalizeDatasourceId(rawDs);
+                IamPrincipal effPrincipal = principal != null
+                        ? principal
+                        : (s.iamService != null ? s.iamService.currentPrincipalOrDefault() : IamPrincipal.ANONYMOUS_LOCAL_ADMIN);
+                if (!rowKeys.isEmpty() && s.iamService != null && s.iamService.isAuthEnabled()
+                        && !s.iamService.hasTablePermission(effPrincipal, canonicalDs, tableName, "update")) {
+                    sendWsFrame(ws, formatRef.get(), Map.of(
+                            "eventType", "ERROR",
+                            "status", 403,
+                            "error", "Forbidden: missing update permission on " + canonicalDs));
+                    return;
+                }
+                s.rowEditingRegistry.updateClientEditing(
+                        effClientId,
+                        effPrincipal.subject(),
+                        effPrincipal.authenticated(),
+                        surface,
+                        activeDatasheetId(),
+                        canonicalDs,
+                        tableName,
+                        rowKeys);
             } else if ("subscribe".equalsIgnoreCase(type)) {
                 String newDs = RouterSupport.textOrNull(node, "datasourceId");
                 String newTbl = RouterSupport.textOrNull(node, "tableName");

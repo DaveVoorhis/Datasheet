@@ -41,6 +41,7 @@ import org.reldb.datasheet.execution.GitArtifactService;
 import org.reldb.datasheet.execution.GuardedMutationService;
 import org.reldb.datasheet.execution.HookRegistry;
 import org.reldb.datasheet.execution.LogicExecutor;
+import org.reldb.datasheet.execution.RowPrecondition;
 import org.reldb.datasheet.execution.WorkerPoolRegistry;
 import org.reldb.datasheet.file.FileDataService;
 import org.reldb.datasheet.file.FileDatasourceCatalog;
@@ -83,6 +84,7 @@ import org.reldb.datasheet.resource.RemoteRejectionException;
 import org.reldb.datasheet.rest.RestDataService;
 import org.reldb.datasheet.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.stream.GridEventBus;
+import org.reldb.datasheet.stream.RowEditingRegistry;
 import org.reldb.datasheet.system.SystemSchemas;
 import org.reldb.datasheet.tx.TransactionCoordinator;
 import org.reldb.datasheet.type.DatasheetTypeService;
@@ -206,6 +208,8 @@ public class RouterSupport implements AutoCloseable {
     public volatile UpdateCatalog updateCatalog;
     @Setter
     public volatile UpdateService updateService;
+    @Setter
+    public volatile RowEditingRegistry rowEditingRegistry;
 
     public volatile McpHttpTransport mcpHttp;
     public volatile String cachedAppPlayerHtml;
@@ -891,6 +895,17 @@ public class RouterSupport implements AutoCloseable {
         JsonSupport.sendError(ctx, defaultStatus, e.getMessage());
     }
 
+    public static Map<String, Object> withRowEtags(QueryResult result) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("columns", result.getColumns());
+        payload.put("rows", result.getRows());
+        if (result.getPageInfo() != null) {
+            payload.put("pageInfo", result.getPageInfo());
+        }
+        payload.put("rowEtags", HttpEtagSupport.strongRowEtags(result.getRows()));
+        return payload;
+    }
+
     public void executeGuardedInsert(RoutingContext ctx, String datasourceId, String table) {
         String txId = ctx.request().getHeader("X-Datasheet-Tx");
         try {
@@ -911,7 +926,15 @@ public class RouterSupport implements AutoCloseable {
             if (shouldPersistAfterCatalogMutation(datasourceId)) {
                 datasheetManager.persistActive();
             }
-            JsonSupport.sendJson(ctx, 201, Map.of("status", "APPROVED", "row", res.row()));
+            String etag = HttpEtagSupport.strongEtagForRow(res.row());
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("status", "APPROVED");
+            body.put("row", res.row());
+            if (etag != null) {
+                ctx.response().putHeader("ETag", etag);
+                body.put("etag", etag);
+            }
+            JsonSupport.sendJson(ctx, 201, body);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalStateException e) {
@@ -934,14 +957,15 @@ public class RouterSupport implements AutoCloseable {
             String pk,
             String methodOverride) {
         String txId = ctx.request().getHeader("X-Datasheet-Tx");
+        String ifMatch = ctx.request().getHeader("If-Match");
         try {
             if (isControlPlaneDatasource(datasourceId)) {
                 iamService.requireAdmin();
             }
             iamService.requireTablePermission(datasourceId, table, "update");
             Map<String, Object> updates = JsonSupport.readBodyMap(ctx);
-            GuardedMutationService.MutationResult res =
-                    mutationService.updateRow(datasourceId, table, pk, updates, methodOverride, txId);
+            GuardedMutationService.MutationResult res = mutationService.updateRow(
+                    datasourceId, table, pk, updates, methodOverride, txId, RowPrecondition.ofIfMatch(ifMatch));
             if (res.notFound()) {
                 JsonSupport.sendError(ctx, 404, res.rejectionReason());
                 return;
@@ -957,10 +981,16 @@ public class RouterSupport implements AutoCloseable {
             if (shouldPersistAfterCatalogMutation(datasourceId)) {
                 datasheetManager.persistActive();
             }
-            JsonSupport.sendJson(ctx, 200, Map.of(
-                    "status", "APPROVED",
-                    "updated", res.affected(),
-                    "row", res.row()));
+            String etag = HttpEtagSupport.strongEtagForRow(res.row());
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("status", "APPROVED");
+            body.put("updated", res.affected());
+            body.put("row", res.row());
+            if (etag != null) {
+                ctx.response().putHeader("ETag", etag);
+                body.put("etag", etag);
+            }
+            JsonSupport.sendJson(ctx, 200, body);
         } catch (PreconditionFailedException pfe) {
             HttpEtagSupport.sendPreconditionFailed(
                     ctx, pfe.getStatusCode(), pfe.getCurrentEtag(), pfe.getMessage(), pfe.getDetails());
@@ -981,12 +1011,14 @@ public class RouterSupport implements AutoCloseable {
 
     public void executeGuardedDelete(RoutingContext ctx, String datasourceId, String table, String pk) {
         String txId = ctx.request().getHeader("X-Datasheet-Tx");
+        String ifMatch = ctx.request().getHeader("If-Match");
         try {
             if (isControlPlaneDatasource(datasourceId)) {
                 iamService.requireAdmin();
             }
             iamService.requireTablePermission(datasourceId, table, "delete");
-            GuardedMutationService.MutationResult res = mutationService.deleteRow(datasourceId, table, pk, txId);
+            GuardedMutationService.MutationResult res = mutationService.deleteRow(
+                    datasourceId, table, pk, txId, RowPrecondition.ofIfMatch(ifMatch));
             if (res.notFound()) {
                 JsonSupport.sendError(ctx, 404, res.rejectionReason());
                 return;
@@ -1171,7 +1203,7 @@ public class RouterSupport implements AutoCloseable {
             QueryResult result = provider.listRows(
                     dsId, table, collectQueryParams(ctx), q.limit(), q.offset(),
                     q.cursor(), q.sortBy(), q.sortDir(), q.filter(), q.filterColumn(), q.includeTotal());
-            JsonSupport.sendJson(ctx, 200, result);
+            JsonSupport.sendJson(ctx, 200, withRowEtags(result));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {

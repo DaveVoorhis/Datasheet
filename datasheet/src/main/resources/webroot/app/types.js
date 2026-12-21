@@ -114,7 +114,10 @@
  * @property {TableSchema|null} schema
  * @property {Array<Record<string, any>>} rows
  * @property {WeakMap<object, any>} fileRowKeyMap
- * @property {Map<string, {pk: any, col: string, value: any}>} dirtyEdits
+ * @property {Map<string, {pk: any, col: string, value: any, original?: any}>} dirtyEdits
+ * @property {Map<string, string>} rowEtags
+ * @property {Map<string, {eventType: string, serverRow?: any, detectedAt: number}>} staleRows
+ * @property {Map<string, Array<{clientId: string, subject: string, authenticated?: boolean, surface?: string, since?: string}>>} remoteRowEditors
  * @property {PendingInsert[]} pendingInserts
  * @property {number} nextTempRowId
  * @property {SortSpec[]} sortSpecs

@@ -24,7 +24,7 @@ import {
     updatePaginationBar,
     updateTxtEditorControls
 } from "./view-state.js";
-import { computeVirtualWindow, findColumnLookup, getProcessedRows, registerFileRowKeys } from "./grid-model.js";
+import { computeVirtualWindow, findColumnLookup, getProcessedRows, registerFileRowKeys, registerRowEtags } from "./grid-model.js";
 import { attachDatalistForLookup, cleanupLookupDatalists, closeLookupDropdown } from "./grid-lookups.js";
 import { renderGrid, renderGridBody } from "./grid-render.js";
 
@@ -1104,6 +1104,8 @@ export async function reloadActiveViewRows(options = {}) {
         state.schema = schemaRes.data;
         state.rows = rowsRes.data.rows || [];
         registerFileRowKeys(state.rows, rowsRes.data.rowKeys, false);
+        registerRowEtags(state.rows, rowsRes.data.rowEtags, state.schema, false);
+        state.staleRows.clear();
         state.pageInfo = rowsRes.data.pageInfo || null;
         state.loadingMore = false;
         state.virtualStart = 0;
@@ -1113,6 +1115,7 @@ export async function reloadActiveViewRows(options = {}) {
         updateActiveSubtitle();
         renderPluginStrip(state.schema.attachedPlugins || []);
         renderAndRestore(preserveFilterFocus);
+        void appActions.refreshActiveGridEditingSnapshot?.();
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
@@ -1154,6 +1157,8 @@ export async function reloadActiveViewRows(options = {}) {
         state.schema = schemaRes.data;
         state.rows = rowsRes.data.rows || [];
         registerFileRowKeys(state.rows, rowsRes.data.rowKeys, false);
+        registerRowEtags(state.rows, rowsRes.data.rowEtags, state.schema, false);
+        state.staleRows.clear();
         state.pageInfo = rowsRes.data.pageInfo || null;
         state.loadingMore = false;
         state.virtualStart = 0;
@@ -1163,6 +1168,7 @@ export async function reloadActiveViewRows(options = {}) {
         updateActiveSubtitle();
         renderPluginStrip(state.schema.attachedPlugins || []);
         renderAndRestore(preserveFilterFocus);
+        void appActions.refreshActiveGridEditingSnapshot?.();
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
@@ -1189,6 +1195,8 @@ export async function reloadActiveViewRows(options = {}) {
         state.schema = schemaRes.data;
         state.rows = rowsRes.data.rows || [];
         registerFileRowKeys(state.rows, rowsRes.data.rowKeys, false);
+        registerRowEtags(state.rows, rowsRes.data.rowEtags, state.schema, false);
+        state.staleRows.clear();
         state.pageInfo = rowsRes.data.pageInfo || null;
         state.loadingMore = false;
         state.virtualStart = 0;
@@ -1198,6 +1206,7 @@ export async function reloadActiveViewRows(options = {}) {
         updateActiveSubtitle();
         renderPluginStrip(state.schema.attachedPlugins || []);
         renderAndRestore(preserveFilterFocus);
+        void appActions.refreshActiveGridEditingSnapshot?.();
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
@@ -1224,6 +1233,8 @@ export async function reloadActiveViewRows(options = {}) {
         state.schema = schemaRes.data;
         state.rows = rowsRes.data.rows || [];
         registerFileRowKeys(state.rows, rowsRes.data.rowKeys, false);
+        registerRowEtags(state.rows, rowsRes.data.rowEtags, state.schema, false);
+        state.staleRows.clear();
         state.pageInfo = rowsRes.data.pageInfo || null;
         state.loadingMore = false;
         state.virtualStart = 0;
@@ -1233,6 +1244,7 @@ export async function reloadActiveViewRows(options = {}) {
         updateActiveSubtitle();
         renderPluginStrip(state.schema.attachedPlugins || []);
         renderAndRestore(preserveFilterFocus);
+        void appActions.refreshActiveGridEditingSnapshot?.();
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
@@ -1285,6 +1297,8 @@ export async function reloadActiveViewRows(options = {}) {
         state.schema = schemaRes.data;
         state.rows = rowsRes.data.rows || [];
         registerFileRowKeys(state.rows, rowsRes.data.rowKeys, false);
+        registerRowEtags(state.rows, rowsRes.data.rowEtags, state.schema, false);
+        state.staleRows.clear();
         state.pageInfo = rowsRes.data.pageInfo || null;
         state.loadingMore = false;
         state.virtualStart = 0;
@@ -1294,6 +1308,7 @@ export async function reloadActiveViewRows(options = {}) {
         updateActiveSubtitle();
         renderPluginStrip(state.schema.attachedPlugins || []);
         renderAndRestore(preserveFilterFocus);
+        void appActions.refreshActiveGridEditingSnapshot?.();
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
@@ -1320,6 +1335,8 @@ export async function reloadActiveViewRows(options = {}) {
         state.schema = schemaRes.data;
         state.rows = rowsRes.data.rows || [];
         registerFileRowKeys(state.rows, rowsRes.data.rowKeys, false);
+        registerRowEtags(state.rows, rowsRes.data.rowEtags, state.schema, false);
+        state.staleRows.clear();
         state.pageInfo = rowsRes.data.pageInfo || null;
         state.loadingMore = false;
         state.virtualStart = 0;
@@ -1335,6 +1352,7 @@ export async function reloadActiveViewRows(options = {}) {
         }
         updatePaginationBar();
         applyRestoredScroll(restoreScroll);
+        void appActions.refreshActiveGridEditingSnapshot?.();
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
@@ -1359,6 +1377,8 @@ export async function reloadActiveViewRows(options = {}) {
         state.schema = schemaRes.data;
         state.rows = rowsRes.data.rows || [];
         registerFileRowKeys(state.rows, rowsRes.data.rowKeys, false);
+        registerRowEtags(state.rows, rowsRes.data.rowEtags, state.schema, false);
+        state.staleRows.clear();
         state.pageInfo = rowsRes.data.pageInfo || null;
         state.loadingMore = false;
         state.virtualStart = 0;
@@ -1368,6 +1388,7 @@ export async function reloadActiveViewRows(options = {}) {
         updateActiveSubtitle();
         renderPluginStrip(state.schema.attachedPlugins || []);
         renderAndRestore(preserveFilterFocus);
+        void appActions.refreshActiveGridEditingSnapshot?.();
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
@@ -1392,6 +1413,8 @@ export async function reloadActiveViewRows(options = {}) {
         state.schema = schemaRes.data;
         state.rows = rowsRes.data.rows || [];
         registerFileRowKeys(state.rows, rowsRes.data.rowKeys, false);
+        registerRowEtags(state.rows, rowsRes.data.rowEtags, state.schema, false);
+        state.staleRows.clear();
         state.pageInfo = rowsRes.data.pageInfo || null;
         state.loadingMore = false;
         state.virtualStart = 0;
@@ -1401,6 +1424,7 @@ export async function reloadActiveViewRows(options = {}) {
         updateActiveSubtitle();
         renderPluginStrip(state.schema.attachedPlugins || []);
         renderAndRestore(preserveFilterFocus);
+        void appActions.refreshActiveGridEditingSnapshot?.();
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
@@ -1479,6 +1503,8 @@ export async function reloadActiveViewRows(options = {}) {
         state.schema = schemaRes.data;
         state.rows = rowsRes.data.rows || [];
         registerFileRowKeys(state.rows, rowsRes.data.rowKeys, false);
+        registerRowEtags(state.rows, rowsRes.data.rowEtags, state.schema, false);
+        state.staleRows.clear();
         state.pageInfo = rowsRes.data.pageInfo || null;
         state.loadingMore = false;
         state.virtualStart = 0;
@@ -1488,6 +1514,7 @@ export async function reloadActiveViewRows(options = {}) {
         updateActiveSubtitle();
         renderPluginStrip(state.schema.attachedPlugins || []);
         renderAndRestore(preserveFilterFocus);
+        void appActions.refreshActiveGridEditingSnapshot?.();
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
@@ -1527,6 +1554,8 @@ export async function reloadActiveViewRows(options = {}) {
         state.schema = schemaRes.data;
         state.rows = rowsRes.data.rows || [];
         registerFileRowKeys(state.rows, rowsRes.data.rowKeys, false);
+        registerRowEtags(state.rows, rowsRes.data.rowEtags, state.schema, false);
+        state.staleRows.clear();
         state.pageInfo = rowsRes.data.pageInfo || null;
         state.loadingMore = false;
         state.virtualStart = 0;
@@ -1536,6 +1565,7 @@ export async function reloadActiveViewRows(options = {}) {
         updateActiveSubtitle();
         renderPluginStrip(state.schema.attachedPlugins || []);
         renderAndRestore(preserveFilterFocus);
+        void appActions.refreshActiveGridEditingSnapshot?.();
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
@@ -1577,6 +1607,8 @@ export async function reloadActiveViewRows(options = {}) {
         state.schema = schemaRes.data;
         state.rows = rowsRes.data.rows || [];
         registerFileRowKeys(state.rows, rowsRes.data.rowKeys, false);
+        registerRowEtags(state.rows, rowsRes.data.rowEtags, state.schema, false);
+        state.staleRows.clear();
         state.pageInfo = rowsRes.data.pageInfo || null;
         state.loadingMore = false;
         state.virtualStart = 0;
@@ -1586,6 +1618,7 @@ export async function reloadActiveViewRows(options = {}) {
         updateActiveSubtitle();
         renderPluginStrip(state.schema.attachedPlugins || []);
         renderAndRestore(preserveFilterFocus);
+        void appActions.refreshActiveGridEditingSnapshot?.();
         if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
             window.requestAnimationFrame(() => maybePrefetchInfiniteIfUnderfilled());
         }
@@ -1717,6 +1750,7 @@ export async function loadNextInfiniteChunk() {
             if (kind === "file") {
                 registerFileRowKeys(nextRows, rowsRes.data.rowKeys, true);
             }
+            registerRowEtags(nextRows, rowsRes.data.rowEtags, state.schema, true);
         }
         const nextPi = rowsRes.data.pageInfo || null;
         if (nextPi) {

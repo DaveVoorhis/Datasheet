@@ -21,6 +21,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import org.reldb.datasheet.api.HttpEtagSupport;
 import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.api.RouterSupport;
 
@@ -64,6 +66,7 @@ public class SqlDatasourceRoutes implements RouteModule {
         router.get("/api/v1/datasources/:id/migrations/export").blockingHandler(s.blocking(this::handleExportMigrations), false);
         router.post("/api/v1/datasources/:id/migrations/deploy").blockingHandler(s.blocking(this::handleDeployMigrations), false);
         router.get("/api/v1/datasources/:id/tables/:table/rows").blockingHandler(s.blocking(this::handleListRows), false);
+        router.get("/api/v1/datasources/:id/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleGetRow), false);
         router.post("/api/v1/datasources/:id/tables/:table/rows").blockingHandler(s.blocking(this::handleInsertRow), false);
         router.patch("/api/v1/datasources/:id/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleUpdateRow), false);
         router.put("/api/v1/datasources/:id/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleUpdateRow), false);
@@ -757,7 +760,36 @@ public class SqlDatasourceRoutes implements RouteModule {
         try {
             QueryResult result = s.dataService.listRows(
                     id, table, limit, offset, cursor, sortBy, sortDir, filter, filterColumn, includeTotal);
-            JsonSupport.sendJson(ctx, 200, result);
+            JsonSupport.sendJson(ctx, 200, RouterSupport.withRowEtags(result));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            s.sendMissingOrRenamedError(ctx, "SQL", id, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleGetRow(RoutingContext ctx) {
+        String id = ctx.pathParam("id");
+        String table = ctx.pathParam("table");
+        String pk = ctx.pathParam("pk");
+        s.iamService.requireTablePermission(id, table, "read");
+        try {
+            Optional<Map<String, Object>> rowOpt = s.dataService.findByPrimaryKey(id, table, pk);
+            if (rowOpt.isEmpty()) {
+                JsonSupport.sendError(ctx, 404, "Row not found for primary key: " + pk);
+                return;
+            }
+            Map<String, Object> row = rowOpt.get();
+            String etag = HttpEtagSupport.strongEtagForRow(row);
+            if (HttpEtagSupport.sendNotModifiedIfMatches(ctx, etag, "no-cache")) {
+                return;
+            }
+            ctx.response()
+                    .putHeader("ETag", etag)
+                    .putHeader("Cache-Control", "no-cache");
+            JsonSupport.sendJson(ctx, 200, Map.of("row", row, "etag", etag));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {

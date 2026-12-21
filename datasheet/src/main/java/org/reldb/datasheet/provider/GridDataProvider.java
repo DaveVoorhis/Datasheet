@@ -108,5 +108,25 @@ public interface GridDataProvider {
             String methodOverride,
             String txId) throws Exception;
 
+    default int updateRowIfMatches(
+            String datasourceId,
+            String tableName,
+            String primaryKey,
+            Map<String, Object> updates,
+            Map<String, Object> expectedSnapshot,
+            String methodOverride,
+            String txId) throws Exception {
+        return updateRow(datasourceId, tableName, primaryKey, updates, methodOverride, txId);
+    }
+
     int deleteRow(String datasourceId, String tableName, String primaryKey, String txId) throws Exception;
+
+    default int deleteRowIfMatches(
+            String datasourceId,
+            String tableName,
+            String primaryKey,
+            Map<String, Object> expectedSnapshot,
+            String txId) throws Exception {
+        return deleteRow(datasourceId, tableName, primaryKey, txId);
+    }
 }

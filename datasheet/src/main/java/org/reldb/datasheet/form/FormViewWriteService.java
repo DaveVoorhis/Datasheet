@@ -2,11 +2,13 @@ package org.reldb.datasheet.form;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.api.HttpEtagSupport;
 import org.reldb.datasheet.derived.DerivedDataService;
 import org.reldb.datasheet.derived.DerivedDatasourceCatalog;
 import org.reldb.datasheet.derived.DerivedDatasourceConfig;
 import org.reldb.datasheet.derived.DerivedSqlParser;
 import org.reldb.datasheet.execution.GuardedMutationService;
+import org.reldb.datasheet.execution.RowPrecondition;
 import org.reldb.datasheet.iam.IamService;
 import org.reldb.datasheet.lookup.LookupService;
 import org.reldb.datasheet.provider.DataProviderRegistry;
@@ -275,6 +277,22 @@ public class FormViewWriteService {
             Map<String, Object> rawViewParams,
             Map<String, List<Map<String, Object>>> subforms,
             String transactionId) throws Exception {
+        return saveRecord(formId, isNewRecord, rawValues, rawOriginalValues, primaryKey, rawViewParams, subforms,
+                transactionId, null, Map.of(), false);
+    }
+
+    public Map<String, Object> saveRecord(
+            String formId,
+            boolean isNewRecord,
+            Map<String, Object> rawValues,
+            Map<String, Object> rawOriginalValues,
+            String primaryKey,
+            Map<String, Object> rawViewParams,
+            Map<String, List<Map<String, Object>>> subforms,
+            String transactionId,
+            String ifMatch,
+            Map<String, Object> expectedValues,
+            boolean optimisticLock) throws Exception {
         FormDefinition form = formService.getForm(formId);
         if (form.isReadOnly()) {
             throw new SecurityException("Form '" + form.id() + "' is read-only");
@@ -284,6 +302,10 @@ public class FormViewWriteService {
         Map<String, Object> originalValues = rawOriginalValues == null ? Map.of() : rawOriginalValues;
         Map<String, Object> viewParams = rawViewParams == null ? Map.of() : rawViewParams;
         boolean hasCodeBehind = form.codeBehind() != null && form.codeBehind().isActive();
+        String formCanonicalDs = isNonBlank(form.datasourceId())
+                ? providerRegistry.resolve(form.datasourceId()).canonicalizeDatasourceId(form.datasourceId())
+                : null;
+        boolean isFormView = DerivedDatasourceConfig.DATASOURCE_ID.equalsIgnoreCase(form.datasourceId());
 
         List<FormWriteTarget> targets = resolveActiveWriteTargets(form);
         // Check IAM permissions upfront before executing any mutation
@@ -350,6 +372,7 @@ public class FormViewWriteService {
         List<Map<String, Object>> targetResults = new ArrayList<>();
         boolean mutatedNonViewDatasource = false;
         int eligibleTargets = 0;
+        String directEtag = null;
 
         for (FormWriteTarget wt : targets) {
             if (isNewRecord && !wt.isInsertAllowed()) {
@@ -423,7 +446,7 @@ public class FormViewWriteService {
                         continue;
                     }
                     Object newVal = findValueCaseInsensitive(values, formField);
-                    if (targets.size() > 1 && hasKeyCaseInsensitive(originalValues, formField)) {
+                    if ((targets.size() > 1 || optimisticLock) && hasKeyCaseInsensitive(originalValues, formField)) {
                         Object oldVal = findValueCaseInsensitive(originalValues, formField);
                         if (valuesEquivalent(oldVal, newVal)) {
                             continue;
@@ -452,8 +475,14 @@ public class FormViewWriteService {
                             + "' when updating target '" + canonicalDs + " / " + wt.tableName() + "'.");
                 }
                 String pkStr = String.valueOf(pkObj);
+                boolean directSameTable = !isFormView
+                        && targets.size() == 1
+                        && canonicalDs.equalsIgnoreCase(formCanonicalDs)
+                        && wt.tableName().equalsIgnoreCase(form.tableName());
+                RowPrecondition targetPre = buildTargetPrecondition(
+                        directSameTable, ifMatch, expectedValues, optimisticLock, originalValues, mappings, targetSchema);
                 GuardedMutationService.MutationResult mr = mutationService.updateRow(
-                        canonicalDs, wt.tableName(), pkStr, updatePayload, null, transactionId);
+                        canonicalDs, wt.tableName(), pkStr, updatePayload, null, transactionId, targetPre);
                 if (mr.notFound()) {
                     throw new IllegalArgumentException(mr.rejectionReason());
                 }
@@ -466,6 +495,10 @@ public class FormViewWriteService {
                 if (mr.row() != null) {
                     applyReturnedRowToValues(wt, targetSchema, mappings, mr.row(), values);
                 }
+                String rowEtag = HttpEtagSupport.strongEtagForRow(mr.row());
+                if (directSameTable && rowEtag != null) {
+                    directEtag = rowEtag;
+                }
                 Map<String, Object> tr = new LinkedHashMap<>();
                 tr.put("datasourceId", canonicalDs);
                 tr.put("tableName", wt.tableName());
@@ -473,6 +506,9 @@ public class FormViewWriteService {
                 tr.put("primaryKey", pkStr);
                 tr.put("affected", mr.affected());
                 tr.put("row", mr.row());
+                if (rowEtag != null) {
+                    tr.put("etag", rowEtag);
+                }
                 targetResults.add(tr);
             }
         }
@@ -494,6 +530,9 @@ public class FormViewWriteService {
         out.put("status", "saved");
         out.put("values", values);
         out.put("targetResults", targetResults);
+        if (directEtag != null) {
+            out.put("etag", directEtag);
+        }
         if (afterResp != null) {
             out.put("codeBehind", afterResp);
         }
@@ -508,6 +547,21 @@ public class FormViewWriteService {
             Map<String, Object> rawViewParams,
             Map<String, List<Map<String, Object>>> subforms,
             String transactionId) throws Exception {
+        return deleteRecord(formId, rawValues, rawOriginalValues, primaryKey, rawViewParams, subforms,
+                transactionId, null, Map.of(), false);
+    }
+
+    public Map<String, Object> deleteRecord(
+            String formId,
+            Map<String, Object> rawValues,
+            Map<String, Object> rawOriginalValues,
+            String primaryKey,
+            Map<String, Object> rawViewParams,
+            Map<String, List<Map<String, Object>>> subforms,
+            String transactionId,
+            String ifMatch,
+            Map<String, Object> expectedValues,
+            boolean optimisticLock) throws Exception {
         FormDefinition form = formService.getForm(formId);
         if (form.isReadOnly()) {
             throw new SecurityException("Form '" + form.id() + "' is read-only");
@@ -517,6 +571,10 @@ public class FormViewWriteService {
         Map<String, Object> originalValues = rawOriginalValues == null ? Map.of() : rawOriginalValues;
         Map<String, Object> viewParams = rawViewParams == null ? Map.of() : rawViewParams;
         boolean hasCodeBehind = form.codeBehind() != null && form.codeBehind().isActive();
+        String formCanonicalDs = isNonBlank(form.datasourceId())
+                ? providerRegistry.resolve(form.datasourceId()).canonicalizeDatasourceId(form.datasourceId())
+                : null;
+        boolean isFormView = DerivedDatasourceConfig.DATASOURCE_ID.equalsIgnoreCase(form.datasourceId());
 
         List<FormWriteTarget> targets = resolveActiveWriteTargets(form);
         for (FormWriteTarget wt : targets) {
@@ -595,8 +653,16 @@ public class FormViewWriteService {
                 throw new IllegalArgumentException("Missing primary key value for field '" + pkField + "'");
             }
             String pkStr = String.valueOf(pkObj);
+            Map<String, String> mappings = resolveEffectiveFieldMappings(
+                    wt, originalValues.isEmpty() ? values : originalValues, targetSchema);
+            boolean directSameTable = !isFormView
+                    && targets.size() == 1
+                    && canonicalDs.equalsIgnoreCase(formCanonicalDs)
+                    && wt.tableName().equalsIgnoreCase(form.tableName());
+            RowPrecondition targetPre = buildTargetPrecondition(
+                    directSameTable, ifMatch, expectedValues, optimisticLock, originalValues, mappings, targetSchema);
             GuardedMutationService.MutationResult mr = mutationService.deleteRow(
-                    canonicalDs, wt.tableName(), pkStr, transactionId);
+                    canonicalDs, wt.tableName(), pkStr, transactionId, targetPre);
             if (mr.notFound()) {
                 throw new IllegalArgumentException(mr.rejectionReason());
             }
@@ -635,6 +701,44 @@ public class FormViewWriteService {
             out.put("codeBehind", afterResp);
         }
         return out;
+    }
+
+    private RowPrecondition buildTargetPrecondition(
+            boolean directSameTable,
+            String ifMatch,
+            Map<String, Object> expectedValues,
+            boolean optimisticLock,
+            Map<String, Object> originalValues,
+            Map<String, String> mappings,
+            TableMetadata targetSchema) {
+        String effectiveIfMatch = (directSameTable && isNonBlank(ifMatch)) ? ifMatch.trim() : null;
+        Map<String, Object> mappedExpected = new LinkedHashMap<>();
+        if (expectedValues != null && !expectedValues.isEmpty()) {
+            for (Map.Entry<String, String> e : mappings.entrySet()) {
+                String formField = e.getKey();
+                String targetCol = e.getValue();
+                ColumnMetadata colMeta = targetSchema.findColumn(targetCol).orElse(null);
+                if (colMeta == null || colMeta.primaryKey()) {
+                    continue;
+                }
+                if (hasKeyCaseInsensitive(expectedValues, formField)) {
+                    mappedExpected.put(colMeta.name(), findValueCaseInsensitive(expectedValues, formField));
+                }
+            }
+        } else if (optimisticLock && effectiveIfMatch == null && originalValues != null && !originalValues.isEmpty()) {
+            for (Map.Entry<String, String> e : mappings.entrySet()) {
+                String formField = e.getKey();
+                String targetCol = e.getValue();
+                ColumnMetadata colMeta = targetSchema.findColumn(targetCol).orElse(null);
+                if (colMeta == null || colMeta.primaryKey()) {
+                    continue;
+                }
+                if (hasKeyCaseInsensitive(originalValues, formField)) {
+                    mappedExpected.put(colMeta.name(), findValueCaseInsensitive(originalValues, formField));
+                }
+            }
+        }
+        return RowPrecondition.of(effectiveIfMatch, mappedExpected);
     }
 
     private List<FormWriteTarget> resolveActiveWriteTargets(FormDefinition form) {

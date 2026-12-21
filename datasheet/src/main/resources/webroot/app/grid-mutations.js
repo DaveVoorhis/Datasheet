@@ -23,11 +23,13 @@ import {
     resetPendingChanges,
     updateTxtEditorControls
 } from "./view-state.js";
+import { showRowConflictModal } from "../shared/conflict-modal.js";
 import {
     canMultiSelectRows,
     focusGridCell,
     getOrderedColumns,
     getProcessedRows,
+    getRowByPk,
     isEditableView,
     isNumericType,
     setActiveCell,
@@ -522,21 +524,66 @@ export async function executeDeleteRow(pkVal) {
     if (!state.activeView) return;
     const { kind, id, table } = state.activeView;
     const url = buildMutationRowUrl(kind, id, table, pkVal);
+    const pkKey = String(pkVal);
+    const baseEtag = state.rowEtags instanceof Map ? (state.rowEtags.get(pkKey) || null) : null;
     const res = await apiJson(url, {
         method: "DELETE",
+        headers: baseEtag ? { "If-Match": baseEtag } : {},
         actionLabel: `Delete row '${pkVal}' from ${table}`,
         retryFn: () => executeDeleteRow(pkVal),
         isMutation: true
     });
-    if (!res.ok) {
+    if (res.status === 412) {
+        const decision = await showRowConflictModal({
+            title: `Conflict deleting ${table} (row ${pkVal})`,
+            pkLabel: pkKey,
+            rowDeleted: Boolean(res.data?.rowDeleted),
+            mode: "delete",
+            baselineRow: getRowByPk(pkVal) || {},
+            serverRow: res.data?.currentRow || {},
+            columns: state.schema?.columns || null
+        });
+        if (decision === "reload") {
+            state.selectedRowPks.delete(pkKey);
+            state.staleRows.delete(pkKey);
+            for (const [key, edit] of state.dirtyEdits.entries()) {
+                if (String(edit.pk) === pkKey) {
+                    state.dirtyEdits.delete(key);
+                }
+            }
+            updateCommitButton();
+            await appActions.reloadActiveViewRows();
+            showBanner("ok", `Reloaded ${table} from server.`);
+            return;
+        }
+        if (decision === "overwrite" && !res.data?.rowDeleted) {
+            const retryHeaders = res.data?.currentEtag ? { "If-Match": res.data.currentEtag } : {};
+            const retryRes = await apiJson(url, {
+                method: "DELETE",
+                headers: retryHeaders,
+                actionLabel: `Delete row '${pkVal}' from ${table}`,
+                isMutation: true
+            });
+            if (!retryRes.ok) {
+                if (!retryRes.networkError) {
+                    showBanner("error", `Delete rejected: ${retryRes.data?.reason || retryRes.data?.error || retryRes.status}`);
+                }
+                return;
+            }
+        } else {
+            return;
+        }
+    } else if (!res.ok) {
         if (!res.networkError) {
             showBanner("error", `Delete rejected: ${res.data.reason || res.data.error || res.status}`);
         }
         return;
     }
-    state.selectedRowPks.delete(String(pkVal));
+    state.selectedRowPks.delete(pkKey);
+    state.staleRows.delete(pkKey);
+    state.rowEtags.delete(pkKey);
     for (const [key, edit] of state.dirtyEdits.entries()) {
-        if (edit.pk === pkVal) {
+        if (edit.pk === pkVal || String(edit.pk) === pkKey) {
             state.dirtyEdits.delete(key);
         }
     }
@@ -577,12 +624,41 @@ export async function deleteSelectedRows() {
 
     for (const pkVal of pks) {
         const url = buildMutationRowUrl(kind, id, table, pkVal);
-        const res = await apiJson(url, {
+        const pkKey = String(pkVal);
+        const baseEtag = state.rowEtags instanceof Map ? (state.rowEtags.get(pkKey) || null) : null;
+        let res = await apiJson(url, {
             method: "DELETE",
+            headers: baseEtag ? { "If-Match": baseEtag } : {},
             actionLabel: `Delete selected row '${pkVal}' from ${table}`,
             retryFn: () => deleteSelectedRows(),
             isMutation: true
         });
+        if (res.status === 412) {
+            const decision = await showRowConflictModal({
+                title: `Conflict deleting ${table} (row ${pkVal})`,
+                pkLabel: pkKey,
+                rowDeleted: Boolean(res.data?.rowDeleted),
+                mode: "delete",
+                baselineRow: getRowByPk(pkVal) || {},
+                serverRow: res.data?.currentRow || {},
+                columns: state.schema?.columns || null
+            });
+            if (decision === "overwrite" && !res.data?.rowDeleted) {
+                res = await apiJson(url, {
+                    method: "DELETE",
+                    headers: res.data?.currentEtag ? { "If-Match": res.data.currentEtag } : {},
+                    actionLabel: `Delete selected row '${pkVal}' from ${table}`,
+                    isMutation: true
+                });
+            } else if (decision === "reload") {
+                state.selectedRowPks.delete(pkKey);
+                state.staleRows.delete(pkKey);
+                continue;
+            } else {
+                errors.push(`Row ${pkVal}: skipped due to concurrent edit`);
+                continue;
+            }
+        }
         if (res.networkError) {
             networkFailed = true;
             break;
@@ -591,9 +667,11 @@ export async function deleteSelectedRows() {
             errors.push(`Row ${pkVal}: ${res.data.reason || res.data.error || res.status}`);
         } else {
             deletedCount++;
-            state.selectedRowPks.delete(String(pkVal));
+            state.selectedRowPks.delete(pkKey);
+            state.staleRows.delete(pkKey);
+            state.rowEtags.delete(pkKey);
             for (const [key, edit] of state.dirtyEdits.entries()) {
-                if (edit.pk === pkVal) {
+                if (edit.pk === pkVal || String(edit.pk) === pkKey) {
                     state.dirtyEdits.delete(key);
                 }
             }
@@ -628,6 +706,7 @@ export function updateCommitButton() {
         els.discardBtn.classList.toggle("hidden", count === 0);
         els.discardBtn.textContent = `Discard (${count})`;
     }
+    appActions.syncLocalGridEditingState?.();
 }
 
 export async function commitDirtyEdits() {
@@ -667,14 +746,19 @@ export async function commitDirtyEdits() {
 
     const { kind, id, table } = state.activeView;
     const errors = [];
+    const notices = [];
     let updatedCount = 0;
     let insertedCount = 0;
+    let reloadedAny = false;
     let networkFailed = false;
 
     for (const [pk, entry] of byPk.entries()) {
+        const pkKey = String(pk);
         const url = buildMutationRowUrl(kind, id, table, pk);
-        const res = await apiJson(url, {
+        const baseEtag = state.rowEtags instanceof Map ? (state.rowEtags.get(pkKey) || null) : null;
+        let res = await apiJson(url, {
             method: "PATCH",
+            headers: baseEtag ? { "If-Match": baseEtag } : {},
             body: JSON.stringify(entry.patch),
             actionLabel: `Commit changes to ${id} / ${table}`,
             retryFn: () => commitDirtyEdits(),
@@ -684,12 +768,81 @@ export async function commitDirtyEdits() {
             networkFailed = true;
             break;
         }
+        if (res.status === 412) {
+            const rowDeleted = Boolean(res.data?.rowDeleted);
+            const decision = await showRowConflictModal({
+                title: `Conflict on ${table} (row ${pk})`,
+                pkLabel: pkKey,
+                rowDeleted,
+                mode: "update",
+                baselineRow: getRowByPk(pk) || {},
+                localEdits: entry.patch,
+                serverRow: res.data?.currentRow || {},
+                columns: state.schema?.columns || null
+            });
+            if (decision === "reload") {
+                for (const key of entry.keys) {
+                    state.dirtyEdits.delete(key);
+                }
+                state.staleRows.delete(pkKey);
+                reloadedAny = true;
+                notices.push(`reloaded row ${pk}`);
+                continue;
+            }
+            if (decision === "overwrite" && !rowDeleted) {
+                const retryHeaders = res.data?.currentEtag ? { "If-Match": res.data.currentEtag } : {};
+                res = await apiJson(url, {
+                    method: "PATCH",
+                    headers: retryHeaders,
+                    body: JSON.stringify(entry.patch),
+                    actionLabel: `Overwrite changes to ${id} / ${table}`,
+                    isMutation: true
+                });
+                if (res.networkError) {
+                    networkFailed = true;
+                    break;
+                }
+                if (!res.ok) {
+                    if (res.status === 412) {
+                        state.staleRows.set(pkKey, {
+                            eventType: res.data?.rowDeleted ? "ROW_DELETED" : "ROW_UPDATED",
+                            serverRow: res.data?.currentRow || null,
+                            detectedAt: Date.now()
+                        });
+                    }
+                    errors.push(`Row ${pk}: ${res.data?.reason || res.data?.error || "Rejected"}`);
+                    continue;
+                }
+                updatedCount++;
+                for (const key of entry.keys) {
+                    state.dirtyEdits.delete(key);
+                }
+                state.staleRows.delete(pkKey);
+                const newEtag = res.etag || res.data?.etag;
+                if (newEtag) {
+                    state.rowEtags.set(pkKey, newEtag);
+                }
+                continue;
+            }
+            state.staleRows.set(pkKey, {
+                eventType: rowDeleted ? "ROW_DELETED" : "ROW_UPDATED",
+                serverRow: res.data?.currentRow || null,
+                detectedAt: Date.now()
+            });
+            notices.push(`kept unsaved edits on row ${pk}`);
+            continue;
+        }
         if (!res.ok) {
             errors.push(`Row ${pk}: ${res.data.reason || res.data.error || "Rejected"}`);
         } else {
             updatedCount++;
             for (const key of entry.keys) {
                 state.dirtyEdits.delete(key);
+            }
+            state.staleRows.delete(pkKey);
+            const newEtag = res.etag || res.data?.etag;
+            if (newEtag) {
+                state.rowEtags.set(pkKey, newEtag);
             }
         }
     }
@@ -729,11 +882,15 @@ export async function commitDirtyEdits() {
 
     if (errors.length > 0) {
         showBanner("error", `Blocked by Cell Logic — ${errors.join("; ")}`);
-    } else {
+    } else if (updatedCount > 0 || insertedCount > 0 || reloadedAny) {
         const parts = [];
         if (updatedCount > 0) parts.push(`committed ${updatedCount} row update(s)`);
         if (insertedCount > 0) parts.push(`inserted ${insertedCount} row(s)`);
+        if (notices.length > 0) parts.push(...notices);
         const summary = parts.join(" and ");
-        showBanner("ok", `${summary.charAt(0).toUpperCase() + summary.slice(1)} through Cell Router.`);
+        showBanner(notices.some(n => n.startsWith("kept ")) ? "warn" : "ok",
+            `${summary.charAt(0).toUpperCase() + summary.slice(1)}.`);
+    } else if (notices.length > 0) {
+        showBanner("warn", `Conflict unresolved — ${notices.join("; ")}.`);
     }
 }

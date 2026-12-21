@@ -260,6 +260,33 @@ export function registerFileRowKeys(rows, rowKeys, append = false) {
     }
 }
 
+export function registerRowEtags(rows, rowEtags, schema = state.schema, append = false) {
+    if (!append || !(state.rowEtags instanceof Map)) {
+        state.rowEtags = new Map();
+    }
+    if (!Array.isArray(rows) || !Array.isArray(rowEtags)) return;
+    for (let i = 0; i < rows.length; i++) {
+        const etag = rowEtags[i];
+        if (!etag) continue;
+        const pk = getRowKey(rows[i], schema);
+        if (pk != null) {
+            state.rowEtags.set(String(pk), String(etag));
+        }
+    }
+}
+
+export function getRowByPk(pkVal, schema = state.schema) {
+    if (pkVal == null || !Array.isArray(state.rows)) return null;
+    const target = String(pkVal);
+    for (const row of state.rows) {
+        const pk = getRowKey(row, schema);
+        if (pk != null && String(pk) === target) {
+            return row;
+        }
+    }
+    return null;
+}
+
 export function getRowKey(row, schema = state.schema) {
     if (!row) return null;
     const pkCol = (schema?.primaryKeyColumns && schema.primaryKeyColumns[0]) || null;

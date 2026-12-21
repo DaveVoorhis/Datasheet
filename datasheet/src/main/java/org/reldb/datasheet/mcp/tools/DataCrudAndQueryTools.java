@@ -3,8 +3,11 @@ package org.reldb.datasheet.mcp.tools;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.RequiredArgsConstructor;
+import org.reldb.datasheet.api.HttpEtagSupport;
 import org.reldb.datasheet.api.JsonSupport;
+import org.reldb.datasheet.api.PreconditionFailedException;
 import org.reldb.datasheet.execution.GuardedMutationService;
+import org.reldb.datasheet.execution.RowPrecondition;
 import org.reldb.datasheet.mcp.McpServerContext;
 import org.reldb.datasheet.mcp.McpServerContext.ToolExecutionException;
 import org.reldb.datasheet.mcp.McpToolModule;
@@ -90,13 +93,15 @@ public class DataCrudAndQueryTools implements McpToolModule {
                 "update_row",
                 "Update Row (Hook-Guarded)",
                 "Update one or more columns of an existing row by primary key through GuardedMutationService, enforcing all attached CellPlugin hooks (e.g. PriceGuardPlugin).",
-                schema(Map.of(
-                        "datasourceId", prop("string", "Datasource ID"),
-                        "tableName", prop("string", "Table or virtual resource name"),
-                        "primaryKey", prop("string", "Primary key of the row to update"),
-                        "updates", prop("object", "Map of column name to new value"),
-                        "methodOverride", prop("string", "Optional HTTP method override for REST datasources (e.g. 'PUT')"),
-                        "txId", prop("string", "Optional 2PC transaction ID")
+                schema(Map.ofEntries(
+                        Map.entry("datasourceId", prop("string", "Datasource ID")),
+                        Map.entry("tableName", prop("string", "Table or virtual resource name")),
+                        Map.entry("primaryKey", prop("string", "Primary key of the row to update")),
+                        Map.entry("updates", prop("object", "Map of column name to new value")),
+                        Map.entry("ifMatch", prop("string", "Optional strong row ETag from get_row/list_rows for optimistic concurrency control")),
+                        Map.entry("expectedValues", prop("object", "Optional map of column names to expected current values for optimistic concurrency control")),
+                        Map.entry("methodOverride", prop("string", "Optional HTTP method override for REST datasources (e.g. 'PUT')")),
+                        Map.entry("txId", prop("string", "Optional 2PC transaction ID"))
                 ), List.of("datasourceId", "tableName", "primaryKey", "updates")),
                 writeHints(false),
                 this::handleUpdateRow));
@@ -109,6 +114,8 @@ public class DataCrudAndQueryTools implements McpToolModule {
                         "datasourceId", prop("string", "Datasource ID"),
                         "tableName", prop("string", "Table or virtual resource name"),
                         "primaryKey", prop("string", "Primary key of the row to delete"),
+                        "ifMatch", prop("string", "Optional strong row ETag from get_row/list_rows for optimistic concurrency control"),
+                        "expectedValues", prop("object", "Optional map of column names to expected current values for optimistic concurrency control"),
                         "txId", prop("string", "Optional 2PC transaction ID")
                 ), List.of("datasourceId", "tableName", "primaryKey")),
                 writeHints(true),
@@ -168,6 +175,7 @@ public class DataCrudAndQueryTools implements McpToolModule {
         out.put("tableName", tableName);
         out.put("columns", result.getColumns());
         out.put("rows", result.getRows());
+        out.put("rowEtags", HttpEtagSupport.strongRowEtags(result.getRows()));
         out.put("rowCount", result.rowCount());
         if (result.getPageInfo() != null) {
             out.put("pageInfo", result.getPageInfo());
@@ -187,11 +195,13 @@ public class DataCrudAndQueryTools implements McpToolModule {
         if (rowOpt.isEmpty()) {
             throw new IllegalArgumentException("Row not found for primary key: " + pk);
         }
-        return Map.of(
-                "datasourceId", canonical,
-                "tableName", tableName,
-                "primaryKey", pk,
-                "row", rowOpt.get());
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("datasourceId", canonical);
+        out.put("tableName", tableName);
+        out.put("primaryKey", pk);
+        out.put("row", rowOpt.get());
+        out.put("etag", HttpEtagSupport.strongEtagForRow(rowOpt.get()));
+        return out;
     }
 
     private Map<String, Object> handleInsertRow(JsonNode args) throws Exception {
@@ -233,9 +243,14 @@ public class DataCrudAndQueryTools implements McpToolModule {
         }
         String methodOverride = optText(args, "methodOverride");
         String txId = optText(args, "txId");
+        RowPrecondition precondition = buildPrecondition(args);
 
-        GuardedMutationService.MutationResult res =
-                ctx.getMutationService().updateRow(canonical, tableName, pk, updates, methodOverride, txId);
+        GuardedMutationService.MutationResult res;
+        try {
+            res = ctx.getMutationService().updateRow(canonical, tableName, pk, updates, methodOverride, txId, precondition);
+        } catch (PreconditionFailedException pfe) {
+            throw buildPreconditionToolException(pfe);
+        }
         if (res.notFound()) {
             throw new IllegalArgumentException(res.rejectionReason());
         }
@@ -251,7 +266,15 @@ public class DataCrudAndQueryTools implements McpToolModule {
         if (McpServerContext.shouldPersistCatalogMutation(canonical)) {
             ctx.getDatasheetManager().persistActive();
         }
-        return Map.of("status", "APPROVED", "updated", res.affected(), "row", res.row());
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("status", "APPROVED");
+        out.put("updated", res.affected());
+        out.put("row", res.row());
+        String etag = HttpEtagSupport.strongEtagForRow(res.row());
+        if (etag != null) {
+            out.put("etag", etag);
+        }
+        return out;
     }
 
     private Map<String, Object> handleDeleteRow(JsonNode args) throws Exception {
@@ -261,8 +284,14 @@ public class DataCrudAndQueryTools implements McpToolModule {
         ctx.requireTablePermission(canonical, tableName, "delete");
         String pk = requireText(args, "primaryKey");
         String txId = optText(args, "txId");
+        RowPrecondition precondition = buildPrecondition(args);
 
-        GuardedMutationService.MutationResult res = ctx.getMutationService().deleteRow(canonical, tableName, pk, txId);
+        GuardedMutationService.MutationResult res;
+        try {
+            res = ctx.getMutationService().deleteRow(canonical, tableName, pk, txId, precondition);
+        } catch (PreconditionFailedException pfe) {
+            throw buildPreconditionToolException(pfe);
+        }
         if (res.notFound()) {
             throw new IllegalArgumentException(res.rejectionReason());
         }
@@ -280,6 +309,25 @@ public class DataCrudAndQueryTools implements McpToolModule {
             out.put("deletedRow", res.row());
         }
         return out;
+    }
+
+    private static RowPrecondition buildPrecondition(JsonNode args) {
+        String ifMatch = optText(args, "ifMatch");
+        Map<String, Object> expectedValues = readObjectMap(args, "expectedValues");
+        return RowPrecondition.of(ifMatch, expectedValues);
+    }
+
+    private static ToolExecutionException buildPreconditionToolException(PreconditionFailedException pfe) {
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("code", "PRECONDITION_FAILED");
+        details.put("status", pfe.getStatusCode());
+        if (pfe.getCurrentEtag() != null) {
+            details.put("currentEtag", pfe.getCurrentEtag());
+        }
+        if (pfe.getDetails() != null && !pfe.getDetails().isEmpty()) {
+            details.putAll(pfe.getDetails());
+        }
+        return new ToolExecutionException("Precondition failed: " + pfe.getMessage(), details);
     }
 
     private Map<String, Object> handleQuerySql(JsonNode args) throws Exception {

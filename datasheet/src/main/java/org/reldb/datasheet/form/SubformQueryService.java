@@ -2,6 +2,7 @@ package org.reldb.datasheet.form;
 
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
+import org.reldb.datasheet.api.HttpEtagSupport;
 import org.reldb.datasheet.type.DatasheetTypeService;
 import org.reldb.datasheet.derived.DerivedDataService;
 import org.reldb.datasheet.derived.DerivedDatasourceCatalog;
@@ -495,6 +496,7 @@ public class SubformQueryService {
         result.put("schema", childSchema);
         result.put("columns", columnNames);
         result.put("rows", pageRows);
+        result.put("rowEtags", HttpEtagSupport.strongRowEtags(pageRows));
         result.put("totalCount", totalCount);
         result.put("hasMore", hasMore);
         result.put("truncated", truncated);

@@ -61,7 +61,7 @@ export function openJsonCellModal(pkVal, col, val, td, chip, pendingInsert = nul
                     pendingInsert.touched.add(col.name);
                 } else {
                     const key = `${pkVal}::${col.name}`;
-                    state.dirtyEdits.set(key, { pk: pkVal, col: col.name, value: parsed });
+                    state.dirtyEdits.set(key, { pk: pkVal, col: col.name, value: parsed, original: val });
                 }
                 td.classList.add("dirty");
                 const summary = JSON.stringify(parsed);
@@ -234,7 +234,7 @@ export function applyTextCellModalEdit() {
                 td.classList.remove("dirty");
             }
         } else {
-            state.dirtyEdits.set(key, { pk: pkVal, col: col.name, value: nextVal });
+            state.dirtyEdits.set(key, { pk: pkVal, col: col.name, value: nextVal, original: originalValue });
             if (td && td.isConnected) {
                 td.classList.add("dirty");
             }

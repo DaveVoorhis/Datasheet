@@ -247,7 +247,7 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
             QueryResult result = s.programmaticDataService.listRows(
                     id, table, RouterSupport.collectQueryParams(ctx), q.limit(), q.offset(),
                     q.cursor(), q.sortBy(), q.sortDir(), q.filter(), q.filterColumn(), q.includeTotal());
-            JsonSupport.sendJson(ctx, 200, result);
+            JsonSupport.sendJson(ctx, 200, RouterSupport.withRowEtags(result));
         } catch (IllegalArgumentException e) {
             s.sendMissingOrRenamedError(ctx, "PROGRAMMATIC", id, 404, e.getMessage());
         } catch (Exception e) {
@@ -747,6 +747,7 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
             if (page.rowKeys() != null) {
                 payload.put("rowKeys", page.rowKeys());
             }
+            payload.put("rowEtags", HttpEtagSupport.strongRowEtags(page.result().getRows()));
             JsonSupport.sendJson(ctx, 200, payload);
         } catch (IllegalArgumentException e) {
             s.sendMissingOrRenamedError(ctx, "FILE", id, 404, e.getMessage());

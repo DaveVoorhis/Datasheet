@@ -4,12 +4,14 @@ import {
     interpolateFormTemplate
 } from "../form-expr.js";
 import { buildStructuredEndpointRequest } from "../shared/endpoint-form-utils.js";
+import { showRowConflictModal } from "../shared/conflict-modal.js";
 import {
     cloneFormDef,
     resolveDatasourceApiPaths,
     generateUuidV4,
     findColumnSchema,
-    isViewDatasource
+    isViewDatasource,
+    normalizeComparableValue
 } from "./helpers.js";
 
 /**
@@ -635,23 +637,60 @@ export class FormActions {
             || this.ctrl.codeBehind.hasActiveCodeBehind(form);
 
         if (useFormWriteEndpoint) {
+            const isViewForm = isViewDatasource(form.datasourceId);
+            const currentEtag = (!isViewForm && !this.ctrl.runtimeState.isNewRecord)
+                ? (this.ctrl.runtimeState.currentRowEtag || null)
+                : null;
             if (action === "DELETE") {
                 if (this.ctrl.runtimeState.isNewRecord || this.ctrl.runtimeState.rows.length === 0) return;
                 const pkVal = this.ctrl.codeBehind.getCurrentRuntimePrimaryKey(form);
                 const ok = window.confirm(`Delete record${pkVal != null ? " " + pkVal : ""} from ${form.title || form.id}?`);
                 if (!ok) return;
-                const res = await this.ctrl.deps.apiJson(`/api/v1/forms/${encodeURIComponent(form.id)}/records/delete`, {
+                const doFormDelete = (opts = {}) => this.ctrl.deps.apiJson(`/api/v1/forms/${encodeURIComponent(form.id)}/records/delete`, {
                     method: "POST",
+                    headers: opts.ifMatch ? { "If-Match": opts.ifMatch } : {},
                     body: JSON.stringify({
                         values: this.ctrl.runtimeState.values || {},
                         originalValues: this.ctrl.runtimeState.baselineValues || {},
                         primaryKey: pkVal,
                         viewParams: this.ctrl.runtimeState.viewParams || {},
-                        subforms: this.ctrl.runtimeState.subformData || {}
+                        subforms: this.ctrl.runtimeState.subformData || {},
+                        ...(opts.ifMatch ? { ifMatch: opts.ifMatch } : {}),
+                        optimisticLock: Boolean(opts.optimisticLock)
                     }),
                     actionLabel: `Delete ${form.id} record`,
                     isMutation: true
                 });
+                let res = await doFormDelete({
+                    ifMatch: currentEtag,
+                    optimisticLock: isViewForm
+                });
+                if (res.status === 412) {
+                    const rowDeleted = Boolean(res.data?.rowDeleted);
+                    const decision = await showRowConflictModal({
+                        title: `Conflict deleting ${form.title || form.id} (record ${pkVal ?? ""})`,
+                        pkLabel: pkVal != null ? String(pkVal) : "",
+                        rowDeleted,
+                        mode: "delete",
+                        baselineRow: this.ctrl.runtimeState.baselineValues || {},
+                        serverRow: res.data?.currentRow || {},
+                        columns: this.ctrl.runtimeState.schema?.columns || null
+                    });
+                    if (decision === "reload") {
+                        await this.reloadFormPreservingPk(form, pkVal);
+                        this.setRuntimeStatus("ok", "Reloaded latest record from server.");
+                        return;
+                    }
+                    if (decision === "overwrite" && !rowDeleted) {
+                        res = await doFormDelete({
+                            ifMatch: !isViewForm ? (res.data?.currentEtag || null) : null,
+                            optimisticLock: false
+                        });
+                    } else {
+                        this.setRuntimeStatus("warn", "Delete cancelled due to concurrent change.");
+                        return;
+                    }
+                }
                 if (!res.ok || res.data?.cancelled) {
                     if (res.data?.codeBehind) {
                         await this.ctrl.codeBehind.applyCodeBehindResponse(res.data.codeBehind, form);
@@ -679,19 +718,53 @@ export class FormActions {
                 const pkVal = this.ctrl.codeBehind.getCurrentRuntimePrimaryKey(form);
                 const wasNew = Boolean(this.ctrl.runtimeState.isNewRecord);
                 const savedIdx = wasNew ? this.ctrl.runtimeState.rows.length : this.ctrl.runtimeState.recordIndex;
-                const res = await this.ctrl.deps.apiJson(`/api/v1/forms/${encodeURIComponent(form.id)}/records/save`, {
+                const doFormSave = (opts = {}) => this.ctrl.deps.apiJson(`/api/v1/forms/${encodeURIComponent(form.id)}/records/save`, {
                     method: "POST",
+                    headers: opts.ifMatch ? { "If-Match": opts.ifMatch } : {},
                     body: JSON.stringify({
                         isNewRecord: wasNew,
                         values: this.ctrl.runtimeState.values || {},
                         originalValues: this.ctrl.runtimeState.baselineValues || {},
                         primaryKey: pkVal,
                         viewParams: this.ctrl.runtimeState.viewParams || {},
-                        subforms: this.ctrl.runtimeState.subformData || {}
+                        subforms: this.ctrl.runtimeState.subformData || {},
+                        ...(!wasNew && opts.ifMatch ? { ifMatch: opts.ifMatch } : {}),
+                        ...(!wasNew ? { optimisticLock: Boolean(opts.optimisticLock) } : {})
                     }),
                     actionLabel: `Save ${form.id} record`,
                     isMutation: true
                 });
+                let res = await doFormSave({
+                    ifMatch: wasNew ? null : currentEtag,
+                    optimisticLock: !wasNew && isViewForm
+                });
+                if (res.status === 412) {
+                    const rowDeleted = Boolean(res.data?.rowDeleted);
+                    const decision = await showRowConflictModal({
+                        title: `Conflict on ${form.title || form.id} (record ${pkVal ?? ""})`,
+                        pkLabel: pkVal != null ? String(pkVal) : "",
+                        rowDeleted,
+                        mode: "update",
+                        baselineRow: this.ctrl.runtimeState.baselineValues || {},
+                        localEdits: this.ctrl.runtimeState.values || {},
+                        serverRow: res.data?.currentRow || {},
+                        columns: this.ctrl.runtimeState.schema?.columns || null
+                    });
+                    if (decision === "reload") {
+                        await this.reloadFormPreservingPk(form, pkVal);
+                        this.setRuntimeStatus("ok", "Reloaded latest record from server.");
+                        return;
+                    }
+                    if (decision === "overwrite" && !rowDeleted) {
+                        res = await doFormSave({
+                            ifMatch: !isViewForm ? (res.data?.currentEtag || null) : null,
+                            optimisticLock: false
+                        });
+                    } else {
+                        this.setRuntimeStatus("warn", "Save cancelled; your unsaved edits were kept.");
+                        return;
+                    }
+                }
                 if (!res.ok || res.data?.cancelled) {
                     if (res.data?.codeBehind) {
                         await this.ctrl.codeBehind.applyCodeBehindResponse(res.data.codeBehind, form);
@@ -745,13 +818,44 @@ export class FormActions {
                 this.setRuntimeStatus("error", "Cannot delete: bound table has no primary key.");
                 return;
             }
-            const ok = window.confirm(`Delete record ${pkCol}=${currentRow[pkCol]} from ${form.datasourceId} / ${form.tableName}?`);
+            const pkVal = currentRow[pkCol];
+            const ok = window.confirm(`Delete record ${pkCol}=${pkVal} from ${form.datasourceId} / ${form.tableName}?`);
             if (!ok) return;
-            const res = await this.ctrl.deps.apiJson(paths.rowUrl(currentRow[pkCol]), {
+            const baseEtag = this.ctrl.runtimeState.currentRowEtag || null;
+            let res = await this.ctrl.deps.apiJson(paths.rowUrl(pkVal), {
                 method: "DELETE",
+                headers: baseEtag ? { "If-Match": baseEtag } : {},
                 actionLabel: `Delete ${form.tableName} record`,
                 isMutation: true
             });
+            if (res.status === 412) {
+                const rowDeleted = Boolean(res.data?.rowDeleted);
+                const decision = await showRowConflictModal({
+                    title: `Conflict deleting ${form.tableName} (record ${pkVal})`,
+                    pkLabel: String(pkVal),
+                    rowDeleted,
+                    mode: "delete",
+                    baselineRow: this.ctrl.runtimeState.baselineValues || currentRow,
+                    serverRow: res.data?.currentRow || {},
+                    columns: this.ctrl.runtimeState.schema?.columns || null
+                });
+                if (decision === "reload") {
+                    await this.reloadFormPreservingPk(form, pkVal);
+                    this.setRuntimeStatus("ok", "Reloaded latest record from server.");
+                    return;
+                }
+                if (decision === "overwrite" && !rowDeleted) {
+                    res = await this.ctrl.deps.apiJson(paths.rowUrl(pkVal), {
+                        method: "DELETE",
+                        headers: res.data?.currentEtag ? { "If-Match": res.data.currentEtag } : {},
+                        actionLabel: `Delete ${form.tableName} record`,
+                        isMutation: true
+                    });
+                } else {
+                    this.setRuntimeStatus("warn", "Delete cancelled due to concurrent change.");
+                    return;
+                }
+            }
             if (!res.ok) {
                 this.setRuntimeStatus("error", this.ctrl.deps.formatApiErrorMessage(res.data, res.status));
                 return;
@@ -765,7 +869,7 @@ export class FormActions {
         if (action === "SUBMIT" || action === "SAVE") {
             const payload = this.buildBoundWritePayload(form);
             if (!this.ctrl.runtimeState.isNewRecord && Object.keys(payload).length === 0) {
-                this.setRuntimeStatus("warn", "No editable fields to save.");
+                this.setRuntimeStatus("warn", "No changes to save.");
                 return;
             }
             let res;
@@ -783,12 +887,45 @@ export class FormActions {
                     this.setRuntimeStatus("error", "Cannot update: bound table has no primary key.");
                     return;
                 }
-                res = await this.ctrl.deps.apiJson(paths.rowUrl(currentRow[pkCol]), {
+                const pkVal = currentRow[pkCol];
+                const baseEtag = this.ctrl.runtimeState.currentRowEtag || null;
+                res = await this.ctrl.deps.apiJson(paths.rowUrl(pkVal), {
                     method: "PATCH",
+                    headers: baseEtag ? { "If-Match": baseEtag } : {},
                     body: JSON.stringify(payload),
                     actionLabel: `Update ${form.tableName} record`,
                     isMutation: true
                 });
+                if (res.status === 412) {
+                    const rowDeleted = Boolean(res.data?.rowDeleted);
+                    const decision = await showRowConflictModal({
+                        title: `Conflict on ${form.tableName} (record ${pkVal})`,
+                        pkLabel: String(pkVal),
+                        rowDeleted,
+                        mode: "update",
+                        baselineRow: this.ctrl.runtimeState.baselineValues || currentRow,
+                        localEdits: payload,
+                        serverRow: res.data?.currentRow || {},
+                        columns: this.ctrl.runtimeState.schema?.columns || null
+                    });
+                    if (decision === "reload") {
+                        await this.reloadFormPreservingPk(form, pkVal);
+                        this.setRuntimeStatus("ok", "Reloaded latest record from server.");
+                        return;
+                    }
+                    if (decision === "overwrite" && !rowDeleted) {
+                        res = await this.ctrl.deps.apiJson(paths.rowUrl(pkVal), {
+                            method: "PATCH",
+                            headers: res.data?.currentEtag ? { "If-Match": res.data.currentEtag } : {},
+                            body: JSON.stringify(payload),
+                            actionLabel: `Overwrite ${form.tableName} record`,
+                            isMutation: true
+                        });
+                    } else {
+                        this.setRuntimeStatus("warn", "Save cancelled; your unsaved edits were kept.");
+                        return;
+                    }
+                }
             }
             if (!res.ok) {
                 this.setRuntimeStatus("error", res.data?.reason || this.ctrl.deps.formatApiErrorMessage(res.data, res.status));
@@ -802,6 +939,23 @@ export class FormActions {
             this.ctrl.runtime.refreshRuntimeRecordsAndCard();
             this.setRuntimeStatus("ok", "Record saved.");
         }
+    }
+
+    async reloadFormPreservingPk(form, preferredPk) {
+        if (!form?.datasourceId || !form?.tableName) return;
+        await this.ctrl.runtime.loadBoundDatasourceRecords(form);
+        const pkCol = this.ctrl.runtimeState.schema?.primaryKeyColumns?.[0] || null;
+        let nextIdx = 0;
+        if (pkCol && preferredPk != null) {
+            const found = this.ctrl.runtimeState.rows.findIndex(r => r && String(r[pkCol]) === String(preferredPk));
+            if (found >= 0) nextIdx = found;
+        }
+        if (this.ctrl.runtimeState.rows.length > 0) {
+            this.ctrl.runtime.setRuntimeRecord(form, nextIdx, { isNew: false });
+        } else {
+            this.ctrl.runtime.setRuntimeRecord(form, 0, { isNew: true });
+        }
+        this.ctrl.runtime.refreshRuntimeRecordsAndCard();
     }
 
     async executeRunUpdateAction(form, widget, overrides = {}) {
@@ -1025,6 +1179,8 @@ export class FormActions {
 
     buildBoundWritePayload(form) {
         const schema = this.ctrl.runtimeState.schema;
+        const isNew = Boolean(this.ctrl.runtimeState.isNewRecord);
+        const baseline = this.ctrl.runtimeState.baselineValues || {};
         const payload = {};
         const editableSet = new Set(
             (schema?.columns || []).filter(c => c.editable).map(c => String(c.name).toLowerCase())
@@ -1035,16 +1191,20 @@ export class FormActions {
             const field = cell.widget.fieldName;
             const lower = field.toLowerCase();
             if (schema) {
-                if (!this.ctrl.runtimeState.isNewRecord && pkSet.has(lower)) continue;
-                if (this.ctrl.runtimeState.isNewRecord && pkSet.has(lower) && (this.ctrl.runtimeState.values[field] == null || this.ctrl.runtimeState.values[field] === "")) {
+                if (!isNew && pkSet.has(lower)) continue;
+                if (isNew && pkSet.has(lower) && (this.ctrl.runtimeState.values[field] == null || this.ctrl.runtimeState.values[field] === "")) {
                     continue;
                 }
-                if (editableSet.size > 0 && !editableSet.has(lower) && !(this.ctrl.runtimeState.isNewRecord && pkSet.has(lower))) {
+                if (editableSet.size > 0 && !editableSet.has(lower) && !(isNew && pkSet.has(lower))) {
                     continue;
                 }
             }
-            if (this.ctrl.runtimeState.values[field] !== undefined) {
-                payload[field] = this.ctrl.runtimeState.values[field];
+            const nextVal = this.ctrl.runtimeState.values[field];
+            if (nextVal !== undefined) {
+                if (!isNew && normalizeComparableValue(nextVal) === normalizeComparableValue(baseline[field])) {
+                    continue;
+                }
+                payload[field] = nextVal;
             }
         }
         return payload;

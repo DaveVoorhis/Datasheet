@@ -138,10 +138,11 @@ public class HealthAndSessionRoutes implements RouteModule {
             return;
         }
         String token = RouterSupport.extractBearerToken(ctx);
+        String sessionCookie = RouterSupport.extractSessionCookie(ctx);
         IamPrincipal principal;
-        if (token != null) {
+        if (token != null || sessionCookie != null) {
             try {
-                principal = s.iamService.authenticate(token);
+                principal = s.iamService.authenticateRequest(token, sessionCookie);
             } catch (Exception ignored) {
                 principal = IamPrincipal.UNAUTHENTICATED;
             }

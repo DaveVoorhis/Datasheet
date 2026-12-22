@@ -30,6 +30,8 @@ import org.reldb.datasheet.form.FormService;
 import org.reldb.datasheet.form.FormViewWriteService;
 import org.reldb.datasheet.form.SubformQueryService;
 import org.reldb.datasheet.git.GitRepositoryManager;
+import org.reldb.datasheet.iam.IamAction;
+import org.reldb.datasheet.iam.IamResourceType;
 import org.reldb.datasheet.iam.IamService;
 import org.reldb.datasheet.lookup.LookupRegistry;
 import org.reldb.datasheet.lookup.LookupService;
@@ -136,6 +138,33 @@ public class McpServerContext {
         if (iam != null) {
             iam.requireAdmin();
         }
+    }
+
+    public void requireResourcePermission(IamResourceType type, String resourceId, IamAction action) {
+        IamService iam = this.iamService;
+        if (iam != null) {
+            iam.requireResourcePermission(type, resourceId, action);
+        }
+    }
+
+    public void requireNotExplicitlyDenied(IamResourceType type, String resourceId, IamAction action) {
+        IamService iam = this.iamService;
+        if (iam != null) {
+            iam.requireNotExplicitlyDenied(type, resourceId, action);
+        }
+    }
+
+    public void requireDatasourcePermission(String datasourceId, IamAction action) {
+        IamService iam = this.iamService;
+        if (iam != null) {
+            iam.requireDatasourcePermission(canonicalizeDatasourceId(datasourceId), action);
+        }
+    }
+
+    public boolean canReadResource(IamResourceType type, String resourceId) {
+        IamService iam = this.iamService;
+        return iam == null || !iam.isAuthEnabled()
+                || iam.hasResourcePermission(iam.currentPrincipalOrDefault(), type, resourceId, IamAction.READ);
     }
 
     public boolean isAuthEnabled() {

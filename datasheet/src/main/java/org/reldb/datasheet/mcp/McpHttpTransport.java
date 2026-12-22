@@ -256,9 +256,12 @@ public class McpHttpTransport implements AutoCloseable {
             return;
         }
         String token = extractBearerToken(ctx);
+        var cookie = ctx.request().getCookie(IamService.SESSION_COOKIE_NAME);
+        String sessionCookie = (cookie == null || cookie.getValue() == null || cookie.getValue().isBlank())
+                ? null : cookie.getValue().trim();
         IamPrincipal principal;
         try {
-            principal = iamService.authenticate(token);
+            principal = iamService.authenticateRequest(token, sessionCookie);
         } catch (UnauthorizedException e) {
             String msg = e.getMessage() == null ? "Unauthorized" : e.getMessage();
             String json;

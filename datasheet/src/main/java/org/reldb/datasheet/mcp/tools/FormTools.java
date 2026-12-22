@@ -11,6 +11,8 @@ import org.reldb.datasheet.form.FormDefinition;
 import org.reldb.datasheet.form.FormWriteTarget;
 import org.reldb.datasheet.form.SubformQueryService;
 import org.reldb.datasheet.form.SubformRef;
+import org.reldb.datasheet.iam.IamAction;
+import org.reldb.datasheet.iam.IamResourceType;
 import org.reldb.datasheet.mcp.McpArgs;
 import org.reldb.datasheet.mcp.McpServerContext;
 import org.reldb.datasheet.mcp.McpToolModule;
@@ -116,13 +118,16 @@ public class FormTools implements McpToolModule {
         }
         String action = requireText(args, "action").trim().toLowerCase(Locale.ROOT);
         return switch (action) {
-            case "list" -> Map.of("forms", formService.listForms());
+            case "list" -> Map.of("forms", formService.listForms().stream()
+                    .filter(f -> ctx.canReadResource(IamResourceType.FORM, f.id()))
+                    .toList());
             case "get" -> {
                 String id = requireText(args, "id");
+                ctx.requireResourcePermission(IamResourceType.FORM, FormDefinition.normalizeId(id), IamAction.READ);
                 yield Map.of("form", formService.getForm(id));
             }
             case "create" -> {
-                ctx.requireAdmin();
+                ctx.requireResourcePermission(IamResourceType.FORM, "*", IamAction.ALTER);
                 JsonNode defNode = args.has("definition") && args.get("definition").isObject()
                         ? args.get("definition")
                         : args;
@@ -136,9 +141,9 @@ public class FormTools implements McpToolModule {
                 yield Map.of("status", "created", "form", saved);
             }
             case "update" -> {
-                ctx.requireAdmin();
                 String id = requireText(args, "id");
                 FormDefinition existing = formService.getForm(id);
+                ctx.requireResourcePermission(IamResourceType.FORM, existing.id(), IamAction.ALTER);
                 JsonNode defNode = args.has("definition") && args.get("definition").isObject()
                         ? args.get("definition")
                         : args;
@@ -149,38 +154,54 @@ public class FormTools implements McpToolModule {
                 FormDefinition saved = formService.saveForm(incoming);
                 String newId = optText(args, "newId");
                 if (newId != null && !FormDefinition.normalizeId(newId).equals(saved.id())) {
-                    saved = formService.renameForm(saved.id(), newId);
+                    String oldId = saved.id();
+                    saved = formService.renameForm(oldId, newId);
+                    if (ctx.getIamService() != null) {
+                        ctx.getIamService().renameResourcePermissions(
+                                ctx.getDatasheetManager().getActiveId(), IamResourceType.FORM, oldId, saved.id());
+                    }
                 }
                 ctx.getDatasheetManager().persistActive();
                 yield Map.of("status", "updated", "form", saved);
             }
             case "duplicate" -> {
-                ctx.requireAdmin();
                 String id = requireText(args, "id");
                 String newId = requireText(args, "newId");
+                ctx.requireResourcePermission(IamResourceType.FORM, FormDefinition.normalizeId(id), IamAction.READ);
+                ctx.requireResourcePermission(IamResourceType.FORM, "*", IamAction.ALTER);
                 String title = optText(args, "title");
                 FormDefinition duplicated = formService.duplicateForm(id, newId, title);
                 ctx.getDatasheetManager().persistActive();
                 yield Map.of("status", "created", "form", duplicated);
             }
             case "rename" -> {
-                ctx.requireAdmin();
                 String id = requireText(args, "id");
                 String newId = requireText(args, "newId");
+                String normOld = FormDefinition.normalizeId(id);
+                ctx.requireResourcePermission(IamResourceType.FORM, normOld, IamAction.ALTER);
                 FormDefinition renamed = formService.renameForm(id, newId);
+                if (ctx.getIamService() != null) {
+                    ctx.getIamService().renameResourcePermissions(
+                            ctx.getDatasheetManager().getActiveId(), IamResourceType.FORM, normOld, renamed.id());
+                }
                 ctx.getDatasheetManager().persistActive();
                 yield Map.of("status", "renamed", "form", renamed);
             }
             case "delete" -> {
-                ctx.requireAdmin();
                 String id = requireText(args, "id");
+                String normId = FormDefinition.normalizeId(id);
+                ctx.requireResourcePermission(IamResourceType.FORM, normId, IamAction.DELETE);
                 boolean force = args.path("force").asBoolean(false);
                 boolean deleted = formService.deleteForm(id, force);
                 if (!deleted) {
                     throw new IllegalArgumentException("Unknown form: " + id);
                 }
+                if (ctx.getIamService() != null) {
+                    ctx.getIamService().cleanupDeletedResourcePermissions(
+                            ctx.getDatasheetManager().getActiveId(), IamResourceType.FORM, normId);
+                }
                 ctx.getDatasheetManager().persistActive();
-                yield Map.of("status", "deleted", "id", FormDefinition.normalizeId(id));
+                yield Map.of("status", "deleted", "id", normId);
             }
             case "generate_from_table" -> {
                 String dsId = requireText(args, "datasourceId");
@@ -218,7 +239,7 @@ public class FormTools implements McpToolModule {
                 if (!save) {
                     yield Map.of("status", "generated", "form", generated);
                 }
-                ctx.requireAdmin();
+                ctx.requireResourcePermission(IamResourceType.FORM, "*", IamAction.ALTER);
                 if (formService.findForm(generated.id()).isPresent() && !overwrite) {
                     throw new IllegalArgumentException("Form already exists: " + generated.id());
                 }
@@ -277,7 +298,7 @@ public class FormTools implements McpToolModule {
                 if (!save) {
                     yield Map.of("status", "generated", "form", generated, "descriptor", descriptor);
                 }
-                ctx.requireAdmin();
+                ctx.requireResourcePermission(IamResourceType.FORM, "*", IamAction.ALTER);
                 if (formService.findForm(generated.id()).isPresent() && !overwrite) {
                     throw new IllegalArgumentException("Form already exists: " + generated.id());
                 }
@@ -369,6 +390,7 @@ public class FormTools implements McpToolModule {
                 }
                 String id = requireText(args, "id");
                 FormDefinition form = formService.getForm(id);
+                ctx.requireResourcePermission(IamResourceType.FORM, form.id(), IamAction.READ);
                 if (form.datasourceId() != null && form.tableName() != null) {
                     ctx.requireTablePermission(form.datasourceId(), form.tableName(), "read");
                 }
@@ -415,6 +437,7 @@ public class FormTools implements McpToolModule {
                 String id = requireText(args, "id");
                 boolean isNew = args.path("isNewRecord").asBoolean(false);
                 FormDefinition form = formService.getForm(id);
+                ctx.requireResourcePermission(IamResourceType.FORM, form.id(), IamAction.WRITE);
                 if (form.datasourceId() != null && form.tableName() != null
                         && !DerivedDatasourceConfig.DATASOURCE_ID.equalsIgnoreCase(form.datasourceId())) {
                     ctx.requireTablePermission(form.datasourceId(), form.tableName(), isNew ? "insert" : "update");
@@ -436,6 +459,7 @@ public class FormTools implements McpToolModule {
                 }
                 String id = requireText(args, "id");
                 FormDefinition form = formService.getForm(id);
+                ctx.requireResourcePermission(IamResourceType.FORM, form.id(), IamAction.WRITE);
                 if (form.datasourceId() != null && form.tableName() != null
                         && !DerivedDatasourceConfig.DATASOURCE_ID.equalsIgnoreCase(form.datasourceId())) {
                     ctx.requireTablePermission(form.datasourceId(), form.tableName(), "delete");

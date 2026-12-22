@@ -25,6 +25,8 @@ import java.util.Optional;
 import org.reldb.datasheet.api.HttpEtagSupport;
 import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.api.RouterSupport;
+import org.reldb.datasheet.iam.IamAction;
+import org.reldb.datasheet.iam.IamResourceType;
 
 /**
  * Route module for Report.
@@ -111,7 +113,10 @@ public class ReportRoutes implements RouteModule {
             JsonSupport.sendError(ctx, 503, "ReportService unavailable");
             return;
         }
-        JsonSupport.sendJson(ctx, 200, Map.of("reports", s.buildReportSummaries()));
+        List<Map<String, Object>> filtered = s.buildReportSummaries().stream()
+                .filter(r -> s.canReadResource(IamResourceType.REPORT, String.valueOf(r.get("id"))))
+                .toList();
+        JsonSupport.sendJson(ctx, 200, Map.of("reports", filtered));
     }
 
     private void handleGetReport(RoutingContext ctx) {
@@ -120,6 +125,12 @@ public class ReportRoutes implements RouteModule {
             return;
         }
         String id = ctx.pathParam("id");
+        try {
+            s.iamService.requireResourcePermission(IamResourceType.REPORT, id, IamAction.READ);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+            return;
+        }
         s.reportService.findReport(id).ifPresentOrElse(
                 report -> JsonSupport.sendJsonWithEtag(ctx, 200, s.toReportSummary(report), "no-cache"),
                 () -> JsonSupport.sendError(ctx, 404, "Report not found: " + id));
@@ -131,7 +142,7 @@ public class ReportRoutes implements RouteModule {
             return;
         }
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.REPORT, "*", IamAction.ALTER);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             boolean overwrite = body.path("overwrite").asBoolean(false);
             ReportDefinition incoming = JsonSupport.MAPPER.treeToValue(body, ReportDefinition.class);
@@ -161,7 +172,7 @@ public class ReportRoutes implements RouteModule {
         }
         String id = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.REPORT, id, IamAction.ALTER);
             Optional<ReportDefinition> existingOpt = s.reportService.findReport(id);
             if (HttpEtagSupport.hasIfMatch(ctx)) {
                 String currentEtag = existingOpt
@@ -214,7 +225,7 @@ public class ReportRoutes implements RouteModule {
         }
         String id = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.REPORT, id, IamAction.DELETE);
             if (HttpEtagSupport.hasIfMatch(ctx)) {
                 String currentEtag = s.reportService.findReport(id)
                         .map(r -> HttpEtagSupport.strongEtagForJson(s.toReportSummary(r)))
@@ -227,6 +238,7 @@ public class ReportRoutes implements RouteModule {
                 JsonSupport.sendError(ctx, 404, "Report not found: " + id);
                 return;
             }
+            s.iamService.cleanupDeletedResourcePermissions(s.datasheetManager.getActiveId(), IamResourceType.REPORT, ReportDefinition.normalizeId(id));
             s.datasheetManager.persistActive();
             if (s.eventBus != null) {
                 s.eventBus.publish("REPORT_DELETED", ReportSchemas.REPORTS_DATASOURCE_ID, ReportDefinition.normalizeId(id));
@@ -244,7 +256,7 @@ public class ReportRoutes implements RouteModule {
         }
         String oldId = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.REPORT, oldId, IamAction.ALTER);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             String newId = RouterSupport.firstText(body, "newId", "newName", "id");
             if (newId == null || newId.isBlank()) {
@@ -278,7 +290,8 @@ public class ReportRoutes implements RouteModule {
         }
         String sourceId = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.REPORT, sourceId, IamAction.READ);
+            s.iamService.requireResourcePermission(IamResourceType.REPORT, "*", IamAction.ALTER);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             String newId = RouterSupport.firstText(body, "newId", "id");
             if (newId == null || newId.isBlank()) {
@@ -329,7 +342,7 @@ public class ReportRoutes implements RouteModule {
                 JsonSupport.sendJson(ctx, 200, Map.of("status", "generated", "report", s.toReportSummary(generated)));
                 return;
             }
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.REPORT, generated.id(), IamAction.ALTER);
             if (s.reportService.findReport(generated.id()).isPresent() && !overwrite) {
                 JsonSupport.sendError(ctx, 400, "Report already exists: " + generated.id());
                 return;
@@ -358,6 +371,7 @@ public class ReportRoutes implements RouteModule {
         }
         String id = ctx.pathParam("id");
         try {
+            s.iamService.requireResourcePermission(IamResourceType.REPORT, id, IamAction.READ);
             ReportDefinition report = s.reportService.getReport(id);
             JsonNode body = readOptionalBodyTree(ctx);
             Map<String, String> viewParams = collectReportViewParams(ctx, body);
@@ -408,6 +422,7 @@ public class ReportRoutes implements RouteModule {
         }
         String id = ctx.pathParam("id");
         try {
+            s.iamService.requireResourcePermission(IamResourceType.REPORT, id, IamAction.READ);
             ReportDefinition report = s.reportService.getReport(id);
             JsonNode body = readOptionalBodyTree(ctx);
             sendRenderedReportResponse(ctx, report, body);
@@ -487,6 +502,7 @@ public class ReportRoutes implements RouteModule {
         String id = ctx.pathParam("id");
         String chartId = ctx.pathParam("chartId");
         try {
+            s.iamService.requireResourcePermission(IamResourceType.REPORT, id, IamAction.READ);
             ReportDefinition report = s.reportService.getReport(id);
             Map<String, String> viewParams = collectReportViewParams(ctx, null);
             String filter = ctx.queryParams().get("filter");
@@ -536,7 +552,10 @@ public class ReportRoutes implements RouteModule {
         }
         String dsId = ReportSchemas.REPORT_PREFIX + ReportDefinition.normalizeId(ctx.pathParam("id"));
         try {
+            s.iamService.requireResourcePermission(IamResourceType.REPORT, ctx.pathParam("id"), IamAction.READ);
             JsonSupport.sendJson(ctx, 200, Map.of("tables", s.reportService.listTables(dsId)));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 404, e.getMessage());
         }
@@ -587,6 +606,7 @@ public class ReportRoutes implements RouteModule {
             ReportEventRequest req = body.isObject() && !body.isEmpty()
                     ? JsonSupport.MAPPER.treeToValue(body, ReportEventRequest.class)
                     : ReportEventRequest.builder().build();
+            s.iamService.requireResourcePermission(IamResourceType.REPORT, id, IamAction.READ);
             ReportEventResponse resp = s.reportCodeBehindService.dispatchEvent(id, req);
             JsonSupport.sendJson(ctx, resp.isSuccess() ? 200 : resp.getStatusCode(), resp);
         } catch (SecurityException e) {
@@ -636,6 +656,7 @@ public class ReportRoutes implements RouteModule {
         }
         String id = ctx.pathParam("id");
         try {
+            s.iamService.requireResourcePermission(IamResourceType.REPORT, id, IamAction.ALTER);
             ReportDefinition report = s.reportService.getReport(id);
             JsonNode body = readOptionalBodyTree(ctx);
             String language = RouterSupport.textOrNull(body, "language");

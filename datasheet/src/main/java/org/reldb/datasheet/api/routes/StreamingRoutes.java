@@ -7,7 +7,9 @@ import io.vertx.core.http.HttpVersion;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
 import lombok.RequiredArgsConstructor;
+import org.reldb.datasheet.iam.IamAction;
 import org.reldb.datasheet.iam.IamPrincipal;
+import org.reldb.datasheet.iam.IamResourceType;
 import org.reldb.datasheet.stream.GridChangeEvent;
 import org.reldb.datasheet.stream.GridEventBus;
 import java.util.ArrayList;
@@ -242,7 +244,20 @@ public class StreamingRoutes implements RouteModule {
         if (event.datasourceId() == null || event.datasourceId().isBlank()) {
             return true;
         }
+        String type = event.eventType() == null ? "" : event.eventType().toUpperCase(java.util.Locale.ROOT);
         String tbl = (event.tableName() == null || event.tableName().isBlank()) ? "*" : event.tableName();
+        if (type.startsWith("FORM_")) {
+            return !s.iamService.hasResourcePermission(principal, IamResourceType.FORM, tbl, IamAction.READ);
+        }
+        if (type.startsWith("REPORT_")) {
+            return !s.iamService.hasResourcePermission(principal, IamResourceType.REPORT, tbl, IamAction.READ);
+        }
+        if (type.startsWith("APP_")) {
+            return !s.iamService.hasResourcePermission(principal, IamResourceType.APPLICATION, tbl, IamAction.READ);
+        }
+        if (type.startsWith("UPDATE_")) {
+            return !s.iamService.hasResourcePermission(principal, IamResourceType.UPDATE, tbl, IamAction.READ);
+        }
         return !s.iamService.hasTablePermission(principal, event.datasourceId(), tbl, "read");
     }
 

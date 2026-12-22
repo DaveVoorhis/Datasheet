@@ -9,6 +9,8 @@ import org.reldb.datasheet.catalog.CreateTableRequest;
 import org.reldb.datasheet.catalog.DatasourceConfig;
 import org.reldb.datasheet.catalog.ForeignKeySpec;
 import org.reldb.datasheet.catalog.SqlSessionManager;
+import org.reldb.datasheet.iam.IamAction;
+import org.reldb.datasheet.iam.IamResourceType;
 import org.reldb.datasheet.migration.MigrationAuditReport;
 import org.reldb.datasheet.sdk.ColumnMetadata;
 import org.reldb.datasheet.sdk.DatasheetType;
@@ -89,7 +91,10 @@ public class SqlDatasourceRoutes implements RouteModule {
 
 
     private void handleListDatasources(RoutingContext ctx) {
-        JsonSupport.sendJson(ctx, 200, Map.of("datasources", s.catalog.listSummaries()));
+        List<org.reldb.datasheet.catalog.DatasourceConfig.Summary> filtered = s.catalog.listSummaries().stream()
+                .filter(ds -> s.canReadDatasource(ds.id()))
+                .toList();
+        JsonSupport.sendJson(ctx, 200, Map.of("datasources", filtered));
     }
 
     private void handleTestDatasource(RoutingContext ctx) {
@@ -159,11 +164,33 @@ public class SqlDatasourceRoutes implements RouteModule {
 
     private void executeScopedRename(RoutingContext ctx, String kind, String oldId) {
         try {
-            s.iamService.requireAdmin();
+            if ("VIEW".equalsIgnoreCase(kind)) {
+                s.iamService.requireResourcePermission(IamResourceType.VIEW, oldId, IamAction.ALTER);
+            } else if ("UPDATE".equalsIgnoreCase(kind)) {
+                s.iamService.requireResourcePermission(IamResourceType.UPDATE, oldId, IamAction.ALTER);
+            } else if ("SQL".equalsIgnoreCase(kind)) {
+                s.iamService.requireDatasourcePermission(oldId, IamAction.ALTER);
+            } else if ("REST".equalsIgnoreCase(kind)) {
+                s.iamService.requireDatasourcePermission("rest:" + oldId, IamAction.ALTER);
+            } else if ("DS".equalsIgnoreCase(kind)) {
+                s.iamService.requireDatasourcePermission("ds:" + oldId, IamAction.ALTER);
+            } else if ("PROGRAMMATIC".equalsIgnoreCase(kind)) {
+                s.iamService.requireDatasourcePermission("prog:" + oldId, IamAction.ALTER);
+            } else if ("FILE".equalsIgnoreCase(kind)) {
+                s.iamService.requireDatasourcePermission("file:" + oldId, IamAction.ALTER);
+            } else {
+                s.iamService.requireAdmin();
+            }
             JsonNode body = JsonSupport.readBodyTree(ctx);
             String newId = RouterSupport.firstText(body, "newId", "newName", "id", "name");
             Map<String, Object> result = s.datasheetManager.renameDatasource(kind, oldId, newId);
             s.publishDatasourceRenamedEvent(result);
+            s.iamService.renameResourcePermissions(
+                    s.datasheetManager.getActiveId(),
+                    "VIEW".equalsIgnoreCase(kind) ? IamResourceType.VIEW
+                            : ("UPDATE".equalsIgnoreCase(kind) ? IamResourceType.UPDATE : IamResourceType.DATASOURCE),
+                    String.valueOf(result.get("oldId")),
+                    String.valueOf(result.get("newId")));
             JsonSupport.sendJson(ctx, 200, result);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
@@ -179,7 +206,7 @@ public class SqlDatasourceRoutes implements RouteModule {
     }
 
     private void handleRegisterDatasource(RoutingContext ctx) {
-        s.iamService.requireAdmin();
+        s.iamService.requireDatasourcePermission("*", IamAction.ALTER);
         try {
             DatasourceConfig ds = JsonSupport.readBody(ctx, DatasourceConfig.class);
             s.catalog.register(ds);
@@ -194,8 +221,8 @@ public class SqlDatasourceRoutes implements RouteModule {
     }
 
     private void handleGetDatasourceConfig(RoutingContext ctx) {
-        s.iamService.requireAdmin();
         String id = ctx.pathParam("id");
+        s.iamService.requireDatasourcePermission(id, IamAction.ALTER);
         try {
             DatasourceConfig cfg = s.catalog.getConfig(id);
             Map<String, Object> out = new LinkedHashMap<>();
@@ -215,8 +242,8 @@ public class SqlDatasourceRoutes implements RouteModule {
     }
 
     private void handleUpdateDatasourceConfig(RoutingContext ctx) {
-        s.iamService.requireAdmin();
         String id = ctx.pathParam("id");
+        s.iamService.requireDatasourcePermission(id, IamAction.ALTER);
         try {
             DatasourceConfig existing = s.catalog.getConfig(id);
             JsonNode body = JsonSupport.readBodyTree(ctx);
@@ -270,6 +297,7 @@ public class SqlDatasourceRoutes implements RouteModule {
             if (newId != null && !newId.equals(id)) {
                 Map<String, Object> renameRes = s.datasheetManager.renameDatasource("SQL", id, newId);
                 s.publishDatasourceRenamedEvent(renameRes);
+                s.iamService.renameResourcePermissions(s.datasheetManager.getActiveId(), IamResourceType.DATASOURCE, id, String.valueOf(renameRes.get("newId")));
                 Map<String, Object> out = new LinkedHashMap<>(renameRes);
                 out.put("readOnly", updated.readOnly());
                 out.put("driverClassName", updated.driverClassName() == null ? "" : updated.driverClassName());
@@ -290,13 +318,14 @@ public class SqlDatasourceRoutes implements RouteModule {
     }
 
     private void handleUnregisterDatasource(RoutingContext ctx) {
-        s.iamService.requireAdmin();
         String id = ctx.pathParam("id");
+        s.iamService.requireDatasourcePermission(id, IamAction.DELETE);
         boolean removed = s.catalog.unregister(id);
         if (!removed) {
             s.sendMissingOrRenamedError(ctx, "SQL", id, 404, "Datasource not found: " + id);
             return;
         }
+        s.iamService.cleanupDeletedResourcePermissions(s.datasheetManager.getActiveId(), IamResourceType.DATASOURCE, id);
         s.datasheetManager.persistActive();
         s.eventBus.publish("DATASOURCE_REMOVED", id, null);
         JsonSupport.sendJson(ctx, 200, Map.of("status", "unregistered", "id", id));
@@ -328,8 +357,8 @@ public class SqlDatasourceRoutes implements RouteModule {
     }
 
     private void handleSyncSqlTables(RoutingContext ctx) {
-        s.iamService.requireAdmin();
         String id = ctx.pathParam("id");
+        s.iamService.requireDatasourcePermission(id, IamAction.ALTER);
         try {
             DatasourceConfig existing = s.catalog.getConfig(id);
             JsonNode body = JsonSupport.readBodyTree(ctx);
@@ -367,8 +396,8 @@ public class SqlDatasourceRoutes implements RouteModule {
     }
 
     private void handleCreateTable(RoutingContext ctx) {
-        s.iamService.requireAdmin();
         String id = ctx.pathParam("id");
+        s.iamService.requireDatasourcePermission(id, IamAction.ALTER);
         try {
             CreateTableRequest req = JsonSupport.readBody(ctx, CreateTableRequest.class);
             TableMetadata created = s.enrichSchema(s.dataService.createTable(id, req));
@@ -393,9 +422,9 @@ public class SqlDatasourceRoutes implements RouteModule {
     }
 
     private void handleRenameTable(RoutingContext ctx) {
-        s.iamService.requireAdmin();
         String id = ctx.pathParam("id");
         String table = ctx.pathParam("table");
+        s.iamService.requireDatasourcePermission(id, IamAction.ALTER);
         try {
             JsonNode body = JsonSupport.readBodyTree(ctx);
             String newName = RouterSupport.textOrNull(body, "newTableName");
@@ -428,9 +457,9 @@ public class SqlDatasourceRoutes implements RouteModule {
     }
 
     private void handleDropTable(RoutingContext ctx) {
-        s.iamService.requireAdmin();
         String id = ctx.pathParam("id");
         String table = ctx.pathParam("table");
+        s.iamService.requireDatasourcePermission(id, IamAction.DELETE);
         try {
             s.dataService.dropTable(id, table);
             if (s.lookupRegistry != null) {
@@ -470,9 +499,9 @@ public class SqlDatasourceRoutes implements RouteModule {
     }
 
     private void handleAddColumn(RoutingContext ctx) {
-        s.iamService.requireAdmin();
         String id = ctx.pathParam("id");
         String table = ctx.pathParam("table");
+        s.iamService.requireDatasourcePermission(id, IamAction.ALTER);
         try {
             AddColumnRequest req = JsonSupport.readBody(ctx, AddColumnRequest.class);
             TableMetadata updated = s.enrichSchema(s.dataService.addColumn(id, table, req));
@@ -496,10 +525,10 @@ public class SqlDatasourceRoutes implements RouteModule {
     }
 
     private void handleRenameColumn(RoutingContext ctx) {
-        s.iamService.requireAdmin();
         String id = ctx.pathParam("id");
         String table = ctx.pathParam("table");
         String col = ctx.pathParam("col");
+        s.iamService.requireDatasourcePermission(id, IamAction.ALTER);
         try {
             JsonNode body = JsonSupport.readBodyTree(ctx);
             String newName = RouterSupport.textOrNull(body, "newName");
@@ -524,10 +553,10 @@ public class SqlDatasourceRoutes implements RouteModule {
     }
 
     private void handleSetColumnAutoGenerated(RoutingContext ctx) {
-        s.iamService.requireAdmin();
         String id = ctx.pathParam("id");
         String table = ctx.pathParam("table");
         String col = ctx.pathParam("col");
+        s.iamService.requireDatasourcePermission(id, IamAction.ALTER);
         try {
             if (s.catalog.getConfig(id).readOnly()) {
                 throw new SecurityException("Datasource '" + id + "' is read-only");
@@ -563,10 +592,10 @@ public class SqlDatasourceRoutes implements RouteModule {
     }
 
     private void handleDropColumn(RoutingContext ctx) {
-        s.iamService.requireAdmin();
         String id = ctx.pathParam("id");
         String table = ctx.pathParam("table");
         String col = ctx.pathParam("col");
+        s.iamService.requireDatasourcePermission(id, IamAction.ALTER);
         try {
             TableMetadata updated = s.dataService.dropColumn(id, table, col);
             if (s.lookupRegistry != null) {
@@ -586,9 +615,9 @@ public class SqlDatasourceRoutes implements RouteModule {
     }
 
     private void handleAddForeignKey(RoutingContext ctx) {
-        s.iamService.requireAdmin();
         String id = ctx.pathParam("id");
         String table = ctx.pathParam("table");
+        s.iamService.requireDatasourcePermission(id, IamAction.ALTER);
         try {
             ForeignKeySpec spec = JsonSupport.readBody(ctx, ForeignKeySpec.class);
             TableMetadata updated = s.enrichSchema(s.dataService.addForeignKey(id, table, spec));
@@ -604,9 +633,9 @@ public class SqlDatasourceRoutes implements RouteModule {
     }
 
     private void handleDropForeignKey(RoutingContext ctx) {
-        s.iamService.requireAdmin();
         String id = ctx.pathParam("id");
         String table = ctx.pathParam("table");
+        s.iamService.requireDatasourcePermission(id, IamAction.ALTER);
         String fkName = URLDecoder.decode(ctx.pathParam("fkName"), StandardCharsets.UTF_8);
         try {
             TableMetadata updated = s.enrichSchema(s.dataService.dropForeignKey(id, table, fkName));
@@ -659,8 +688,8 @@ public class SqlDatasourceRoutes implements RouteModule {
     }
 
     private void handleRevertMigration(RoutingContext ctx) {
-        s.iamService.requireAdmin();
         String id = ctx.pathParam("id");
+        s.iamService.requireDatasourcePermission(id, IamAction.ALTER);
         String changeSetId = URLDecoder.decode(ctx.pathParam("changeSetId"), StandardCharsets.UTF_8);
         try {
             if (s.migrationService == null) {
@@ -681,8 +710,8 @@ public class SqlDatasourceRoutes implements RouteModule {
     }
 
     private void handlePruneMigrationReversions(RoutingContext ctx) {
-        s.iamService.requireAdmin();
         String id = ctx.pathParam("id");
+        s.iamService.requireDatasourcePermission(id, IamAction.ALTER);
         try {
             if (s.migrationService == null) {
                 JsonSupport.sendError(ctx, 500, "Migration service is not initialized");
@@ -719,8 +748,8 @@ public class SqlDatasourceRoutes implements RouteModule {
     }
 
     private void handleDeployMigrations(RoutingContext ctx) {
-        s.iamService.requireAdmin();
         String id = ctx.pathParam("id");
+        s.iamService.requireDatasourcePermission(id, IamAction.ALTER);
         try {
             if (s.migrationService == null) {
                 JsonSupport.sendError(ctx, 500, "Migration service is not initialized");

@@ -25,7 +25,9 @@ import org.reldb.datasheet.form.FormSchemas;
 import org.reldb.datasheet.form.FormService;
 import org.reldb.datasheet.git.GitGridSchemas;
 import org.reldb.datasheet.git.GitRepositoryManager;
+import org.reldb.datasheet.iam.IamAction;
 import org.reldb.datasheet.iam.IamPrincipal;
+import org.reldb.datasheet.iam.IamResourceType;
 import org.reldb.datasheet.iam.IamService;
 import org.reldb.datasheet.peer.CellRegistry;
 import org.reldb.datasheet.programmatic.ProgrammaticDataService;
@@ -260,7 +262,20 @@ public class McpResourceProvider {
                             .map(UrlPathSupport::decodePathSegment)
                             .toList();
             if (segs.size() == 3 && ("schema".equalsIgnoreCase(segs.get(2)) || "rows".equalsIgnoreCase(segs.get(2)))) {
-                return iamService.hasTablePermission(principal, segs.get(0), segs.get(1), "read");
+                String dsId = segs.get(0);
+                String name = segs.get(1);
+                if ("views".equalsIgnoreCase(dsId)) {
+                    return iamService.hasResourcePermission(principal, IamResourceType.VIEW, name, IamAction.READ)
+                            || iamService.hasTablePermission(principal, dsId, name, "read");
+                }
+                return iamService.hasTablePermission(principal, dsId, name, "read");
+            }
+            if (segs.size() == 2 && "updates".equalsIgnoreCase(segs.get(0))) {
+                return iamService.hasResourcePermission(principal, IamResourceType.UPDATE, segs.get(1), IamAction.READ);
+            }
+            if (segs.size() == 2 && "reports".equalsIgnoreCase(segs.get(0))) {
+                return iamService.hasResourcePermission(principal, IamResourceType.REPORT, segs.get(1), IamAction.READ)
+                        || iamService.hasTablePermission(principal, "reports", segs.get(1), "read");
             }
             if (segs.size() == 1 && "datasheet".equalsIgnoreCase(segs.getFirst())) {
                 return iamService.isAdmin(principal);
@@ -334,6 +349,8 @@ public class McpResourceProvider {
                         .toList();
 
         if (segments.size() == 1 && "info".equalsIgnoreCase(segments.getFirst())) {
+            boolean authEnabled = iamService != null && iamService.isAuthEnabled();
+            IamPrincipal principal = authEnabled ? iamService.currentPrincipalOrDefault() : null;
             Map<String, Object> info = new LinkedHashMap<>();
             info.put("cellId", config.cellId());
             info.put("engineVersion", EngineVersion.versionString());
@@ -344,18 +361,39 @@ public class McpResourceProvider {
             info.put("runtimeMode", config.workerBaseUrl() == null ? "jvm-inprocess" : "jvm-container");
             info.put("activeDatasheet", datasheetManager.getActiveSummary());
             info.put("datasheets", datasheetManager.listSummaries());
-            info.put("datasources", catalog.listSummaries());
-            info.put("restDatasources", restCatalog.listSummaries());
-            info.put("derivedDatasources", derivedCatalog.listSummaries());
-            info.put("updates", updateService != null
+            info.put("datasources", catalog.listSummaries().stream()
+                    .filter(d -> !authEnabled || iamService.hasAnyDatasourceReadAccess(principal, d.id(), List.of()))
+                    .toList());
+            info.put("restDatasources", restCatalog.listSummaries().stream()
+                    .filter(d -> !authEnabled || iamService.hasAnyDatasourceReadAccess(principal, String.valueOf(d.get("datasourceId")), List.of()))
+                    .toList());
+            info.put("derivedDatasources", derivedCatalog.listSummaries().stream()
+                    .filter(v -> !authEnabled || iamService.hasResourcePermission(principal, IamResourceType.VIEW, String.valueOf(v.get("id")), IamAction.READ)
+                            || iamService.hasTablePermission(principal, "views", String.valueOf(v.get("id")), "read"))
+                    .toList());
+            info.put("updates", (updateService != null
                     ? updateService.listSummaries()
-                    : (updateCatalog != null ? updateCatalog.listSummaries() : List.of()));
-            info.put("exposedResources", exposedResourceService.listSummaries(config.cellId()));
-            info.put("dsDatasources", externalDsCatalog.listSummaries());
-            info.put("programmaticDatasources", programmaticCatalog != null ? programmaticCatalog.listSummaries() : List.of());
-            info.put("fileDatasources", fileCatalog != null ? fileCatalog.listSummaries() : List.of());
-            info.put("applications", applicationService != null ? applicationService.listApplications() : List.of());
-            info.put("reports", reportService != null ? reportService.listReports() : List.of());
+                    : (updateCatalog != null ? updateCatalog.listSummaries() : List.<Map<String, Object>>of())).stream()
+                    .filter(u -> !authEnabled || iamService.hasResourcePermission(principal, IamResourceType.UPDATE, String.valueOf(u.get("id")), IamAction.READ))
+                    .toList());
+            info.put("exposedResources", exposedResourceService.listSummaries(config.cellId()).stream()
+                    .filter(r -> !authEnabled || iamService.hasAnyDatasourceReadAccess(principal, String.valueOf(r.get("datasourceId")), List.of()))
+                    .toList());
+            info.put("dsDatasources", externalDsCatalog.listSummaries().stream()
+                    .filter(d -> !authEnabled || iamService.hasAnyDatasourceReadAccess(principal, String.valueOf(d.get("datasourceId")), List.of()))
+                    .toList());
+            info.put("programmaticDatasources", (programmaticCatalog != null ? programmaticCatalog.listSummaries() : List.<Map<String, Object>>of()).stream()
+                    .filter(d -> !authEnabled || iamService.hasAnyDatasourceReadAccess(principal, String.valueOf(d.get("datasourceId")), List.of()))
+                    .toList());
+            info.put("fileDatasources", (fileCatalog != null ? fileCatalog.listSummaries() : List.<Map<String, Object>>of()).stream()
+                    .filter(d -> !authEnabled || iamService.hasAnyDatasourceReadAccess(principal, String.valueOf(d.get("datasourceId")), List.of()))
+                    .toList());
+            info.put("applications", (applicationService != null ? applicationService.listApplications() : List.<org.reldb.datasheet.app.ApplicationDefinition>of()).stream()
+                    .filter(a -> !authEnabled || iamService.hasResourcePermission(principal, IamResourceType.APPLICATION, a.id(), IamAction.READ))
+                    .toList());
+            info.put("reports", (reportService != null ? reportService.listReports() : List.<org.reldb.datasheet.report.ReportDefinition>of()).stream()
+                    .filter(r -> !authEnabled || iamService.hasResourcePermission(principal, IamResourceType.REPORT, r.id(), IamAction.READ))
+                    .toList());
             info.put("datasourceRenames", datasheetManager.listDatasourceRenames());
             info.put("endpoints", endpointRegistry.listAll());
             info.put("gitRepos", gitManager.listRepositories());
@@ -409,6 +447,13 @@ public class McpResourceProvider {
 
         if (segments.size() == 2 && "views".equalsIgnoreCase(segments.getFirst())) {
             String viewName = segments.get(1);
+            if (iamService != null && iamService.isAuthEnabled()) {
+                IamPrincipal p = iamService.currentPrincipalOrDefault();
+                if (!iamService.hasResourcePermission(p, IamResourceType.VIEW, viewName, IamAction.READ)
+                        && !iamService.hasTablePermission(p, "views", viewName, "read")) {
+                    throw new SecurityException("Forbidden: missing 'read' permission on view '" + viewName + "'");
+                }
+            }
             try {
                 QueryResult qr = derivedDataService.listRows(viewName, 50, 0, null, null, null, null, null, true);
                 return List.of(jsonContent(rawUri, qr));
@@ -421,15 +466,26 @@ public class McpResourceProvider {
         }
 
         if (segments.size() == 1 && "views".equalsIgnoreCase(segments.getFirst())) {
+            boolean authEnabled = iamService != null && iamService.isAuthEnabled();
+            IamPrincipal p = authEnabled ? iamService.currentPrincipalOrDefault() : null;
+            List<Map<String, Object>> views = derivedCatalog.listSummaries().stream()
+                    .filter(v -> !authEnabled
+                            || iamService.hasResourcePermission(p, IamResourceType.VIEW, String.valueOf(v.get("id")), IamAction.READ)
+                            || iamService.hasTablePermission(p, "views", String.valueOf(v.get("id")), "read"))
+                    .toList();
             return List.of(jsonContent(rawUri, Map.of(
                     "datasourceId", "views",
-                    "views", derivedCatalog.listSummaries())));
+                    "views", views)));
         }
 
         if (segments.size() == 1 && UpdateConfig.DATASOURCE_ID.equalsIgnoreCase(segments.getFirst())) {
-            List<Map<String, Object>> updates = updateService != null
+            boolean authEnabled = iamService != null && iamService.isAuthEnabled();
+            IamPrincipal p = authEnabled ? iamService.currentPrincipalOrDefault() : null;
+            List<Map<String, Object>> updates = (updateService != null
                     ? updateService.listSummaries()
-                    : (updateCatalog != null ? updateCatalog.listSummaries() : List.of());
+                    : (updateCatalog != null ? updateCatalog.listSummaries() : List.<Map<String, Object>>of())).stream()
+                    .filter(u -> !authEnabled || iamService.hasResourcePermission(p, IamResourceType.UPDATE, String.valueOf(u.get("id")), IamAction.READ))
+                    .toList();
             return List.of(jsonContent(rawUri, Map.of(
                     "datasourceId", UpdateConfig.DATASOURCE_ID,
                     "updates", updates)));
@@ -437,6 +493,9 @@ public class McpResourceProvider {
 
         if (segments.size() == 2 && UpdateConfig.DATASOURCE_ID.equalsIgnoreCase(segments.getFirst())) {
             String updateId = segments.get(1);
+            if (iamService != null && iamService.isAuthEnabled()) {
+                iamService.requireResourcePermission(IamResourceType.UPDATE, updateId, IamAction.READ);
+            }
             if (updateCatalog == null) {
                 throw new IllegalArgumentException("Update catalog is unavailable");
             }
@@ -454,14 +513,31 @@ public class McpResourceProvider {
         }
 
         if (segments.size() == 1 && ReportSchemas.REPORTS_DATASOURCE_ID.equalsIgnoreCase(segments.getFirst())) {
+            boolean authEnabled = iamService != null && iamService.isAuthEnabled();
+            IamPrincipal p = authEnabled ? iamService.currentPrincipalOrDefault() : null;
+            List<org.reldb.datasheet.report.ReportDefinition> reports = (reportService != null
+                    ? reportService.listReports()
+                    : List.<org.reldb.datasheet.report.ReportDefinition>of()).stream()
+                    .filter(r -> !authEnabled
+                            || iamService.hasResourcePermission(p, IamResourceType.REPORT, r.id(), IamAction.READ)
+                            || iamService.hasTablePermission(p, "reports", r.id(), "read"))
+                    .toList();
             return List.of(jsonContent(rawUri, Map.of(
                     "datasourceId", ReportSchemas.REPORTS_DATASOURCE_ID,
-                    "reports", reportService != null ? reportService.listReports() : List.of())));
+                    "reports", reports)));
         }
 
         if (segments.size() == 2 && ReportSchemas.REPORTS_DATASOURCE_ID.equalsIgnoreCase(segments.getFirst())
                 && reportService != null) {
-            return List.of(jsonContent(rawUri, reportService.getReport(segments.get(1))));
+            String reportId = segments.get(1);
+            if (iamService != null && iamService.isAuthEnabled()) {
+                IamPrincipal p = iamService.currentPrincipalOrDefault();
+                if (!iamService.hasResourcePermission(p, IamResourceType.REPORT, reportId, IamAction.READ)
+                        && !iamService.hasTablePermission(p, "reports", reportId, "read")) {
+                    throw new SecurityException("Forbidden: missing 'read' permission on report '" + reportId + "'");
+                }
+            }
+            return List.of(jsonContent(rawUri, reportService.getReport(reportId)));
         }
 
         // ds://<cellId>/<datasourceId>/<tableName>/(schema|rows)

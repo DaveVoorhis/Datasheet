@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.iam.IamAction;
 import org.reldb.datasheet.iam.IamContext;
 import org.reldb.datasheet.iam.IamPrincipal;
 import org.reldb.datasheet.iam.IamService;
@@ -277,8 +278,22 @@ public final class SqlSessionManager implements AutoCloseable {
             throw new SecurityException("Datasource '" + datasourceId + "' is read-only");
         }
         IamService iam = this.iamService;
-        if (anyMutating && iam != null && iam.isAuthEnabled()) {
-            iam.requireAdmin();
+        if (iam != null && iam.isAuthEnabled()) {
+            for (String stmtSql : statements) {
+                if (isReadOnlyStatement(stmtSql)) {
+                    iam.requireTablePermission(datasourceId, "*", "read");
+                    continue;
+                }
+                String kw = leadingKeyword(stmtSql);
+                switch (kw) {
+                    case "ATTACH", "DETACH" -> iam.requireAdmin();
+                    case "DROP" -> iam.requireDatasourcePermission(datasourceId, IamAction.DELETE);
+                    case "CREATE", "ALTER", "RENAME" -> iam.requireDatasourcePermission(datasourceId, IamAction.ALTER);
+                    case "DELETE", "TRUNCATE" -> iam.requireTablePermission(datasourceId, "*", "delete");
+                    case "INSERT", "UPDATE", "REPLACE", "MERGE", "UPSERT" -> iam.requireTablePermission(datasourceId, "*", "write");
+                    default -> iam.requireDatasourcePermission(datasourceId, IamAction.ALTER);
+                }
+            }
         }
 
         synchronized (session) {

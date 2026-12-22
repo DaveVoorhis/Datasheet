@@ -97,6 +97,12 @@
             <artifactId>plotly.js-dist-min</artifactId>
         </dependency>
 
+        <!-- IAM / JOSE / JWKS -->
+        <dependency>
+            <groupId>com.nimbusds</groupId>
+            <artifactId>nimbus-jose-jwt</artifactId>
+        </dependency>
+
         <!-- Logging -->
         <dependency>
             <groupId>org.slf4j</groupId>

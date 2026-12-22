@@ -72,6 +72,7 @@ const els = {
     authModal: document.getElementById("auth-modal"),
     authModalClose: document.getElementById("auth-modal-close"),
     authStatusSummary: document.getElementById("auth-status-summary"),
+    authProvidersBox: document.getElementById("auth-providers-box"),
     authTokenInput: document.getElementById("auth-token-input"),
     authModalStatus: document.getElementById("auth-modal-status"),
     authSignoutBtn: document.getElementById("auth-signout-btn"),
@@ -247,6 +248,9 @@ async function apiJson(url, options = {}) {
     }
     if (tok && isSameOriginUrl(url) && !mergedHeaders.Authorization && !mergedHeaders.authorization) {
         mergedHeaders.Authorization = `Bearer ${tok}`;
+    }
+    if (upperMethod !== "GET" && upperMethod !== "HEAD" && isSameOriginUrl(url) && !mergedHeaders["X-Datasheet-Csrf"]) {
+        mergedHeaders["X-Datasheet-Csrf"] = "1";
     }
     try {
         const res = await fetch(url, {
@@ -803,6 +807,34 @@ async function submitViewParamsModal() {
     }
 }
 
+async function renderAppAuthProviders() {
+    if (!els.authProvidersBox) return;
+    const res = await apiJson("/api/v1/auth/providers", {
+        skipDisconnectModal: true,
+        skipAuthPrompt: true
+    });
+    const providers = (res.ok && Array.isArray(res.data?.providers)) ? res.data.providers : [];
+    if (providers.length === 0) {
+        els.authProvidersBox.innerHTML = "";
+        els.authProvidersBox.classList.add("hidden");
+        return;
+    }
+    const returnTo = encodeURIComponent(window.location.pathname + window.location.search);
+    els.authProvidersBox.innerHTML = "";
+    const lbl = document.createElement("div");
+    lbl.className = "auth-providers-label";
+    lbl.textContent = "Single Sign-On Providers";
+    els.authProvidersBox.appendChild(lbl);
+    for (const p of providers) {
+        const a = document.createElement("a");
+        a.className = "btn btn-primary auth-provider-btn";
+        a.href = `${p.loginUrl || `/api/v1/auth/login/${encodeURIComponent(p.id)}`}?returnTo=${returnTo}`;
+        a.textContent = `Sign in with ${p.displayName || p.id}`;
+        els.authProvidersBox.appendChild(a);
+    }
+    els.authProvidersBox.classList.remove("hidden");
+}
+
 function openAuthModal(statusMsg = "") {
     if (!els.authModal) return;
     if (els.authTokenInput) {
@@ -812,15 +844,16 @@ function openAuthModal(statusMsg = "") {
         const iam = runtimeData?.iam || {};
         els.authStatusSummary.textContent = iam.authEnabled
             ? `Authentication required (${iam.subject || "unauthenticated"}).`
-            : "IAM Bearer token settings.";
+            : "IAM Sign-In & Token settings.";
     }
+    void renderAppAuthProviders();
     if (els.authModalStatus) {
         els.authModalStatus.textContent = statusMsg || "";
         els.authModalStatus.classList.toggle("hidden", !statusMsg);
         els.authModalStatus.className = `inline-status${statusMsg ? " error" : " hidden"}`;
     }
     els.authModal.classList.remove("hidden");
-    focusModal(els.authModal, els.authTokenInput);
+    focusModal(els.authModal, els.authModalClose);
 }
 
 function closeAuthModal() {
@@ -855,7 +888,7 @@ function findRuntimeReport(reportId) {
 
 const formsController = new FormsController({
     appMode: true,
-    isAppReadOnly: () => Boolean(runtimeData?.application?.readOnly),
+    isAppReadOnly: () => Boolean(runtimeData?.effectiveReadOnly ?? runtimeData?.application?.readOnly),
     els: {
         formRuntimeView: els.formRuntimeView
     },
@@ -1380,8 +1413,10 @@ async function loadAndBootApplication() {
                 els.authBtn.textContent = iamRes.data.authenticated ? iamRes.data.subject || "Signed In" : "Sign In";
             }
             if (iamRes.data.authEnabled && !iamRes.data.authenticated) {
+                const errParams = new URLSearchParams(window.location.search);
+                const authErr = errParams.get("authError");
                 dismissAppBootSplash();
-                openAuthModal("Please provide a valid Bearer JWT token to open this application.");
+                openAuthModal(authErr || "Please sign in or provide a valid token to open this application.");
                 return;
             }
         }
@@ -1423,7 +1458,7 @@ async function loadAndBootApplication() {
             els.version.classList.toggle("hidden", !app?.version);
         }
         if (els.readOnlyBadge) {
-            els.readOnlyBadge.classList.toggle("hidden", !app?.readOnly);
+            els.readOnlyBadge.classList.toggle("hidden", !(runtimeData?.effectiveReadOnly ?? app?.readOnly));
         }
         if (els.subtitle) {
             els.subtitle.textContent = app?.description || "";
@@ -1572,10 +1607,19 @@ function wireEvents() {
         connectLiveStream();
         void loadAndBootApplication();
     });
-    els.authSignoutBtn?.addEventListener("click", () => {
+    els.authSignoutBtn?.addEventListener("click", async () => {
+        const res = await apiJson("/api/v1/auth/logout", {
+            method: "POST",
+            skipDisconnectModal: true,
+            skipAuthPrompt: true
+        });
         writeToken("");
         if (els.authTokenInput) els.authTokenInput.value = "";
         closeAuthModal();
+        if (res.ok && res.data?.endSessionUrl) {
+            window.location.assign(res.data.endSessionUrl);
+            return;
+        }
         connectLiveStream();
         void loadAndBootApplication();
     });

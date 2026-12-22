@@ -69,6 +69,7 @@ import org.reldb.datasheet.type.DatasheetTypeService;
 import org.reldb.datasheet.update.UpdateCatalog;
 import org.reldb.datasheet.update.UpdateService;
 import org.reldb.datasheet.api.routes.ApplicationAndPwaRoutes;
+import org.reldb.datasheet.api.routes.AuthRoutes;
 import org.reldb.datasheet.api.routes.CellInfoAndDatasheetRoutes;
 import org.reldb.datasheet.api.routes.CodeDebugRoutes;
 import org.reldb.datasheet.api.routes.CodeWorkspaceRoutes;
@@ -175,8 +176,9 @@ public class CellRouter implements AutoCloseable {
         router.route().handler(RouterSupport::addSecurityHeaders);
         router.route().handler(BodyHandler.create().setBodyLimit(64L * 1024L * 1024L));
 
-        // 1. Public Health, Version, Heartbeat, Startup Status & IAM Discovery
+        // 1. Public Health, Version, Heartbeat, Startup Status, Auth Flow & IAM Discovery
         new HealthAndSessionRoutes(support).register(router);
+        new AuthRoutes(support).register(router);
 
         // 2. Offline IAM Authentication Middleware for /api/* and /endpoints*
         Handler<RoutingContext> authPreHandler = support::authenticateRequest;

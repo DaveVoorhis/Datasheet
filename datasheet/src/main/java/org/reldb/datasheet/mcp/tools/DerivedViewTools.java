@@ -10,6 +10,8 @@ import org.reldb.datasheet.derived.DerivedDefinitionMode;
 import org.reldb.datasheet.derived.DerivedDefinitionTranslator;
 import org.reldb.datasheet.derived.DerivedGraphSpec;
 import org.reldb.datasheet.derived.DerivedQbeSpec;
+import org.reldb.datasheet.iam.IamAction;
+import org.reldb.datasheet.iam.IamResourceType;
 import org.reldb.datasheet.mcp.McpServerContext;
 import org.reldb.datasheet.mcp.McpToolModule;
 import org.reldb.datasheet.mcp.McpToolRegistry.ToolSpec;
@@ -150,7 +152,7 @@ public class DerivedViewTools implements McpToolModule {
             }
             return ctx.getDerivedDataService().preview(cfg, paramValues);
         }
-        ctx.requireAdmin();
+        ctx.requireResourcePermission(IamResourceType.VIEW, "*", IamAction.ALTER);
         ctx.getDerivedDataService().createOrUpdate(cfg, true, paramValues);
         ctx.getDatasheetManager().persistActive();
         Map<String, Object> out = new LinkedHashMap<>(
@@ -160,8 +162,8 @@ public class DerivedViewTools implements McpToolModule {
     }
 
     private Map<String, Object> handleUpdateDerivedDatasource(JsonNode args) throws Exception {
-        ctx.requireAdmin();
         String id = requireText(args, "id");
+        ctx.requireResourcePermission(IamResourceType.VIEW, DerivedDatasourceConfig.normalizeId(id), IamAction.ALTER);
         DerivedDatasourceConfig existing = ctx.getDerivedCatalog().get(id);
 
         DerivedDatasourceConfig.DerivationKind kind = optText(args, "kind") != null
@@ -212,6 +214,10 @@ public class DerivedViewTools implements McpToolModule {
         if (newId != null && !DerivedDatasourceConfig.normalizeId(newId).equals(updated.id())) {
             Map<String, Object> renameRes = ctx.getDatasheetManager().renameDatasource("VIEW", updated.id(), newId);
             String finalViewId = String.valueOf(renameRes.get("bareNewId"));
+            if (ctx.getIamService() != null) {
+                ctx.getIamService().renameResourcePermissions(
+                        ctx.getDatasheetManager().getActiveId(), IamResourceType.VIEW, updated.id(), finalViewId);
+            }
             Map<String, Object> out = new LinkedHashMap<>(
                     DerivedDatasourceCatalog.summaryMap(ctx.getDerivedCatalog().findEntry(finalViewId).orElseThrow()));
             out.put("status", "renamed");
@@ -256,8 +262,8 @@ public class DerivedViewTools implements McpToolModule {
     }
 
     private Map<String, Object> handleRefreshDerivedDatasource(JsonNode args) throws Exception {
-        ctx.requireAdmin();
         String id = requireText(args, "id");
+        ctx.requireResourcePermission(IamResourceType.VIEW, DerivedDatasourceConfig.normalizeId(id), IamAction.WRITE);
         Map<String, Object> paramValues = readObjectMap(args, "paramValues");
         DerivedDatasourceCatalog.Entry entry = ctx.getDerivedDataService().refresh(id, paramValues);
         ctx.getDatasheetManager().persistActive();
@@ -267,12 +273,17 @@ public class DerivedViewTools implements McpToolModule {
     }
 
     private Map<String, Object> handleDeleteDerivedDatasource(JsonNode args) {
-        ctx.requireAdmin();
         String id = requireText(args, "id");
+        String normId = DerivedDatasourceConfig.normalizeId(id);
+        ctx.requireResourcePermission(IamResourceType.VIEW, normId, IamAction.DELETE);
         if (!ctx.getDerivedDataService().delete(id)) {
             throw new IllegalArgumentException("Derived datasource not found: " + id);
         }
+        if (ctx.getIamService() != null) {
+            ctx.getIamService().cleanupDeletedResourcePermissions(
+                    ctx.getDatasheetManager().getActiveId(), IamResourceType.VIEW, normId);
+        }
         ctx.getDatasheetManager().persistActive();
-        return Map.of("status", "deleted", "id", DerivedDatasourceConfig.normalizeId(id));
+        return Map.of("status", "deleted", "id", normId);
     }
 }

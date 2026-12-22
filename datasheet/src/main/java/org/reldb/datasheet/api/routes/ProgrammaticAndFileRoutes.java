@@ -10,6 +10,8 @@ import org.reldb.datasheet.file.FileDataService;
 import org.reldb.datasheet.file.FileDatasourceCatalog;
 import org.reldb.datasheet.file.FileDatasourceConfig;
 import org.reldb.datasheet.file.FileDatasourceFormat;
+import org.reldb.datasheet.iam.IamAction;
+import org.reldb.datasheet.iam.IamResourceType;
 import org.reldb.datasheet.programmatic.ProgrammaticDatasourceCatalog;
 import org.reldb.datasheet.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.sdk.QueryResult;
@@ -70,12 +72,15 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
 
 
     private void handleListProgrammaticDatasources(RoutingContext ctx) {
-        JsonSupport.sendJson(ctx, 200, Map.of("programmaticDatasources", s.buildProgrammaticSummaries()));
+        List<Map<String, Object>> filtered = s.buildProgrammaticSummaries().stream()
+                .filter(ds -> s.canReadDatasource(String.valueOf(ds.get("datasourceId"))))
+                .toList();
+        JsonSupport.sendJson(ctx, 200, Map.of("programmaticDatasources", filtered));
     }
 
     private void handleRegisterProgrammaticDatasource(RoutingContext ctx) {
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireDatasourcePermission("prog:*", IamAction.ALTER);
             if (s.programmaticCatalog == null || s.programmaticDataService == null) {
                 JsonSupport.sendError(ctx, 500, "Programmatic datasources are unavailable");
                 return;
@@ -114,7 +119,7 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
     private void handleGetProgrammaticConfig(RoutingContext ctx) {
         String id = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireDatasourcePermission("prog:" + ProgrammaticDatasourceCatalog.normalizeId(id), IamAction.ALTER);
             ProgrammaticDatasourceConfig cfg = s.programmaticCatalog.get(id);
             JsonSupport.sendJson(ctx, 200, cfg);
         } catch (SecurityException e) {
@@ -127,7 +132,7 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
     private void handleUpdateProgrammaticDatasource(RoutingContext ctx) {
         String id = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireDatasourcePermission("prog:" + ProgrammaticDatasourceCatalog.normalizeId(id), IamAction.ALTER);
             ProgrammaticDatasourceConfig existing = s.programmaticCatalog.get(id);
             JsonNode body = JsonSupport.readBodyTree(ctx);
 
@@ -191,12 +196,14 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
 
     private void handleUnregisterProgrammaticDatasource(RoutingContext ctx) {
         String id = ctx.pathParam("id");
+        String fullId = "prog:" + ProgrammaticDatasourceCatalog.normalizeId(id);
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireDatasourcePermission(fullId, IamAction.DELETE);
             if (!s.programmaticCatalog.unregister(id)) {
                 s.sendMissingOrRenamedError(ctx, "PROGRAMMATIC", id, 404, "Programmatic datasource not found: " + id);
                 return;
             }
+            s.iamService.cleanupDeletedResourcePermissions(s.datasheetManager.getActiveId(), IamResourceType.DATASOURCE, fullId);
             s.programmaticDataService.invalidateCache(id);
             s.datasheetManager.persistActive();
             JsonSupport.sendJson(ctx, 200, Map.of("status", "unregistered", "id", ProgrammaticDatasourceCatalog.normalizeId(id)));
@@ -292,7 +299,10 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
     }
 
     private void handleListFileDatasources(RoutingContext ctx) {
-        JsonSupport.sendJson(ctx, 200, Map.of("fileDatasources", s.buildFileSummaries()));
+        List<Map<String, Object>> filtered = s.buildFileSummaries().stream()
+                .filter(ds -> s.canReadDatasource(String.valueOf(ds.get("datasourceId"))))
+                .toList();
+        JsonSupport.sendJson(ctx, 200, Map.of("fileDatasources", filtered));
     }
 
     private void handleBrowseFiles(RoutingContext ctx) {
@@ -345,7 +355,7 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
 
     private void handleRegisterFileDatasource(RoutingContext ctx) {
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireDatasourcePermission("file:*", IamAction.ALTER);
             if (s.fileCatalog == null || s.fileDataService == null) {
                 JsonSupport.sendError(ctx, 500, "File datasources are unavailable");
                 return;
@@ -498,7 +508,7 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
     private void handleGetFileConfig(RoutingContext ctx) {
         String id = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireDatasourcePermission("file:" + FileDatasourceCatalog.normalizeId(id), IamAction.ALTER);
             FileDatasourceConfig cfg = s.fileCatalog.get(id);
             JsonSupport.sendJson(ctx, 200, cfg);
         } catch (SecurityException e) {
@@ -511,7 +521,7 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
     private void handleUpdateFileDatasource(RoutingContext ctx) {
         String id = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireDatasourcePermission("file:" + FileDatasourceCatalog.normalizeId(id), IamAction.ALTER);
             FileDatasourceConfig existing = s.fileCatalog.get(id);
             JsonNode body = JsonSupport.readBodyTree(ctx);
 
@@ -601,12 +611,14 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
 
     private void handleUnregisterFileDatasource(RoutingContext ctx) {
         String id = ctx.pathParam("id");
+        String fullId = "file:" + FileDatasourceCatalog.normalizeId(id);
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireDatasourcePermission(fullId, IamAction.DELETE);
             if (s.fileCatalog == null || !s.fileCatalog.unregister(id)) {
                 s.sendMissingOrRenamedError(ctx, "FILE", id, 404, "File datasource not found: " + id);
                 return;
             }
+            s.iamService.cleanupDeletedResourcePermissions(s.datasheetManager.getActiveId(), IamResourceType.DATASOURCE, fullId);
             s.datasheetManager.persistActive();
             JsonSupport.sendJson(ctx, 200, Map.of("status", "unregistered", "id", FileDatasourceCatalog.normalizeId(id)));
         } catch (SecurityException e) {
@@ -709,7 +721,7 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
         String table = ctx.pathParam("table");
         String normDs = "file:" + FileDatasourceCatalog.normalizeId(id);
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireDatasourcePermission(normDs, IamAction.ALTER);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             String name = RouterSupport.firstText(body, "name", "columnName");
             String defaultValue = body.has("defaultValue") && !body.get("defaultValue").isNull()

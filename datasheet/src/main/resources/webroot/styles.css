@@ -3617,6 +3617,151 @@ tr.virtual-spacer td {
     color: var(--ok-text-bright);
 }
 
+.auth-providers-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.auth-providers-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.auth-provider-btn {
+    text-align: center;
+    text-decoration: none;
+    justify-content: center;
+}
+
+.auth-token-details {
+    margin-top: 12px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px 10px;
+}
+
+.auth-token-details > summary {
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.auth-token-actions {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 8px;
+}
+
+.iam-admin-card {
+    width: min(1040px, 96vw);
+    max-height: 90vh;
+}
+
+.iam-admin-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 8px 16px 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.iam-tab-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    border-bottom: none;
+    border-radius: 6px 6px 0 0;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    cursor: pointer;
+}
+
+.iam-tab-btn.active {
+    background: var(--panel);
+    border-color: var(--border);
+    color: var(--text);
+}
+
+.iam-section {
+    margin-bottom: 18px;
+}
+
+.iam-section h4 {
+    margin: 0 0 8px;
+    font-size: 13px;
+}
+
+.iam-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+}
+
+.iam-table th,
+.iam-table td {
+    text-align: left;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: middle;
+}
+
+.iam-form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 8px 12px;
+}
+
+.iam-inline-form,
+.iam-actions-row,
+.iam-actions-checks {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.iam-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    font-size: 11px;
+    margin: 1px;
+}
+
+.iam-chip-x {
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    color: inherit;
+    padding: 0 2px;
+}
+
+.iam-mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 11px;
+}
+
+.iam-sub,
+.iam-empty {
+    font-size: 11px;
+    color: var(--muted);
+}
+
+.iam-mini-select {
+    font-size: 11px;
+    padding: 2px 4px;
+}
+
 .stream-pill {
     font-size: 11px;
     padding: 2px 8px;

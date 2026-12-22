@@ -51,21 +51,58 @@ export async function refreshIamStatus() {
     return res.data || null;
 }
 
+export async function renderAuthProvidersBox(containerEl) {
+    if (!containerEl) return;
+    const res = await apiJson("/api/v1/auth/providers", {
+        skipDisconnectModal: true,
+        isMutation: false
+    });
+    const providers = (res.ok && Array.isArray(res.data?.providers)) ? res.data.providers : [];
+    if (els.authTokenDetails) {
+        els.authTokenDetails.open = providers.length === 0;
+    }
+    if (providers.length === 0) {
+        containerEl.innerHTML = "";
+        containerEl.classList.add("hidden");
+        return;
+    }
+    const returnTo = encodeURIComponent(window.location.pathname + window.location.search);
+    containerEl.innerHTML = `<div class="auth-providers-label">Single Sign-On Providers</div>` +
+        providers.map(p =>
+            `<a class="btn btn-primary auth-provider-btn" href="${escapeHtml(p.loginUrl || `/api/v1/auth/login/${encodeURIComponent(p.id)}`)}?returnTo=${returnTo}">Sign in with ${escapeHtml(p.displayName || p.id)}</a>`
+        ).join("");
+    containerEl.classList.remove("hidden");
+}
+
 export function openAuthModal(message = null) {
     if (!els.authModal) return;
     const s = state.iamStatus || {};
     if (els.authStatusSummary) {
         const algos = Array.isArray(s.algorithms) ? s.algorithms.join(", ") : "HS256/RS256/ES256";
         const roles = Array.isArray(s.roles) ? s.roles.join(", ") : "-";
+        const method = s.authMethod ? ` (${s.authMethod})` : "";
+        const authLabel = s.authEnabled
+            ? (s.providersCount > 0 ? "Yes (Bearer JWT) · SSO enabled" : "Yes (Bearer JWT)")
+            : "No (Local Open Mode)";
         els.authStatusSummary.innerHTML = `
-            <div class="conn-detail-row"><span class="conn-detail-label">Auth Required</span><span class="conn-detail-val">${s.authEnabled ? "Yes (Bearer JWT)" : "No (Local Open Mode)"}</span></div>
-            <div class="conn-detail-row"><span class="conn-detail-label">Subject</span><span class="conn-detail-val">${escapeHtml(s.subject || (s.authenticated ? "authenticated" : "anonymous"))}</span></div>
+            <div class="conn-detail-row"><span class="conn-detail-label">Auth Required</span><span class="conn-detail-val">${authLabel}</span></div>
+            <div class="conn-detail-row"><span class="conn-detail-label">Subject</span><span class="conn-detail-val">${escapeHtml((s.subject || (s.authenticated ? "authenticated" : "anonymous")) + method)}</span></div>
             <div class="conn-detail-row"><span class="conn-detail-label">Roles</span><span class="conn-detail-val">${escapeHtml(roles || "-")}</span></div>
             <div class="conn-detail-row"><span class="conn-detail-label">Algorithms</span><span class="conn-detail-val">${escapeHtml(algos)}</span></div>
         `;
     }
+    if (els.authTokenDetails) {
+        els.authTokenDetails.open = !(s.providersCount > 0);
+    }
+    if (els.authAdminBtn) {
+        const canAdmin = !s.authEnabled || Boolean(s.admin);
+        els.authAdminBtn.classList.toggle("hidden", !canAdmin);
+    }
     if (els.authTokenInput) {
         els.authTokenInput.value = state.authToken || "";
+    }
+    if (els.authProvidersBox) {
+        void renderAuthProvidersBox(els.authProvidersBox);
     }
     if (els.authModalStatus) {
         if (message) {
@@ -649,16 +686,30 @@ export function wireIamStreamLogicEvents() {
             startHeartbeatLoop();
         });
     }
+    if (els.authAdminBtn) {
+        els.authAdminBtn.addEventListener("click", () => {
+            els.authModal?.classList.add("hidden");
+            appActions.openIamAdminModal?.("providers");
+        });
+    }
     if (els.authSignoutBtn) {
         els.authSignoutBtn.addEventListener("click", async () => {
+            const logoutRes = await apiJson("/api/v1/auth/logout", {
+                method: "POST",
+                skipDisconnectModal: true
+            });
             state.authToken = "";
             writeStorage("datasheet.authToken", "");
             if (els.authTokenInput) els.authTokenInput.value = "";
             closeLiveStream();
             state.streamTransport = "paused";
             updateStreamPill();
-            await refreshIamStatus();
             els.authModal.classList.add("hidden");
+            if (logoutRes.ok && logoutRes.data?.endSessionUrl) {
+                window.location.assign(logoutRes.data.endSessionUrl);
+                return;
+            }
+            await refreshIamStatus();
             await loadCellInfo();
         });
     }

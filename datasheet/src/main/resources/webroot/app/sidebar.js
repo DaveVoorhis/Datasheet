@@ -324,6 +324,24 @@ export async function loadCellInfo(options = {}) {
     }
     state.cellInfo = data;
     state.datasheetTypes = Array.isArray(data.datasheetTypes) ? data.datasheetTypes : [];
+    const caps = data.capabilities || null;
+    if (caps) {
+        const toggleCap = (el, allowed) => {
+            if (el && allowed === false) {
+                el.classList.add("hidden");
+            } else if (el && allowed === true) {
+                el.classList.remove("hidden");
+            }
+        };
+        toggleCap(els.connectSqlBtn, caps.canCreateDatasource);
+        toggleCap(els.linkRestBtn, caps.canCreateDatasource);
+        toggleCap(els.linkDsBtn, caps.canCreateDatasource);
+        toggleCap(els.linkProgBtn, caps.canCreateDatasource);
+        toggleCap(els.linkFileBtn, caps.canCreateDatasource);
+        toggleCap(els.addFormBtn, caps.canCreateForm);
+        toggleCap(els.newReportBtn, caps.canCreateReport);
+        toggleCap(els.addAppBtn, caps.canCreateApplication);
+    }
     renderEngineVersionBadge(data);
     updateCellBadgeConnectionState();
     await renderSidebar(data);

@@ -77,6 +77,9 @@ export async function apiJson(url, options = {}) {
     if (state.authToken && isSameOriginUrl(url) && !reqHeaders.Authorization && !reqHeaders.authorization) {
         reqHeaders.Authorization = `Bearer ${state.authToken}`;
     }
+    if (effectiveIsMutation && isSameOriginUrl(url) && !reqHeaders["X-Datasheet-Csrf"]) {
+        reqHeaders["X-Datasheet-Csrf"] = "1";
+    }
     const authKey = reqHeaders.Authorization || reqHeaders.authorization || "anon";
     const cacheKey = `${url}|${authKey}`;
     const hasCallerIfNoneMatch = Object.keys(reqHeaders).some(

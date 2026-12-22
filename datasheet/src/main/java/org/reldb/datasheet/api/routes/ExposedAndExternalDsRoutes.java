@@ -6,6 +6,8 @@ import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
 import lombok.RequiredArgsConstructor;
 import org.reldb.datasheet.store.DatasourceRenamedException;
+import org.reldb.datasheet.iam.IamAction;
+import org.reldb.datasheet.iam.IamResourceType;
 import org.reldb.datasheet.resource.ExposedDatasourceResource;
 import org.reldb.datasheet.resource.ExposedResourceRequest;
 import org.reldb.datasheet.resource.ExternalDsCatalog;
@@ -65,9 +67,12 @@ public class ExposedAndExternalDsRoutes implements RouteModule {
 
 
     private void handleListExposedResources(RoutingContext ctx) {
+        List<Map<String, Object>> filtered = s.exposedResourceService.listSummaries(s.config.cellId()).stream()
+                .filter(r -> s.canReadDatasource(String.valueOf(r.get("datasourceId"))))
+                .toList();
         JsonSupport.sendJson(ctx, 200, Map.of(
                 "cellId", s.config.cellId(),
-                "resources", s.exposedResourceService.listSummaries(s.config.cellId())));
+                "resources", filtered));
     }
 
     private void handleExposeResource(RoutingContext ctx) {
@@ -239,7 +244,10 @@ public class ExposedAndExternalDsRoutes implements RouteModule {
     }
 
     private void handleListExternalDs(RoutingContext ctx) {
-        JsonSupport.sendJson(ctx, 200, Map.of("dsDatasources", s.externalDsCatalog.listSummaries()));
+        List<Map<String, Object>> filtered = s.externalDsCatalog.listSummaries().stream()
+                .filter(ds -> s.canReadDatasource(String.valueOf(ds.get("datasourceId"))))
+                .toList();
+        JsonSupport.sendJson(ctx, 200, Map.of("dsDatasources", filtered));
     }
 
     private void handleDiscoverPeerResources(RoutingContext ctx) {
@@ -282,7 +290,7 @@ public class ExposedAndExternalDsRoutes implements RouteModule {
 
     private void handleLinkExternalDs(RoutingContext ctx) {
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireDatasourcePermission("ds:*", IamAction.ALTER);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             String rawUri = RouterSupport.firstText(body, "resourceUri", "uri");
             if (rawUri == null || rawUri.isBlank()) {
@@ -322,7 +330,7 @@ public class ExposedAndExternalDsRoutes implements RouteModule {
     private void handleUpdateExternalDs(RoutingContext ctx) {
         String id = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireDatasourcePermission("ds:" + ExternalDsCatalog.normalizeId(id), IamAction.ALTER);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             String peerBaseUrl = RouterSupport.textOrNull(body, "peerBaseUrl");
             Boolean readOnly = body.has("readOnly") && !body.get("readOnly").isNull()
@@ -376,7 +384,7 @@ public class ExposedAndExternalDsRoutes implements RouteModule {
     private void handleRefreshExternalDs(RoutingContext ctx) {
         String id = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireDatasourcePermission("ds:" + ExternalDsCatalog.normalizeId(id), IamAction.ALTER);
             ExternalDsConfig cfg = s.externalDsDataService.refresh(id);
             s.datasheetManager.persistActive();
             JsonSupport.sendJson(ctx, 200, Map.of(
@@ -393,12 +401,14 @@ public class ExposedAndExternalDsRoutes implements RouteModule {
 
     private void handleUnregisterExternalDs(RoutingContext ctx) {
         String id = ctx.pathParam("id");
+        String fullId = "ds:" + ExternalDsCatalog.normalizeId(id);
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireDatasourcePermission(fullId, IamAction.DELETE);
             if (!s.externalDsCatalog.unregister(id)) {
                 s.sendMissingOrRenamedError(ctx, "DS", id, 404, "External ds:// datasource not found: " + id);
                 return;
             }
+            s.iamService.cleanupDeletedResourcePermissions(s.datasheetManager.getActiveId(), IamResourceType.DATASOURCE, fullId);
             s.datasheetManager.persistActive();
             JsonSupport.sendJson(ctx, 200, Map.of("status", "unregistered", "id", id));
         } catch (SecurityException e) {

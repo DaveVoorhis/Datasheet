@@ -13,6 +13,8 @@ import org.reldb.datasheet.derived.DerivedDefinitionTranslator;
 import org.reldb.datasheet.derived.DerivedGraphSpec;
 import org.reldb.datasheet.derived.DerivedQbeSpec;
 import org.reldb.datasheet.derived.MissingViewParametersException;
+import org.reldb.datasheet.iam.IamAction;
+import org.reldb.datasheet.iam.IamResourceType;
 import org.reldb.datasheet.sdk.QueryResult;
 import org.reldb.datasheet.sdk.TableMetadata;
 import java.util.LinkedHashMap;
@@ -54,7 +56,11 @@ public class ViewRoutes implements RouteModule {
 
 
     private void handleListDerivedDatasources(RoutingContext ctx) {
-        List<Map<String, Object>> views = s.derivedCatalog.listSummaries();
+        List<Map<String, Object>> views = s.derivedCatalog.listSummaries().stream()
+                .filter(v -> s.canReadResource(IamResourceType.VIEW, String.valueOf(v.get("id")))
+                        || s.iamService.hasTablePermission(s.iamService.currentPrincipalOrDefault(),
+                                DerivedDatasourceConfig.DATASOURCE_ID, String.valueOf(v.get("id")), "read"))
+                .toList();
         JsonSupport.sendJson(ctx, 200, Map.of(
                 "datasourceId", DerivedDatasourceConfig.DATASOURCE_ID,
                 "derivedDatasources", views));
@@ -114,7 +120,7 @@ public class ViewRoutes implements RouteModule {
 
     private void handleCreateDerivedDatasource(RoutingContext ctx) {
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.VIEW, "*", IamAction.ALTER);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             boolean refresh = !body.has("refresh") || body.path("refresh").asBoolean(true);
             DerivedDatasourceConfig cfg = JsonSupport.MAPPER.treeToValue(body, DerivedDatasourceConfig.class);
@@ -142,6 +148,14 @@ public class ViewRoutes implements RouteModule {
 
     private void handleGetDerivedDatasource(RoutingContext ctx) {
         String id = ctx.pathParam("id");
+        try {
+            if (!s.canReadResource(IamResourceType.VIEW, id)) {
+                s.iamService.requireTablePermission(DerivedDatasourceConfig.DATASOURCE_ID, id, "read");
+            }
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+            return;
+        }
         s.derivedCatalog.findEntry(id)
                 .ifPresentOrElse(
                         entry -> JsonSupport.sendJsonWithEtag(ctx, 200, DerivedDatasourceCatalog.summaryMap(entry), "no-cache"),
@@ -151,7 +165,7 @@ public class ViewRoutes implements RouteModule {
     private void handleUpdateDerivedDatasource(RoutingContext ctx) {
         String id = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.VIEW, id, IamAction.ALTER);
             java.util.Optional<DerivedDatasourceCatalog.Entry> existingEntryOpt = s.derivedCatalog.findEntry(id);
             if (HttpEtagSupport.hasIfMatch(ctx)) {
                 String currentEtag = existingEntryOpt
@@ -254,7 +268,7 @@ public class ViewRoutes implements RouteModule {
     private void handleDeleteDerivedDatasource(RoutingContext ctx) {
         String id = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.VIEW, id, IamAction.DELETE);
             if (HttpEtagSupport.hasIfMatch(ctx)) {
                 String currentEtag = s.derivedCatalog.findEntry(id)
                         .map(e -> HttpEtagSupport.strongEtagForJson(DerivedDatasourceCatalog.summaryMap(e)))
@@ -267,6 +281,7 @@ public class ViewRoutes implements RouteModule {
                 s.sendMissingOrRenamedError(ctx, "VIEW", id, 404, "View not found: " + id);
                 return;
             }
+            s.iamService.cleanupDeletedResourcePermissions(s.datasheetManager.getActiveId(), IamResourceType.VIEW, id);
             s.datasheetManager.persistActive();
             JsonSupport.sendJson(ctx, 200, Map.of("status", "deleted", "id", DerivedDatasourceConfig.normalizeId(id)));
         } catch (SecurityException e) {
@@ -277,7 +292,7 @@ public class ViewRoutes implements RouteModule {
     private void handleRefreshDerivedDatasource(RoutingContext ctx) {
         String id = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.VIEW, id, IamAction.ALTER);
             Map<String, Object> paramValues = new LinkedHashMap<>(RouterSupport.extractViewParamValues(ctx));
             JsonNode body = JsonSupport.readBodyTree(ctx);
             if (body != null && body.isObject()) {

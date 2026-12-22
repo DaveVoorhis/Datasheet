@@ -79,6 +79,28 @@ public final class Datasheet {
 
         Logger log = LoggerFactory.getLogger(Datasheet.class);
         CellConfig config = CellConfig.from(args, env, sysProps);
+        CellConfig.IamMigrationCliOptions iamMigrate = CellConfig.resolveIamMigrationOptions(args, env, sysProps);
+        if (iamMigrate.enabled()) {
+            if (iamMigrate.targetUrl() == null || iamMigrate.targetUrl().isBlank()) {
+                throw new IllegalArgumentException("--migrate-iam-db requires --iam-target-url (or DATASHEET_IAM_TARGET_URL)");
+            }
+            try (org.reldb.datasheet.iam.IamRepository srcRepo =
+                         new org.reldb.datasheet.iam.IamRepository(config.dataDir(), config.iamStorage())) {
+                var report = org.reldb.datasheet.iam.IamDatabaseMigrator.migrate(
+                        srcRepo,
+                        new org.reldb.datasheet.iam.IamDatabaseMigrator.TargetDbConfig(
+                                iamMigrate.targetUrl(), iamMigrate.targetUser(),
+                                iamMigrate.targetPassword(), iamMigrate.targetDriver()),
+                        new org.reldb.datasheet.iam.IamDatabaseMigrator.MigrateOptions(
+                                iamMigrate.includeSessions(), iamMigrate.includeAudit(), iamMigrate.replace()));
+                System.out.println("IAM database migration complete: " + report.sourceDialect()
+                        + " -> " + report.targetDialect() + " (" + report.targetJdbcUrl() + ")");
+                System.out.println("Total rows copied: " + report.totalRowsCopied()
+                        + " (verified=" + report.verified() + ", durationMs=" + report.durationMs() + ")");
+                report.rowsCopied().forEach((tbl, count) -> System.out.println("  " + tbl + ": " + count));
+            }
+            return false;
+        }
         if (stdioMode && !CellConfig.hasExplicitPort(args, env, sysProps)) {
             config = config.withHostPort("127.0.0.1", 0);
         }
@@ -375,6 +397,19 @@ public final class Datasheet {
                   --daemon                  Keep backend running after the frontend closes (env: DATASHEET_DAEMON)
                   --no-daemon, --nodaemon   Shut down backend when the frontend closes
                   --mcp-stdio               Run MCP JSON-RPC 2.0 server over stdin/stdout
+                  --iam-db-url <jdbcUrl>    IAM database JDBC URL (default: sqlite <dataDir>/iam.db; env: DATASHEET_IAM_DB_URL)
+                  --iam-db-user <user>      IAM database username (env: DATASHEET_IAM_DB_USER)
+                  --iam-db-password <pass>  IAM database password (env: DATASHEET_IAM_DB_PASSWORD)
+                  --iam-db-driver <class>   IAM database JDBC driver class (env: DATASHEET_IAM_DB_DRIVER)
+                  --bootstrap-admin <id>    Bootstrap cell-admin email or provider:sub (env: DATASHEET_BOOTSTRAP_ADMIN)
+                  --public-base-url <url>   External base URL for OAuth/OIDC callbacks (env: DATASHEET_PUBLIC_BASE_URL)
+                  --migrate-iam-db          Migrate current IAM DB into --iam-target-url and exit
+                  --iam-target-url <url>    Target JDBC URL for --migrate-iam-db (env: DATASHEET_IAM_TARGET_URL)
+                  --iam-target-user <user>  Target JDBC username for --migrate-iam-db
+                  --iam-target-password <p> Target JDBC password for --migrate-iam-db
+                  --iam-target-driver <cls> Target JDBC driver class for --migrate-iam-db
+                  --iam-include-sessions    Include active iam_sessions during --migrate-iam-db
+                  --iam-replace             Overwrite non-empty target IAM DB during --migrate-iam-db
                   --version, -V             Print Datasheet Engine and SDK version and exit
                   -h, --help, -?            Show this help message
                 """);

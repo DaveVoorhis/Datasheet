@@ -12,6 +12,8 @@ import org.reldb.datasheet.app.ApplicationPackageService;
 import org.reldb.datasheet.app.ApplicationService;
 import org.reldb.datasheet.app.ApplicationVersionSupport;
 import org.reldb.datasheet.form.FormDefinition;
+import org.reldb.datasheet.iam.IamAction;
+import org.reldb.datasheet.iam.IamResourceType;
 import org.reldb.datasheet.mcp.McpArgs;
 import org.reldb.datasheet.mcp.McpServerContext;
 import org.reldb.datasheet.mcp.McpToolModule;
@@ -176,15 +178,18 @@ public class ApplicationAndReportTools implements McpToolModule {
         }
         String action = requireText(args, "action").trim().toLowerCase(Locale.ROOT);
         return switch (action) {
-            case "list" -> Map.of("applications", applicationService.listApplications());
+            case "list" -> Map.of("applications", applicationService.listApplications().stream()
+                    .filter(a -> ctx.canReadResource(IamResourceType.APPLICATION, a.id()))
+                    .toList());
             case "get" -> {
                 String id = requireText(args, "id");
+                ctx.requireResourcePermission(IamResourceType.APPLICATION, ApplicationDefinition.normalizeId(id), IamAction.READ);
                 ApplicationDefinition app = applicationService.getApplication(id);
                 ApplicationService.ResolvedApplicationForms resolved = applicationService.resolveApplicationForms(app);
                 yield Map.of("application", app, "resolvedForms", resolved);
             }
             case "create" -> {
-                ctx.requireAdmin();
+                ctx.requireResourcePermission(IamResourceType.APPLICATION, "*", IamAction.ALTER);
                 JsonNode defNode = args.has("definition") && args.get("definition").isObject()
                         ? args.get("definition")
                         : args;
@@ -198,9 +203,9 @@ public class ApplicationAndReportTools implements McpToolModule {
                 yield Map.of("status", "created", "application", saved);
             }
             case "update" -> {
-                ctx.requireAdmin();
                 String id = requireText(args, "id");
                 ApplicationDefinition existing = applicationService.getApplication(id);
+                ctx.requireResourcePermission(IamResourceType.APPLICATION, existing.id(), IamAction.ALTER);
                 JsonNode patchNode = args.has("definition") && args.get("definition").isObject()
                         ? args.get("definition")
                         : args;
@@ -211,40 +216,56 @@ public class ApplicationAndReportTools implements McpToolModule {
                 ApplicationDefinition saved = applicationService.saveApplication(incoming);
                 String newId = optText(args, "newId");
                 if (newId != null && !ApplicationDefinition.normalizeId(newId).equals(saved.id())) {
-                    saved = applicationService.renameApplication(saved.id(), newId);
+                    String oldId = saved.id();
+                    saved = applicationService.renameApplication(oldId, newId);
+                    if (ctx.getIamService() != null) {
+                        ctx.getIamService().renameResourcePermissions(
+                                ctx.getDatasheetManager().getActiveId(), IamResourceType.APPLICATION, oldId, saved.id());
+                    }
                 }
                 ctx.getDatasheetManager().persistActive();
                 yield Map.of("status", "updated", "application", saved);
             }
             case "rename" -> {
-                ctx.requireAdmin();
                 String id = requireText(args, "id");
                 String newId = requireText(args, "newId");
+                String normOld = ApplicationDefinition.normalizeId(id);
+                ctx.requireResourcePermission(IamResourceType.APPLICATION, normOld, IamAction.ALTER);
                 ApplicationDefinition renamed = applicationService.renameApplication(id, newId);
+                if (ctx.getIamService() != null) {
+                    ctx.getIamService().renameResourcePermissions(
+                            ctx.getDatasheetManager().getActiveId(), IamResourceType.APPLICATION, normOld, renamed.id());
+                }
                 ctx.getDatasheetManager().persistActive();
                 yield Map.of("status", "renamed", "application", renamed);
             }
             case "duplicate" -> {
-                ctx.requireAdmin();
                 String id = requireText(args, "id");
                 String newId = requireText(args, "newId");
+                ctx.requireResourcePermission(IamResourceType.APPLICATION, ApplicationDefinition.normalizeId(id), IamAction.READ);
+                ctx.requireResourcePermission(IamResourceType.APPLICATION, "*", IamAction.ALTER);
                 ApplicationDefinition duplicated = applicationService.duplicateApplication(id, newId, optText(args, "name"));
                 ctx.getDatasheetManager().persistActive();
                 yield Map.of("status", "created", "application", duplicated);
             }
             case "delete" -> {
-                ctx.requireAdmin();
                 String id = requireText(args, "id");
+                String normId = ApplicationDefinition.normalizeId(id);
+                ctx.requireResourcePermission(IamResourceType.APPLICATION, normId, IamAction.DELETE);
                 boolean deleted = applicationService.deleteApplication(id);
                 if (!deleted) {
                     throw new IllegalArgumentException("Unknown application: " + id);
                 }
+                if (ctx.getIamService() != null) {
+                    ctx.getIamService().cleanupDeletedResourcePermissions(
+                            ctx.getDatasheetManager().getActiveId(), IamResourceType.APPLICATION, normId);
+                }
                 ctx.getDatasheetManager().persistActive();
-                yield Map.of("status", "deleted", "id", ApplicationDefinition.normalizeId(id));
+                yield Map.of("status", "deleted", "id", normId);
             }
             case "set_icon" -> {
-                ctx.requireAdmin();
                 String id = requireText(args, "id");
+                ctx.requireResourcePermission(IamResourceType.APPLICATION, ApplicationDefinition.normalizeId(id), IamAction.ALTER);
                 String rawIcon = optText(args, "icon");
                 String dataBase64 = optText(args, "dataBase64");
                 String filePath = optText(args, "filePath");
@@ -325,6 +346,7 @@ public class ApplicationAndReportTools implements McpToolModule {
             }
             case "list_releases" -> {
                 String id = requireText(args, "id");
+                ctx.requireResourcePermission(IamResourceType.APPLICATION, ApplicationDefinition.normalizeId(id), IamAction.READ);
                 ApplicationDefinition app = applicationService.getApplication(id);
                 Map<String, Object> out = new LinkedHashMap<>();
                 out.put("applicationId", app.id());
@@ -353,7 +375,7 @@ public class ApplicationAndReportTools implements McpToolModule {
                     if (outputPath != null || !redactSecrets || applicationService.willArtifactExportMutateVersion(id, bump)) {
                         ctx.requireAdmin();
                     } else {
-                        ctx.requireTablePermission("applications", id, "read");
+                        ctx.requireResourcePermission(IamResourceType.APPLICATION, ApplicationDefinition.normalizeId(id), IamAction.READ);
                     }
                 } else if (applicationService.willArtifactExportMutateVersion(id, bump)) {
                     ctx.requireAdmin();
@@ -483,9 +505,12 @@ public class ApplicationAndReportTools implements McpToolModule {
         }
         String action = requireText(args, "action").trim().toLowerCase(Locale.ROOT);
         return switch (action) {
-            case "list" -> Map.of("reports", reportService.listReports());
+            case "list" -> Map.of("reports", reportService.listReports().stream()
+                    .filter(r -> ctx.canReadResource(IamResourceType.REPORT, r.id()))
+                    .toList());
             case "get" -> {
                 String id = requireText(args, "id");
+                ctx.requireResourcePermission(IamResourceType.REPORT, ReportDefinition.normalizeId(id), IamAction.READ);
                 ReportDefinition report = reportService.getReport(id);
                 Map<String, Object> out = new LinkedHashMap<>();
                 out.put("report", report);
@@ -494,7 +519,7 @@ public class ApplicationAndReportTools implements McpToolModule {
                 yield out;
             }
             case "create" -> {
-                ctx.requireAdmin();
+                ctx.requireResourcePermission(IamResourceType.REPORT, "*", IamAction.ALTER);
                 JsonNode defNode = args.has("definition") && args.get("definition").isObject()
                         ? args.get("definition")
                         : args;
@@ -508,9 +533,9 @@ public class ApplicationAndReportTools implements McpToolModule {
                 yield Map.of("status", "created", "report", saved);
             }
             case "update" -> {
-                ctx.requireAdmin();
                 String id = requireText(args, "id");
                 ReportDefinition existing = reportService.getReport(id);
+                ctx.requireResourcePermission(IamResourceType.REPORT, existing.id(), IamAction.ALTER);
                 JsonNode patchNode = args.has("definition") && args.get("definition").isObject()
                         ? args.get("definition")
                         : args;
@@ -521,36 +546,52 @@ public class ApplicationAndReportTools implements McpToolModule {
                 ReportDefinition saved = reportService.saveReport(incoming);
                 String newId = optText(args, "newId");
                 if (newId != null && !ReportDefinition.normalizeId(newId).equals(saved.id())) {
-                    saved = reportService.renameReport(saved.id(), newId);
+                    String oldId = saved.id();
+                    saved = reportService.renameReport(oldId, newId);
+                    if (ctx.getIamService() != null) {
+                        ctx.getIamService().renameResourcePermissions(
+                                ctx.getDatasheetManager().getActiveId(), IamResourceType.REPORT, oldId, saved.id());
+                    }
                 }
                 ctx.getDatasheetManager().persistActive();
                 yield Map.of("status", "updated", "report", saved);
             }
             case "rename" -> {
-                ctx.requireAdmin();
                 String id = requireText(args, "id");
                 String newId = requireText(args, "newId");
+                String normOld = ReportDefinition.normalizeId(id);
+                ctx.requireResourcePermission(IamResourceType.REPORT, normOld, IamAction.ALTER);
                 ReportDefinition renamed = reportService.renameReport(id, newId);
+                if (ctx.getIamService() != null) {
+                    ctx.getIamService().renameResourcePermissions(
+                            ctx.getDatasheetManager().getActiveId(), IamResourceType.REPORT, normOld, renamed.id());
+                }
                 ctx.getDatasheetManager().persistActive();
                 yield Map.of("status", "renamed", "report", renamed);
             }
             case "duplicate" -> {
-                ctx.requireAdmin();
                 String id = requireText(args, "id");
                 String newId = requireText(args, "newId");
+                ctx.requireResourcePermission(IamResourceType.REPORT, ReportDefinition.normalizeId(id), IamAction.READ);
+                ctx.requireResourcePermission(IamResourceType.REPORT, "*", IamAction.ALTER);
                 ReportDefinition duplicated = reportService.duplicateReport(id, newId, optText(args, "title"));
                 ctx.getDatasheetManager().persistActive();
                 yield Map.of("status", "created", "report", duplicated);
             }
             case "delete" -> {
-                ctx.requireAdmin();
                 String id = requireText(args, "id");
+                String normId = ReportDefinition.normalizeId(id);
+                ctx.requireResourcePermission(IamResourceType.REPORT, normId, IamAction.DELETE);
                 boolean deleted = reportService.deleteReport(id);
                 if (!deleted) {
                     throw new IllegalArgumentException("Unknown report: " + id);
                 }
+                if (ctx.getIamService() != null) {
+                    ctx.getIamService().cleanupDeletedResourcePermissions(
+                            ctx.getDatasheetManager().getActiveId(), IamResourceType.REPORT, normId);
+                }
                 ctx.getDatasheetManager().persistActive();
-                yield Map.of("status", "deleted", "id", ReportDefinition.normalizeId(id));
+                yield Map.of("status", "deleted", "id", normId);
             }
             case "generate_from_table" -> {
                 String dsId = requireText(args, "datasourceId");
@@ -574,7 +615,7 @@ public class ApplicationAndReportTools implements McpToolModule {
                 if (!save) {
                     yield Map.of("status", "generated", "report", generated);
                 }
-                ctx.requireAdmin();
+                ctx.requireResourcePermission(IamResourceType.REPORT, "*", IamAction.ALTER);
                 if (reportService.findReport(generated.id()).isPresent() && !overwrite) {
                     throw new IllegalArgumentException("Report already exists: " + generated.id());
                 }
@@ -714,6 +755,9 @@ public class ApplicationAndReportTools implements McpToolModule {
     }
 
     private void requireReportReadPermission(ReportDefinition report) {
+        if (report != null && report.id() != null && !report.id().isBlank()) {
+            ctx.requireResourcePermission(IamResourceType.REPORT, report.id(), IamAction.READ);
+        }
         if (report != null && report.datasourceId() != null && report.tableName() != null) {
             ctx.requireTablePermission(report.datasourceId(), report.tableName(), "read");
         }

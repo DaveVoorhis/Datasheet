@@ -1218,7 +1218,14 @@ export const els = {
     migratorResultTables: document.getElementById("migrator-result-tables"),
     migratorStatus: document.getElementById("migrator-status"),
     migratorPlanBtn: document.getElementById("migrator-plan-btn"),
-    migratorExecuteBtn: document.getElementById("migrator-execute-btn")
+    migratorExecuteBtn: document.getElementById("migrator-execute-btn"),
+    authProvidersBox: document.getElementById("auth-providers-box"),
+    authTokenDetails: document.getElementById("auth-token-details"),
+    authAdminBtn: document.getElementById("auth-admin-btn"),
+    iamAdminModal: document.getElementById("iam-admin-modal"),
+    iamAdminClose: document.getElementById("iam-admin-close"),
+    iamAdminRefreshBtn: document.getElementById("iam-admin-refresh-btn"),
+    iamAdminStatus: document.getElementById("iam-admin-status")
 };
 
 export function getWorkspacePanels() {

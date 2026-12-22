@@ -7,6 +7,7 @@ import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.catalog.AddColumnRequest;
 import org.reldb.datasheet.catalog.CreateTableRequest;
 import org.reldb.datasheet.catalog.ForeignKeySpec;
+import org.reldb.datasheet.iam.IamAction;
 import org.reldb.datasheet.lookup.ColumnLookupConfig;
 import org.reldb.datasheet.mcp.McpServerContext;
 import org.reldb.datasheet.mcp.McpToolModule;
@@ -262,8 +263,8 @@ public class SchemaAndMigrationTools implements McpToolModule {
     }
 
     private Map<String, Object> handleCreateTable(JsonNode args) throws Exception {
-        ctx.requireAdmin();
         String dsId = requireText(args, "datasourceId");
+        ctx.requireDatasourcePermission(dsId, IamAction.ALTER);
         String tableName = requireText(args, "tableName");
         JsonNode colsNode = args.get("columns");
         if (colsNode == null || !colsNode.isArray() || colsNode.isEmpty()) {
@@ -302,8 +303,8 @@ public class SchemaAndMigrationTools implements McpToolModule {
     }
 
     private Map<String, Object> handleAddColumn(JsonNode args) throws Exception {
-        ctx.requireAdmin();
         String dsId = requireText(args, "datasourceId");
+        ctx.requireDatasourcePermission(dsId, IamAction.ALTER);
         String tableName = requireText(args, "tableName");
         String name = requireText(args, "name");
         String defaultValue = optText(args, "defaultValue");
@@ -336,9 +337,13 @@ public class SchemaAndMigrationTools implements McpToolModule {
     }
 
     private Map<String, Object> handleManageTableSchema(JsonNode args) throws Exception {
-        ctx.requireAdmin();
         String action = requireText(args, "action").toLowerCase(Locale.ROOT);
         String dsId = ctx.canonicalizeDatasourceId(requireText(args, "datasourceId"));
+        if ("drop_table".equals(action)) {
+            ctx.requireDatasourcePermission(dsId, IamAction.DELETE);
+        } else {
+            ctx.requireDatasourcePermission(dsId, IamAction.ALTER);
+        }
         String tableName = requireText(args, "tableName");
         return switch (action) {
             case "rename_table" -> {

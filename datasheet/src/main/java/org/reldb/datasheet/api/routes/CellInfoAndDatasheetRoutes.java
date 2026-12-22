@@ -8,6 +8,7 @@ import org.reldb.datasheet.server.EngineVersion;
 import org.reldb.datasheet.store.DatasheetManifest;
 import org.reldb.datasheet.store.DatasheetUiState;
 import org.reldb.datasheet.iam.IamPrincipal;
+import org.reldb.datasheet.iam.IamResourceType;
 import org.reldb.datasheet.mcp.McpServerService;
 import org.reldb.datasheet.sdk.SdkVersion;
 import java.nio.file.Path;
@@ -71,19 +72,58 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
         }
         info.put("activeDatasheet", activeDs);
         info.put("datasheets", dsSummaries);
-        info.put("datasources", s.catalog.listSummaries());
-        info.put("restDatasources", s.restCatalog.listSummaries());
-        info.put("derivedDatasources", s.derivedCatalog.listSummaries());
-        info.put("updates", s.updateService != null
+        List<org.reldb.datasheet.catalog.DatasourceConfig.Summary> sqlDs = s.catalog.listSummaries().stream()
+                .filter(d -> s.canReadDatasource(d.id())).toList();
+        List<Map<String, Object>> restDs = s.restCatalog.listSummaries().stream()
+                .filter(d -> s.canReadDatasource(String.valueOf(d.get("datasourceId")))).toList();
+        List<Map<String, Object>> derivedDs = s.derivedCatalog.listSummaries().stream()
+                .filter(v -> s.canReadResource(IamResourceType.VIEW, String.valueOf(v.get("id")))
+                        || s.iamService.hasTablePermission(principal, "views", String.valueOf(v.get("id")), "read")).toList();
+        List<Map<String, Object>> updatesList = (s.updateService != null
                 ? s.updateService.listSummaries()
-                : (s.updateCatalog != null ? s.updateCatalog.listSummaries() : List.of()));
-        info.put("exposedResources", s.exposedResourceService.listSummaries(s.config.cellId()));
-        info.put("dsDatasources", s.externalDsCatalog.listSummaries());
-        info.put("programmaticDatasources", s.buildProgrammaticSummaries());
-        info.put("fileDatasources", fileSummaries);
-        info.put("forms", s.formCatalog != null ? s.formCatalog.listForms() : List.of());
-        info.put("applications", s.buildApplicationSummaries());
-        info.put("reports", s.buildReportSummaries());
+                : (s.updateCatalog != null ? s.updateCatalog.listSummaries() : List.<Map<String, Object>>of())).stream()
+                .filter(u -> s.canReadResource(IamResourceType.UPDATE, String.valueOf(u.get("id")))).toList();
+        List<Map<String, Object>> exposedList = s.exposedResourceService.listSummaries(s.config.cellId()).stream()
+                .filter(r -> s.canReadDatasource(String.valueOf(r.get("datasourceId")))).toList();
+        List<Map<String, Object>> extDs = s.externalDsCatalog.listSummaries().stream()
+                .filter(d -> s.canReadDatasource(String.valueOf(d.get("datasourceId")))).toList();
+        List<Map<String, Object>> progDs = s.buildProgrammaticSummaries().stream()
+                .filter(d -> s.canReadDatasource(String.valueOf(d.get("datasourceId")))).toList();
+        List<Map<String, Object>> filteredFiles = fileSummaries.stream()
+                .filter(d -> s.canReadDatasource(String.valueOf(d.get("datasourceId")))).toList();
+        List<org.reldb.datasheet.form.FormDefinition> visibleForms = (s.formCatalog != null
+                ? s.formCatalog.listForms()
+                : List.<org.reldb.datasheet.form.FormDefinition>of()).stream()
+                .filter(f -> s.canReadResource(IamResourceType.FORM, f.id())).toList();
+        List<Map<String, Object>> visibleApps = s.buildApplicationSummaries().stream()
+                .filter(a -> s.canReadResource(IamResourceType.APPLICATION, String.valueOf(a.get("id")))).toList();
+        List<Map<String, Object>> visibleReports = s.buildReportSummaries().stream()
+                .filter(r -> s.canReadResource(IamResourceType.REPORT, String.valueOf(r.get("id")))).toList();
+
+        info.put("datasources", sqlDs);
+        info.put("restDatasources", restDs);
+        info.put("derivedDatasources", derivedDs);
+        info.put("updates", updatesList);
+        info.put("exposedResources", exposedList);
+        info.put("dsDatasources", extDs);
+        info.put("programmaticDatasources", progDs);
+        info.put("fileDatasources", filteredFiles);
+        info.put("forms", visibleForms);
+        info.put("applications", visibleApps);
+        info.put("reports", visibleReports);
+
+        List<String> allDsIds = new ArrayList<>();
+        sqlDs.forEach(d -> allDsIds.add(d.id()));
+        restDs.forEach(d -> allDsIds.add(String.valueOf(d.get("datasourceId"))));
+        extDs.forEach(d -> allDsIds.add(String.valueOf(d.get("datasourceId"))));
+        progDs.forEach(d -> allDsIds.add(String.valueOf(d.get("datasourceId"))));
+        filteredFiles.forEach(d -> allDsIds.add(String.valueOf(d.get("datasourceId"))));
+        info.put("capabilities", s.iamService.computeCapabilities(
+                principal,
+                allDsIds,
+                visibleForms.stream().map(org.reldb.datasheet.form.FormDefinition::id).toList(),
+                visibleReports.stream().map(r -> String.valueOf(r.get("id"))).toList(),
+                visibleApps.stream().map(a -> String.valueOf(a.get("id"))).toList()));
         if (s.config.standaloneAppId() != null) {
             info.put("standaloneAppId", s.config.standaloneAppId());
         }

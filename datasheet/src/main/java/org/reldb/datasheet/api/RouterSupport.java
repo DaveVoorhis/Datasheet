@@ -54,8 +54,10 @@ import org.reldb.datasheet.form.FormService;
 import org.reldb.datasheet.form.FormViewWriteService;
 import org.reldb.datasheet.form.SubformQueryService;
 import org.reldb.datasheet.git.GitRepositoryManager;
+import org.reldb.datasheet.iam.IamAction;
 import org.reldb.datasheet.iam.IamContext;
 import org.reldb.datasheet.iam.IamPrincipal;
+import org.reldb.datasheet.iam.IamResourceType;
 import org.reldb.datasheet.iam.IamService;
 import org.reldb.datasheet.iam.UnauthorizedException;
 import org.reldb.datasheet.lookup.LookupRegistry;
@@ -250,7 +252,7 @@ public class RouterSupport implements AutoCloseable {
                         HttpMethod.GET, HttpMethod.HEAD, HttpMethod.POST, HttpMethod.PUT,
                         HttpMethod.PATCH, HttpMethod.DELETE, HttpMethod.OPTIONS))
                 .allowedHeaders(Set.of(
-                        "Content-Type", "Authorization", "X-Datasheet-Tx", "X-API-Key",
+                        "Content-Type", "Authorization", "X-Datasheet-Tx", "X-API-Key", "X-Datasheet-Csrf",
                         "Accept", "If-None-Match", "If-Match",
                         "Mcp-Session-Id", "MCP-Protocol-Version", "Last-Event-ID",
                         "X-Plugin-Artifact", "X-Cell-Api-Url"))
@@ -351,15 +353,81 @@ public class RouterSupport implements AutoCloseable {
             return;
         }
         String token = extractBearerToken(ctx);
+        String sessionCookie = extractSessionCookie(ctx);
         try {
-            IamPrincipal principal = iamService.authenticate(token);
+            IamPrincipal principal = iamService.authenticateRequest(token, sessionCookie);
+            if ("session".equals(principal.authMethod()) && isMutatingMethod(ctx.request().method())
+                    && isCsrfBlocked(ctx)) {
+                JsonSupport.sendError(ctx, 403, "Forbidden: CSRF validation failed for cookie-authenticated request");
+                return;
+            }
+            String forwardingToken = (token != null && !token.isBlank() && !token.startsWith(IamService.API_TOKEN_PREFIX))
+                    ? token
+                    : iamService.mintInternalForwardingToken(principal);
             ctx.put(CTX_PRINCIPAL, principal);
-            ctx.put(CTX_TOKEN, token);
+            ctx.put(CTX_TOKEN, forwardingToken);
             ctx.next();
         } catch (UnauthorizedException e) {
             ctx.response().putHeader("WWW-Authenticate", "Bearer");
             JsonSupport.sendError(ctx, 401, e.getMessage());
         }
+    }
+
+    public static String extractSessionCookie(RoutingContext ctx) {
+        var cookie = ctx.request().getCookie(IamService.SESSION_COOKIE_NAME);
+        if (cookie == null || cookie.getValue() == null || cookie.getValue().isBlank()) {
+            return null;
+        }
+        return cookie.getValue().trim();
+    }
+
+    private static boolean isMutatingMethod(HttpMethod method) {
+        return HttpMethod.POST.equals(method) || HttpMethod.PUT.equals(method)
+                || HttpMethod.PATCH.equals(method) || HttpMethod.DELETE.equals(method);
+    }
+
+    public static boolean isCsrfBlocked(RoutingContext ctx) {
+        if ("1".equals(ctx.request().getHeader("X-Datasheet-Csrf"))) {
+            return false;
+        }
+        String origin = ctx.request().getHeader("Origin");
+        if (origin != null && !origin.isBlank()) {
+            if ("null".equalsIgnoreCase(origin.trim())) {
+                return true;
+            }
+            return isCrossOriginHeader(ctx, origin.trim());
+        }
+        String referer = ctx.request().getHeader("Referer");
+        if (referer != null && !referer.isBlank()) {
+            return isCrossOriginHeader(ctx, referer.trim());
+        }
+        return true;
+    }
+
+    private static boolean isCrossOriginHeader(RoutingContext ctx, String headerUrl) {
+        try {
+            java.net.URI uri = java.net.URI.create(headerUrl);
+            String host = uri.getHost();
+            String reqHost = ctx.request().authority() != null ? ctx.request().authority().host() : null;
+            return host == null || !host.equalsIgnoreCase(reqHost);
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    public boolean canReadDatasource(String datasourceId) {
+        if (iamService == null || !iamService.isAuthEnabled()) {
+            return true;
+        }
+        IamPrincipal p = iamService.currentPrincipalOrDefault();
+        return iamService.hasAnyDatasourceReadAccess(p, datasourceId, List.of());
+    }
+
+    public boolean canReadResource(IamResourceType type, String resourceId) {
+        if (iamService == null || !iamService.isAuthEnabled()) {
+            return true;
+        }
+        return iamService.hasResourcePermission(iamService.currentPrincipalOrDefault(), type, resourceId, IamAction.READ);
     }
 
     public Handler<RoutingContext> blocking(Handler<RoutingContext> delegate) {
@@ -500,6 +568,9 @@ public class RouterSupport implements AutoCloseable {
                     .map(t -> systemTableEntry(t, false))
                     .toList();
             for (FormDefinition form : formCatalog.listForms()) {
+                if (!canReadResource(IamResourceType.FORM, form.id())) {
+                    continue;
+                }
                 Map<String, Object> child = new LinkedHashMap<>();
                 child.put("id", form.fullDatasourceId());
                 child.put("shortId", form.id());
@@ -530,6 +601,9 @@ public class RouterSupport implements AutoCloseable {
                     .map(t -> systemTableEntry(t, ApplicationSchemas.TABLE_RELEASES.equalsIgnoreCase(t)))
                     .toList();
             for (ApplicationDefinition app : applicationCatalog.listApplications()) {
+                if (!canReadResource(IamResourceType.APPLICATION, app.id())) {
+                    continue;
+                }
                 Map<String, Object> child = new LinkedHashMap<>();
                 child.put("id", app.fullDatasourceId());
                 child.put("shortId", app.id());
@@ -561,6 +635,9 @@ public class RouterSupport implements AutoCloseable {
                     .map(t -> systemTableEntry(t, false))
                     .toList();
             for (ReportDefinition r : reportCatalog.listReports()) {
+                if (!canReadResource(IamResourceType.REPORT, r.id())) {
+                    continue;
+                }
                 Map<String, Object> child = new LinkedHashMap<>();
                 child.put("id", r.fullDatasourceId());
                 child.put("shortId", r.id());
@@ -910,9 +987,10 @@ public class RouterSupport implements AutoCloseable {
         String txId = ctx.request().getHeader("X-Datasheet-Tx");
         try {
             if (isControlPlaneDatasource(datasourceId)) {
-                iamService.requireAdmin();
+                iamService.requireControlPlanePermission(datasourceId, table, "insert");
+            } else {
+                iamService.requireTablePermission(datasourceId, table, "insert");
             }
-            iamService.requireTablePermission(datasourceId, table, "insert");
             Map<String, Object> values = JsonSupport.readBodyMap(ctx);
             GuardedMutationService.MutationResult res = mutationService.insertRow(datasourceId, table, values, txId);
             if (!res.approved()) {
@@ -960,9 +1038,10 @@ public class RouterSupport implements AutoCloseable {
         String ifMatch = ctx.request().getHeader("If-Match");
         try {
             if (isControlPlaneDatasource(datasourceId)) {
-                iamService.requireAdmin();
+                iamService.requireControlPlanePermission(datasourceId, table, "update");
+            } else {
+                iamService.requireTablePermission(datasourceId, table, "update");
             }
-            iamService.requireTablePermission(datasourceId, table, "update");
             Map<String, Object> updates = JsonSupport.readBodyMap(ctx);
             GuardedMutationService.MutationResult res = mutationService.updateRow(
                     datasourceId, table, pk, updates, methodOverride, txId, RowPrecondition.ofIfMatch(ifMatch));
@@ -1014,9 +1093,10 @@ public class RouterSupport implements AutoCloseable {
         String ifMatch = ctx.request().getHeader("If-Match");
         try {
             if (isControlPlaneDatasource(datasourceId)) {
-                iamService.requireAdmin();
+                iamService.requireControlPlanePermission(datasourceId, table, "delete");
+            } else {
+                iamService.requireTablePermission(datasourceId, table, "delete");
             }
-            iamService.requireTablePermission(datasourceId, table, "delete");
             GuardedMutationService.MutationResult res = mutationService.deleteRow(
                     datasourceId, table, pk, txId, RowPrecondition.ofIfMatch(ifMatch));
             if (res.notFound()) {

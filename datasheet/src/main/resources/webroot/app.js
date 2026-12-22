@@ -149,6 +149,7 @@ import {
     removeLogicHook,
     wireIamStreamLogicEvents
 } from "./app/iam-stream-logic.js";
+import { openIamAdminModal, wireIamAdminEvents } from "./app/iam-admin.js";
 import {
     applyTextCellModalEdit,
     closeTextCellModal,
@@ -964,6 +965,13 @@ async function bootstrapApp() {
     try {
         updateBootSplashStatus("Connecting to Cell Engine…");
         void notifyFrontendOpened();
+        const urlParams = new URLSearchParams(window.location.search);
+        const authError = urlParams.get("authError");
+        if (authError) {
+            urlParams.delete("authError");
+            const nextQs = urlParams.toString();
+            window.history?.replaceState?.(null, "", window.location.pathname + (nextQs ? `?${nextQs}` : ""));
+        }
         const iam = await refreshIamStatus();
         if (iam?.authEnabled && !iam?.authenticated) {
             const vRes = await apiJson("/api/v1/version", { isMutation: false, skipDisconnectModal: true });
@@ -973,8 +981,11 @@ async function bootstrapApp() {
             updateCellBadgeConnectionState();
             startAuthKeepaliveLoop();
             dismissBootSplash();
-            openAuthModal("Authentication required. Paste a valid Bearer JWT token to continue.");
+            openAuthModal(authError || "Authentication required. Sign in with an identity provider or apply a token.");
             return;
+        }
+        if (authError) {
+            showBanner("error", authError);
         }
         stopAuthKeepaliveLoop();
         updateBootSplashStatus("Loading workspace metadata…");
@@ -1017,6 +1028,7 @@ registerActions({
     openAppEditor,
     openAppView,
     openAuthModal,
+    openIamAdminModal,
     openCodeBufferInWorkbench,
     openCodeDebugger,
     openCodeForEndpoints,
@@ -1087,6 +1099,7 @@ wireConnectionEvents();
 wireViewsLoaderEvents();
 wireSidebarEvents();
 wireIamStreamLogicEvents();
+wireIamAdminEvents();
 wireCodeModalsEvents();
 wireDerivedModalEvents();
 wireUpdateEvents();

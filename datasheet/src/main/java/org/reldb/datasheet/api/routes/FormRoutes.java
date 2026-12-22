@@ -32,6 +32,8 @@ import org.reldb.datasheet.api.HttpEtagSupport;
 import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.api.PreconditionFailedException;
 import org.reldb.datasheet.api.RouterSupport;
+import org.reldb.datasheet.iam.IamAction;
+import org.reldb.datasheet.iam.IamResourceType;
 
 /**
  * Route module for Form.
@@ -82,7 +84,9 @@ public class FormRoutes implements RouteModule {
 
 
     private void handleListForms(RoutingContext ctx) {
-        List<FormDefinition> forms = s.formService != null ? s.formService.listForms() : List.of();
+        List<FormDefinition> forms = (s.formService != null ? s.formService.listForms() : List.<FormDefinition>of()).stream()
+                .filter(f -> s.canReadResource(IamResourceType.FORM, f.id()))
+                .toList();
         JsonSupport.sendJson(ctx, 200, Map.of("forms", forms));
     }
 
@@ -92,6 +96,12 @@ public class FormRoutes implements RouteModule {
             return;
         }
         String id = ctx.pathParam("id");
+        try {
+            s.iamService.requireResourcePermission(IamResourceType.FORM, id, IamAction.READ);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+            return;
+        }
         s.formService.findForm(id).ifPresentOrElse(
                 form -> JsonSupport.sendJsonWithEtag(ctx, 200, form, "no-cache"),
                 () -> JsonSupport.sendError(ctx, 404, "Form not found: " + id));
@@ -103,7 +113,7 @@ public class FormRoutes implements RouteModule {
             return;
         }
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.FORM, "*", IamAction.ALTER);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             boolean overwrite = body.path("overwrite").asBoolean(false);
             FormDefinition incoming = JsonSupport.MAPPER.treeToValue(body, FormDefinition.class);
@@ -135,7 +145,7 @@ public class FormRoutes implements RouteModule {
         }
         String id = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.FORM, id, IamAction.ALTER);
             java.util.Optional<FormDefinition> existingOpt = s.formService.findForm(id);
             if (HttpEtagSupport.hasIfMatch(ctx)) {
                 String currentEtag = existingOpt.map(HttpEtagSupport::strongEtagForJson).orElse(null);
@@ -187,7 +197,8 @@ public class FormRoutes implements RouteModule {
         }
         String sourceId = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.FORM, sourceId, IamAction.READ);
+            s.iamService.requireResourcePermission(IamResourceType.FORM, "*", IamAction.ALTER);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             String newId = RouterSupport.firstText(body, "newId", "newName", "id");
             if (newId == null || newId.isBlank()) {
@@ -267,7 +278,7 @@ public class FormRoutes implements RouteModule {
                 return;
             }
 
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.FORM, generated.id(), IamAction.ALTER);
             if (s.formService.findForm(generated.id()).isPresent() && !overwrite) {
                 JsonSupport.sendError(ctx, 400, "Form already exists: " + generated.id());
                 return;
@@ -355,7 +366,7 @@ public class FormRoutes implements RouteModule {
             return;
         }
 
-        s.iamService.requireAdmin();
+        s.iamService.requireResourcePermission(IamResourceType.FORM, generated.id(), IamAction.ALTER);
         if (s.formService.findForm(generated.id()).isPresent() && !overwrite) {
             JsonSupport.sendError(ctx, 400, "Form already exists: " + generated.id());
             return;
@@ -452,7 +463,7 @@ public class FormRoutes implements RouteModule {
         }
         String oldId = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.FORM, oldId, IamAction.ALTER);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             String newId = RouterSupport.firstText(body, "newId", "newName", "id");
             if (newId == null || newId.isBlank()) {
@@ -487,7 +498,7 @@ public class FormRoutes implements RouteModule {
         String id = ctx.pathParam("id");
         boolean force = "true".equalsIgnoreCase(ctx.queryParams().get("force"));
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.FORM, id, IamAction.DELETE);
             if (HttpEtagSupport.hasIfMatch(ctx)) {
                 String currentEtag = s.formService.findForm(id)
                         .map(HttpEtagSupport::strongEtagForJson)
@@ -500,6 +511,7 @@ public class FormRoutes implements RouteModule {
                 JsonSupport.sendError(ctx, 404, "Form not found: " + id);
                 return;
             }
+            s.iamService.cleanupDeletedResourcePermissions(s.datasheetManager.getActiveId(), IamResourceType.FORM, FormDefinition.normalizeId(id));
             s.datasheetManager.persistActive();
             if (s.eventBus != null) {
                 s.eventBus.publish("FORM_DELETED", FormSchemas.FORMS_DATASOURCE_ID, FormDefinition.normalizeId(id));
@@ -544,7 +556,10 @@ public class FormRoutes implements RouteModule {
         }
         String dsId = FormSchemas.FORM_PREFIX + FormDefinition.normalizeId(ctx.pathParam("id"));
         try {
+            s.iamService.requireResourcePermission(IamResourceType.FORM, ctx.pathParam("id"), IamAction.READ);
             JsonSupport.sendJson(ctx, 200, Map.of("tables", s.formService.listTables(dsId)));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 404, e.getMessage());
         }
@@ -582,7 +597,7 @@ public class FormRoutes implements RouteModule {
             return;
         }
         try {
-            s.iamService.requireTablePermission(dsId, table, "read");
+            s.iamService.requireControlPlanePermission(dsId, table, "read");
             TableMetadata meta = s.enrichSchema(s.formService.inspectTable(dsId, table));
             JsonSupport.sendJson(ctx, 200, meta);
         } catch (SecurityException e) {
@@ -599,7 +614,7 @@ public class FormRoutes implements RouteModule {
         }
         RouterSupport.RowPageQuery q = RouterSupport.RowPageQuery.from(ctx);
         try {
-            s.iamService.requireTablePermission(dsId, table, "read");
+            s.iamService.requireControlPlanePermission(dsId, table, "read");
             QueryResult result = s.formService.listRows(
                     dsId, table, RouterSupport.collectQueryParams(ctx), q.limit(), q.offset(),
                     q.cursor(), q.sortBy(), q.sortDir(), q.filter(), q.filterColumn(), q.includeTotal());
@@ -684,6 +699,13 @@ public class FormRoutes implements RouteModule {
             FormEventRequest req = ctx.body() != null && !ctx.body().isEmpty()
                     ? JsonSupport.MAPPER.treeToValue(JsonSupport.readBodyTree(ctx), FormEventRequest.class)
                     : FormEventRequest.builder().build();
+            boolean isReadOnlyEvt = java.util.EnumSet.of(
+                    FormEventRequest.EventType.FORM_OPEN,
+                    FormEventRequest.EventType.FORM_LOAD,
+                    FormEventRequest.EventType.RECORD_CURRENT,
+                    FormEventRequest.EventType.PARAMS_CHANGED,
+                    FormEventRequest.EventType.DESCRIBE).contains(req.getEventType());
+            s.iamService.requireResourcePermission(IamResourceType.FORM, id, isReadOnlyEvt ? IamAction.READ : IamAction.WRITE);
             if (s.config.standaloneAppId() != null && s.applicationCatalog != null
                     && s.applicationCatalog.find(s.config.standaloneAppId())
                             .map(ApplicationDefinition::readOnly)
@@ -720,6 +742,7 @@ public class FormRoutes implements RouteModule {
         }
         String id = ctx.pathParam("id");
         try {
+            s.iamService.requireResourcePermission(IamResourceType.FORM, id, IamAction.READ);
             FormDefinition form = s.formService.getForm(id);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             var cb = form.codeBehind();
@@ -750,6 +773,7 @@ public class FormRoutes implements RouteModule {
         }
         String id = ctx.pathParam("id");
         try {
+            s.iamService.requireResourcePermission(IamResourceType.FORM, id, IamAction.ALTER);
             FormDefinition form = s.formService.getForm(id);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             String language = RouterSupport.textOrNull(body, "language");
@@ -778,6 +802,7 @@ public class FormRoutes implements RouteModule {
         }
         String id = ctx.pathParam("id");
         try {
+            s.iamService.requireResourcePermission(IamResourceType.FORM, id, IamAction.WRITE);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             boolean isNew = body.path("isNewRecord").asBoolean(false);
             Map<String, Object> values = body.has("values") && body.get("values").isObject()
@@ -840,6 +865,7 @@ public class FormRoutes implements RouteModule {
         }
         String id = ctx.pathParam("id");
         try {
+            s.iamService.requireResourcePermission(IamResourceType.FORM, id, IamAction.WRITE);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             Map<String, Object> values = body.has("values") && body.get("values").isObject()
                     ? JsonSupport.MAPPER.convertValue(body.get("values"), new TypeReference<>() {})

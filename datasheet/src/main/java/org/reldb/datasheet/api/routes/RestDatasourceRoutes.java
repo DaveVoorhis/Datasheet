@@ -7,6 +7,8 @@ import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
 import lombok.RequiredArgsConstructor;
 import org.reldb.datasheet.form.EndpointFormGenerator;
+import org.reldb.datasheet.iam.IamAction;
+import org.reldb.datasheet.iam.IamResourceType;
 import org.reldb.datasheet.rest.OpenApiImporter;
 import org.reldb.datasheet.rest.RestActionMapping;
 import org.reldb.datasheet.rest.RestDatasourceCatalog;
@@ -55,12 +57,15 @@ public class RestDatasourceRoutes implements RouteModule {
 
 
     private void handleListRestDatasources(RoutingContext ctx) {
-        JsonSupport.sendJson(ctx, 200, Map.of("restDatasources", s.restCatalog.listSummaries()));
+        List<Map<String, Object>> filtered = s.restCatalog.listSummaries().stream()
+                .filter(ds -> s.canReadDatasource(String.valueOf(ds.get("datasourceId"))))
+                .toList();
+        JsonSupport.sendJson(ctx, 200, Map.of("restDatasources", filtered));
     }
 
     private void handleRegisterRestDatasource(RoutingContext ctx) {
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireDatasourcePermission("rest:*", IamAction.ALTER);
             RestDatasourceConfig cfg = JsonSupport.readBody(ctx, RestDatasourceConfig.class);
             s.restCatalog.register(cfg);
             s.datasheetManager.clearRenameRecord("REST", cfg.id());
@@ -82,7 +87,7 @@ public class RestDatasourceRoutes implements RouteModule {
 
     private void handlePreviewOpenApi(RoutingContext ctx) {
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireDatasourcePermission("rest:*", IamAction.ALTER);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             String baseUrl = RouterSupport.textOrNull(body, "baseUrl");
             JsonNode spec = resolveOpenApiSpec(body);
@@ -99,7 +104,7 @@ public class RestDatasourceRoutes implements RouteModule {
 
     private void handleImportOpenApiRestDatasource(RoutingContext ctx) {
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireDatasourcePermission("rest:*", IamAction.ALTER);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             String id = body.path("id").asText();
             String baseUrl = RouterSupport.textOrNull(body, "baseUrl");
@@ -132,7 +137,7 @@ public class RestDatasourceRoutes implements RouteModule {
     private void handleGetRestDatasourceConfig(RoutingContext ctx) {
         String id = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireDatasourcePermission("rest:" + RestDatasourceCatalog.normalizeId(id), IamAction.ALTER);
             RestDatasourceConfig cfg = s.restCatalog.get(id);
             Map<String, String> safeHeaders = new LinkedHashMap<>(cfg.defaultHeaders());
             safeHeaders.replaceAll((k, v) -> isSensitiveHeader(k) ? "***" : v);
@@ -161,7 +166,7 @@ public class RestDatasourceRoutes implements RouteModule {
     private void handleUpdateRestDatasource(RoutingContext ctx) {
         String id = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireDatasourcePermission("rest:" + RestDatasourceCatalog.normalizeId(id), IamAction.ALTER);
             RestDatasourceConfig existing = s.restCatalog.get(id);
             JsonNode body = JsonSupport.readBodyTree(ctx);
 
@@ -289,12 +294,14 @@ public class RestDatasourceRoutes implements RouteModule {
 
     private void handleUnregisterRestDatasource(RoutingContext ctx) {
         String id = ctx.pathParam("id");
+        String fullId = "rest:" + RestDatasourceCatalog.normalizeId(id);
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireDatasourcePermission(fullId, IamAction.DELETE);
             if (!s.restCatalog.unregister(id)) {
                 s.sendMissingOrRenamedError(ctx, "REST", id, 404, "REST datasource not found: " + id);
                 return;
             }
+            s.iamService.cleanupDeletedResourcePermissions(s.datasheetManager.getActiveId(), IamResourceType.DATASOURCE, fullId);
             s.datasheetManager.persistActive();
             JsonSupport.sendJson(ctx, 200, Map.of("status", "unregistered", "id", id));
         } catch (SecurityException e) {

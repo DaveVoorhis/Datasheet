@@ -5,6 +5,7 @@ import lombok.Setter;
 import org.reldb.datasheet.api.HttpEtagSupport;
 import org.reldb.datasheet.api.PreconditionFailedException;
 import org.reldb.datasheet.catalog.JdbcDataService;
+import org.reldb.datasheet.iam.IamService;
 import org.reldb.datasheet.peer.PeerCellClient;
 import org.reldb.datasheet.provider.DataProviderRegistry;
 import org.reldb.datasheet.provider.GridDataProvider;
@@ -78,6 +79,15 @@ public class GuardedMutationService {
     private volatile RowEditingRegistry rowEditingRegistry;
     @Setter
     private volatile Supplier<String> activeDatasheetIdSupplier;
+    @Setter
+    private volatile IamService iamService;
+
+    private void requireTableWritePermission(String datasourceId, String tableName, String action) {
+        IamService iam = this.iamService;
+        if (iam != null && iam.isAuthEnabled() && !IamService.isSystemControlPlaneDatasource(datasourceId)) {
+            iam.requireTablePermission(datasourceId, tableName, action);
+        }
+    }
 
     public CellContext createContext(String defaultDatasourceId, String txId) {
         LocalCellContext ctx = new LocalCellContext(
@@ -93,6 +103,7 @@ public class GuardedMutationService {
             String tableName,
             Map<String, Object> values,
             String txId) throws Exception {
+        requireTableWritePermission(datasourceId, tableName, "insert");
         GridDataProvider provider = providerRegistry.resolve(datasourceId);
         Map<String, Object> effective = values == null ? new LinkedHashMap<>() : new LinkedHashMap<>(values);
 
@@ -193,6 +204,7 @@ public class GuardedMutationService {
         if (updates == null || updates.isEmpty()) {
             throw new IllegalArgumentException("Update body must include at least one column update");
         }
+        requireTableWritePermission(datasourceId, tableName, "update");
         RowPrecondition effPre = precondition == null ? RowPrecondition.NONE : precondition;
         GridDataProvider provider = providerRegistry.resolve(datasourceId);
         Optional<Map<String, Object>> existingOpt = provider.findByPrimaryKey(datasourceId, tableName, pk, txId);
@@ -293,6 +305,7 @@ public class GuardedMutationService {
             String pk,
             String txId,
             RowPrecondition precondition) throws Exception {
+        requireTableWritePermission(datasourceId, tableName, "delete");
         RowPrecondition effPre = precondition == null ? RowPrecondition.NONE : precondition;
         GridDataProvider provider = providerRegistry.resolve(datasourceId);
         Optional<Map<String, Object>> existingOpt = provider.findByPrimaryKey(datasourceId, tableName, pk, txId);
@@ -354,6 +367,7 @@ public class GuardedMutationService {
         if (updates == null || updates.isEmpty()) {
             throw new IllegalArgumentException("Update body must include at least one column update");
         }
+        requireTableWritePermission(datasourceId, tableName, "update");
         GridDataProvider provider = providerRegistry.resolve(datasourceId);
         TableMetadata schema = safeInspectSchema(provider, datasourceId, tableName);
         String compositeKey = formatCompositeRowKey(schema, pkValues);
@@ -417,6 +431,7 @@ public class GuardedMutationService {
             String tableName,
             Map<String, Object> pkValues,
             String txId) throws Exception {
+        requireTableWritePermission(datasourceId, tableName, "delete");
         GridDataProvider provider = providerRegistry.resolve(datasourceId);
         TableMetadata schema = safeInspectSchema(provider, datasourceId, tableName);
         String compositeKey = formatCompositeRowKey(schema, pkValues);

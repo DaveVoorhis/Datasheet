@@ -25,7 +25,13 @@ public record IamPolicyRule(
         @JsonProperty("description") String description) {
 
     public enum TargetType {
+        DATASOURCE,
         TABLE,
+        VIEW,
+        UPDATE,
+        FORM,
+        REPORT,
+        APPLICATION,
         ENDPOINT,
         PLUGIN,
         DATASHEET,

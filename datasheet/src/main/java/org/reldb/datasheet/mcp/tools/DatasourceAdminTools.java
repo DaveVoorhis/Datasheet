@@ -7,6 +7,8 @@ import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.catalog.DatasourceConfig;
 import org.reldb.datasheet.file.FileDatasourceConfig;
 import org.reldb.datasheet.file.FileDatasourceFormat;
+import org.reldb.datasheet.iam.IamAction;
+import org.reldb.datasheet.iam.IamResourceType;
 import org.reldb.datasheet.mcp.McpServerContext;
 import org.reldb.datasheet.mcp.McpToolModule;
 import org.reldb.datasheet.mcp.McpToolRegistry.ToolSpec;
@@ -497,8 +499,8 @@ public class DatasourceAdminTools implements McpToolModule {
     }
 
     private Map<String, Object> handleEditDatasource(JsonNode args) throws Exception {
-        ctx.requireAdmin();
         String dsId = requireText(args, "datasourceId");
+        ctx.requireDatasourcePermission(dsId, IamAction.ALTER);
         String lower = dsId.toLowerCase(Locale.ROOT);
         if (lower.startsWith("rest:")) {
             RestDatasourceConfig existing = ctx.getRestCatalog().get(dsId);
@@ -667,16 +669,38 @@ public class DatasourceAdminTools implements McpToolModule {
     }
 
     private Map<String, Object> handleRenameDatasource(JsonNode args) throws Exception {
-        ctx.requireAdmin();
         String oldId = requireText(args, "oldId");
         String newId = requireText(args, "newId");
         String kind = optText(args, "kind");
-        return ctx.getDatasheetManager().renameDatasource(kind, oldId, newId);
+        String lowerOld = oldId.toLowerCase(Locale.ROOT);
+        if ("VIEW".equalsIgnoreCase(kind) || lowerOld.startsWith("views/")) {
+            String bare = lowerOld.startsWith("views/") ? oldId.substring("views/".length()) : oldId;
+            ctx.requireResourcePermission(IamResourceType.VIEW, bare, IamAction.ALTER);
+        } else if ("GIT".equalsIgnoreCase(kind) || lowerOld.startsWith("git:")) {
+            ctx.requireAdmin();
+        } else {
+            ctx.requireDatasourcePermission(oldId, IamAction.ALTER);
+        }
+        Map<String, Object> res = ctx.getDatasheetManager().renameDatasource(kind, oldId, newId);
+        if (ctx.getIamService() != null && res != null) {
+            String resolvedKind = String.valueOf(res.getOrDefault("kind", kind == null ? "" : kind)).toUpperCase(Locale.ROOT);
+            String ds = ctx.getDatasheetManager().getActiveId();
+            if ("VIEW".equals(resolvedKind)) {
+                ctx.getIamService().renameResourcePermissions(
+                        ds, IamResourceType.VIEW, String.valueOf(res.getOrDefault("oldId", oldId)),
+                        String.valueOf(res.getOrDefault("bareNewId", newId)));
+            } else if (!"GIT".equals(resolvedKind)) {
+                ctx.getIamService().renameResourcePermissions(
+                        ds, IamResourceType.DATASOURCE, String.valueOf(res.getOrDefault("oldId", oldId)),
+                        String.valueOf(res.getOrDefault("newId", newId)));
+            }
+        }
+        return res;
     }
 
     private Map<String, Object> handleUnregisterDatasource(JsonNode args) {
-        ctx.requireAdmin();
         String dsId = requireText(args, "datasourceId");
+        ctx.requireDatasourcePermission(dsId, IamAction.DELETE);
         String lower = dsId.toLowerCase(Locale.ROOT);
         boolean removed;
         if (lower.startsWith("ds:")) {
@@ -695,6 +719,10 @@ public class DatasourceAdminTools implements McpToolModule {
         }
         if (!removed) {
             throw new IllegalArgumentException("Datasource not found: " + dsId);
+        }
+        if (ctx.getIamService() != null) {
+            ctx.getIamService().cleanupDeletedResourcePermissions(
+                    ctx.getDatasheetManager().getActiveId(), IamResourceType.DATASOURCE, dsId);
         }
         ctx.getDatasheetManager().persistActive();
         return Map.of("status", "unregistered", "datasourceId", dsId);

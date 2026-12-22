@@ -3919,7 +3919,7 @@
     </div>
 </div>
 
-<!-- IAM Authentication / JWT Modal -->
+<!-- IAM Authentication / Sign-In Modal -->
 <div id="auth-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
     <div class="modal-card modal-card-sm">
         <div class="modal-header">
@@ -3928,15 +3928,52 @@
         </div>
         <div class="modal-form modal-scroll">
             <div id="auth-status-summary" class="conn-details-box"></div>
-            <label class="form-field">
-                <span>Bearer JWT Token</span>
-                <textarea id="auth-token-input" class="spec-textarea" spellcheck="false" placeholder="eyJhbGciOi..."></textarea>
-            </label>
+            <div id="auth-providers-box" class="auth-providers-box hidden"></div>
+            <details id="auth-token-details" class="auth-token-details">
+                <summary>Sign in with Bearer JWT or API Token</summary>
+                <label class="form-field">
+                    <span>Bearer JWT or API Token (<code>dsat_...</code>)</span>
+                    <textarea id="auth-token-input" class="spec-textarea" spellcheck="false" placeholder="eyJhbGciOi... or dsat_..."></textarea>
+                </label>
+                <div class="auth-token-actions">
+                    <button id="auth-save-btn" class="btn btn-primary" type="button">Apply Token</button>
+                </div>
+            </details>
             <div id="auth-modal-status" class="inline-status hidden"></div>
         </div>
         <div class="modal-footer">
-            <button id="auth-signout-btn" class="btn btn-danger" type="button">Clear Token</button>
-            <button id="auth-save-btn" class="btn btn-primary" type="button">Apply JWT Token</button>
+            <button id="auth-admin-btn" class="btn btn-secondary hidden" type="button">Administer RBAC…</button>
+            <button id="auth-signout-btn" class="btn btn-danger" type="button">Sign Out</button>
+        </div>
+    </div>
+</div>
+
+<!-- IAM & RBAC Administration Modal -->
+<div id="iam-admin-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="iam-admin-title">
+    <div class="modal-card modal-card-lg iam-admin-card">
+        <div class="modal-header">
+            <h3 id="iam-admin-title">IAM &amp; RBAC Administration</h3>
+            <div class="modal-header-actions">
+                <button id="iam-admin-refresh-btn" class="btn btn-secondary" type="button">Refresh</button>
+                <button id="iam-admin-close" class="btn btn-secondary" type="button">Close</button>
+            </div>
+        </div>
+        <div class="iam-admin-tabs" role="tablist" aria-label="IAM Admin Sections">
+            <button class="iam-tab-btn active" type="button" role="tab" data-iam-tab="providers" aria-selected="true">Providers</button>
+            <button class="iam-tab-btn" type="button" role="tab" data-iam-tab="users" aria-selected="false">Users</button>
+            <button class="iam-tab-btn" type="button" role="tab" data-iam-tab="roles" aria-selected="false">Roles &amp; Grants</button>
+            <button class="iam-tab-btn" type="button" role="tab" data-iam-tab="tokens" aria-selected="false">API Tokens</button>
+            <button class="iam-tab-btn" type="button" role="tab" data-iam-tab="storage" aria-selected="false">Storage &amp; Migration</button>
+            <button class="iam-tab-btn" type="button" role="tab" data-iam-tab="audit" aria-selected="false">Audit Log</button>
+        </div>
+        <div id="iam-admin-status" class="inline-status hidden"></div>
+        <div class="modal-form modal-scroll iam-admin-body">
+            <section id="iam-pane-providers" class="iam-tab-pane"></section>
+            <section id="iam-pane-users" class="iam-tab-pane hidden"></section>
+            <section id="iam-pane-roles" class="iam-tab-pane hidden"></section>
+            <section id="iam-pane-tokens" class="iam-tab-pane hidden"></section>
+            <section id="iam-pane-storage" class="iam-tab-pane hidden"></section>
+            <section id="iam-pane-audit" class="iam-tab-pane hidden"></section>
         </div>
     </div>
 </div>

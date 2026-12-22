@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.RequiredArgsConstructor;
 import org.reldb.datasheet.api.JsonSupport;
+import org.reldb.datasheet.iam.IamAction;
+import org.reldb.datasheet.iam.IamResourceType;
 import org.reldb.datasheet.mcp.McpServerContext;
 import org.reldb.datasheet.mcp.McpToolModule;
 import org.reldb.datasheet.mcp.McpToolRegistry.ToolSpec;
@@ -115,9 +117,11 @@ public class UpdateTools implements McpToolModule {
     }
 
     private Map<String, Object> handleListUpdates(JsonNode args) {
-        List<Map<String, Object>> updates = ctx.getUpdateService() != null
+        List<Map<String, Object>> updates = (ctx.getUpdateService() != null
                 ? ctx.getUpdateService().listSummaries()
-                : ctx.getUpdateCatalog().listSummaries();
+                : ctx.getUpdateCatalog().listSummaries()).stream()
+                .filter(u -> ctx.canReadResource(IamResourceType.UPDATE, String.valueOf(u.get("id"))))
+                .toList();
         return Map.of(
                 "datasourceId", UpdateConfig.DATASOURCE_ID,
                 "updates", updates);
@@ -128,6 +132,7 @@ public class UpdateTools implements McpToolModule {
         UpdateConfig cfg = JsonSupport.MAPPER.convertValue(args, UpdateConfig.class);
         Map<String, Object> paramValues = readObjectMap(args, "paramValues");
         if (previewOnly) {
+            ctx.requireNotExplicitlyDenied(IamResourceType.UPDATE, "*", IamAction.READ);
             try {
                 UpdateExecutionResult res = ctx.getUpdateService().preview(cfg, paramValues);
                 return JsonSupport.MAPPER.convertValue(res, new TypeReference<>() {});
@@ -135,7 +140,7 @@ public class UpdateTools implements McpToolModule {
                 throw missingParamsError(e);
             }
         }
-        ctx.requireAdmin();
+        ctx.requireResourcePermission(IamResourceType.UPDATE, "*", IamAction.ALTER);
         UpdateConfig saved = ctx.getUpdateService().createOrUpdate(cfg);
         ctx.getDatasheetManager().clearRenameRecord("UPDATE", saved.id());
         ctx.getDatasheetManager().persistActive();
@@ -146,8 +151,8 @@ public class UpdateTools implements McpToolModule {
     }
 
     private Map<String, Object> handleUpdateUpdate(JsonNode args) throws Exception {
-        ctx.requireAdmin();
         String id = requireText(args, "id");
+        ctx.requireResourcePermission(IamResourceType.UPDATE, UpdateConfig.normalizeId(id), IamAction.ALTER);
         UpdateConfig existing = ctx.getUpdateCatalog().get(id);
 
         UpdateConfig.UpdateOperation operation = optText(args, "operation") != null
@@ -195,6 +200,10 @@ public class UpdateTools implements McpToolModule {
         if (newId != null && !UpdateConfig.normalizeId(newId).equals(updated.id())) {
             Map<String, Object> renameRes = ctx.getDatasheetManager().renameDatasource("UPDATE", updated.id(), newId);
             String finalId = String.valueOf(renameRes.get("bareNewId"));
+            if (ctx.getIamService() != null) {
+                ctx.getIamService().renameResourcePermissions(
+                        ctx.getDatasheetManager().getActiveId(), IamResourceType.UPDATE, updated.id(), finalId);
+            }
             Map<String, Object> out = new LinkedHashMap<>(
                     ctx.getUpdateService().summaryMap(ctx.getUpdateCatalog().findEntry(finalId).orElseThrow()));
             out.put("status", "renamed");
@@ -215,6 +224,7 @@ public class UpdateTools implements McpToolModule {
         String id = requireText(args, "id");
         Map<String, Object> paramValues = readObjectMap(args, "paramValues");
         boolean dryRun = args.path("dryRun").asBoolean(false);
+        ctx.requireNotExplicitlyDenied(IamResourceType.UPDATE, UpdateConfig.normalizeId(id), dryRun ? IamAction.READ : IamAction.WRITE);
         Boolean continueOnError = args.has("continueOnError") && args.get("continueOnError").isBoolean()
                 ? args.get("continueOnError").asBoolean()
                 : null;
@@ -228,13 +238,18 @@ public class UpdateTools implements McpToolModule {
     }
 
     private Map<String, Object> handleDeleteUpdate(JsonNode args) {
-        ctx.requireAdmin();
         String id = requireText(args, "id");
+        String normId = UpdateConfig.normalizeId(id);
+        ctx.requireResourcePermission(IamResourceType.UPDATE, normId, IamAction.DELETE);
         if (!ctx.getUpdateService().delete(id)) {
             throw new IllegalArgumentException("Update not found: " + id);
         }
+        if (ctx.getIamService() != null) {
+            ctx.getIamService().cleanupDeletedResourcePermissions(
+                    ctx.getDatasheetManager().getActiveId(), IamResourceType.UPDATE, normId);
+        }
         ctx.getDatasheetManager().persistActive();
-        return Map.of("status", "deleted", "id", UpdateConfig.normalizeId(id));
+        return Map.of("status", "deleted", "id", normId);
     }
 
     private static McpServerContext.ToolExecutionException missingParamsError(MissingUpdateParametersException e) {

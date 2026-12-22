@@ -251,24 +251,30 @@
     </div>
 </div>
 
-<!-- IAM Authentication / JWT Modal -->
+<!-- IAM Authentication / Sign-In Modal -->
 <div id="auth-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
     <div class="modal-card modal-card-sm">
         <div class="modal-header">
-            <h3 id="auth-modal-title">Sign In (IAM Bearer Token)</h3>
+            <h3 id="auth-modal-title">Sign In</h3>
             <button id="auth-modal-close" class="btn btn-secondary" type="button">Close</button>
         </div>
         <div class="modal-form modal-scroll">
             <div id="auth-status-summary" class="conn-details-box"></div>
-            <label class="form-field">
-                <span>Bearer JWT Token</span>
-                <textarea id="auth-token-input" class="spec-textarea" spellcheck="false" placeholder="eyJhbGciOi..."></textarea>
-            </label>
+            <div id="auth-providers-box" class="auth-providers-box hidden"></div>
+            <details class="auth-token-details">
+                <summary>Sign in with Bearer JWT or API Token</summary>
+                <label class="form-field">
+                    <span>Bearer JWT or API Token (<code>dsat_...</code>)</span>
+                    <textarea id="auth-token-input" class="spec-textarea" spellcheck="false" placeholder="eyJhbGciOi... or dsat_..."></textarea>
+                </label>
+                <div class="auth-token-actions">
+                    <button id="auth-save-btn" class="btn btn-primary" type="button">Apply Token</button>
+                </div>
+            </details>
             <div id="auth-modal-status" class="inline-status hidden"></div>
         </div>
         <div class="modal-footer">
-            <button id="auth-signout-btn" class="btn btn-danger" type="button">Clear Token</button>
-            <button id="auth-save-btn" class="btn btn-primary" type="button">Apply JWT Token</button>
+            <button id="auth-signout-btn" class="btn btn-danger" type="button">Sign Out</button>
         </div>
     </div>
 </div>

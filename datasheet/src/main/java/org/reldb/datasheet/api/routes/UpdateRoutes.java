@@ -8,6 +8,8 @@ import lombok.RequiredArgsConstructor;
 import org.reldb.datasheet.api.HttpEtagSupport;
 import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.api.RouterSupport;
+import org.reldb.datasheet.iam.IamAction;
+import org.reldb.datasheet.iam.IamResourceType;
 import org.reldb.datasheet.update.MissingUpdateParametersException;
 import org.reldb.datasheet.update.UpdateCatalog;
 import org.reldb.datasheet.update.UpdateConfig;
@@ -43,9 +45,11 @@ public class UpdateRoutes implements RouteModule {
     }
 
     private void handleListUpdates(RoutingContext ctx) {
-        List<Map<String, Object>> updates = s.updateService != null
+        List<Map<String, Object>> updates = (s.updateService != null
                 ? s.updateService.listSummaries()
-                : (s.updateCatalog != null ? s.updateCatalog.listSummaries() : List.of());
+                : (s.updateCatalog != null ? s.updateCatalog.listSummaries() : List.<Map<String, Object>>of())).stream()
+                .filter(u -> s.canReadResource(IamResourceType.UPDATE, String.valueOf(u.get("id"))))
+                .toList();
         JsonSupport.sendJson(ctx, 200, Map.of(
                 "datasourceId", UpdateConfig.DATASOURCE_ID,
                 "updates", updates));
@@ -53,7 +57,7 @@ public class UpdateRoutes implements RouteModule {
 
     private void handlePreviewDraftUpdate(RoutingContext ctx) {
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireNotExplicitlyDenied(IamResourceType.UPDATE, "*", IamAction.READ);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             UpdateConfig cfg = JsonSupport.MAPPER.treeToValue(body, UpdateConfig.class);
             Map<String, Object> paramValues = RouterSupport.extractParamValuesFromJson(body);
@@ -70,7 +74,7 @@ public class UpdateRoutes implements RouteModule {
 
     private void handleCreateUpdate(RoutingContext ctx) {
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.UPDATE, "*", IamAction.ALTER);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             UpdateConfig cfg = JsonSupport.MAPPER.treeToValue(body, UpdateConfig.class);
             if (s.updateCatalog.contains(cfg.id()) && !body.path("overwrite").asBoolean(false)) {
@@ -96,6 +100,12 @@ public class UpdateRoutes implements RouteModule {
 
     private void handleGetUpdate(RoutingContext ctx) {
         String id = ctx.pathParam("id");
+        try {
+            s.iamService.requireResourcePermission(IamResourceType.UPDATE, id, IamAction.READ);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+            return;
+        }
         s.updateCatalog.findEntry(id)
                 .ifPresentOrElse(
                         entry -> JsonSupport.sendJsonWithEtag(ctx, 200, s.updateService.summaryMap(entry), "no-cache"),
@@ -105,7 +115,7 @@ public class UpdateRoutes implements RouteModule {
     private void handleModifyUpdate(RoutingContext ctx) {
         String id = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.UPDATE, id, IamAction.ALTER);
             Optional<UpdateCatalog.Entry> existingEntryOpt = s.updateCatalog.findEntry(id);
             if (HttpEtagSupport.hasIfMatch(ctx)) {
                 String currentEtag = existingEntryOpt
@@ -200,7 +210,7 @@ public class UpdateRoutes implements RouteModule {
     private void handleDeleteUpdate(RoutingContext ctx) {
         String id = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.UPDATE, id, IamAction.DELETE);
             if (HttpEtagSupport.hasIfMatch(ctx)) {
                 String currentEtag = s.updateCatalog.findEntry(id)
                         .map(e -> HttpEtagSupport.strongEtagForJson(s.updateService.summaryMap(e)))
@@ -213,6 +223,7 @@ public class UpdateRoutes implements RouteModule {
                 s.sendMissingOrRenamedError(ctx, "UPDATE", id, 404, "Update not found: " + id);
                 return;
             }
+            s.iamService.cleanupDeletedResourcePermissions(s.datasheetManager.getActiveId(), IamResourceType.UPDATE, id);
             s.datasheetManager.persistActive();
             JsonSupport.sendJson(ctx, 200, Map.of("status", "deleted", "id", UpdateConfig.normalizeId(id)));
         } catch (SecurityException e) {
@@ -223,11 +234,13 @@ public class UpdateRoutes implements RouteModule {
     private void handleRenameUpdate(RoutingContext ctx) {
         String oldId = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.UPDATE, oldId, IamAction.ALTER);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             String newId = RouterSupport.firstText(body, "newId", "newName", "id", "name");
             Map<String, Object> result = s.datasheetManager.renameDatasource("UPDATE", oldId, newId);
             s.publishDatasourceRenamedEvent(result);
+            s.iamService.renameResourcePermissions(
+                    s.datasheetManager.getActiveId(), IamResourceType.UPDATE, oldId, String.valueOf(result.get("bareNewId")));
             JsonSupport.sendJson(ctx, 200, result);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
@@ -245,6 +258,7 @@ public class UpdateRoutes implements RouteModule {
     private void handlePreviewSavedUpdate(RoutingContext ctx) {
         String id = ctx.pathParam("id");
         try {
+            s.iamService.requireNotExplicitlyDenied(IamResourceType.UPDATE, id, IamAction.READ);
             Map<String, Object> paramValues = new LinkedHashMap<>(RouterSupport.extractViewParamValues(ctx));
             JsonNode body = JsonSupport.readBodyTree(ctx);
             if (body != null && body.isObject()) {
@@ -283,6 +297,8 @@ public class UpdateRoutes implements RouteModule {
                     continueOnError = body.get("continueOnError").asBoolean();
                 }
             }
+            s.iamService.requireNotExplicitlyDenied(
+                    IamResourceType.UPDATE, id, dryRun ? IamAction.READ : IamAction.WRITE);
             String txId = ctx.request().getHeader("X-Datasheet-Tx");
             if ((txId == null || txId.isBlank()) && body != null && body.isObject()) {
                 txId = RouterSupport.textOrNull(body, "transactionId");

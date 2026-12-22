@@ -265,9 +265,7 @@ public class CellEngineServer implements AutoCloseable {
             this.reportCatalog = new ReportCatalog();
             this.reportService = new ReportService(config.cellId(), reportCatalog);
             this.applicationService.setReportCatalog(reportCatalog);
-            this.formService.setOnFormRenamed(applicationService::renameFormReferences);
             this.formService.setBeforeFormDelete(applicationService::handleFormDeletion);
-            this.reportService.setOnReportRenamed(applicationService::renameReportReferences);
             this.reportService.setOnReportDeleted(applicationService::handleReportDeletion);
             this.hookRegistry = new HookRegistry();
             this.lookupRegistry = new LookupRegistry();
@@ -365,6 +363,7 @@ public class CellEngineServer implements AutoCloseable {
             this.mutationService.setEventBus(eventBus);
             this.mutationService.setTypeService(typeService);
             this.mutationService.setRowEditingRegistry(rowEditingRegistry);
+            this.mutationService.setIamService(iamService);
             this.updateCatalog = new UpdateCatalog();
             this.updateService = new UpdateService(
                     updateCatalog, derivedCatalog, providerRegistry,
@@ -436,6 +435,15 @@ public class CellEngineServer implements AutoCloseable {
             this.datasheetManager.setCodeWorkspaceManager(codeWorkspaceManager);
             this.databaseMigratorService.setDatasheetManager(datasheetManager);
             this.mutationService.setActiveDatasheetIdSupplier(datasheetManager::getActiveId);
+            this.iamService.setActiveDatasheetIdSupplier(datasheetManager::getActiveId);
+            this.formService.setOnFormRenamed((oldId, newId) -> {
+                applicationService.renameFormReferences(oldId, newId);
+                iamService.renameResourcePermissions(datasheetManager.getActiveId(), org.reldb.datasheet.iam.IamResourceType.FORM, oldId, newId);
+            });
+            this.reportService.setOnReportRenamed((oldId, newId) -> {
+                applicationService.renameReportReferences(oldId, newId);
+                iamService.renameResourcePermissions(datasheetManager.getActiveId(), org.reldb.datasheet.iam.IamResourceType.REPORT, oldId, newId);
+            });
             this.codeWorkspaceManager.setOnWorkspaceChanged(datasheetManager::persistActive);
             this.applicationPackageService = new ApplicationPackageService(
                     config, datasheetManager, applicationCatalog, applicationService, formService);
@@ -708,6 +716,7 @@ public class CellEngineServer implements AutoCloseable {
         closeQuietly("Git repositories", gitManager);
         closeQuietly("interactive SQL sessions", sqlSessionManager);
         closeQuietly("SQL datasources", catalog);
+        closeQuietly("IAM service", iamService);
     }
 
     private static void closeQuietly(String label, AutoCloseable resource) {

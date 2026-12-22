@@ -75,6 +75,7 @@ public final class PwaSupport {
             "/app/utils.js",
             "/app/sidebar.js",
             "/app/location-bar.js",
+            "/app/iam-admin.js",
             "/app/applications-panel.js",
             "/app/cm-toolbar.js",
             "/app/code-modals.js",

@@ -1,6 +1,7 @@
 package org.reldb.datasheet.config;
 
 import org.reldb.datasheet.app.ApplicationDefinition;
+import org.reldb.datasheet.iam.IamStorageConfig;
 import org.reldb.datasheet.util.UrlPathSupport;
 
 import java.io.IOException;
@@ -31,7 +32,41 @@ public record CellConfig(
         String jwtAudience,
         String standaloneAppId,
         String corsOrigins,
-        String workerSecret) {
+        String workerSecret,
+        IamStorageConfig iamStorage) {
+
+    public CellConfig {
+        if (iamStorage == null) {
+            iamStorage = IamStorageConfig.defaults();
+        }
+    }
+
+    /**
+     * Backward-compatible 17-argument constructor prior to portable IAM storage config.
+     */
+    public CellConfig(
+            String cellId,
+            String host,
+            int port,
+            Path dataDir,
+            boolean bootstrapDemo,
+            String workerBaseUrl,
+            String pythonWorkerBaseUrl,
+            String jsWorkerBaseUrl,
+            boolean authEnabled,
+            String jwtSecret,
+            String jwtPublicKeyPem,
+            String jwksJson,
+            String jwtIssuer,
+            String jwtAudience,
+            String standaloneAppId,
+            String corsOrigins,
+            String workerSecret) {
+        this(cellId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
+                pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
+                jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience,
+                standaloneAppId, corsOrigins, workerSecret, IamStorageConfig.defaults());
+    }
 
     /**
      * Backward-compatible 6-argument constructor for local/test setup.
@@ -104,14 +139,22 @@ public record CellConfig(
         return new CellConfig(
                 cellId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
                 pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
-                jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience, standaloneAppId, corsOrigins, workerSecret);
+                jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience, standaloneAppId, corsOrigins, workerSecret, iamStorage);
+    }
+
+    public CellConfig withIamStorage(IamStorageConfig newIamStorage) {
+        return new CellConfig(
+                cellId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
+                pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
+                jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience, standaloneAppId, corsOrigins, workerSecret,
+                newIamStorage == null ? IamStorageConfig.defaults() : newIamStorage);
     }
 
     public CellConfig withHostPort(String newHost, int newPort) {
         return new CellConfig(
                 cellId, newHost, newPort, dataDir, bootstrapDemo, workerBaseUrl,
                 pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
-                jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience, standaloneAppId, corsOrigins, workerSecret);
+                jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience, standaloneAppId, corsOrigins, workerSecret, iamStorage);
     }
 
     public CellConfig withStandaloneApp(String newStandaloneAppId) {
@@ -121,7 +164,7 @@ public record CellConfig(
                 pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
                 jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience,
                 normalized == null ? null : ApplicationDefinition.normalizeId(normalized),
-                corsOrigins, workerSecret);
+                corsOrigins, workerSecret, iamStorage);
     }
 
     public static CellConfig fromEnvironment() {
@@ -172,6 +215,36 @@ public record CellConfig(
                 cliApp, env, sysProps, "DATASHEET_STANDALONE_APP", "datasheet.standalone.app", null);
         String standaloneAppId = rawStandaloneApp == null ? null : ApplicationDefinition.normalizeId(rawStandaloneApp);
 
+        String iamDbUrl = blankToNull(resolve(cli.get("iam-db-url"), env, sysProps,
+                "DATASHEET_IAM_DB_URL", "datasheet.iam.db.url", null));
+        String iamDbUser = blankToNull(resolve(cli.get("iam-db-user"), env, sysProps,
+                "DATASHEET_IAM_DB_USER", "datasheet.iam.db.user", null));
+        String iamDbPass = resolve(cli.get("iam-db-password"), env, sysProps,
+                "DATASHEET_IAM_DB_PASSWORD", "datasheet.iam.db.password", null);
+        String iamDbDriver = blankToNull(resolve(cli.get("iam-db-driver"), env, sysProps,
+                "DATASHEET_IAM_DB_DRIVER", "datasheet.iam.db.driver", null));
+        String rawIamPool = blankToNull(resolve(null, env, sysProps,
+                "DATASHEET_IAM_DB_POOL_SIZE", "datasheet.iam.db.pool.size", null));
+        Integer iamPoolSize = rawIamPool != null ? parsePositiveInt(rawIamPool) : null;
+        String bootstrapAdmin = blankToNull(resolve(cli.get("bootstrap-admin"), env, sysProps,
+                "DATASHEET_BOOTSTRAP_ADMIN", "datasheet.bootstrap.admin", null));
+        String publicBaseUrl = blankToNull(resolve(cli.get("public-base-url"), env, sysProps,
+                "DATASHEET_PUBLIC_BASE_URL", "datasheet.public.base.url", null));
+        String sessionSecret = blankToNull(resolve(null, env, sysProps,
+                "DATASHEET_IAM_SESSION_SECRET", "datasheet.iam.session.secret", null));
+        long sessionTtl = parsePositiveLong(
+                resolve(null, env, sysProps, "DATASHEET_IAM_SESSION_TTL", "datasheet.iam.session.ttl", null),
+                IamStorageConfig.DEFAULT_SESSION_TTL_SECONDS);
+        long sessionIdleTtl = parsePositiveLong(
+                resolve(null, env, sysProps, "DATASHEET_IAM_SESSION_IDLE_TTL", "datasheet.iam.session.idle.ttl", null),
+                IamStorageConfig.DEFAULT_SESSION_IDLE_TTL_SECONDS);
+        boolean allowPrivateIdp = Boolean.parseBoolean(resolve(null, env, sysProps,
+                "DATASHEET_IAM_ALLOW_PRIVATE_IDP", "datasheet.iam.allow.private.idp", "true"));
+        IamStorageConfig iamStorage = new IamStorageConfig(
+                iamDbUrl, iamDbUser, iamDbPass, iamDbDriver, iamPoolSize,
+                bootstrapAdmin, publicBaseUrl, sessionSecret,
+                sessionTtl, sessionIdleTtl, allowPrivateIdp);
+
         return new CellConfig(
                 cellId,
                 host,
@@ -189,7 +262,66 @@ public record CellConfig(
                 jwtAudience,
                 blankToNull(standaloneAppId),
                 corsOrigins,
-                workerSecret);
+                workerSecret,
+                iamStorage);
+    }
+
+    public record IamMigrationCliOptions(
+            boolean enabled,
+            String targetUrl,
+            String targetUser,
+            String targetPassword,
+            String targetDriver,
+            boolean includeSessions,
+            boolean includeAudit,
+            boolean replace) {
+    }
+
+    public static IamMigrationCliOptions resolveIamMigrationOptions(
+            String[] args, Map<String, String> env, Properties sysProps) {
+        Map<String, String> cli = parseCliOptions(args);
+        boolean enabled = Boolean.parseBoolean(cli.getOrDefault("migrate-iam-db", "false"));
+        if (!enabled) {
+            return new IamMigrationCliOptions(false, null, null, null, null, false, false, false);
+        }
+        String targetUrl = blankToNull(resolve(cli.get("iam-target-url"), env, sysProps,
+                "DATASHEET_IAM_TARGET_URL", "datasheet.iam.target.url", null));
+        String targetUser = blankToNull(resolve(cli.get("iam-target-user"), env, sysProps,
+                "DATASHEET_IAM_TARGET_USER", "datasheet.iam.target.user", null));
+        String targetPassword = resolve(cli.get("iam-target-password"), env, sysProps,
+                "DATASHEET_IAM_TARGET_PASSWORD", "datasheet.iam.target.password", null);
+        String targetDriver = blankToNull(resolve(cli.get("iam-target-driver"), env, sysProps,
+                "DATASHEET_IAM_TARGET_DRIVER", "datasheet.iam.target.driver", null));
+        boolean includeSessions = Boolean.parseBoolean(cli.getOrDefault("iam-include-sessions", "false"));
+        boolean includeAudit = Boolean.parseBoolean(cli.getOrDefault("iam-include-audit", "true"));
+        boolean replace = Boolean.parseBoolean(cli.getOrDefault("iam-replace", "false"));
+        return new IamMigrationCliOptions(
+                true, targetUrl, targetUser, targetPassword, targetDriver,
+                includeSessions, includeAudit, replace);
+    }
+
+    private static int parsePositiveInt(String raw) {
+        try {
+            int val = Integer.parseInt(raw.trim());
+            if (val <= 0) {
+                throw new IllegalArgumentException("DATASHEET_IAM_DB_POOL_SIZE must be > 0, got: " + raw);
+            }
+            return val;
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Invalid integer for DATASHEET_IAM_DB_POOL_SIZE: " + raw, e);
+        }
+    }
+
+    private static long parsePositiveLong(String raw, long defaultValue) {
+        if (raw == null || raw.isBlank()) {
+            return defaultValue;
+        }
+        try {
+            long val = Long.parseLong(raw.trim());
+            return val > 0 ? val : defaultValue;
+        } catch (NumberFormatException e) {
+            return defaultValue;
+        }
     }
 
     public static Path resolveSeedDir(String[] args, Map<String, String> env, Properties sysProps) {
@@ -263,6 +395,22 @@ public record CellConfig(
                 opts.put("bootstrap", "true");
                 continue;
             }
+            if ("--migrate-iam-db".equalsIgnoreCase(arg)) {
+                opts.put("migrate-iam-db", "true");
+                continue;
+            }
+            if ("--iam-include-sessions".equalsIgnoreCase(arg)) {
+                opts.put("iam-include-sessions", "true");
+                continue;
+            }
+            if ("--iam-include-audit".equalsIgnoreCase(arg)) {
+                opts.put("iam-include-audit", "true");
+                continue;
+            }
+            if ("--iam-replace".equalsIgnoreCase(arg)) {
+                opts.put("iam-replace", "true");
+                continue;
+            }
             if (!arg.startsWith("--")) {
                 continue;
             }
@@ -278,7 +426,11 @@ public record CellConfig(
             if ("cell-id".equals(key) || "host".equals(key) || "port".equals(key)
                     || "data-dir".equals(key) || "seed-dir".equals(key) || "bootstrap".equals(key)
                     || "app".equals(key) || "standalone-app".equals(key) || "deploy-app".equals(key)
-                    || "cors-origins".equals(key)) {
+                    || "cors-origins".equals(key)
+                    || "iam-db-url".equals(key) || "iam-db-user".equals(key) || "iam-db-password".equals(key)
+                    || "iam-db-driver".equals(key) || "public-base-url".equals(key) || "bootstrap-admin".equals(key)
+                    || "iam-target-url".equals(key) || "iam-target-user".equals(key)
+                    || "iam-target-password".equals(key) || "iam-target-driver".equals(key)) {
                 if (i + 1 >= args.length) {
                     throw new IllegalArgumentException("Missing value for option --" + key);
                 }

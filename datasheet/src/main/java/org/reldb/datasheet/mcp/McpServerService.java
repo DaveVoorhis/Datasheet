@@ -396,19 +396,40 @@ public class McpServerService {
                 boolean isRootMeta = segs.size() == 1
                         && ("info".equalsIgnoreCase(segs.getFirst())
                                 || "views".equalsIgnoreCase(segs.getFirst())
+                                || "updates".equalsIgnoreCase(segs.getFirst())
                                 || "reports".equalsIgnoreCase(segs.getFirst()));
                 if (isManifest) {
                     iamService.requireAdmin();
+                } else if (segs.size() == 2 && "updates".equalsIgnoreCase(segs.getFirst())) {
+                    iamService.requireResourcePermission(
+                            org.reldb.datasheet.iam.IamResourceType.UPDATE, segs.get(1),
+                            org.reldb.datasheet.iam.IamAction.READ);
                 } else if (parsed.isReportUri() && segs.size() == 2) {
-                    iamService.requireTablePermission("reports", segs.get(1), "read");
+                    var p = iamService.currentPrincipalOrDefault();
+                    if (!iamService.hasResourcePermission(p, org.reldb.datasheet.iam.IamResourceType.REPORT, segs.get(1), org.reldb.datasheet.iam.IamAction.READ)
+                            && !iamService.hasTablePermission(p, "reports", segs.get(1), "read")) {
+                        throw new SecurityException("Forbidden: missing 'read' permission on report '" + segs.get(1) + "'");
+                    }
                 } else if (!isOpenApi && !isRootMeta && segs.size() >= 3 && segs.getFirst().toLowerCase(java.util.Locale.ROOT).startsWith("git:")
                         && "files".equalsIgnoreCase(segs.get(1))) {
                     iamService.requireTablePermission(segs.getFirst(), "files", "read");
                 } else if (!isOpenApi && !isRootMeta && segs.size() == 3
                         && ("schema".equalsIgnoreCase(segs.get(2)) || "rows".equalsIgnoreCase(segs.get(2)))) {
-                    iamService.requireTablePermission(segs.get(0), segs.get(1), "read");
+                    if ("views".equalsIgnoreCase(segs.get(0))) {
+                        var p = iamService.currentPrincipalOrDefault();
+                        if (!iamService.hasResourcePermission(p, org.reldb.datasheet.iam.IamResourceType.VIEW, segs.get(1), org.reldb.datasheet.iam.IamAction.READ)
+                                && !iamService.hasTablePermission(p, "views", segs.get(1), "read")) {
+                            throw new SecurityException("Forbidden: missing 'read' permission on view '" + segs.get(1) + "'");
+                        }
+                    } else {
+                        iamService.requireTablePermission(segs.get(0), segs.get(1), "read");
+                    }
                 } else if (!isOpenApi && !isRootMeta && parsed.isViewUri() && parsed.getViewName() != null) {
-                    iamService.requireTablePermission("views", parsed.getViewName(), "read");
+                    var p = iamService.currentPrincipalOrDefault();
+                    if (!iamService.hasResourcePermission(p, org.reldb.datasheet.iam.IamResourceType.VIEW, parsed.getViewName(), org.reldb.datasheet.iam.IamAction.READ)
+                            && !iamService.hasTablePermission(p, "views", parsed.getViewName(), "read")) {
+                        throw new SecurityException("Forbidden: missing 'read' permission on view '" + parsed.getViewName() + "'");
+                    }
                 }
             } catch (SecurityException se) {
                 throw se;

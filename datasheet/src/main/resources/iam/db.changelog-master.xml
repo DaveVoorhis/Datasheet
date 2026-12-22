@@ -1,0 +1,298 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="iam-001-core-schema" author="datasheet">
+        <createTable tableName="iam_meta">
+            <column name="id" type="VARCHAR(32)">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="policy_version" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="updated_at" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+
+        <createTable tableName="iam_identity_providers">
+            <column name="id" type="VARCHAR(64)">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="provider_type" type="VARCHAR(32)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="display_name" type="VARCHAR(128)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="enabled" type="BOOLEAN" defaultValueBoolean="true">
+                <constraints nullable="false"/>
+            </column>
+            <column name="issuer_url" type="VARCHAR(512)"/>
+            <column name="authorization_url" type="VARCHAR(512)"/>
+            <column name="token_url" type="VARCHAR(512)"/>
+            <column name="userinfo_url" type="VARCHAR(512)"/>
+            <column name="jwks_uri" type="VARCHAR(512)"/>
+            <column name="end_session_url" type="VARCHAR(512)"/>
+            <column name="client_id" type="VARCHAR(255)"/>
+            <column name="client_secret" type="VARCHAR(1024)"/>
+            <column name="scopes" type="VARCHAR(512)"/>
+            <column name="subject_claim" type="VARCHAR(128)"/>
+            <column name="email_claim" type="VARCHAR(128)"/>
+            <column name="name_claim" type="VARCHAR(128)"/>
+            <column name="roles_claim" type="VARCHAR(255)"/>
+            <column name="allowed_domains" type="VARCHAR(1024)"/>
+            <column name="provisioning_mode" type="VARCHAR(32)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="trusted_email_authority" type="BOOLEAN" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+            <column name="default_roles_json" type="CLOB"/>
+            <column name="claim_role_mappings_json" type="CLOB"/>
+            <column name="extra_config_json" type="CLOB"/>
+            <column name="created_at" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="updated_at" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+
+        <createTable tableName="iam_users">
+            <column name="id" type="VARCHAR(64)">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="username" type="VARCHAR(128)"/>
+            <column name="display_name" type="VARCHAR(255)"/>
+            <column name="email" type="VARCHAR(255)"/>
+            <column name="status" type="VARCHAR(32)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_at" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="updated_at" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="last_login_at" type="BIGINT"/>
+        </createTable>
+        <createIndex tableName="iam_users" indexName="idx_iam_users_email">
+            <column name="email"/>
+        </createIndex>
+        <createIndex tableName="iam_users" indexName="idx_iam_users_status">
+            <column name="status"/>
+        </createIndex>
+
+        <createTable tableName="iam_user_identities">
+            <column name="provider_id" type="VARCHAR(64)">
+                <constraints primaryKey="true" primaryKeyName="pk_iam_user_identities" nullable="false"/>
+            </column>
+            <column name="external_subject" type="VARCHAR(255)">
+                <constraints primaryKey="true" primaryKeyName="pk_iam_user_identities" nullable="false"/>
+            </column>
+            <column name="user_id" type="VARCHAR(64)">
+                <constraints nullable="false" foreignKeyName="fk_iam_identities_user" references="iam_users(id)" deleteCascade="true"/>
+            </column>
+            <column name="email" type="VARCHAR(255)"/>
+            <column name="email_verified" type="BOOLEAN" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+            <column name="profile_json" type="CLOB"/>
+            <column name="created_at" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="last_login_at" type="BIGINT"/>
+        </createTable>
+        <createIndex tableName="iam_user_identities" indexName="idx_iam_identities_user_id">
+            <column name="user_id"/>
+        </createIndex>
+
+        <createTable tableName="iam_roles">
+            <column name="id" type="VARCHAR(64)">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="name" type="VARCHAR(128)">
+                <constraints nullable="false" unique="true" uniqueConstraintName="uq_iam_roles_name"/>
+            </column>
+            <column name="description" type="VARCHAR(512)"/>
+            <column name="system_builtin" type="BOOLEAN" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_at" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="updated_at" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+
+        <createTable tableName="iam_user_roles">
+            <column name="user_id" type="VARCHAR(64)">
+                <constraints primaryKey="true" primaryKeyName="pk_iam_user_roles" nullable="false"
+                             foreignKeyName="fk_iam_user_roles_user" references="iam_users(id)" deleteCascade="true"/>
+            </column>
+            <column name="role_id" type="VARCHAR(64)">
+                <constraints primaryKey="true" primaryKeyName="pk_iam_user_roles" nullable="false"
+                             foreignKeyName="fk_iam_user_roles_role" references="iam_roles(id)" deleteCascade="true"/>
+            </column>
+            <column name="source" type="VARCHAR(128)">
+                <constraints primaryKey="true" primaryKeyName="pk_iam_user_roles" nullable="false"/>
+            </column>
+            <column name="granted_by" type="VARCHAR(128)"/>
+            <column name="granted_at" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="expires_at" type="BIGINT"/>
+        </createTable>
+        <createIndex tableName="iam_user_roles" indexName="idx_iam_user_roles_role_id">
+            <column name="role_id"/>
+        </createIndex>
+
+        <createTable tableName="iam_permissions">
+            <column name="id" type="VARCHAR(64)">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="principal_type" type="VARCHAR(32)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="principal_id" type="VARCHAR(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="datasheet_id" type="VARCHAR(128)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="resource_type" type="VARCHAR(32)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="resource_id" type="VARCHAR(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="actions" type="VARCHAR(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="effect" type="VARCHAR(16)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="description" type="VARCHAR(512)"/>
+            <column name="granted_by" type="VARCHAR(128)"/>
+            <column name="granted_at" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="expires_at" type="BIGINT"/>
+        </createTable>
+        <createIndex tableName="iam_permissions" indexName="idx_iam_perms_principal">
+            <column name="principal_type"/>
+            <column name="principal_id"/>
+        </createIndex>
+        <createIndex tableName="iam_permissions" indexName="idx_iam_perms_resource">
+            <column name="resource_type"/>
+            <column name="resource_id"/>
+        </createIndex>
+
+        <createTable tableName="iam_sessions">
+            <column name="session_id_hash" type="VARCHAR(128)">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="user_id" type="VARCHAR(64)">
+                <constraints nullable="false" foreignKeyName="fk_iam_sessions_user" references="iam_users(id)" deleteCascade="true"/>
+            </column>
+            <column name="provider_id" type="VARCHAR(64)"/>
+            <column name="id_token_hint" type="CLOB"/>
+            <column name="created_at" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="last_seen_at" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="expires_at" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="idle_expires_at" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="revoked_at" type="BIGINT"/>
+            <column name="ip_address" type="VARCHAR(128)"/>
+            <column name="user_agent" type="VARCHAR(512)"/>
+        </createTable>
+        <createIndex tableName="iam_sessions" indexName="idx_iam_sessions_user_id">
+            <column name="user_id"/>
+        </createIndex>
+        <createIndex tableName="iam_sessions" indexName="idx_iam_sessions_expires">
+            <column name="expires_at"/>
+        </createIndex>
+
+        <createTable tableName="iam_api_tokens">
+            <column name="id" type="VARCHAR(64)">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="user_id" type="VARCHAR(64)">
+                <constraints nullable="false" foreignKeyName="fk_iam_api_tokens_user" references="iam_users(id)" deleteCascade="true"/>
+            </column>
+            <column name="name" type="VARCHAR(128)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="token_prefix" type="VARCHAR(32)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="token_hash" type="VARCHAR(128)">
+                <constraints nullable="false" unique="true" uniqueConstraintName="uq_iam_api_tokens_hash"/>
+            </column>
+            <column name="scoped_roles_json" type="CLOB"/>
+            <column name="created_at" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="last_used_at" type="BIGINT"/>
+            <column name="expires_at" type="BIGINT"/>
+            <column name="revoked_at" type="BIGINT"/>
+        </createTable>
+        <createIndex tableName="iam_api_tokens" indexName="idx_iam_api_tokens_user_id">
+            <column name="user_id"/>
+        </createIndex>
+
+        <createTable tableName="iam_audit_log">
+            <column name="id" type="VARCHAR(64)">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="event_time" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="actor_user_id" type="VARCHAR(64)"/>
+            <column name="actor_subject" type="VARCHAR(255)"/>
+            <column name="event_type" type="VARCHAR(64)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="resource_type" type="VARCHAR(32)"/>
+            <column name="resource_id" type="VARCHAR(255)"/>
+            <column name="action" type="VARCHAR(64)"/>
+            <column name="outcome" type="VARCHAR(32)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="details_json" type="CLOB"/>
+            <column name="ip_address" type="VARCHAR(128)"/>
+        </createTable>
+        <createIndex tableName="iam_audit_log" indexName="idx_iam_audit_time">
+            <column name="event_time"/>
+        </createIndex>
+    </changeSet>
+
+    <changeSet id="iam-002-seed-meta-and-admin-role" author="datasheet">
+        <insert tableName="iam_meta">
+            <column name="id" value="default"/>
+            <column name="policy_version" valueNumeric="1"/>
+            <column name="updated_at" valueNumeric="0"/>
+        </insert>
+        <insert tableName="iam_roles">
+            <column name="id" value="role_cell_admin"/>
+            <column name="name" value="cell-admin"/>
+            <column name="description" value="Built-in super-administrator role with full Cell privileges"/>
+            <column name="system_builtin" valueBoolean="true"/>
+            <column name="created_at" valueNumeric="0"/>
+            <column name="updated_at" valueNumeric="0"/>
+        </insert>
+    </changeSet>
+
+</databaseChangeLog>

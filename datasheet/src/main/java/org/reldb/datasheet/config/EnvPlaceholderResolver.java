@@ -30,13 +30,19 @@ public final class EnvPlaceholderResolver {
             "DATASHEET_JWKS_FILE",
             "DATASHEET_WORKER_SECRET",
             "DATASHEET_AUTH_TOKEN",
+            "DATASHEET_IAM_DB_PASSWORD",
+            "DATASHEET_IAM_SESSION_SECRET",
+            "DATASHEET_IAM_ENCRYPTION_KEY",
             "DATASHEET.JWT.SECRET",
             "DATASHEET.JWT.PUBLIC.KEY",
             "DATASHEET.JWT.PUBLIC.KEY.FILE",
             "DATASHEET.JWKS.JSON",
             "DATASHEET.JWKS.FILE",
             "DATASHEET.WORKER.SECRET",
-            "DATASHEET.AUTH.TOKEN");
+            "DATASHEET.AUTH.TOKEN",
+            "DATASHEET.IAM.DB.PASSWORD",
+            "DATASHEET.IAM.SESSION.SECRET",
+            "DATASHEET.IAM.ENCRYPTION.KEY");
 
     public static String resolve(String raw) {
         return resolveForDatasource(null, raw);

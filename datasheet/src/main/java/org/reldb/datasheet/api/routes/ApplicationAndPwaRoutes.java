@@ -41,6 +41,8 @@ import java.util.Set;
 import org.reldb.datasheet.api.HttpEtagSupport;
 import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.api.RouterSupport;
+import org.reldb.datasheet.iam.IamAction;
+import org.reldb.datasheet.iam.IamResourceType;
 import org.reldb.datasheet.util.UrlPathSupport;
 
 /**
@@ -329,12 +331,12 @@ public class ApplicationAndPwaRoutes implements RouteModule {
             return true;
         }
         String token = RouterSupport.extractBearerToken(ctx);
-        if (token == null || token.isBlank()) {
+        String sessionCookie = RouterSupport.extractSessionCookie(ctx);
+        if ((token == null || token.isBlank()) && (sessionCookie == null || sessionCookie.isBlank())) {
             return false;
         }
         try {
-            s.iamService.authenticate(token);
-            return true;
+            return s.iamService.authenticateRequest(token, sessionCookie).authenticated();
         } catch (Exception ignored) {
             return false;
         }
@@ -401,7 +403,11 @@ public class ApplicationAndPwaRoutes implements RouteModule {
         boolean isGet = HttpMethod.GET.equals(method);
         boolean isHead = HttpMethod.HEAD.equals(method);
         boolean isPost = HttpMethod.POST.equals(method);
-        boolean ro = isStandaloneAppReadOnly(standaloneAppId);
+        boolean ro = isStandaloneAppReadOnly(standaloneAppId)
+                || (s.iamService != null && s.iamService.isAuthEnabled()
+                    && !s.iamService.hasResourcePermission(
+                            s.iamService.currentPrincipalOrDefault(),
+                            IamResourceType.APPLICATION, standaloneAppId, IamAction.WRITE));
 
         String area = segs[2].toLowerCase(java.util.Locale.ROOT);
         return switch (area) {
@@ -409,7 +415,13 @@ public class ApplicationAndPwaRoutes implements RouteModule {
             case "frontend" -> segs.length == 4 && isPost
                     && ("open".equalsIgnoreCase(segs[3]) || "close".equalsIgnoreCase(segs[3]));
             case "iam" -> segs.length == 4 && isGet
-                    && ("status".equalsIgnoreCase(segs[3]) || "whoami".equalsIgnoreCase(segs[3]));
+                    && ("status".equalsIgnoreCase(segs[3]) || "whoami".equalsIgnoreCase(segs[3])
+                        || "capabilities".equalsIgnoreCase(segs[3]));
+            case "auth" -> segs.length >= 4 && (
+                    ("providers".equalsIgnoreCase(segs[3]) && isGet)
+                    || ("login".equalsIgnoreCase(segs[3]) && isGet)
+                    || ("callback".equalsIgnoreCase(segs[3]) && isGet)
+                    || ("logout".equalsIgnoreCase(segs[3]) && isPost));
             case "stream" -> {
                 if (segs.length != 4) {
                     yield false;
@@ -898,7 +910,10 @@ public class ApplicationAndPwaRoutes implements RouteModule {
             JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
             return;
         }
-        JsonSupport.sendJson(ctx, 200, Map.of("applications", s.buildApplicationSummaries()));
+        List<Map<String, Object>> filtered = s.buildApplicationSummaries().stream()
+                .filter(a -> s.canReadResource(IamResourceType.APPLICATION, String.valueOf(a.get("id"))))
+                .toList();
+        JsonSupport.sendJson(ctx, 200, Map.of("applications", filtered));
     }
 
     private void handleGetStandaloneApplication(RoutingContext ctx) {
@@ -928,6 +943,12 @@ public class ApplicationAndPwaRoutes implements RouteModule {
             return;
         }
         String id = ctx.pathParam("id");
+        try {
+            s.iamService.requireResourcePermission(IamResourceType.APPLICATION, id, IamAction.READ);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+            return;
+        }
         s.applicationService.findApplication(id).ifPresentOrElse(
                 app -> JsonSupport.sendJsonWithEtag(ctx, 200, s.toApplicationSummary(app), "no-cache"),
                 () -> JsonSupport.sendError(ctx, 404, "Application not found: " + id));
@@ -939,7 +960,7 @@ public class ApplicationAndPwaRoutes implements RouteModule {
             return;
         }
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.APPLICATION, "*", IamAction.ALTER);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             boolean overwrite = body.path("overwrite").asBoolean(false);
             ApplicationDefinition incoming = JsonSupport.MAPPER.treeToValue(body, ApplicationDefinition.class);
@@ -969,7 +990,7 @@ public class ApplicationAndPwaRoutes implements RouteModule {
         }
         String id = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.APPLICATION, id, IamAction.ALTER);
             Optional<ApplicationDefinition> existingOpt = s.applicationService.findApplication(id);
             if (HttpEtagSupport.hasIfMatch(ctx)) {
                 String currentEtag = existingOpt
@@ -994,7 +1015,9 @@ public class ApplicationAndPwaRoutes implements RouteModule {
             ApplicationDefinition saved = s.applicationService.saveApplication(incoming);
             String newId = RouterSupport.firstText(body, "newId");
             if (newId != null && !ApplicationDefinition.normalizeId(newId).equals(saved.id())) {
-                saved = s.applicationService.renameApplication(saved.id(), newId);
+                String oldAppId = saved.id();
+                saved = s.applicationService.renameApplication(oldAppId, newId);
+                s.iamService.renameResourcePermissions(s.datasheetManager.getActiveId(), IamResourceType.APPLICATION, oldAppId, saved.id());
             }
             s.datasheetManager.persistActive();
             if (s.eventBus != null) {
@@ -1020,7 +1043,7 @@ public class ApplicationAndPwaRoutes implements RouteModule {
         }
         String oldId = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.APPLICATION, oldId, IamAction.ALTER);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             String newId = RouterSupport.firstText(body, "newId", "newName", "id");
             if (newId == null || newId.isBlank()) {
@@ -1028,6 +1051,7 @@ public class ApplicationAndPwaRoutes implements RouteModule {
                 return;
             }
             ApplicationDefinition renamed = s.applicationService.renameApplication(oldId, newId);
+            s.iamService.renameResourcePermissions(s.datasheetManager.getActiveId(), IamResourceType.APPLICATION, oldId, renamed.id());
             s.datasheetManager.persistActive();
             if (s.eventBus != null) {
                 s.eventBus.publish("APP_RENAMED", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID, renamed.id());
@@ -1054,7 +1078,8 @@ public class ApplicationAndPwaRoutes implements RouteModule {
         }
         String sourceId = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.APPLICATION, sourceId, IamAction.READ);
+            s.iamService.requireResourcePermission(IamResourceType.APPLICATION, "*", IamAction.ALTER);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             String newId = RouterSupport.firstText(body, "newId", "id");
             if (newId == null || newId.isBlank()) {
@@ -1085,7 +1110,7 @@ public class ApplicationAndPwaRoutes implements RouteModule {
         }
         String id = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.APPLICATION, id, IamAction.DELETE);
             if (HttpEtagSupport.hasIfMatch(ctx)) {
                 String currentEtag = s.applicationService.findApplication(id)
                         .map(app -> HttpEtagSupport.strongEtagForJson(s.toApplicationSummary(app)))
@@ -1098,6 +1123,7 @@ public class ApplicationAndPwaRoutes implements RouteModule {
                 JsonSupport.sendError(ctx, 404, "Application not found: " + id);
                 return;
             }
+            s.iamService.cleanupDeletedResourcePermissions(s.datasheetManager.getActiveId(), IamResourceType.APPLICATION, ApplicationDefinition.normalizeId(id));
             s.datasheetManager.persistActive();
             if (s.eventBus != null) {
                 s.eventBus.publish("APP_DELETED", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID, ApplicationDefinition.normalizeId(id));
@@ -1308,7 +1334,7 @@ public class ApplicationAndPwaRoutes implements RouteModule {
         }
         String id = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.APPLICATION, id, IamAction.ALTER);
             ApplicationDefinition updated = s.applicationService.clearApplicationIcon(id);
             s.datasheetManager.persistActive();
             if (s.eventBus != null) {
@@ -1344,20 +1370,35 @@ public class ApplicationAndPwaRoutes implements RouteModule {
         }
         String id = ctx.pathParam("id");
         try {
+            s.iamService.requireResourcePermission(IamResourceType.APPLICATION, id, IamAction.READ);
             ApplicationDefinition app = s.applicationService.getApplication(id);
             ApplicationService.ResolvedApplicationForms resolved = s.applicationService.resolveApplicationForms(app);
             List<Map<String, Object>> views = new ArrayList<>();
             for (String viewName : resolved.referencedViewNames()) {
-                s.derivedCatalog.findEntry(viewName)
-                        .ifPresent(entry -> views.add(DerivedDatasourceCatalog.summaryMap(entry)));
+                if (s.canReadResource(IamResourceType.VIEW, viewName)
+                        || s.iamService.hasTablePermission(s.iamService.currentPrincipalOrDefault(), "views", viewName, "read")) {
+                    s.derivedCatalog.findEntry(viewName)
+                            .ifPresent(entry -> views.add(DerivedDatasourceCatalog.summaryMap(entry)));
+                }
             }
             List<Map<String, Object>> updates = new ArrayList<>();
             if (s.updateCatalog != null && s.updateService != null) {
                 for (String updateId : resolved.referencedUpdateIds()) {
-                    s.updateCatalog.findEntry(updateId)
-                            .ifPresent(entry -> updates.add(s.updateService.summaryMap(entry)));
+                    if (s.canReadResource(IamResourceType.UPDATE, updateId)) {
+                        s.updateCatalog.findEntry(updateId)
+                                .ifPresent(entry -> updates.add(s.updateService.summaryMap(entry)));
+                    }
                 }
             }
+            List<FormDefinition> visibleForms = resolved.forms().stream()
+                    .filter(f -> s.canReadResource(IamResourceType.FORM, f.id()))
+                    .toList();
+            List<ReportDefinition> visibleReports = resolved.reports().stream()
+                    .filter(r -> s.canReadResource(IamResourceType.REPORT, r.id()))
+                    .toList();
+            boolean effectiveReadOnly = app.isReadOnly()
+                    || (s.iamService.isAuthEnabled() && !s.iamService.hasResourcePermission(
+                            s.iamService.currentPrincipalOrDefault(), IamResourceType.APPLICATION, app.id(), IamAction.WRITE));
             List<DatasheetTypeDefinition> types = s.typeService != null ? s.typeService.listAllTypes() : List.of();
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("cellId", s.config.cellId());
@@ -1366,20 +1407,23 @@ public class ApplicationAndPwaRoutes implements RouteModule {
                 out.put("standaloneAppId", s.config.standaloneAppId());
             }
             out.put("application", s.toApplicationSummary(app));
+            out.put("effectiveReadOnly", effectiveReadOnly);
             out.put("homeFormId", app.homeFormId());
-            out.put("navigableFormIds", resolved.navigableFormIds());
-            out.put("allowedFormIds", resolved.allowedFormIds());
-            out.put("forms", resolved.forms());
-            out.put("navigableReportIds", resolved.navigableReportIds());
-            out.put("allowedReportIds", resolved.allowedReportIds());
-            out.put("reports", resolved.reports().stream().map(s::toReportSummary).toList());
-            out.put("allowedUpdateIds", List.copyOf(resolved.referencedUpdateIds()));
+            out.put("navigableFormIds", resolved.navigableFormIds().stream().filter(fid -> s.canReadResource(IamResourceType.FORM, fid)).toList());
+            out.put("allowedFormIds", resolved.allowedFormIds().stream().filter(fid -> s.canReadResource(IamResourceType.FORM, fid)).toList());
+            out.put("forms", visibleForms);
+            out.put("navigableReportIds", resolved.navigableReportIds().stream().filter(rid -> s.canReadResource(IamResourceType.REPORT, rid)).toList());
+            out.put("allowedReportIds", resolved.allowedReportIds().stream().filter(rid -> s.canReadResource(IamResourceType.REPORT, rid)).toList());
+            out.put("reports", visibleReports.stream().map(s::toReportSummary).toList());
+            out.put("allowedUpdateIds", updates.stream().map(u -> String.valueOf(u.get("id"))).toList());
             out.put("updates", updates);
             out.put("views", views);
             out.put("types", types);
             out.put("datasheetTypes", types);
             out.put("iam", s.iamService.statusSummary(s.iamService.currentPrincipalOrDefault()));
             JsonSupport.sendJsonWithEtag(ctx, 200, out, "no-cache", "Authorization");
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 404, e.getMessage());
         }
@@ -1392,7 +1436,7 @@ public class ApplicationAndPwaRoutes implements RouteModule {
         }
         String id = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.APPLICATION, id, IamAction.ALTER);
             String rawBody = ctx.body() != null ? ctx.body().asString() : null;
             JsonNode body = (rawBody != null && !rawBody.isBlank())
                     ? JsonSupport.MAPPER.readTree(rawBody)
@@ -1445,6 +1489,7 @@ public class ApplicationAndPwaRoutes implements RouteModule {
         }
         String id = ctx.pathParam("id");
         try {
+            s.iamService.requireResourcePermission(IamResourceType.APPLICATION, id, IamAction.READ);
             ApplicationDefinition app = s.applicationService.getApplication(id);
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("applicationId", app.id());
@@ -1455,6 +1500,8 @@ public class ApplicationAndPwaRoutes implements RouteModule {
                     app.version(), app.lastReleasedVersion(), app.effectiveVersionBumpMode()));
             out.put("releases", app.releases());
             JsonSupport.sendJson(ctx, 200, out);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 404, e.getMessage());
         }
@@ -1517,7 +1564,7 @@ public class ApplicationAndPwaRoutes implements RouteModule {
         }
         String id = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.APPLICATION, id, IamAction.ALTER);
             ExportRequestParams params = parseExportRequestParams(ctx);
             ApplicationPackageService.BundlePackage pkg = s.applicationPackageService.exportBundleZip(
                     id, params.redactSecrets(), params.bump(), params.notes(), params.forceBump());
@@ -1541,7 +1588,7 @@ public class ApplicationAndPwaRoutes implements RouteModule {
         }
         String id = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.APPLICATION, id, IamAction.ALTER);
             ExportRequestParams params = parseExportRequestParams(ctx);
             ApplicationPackageService.StandalonePackage pkg = s.applicationPackageService.exportStandaloneZip(
                     id, params.redactSecrets(), params.bump(), params.notes(), params.forceBump());
@@ -1637,7 +1684,7 @@ public class ApplicationAndPwaRoutes implements RouteModule {
         }
         String id = ctx.pathParam("id");
         try {
-            s.iamService.requireAdmin();
+            s.iamService.requireResourcePermission(IamResourceType.APPLICATION, id, IamAction.ALTER);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             String targetCellUrl = RouterSupport.firstText(body, "targetCellUrl", "baseUrl");
             if (targetCellUrl == null || targetCellUrl.isBlank()) {
@@ -1714,7 +1761,10 @@ public class ApplicationAndPwaRoutes implements RouteModule {
         }
         String dsId = ApplicationSchemas.APP_PREFIX + ApplicationDefinition.normalizeId(ctx.pathParam("id"));
         try {
+            s.iamService.requireResourcePermission(IamResourceType.APPLICATION, ctx.pathParam("id"), IamAction.READ);
             JsonSupport.sendJson(ctx, 200, Map.of("tables", s.applicationService.listTables(dsId)));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 404, e.getMessage());
         }

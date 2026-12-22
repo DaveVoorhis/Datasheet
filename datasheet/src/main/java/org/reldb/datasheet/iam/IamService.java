@@ -1,41 +1,85 @@
 package org.reldb.datasheet.iam;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.Getter;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
-import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.config.CellConfig;
 import org.reldb.datasheet.endpoint.EndpointDefinition;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 /**
- * Offline-capable Identity & Access Management (IAM) service enforcing identical
- * per-table, per-endpoint, and per-plugin permissions on local and shared Cells.
+ * Identity &amp; Access Management (IAM) service combining:
+ * <ul>
+ *     <li>Portable JDBC storage (SQLite default, migratable to PostgreSQL/SQL Server/MySQL/Oracle/etc.)</li>
+ *     <li>Multi-provider IDAM authentication (OIDC, OAuth 2.0, BFF sessions, API tokens, offline JWT)</li>
+ *     <li>Granular {@code read}/{@code write}/{@code alter}/{@code delete} RBAC across datasources,
+ *         tables, views, updates, forms, reports, applications, endpoints, and plugins</li>
+ *     <li>In-memory policy snapshot synchronized via monotonic {@code policy_version}</li>
+ * </ul>
  */
 @Slf4j
-public class IamService {
+public class IamService implements AutoCloseable {
+
+    public static final String API_TOKEN_PREFIX = "dsat_";
+    public static final String SESSION_COOKIE_NAME = "DATASHEET_SESSION";
+    public static final String OAUTH_STATE_COOKIE_NAME = "DATASHEET_OAUTH_STATE";
+    private static final long POLICY_POLL_INTERVAL_MS = 1_500L;
+    private static final int MAX_GLOB_CACHE_SIZE = 512;
+    private static final Map<String, Pattern> GLOB_CACHE = new ConcurrentHashMap<>();
+
+    private record PolicySnapshot(
+            long policyVersion,
+            long loadedAtMs,
+            List<IdentityProviderConfig> providers,
+            List<IamPermission> permissions,
+            Map<String, IamUser> usersById,
+            Map<String, Set<String>> activeRoleNamesByUserId,
+            Map<String, String> roleNameById) {
+    }
 
     @Getter
     private final boolean authEnabled;
+    @Getter
     private final CellConfig config;
-    private final JwtVerifier verifier;
-    private final Map<String, IamPolicyRule> policies = new ConcurrentHashMap<>();
-    private final Path policyFile;
+    @Getter
+    private final IamStorageConfig storageConfig;
+    @Getter
+    private final IamRepository repository;
+    @Getter
+    private final OidcDiscoveryCache discoveryCache;
+    @Getter
+    private final MultiIssuerJwtVerifier multiIssuerVerifier;
+    @Getter
+    private final OAuthFlowService oauthFlowService;
+    private final JwtVerifier legacyVerifier;
+    private final SecureRandom secureRandom = new SecureRandom();
+    @Setter
+    private volatile Supplier<String> activeDatasheetIdSupplier = () -> "default";
+    private volatile PolicySnapshot snapshot;
 
     public IamService(CellConfig config) {
         this.config = config;
         this.authEnabled = config.authEnabled();
+        this.storageConfig = config.iamStorage() == null ? IamStorageConfig.defaults() : config.iamStorage();
+
         String jwks = config.jwksJson();
         if (jwks == null) {
             Path defaultJwks = config.dataDir().resolve("jwks.json");
@@ -46,35 +90,256 @@ public class IamService {
                 }
             }
         }
-        this.verifier = new JwtVerifier(
+        this.legacyVerifier = new JwtVerifier(
                 config.jwtSecret(),
                 config.jwtPublicKeyPem(),
                 jwks,
                 config.jwtIssuer(),
                 config.jwtAudience());
-        this.policyFile = config.dataDir().toAbsolutePath().normalize().resolve("iam-policies.json");
-        loadPoliciesFromDisk();
+
+        this.repository = new IamRepository(config.dataDir(), storageConfig);
+        this.discoveryCache = new OidcDiscoveryCache(config.dataDir(), storageConfig.allowPrivateIdpUrls());
+        this.multiIssuerVerifier = new MultiIssuerJwtVerifier(
+                config.cellId(),
+                storageConfig.sessionSecret(),
+                config.jwtSecret(),
+                legacyVerifier,
+                discoveryCache);
+        this.oauthFlowService = new OAuthFlowService(repository, discoveryCache, multiIssuerVerifier, storageConfig);
+        this.snapshot = reloadSnapshotInternal();
     }
 
-    public IamPrincipal authenticate(String rawBearerToken) {
+    // ==================== Snapshot & Multi-Node Cache Coherence ====================
+
+    private PolicySnapshot currentSnapshot() {
+        PolicySnapshot current = this.snapshot;
+        long now = System.currentTimeMillis();
+        if (current == null) {
+            return reloadSnapshotInternal();
+        }
+        if (now - current.loadedAtMs() >= POLICY_POLL_INTERVAL_MS) {
+            long dbVersion = repository.readPolicyVersion();
+            if (dbVersion != current.policyVersion()) {
+                return reloadSnapshotInternal();
+            }
+            this.snapshot = new PolicySnapshot(
+                    current.policyVersion(), now, current.providers(), current.permissions(),
+                    current.usersById(), current.activeRoleNamesByUserId(), current.roleNameById());
+        }
+        return this.snapshot;
+    }
+
+    public synchronized void reloadSnapshot() {
+        reloadSnapshotInternal();
+    }
+
+    private synchronized PolicySnapshot reloadSnapshotInternal() {
+        long now = System.currentTimeMillis();
+        long dbVersion = repository.readPolicyVersion();
+        List<IdentityProviderConfig> providers = List.copyOf(repository.listProviders());
+        List<IamPermission> permissions = List.copyOf(repository.listPermissions());
+        Map<String, IamUser> usersById = new LinkedHashMap<>();
+        for (IamUser u : repository.listUsers()) {
+            usersById.put(u.id(), u);
+        }
+        Map<String, String> roleNameById = new LinkedHashMap<>();
+        for (IamRole r : repository.listRoles()) {
+            roleNameById.put(r.id(), r.name());
+        }
+        Map<String, Set<String>> rolesByUser = new LinkedHashMap<>();
+        for (IamUserRole ur : repository.listUserRoles()) {
+            if (!ur.isExpired(now)) {
+                rolesByUser.computeIfAbsent(ur.userId(), _ -> new LinkedHashSet<>()).add(ur.roleName());
+            }
+        }
+        PolicySnapshot fresh = new PolicySnapshot(
+                dbVersion, now, providers, permissions,
+                Collections.unmodifiableMap(usersById),
+                Collections.unmodifiableMap(rolesByUser),
+                Collections.unmodifiableMap(roleNameById));
+        this.snapshot = fresh;
+        return fresh;
+    }
+
+    // ==================== Authentication ====================
+
+    public IamPrincipal authenticateRequest(String rawBearerToken, String rawSessionCookie) {
         if (!authEnabled) {
-            if (rawBearerToken != null && !rawBearerToken.isBlank() && verifier.isConfigured()) {
+            if (rawBearerToken != null && !rawBearerToken.isBlank()) {
                 try {
-                    return verifier.verify(rawBearerToken);
+                    return authenticateBearerInternal(rawBearerToken);
                 } catch (Exception ignored) {
                     // Fall back to local admin when auth is disabled
                 }
             }
+            if (rawSessionCookie != null && !rawSessionCookie.isBlank()) {
+                try {
+                    return authenticateSessionCookie(rawSessionCookie);
+                } catch (Exception ignored) {
+                }
+            }
             return IamPrincipal.ANONYMOUS_LOCAL_ADMIN;
         }
-        if (rawBearerToken == null || rawBearerToken.isBlank()) {
-            throw new UnauthorizedException("Authentication required: missing Bearer JWT");
+        if (rawBearerToken != null && !rawBearerToken.isBlank()) {
+            return authenticateBearerInternal(rawBearerToken);
+        }
+        if (rawSessionCookie != null && !rawSessionCookie.isBlank()) {
+            return authenticateSessionCookie(rawSessionCookie);
+        }
+        throw new UnauthorizedException("Authentication required: sign in or supply a valid Bearer token");
+    }
+
+    private IamPrincipal authenticateBearerInternal(String rawBearerToken) {
+        String trimmed = rawBearerToken.trim();
+        if (trimmed.startsWith(API_TOKEN_PREFIX)) {
+            return authenticateApiToken(trimmed);
         }
         try {
-            return verifier.verify(rawBearerToken);
+            MultiIssuerJwtVerifier.VerifiedToken vt =
+                    multiIssuerVerifier.verifyBearerToken(trimmed, currentSnapshot().providers());
+            if (vt.prebuiltPrincipal() != null) {
+                return enrichWithLiveUserState(vt.prebuiltPrincipal());
+            }
+            IdentityProviderConfig provider = vt.matchedProvider();
+            Map<String, Object> claims = vt.claims();
+            String externalSub = stringClaim(MultiIssuerJwtVerifier.resolveNestedClaim(claims, provider.subjectClaim()));
+            String email = stringClaim(MultiIssuerJwtVerifier.resolveNestedClaim(claims, provider.emailClaim()));
+            if (email != null) email = email.toLowerCase(Locale.ROOT);
+            String name = stringClaim(MultiIssuerJwtVerifier.resolveNestedClaim(claims, provider.nameClaim()));
+            Set<String> mappedRoles = MultiIssuerJwtVerifier.extractMappedRoles(provider, claims);
+
+            Optional<IamUserIdentity> ident = repository.findIdentity(provider.id(), externalSub);
+            if (ident.isPresent()) {
+                IamUser user = repository.findUserById(ident.get().userId())
+                        .orElseThrow(() -> new UnauthorizedException("Linked IAM user not found"));
+                if (user.status() != IamUser.Status.ACTIVE) {
+                    throw new UnauthorizedException("User account is " + user.status().name().toLowerCase(Locale.ROOT));
+                }
+                Set<String> mergedRoles = new LinkedHashSet<>(mappedRoles);
+                Set<String> dbRoles = currentSnapshot().activeRoleNamesByUserId().get(user.id());
+                if (dbRoles != null) mergedRoles.addAll(dbRoles);
+                boolean isAdmin = isAdminRoleSet(mergedRoles);
+                return new IamPrincipal(
+                        user.username() != null ? user.username() : externalSub,
+                        mergedRoles, Set.of(), Set.of(), claims,
+                        true, isAdmin, user.id(), provider.id(), user.email(), user.displayName(), null, "oidc-jwt");
+            }
+
+            if (provider.allowedDomains() != null && !provider.allowedDomains().isEmpty()) {
+                if (email == null || !email.contains("@")) {
+                    throw new UnauthorizedException("Email required by provider domain policy");
+                }
+                String domain = email.substring(email.lastIndexOf('@') + 1);
+                if (!provider.allowedDomains().contains(domain)) {
+                    throw new UnauthorizedException("Email domain '" + domain + "' is not allowed");
+                }
+            }
+            boolean isBootstrap = oauthFlowService.matchesBootstrapAdmin(provider.id(), externalSub, email);
+            if (!isBootstrap && provider.provisioningMode() != IdentityProviderConfig.ProvisioningMode.JIT_ACTIVE) {
+                throw new UnauthorizedException("User is not yet provisioned or approved on this Cell");
+            }
+            Set<String> effectiveRoles = new LinkedHashSet<>(mappedRoles);
+            effectiveRoles.addAll(provider.defaultRoles());
+            if (isBootstrap) effectiveRoles.add(IamRepository.CELL_ADMIN_ROLE_NAME);
+            boolean isAdmin = isAdminRoleSet(effectiveRoles);
+            return new IamPrincipal(
+                    externalSub, effectiveRoles, Set.of(), Set.of(), claims,
+                    true, isAdmin, null, provider.id(), email, name != null ? name : externalSub, null, "oidc-jwt");
+        } catch (UnauthorizedException ue) {
+            throw ue;
         } catch (SecurityException e) {
             throw new UnauthorizedException(e.getMessage(), e);
         }
+    }
+
+    private IamPrincipal authenticateSessionCookie(String rawSessionCookie) {
+        String hash = OAuthFlowService.sha256Hex(rawSessionCookie.trim());
+        long now = System.currentTimeMillis();
+        IamSession sess = repository.findSession(hash)
+                .orElseThrow(() -> new UnauthorizedException("Session expired or invalid"));
+        if (!sess.isActive(now)) {
+            throw new UnauthorizedException("Session expired or revoked");
+        }
+        IamUser user = currentSnapshot().usersById().get(sess.userId());
+        if (user == null) {
+            user = repository.findUserById(sess.userId()).orElse(null);
+        }
+        if (user == null || user.status() != IamUser.Status.ACTIVE) {
+            throw new UnauthorizedException("User account is inactive or revoked");
+        }
+        repository.touchSessionIfStale(hash, sess.lastSeenAt(), now, storageConfig.sessionIdleTtlSeconds());
+        Set<String> roles = new LinkedHashSet<>();
+        Set<String> dbRoles = currentSnapshot().activeRoleNamesByUserId().get(user.id());
+        if (dbRoles != null) {
+            roles.addAll(dbRoles);
+        }
+        boolean isAdmin = isAdminRoleSet(roles);
+        String subject = user.username() != null ? user.username() : (user.email() != null ? user.email() : user.id());
+        return new IamPrincipal(
+                subject, roles, Set.of(), Set.of(), Map.of(),
+                true, isAdmin, user.id(), sess.providerId(), user.email(), user.displayName(),
+                hash.substring(0, 12), "session");
+    }
+
+    private IamPrincipal authenticateApiToken(String rawToken) {
+        String hash = OAuthFlowService.sha256Hex(rawToken);
+        long now = System.currentTimeMillis();
+        IamApiToken tok = repository.findApiTokenByHash(hash)
+                .orElseThrow(() -> new UnauthorizedException("Invalid API token"));
+        if (!tok.isActive(now)) {
+            throw new UnauthorizedException("API token expired or revoked");
+        }
+        IamUser user = currentSnapshot().usersById().get(tok.userId());
+        if (user == null) {
+            user = repository.findUserById(tok.userId()).orElse(null);
+        }
+        if (user == null || user.status() != IamUser.Status.ACTIVE) {
+            throw new UnauthorizedException("API token owner is inactive or revoked");
+        }
+        repository.touchApiTokenIfStale(tok.id(), tok.lastUsedAt(), now);
+        Set<String> userRoles = currentSnapshot().activeRoleNamesByUserId().getOrDefault(user.id(), Set.of());
+        Set<String> effectiveRoles = new LinkedHashSet<>();
+        if (tok.scopedRoles() != null && !tok.scopedRoles().isEmpty()) {
+            for (String scoped : tok.scopedRoles()) {
+                if (userRoles.stream().anyMatch(r -> r.equalsIgnoreCase(scoped))) {
+                    effectiveRoles.add(scoped);
+                }
+            }
+        } else {
+            effectiveRoles.addAll(userRoles);
+        }
+        boolean isAdmin = isAdminRoleSet(effectiveRoles);
+        String subject = user.username() != null ? user.username() : (user.email() != null ? user.email() : user.id());
+        return new IamPrincipal(
+                subject, effectiveRoles, Set.of(), Set.of(), Map.of("tokenId", tok.id()),
+                true, isAdmin, user.id(), "api-token", user.email(), user.displayName(), null, "api-token");
+    }
+
+    private IamPrincipal enrichWithLiveUserState(IamPrincipal p) {
+        if (p.userId() == null) {
+            return p;
+        }
+        PolicySnapshot snap = currentSnapshot();
+        IamUser user = snap.usersById().get(p.userId());
+        if (user == null) {
+            return p;
+        }
+        if (user.status() != IamUser.Status.ACTIVE) {
+            throw new UnauthorizedException("User account is " + user.status().name().toLowerCase(Locale.ROOT));
+        }
+        Set<String> mergedRoles = new LinkedHashSet<>(p.roles());
+        Set<String> dbRoles = snap.activeRoleNamesByUserId().get(user.id());
+        if (dbRoles != null) {
+            mergedRoles.addAll(dbRoles);
+        }
+        return p.withRolesAndAdmin(mergedRoles, p.admin() || isAdminRoleSet(mergedRoles));
+    }
+
+    public String mintInternalForwardingToken(IamPrincipal principal) {
+        if (principal == null || !principal.authenticated()) {
+            return null;
+        }
+        return multiIssuerVerifier.mintInternalForwardingToken(principal, 180L);
     }
 
     public IamPrincipal currentPrincipalOrDefault() {
@@ -85,14 +350,99 @@ public class IamService {
         return authEnabled ? IamPrincipal.UNAUTHENTICATED : IamPrincipal.ANONYMOUS_LOCAL_ADMIN;
     }
 
+    // ==================== Granular Authorization Checks ====================
+
+    public void requireResourcePermission(IamResourceType resourceType, String resourceId, IamAction action) {
+        if (!authEnabled) {
+            return;
+        }
+        IamPrincipal principal = currentPrincipalOrDefault();
+        if (!hasResourcePermission(principal, resourceType, resourceId, action)) {
+            repository.recordAuditAsync(new IamAuditEvent(
+                    null, System.currentTimeMillis(), principal.userId(), principal.subject(),
+                    "ACCESS_DENIED", resourceType.name(), resourceId, action.wireName(), "DENY", Map.of(), null));
+            throw new SecurityException("Forbidden: missing '" + action.wireName() + "' permission on "
+                    + resourceType.name().toLowerCase(Locale.ROOT) + " '" + resourceId + "'");
+        }
+    }
+
+    public void requireNotExplicitlyDenied(IamResourceType resourceType, String resourceId, IamAction action) {
+        if (!authEnabled) {
+            return;
+        }
+        IamPrincipal principal = currentPrincipalOrDefault();
+        String rId = (resourceId == null || resourceId.isBlank()) ? "*" : resourceId.trim();
+        String act = action == null ? "read" : action.wireName();
+        if (evaluatePermissions(principal, resourceType, rId, act) == Decision.DENY) {
+            repository.recordAuditAsync(new IamAuditEvent(
+                    null, System.currentTimeMillis(), principal.userId(), principal.subject(),
+                    "ACCESS_DENIED", resourceType.name(), rId, act, "DENY", Map.of("explicitDeny", true), null));
+            throw new SecurityException("Forbidden: explicitly denied '" + act + "' on "
+                    + resourceType.name().toLowerCase(Locale.ROOT) + " '" + rId + "'");
+        }
+    }
+
+    public void requireDatasourcePermission(String datasourceId, IamAction action) {
+        requireResourcePermission(IamResourceType.DATASOURCE, datasourceId, action);
+    }
+
     public void requireTablePermission(String datasourceId, String tableName, String action) {
         if (!authEnabled) {
             return;
         }
         IamPrincipal principal = currentPrincipalOrDefault();
         if (!hasTablePermission(principal, datasourceId, tableName, action)) {
+            repository.recordAuditAsync(new IamAuditEvent(
+                    null, System.currentTimeMillis(), principal.userId(), principal.subject(),
+                    "ACCESS_DENIED", "TABLE", datasourceId + ":" + tableName, action, "DENY", Map.of(), null));
             throw new SecurityException("Forbidden: missing permission for table '" + datasourceId + "/" + tableName
                     + "' action '" + action + "'");
+        }
+    }
+
+    public void requireControlPlanePermission(String datasourceId, String table, String action) {
+        if (!authEnabled) {
+            return;
+        }
+        String lower = datasourceId == null ? "" : datasourceId.trim().toLowerCase(Locale.ROOT);
+        IamAction act = IamAction.parse(action);
+        if (lower.startsWith("form:")) {
+            String formId = datasourceId.substring("form:".length());
+            IamAction mapped = act == IamAction.READ ? IamAction.READ : IamAction.ALTER;
+            requireResourcePermission(IamResourceType.FORM, formId, mapped);
+            return;
+        }
+        if ("forms".equals(lower)) {
+            IamAction mapped = act == IamAction.READ ? IamAction.READ : IamAction.ALTER;
+            requireResourcePermission(IamResourceType.FORM, "*", mapped);
+            return;
+        }
+        if (lower.startsWith("report:")) {
+            String reportId = datasourceId.substring("report:".length());
+            IamAction mapped = act == IamAction.READ ? IamAction.READ : IamAction.ALTER;
+            requireResourcePermission(IamResourceType.REPORT, reportId, mapped);
+            return;
+        }
+        if ("reports".equals(lower)) {
+            IamAction mapped = act == IamAction.READ ? IamAction.READ : IamAction.ALTER;
+            requireResourcePermission(IamResourceType.REPORT, "*", mapped);
+            return;
+        }
+        if (lower.startsWith("app:")) {
+            String appId = datasourceId.substring("app:".length());
+            IamAction mapped = act == IamAction.READ ? IamAction.READ : IamAction.ALTER;
+            requireResourcePermission(IamResourceType.APPLICATION, appId, mapped);
+            return;
+        }
+        if ("applications".equals(lower)) {
+            IamAction mapped = act == IamAction.READ ? IamAction.READ : IamAction.ALTER;
+            requireResourcePermission(IamResourceType.APPLICATION, "*", mapped);
+            return;
+        }
+        if (act == IamAction.READ) {
+            requireTablePermission(datasourceId, table, "read");
+        } else {
+            requireAdmin();
         }
     }
 
@@ -128,14 +478,14 @@ public class IamService {
         }
     }
 
-    private static final int MAX_GLOB_CACHE_SIZE = 512;
-    private static final Map<String, Pattern> GLOB_CACHE = new ConcurrentHashMap<>();
-
     public boolean isAdmin(IamPrincipal principal) {
-        if (principal == null) {
+        if (principal == null || (!principal.authenticated() && authEnabled)) {
             return false;
         }
-        Decision ruleDecision = evaluateRules(principal, IamPolicyRule.TargetType.ADMIN, "*", "admin");
+        if (isUserInactiveIfTracked(principal)) {
+            return false;
+        }
+        Decision ruleDecision = evaluatePermissions(principal, IamResourceType.ADMIN, "*", "admin");
         if (ruleDecision == Decision.DENY) {
             return false;
         }
@@ -145,8 +495,79 @@ public class IamService {
         return ruleDecision == Decision.ALLOW;
     }
 
+    public boolean hasResourcePermission(
+            IamPrincipal principal,
+            IamResourceType resourceType,
+            String resourceId,
+            IamAction action) {
+        if (principal == null || (!principal.authenticated() && authEnabled)) {
+            return false;
+        }
+        if (isUserInactiveIfTracked(principal)) {
+            return false;
+        }
+        String rId = (resourceId == null || resourceId.isBlank()) ? "*" : resourceId.trim();
+        String act = action == null ? "read" : action.wireName();
+
+        Decision direct = evaluatePermissions(principal, resourceType, rId, act);
+        if (direct == Decision.DENY) {
+            return false;
+        }
+        if (principal.admin()) {
+            return true;
+        }
+        if (direct == Decision.ALLOW) {
+            return true;
+        }
+        // Check embedded claim permissions (for legacy LOCAL_JWT tokens)
+        return matchesClaimPermission(principal, resourceType.name().toLowerCase(Locale.ROOT), rId, act);
+    }
+
+    public boolean hasDatasourcePermission(IamPrincipal principal, String datasourceId, IamAction action) {
+        if (principal == null || (!principal.authenticated() && authEnabled)) {
+            return false;
+        }
+        if (isUserInactiveIfTracked(principal)) {
+            return false;
+        }
+        String ds = (datasourceId == null || datasourceId.isBlank()) ? "*" : datasourceId.trim();
+        String act = action == null ? "read" : action.wireName();
+        Decision dsDecision = evaluatePermissions(principal, IamResourceType.DATASOURCE, ds, act);
+        if (dsDecision == Decision.DENY) {
+            return false;
+        }
+        if (principal.admin()) {
+            return true;
+        }
+        if (dsDecision == Decision.ALLOW) {
+            return true;
+        }
+        return matchesClaimPermission(principal, "datasource", ds, act)
+                || (action == IamAction.READ && hasAnyWildcardTableReadClaim(principal, ds));
+    }
+
+    public boolean hasAnyDatasourceReadAccess(IamPrincipal principal, String datasourceId, List<String> knownTables) {
+        if (!authEnabled || isAdmin(principal)) {
+            return true;
+        }
+        if (hasDatasourcePermission(principal, datasourceId, IamAction.READ)) {
+            return true;
+        }
+        if (knownTables != null) {
+            for (String tbl : knownTables) {
+                if (hasTablePermission(principal, datasourceId, tbl, "read")) {
+                    return true;
+                }
+            }
+        }
+        return hasTablePermission(principal, datasourceId, "*", "read");
+    }
+
     public boolean hasTablePermission(IamPrincipal principal, String datasourceId, String tableName, String action) {
         if (principal == null || (!principal.authenticated() && authEnabled)) {
+            return false;
+        }
+        if (isUserInactiveIfTracked(principal)) {
             return false;
         }
         String ds = datasourceId == null ? "*" : datasourceId.trim();
@@ -154,9 +575,11 @@ public class IamService {
         String act = action == null ? "read" : action.trim().toLowerCase(Locale.ROOT);
         String target = ds + ":" + tbl;
 
-        // 1. Explicit DENY rules always win
-        Decision ruleDecision = evaluateRules(principal, IamPolicyRule.TargetType.TABLE, target, act);
-        if (ruleDecision == Decision.DENY) {
+        // 1. Explicit DENY rules always win (table OR parent datasource level)
+        Decision tableDecision = evaluatePermissions(principal, IamResourceType.TABLE, target, act);
+        String dsMappedAction = mapTableActionToDatasourceAction(act);
+        Decision dsDecision = evaluatePermissions(principal, IamResourceType.DATASOURCE, ds, dsMappedAction);
+        if (tableDecision == Decision.DENY || dsDecision == Decision.DENY) {
             return false;
         }
         if (principal.admin()) {
@@ -166,11 +589,22 @@ public class IamService {
         if (isSystemControlPlaneDatasource(ds) && isWriteAction(act)) {
             return false;
         }
-        if (ruleDecision == Decision.ALLOW) {
+        if (tableDecision == Decision.ALLOW || dsDecision == Decision.ALLOW) {
             return true;
         }
-        // 2. Check embedded JWT permissions/scopes: table:<ds>:<table>:<action>
-        return matchesClaimPermission(principal, "table", target, act);
+        // 2. Check embedded JWT permissions/scopes: table:<ds>:<table>:<action> or datasource:<ds>:<action>
+        return matchesClaimPermission(principal, "table", target, act)
+                || matchesClaimPermission(principal, "datasource", ds, dsMappedAction);
+    }
+
+    private static String mapTableActionToDatasourceAction(String tableAction) {
+        return switch (tableAction) {
+            case "read", "select", "list", "view" -> "read";
+            case "insert", "update", "write" -> "write";
+            case "delete" -> "write"; // DATASOURCE:write allows row deletes; DATASOURCE:delete is for unregister/DROP
+            case "ddl", "alter" -> "alter";
+            default -> tableAction;
+        };
     }
 
     public static boolean isSystemControlPlaneDatasource(String datasourceId) {
@@ -189,7 +623,7 @@ public class IamService {
 
     private static boolean isWriteAction(String act) {
         return "insert".equals(act) || "update".equals(act) || "delete".equals(act)
-                || "write".equals(act) || "ddl".equals(act) || "manage".equals(act);
+                || "write".equals(act) || "ddl".equals(act) || "alter".equals(act) || "manage".equals(act);
     }
 
     public boolean hasEndpointPermission(
@@ -198,6 +632,9 @@ public class IamService {
             String method,
             String relativePath) {
         if (principal == null || (!principal.authenticated() && authEnabled)) {
+            return false;
+        }
+        if (isUserInactiveIfTracked(principal)) {
             return false;
         }
         String effectiveMethod = (def != null ? def.method() : method);
@@ -210,12 +647,12 @@ public class IamService {
         String targetByPath = effectiveMethod + ":" + templateOrPath;
         String targetById = epId != null ? (effectiveMethod + ":" + epId) : null;
 
-        Decision d1 = evaluateRules(principal, IamPolicyRule.TargetType.ENDPOINT, targetByPath, "invoke");
+        Decision d1 = evaluatePermissions(principal, IamResourceType.ENDPOINT, targetByPath, "invoke");
         Decision d2 = targetById != null
-                ? evaluateRules(principal, IamPolicyRule.TargetType.ENDPOINT, targetById, "invoke")
+                ? evaluatePermissions(principal, IamResourceType.ENDPOINT, targetById, "invoke")
                 : Decision.ABSTAIN;
         Decision d3 = epId != null
-                ? evaluateRules(principal, IamPolicyRule.TargetType.ENDPOINT, epId, "invoke")
+                ? evaluatePermissions(principal, IamResourceType.ENDPOINT, epId, "invoke")
                 : Decision.ABSTAIN;
         if (d1 == Decision.DENY || d2 == Decision.DENY || d3 == Decision.DENY) {
             return false;
@@ -235,10 +672,13 @@ public class IamService {
         if (principal == null || (!principal.authenticated() && authEnabled)) {
             return false;
         }
+        if (isUserInactiveIfTracked(principal)) {
+            return false;
+        }
         String name = pluginName == null ? "*" : pluginName.trim();
         String act = action == null ? "invoke" : action.trim().toLowerCase(Locale.ROOT);
 
-        Decision decision = evaluateRules(principal, IamPolicyRule.TargetType.PLUGIN, name, act);
+        Decision decision = evaluatePermissions(principal, IamResourceType.PLUGIN, name, act);
         if (decision == Decision.DENY) {
             return false;
         }
@@ -251,50 +691,186 @@ public class IamService {
         return matchesClaimPermission(principal, "plugin", name, act);
     }
 
+    public Map<String, Object> computeCapabilities(
+            IamPrincipal principal,
+            List<String> datasourceIds,
+            List<String> formIds,
+            List<String> reportIds,
+            List<String> appIds) {
+        boolean admin = !authEnabled || isAdmin(principal);
+        Map<String, Object> caps = new LinkedHashMap<>();
+        caps.put("admin", admin);
+        caps.put("canCreateDatasource", admin || hasResourcePermission(principal, IamResourceType.DATASOURCE, "*", IamAction.ALTER));
+        caps.put("canCreateForm", admin || hasResourcePermission(principal, IamResourceType.FORM, "*", IamAction.ALTER));
+        caps.put("canCreateReport", admin || hasResourcePermission(principal, IamResourceType.REPORT, "*", IamAction.ALTER));
+        caps.put("canCreateApplication", admin || hasResourcePermission(principal, IamResourceType.APPLICATION, "*", IamAction.ALTER));
+
+        Map<String, List<String>> dsCaps = new LinkedHashMap<>();
+        if (datasourceIds != null) {
+            for (String id : datasourceIds) {
+                dsCaps.put(id, effectiveActions(principal, IamResourceType.DATASOURCE, id, admin));
+            }
+        }
+        Map<String, List<String>> formCaps = new LinkedHashMap<>();
+        if (formIds != null) {
+            for (String id : formIds) {
+                formCaps.put(id, effectiveActions(principal, IamResourceType.FORM, id, admin));
+            }
+        }
+        Map<String, List<String>> reportCaps = new LinkedHashMap<>();
+        if (reportIds != null) {
+            for (String id : reportIds) {
+                reportCaps.put(id, effectiveActions(principal, IamResourceType.REPORT, id, admin));
+            }
+        }
+        Map<String, List<String>> appCaps = new LinkedHashMap<>();
+        if (appIds != null) {
+            for (String id : appIds) {
+                appCaps.put(id, effectiveActions(principal, IamResourceType.APPLICATION, id, admin));
+            }
+        }
+        caps.put("datasources", dsCaps);
+        caps.put("forms", formCaps);
+        caps.put("reports", reportCaps);
+        caps.put("applications", appCaps);
+        return caps;
+    }
+
+    private List<String> effectiveActions(IamPrincipal p, IamResourceType type, String id, boolean admin) {
+        if (admin) {
+            return List.of("read", "write", "alter", "delete");
+        }
+        List<String> out = new ArrayList<>(4);
+        for (IamAction act : List.of(IamAction.READ, IamAction.WRITE, IamAction.ALTER, IamAction.DELETE)) {
+            boolean allowed = type == IamResourceType.DATASOURCE
+                    ? hasDatasourcePermission(p, id, act)
+                    : hasResourcePermission(p, type, id, act);
+            if (allowed) {
+                out.add(act.wireName());
+            }
+        }
+        return out;
+    }
+
+    // ==================== Rename & Delete Lifecycle Hooks ====================
+
+    public void renameResourcePermissions(String datasheetId, IamResourceType type, String oldId, String newId) {
+        try {
+            int updated = repository.renameResourcePermissions(datasheetId, type, oldId, newId);
+            if (updated > 0) {
+                reloadSnapshot();
+            }
+        } catch (Exception e) {
+            log.warn("Failed updating IAM permissions on rename {} {} -> {}: {}", type, oldId, newId, e.getMessage());
+        }
+    }
+
+    public void cleanupDeletedResourcePermissions(String datasheetId, IamResourceType type, String deletedId) {
+        try {
+            int removed = repository.deleteResourcePermissions(datasheetId, type, deletedId);
+            if (removed > 0) {
+                reloadSnapshot();
+            }
+        } catch (Exception e) {
+            log.warn("Failed cleaning IAM permissions on delete {} {}: {}", type, deletedId, e.getMessage());
+        }
+    }
+
+    // ==================== Policy / Permission / Admin Facade ====================
+
     public IamPolicyRule addPolicy(IamPolicyRule rule) {
-        String id = (rule.id() == null || rule.id().isBlank())
-                ? "pol-" + UUID.randomUUID().toString().substring(0, 8)
-                : rule.id().trim();
-        IamPolicyRule normalized = new IamPolicyRule(
-                id,
-                rule.principal(),
-                rule.targetType(),
-                rule.targetPattern(),
-                rule.actions(),
-                rule.effect(),
-                rule.description());
-        policies.put(id, normalized);
-        savePoliciesToDisk();
-        return normalized;
+        IamPermission perm = IamRepository.fromLegacyRule(rule, System.currentTimeMillis());
+        IamPermission saved = repository.upsertPermission(perm);
+        reloadSnapshot();
+        return saved.toLegacyPolicyRule();
     }
 
     public boolean removePolicy(String id) {
-        boolean removed = policies.remove(id) != null;
+        boolean removed = repository.deletePermission(id);
         if (removed) {
-            savePoliciesToDisk();
+            reloadSnapshot();
         }
         return removed;
     }
 
     public List<IamPolicyRule> listPolicies() {
-        return policies.values().stream()
-                .sorted((a, b) -> a.id().compareToIgnoreCase(b.id()))
+        return repository.listPermissions().stream()
+                .map(IamPermission::toLegacyPolicyRule)
                 .toList();
     }
 
+    public IamPermission grantOrDenyPermission(IamPermission incoming, String actor) {
+        IamPermission withActor = new IamPermission(
+                incoming.id(), incoming.principalType(), incoming.principalId(), incoming.datasheetId(),
+                incoming.resourceType(), incoming.resourceId(), incoming.actions(), incoming.effect(),
+                incoming.description(), actor, System.currentTimeMillis(), incoming.expiresAt());
+        IamPermission saved = repository.upsertPermission(withActor);
+        reloadSnapshot();
+        repository.recordAuditSync(new IamAuditEvent(
+                null, System.currentTimeMillis(), null, actor,
+                saved.effect() == IamPermission.Effect.DENY ? "PERMISSION_DENIED_RULE" : "PERMISSION_GRANTED",
+                saved.resourceType().name(), saved.resourceId(), String.join(",", saved.actions()),
+                "OK", Map.of("principal", saved.principalType() + ":" + saved.principalId()), null));
+        return saved;
+    }
+
+    public boolean revokePermission(String id, String actor) {
+        boolean removed = repository.deletePermission(id);
+        if (removed) {
+            reloadSnapshot();
+            repository.recordAuditSync(new IamAuditEvent(
+                    null, System.currentTimeMillis(), null, actor,
+                    "PERMISSION_REVOKED", "PERMISSION", id, "revoke", "OK", Map.of(), null));
+        }
+        return removed;
+    }
+
+    public Map<String, Object> createApiToken(String userId, String name, List<String> scopedRoles, Long expiresInSeconds) {
+        if (userId == null || userId.isBlank()) {
+            throw new IllegalArgumentException("userId is required to mint an API token");
+        }
+        long now = System.currentTimeMillis();
+        byte[] rand = new byte[24];
+        secureRandom.nextBytes(rand);
+        String rawSecret = API_TOKEN_PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(rand);
+        String prefix = rawSecret.substring(0, Math.min(12, rawSecret.length()));
+        String hash = OAuthFlowService.sha256Hex(rawSecret);
+        String id = "tok-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        Long exp = (expiresInSeconds != null && expiresInSeconds > 0) ? now + (expiresInSeconds * 1000L) : null;
+        IamApiToken created = repository.createApiToken(new IamApiToken(
+                id, userId, name == null || name.isBlank() ? "API Token" : name.trim(),
+                prefix, hash, scopedRoles == null ? List.of() : scopedRoles, now, null, exp, null));
+        repository.recordAuditSync(new IamAuditEvent(
+                null, now, userId, userId, "API_TOKEN_CREATED", "TOKEN", id, "create", "OK",
+                Map.of("name", created.name()), null));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("token", rawSecret);
+        out.put("metadata", created.redactedCopy());
+        return out;
+    }
+
     public Map<String, Object> statusSummary(IamPrincipal principal) {
+        PolicySnapshot snap = currentSnapshot();
+        long enabledProviders = snap.providers().stream().filter(IdentityProviderConfig::enabled).count();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("authEnabled", authEnabled);
-        out.put("verifierConfigured", verifier.isConfigured());
-        out.put("algorithms", verifier.supportedAlgorithms());
+        out.put("verifierConfigured", legacyVerifier.isConfigured() || enabledProviders > 0);
+        out.put("algorithms", legacyVerifier.supportedAlgorithms());
         out.put("issuer", config.jwtIssuer());
         out.put("audience", config.jwtAudience());
-        out.put("policyCount", policies.size());
+        out.put("policyCount", snap.permissions().size());
+        out.put("providersCount", enabledProviders);
+        out.put("storageDialect", repository.getDialect().name());
         if (principal != null) {
             out.put("authenticated", principal.authenticated());
             out.put("subject", principal.subject());
             out.put("roles", principal.roles());
-            out.put("admin", principal.admin());
+            out.put("admin", isAdmin(principal));
+            if (principal.userId() != null) out.put("userId", principal.userId());
+            if (principal.providerId() != null) out.put("providerId", principal.providerId());
+            if (principal.email() != null) out.put("email", principal.email());
+            if (principal.displayName() != null) out.put("displayName", principal.displayName());
+            if (principal.authMethod() != null) out.put("authMethod", principal.authMethod());
         }
         return out;
     }
@@ -332,26 +908,43 @@ public class IamService {
         ABSTAIN
     }
 
-    private Decision evaluateRules(
+    private boolean isUserInactiveIfTracked(IamPrincipal principal) {
+        if (principal.userId() == null) {
+            return false;
+        }
+        IamUser u = currentSnapshot().usersById().get(principal.userId());
+        return u != null && u.status() != IamUser.Status.ACTIVE;
+    }
+
+    private Decision evaluatePermissions(
             IamPrincipal principal,
-            IamPolicyRule.TargetType targetType,
+            IamResourceType targetType,
             String targetValue,
             String action) {
+        PolicySnapshot snap = currentSnapshot();
+        long now = System.currentTimeMillis();
+        String activeDs = safeActiveDatasheetId();
         boolean allowed = false;
-        for (IamPolicyRule rule : policies.values()) {
-            if (rule.targetType() != IamPolicyRule.TargetType.ALL && rule.targetType() != targetType) {
+        for (IamPermission perm : snap.permissions()) {
+            if (perm.isExpired(now)) {
                 continue;
             }
-            if (!matchesPrincipal(principal, rule.principal())) {
+            if (!"*".equals(perm.datasheetId()) && !perm.datasheetId().equalsIgnoreCase(activeDs)) {
                 continue;
             }
-            if (!matchesGlob(rule.targetPattern(), targetValue)) {
+            if (perm.resourceType() != IamResourceType.ALL && perm.resourceType() != targetType) {
                 continue;
             }
-            if (!matchesAction(rule.actions(), action)) {
+            if (!matchesPrincipal(principal, perm, snap)) {
                 continue;
             }
-            if (rule.effect() == IamPolicyRule.Effect.DENY) {
+            if (!matchesGlob(perm.resourceId(), targetValue)) {
+                continue;
+            }
+            if (!matchesAction(perm.actions(), action, targetType == IamResourceType.TABLE)) {
+                continue;
+            }
+            if (perm.effect() == IamPermission.Effect.DENY) {
                 return Decision.DENY;
             }
             allowed = true;
@@ -359,22 +952,44 @@ public class IamService {
         return allowed ? Decision.ALLOW : Decision.ABSTAIN;
     }
 
-    private static boolean matchesPrincipal(IamPrincipal principal, String pattern) {
-        if (pattern == null) {
-            return false;
-        }
-        if ("*".equals(pattern)) {
+    private static boolean matchesPrincipal(IamPrincipal principal, IamPermission perm, PolicySnapshot snap) {
+        String pId = perm.principalId();
+        if (pId == null || "*".equals(pId)) {
             return true;
         }
-        if (pattern.startsWith("role:")) {
-            String roleName = pattern.substring("role:".length());
-            return principal.hasRole(roleName);
+        return switch (perm.principalType()) {
+            case ROLE -> {
+                String clean = pId.startsWith("role:") ? pId.substring("role:".length()) : pId;
+                if (principal.hasRole(clean)) {
+                    yield true;
+                }
+                String resolvedName = snap.roleNameById().get(clean);
+                yield principal.hasRole(resolvedName);
+            }
+            case USER -> {
+                String clean = (pId.startsWith("user:") || pId.startsWith("sub:"))
+                        ? pId.substring(pId.indexOf(':') + 1)
+                        : pId;
+                yield (principal.userId() != null && clean.equalsIgnoreCase(principal.userId()))
+                        || clean.equalsIgnoreCase(principal.subject())
+                        || (principal.email() != null && clean.equalsIgnoreCase(principal.email()));
+            }
+            case LEGACY_PATTERN -> pId.equalsIgnoreCase(principal.subject())
+                    || (principal.userId() != null && pId.equalsIgnoreCase(principal.userId()))
+                    || principal.hasRole(pId);
+        };
+    }
+
+    private boolean hasAnyWildcardTableReadClaim(IamPrincipal principal, String dsId) {
+        String dsPrefix = "table:" + dsId.toLowerCase(Locale.ROOT) + ":";
+        for (String perm : principal.permissions()) {
+            if ("*".equals(perm)) return true;
+            String lower = perm.toLowerCase(Locale.ROOT);
+            if (lower.startsWith(dsPrefix) && (lower.endsWith(":read") || lower.endsWith(":*"))) {
+                return true;
+            }
         }
-        if (pattern.startsWith("user:") || pattern.startsWith("sub:")) {
-            String subName = pattern.substring(pattern.indexOf(':') + 1);
-            return subName.equalsIgnoreCase(principal.subject());
-        }
-        return pattern.equalsIgnoreCase(principal.subject()) || principal.hasRole(pattern);
+        return false;
     }
 
     private static boolean matchesClaimPermission(
@@ -403,31 +1018,34 @@ public class IamService {
             }
             String permTarget = rest.substring(0, lastColon);
             String permAction = rest.substring(lastColon + 1).toLowerCase(Locale.ROOT);
-            if (matchesGlob(permTarget, target) && actionMatches(permAction, action)) {
+            if (matchesGlob(permTarget, target) && actionMatches(permAction, action, "table".equalsIgnoreCase(kind))) {
                 return true;
             }
         }
         return false;
     }
 
-    private static boolean matchesAction(java.util.Set<String> allowedActions, String requested) {
+    private static boolean matchesAction(Set<String> allowedActions, String requested, boolean allowWriteToImplyDelete) {
         for (String candidate : allowedActions) {
-            if (actionMatches(candidate.toLowerCase(Locale.ROOT), requested)) {
+            if (actionMatches(candidate.toLowerCase(Locale.ROOT), requested, allowWriteToImplyDelete)) {
                 return true;
             }
         }
         return false;
     }
 
-    private static boolean actionMatches(String ruleAction, String requestedAction) {
+    private static boolean actionMatches(String ruleAction, String requestedAction, boolean allowWriteToImplyDelete) {
         if ("*".equals(ruleAction) || ruleAction.equalsIgnoreCase(requestedAction)) {
             return true;
         }
         if ("write".equals(ruleAction)) {
             return "insert".equals(requestedAction)
                     || "update".equals(requestedAction)
-                    || "delete".equals(requestedAction)
+                    || (allowWriteToImplyDelete && "delete".equals(requestedAction))
                     || "write".equals(requestedAction);
+        }
+        if ("alter".equals(ruleAction)) {
+            return "ddl".equals(requestedAction) || "manage".equals(requestedAction) || "alter".equals(requestedAction);
         }
         return false;
     }
@@ -462,30 +1080,39 @@ public class IamService {
         return compiled.matcher(value).matches();
     }
 
-    private void loadPoliciesFromDisk() {
-        if (!Files.isRegularFile(policyFile)) {
-            return;
+    private static boolean isAdminRoleSet(Set<String> roles) {
+        if (roles == null || roles.isEmpty()) {
+            return false;
         }
-        try {
-            List<IamPolicyRule> loaded = JsonSupport.MAPPER.readValue(policyFile.toFile(), new TypeReference<>() {});
-            for (IamPolicyRule rule : loaded) {
-                if (rule.id() != null) {
-                    policies.put(rule.id(), rule);
-                }
-            }
-            log.info("Loaded {} IAM policy rule(s) from {}", policies.size(), policyFile);
-        } catch (Exception e) {
-            log.warn("Failed loading IAM policy rules from {}: {}", policyFile, e.getMessage());
-        }
+        return roles.stream().anyMatch(r ->
+                IamRepository.CELL_ADMIN_ROLE_NAME.equalsIgnoreCase(r) || "admin".equalsIgnoreCase(r));
     }
 
-    private void savePoliciesToDisk() {
-        try {
-            Files.createDirectories(policyFile.getParent());
-            String json = JsonSupport.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(listPolicies());
-            Files.writeString(policyFile, json, StandardCharsets.UTF_8);
-        } catch (Exception e) {
-            log.warn("Failed persisting IAM policies to {}: {}", policyFile, e.getMessage());
+    private String safeActiveDatasheetId() {
+        Supplier<String> sup = activeDatasheetIdSupplier;
+        if (sup == null) {
+            return "default";
         }
+        String id = sup.get();
+        return (id == null || id.isBlank()) ? "default" : id;
+    }
+
+    private static String stringClaim(Object raw) {
+        if (raw == null) return null;
+        String s = String.valueOf(raw).trim();
+        return s.isEmpty() ? null : s;
+    }
+
+    @Override
+    public void close() {
+        try {
+            oauthFlowService.close();
+        } catch (Throwable ignored) {
+        }
+        try {
+            discoveryCache.close();
+        } catch (Throwable ignored) {
+        }
+        repository.close();
     }
 }

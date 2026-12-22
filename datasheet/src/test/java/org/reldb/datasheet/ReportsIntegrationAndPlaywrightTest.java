@@ -8,6 +8,7 @@ import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.Response;
+import com.microsoft.playwright.options.BoundingBox;
 import com.microsoft.playwright.options.ColorScheme;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.contentstream.PDFGraphicsStreamEngine;
@@ -530,9 +531,37 @@ class ReportsIntegrationAndPlaywrightTest {
                 assertThat(page.locator("#report-grid-settings-drawer")).not().isVisible();
                 assertThat(page.locator("#report-grid-toolbox-drawer")).not().isVisible();
                 assertThat(page.locator("#report-grid-inspector-drawer")).not().isVisible();
-                assertThat(page.locator("#report-grid-settings-edge-tab")).isVisible();
-                assertThat(page.locator("#report-grid-toolbox-edge-tab")).isVisible();
+                Locator reportSettingsEdgeTab = page.locator("#report-grid-settings-edge-tab");
+                Locator reportToolboxEdgeTab = page.locator("#report-grid-toolbox-edge-tab");
+                Locator sidebarToggleBtn = page.locator("#sidebar-toggle-btn");
+                assertThat(reportSettingsEdgeTab).isVisible();
+                assertThat(reportToolboxEdgeTab).isVisible();
                 assertThat(page.locator("#report-grid-inspector-edge-tab")).isVisible();
+                assertThat(sidebarToggleBtn).isVisible();
+
+                // Sidebar toggle must not overlap left edge tabs when expanded or collapsed
+                for (boolean collapsed : new boolean[]{false, true}) {
+                    if (collapsed) {
+                        sidebarToggleBtn.click();
+                        assertThat(page.locator("#app-shell")).hasClass(java.util.regex.Pattern.compile(".*sidebar-collapsed.*"));
+                    }
+                    BoundingBox toggleBox = sidebarToggleBtn.boundingBox();
+                    BoundingBox settingsTabBox = reportSettingsEdgeTab.boundingBox();
+                    BoundingBox toolboxTabBox = reportToolboxEdgeTab.boundingBox();
+                    assertNotNull(toggleBox);
+                    assertNotNull(settingsTabBox);
+                    assertNotNull(toolboxTabBox);
+                    assertFalse(boxesOverlap(toggleBox, settingsTabBox),
+                            "Sidebar toggle overlaps report settings edge tab (collapsed=" + collapsed + ")");
+                    assertFalse(boxesOverlap(toggleBox, toolboxTabBox),
+                            "Sidebar toggle overlaps report toolbox edge tab (collapsed=" + collapsed + ")");
+                }
+                reportSettingsEdgeTab.click();
+                assertThat(page.locator("#report-grid-settings-drawer")).isVisible();
+                page.locator("#report-grid-settings-close-btn").click();
+                assertThat(page.locator("#report-grid-settings-drawer")).not().isVisible();
+                sidebarToggleBtn.click();
+                assertThat(page.locator("#app-shell")).not().hasClass(java.util.regex.Pattern.compile(".*sidebar-collapsed.*"));
 
                 // Open Settings drawer -> verify zero horizontal overflow -> update ID & Title to new grid report or keep editing
                 page.locator("#report-grid-settings-btn").click();
@@ -770,6 +799,13 @@ class ReportsIntegrationAndPlaywrightTest {
             long id = Long.parseLong(((Element) cNvPrs.item(i)).getAttribute("id"));
             assertTrue(id >= 1 && cNvPrIds.add(id), reportId + ": invalid/duplicate cNvPr id " + id);
         }
+    }
+
+    private static boolean boxesOverlap(BoundingBox a, BoundingBox b) {
+        return a.x < b.x + b.width
+                && a.x + a.width > b.x
+                && a.y < b.y + b.height
+                && a.y + a.height > b.y;
     }
 
     private static int countDirectElementChildren(Element parent, String localName) {

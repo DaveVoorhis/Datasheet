@@ -1258,8 +1258,44 @@ class FormsIntegrationAndPlaywrightTest {
             assertThat(settingsDrawer).not().isVisible();
             assertThat(paletteDrawer).not().isVisible();
             assertThat(edgeTab).isVisible();
-            assertThat(page.locator("#form-editor-settings-edge-tab")).isVisible();
-            assertThat(page.locator("#form-editor-palette-edge-tab")).isVisible();
+            Locator settingsEdgeTab = page.locator("#form-editor-settings-edge-tab");
+            Locator paletteEdgeTab = page.locator("#form-editor-palette-edge-tab");
+            Locator sidebarToggleBtn = page.locator("#sidebar-toggle-btn");
+            assertThat(settingsEdgeTab).isVisible();
+            assertThat(paletteEdgeTab).isVisible();
+            assertThat(sidebarToggleBtn).isVisible();
+
+            // Sidebar toggle must not overlap left edge tabs when expanded or collapsed
+            for (boolean collapsed : new boolean[]{false, true}) {
+                if (collapsed) {
+                    sidebarToggleBtn.click();
+                    assertThat(page.locator("#app-shell")).hasClass(java.util.regex.Pattern.compile(".*sidebar-collapsed.*"));
+                }
+                BoundingBox toggleBox = sidebarToggleBtn.boundingBox();
+                BoundingBox settingsTabBox = settingsEdgeTab.boundingBox();
+                BoundingBox paletteTabBox = paletteEdgeTab.boundingBox();
+                assertNotNull(toggleBox);
+                assertNotNull(settingsTabBox);
+                assertNotNull(paletteTabBox);
+                assertFalse(
+                        toggleBox.x < settingsTabBox.x + settingsTabBox.width
+                                && toggleBox.x + toggleBox.width > settingsTabBox.x
+                                && toggleBox.y < settingsTabBox.y + settingsTabBox.height
+                                && toggleBox.y + toggleBox.height > settingsTabBox.y,
+                        "Sidebar toggle overlaps form settings edge tab (collapsed=" + collapsed + ")");
+                assertFalse(
+                        toggleBox.x < paletteTabBox.x + paletteTabBox.width
+                                && toggleBox.x + toggleBox.width > paletteTabBox.x
+                                && toggleBox.y < paletteTabBox.y + paletteTabBox.height
+                                && toggleBox.y + toggleBox.height > paletteTabBox.y,
+                        "Sidebar toggle overlaps form palette edge tab (collapsed=" + collapsed + ")");
+            }
+            settingsEdgeTab.click();
+            assertThat(settingsDrawer).isVisible();
+            page.locator("#form-editor-settings-close-btn").click();
+            assertThat(settingsDrawer).not().isVisible();
+            sidebarToggleBtn.click();
+            assertThat(page.locator("#app-shell")).not().hasClass(java.util.regex.Pattern.compile(".*sidebar-collapsed.*"));
 
             BoundingBox visualPaneBox = page.locator("#form-editor-visual-pane").boundingBox();
             BoundingBox canvasPaneBox = page.locator(".form-editor-canvas-pane").boundingBox();

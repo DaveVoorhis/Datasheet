@@ -253,52 +253,6 @@ body {
     display: none;
 }
 
-.sidebar-toggle-btn {
-    position: absolute;
-    top: 50%;
-    left: var(--sidebar-width, 290px);
-    transform: translate(-50%, -50%);
-    z-index: 20;
-    width: 18px;
-    height: 54px;
-    padding: 0;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--panel);
-    color: var(--muted);
-    display: grid;
-    place-items: center;
-    cursor: pointer;
-    box-shadow: var(--shadow-sm);
-    transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
-}
-
-.sidebar-toggle-btn:hover,
-.sidebar-toggle-btn:focus-visible {
-    outline: none;
-    background: var(--panel-alt);
-    border-color: var(--accent);
-    color: var(--accent);
-    box-shadow: 0 2px 12px rgba(var(--accent-rgb), 0.25);
-}
-
-.sidebar-toggle-btn svg {
-    display: block;
-    transition: transform 0.15s ease;
-}
-
-.app-shell.sidebar-collapsed .sidebar-toggle-btn {
-    left: 0;
-    transform: translate(0, -50%);
-    width: 16px;
-    border-left: none;
-    border-radius: 0 9px 9px 0;
-}
-
-.app-shell.sidebar-collapsed .sidebar-toggle-btn svg {
-    transform: rotate(180deg);
-}
-
 .brand {
     display: flex;
     align-items: center;
@@ -4101,6 +4055,47 @@ tr.virtual-spacer td {
     cursor: not-allowed;
 }
 
+.sidebar-toggle-btn {
+    flex-shrink: 0;
+    color: var(--muted);
+}
+
+.sidebar-toggle-btn:hover,
+.sidebar-toggle-btn:focus-visible {
+    background: var(--panel-alt);
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.sidebar-toggle-btn svg {
+    display: block;
+}
+
+.sidebar-toggle-btn .sidebar-toggle-pane {
+    opacity: 0.28;
+    transition: opacity 0.15s ease;
+}
+
+.sidebar-toggle-btn .sidebar-toggle-chevron {
+    transform-box: fill-box;
+    transform-origin: center;
+    transition: transform 0.15s ease;
+}
+
+.app-shell.sidebar-collapsed .sidebar-toggle-btn {
+    border-color: rgba(var(--accent-rgb), 0.55);
+    color: var(--accent);
+    background: rgba(var(--accent-rgb), 0.08);
+}
+
+.app-shell.sidebar-collapsed .sidebar-toggle-btn .sidebar-toggle-pane {
+    opacity: 0;
+}
+
+.app-shell.sidebar-collapsed .sidebar-toggle-btn .sidebar-toggle-chevron {
+    transform: rotate(180deg);
+}
+
 .location-form {
     flex: 1;
     min-width: 0;
@@ -7811,7 +7806,7 @@ td.cell-readonly-string {
 @media print {
     .sidebar,
     .sidebar-resizer,
-    .sidebar-toggle,
+    .sidebar-toggle-btn,
     .location-bar,
     .toolbar,
     .form-runtime-toolbar,

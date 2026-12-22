@@ -441,14 +441,16 @@
          tabindex="0"
          title="Drag to resize sidebar (double-click to reset)"></div>
 
-    <button id="sidebar-toggle-btn" class="sidebar-toggle-btn" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Maximise grid area" title="Hide sidebar to maximise grid">
-        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true">
-            <path d="M10 3.5L5.5 8L10 12.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-    </button>
-
     <main class="workspace">
         <nav class="location-bar" aria-label="Resource Location">
+            <button id="sidebar-toggle-btn" class="btn-icon location-nav-btn sidebar-toggle-btn" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Maximise grid area" title="Hide sidebar to maximise grid">
+                <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="1.75" y="2.5" width="12.5" height="11" rx="1.8"/>
+                    <rect class="sidebar-toggle-pane" x="2.25" y="3" width="3.2" height="10" rx="0.8" fill="currentColor" stroke="none"/>
+                    <path d="M5.75 2.5v11"/>
+                    <path class="sidebar-toggle-chevron" d="M11 6L9 8L11 10"/>
+                </svg>
+            </button>
             <div class="location-nav-btns">
                 <button id="loc-back-btn" class="btn-icon location-nav-btn" type="button" disabled title="Back (Alt+Left)">◀</button>
                 <button id="loc-forward-btn" class="btn-icon location-nav-btn" type="button" disabled title="Forward (Alt+Right)">▶</button>

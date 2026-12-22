@@ -44,7 +44,7 @@ Most data-backed tools force you to choose between two worlds:
 
 The Datasheet collapses that gap. You start directly with your data — SQLite, PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, Sybase, CSV/TXT/Excel files, external REST/OpenAPI APIs, or programmatic plugins — and layer on Views, Updates, Forms, Summary Reports, validation hooks, hosted REST endpoints, and deployable Applications as you need them.
 
-Everything runs identically on a developer laptop or a shared server, and every change passes through the same schema checks, permission policies, and plugin hooks whether it comes from the browser Grid UI, a Form, a REST endpoint, or an AI assistant via MCP.
+Everything runs identically in every deployment, whether on an individual workstation or shared server, and every change passes through the same schema checks, permission policies, and plugin hooks whether it comes from the browser Grid UI, a Form, a REST endpoint, or an AI assistant via MCP.
 
 ## Three Core Ideas
 
@@ -83,16 +83,16 @@ Executable logic in Java, Python, and Node.js — hooks, hosted REST endpoint ha
 
 | Term | Meaning |
 | --- | --- |
-| **Cell** | An autonomous instance of The Datasheet — identical on a laptop or a shared server — identified by `--cell-id` (default: `local-cell`). |
-| **Datasheet** | A self-contained workspace directory (`<dataDir>/datasheets/<id>/` or a mounted external directory) owning `manifest.json`, `db/`, `files/`, `code/`, `derived/`, and `migrations/`. |
-| **Datasource** | A connected source of tables or records: SQL database, file, external REST API, linked `ds://` feed, programmatic plugin, or Git repository. |
-| **View** | A single-source or cross-source derived query authored interchangeably in **SQL**, visual **Graph**, or **QBE**. Can be live or materialized, and optionally parameterized with `:paramName`. |
-| **Update** | A reusable, parameterized `INSERT`, `MERGE`, or `DELETE` operation between datasources with **Dry-Run Preview** before committing changes. |
-| **Form** | A spreadsheet-grid UI layout with 23 widget types, merged cells, formulas, master-detail subforms, field-level lookups, endpoint calls, and optional polyglot code-behind. |
-| **Summary Report** | A multi-band analytical report with headers, footers, breakpoints, subtotals, KPI bars, Markdown narratives, 22 2D/3D chart types, and PDF/DOCX/DOC/HTML/JSON export. |
-| **Application** | A deployable, form-only package anchored by a `homeFormId` with optional navigable forms and reports, SemVer releases, custom/PWA icons, and standalone distribution bundles. |
-| **Cell Logic** | Version-controlled hooks, dynamic lookups, custom column types, programmatic datasources, form/report code-behind, and REST endpoint handlers written in Java, Python, or Node.js. |
-| **`ds://` URI** | Location-transparent addressing for any resource inside a Cell, such as `ds://local-cell/inventory/Inventory`, `ds://local-cell/views/low-stock-alerts`, or `ds://local-cell/apps/operations-portal`. |
+| **Cell** | An autonomous instance of The Datasheet — identical in every deployment, whether on an individual workstation or shared server — that hosts one or more **Datasheets**. |
+| **Datasheet** | A workspace hosted by a Cell containing datasources, Views, Updates, Forms, Summary Reports, Applications, Cell Logic, hosted APIs, and shared resources. |
+| **Datasource** | A connected source of structured data — such as a relational database, file, external API, linked feed from another Cell, programmatic source, or repository — presented through a unified grid. |
+| **View** | A derived query across one or more datasources — live or materialized, and optionally parameterized — authored textually or visually. |
+| **Update** | A reusable, optionally parameterized write operation that inserts, merges, or deletes data across datasources, with preview support before changes are committed. |
+| **Form** | A grid-based user interface for viewing, entering, and acting on data, supporting input controls, formulas, master-detail subforms, lookups, API actions, and optional code-behind logic. |
+| **Summary Report** | A structured analytical report over one or more datasources or Views, supporting grouped sections, summaries and subtotals, narrative text, charts, and multi-format export. |
+| **Application** | A versioned, deployable end-user package built from a Datasheet's Forms and Summary Reports, presented as a focused application without exposing workbench or administration tools. |
+| **Cell Logic** | Version-controlled executable code within a Datasheet — such as validation hooks, dynamic lookups, custom data types, programmatic datasources, form and report code-behind, and hosted API handlers. |
+| **`ds://` URI** | A location-transparent address that uniquely identifies any Datasheet or resource hosted by a local or remote Cell. |
 
 Examples of `ds://` URIs you can paste straight into the location bar:
 

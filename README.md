@@ -4,7 +4,7 @@
 
 Three governing principles shape the design:
 
-1. **Uniform Cell Architecture & Self-Contained Workspaces:** Every host—developer laptop or shared enterprise server—runs the exact same **Cell Engine**, exposing the same **Cell API**, **MCP server**, and **Grid UI** (or the locked **Application Player** in `--app` standalone mode). Resources are addressed uniformly with `ds://<cell-id>/<resource>` URIs, and each persisted workspace owns `db/`, `files/`, `code/`, `derived/`, and `migrations/`.
+1. **Uniform Cell Architecture & Hosted Datasheets:** Every host—whether an individual workstation or shared server—runs the exact same **Cell Engine**, hosting one or more **Datasheets** and exposing the same **Cell API**, **MCP server**, and **Grid UI** (or the locked **Application Player** in `--app` standalone mode). Resources are addressed uniformly with `ds://<cell-id>/<resource>` URIs, and each Datasheet persists its local workspace assets (`manifest.json`, `db/`, `files/`, `code/`, `derived/`, and `migrations/`) alongside any external datasources it connects to.
 2. **Unified Virtual Grid Layer:** Eleven `GridDataProvider` implementations unify relational SQL, Git repositories, external REST APIs, linked `ds://` feeds, programmatic plugins, CSV/TXT/Excel files, Views, Forms, Applications, Summary Reports, and `cell:system` registries behind one schema, cursor pagination, and mutation model.
 3. **Code, Routes & Version Control as First-Class Data:** Executable polyglot logic and hosted REST route manifests (`endpoints.json`) live in the workspace's canonical `code/` Git repository (`git:code`), with live hot-reload and immutable commit-pinned artifacts.
 
@@ -34,15 +34,15 @@ Run headless without opening a browser using `--noopen --daemon`. Set `DATASHEET
 
 | Term | Meaning |
 | --- | --- |
-| **Cell** | An autonomous instance of The Datasheet—identical whether running locally on a laptop or on a shared server. |
-| **Datasheet** | A persisted workspace directory (`<dataDir>/datasheets/<id>/manifest.json` or a mounted external directory) bundling datasources, Views, Forms, Applications, Reports, `code/`, hooks, lookups, endpoints, and migrations. |
-| **Cell Engine** | The Java / Vert.x host server (`datasheet` / `org.reldb.datasheet`, versioned via `EngineVersion`) managing providers, migrations, execution, routing, security, transactions, and the Web/MCP APIs. |
-| **Cell API** | The uniform HTTP/WebSocket/SSE surface exposed by every Cell (`/api/v1/*`, `/endpoints/*`, `/apps/<appId>`, `/mcp`, and `/api/v1/version`). |
-| **Cell SDK** | The minimal contract library (`sdk` / `org.reldb.datasheet.sdk`, versioned via `SdkVersion`) defining plugin SPIs, DTOs, `CellUri`, SemVer helpers, and the `CellContext` membrane. |
-| **Cell Logic** | Version-controlled hooks, dynamic lookups, custom column types, programmatic datasources, form code-behind, and REST endpoint handlers running in Java, Python, or Node.js. |
-| **Cell URI** | Location-transparent addressing using `ds://<cell-id>/<resource>` across workspaces, tables, SQL sessions, ERDs, Views, Forms, Applications, Reports, Types, `ds://` feeds, endpoints, and Git files. |
-| **Summary Report** | A multi-band analytical report (`ReportDefinition`, `ds://<cell-id>/reports/<id>`) with headers, footers, multi-level breakpoints, KPI bars, narrative sections, 22 2D/3D chart types, and PDF/DOCX/DOC/HTML/JSON export. |
-| **Application** | A deployable, form-only package (`ApplicationDefinition`, `ds://<cell-id>/apps/<app-id>`) anchored by `homeFormId` with optional navigable forms and reports, served at `/apps/<appId>` or `/` in `--app` standalone mode. |
+| **Cell** | An autonomous instance of The Datasheet—identical in every deployment, whether on an individual workstation or shared server—that hosts one or more **Datasheets**. |
+| **Datasheet** | A workspace hosted by a Cell containing datasources, Views, Updates, Forms, Summary Reports, Applications, Cell Logic, hosted APIs, and shared resources. |
+| **Cell Engine** | The host server managing datasources, schema migrations, logic execution, routing, security, transactions, and web, API, and MCP interfaces. |
+| **Cell API** | The uniform HTTP, streaming, and MCP surface exposed by every Cell for data access, administration, hosted endpoints, and applications. |
+| **Cell SDK** | The minimal contract library defining plugin interfaces, shared data models, addressing helpers, and the `CellContext` membrane. |
+| **Cell Logic** | Version-controlled executable code within a Datasheet—such as validation hooks, dynamic lookups, custom data types, programmatic datasources, form and report code-behind, and hosted API handlers. |
+| **Cell URI** | Location-transparent `ds://` addressing that uniquely identifies any Datasheet or resource hosted by a local or remote Cell. |
+| **Summary Report** | A structured analytical report over one or more datasources or Views, supporting grouped sections, summaries and subtotals, narrative text, charts, and multi-format export. |
+| **Application** | A versioned, deployable end-user package built from a Datasheet's Forms and Summary Reports, presented as a focused application without exposing workbench or administration tools. |
 
 Examples of `ds://` URIs:
 

@@ -45,13 +45,13 @@ java -jar datasheet/target/datasheet-<version>-all.jar \
 
 ---
 
-## Managing Multiple Workspaces
+## Managing Multiple Datasheets
 
-Inside `<dataDir>/datasheets/<id>/`, each Datasheet workspace is a self-contained directory:
+A Cell can host one or more **Datasheets**, with **one active at a time**. Each Datasheet persists its manifest and local assets in `<dataDir>/datasheets/<id>/` (or a mounted external directory), while external SQL databases, REST APIs, linked `ds://` feeds, external files, or a custom `code/` directory may live outside it — and Cell-wide state (such as IAM storage and the 2PC recovery log) lives at the Cell's root `<dataDir>`:
 
 ```text
 <dataDir>/datasheets/<id>/
-├── manifest.json   # Workspace metadata, datasources, Views, Updates, Forms, Apps, Reports
+├── manifest.json   # Datasheet metadata, datasources, Views, Updates, Forms, Apps, Reports, hooks, lookups, endpoints
 ├── db/             # Local SQLite database files
 ├── files/          # Mounted or uploaded CSV, TXT, and Excel files
 ├── code/           # Canonical Git repository (git:code) with java/, python/, js/, endpoints.json, .sdk/

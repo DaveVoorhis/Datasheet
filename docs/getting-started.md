@@ -110,7 +110,7 @@ Once the browser finishes loading, the workbench is organized into three main ar
 ### Left Sidebar
 
 - **Brand Header:** Shows the running Engine version badge (hover for SDK compatibility details), connection status badge, and the **IAM** button.
-- **Datasheet Panel:** Switch between persisted workspaces using the dropdown, create a blank or cloned workspace with **+ New**, or export/import/mount/rename/delete workspaces with **Manage**.
+- **Datasheet Panel:** Switch between Datasheets hosted by this Cell (one active at a time) using the dropdown, create a blank or cloned Datasheet with **+ New**, or export/import/mount/rename/delete Datasheets with **Manage**.
 - **Sidebar Search:** Filter any table, View, Form, Report, Application, endpoint, or code file instantly (`Esc` clears).
 - **Datasources:**
   - **SQL Databases** (`+ Connect`)

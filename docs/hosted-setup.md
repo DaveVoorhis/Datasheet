@@ -2,7 +2,7 @@
 
 # Setting Up a Hosted Datasheet
 
-A hosted **Cell** runs the exact same engine you use on your laptop — configured headless (`--noopen --daemon`), placed behind an HTTPS reverse proxy, protected by **IAM authentication and RBAC**, and optionally backed by an external IAM database and Dockerized polyglot workers.
+A hosted **Cell** runs the exact same engine as every other deployment — identical whether on an individual workstation or shared server — configured headless (`--noopen --daemon`), placed behind an HTTPS reverse proxy, protected by **IAM authentication and RBAC**, and optionally backed by an external IAM database and Dockerized polyglot workers.
 
 > **Important:** Always enable `DATASHEET_AUTH_ENABLED=true` whenever exposing a Cell beyond `127.0.0.1` / `localhost`.
 
@@ -286,6 +286,12 @@ java -cp "/opt/datasheet/datasheet-<version>-all.jar:/opt/datasheet/lib/*" \
 ```
 
 End users land directly in the **Application Player** at **`/`**.
+
+### Hosting Multiple Datasheets Concurrently
+
+A Cell can store and manage multiple **Datasheets**, with **one active Datasheet at a time** shared by everyone connected to that Cell (switching Datasheets requires `cell-admin` and activates the selected Datasheet globally). Within the active Datasheet, multiple users can work concurrently across tables, Views, Forms, Reports, and Applications, scoped by IAM RBAC permissions.
+
+To serve different Datasheets concurrently to different users or teams, run separate Cells (each with its own `--cell-id`, `--port`, and `--data-dir`). Separate Cells can share a single external IAM database (`--iam-db-url`) and exchange live data via `ds://` feeds.
 
 ### Sharing and Linking Across Cells (`ds://`)
 

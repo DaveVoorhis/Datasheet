@@ -1338,6 +1338,12 @@ package_server_unix() {
     cp doc/LICENSE "$stage/"
     cp "nativeLaunchers/DatasheetServer/$launcher_subdir/"*.sh "$stage/"
     chmod +x "$stage/"*.sh
+    if [ -d "$REPO_ROOT/scripts" ]; then
+        mkdir -p "$stage/scripts"
+        cp "$REPO_ROOT/scripts/"*.sh "$stage/scripts/"
+        cp "$REPO_ROOT/scripts/README.md" "$stage/scripts/"
+        chmod +x "$stage/scripts/"*.sh
+    fi
 
     local server_args=""
     if [ -n "$SEED_DIR" ]; then
@@ -1378,6 +1384,11 @@ package_server_windows() {
     cp doc/* "$stage/doc/"
     cp doc/LICENSE "$stage/"
     cp nativeLaunchers/DatasheetServer/Windows/*.cmd "$stage/"
+    if [ -d "$REPO_ROOT/scripts" ]; then
+        mkdir -p "$stage/scripts"
+        cp "$REPO_ROOT/scripts/"*.ps1 "$stage/scripts/"
+        cp "$REPO_ROOT/scripts/README.md" "$stage/scripts/"
+    fi
 
     local win_server_args=""
     if [ -n "$SEED_DIR" ]; then

@@ -64,6 +64,7 @@ Datasheet/
 ├── worker-python/   # Zero-dependency Python worker (ds-runtime-python + Dockerfile)
 ├── worker-js/       # Zero-dependency Node.js worker (ds-runtime-js + Dockerfile)
 ├── deploy/          # Multi-arch distribution builders, fetchJDKs.sh, updateVersion.sh, native launchers
+├── scripts/         # External backup, restore, and Cell-to-Cell migration scripts (Bash & PowerShell)
 └── datasheet/       # Vert.x Cell Engine, 11 GridDataProviders, Code Workbench, ERD, Forms/Apps/Reports, MCP & Web UI
 ```
 
@@ -154,7 +155,7 @@ For building standalone distributable archives and packaged applications (custom
 
 ### Datasources & Views
 
-- **Datasheet Workspaces:** Switch, create (blank or cloned), rename, mount external directories, export (secret-redacted), import, or delete persisted workspaces.
+- **Datasheet Workspaces:** Switch, create (blank or cloned), rename, mount external directories, export (secret-redacted), import, delete, create/verify/restore full **`.dsbackup.zip`** backups (including SQLite `VACUUM INTO`, external JDBC snapshots, files, and `code/` Git history), or **copy/migrate** whole datasheets between Cells (Push/Pull, `COPY`/`MIGRATE`). Automated Bash/PowerShell scripts live in [`scripts/`](scripts/README.md).
 - **External REST Datasources (`rest:<id>`):** Mount JSON REST APIs manually or by importing OpenAPI JSON/YAML specs, with parameterized query filters, JSON cell editing, RPC actions, and hook guards.
 - **Programmatic Datasources (`prog:<id>`):** Bind JVM (built-in or Git commit-pinned), Python, or Node.js `DatasourcePlugin` implementations in read-only or update-able mode, with optional `QUERY` execution, Views, and `ds://` sharing.
 - **File Datasources (`file:<id>`):** Browse, upload, or create `.csv` (custom delimiter/charset/BOM/type inference), `.txt` (1:1 line rows plus full **Text Editor** with regex Find/Replace, Go to Line, and line transforms), and `.xls`/`.xlsx` files (formula evaluation, style preservation, `WORKBOOK`/`SINGLE`/`SPLIT` modes, and global or per-tab `startRow`/`startColumn`/`hasHeader` offsets).

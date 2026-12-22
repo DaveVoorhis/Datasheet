@@ -101,6 +101,11 @@ public final class Datasheet {
             }
             return false;
         }
+        CellConfig.BackupCliOptions backupCli = CellConfig.resolveBackupCliOptions(args);
+        if (backupCli.enabled()) {
+            runBackupCli(config, backupCli);
+            return false;
+        }
         if (stdioMode && !CellConfig.hasExplicitPort(args, env, sysProps)) {
             config = config.withHostPort("127.0.0.1", 0);
         }
@@ -138,6 +143,80 @@ public final class Datasheet {
         }
 
         return runWithSplash(config, seedDir, deployAppPath, daemonMode, openBrowser, sysProps, log);
+    }
+
+    private static void runBackupCli(CellConfig config, CellConfig.BackupCliOptions opts) throws Exception {
+        if (opts.inspectPath() != null) {
+            var report = org.reldb.datasheet.backup.DatasheetBackupService.inspectOffline(
+                    Path.of(opts.inspectPath()), config.dataDir(), opts.verifyChecksums());
+            System.out.println(org.reldb.datasheet.api.JsonSupport.MAPPER
+                    .writerWithDefaultPrettyPrinter()
+                    .writeValueAsString(report));
+            if (!report.valid()) {
+                throw new IllegalStateException("Backup inspection failed: mismatched="
+                        + report.mismatchedFiles() + ", missing=" + report.missingFiles());
+            }
+            return;
+        }
+        if (opts.restorePath() != null) {
+            var restoreOpts = new org.reldb.datasheet.backup.RestoreOptions(
+                    opts.targetDatasheetId(),
+                    null,
+                    opts.overwrite(),
+                    opts.activate(),
+                    opts.restoreDatabases(),
+                    opts.externalDbStrategy(),
+                    Map.of(),
+                    true,
+                    true,
+                    true,
+                    opts.verifyChecksums());
+            var result = org.reldb.datasheet.backup.DatasheetBackupService.restoreOffline(
+                    config.dataDir(), config.cellId(), Path.of(opts.restorePath()), restoreOpts);
+            System.out.println("Restored datasheet '" + result.datasheetId() + "' (" + result.datasheetName()
+                    + ") -> " + result.dataDir()
+                    + " (overwritten=" + result.overwritten()
+                    + ", activated=" + result.activated()
+                    + ", databases=" + result.databaseResults().size()
+                    + ", externalFiles=" + result.externalFilesRestored() + ")");
+            result.warnings().forEach(w -> System.out.println("  WARNING: " + w));
+            return;
+        }
+        var backupOpts = new org.reldb.datasheet.backup.BackupOptions(
+                opts.includeDatabases(),
+                opts.includeExternalDatabases(),
+                opts.includeExternalFiles(),
+                true,
+                true,
+                opts.includeUiState(),
+                opts.includeSecrets(),
+                true,
+                true);
+        String outputPath = opts.outputPath();
+        if (opts.backupAll()) {
+            Path outDir = outputPath != null ? Path.of(outputPath) : Path.of(".");
+            var results = org.reldb.datasheet.backup.DatasheetBackupService.backupAllOffline(
+                    config.dataDir(), config.cellId(), outDir, opts.timestamped(), backupOpts);
+            System.out.println("Backed up " + results.size() + " datasheet(s) to " + outDir.toAbsolutePath().normalize());
+            for (var r : results) {
+                System.out.println("  " + r.manifest().datasheetId() + " -> " + r.outputFile()
+                        + " (" + r.sizeBytes() + " bytes, sha256=" + r.sha256() + ")");
+            }
+            return;
+        }
+        String dsId = opts.backupDatasheetId();
+        String fileName = org.reldb.datasheet.backup.DatasheetBackupService.buildBackupFileName(
+                "active".equalsIgnoreCase(dsId) ? "active" : dsId, opts.timestamped());
+        Path outFile = outputPath != null ? Path.of(outputPath) : Path.of(fileName);
+        if (java.nio.file.Files.isDirectory(outFile)) {
+            outFile = outFile.resolve(fileName);
+        }
+        var result = org.reldb.datasheet.backup.DatasheetBackupService.backupOffline(
+                config.dataDir(), config.cellId(), dsId, outFile, backupOpts);
+        System.out.println("Backed up datasheet '" + result.manifest().datasheetId() + "' -> " + result.outputFile()
+                + " (" + result.sizeBytes() + " bytes, sha256=" + result.sha256()
+                + ", secretsRedacted=" + result.manifest().secretsRedacted() + ")");
+        result.manifest().warnings().forEach(w -> System.out.println("  WARNING: " + w));
     }
 
     private static boolean runDirect(
@@ -410,6 +489,23 @@ public final class Datasheet {
                   --iam-target-driver <cls> Target JDBC driver class for --migrate-iam-db
                   --iam-include-sessions    Include active iam_sessions during --migrate-iam-db
                   --iam-replace             Overwrite non-empty target IAM DB during --migrate-iam-db
+                  --backup-datasheet <id>   Create a full offline .dsbackup.zip for datasheet <id> (or 'active') and exit
+                  --backup-all-datasheets   Create offline .dsbackup.zip backups for all datasheets into --backup-output dir
+                  --backup-output <path>    Output file or directory for offline backup
+                  --backup-include-secrets  Include unredacted credentials in offline backup
+                  --backup-no-databases     Exclude SQL database files/snapshots from offline backup
+                  --backup-no-external-dbs  Exclude external non-SQLite JDBC snapshots from offline backup
+                  --backup-no-external-files Exclude external file datasources from offline backup
+                  --backup-include-ui-state Include per-user ui-state.json in offline backup
+                  --backup-no-timestamp     Omit UTC timestamp from generated backup filename(s)
+                  --inspect-backup <zip>    Inspect and verify SHA-256 checksums of a .dsbackup.zip archive and exit
+                  --restore-datasheet <zip> Restore a .dsbackup.zip archive offline into --data-dir and exit
+                  --target-datasheet-id <id> Override destination datasheet ID on offline restore
+                  --external-db-strategy <s> CONVERT_TO_SQLITE (default), RESTORE_TO_TARGET, or SKIP_DATA
+                  --restore-overwrite       Overwrite existing datasheet ID on offline restore
+                  --restore-activate        Mark restored datasheet as active in active.txt
+                  --restore-no-databases    Skip database restoration on offline restore
+                  --restore-no-verify       Skip SHA-256 integrity checks on inspect/restore
                   --version, -V             Print Datasheet Engine and SDK version and exit
                   -h, --help, -?            Show this help message
                 """);

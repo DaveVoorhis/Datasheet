@@ -1590,7 +1590,7 @@
 
 <!-- Datasheet Workspace Manager Panel -->
 <div id="datasheet-modal" class="workspace-panel hidden">
-    <div class="modal-card modal-card-md">
+    <div class="modal-card modal-card-lg">
         <div class="modal-header">
             <h3 id="ds-ws-modal-title">Datasheet Workspaces</h3>
             <button id="ds-ws-modal-close" class="btn btn-secondary">Close</button>
@@ -1598,6 +1598,8 @@
         <div class="tab-bar">
             <button type="button" id="ds-ws-tab-btn-workspaces" class="tab-btn active">Workspaces &amp; Active Settings</button>
             <button type="button" id="ds-ws-tab-btn-create" class="tab-btn">+ New / Clone</button>
+            <button type="button" id="ds-ws-tab-btn-backup" class="tab-btn">Backup &amp; Restore</button>
+            <button type="button" id="ds-ws-tab-btn-transfer" class="tab-btn">Cell Migration / Copy</button>
             <button type="button" id="ds-ws-tab-btn-import" class="tab-btn">Import / Export JSON</button>
         </div>
         <div id="ds-ws-tab-workspaces" class="modal-form modal-scroll">
@@ -1664,6 +1666,207 @@
             </label>
             <div class="modal-inline-actions">
                 <button type="button" id="ds-ws-create-submit" class="btn btn-primary">Create &amp; Switch</button>
+            </div>
+        </div>
+        <div id="ds-ws-tab-backup" class="modal-form modal-scroll hidden">
+            <div class="subpanel">
+                <div class="nav-section-header">
+                    <span class="ds-section-label">Create Full Backup (.dsbackup.zip)</span>
+                </div>
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Datasheet Workspace</span>
+                        <select id="ds-ws-backup-id"></select>
+                    </label>
+                </div>
+                <div class="form-grid">
+                    <label class="form-check">
+                        <input id="ds-ws-backup-include-dbs" type="checkbox" checked>
+                        <span>Include SQL databases</span>
+                    </label>
+                    <label class="form-check">
+                        <input id="ds-ws-backup-include-ext-dbs" type="checkbox" checked>
+                        <span>Include external JDBC database snapshots</span>
+                    </label>
+                    <label class="form-check">
+                        <input id="ds-ws-backup-include-ext-files" type="checkbox" checked>
+                        <span>Include external file datasources</span>
+                    </label>
+                    <label class="form-check">
+                        <input id="ds-ws-backup-include-derived-mig" type="checkbox" checked>
+                        <span>Include derived snapshots &amp; migrations</span>
+                    </label>
+                    <label class="form-check">
+                        <input id="ds-ws-backup-include-ui-state" type="checkbox">
+                        <span>Include UI state (<code>ui-state.json</code>)</span>
+                    </label>
+                    <label class="form-check">
+                        <input id="ds-ws-backup-include-secrets" type="checkbox">
+                        <span>Include unredacted secrets (passwords &amp; tokens)</span>
+                    </label>
+                </div>
+                <div class="modal-inline-actions">
+                    <button type="button" id="ds-ws-backup-download-btn" class="btn btn-primary">Download Full Backup</button>
+                </div>
+                <div id="ds-ws-backup-status" class="inline-status hidden"></div>
+            </div>
+            <div class="subpanel">
+                <div class="nav-section-header">
+                    <span class="ds-section-label">Restore from Backup (.dsbackup.zip)</span>
+                </div>
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Upload Backup Archive</span>
+                        <input id="ds-ws-restore-file" type="file" accept=".zip,.dsbackup.zip">
+                    </label>
+                    <label class="form-field">
+                        <span>Or Server Backup Path</span>
+                        <input id="ds-ws-restore-path" type="text" placeholder="/path/to/backup.dsbackup.zip">
+                    </label>
+                </div>
+                <div class="modal-inline-actions">
+                    <button type="button" id="ds-ws-restore-inspect-btn" class="btn btn-secondary">Inspect &amp; Verify</button>
+                </div>
+                <div id="ds-ws-restore-preview" class="backup-preview-box hidden"></div>
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Target Datasheet ID (optional override)</span>
+                        <input id="ds-ws-restore-target-id" type="text" placeholder="Keep archive ID">
+                    </label>
+                    <label class="form-field">
+                        <span>External Database Restore Strategy</span>
+                        <select id="ds-ws-restore-ext-db-strategy">
+                            <option value="CONVERT_TO_SQLITE">Convert to local SQLite (portable)</option>
+                            <option value="RESTORE_TO_TARGET">Restore to original/target DBMS</option>
+                            <option value="SKIP_DATA">Skip external database data</option>
+                        </select>
+                    </label>
+                </div>
+                <div class="form-grid">
+                    <label class="form-check">
+                        <input id="ds-ws-restore-dbs" type="checkbox" checked>
+                        <span>Restore databases</span>
+                    </label>
+                    <label class="form-check">
+                        <input id="ds-ws-restore-verify" type="checkbox" checked>
+                        <span>Verify SHA-256 checksums</span>
+                    </label>
+                    <label class="form-check">
+                        <input id="ds-ws-restore-overwrite" type="checkbox">
+                        <span>Overwrite if Datasheet ID already exists</span>
+                    </label>
+                    <label class="form-check">
+                        <input id="ds-ws-restore-preserve-secrets" type="checkbox" checked>
+                        <span>Preserve existing secrets on redacted overwrite</span>
+                    </label>
+                    <label class="form-check">
+                        <input id="ds-ws-restore-activate" type="checkbox" checked>
+                        <span>Activate restored Datasheet immediately</span>
+                    </label>
+                </div>
+                <div class="modal-inline-actions">
+                    <button type="button" id="ds-ws-restore-submit-btn" class="btn btn-primary">Restore Datasheet</button>
+                </div>
+                <div id="ds-ws-restore-status" class="inline-status hidden"></div>
+            </div>
+        </div>
+        <div id="ds-ws-tab-transfer" class="modal-form modal-scroll hidden">
+            <div class="mode-toggle" role="tablist" aria-label="Cell transfer direction">
+                <button id="ds-ws-transfer-dir-push" class="mode-btn active" type="button" role="tab" aria-selected="true">Push to Another Cell</button>
+                <button id="ds-ws-transfer-dir-pull" class="mode-btn" type="button" role="tab" aria-selected="false">Pull from Another Cell</button>
+            </div>
+            <div class="subpanel">
+                <div class="form-field">
+                    <span>Registered Peer Cells</span>
+                    <div id="ds-ws-transfer-peer-pills" class="preset-row"></div>
+                </div>
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Remote Cell Base URL</span>
+                        <input id="ds-ws-transfer-url" type="text" placeholder="http://127.0.0.1:8081">
+                    </label>
+                    <label class="form-field">
+                        <span>Bearer Token / API Token (optional)</span>
+                        <input id="ds-ws-transfer-token" type="password" placeholder="Required if remote Cell has IAM enabled">
+                    </label>
+                </div>
+            </div>
+            <div id="ds-ws-transfer-push-fields" class="subpanel">
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Source Datasheet (this Cell)</span>
+                        <select id="ds-ws-transfer-source-id"></select>
+                    </label>
+                    <label class="form-field">
+                        <span>Target Datasheet ID (optional)</span>
+                        <input id="ds-ws-transfer-target-id" type="text" placeholder="Same as source ID">
+                    </label>
+                </div>
+            </div>
+            <div id="ds-ws-transfer-pull-fields" class="subpanel hidden">
+                <div class="modal-inline-actions">
+                    <button type="button" id="ds-ws-pull-discover-btn" class="btn btn-secondary">Fetch Remote Datasheets</button>
+                </div>
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Discovered Remote Datasheets</span>
+                        <select id="ds-ws-pull-source-select"></select>
+                    </label>
+                    <label class="form-field">
+                        <span>Remote Source Datasheet ID</span>
+                        <input id="ds-ws-pull-source-id" type="text" placeholder="default">
+                    </label>
+                </div>
+                <label class="form-field">
+                    <span>Target Datasheet ID (this Cell, optional)</span>
+                    <input id="ds-ws-pull-target-id" type="text" placeholder="Same as remote ID">
+                </label>
+            </div>
+            <div class="subpanel">
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Transfer Mode</span>
+                        <select id="ds-ws-transfer-mode">
+                            <option value="COPY">Copy (keep source Datasheet intact)</option>
+                            <option value="MIGRATE">Migrate (delete source after verified transfer)</option>
+                        </select>
+                    </label>
+                    <label class="form-field">
+                        <span>External Database Strategy</span>
+                        <select id="ds-ws-transfer-ext-db-strategy">
+                            <option value="CONVERT_TO_SQLITE">Convert to local SQLite (portable)</option>
+                            <option value="RESTORE_TO_TARGET">Restore to original/target DBMS</option>
+                            <option value="SKIP_DATA">Skip external database data</option>
+                        </select>
+                    </label>
+                </div>
+                <div class="form-grid">
+                    <label class="form-check">
+                        <input id="ds-ws-transfer-include-dbs" type="checkbox" checked>
+                        <span>Include databases</span>
+                    </label>
+                    <label class="form-check">
+                        <input id="ds-ws-transfer-rewrite-refs" type="checkbox" checked>
+                        <span>Rewrite self-cell <code>ds://</code> references</span>
+                    </label>
+                    <label class="form-check">
+                        <input id="ds-ws-transfer-include-secrets" type="checkbox">
+                        <span>Include unredacted secrets</span>
+                    </label>
+                    <label class="form-check">
+                        <input id="ds-ws-transfer-overwrite" type="checkbox">
+                        <span>Overwrite destination if ID already exists</span>
+                    </label>
+                    <label class="form-check">
+                        <input id="ds-ws-transfer-activate" type="checkbox" checked>
+                        <span>Activate destination Datasheet after transfer</span>
+                    </label>
+                </div>
+                <div class="modal-inline-actions">
+                    <button type="button" id="ds-ws-transfer-submit-btn" class="btn btn-primary">Copy to Remote Cell</button>
+                </div>
+                <div id="ds-ws-transfer-status" class="inline-status hidden"></div>
+                <div id="ds-ws-transfer-result" class="backup-preview-box hidden"></div>
             </div>
         </div>
         <div id="ds-ws-tab-import" class="modal-form modal-scroll hidden">

@@ -99,6 +99,7 @@ export const state = {
     viewParamValues: {},
     viewParamsPromptContext: null,
     dsWsTab: "workspaces",
+    dsWsTransferDir: "push",
     datasheetTypes: [],
     typesEditingName: null,
     codeWorkspace: null,

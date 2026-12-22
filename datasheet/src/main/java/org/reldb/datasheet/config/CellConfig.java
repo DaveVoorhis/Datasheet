@@ -300,6 +300,62 @@ public record CellConfig(
                 includeSessions, includeAudit, replace);
     }
 
+    public record BackupCliOptions(
+            boolean enabled,
+            String backupDatasheetId,
+            boolean backupAll,
+            String outputPath,
+            String inspectPath,
+            String restorePath,
+            String targetDatasheetId,
+            String externalDbStrategy,
+            boolean includeSecrets,
+            boolean includeDatabases,
+            boolean includeExternalDatabases,
+            boolean includeExternalFiles,
+            boolean includeUiState,
+            boolean timestamped,
+            boolean overwrite,
+            boolean activate,
+            boolean restoreDatabases,
+            boolean verifyChecksums) {
+    }
+
+    public static BackupCliOptions resolveBackupCliOptions(String[] args) {
+        Map<String, String> cli = parseCliOptions(args);
+        String backupDs = blankToNull(cli.get("backup-datasheet"));
+        boolean backupAll = Boolean.parseBoolean(cli.getOrDefault("backup-all-datasheets", "false"));
+        String inspectPath = blankToNull(cli.get("inspect-backup"));
+        String restorePath = blankToNull(cli.get("restore-datasheet"));
+        boolean enabled = backupDs != null || backupAll || inspectPath != null || restorePath != null;
+        if (!enabled) {
+            return new BackupCliOptions(false, null, false, null, null, null, null,
+                    "CONVERT_TO_SQLITE", false, true, true, true, false, true, false, false, true, true);
+        }
+        String outputPath = blankToNull(cli.get("backup-output"));
+        String targetId = blankToNull(cli.get("target-datasheet-id"));
+        String extStrategy = blankToNull(cli.get("external-db-strategy"));
+        return new BackupCliOptions(
+                true,
+                backupDs,
+                backupAll,
+                outputPath,
+                inspectPath,
+                restorePath,
+                targetId,
+                extStrategy == null ? "CONVERT_TO_SQLITE" : extStrategy,
+                Boolean.parseBoolean(cli.getOrDefault("backup-include-secrets", "false")),
+                !Boolean.parseBoolean(cli.getOrDefault("backup-no-databases", "false")),
+                !Boolean.parseBoolean(cli.getOrDefault("backup-no-external-dbs", "false")),
+                !Boolean.parseBoolean(cli.getOrDefault("backup-no-external-files", "false")),
+                Boolean.parseBoolean(cli.getOrDefault("backup-include-ui-state", "false")),
+                !Boolean.parseBoolean(cli.getOrDefault("backup-no-timestamp", "false")),
+                Boolean.parseBoolean(cli.getOrDefault("restore-overwrite", "false")),
+                Boolean.parseBoolean(cli.getOrDefault("restore-activate", "false")),
+                !Boolean.parseBoolean(cli.getOrDefault("restore-no-databases", "false")),
+                !Boolean.parseBoolean(cli.getOrDefault("restore-no-verify", "false")));
+    }
+
     private static int parsePositiveInt(String raw) {
         try {
             int val = Integer.parseInt(raw.trim());
@@ -411,6 +467,50 @@ public record CellConfig(
                 opts.put("iam-replace", "true");
                 continue;
             }
+            if ("--backup-all-datasheets".equalsIgnoreCase(arg)) {
+                opts.put("backup-all-datasheets", "true");
+                continue;
+            }
+            if ("--backup-include-secrets".equalsIgnoreCase(arg)) {
+                opts.put("backup-include-secrets", "true");
+                continue;
+            }
+            if ("--backup-no-databases".equalsIgnoreCase(arg)) {
+                opts.put("backup-no-databases", "true");
+                continue;
+            }
+            if ("--backup-no-external-dbs".equalsIgnoreCase(arg)) {
+                opts.put("backup-no-external-dbs", "true");
+                continue;
+            }
+            if ("--backup-no-external-files".equalsIgnoreCase(arg)) {
+                opts.put("backup-no-external-files", "true");
+                continue;
+            }
+            if ("--backup-include-ui-state".equalsIgnoreCase(arg)) {
+                opts.put("backup-include-ui-state", "true");
+                continue;
+            }
+            if ("--backup-no-timestamp".equalsIgnoreCase(arg)) {
+                opts.put("backup-no-timestamp", "true");
+                continue;
+            }
+            if ("--restore-overwrite".equalsIgnoreCase(arg)) {
+                opts.put("restore-overwrite", "true");
+                continue;
+            }
+            if ("--restore-activate".equalsIgnoreCase(arg)) {
+                opts.put("restore-activate", "true");
+                continue;
+            }
+            if ("--restore-no-databases".equalsIgnoreCase(arg)) {
+                opts.put("restore-no-databases", "true");
+                continue;
+            }
+            if ("--restore-no-verify".equalsIgnoreCase(arg)) {
+                opts.put("restore-no-verify", "true");
+                continue;
+            }
             if (!arg.startsWith("--")) {
                 continue;
             }
@@ -430,7 +530,10 @@ public record CellConfig(
                     || "iam-db-url".equals(key) || "iam-db-user".equals(key) || "iam-db-password".equals(key)
                     || "iam-db-driver".equals(key) || "public-base-url".equals(key) || "bootstrap-admin".equals(key)
                     || "iam-target-url".equals(key) || "iam-target-user".equals(key)
-                    || "iam-target-password".equals(key) || "iam-target-driver".equals(key)) {
+                    || "iam-target-password".equals(key) || "iam-target-driver".equals(key)
+                    || "backup-datasheet".equals(key) || "backup-output".equals(key)
+                    || "inspect-backup".equals(key) || "restore-datasheet".equals(key)
+                    || "target-datasheet-id".equals(key) || "external-db-strategy".equals(key)) {
                 if (i + 1 >= args.length) {
                     throw new IllegalArgumentException("Missing value for option --" + key);
                 }

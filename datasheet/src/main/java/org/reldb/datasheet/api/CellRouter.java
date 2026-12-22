@@ -13,6 +13,7 @@ import org.reldb.datasheet.app.ApplicationCatalog;
 import org.reldb.datasheet.app.ApplicationDefinition;
 import org.reldb.datasheet.app.ApplicationPackageService;
 import org.reldb.datasheet.app.ApplicationService;
+import org.reldb.datasheet.backup.DatasheetBackupService;
 import org.reldb.datasheet.catalog.DatasourceCatalog;
 import org.reldb.datasheet.catalog.JdbcDataService;
 import org.reldb.datasheet.catalog.SchemaIntrospector;
@@ -74,6 +75,7 @@ import org.reldb.datasheet.api.routes.CellInfoAndDatasheetRoutes;
 import org.reldb.datasheet.api.routes.CodeDebugRoutes;
 import org.reldb.datasheet.api.routes.CodeWorkspaceRoutes;
 import org.reldb.datasheet.api.routes.DatabaseMigratorRoutes;
+import org.reldb.datasheet.api.routes.DatasheetBackupRoutes;
 import org.reldb.datasheet.api.routes.ErdRoutes;
 import org.reldb.datasheet.api.routes.ExposedAndExternalDsRoutes;
 import org.reldb.datasheet.api.routes.FormRoutes;
@@ -150,6 +152,7 @@ public class CellRouter implements AutoCloseable {
     public void setApplicationCatalog(ApplicationCatalog v) { support.applicationCatalog = v; }
     public void setApplicationService(ApplicationService v) { support.applicationService = v; }
     public void setApplicationPackageService(ApplicationPackageService v) { support.applicationPackageService = v; }
+    public void setDatasheetBackupService(DatasheetBackupService v) { support.datasheetBackupService = v; }
     public void setReportCatalog(ReportCatalog v) { support.reportCatalog = v; }
     public void setReportService(ReportService v) { support.reportService = v; }
     public void setReportExportService(ReportExportService v) { support.reportExportService = v; }
@@ -174,7 +177,15 @@ public class CellRouter implements AutoCloseable {
 
         router.route().handler(support.buildCorsHandler());
         router.route().handler(RouterSupport::addSecurityHeaders);
-        router.route().handler(BodyHandler.create().setBodyLimit(64L * 1024L * 1024L));
+        Handler<RoutingContext> bodyHandler = BodyHandler.create().setBodyLimit(64L * 1024L * 1024L);
+        router.route().handler(ctx -> {
+            if (DatasheetBackupRoutes.isStreamingBinaryBackupUpload(ctx)) {
+                ctx.request().pause();
+                ctx.next();
+            } else {
+                bodyHandler.handle(ctx);
+            }
+        });
 
         // 1. Public Health, Version, Heartbeat, Startup Status, Auth Flow & IAM Discovery
         new HealthAndSessionRoutes(support).register(router);
@@ -199,6 +210,7 @@ public class CellRouter implements AutoCloseable {
         // 4. Authenticated API Route Modules
         new IamRoutes(support).register(router);
         new StreamingRoutes(support).register(router);
+        new DatasheetBackupRoutes(support).register(router);
         new CellInfoAndDatasheetRoutes(support).register(router);
         new SqlDatasourceRoutes(support).register(router);
         new ErdRoutes(support).register(router);

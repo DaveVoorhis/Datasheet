@@ -39,6 +39,23 @@ All options accepted by `Datasheet` (and the `StandAloneServer` launcher scripts
 | `--iam-include-sessions` | Copy active `iam_sessions` rows during `--migrate-iam-db`. |
 | `--iam-include-audit` | Copy IAM audit events during `--migrate-iam-db` (default: enabled). |
 | `--iam-replace` | Overwrite a non-empty target IAM DB during `--migrate-iam-db`. |
+| `--backup-datasheet <id>` | Create a full offline `.dsbackup.zip` for `<id>` (or `active`) and exit. |
+| `--backup-all-datasheets` | Create offline `.dsbackup.zip` backups for all datasheets into `--backup-output`. |
+| `--backup-output <path>` | Output archive file or directory for offline backups. |
+| `--backup-include-secrets` | Include unredacted credentials in offline backups (default: redacted). |
+| `--backup-no-databases` | Exclude SQL database files/snapshots from offline backup. |
+| `--backup-no-external-dbs` | Exclude external non-SQLite JDBC snapshots from offline backup. |
+| `--backup-no-external-files` | Exclude external file datasources from offline backup. |
+| `--backup-include-ui-state` | Include per-user `ui-state.json` in offline backup. |
+| `--backup-no-timestamp` | Omit UTC timestamp from generated backup filename(s). |
+| `--inspect-backup <zip>` | Inspect and verify SHA-256 checksums of a `.dsbackup.zip` archive and exit. |
+| `--restore-datasheet <zip>` | Restore a `.dsbackup.zip` archive offline into `--data-dir` and exit. |
+| `--target-datasheet-id <id>` | Override destination datasheet ID on offline restore. |
+| `--external-db-strategy <s>` | `CONVERT_TO_SQLITE` (default), `RESTORE_TO_TARGET`, or `SKIP_DATA`. |
+| `--restore-overwrite` | Overwrite an existing datasheet ID during offline restore. |
+| `--restore-activate` | Mark the restored datasheet active in `active.txt`. |
+| `--restore-no-databases` | Skip database restoration during offline restore. |
+| `--restore-no-verify` | Skip SHA-256 checksum checks during inspect/restore. |
 | `--version, -V` | Print Engine and SDK semantic versions and exit. |
 | `-h, --help, -?` | Show CLI usage help and exit. |
 
@@ -65,6 +82,7 @@ All options accepted by `Datasheet` (and the `StandAloneServer` launcher scripts
 | `DATASHEET_CORS_ORIGINS` | *(empty — same-origin)* | Comma-separated allowed CORS and MCP HTTP `Origin` values. |
 | `DATASHEET_DISABLE_IDE_LAUNCH` | `false` | Disable loopback **Open in IDE** launching from the Code Workbench. |
 | `DATASHEET_LOCAL_WORKERS` | `true` | Auto-spawn loopback Python and Node.js workers when available. |
+| `DATASHEET_MAX_BACKUP_BYTES` | `2147483648` (2 GiB) | Maximum upload and uncompressed size for `.dsbackup.zip` inspect/restore operations. |
 
 ### IAM, Sessions and JWT Verification
 

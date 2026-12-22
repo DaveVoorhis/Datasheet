@@ -166,6 +166,7 @@
  * @property {Record<string, string>} viewParamValues
  * @property {any} viewParamsPromptContext
  * @property {string} dsWsTab
+ * @property {string} dsWsTransferDir
  * @property {any[]} datasheetTypes
  * @property {string|null} typesEditingName
  * @property {string|null} appEditingId

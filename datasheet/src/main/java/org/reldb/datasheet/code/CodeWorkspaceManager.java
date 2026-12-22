@@ -217,6 +217,26 @@ public class CodeWorkspaceManager implements AutoCloseable {
     }
 
     /**
+     * Releases the file watcher, live Java classloader, and cached plugin/component state
+     * before replacing or tearing down the active datasheet directory on disk.
+     */
+    public void deactivateWorkspace() {
+        synchronized (lifecycleLock) {
+            closeWatcher();
+            releaseLiveJavaLoader();
+            liveJavaPlugins.clear();
+            liveJavaComponents.clear();
+            livePythonComponents.clear();
+            liveJsComponents.clear();
+            livePythonFiles.clear();
+            liveJsFiles.clear();
+            projectStatuses.clear();
+            endpointsDiagnostics = List.of();
+            endpointsHealthy = true;
+        }
+    }
+
+    /**
      * Creates missing standard language project folders, build manifests, IDE metadata, {@code .sdk/},
      * and initializes {@code code/.git} without overwriting existing user files.
      */

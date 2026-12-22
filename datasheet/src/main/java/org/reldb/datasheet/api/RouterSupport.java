@@ -18,6 +18,7 @@ import org.reldb.datasheet.app.ApplicationPackageService;
 import org.reldb.datasheet.app.ApplicationSchemas;
 import org.reldb.datasheet.app.ApplicationService;
 import org.reldb.datasheet.app.ApplicationVersionSupport;
+import org.reldb.datasheet.backup.DatasheetBackupService;
 import org.reldb.datasheet.catalog.DatasourceCatalog;
 import org.reldb.datasheet.catalog.JdbcDataService;
 import org.reldb.datasheet.catalog.SchemaIntrospector;
@@ -172,6 +173,8 @@ public class RouterSupport implements AutoCloseable {
     public volatile ApplicationService applicationService;
     @Setter
     public volatile ApplicationPackageService applicationPackageService;
+    @Setter
+    public volatile DatasheetBackupService datasheetBackupService;
     @Setter
     public volatile ReportCatalog reportCatalog;
     @Setter

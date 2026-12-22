@@ -86,6 +86,13 @@ public final class SeedDataInitializer {
             return true;
         }
 
+        Path backupManifestFile = sourceSeed.resolve("backup.json");
+        if (Files.isRegularFile(backupManifestFile) && Files.isRegularFile(bundleDatasheetDir.resolve(MANIFEST_FILE))) {
+            Path copiedDir = installSingleDatasheetDir(targetDataDir, bundleDatasheetDir);
+            log.info("Initialized datasheet seed in {} from backup archive directory {}", copiedDir, sourceSeed);
+            return true;
+        }
+
         Path rootManifest = sourceSeed.resolve(MANIFEST_FILE);
         if (Files.isRegularFile(rootManifest)) {
             Path copiedDir = installSingleDatasheetDir(targetDataDir, sourceSeed);

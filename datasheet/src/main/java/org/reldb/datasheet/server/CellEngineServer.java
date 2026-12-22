@@ -8,6 +8,7 @@ import org.reldb.datasheet.api.CellRouter;
 import org.reldb.datasheet.app.ApplicationCatalog;
 import org.reldb.datasheet.app.ApplicationPackageService;
 import org.reldb.datasheet.app.ApplicationService;
+import org.reldb.datasheet.backup.DatasheetBackupService;
 import org.reldb.datasheet.catalog.DatasourceCatalog;
 import org.reldb.datasheet.catalog.JdbcDataService;
 import org.reldb.datasheet.catalog.SchemaIntrospector;
@@ -202,6 +203,8 @@ public class CellEngineServer implements AutoCloseable {
     private final TransactionCoordinator txCoordinator;
     @Getter
     private final DatasheetManager datasheetManager;
+    @Getter
+    private final DatasheetBackupService datasheetBackupService;
     @Getter
     private final DatasheetTypeService typeService;
     @Getter
@@ -433,6 +436,12 @@ public class CellEngineServer implements AutoCloseable {
             this.datasheetManager.setUpdateService(updateService);
             this.datasheetManager.setTypeService(typeService);
             this.datasheetManager.setCodeWorkspaceManager(codeWorkspaceManager);
+            this.datasheetManager.setSqlSessionManager(sqlSessionManager);
+            this.datasheetBackupService = new DatasheetBackupService(config, datasheetManager, catalog, introspector);
+            this.datasheetBackupService.setTypeService(typeService);
+            this.datasheetBackupService.setCodeWorkspaceManager(codeWorkspaceManager);
+            this.datasheetBackupService.setCellRegistry(cellRegistry);
+            this.datasheetBackupService.setEventBus(eventBus);
             this.databaseMigratorService.setDatasheetManager(datasheetManager);
             this.mutationService.setActiveDatasheetIdSupplier(datasheetManager::getActiveId);
             this.iamService.setActiveDatasheetIdSupplier(datasheetManager::getActiveId);
@@ -481,6 +490,7 @@ public class CellEngineServer implements AutoCloseable {
             this.mcpService.setFormService(formService);
             this.mcpService.setApplicationService(applicationService);
             this.mcpService.setApplicationPackageService(applicationPackageService);
+            this.mcpService.setDatasheetBackupService(datasheetBackupService);
             this.mcpService.setReportServices(reportService, reportExportService);
             this.mcpService.setReportCodeBehindService(reportCodeBehindService);
             this.mcpService.setUpdateServices(updateCatalog, updateService);
@@ -559,6 +569,7 @@ public class CellEngineServer implements AutoCloseable {
         cellRouter.setApplicationCatalog(applicationCatalog);
         cellRouter.setApplicationService(applicationService);
         cellRouter.setApplicationPackageService(applicationPackageService);
+        cellRouter.setDatasheetBackupService(datasheetBackupService);
         cellRouter.setReportCatalog(reportCatalog);
         cellRouter.setReportService(reportService);
         cellRouter.setReportExportService(reportExportService);

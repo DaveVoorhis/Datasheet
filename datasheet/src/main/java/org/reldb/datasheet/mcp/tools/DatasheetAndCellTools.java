@@ -5,7 +5,11 @@ import lombok.RequiredArgsConstructor;
 import org.reldb.datasheet.server.EngineVersion;
 import org.reldb.datasheet.app.ApplicationDefinition;
 import org.reldb.datasheet.app.ApplicationSchemas;
+import org.reldb.datasheet.backup.BackupOptions;
+import org.reldb.datasheet.backup.DatasheetBackupService;
+import org.reldb.datasheet.backup.RestoreOptions;
 import org.reldb.datasheet.catalog.DatasourceConfig;
+import org.reldb.datasheet.mcp.McpArgs;
 import org.reldb.datasheet.store.DatasheetManifest;
 import org.reldb.datasheet.derived.DerivedDatasourceConfig;
 import org.reldb.datasheet.endpoint.EndpointRegistry;
@@ -23,6 +27,7 @@ import org.reldb.datasheet.report.ReportSchemas;
 import org.reldb.datasheet.sdk.CellUri;
 import org.reldb.datasheet.sdk.SdkVersion;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -109,6 +114,64 @@ public class DatasheetAndCellTools implements McpToolModule {
                 ), List.of()),
                 readOnlyHints(),
                 this::handleListDatasources));
+
+        registrar.accept(new ToolSpec(
+                "backup_datasheet",
+                "Backup Datasheet",
+                "Create a full, SHA-256 checksummed .dsbackup.zip archive (including databases, files, code/ Git repo, views, forms, reports, and apps) confined inside '<dataDir>/exports/'.",
+                schema(Map.of(
+                        "id", prop("string", "Datasheet ID to back up (or 'active', default: 'active')"),
+                        "outputPath", prop("string", "Optional relative filename/path inside '<dataDir>/exports/'"),
+                        "includeDatabases", prop("boolean", "Include SQL databases (default: true)"),
+                        "includeExternalDatabases", prop("boolean", "Include external non-SQLite JDBC snapshots (default: true)"),
+                        "includeExternalFiles", prop("boolean", "Include external file datasources (default: true)"),
+                        "includeDerived", prop("boolean", "Include materialized derived snapshots (default: true)"),
+                        "includeMigrations", prop("boolean", "Include Liquibase migration archives (default: true)"),
+                        "includeUiState", prop("boolean", "Include ui-state.json (default: false)"),
+                        "includeSecrets", prop("boolean", "Include unredacted credentials (default: false)")
+                ), List.of()),
+                writeHints(false),
+                this::handleBackupDatasheet));
+
+        registrar.accept(new ToolSpec(
+                "restore_datasheet",
+                "Restore Datasheet Backup",
+                "Restore a .dsbackup.zip archive located inside '<dataDir>/' (e.g. 'exports/default.dsbackup.zip') into this Cell.",
+                schema(Map.of(
+                        "backupPath", prop("string", "Relative path inside '<dataDir>/' pointing to the .dsbackup.zip archive"),
+                        "targetDatasheetId", prop("string", "Optional destination datasheet ID override"),
+                        "overwrite", prop("boolean", "Overwrite existing datasheet if ID already exists (default: false)"),
+                        "activate", prop("boolean", "Switch to the restored datasheet immediately (default: false)"),
+                        "restoreDatabases", prop("boolean", "Restore database files/snapshots (default: true)"),
+                        "externalDbStrategy", prop("string", "CONVERT_TO_SQLITE (default), RESTORE_TO_TARGET, or SKIP_DATA"),
+                        "preserveExistingSecrets", prop("boolean", "Preserve local secrets when overwriting with a redacted backup (default: true)"),
+                        "rewriteCellReferences", prop("boolean", "Rewrite self-cell ds:// URIs to this Cell (default: true)"),
+                        "verifyChecksums", prop("boolean", "Verify SHA-256 entry checksums before restoring (default: true)")
+                ), List.of("backupPath")),
+                writeHints(true),
+                this::handleRestoreDatasheet));
+
+        registrar.accept(new ToolSpec(
+                "transfer_datasheet",
+                "Copy or Migrate Datasheet Between Cells",
+                "Push or pull a whole Datasheet (including databases, code, and definitions) between this Cell and another Cell.",
+                schema(Map.ofEntries(
+                        Map.entry("direction", prop("string", "PUSH (default) or PULL")),
+                        Map.entry("mode", prop("string", "COPY (default) or MIGRATE")),
+                        Map.entry("datasheetId", prop("string", "Source datasheet ID (defaults to 'active')")),
+                        Map.entry("remoteCellUrl", prop("string", "Target (for PUSH) or source (for PULL) Cell base URL")),
+                        Map.entry("peerCellId", prop("string", "Registered peer Cell ID (alternative to remoteCellUrl)")),
+                        Map.entry("bearerToken", prop("string", "Optional Bearer JWT or API token for the remote Cell")),
+                        Map.entry("targetDatasheetId", prop("string", "Optional destination datasheet ID override")),
+                        Map.entry("deleteSource", prop("boolean", "Delete source datasheet after verified MIGRATE (default: true for MIGRATE)")),
+                        Map.entry("overwrite", prop("boolean", "Overwrite destination if ID exists (default: false)")),
+                        Map.entry("activate", prop("boolean", "Activate destination datasheet after transfer (default: false)")),
+                        Map.entry("includeSecrets", prop("boolean", "Include unredacted credentials (default: false)")),
+                        Map.entry("externalDbStrategy", prop("string", "CONVERT_TO_SQLITE (default), RESTORE_TO_TARGET, or SKIP_DATA")),
+                        Map.entry("rewriteCellReferences", prop("boolean", "Rewrite self-cell ds:// URIs (default: true)"))
+                ), List.of()),
+                writeHints(true),
+                this::handleTransferDatasheet));
     }
 
     private Map<String, Object> handleListDatasheets(JsonNode args) {
@@ -499,6 +562,141 @@ public class DatasheetAndCellTools implements McpToolModule {
             }).toList();
             out.put("forms", formSummaries);
         }
+        return out;
+    }
+
+    private Map<String, Object> handleBackupDatasheet(JsonNode args) throws Exception {
+        ctx.requireAdmin();
+        DatasheetBackupService svc = ctx.getDatasheetBackupService();
+        if (svc == null) {
+            throw new IllegalStateException("DatasheetBackupService unavailable");
+        }
+        String id = optText(args, "id");
+        String resolvedId = (id == null || "active".equalsIgnoreCase(id))
+                ? ctx.getDatasheetManager().getActiveId()
+                : id;
+        String requestedOut = optText(args, "outputPath");
+        String relOut = requestedOut != null
+                ? requestedOut
+                : DatasheetBackupService.buildBackupFileName(resolvedId, true);
+        BackupOptions opts = new BackupOptions(
+                !args.has("includeDatabases") || args.path("includeDatabases").asBoolean(true),
+                !args.has("includeExternalDatabases") || args.path("includeExternalDatabases").asBoolean(true),
+                !args.has("includeExternalFiles") || args.path("includeExternalFiles").asBoolean(true),
+                !args.has("includeDerived") || args.path("includeDerived").asBoolean(true),
+                !args.has("includeMigrations") || args.path("includeMigrations").asBoolean(true),
+                args.path("includeUiState").asBoolean(false),
+                args.path("includeSecrets").asBoolean(false),
+                true,
+                true);
+        Path tempZip = Files.createTempFile("ds-mcp-backup-", DatasheetBackupService.BACKUP_EXTENSION);
+        try {
+            DatasheetBackupService.BackupResult res = svc.createBackupToFile(resolvedId, tempZip, opts);
+            byte[] bytes = Files.readAllBytes(tempZip);
+            Path written = McpArgs.safeWriteExportFile(ctx.getConfig().dataDir(), relOut, bytes);
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("status", "backed_up");
+            out.put("datasheetId", res.manifest().datasheetId());
+            out.put("outputPath", written.toString());
+            out.put("fileName", written.getFileName().toString());
+            out.put("sizeBytes", res.sizeBytes());
+            out.put("sha256", res.sha256());
+            out.put("secretsRedacted", res.manifest().secretsRedacted());
+            out.put("databases", res.manifest().databases());
+            out.put("warnings", res.manifest().warnings());
+            return out;
+        } finally {
+            Files.deleteIfExists(tempZip);
+        }
+    }
+
+    private Map<String, Object> handleRestoreDatasheet(JsonNode args) throws Exception {
+        ctx.requireAdmin();
+        DatasheetBackupService svc = ctx.getDatasheetBackupService();
+        if (svc == null) {
+            throw new IllegalStateException("DatasheetBackupService unavailable");
+        }
+        String backupPath = requireText(args, "backupPath");
+        byte[] bytes = McpArgs.safeReadConfinedFile(
+                ctx.getConfig().dataDir(), backupPath, DatasheetBackupService.maxBackupBytes());
+        Path tempZip = Files.createTempFile("ds-mcp-restore-", DatasheetBackupService.BACKUP_EXTENSION);
+        try {
+            Files.write(tempZip, bytes);
+            RestoreOptions opts = new RestoreOptions(
+                    optText(args, "targetDatasheetId"),
+                    null,
+                    args.path("overwrite").asBoolean(false),
+                    args.path("activate").asBoolean(false),
+                    !args.has("restoreDatabases") || args.path("restoreDatabases").asBoolean(true),
+                    optText(args, "externalDbStrategy"),
+                    Map.of(),
+                    !args.has("preserveExistingSecrets") || args.path("preserveExistingSecrets").asBoolean(true),
+                    true,
+                    !args.has("rewriteCellReferences") || args.path("rewriteCellReferences").asBoolean(true),
+                    !args.has("verifyChecksums") || args.path("verifyChecksums").asBoolean(true));
+            DatasheetBackupService.RestoreResult res = svc.restoreBackupFile(tempZip, opts);
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("status", res.status());
+            out.put("datasheetId", res.datasheetId());
+            out.put("datasheetName", res.datasheetName());
+            out.put("overwritten", res.overwritten());
+            out.put("activated", res.activated());
+            out.put("dataDir", res.dataDir());
+            out.put("databaseResults", res.databaseResults());
+            out.put("externalFilesRestored", res.externalFilesRestored());
+            out.put("warnings", res.warnings());
+            return out;
+        } finally {
+            Files.deleteIfExists(tempZip);
+        }
+    }
+
+    private Map<String, Object> handleTransferDatasheet(JsonNode args) throws Exception {
+        ctx.requireAdmin();
+        DatasheetBackupService svc = ctx.getDatasheetBackupService();
+        if (svc == null) {
+            throw new IllegalStateException("DatasheetBackupService unavailable");
+        }
+        String direction = optText(args, "direction");
+        boolean isPull = "PULL".equalsIgnoreCase(direction);
+        String dsId = optText(args, "datasheetId");
+        String remoteUrl = optText(args, "remoteCellUrl");
+        String peerCellId = optText(args, "peerCellId");
+        String token = optText(args, "bearerToken");
+        String mode = optText(args, "mode");
+        String targetId = optText(args, "targetDatasheetId");
+        Boolean deleteSource = args.has("deleteSource") ? args.path("deleteSource").asBoolean() : null;
+        Boolean overwrite = args.has("overwrite") ? args.path("overwrite").asBoolean() : null;
+        Boolean activate = args.has("activate") ? args.path("activate").asBoolean() : null;
+        Boolean includeSecrets = args.has("includeSecrets") ? args.path("includeSecrets").asBoolean() : null;
+        String extStrategy = optText(args, "externalDbStrategy");
+        Boolean rewriteRefs = args.has("rewriteCellReferences") ? args.path("rewriteCellReferences").asBoolean() : null;
+
+        DatasheetBackupService.TransferResult res;
+        if (isPull) {
+            res = svc.pullFromRemoteCell(new DatasheetBackupService.PullRequest(
+                    remoteUrl, peerCellId, dsId, token, targetId, mode, deleteSource,
+                    overwrite, activate, includeSecrets, true, true, true,
+                    extStrategy, rewriteRefs, Map.of()));
+        } else {
+            res = svc.transferToRemoteCell(dsId, new DatasheetBackupService.TransferRequest(
+                    remoteUrl, peerCellId, token, targetId, mode, deleteSource, null,
+                    overwrite, activate, includeSecrets, true, true, true,
+                    extStrategy, rewriteRefs, Map.of()));
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("status", res.status());
+        out.put("direction", res.direction());
+        out.put("mode", res.mode());
+        out.put("sourceCellId", res.sourceCellId());
+        out.put("sourceDatasheetId", res.sourceDatasheetId());
+        out.put("targetCellUrl", res.targetCellUrl());
+        out.put("targetDatasheetId", res.targetDatasheetId());
+        out.put("sourceDeleted", res.sourceDeleted());
+        out.put("switchedSourceActiveTo", res.switchedSourceActiveTo());
+        out.put("sha256", res.sha256());
+        out.put("archiveSizeBytes", res.archiveSizeBytes());
+        out.put("warnings", res.warnings());
         return out;
     }
 }

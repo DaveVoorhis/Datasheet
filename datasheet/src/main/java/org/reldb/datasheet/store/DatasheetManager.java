@@ -13,6 +13,7 @@ import org.reldb.datasheet.app.ApplicationService;
 import org.reldb.datasheet.catalog.DatasourceCatalog;
 import org.reldb.datasheet.catalog.DatasourceConfig;
 import org.reldb.datasheet.catalog.JdbcDataService;
+import org.reldb.datasheet.catalog.SqlSessionManager;
 import org.reldb.datasheet.code.CodeWorkspaceManager;
 import org.reldb.datasheet.config.CellConfig;
 import org.reldb.datasheet.derived.DerivedDataService;
@@ -136,6 +137,8 @@ public class DatasheetManager {
     private volatile UpdateService updateService;
     @Setter
     private volatile CodeWorkspaceManager codeWorkspaceManager;
+    @Setter
+    private volatile SqlSessionManager sqlSessionManager;
 
     @Getter
     private volatile String activeId = DEFAULT_DATASHEET_ID;
@@ -818,7 +821,123 @@ public class DatasheetManager {
         }
     }
 
+    public synchronized boolean exists(String id) {
+        return datasheetExists(validateId(id));
+    }
+
+    public synchronized List<String> listDatasheetIds() {
+        return discoverDatasheetIds();
+    }
+
+    public synchronized DatasheetManifest readStoredManifest(String id) {
+        String cleanId = validateId(id);
+        return cleanId.equals(activeId)
+                ? persistActive()
+                : readManifestFile(cleanId);
+    }
+
+    public synchronized DatasheetManifest installRestoredDatasheet(
+            Path stagingDir,
+            DatasheetManifest finalManifest,
+            Path customDataDir,
+            boolean overwrite,
+            boolean activate) {
+        if (stagingDir == null || !Files.isDirectory(stagingDir)) {
+            throw new IllegalArgumentException("Staging directory does not exist: " + stagingDir);
+        }
+        if (finalManifest == null) {
+            throw new IllegalArgumentException("Final datasheet manifest must not be null");
+        }
+        String cleanId = validateId(finalManifest.id());
+        boolean exists = datasheetExists(cleanId);
+        if (exists && !overwrite) {
+            throw new IllegalStateException("Datasheet already exists: " + cleanId);
+        }
+        validateManifestGitRepoPaths(finalManifest);
+
+        Path targetDir = (customDataDir != null)
+                ? resolveTargetCreateDir(cleanId, customDataDir)
+                : dataDirFor(cleanId);
+        Path defaultDir = defaultDataDirFor(cleanId);
+        boolean replacingActive = cleanId.equals(activeId);
+        DatasheetManifest previousActiveManifest = replacingActive ? persistActive() : null;
+        if (replacingActive) {
+            clearRuntimeRegistries();
+        } else {
+            persistActive();
+        }
+
+        Path parent = targetDir.getParent() != null ? targetDir.getParent() : datasheetsRoot();
+        String suffix = java.util.UUID.randomUUID().toString().substring(0, 8);
+        Path tempCopy = parent.resolve("." + cleanId + ".restore-staging-" + suffix);
+        Path backupDir = parent.resolve("." + cleanId + ".restore-backup-" + suffix);
+        DatasheetManifest normalized = finalManifest.toBuilder()
+                .id(cleanId)
+                .updatedAt(Instant.now().toString())
+                .build();
+        try {
+            Files.createDirectories(parent);
+            FileTreeSupport.copyDirectoryRecursively(stagingDir, tempCopy);
+            writeManifestFile(normalized, tempCopy);
+            boolean hadExisting = Files.exists(targetDir);
+            if (hadExisting && overwrite) {
+                FileTreeSupport.moveAtomically(targetDir, backupDir);
+            }
+            try {
+                FileTreeSupport.moveAtomically(tempCopy, targetDir);
+                FileTreeSupport.deleteDirectoryQuietly(backupDir);
+            } catch (IOException moveErr) {
+                if (hadExisting && Files.exists(backupDir) && !Files.exists(targetDir)) {
+                    try {
+                        FileTreeSupport.moveAtomically(backupDir, targetDir);
+                    } catch (IOException suppressed) {
+                        moveErr.addSuppressed(suppressed);
+                    }
+                }
+                if (replacingActive && previousActiveManifest != null) {
+                    try {
+                        hydrateManifest(previousActiveManifest);
+                    } catch (Exception suppressed) {
+                        moveErr.addSuppressed(suppressed);
+                    }
+                }
+                throw moveErr;
+            }
+        } catch (IOException e) {
+            FileTreeSupport.deleteDirectoryQuietly(tempCopy);
+            if (replacingActive && previousActiveManifest != null && Files.exists(targetDir)) {
+                try {
+                    hydrateManifest(previousActiveManifest);
+                } catch (Exception ignored) {
+                }
+            }
+            throw new IllegalStateException("Failed installing restored datasheet '" + cleanId + "': " + e.getMessage(), e);
+        }
+
+        if (!targetDir.equals(defaultDir)) {
+            registerCustomDataDir(cleanId, targetDir);
+        } else if (customDataDir == null) {
+            unregisterCustomDataDir(cleanId);
+        }
+
+        if (replacingActive) {
+            hydrateManifest(normalized);
+            writeActiveIdPointer(cleanId);
+            return normalized;
+        }
+        if (activate) {
+            return switchDatasheet(cleanId);
+        }
+        return normalized;
+    }
+
     private void clearRuntimeRegistries() {
+        if (sqlSessionManager != null) {
+            sqlSessionManager.closeAll();
+        }
+        if (codeWorkspaceManager != null) {
+            codeWorkspaceManager.deactivateWorkspace();
+        }
         derivedDataService.clearMaterializedPools();
         derivedCatalog.clear();
         if (updateCatalog != null) {
@@ -887,6 +1006,9 @@ public class DatasheetManager {
         applyDatasheetPaths(dsDir);
 
         for (CellRegistry.PeerCell peer : manifest.peers()) {
+            if (peer == null || config.cellId().equals(peer.cellId())) {
+                continue;
+            }
             try {
                 cellRegistry.register(peer.cellId(), peer.baseUrl());
             } catch (Exception e) {

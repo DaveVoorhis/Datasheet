@@ -1,0 +1,949 @@
+package org.reldb.datasheet.backup;
+
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.core.JsonGenerator;
+import com.fasterxml.jackson.databind.JsonNode;
+import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.api.JsonSupport;
+import org.reldb.datasheet.catalog.DatasourceCatalog;
+import org.reldb.datasheet.catalog.DatasourceConfig;
+import org.reldb.datasheet.catalog.SchemaIntrospector;
+import org.reldb.datasheet.migrator.DbmsDialect;
+import org.reldb.datasheet.migrator.DbmsDialect.ColumnBlueprint;
+import org.reldb.datasheet.migrator.DbmsDialect.IndexBlueprint;
+import org.reldb.datasheet.migrator.DbmsDialect.TableBlueprint;
+import org.reldb.datasheet.sdk.ColumnMetadata;
+import org.reldb.datasheet.sdk.DatasheetType;
+import org.reldb.datasheet.sdk.ForeignKeyMetadata;
+import org.reldb.datasheet.sdk.TableMetadata;
+import org.reldb.datasheet.type.DatasheetTypeService;
+
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DatabaseMetaData;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.UUID;
+
+/**
+ * Exports and restores external JDBC databases (H2, PostgreSQL, MySQL, MariaDB, SQL Server,
+ * Oracle, Sybase, etc.) in a portable, FK-ordered schema + typed NDJSON snapshot format.
+ */
+@Slf4j
+public final class ExternalDatabaseSnapshot {
+
+    private static final int RESTORE_BATCH_SIZE = 500;
+    private static final String BINARY_MARKER = "$dsType";
+    private static final String BINARY_TYPE = "BINARY";
+
+    @FunctionalInterface
+    public interface IOConsumer<T> {
+        void accept(T value) throws IOException;
+    }
+
+    @FunctionalInterface
+    public interface ZipEntryWriter {
+        void writeEntry(String entryPath, IOConsumer<OutputStream> writer) throws IOException;
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record ExternalDatabaseMeta(
+            @JsonProperty("datasourceId") String datasourceId,
+            @JsonProperty("dialect") String dialect,
+            @JsonProperty("databaseProduct") String databaseProduct,
+            @JsonProperty("exportedAt") String exportedAt,
+            @JsonProperty("tables") List<TableSnapshotMeta> tables) {
+
+        @JsonCreator
+        public ExternalDatabaseMeta {
+            tables = tables == null ? List.of() : List.copyOf(tables);
+        }
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record TableSnapshotMeta(
+            @JsonProperty("tableName") String tableName,
+            @JsonProperty("dataFile") String dataFile,
+            @JsonProperty("rowCount") long rowCount,
+            @JsonProperty("primaryKeyColumns") List<String> primaryKeyColumns,
+            @JsonProperty("columns") List<ColumnSnapshotMeta> columns,
+            @JsonProperty("foreignKeys") List<ForeignKeyMetadata> foreignKeys,
+            @JsonProperty("indexes") List<IndexSnapshotMeta> indexes) {
+
+        @JsonCreator
+        public TableSnapshotMeta {
+            primaryKeyColumns = primaryKeyColumns == null ? List.of() : List.copyOf(primaryKeyColumns);
+            columns = columns == null ? List.of() : List.copyOf(columns);
+            foreignKeys = foreignKeys == null ? List.of() : List.copyOf(foreignKeys);
+            indexes = indexes == null ? List.of() : List.copyOf(indexes);
+        }
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record ColumnSnapshotMeta(
+            @JsonProperty("name") String name,
+            @JsonProperty("datasheetType") String datasheetType,
+            @JsonProperty("nativeType") String nativeType,
+            @JsonProperty("customType") String customType,
+            @JsonProperty("primaryKey") boolean primaryKey,
+            @JsonProperty("autoIncrement") boolean autoIncrement,
+            @JsonProperty("autoGeneratedUuid") boolean autoGeneratedUuid,
+            @JsonProperty("nullable") boolean nullable,
+            @JsonProperty("maxLength") Integer maxLength,
+            @JsonProperty("precision") Integer precision,
+            @JsonProperty("scale") Integer scale,
+            @JsonProperty("defaultValue") String defaultValue) {
+
+        @JsonCreator
+        public ColumnSnapshotMeta {
+        }
+
+        ColumnBlueprint toBlueprint() {
+            DatasheetType dt = DatasheetType.STRING;
+            if (datasheetType != null && !datasheetType.isBlank()) {
+                try {
+                    dt = DatasheetType.valueOf(datasheetType.trim().toUpperCase(Locale.ROOT));
+                } catch (IllegalArgumentException ignored) {
+                    // Retain default DatasheetType.STRING
+                }
+            }
+            return new ColumnBlueprint(
+                    name, dt, nativeType, customType, primaryKey, autoIncrement, autoGeneratedUuid,
+                    nullable, maxLength, precision, scale, defaultValue);
+        }
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record IndexSnapshotMeta(
+            @JsonProperty("name") String name,
+            @JsonProperty("columns") List<String> columns,
+            @JsonProperty("unique") boolean unique) {
+
+        @JsonCreator
+        public IndexSnapshotMeta {
+            columns = columns == null ? List.of() : List.copyOf(columns);
+        }
+
+        IndexBlueprint toBlueprint() {
+            return new IndexBlueprint(name, name, columns, unique);
+        }
+    }
+
+    public record DatabaseRestoreResult(
+            String datasourceId,
+            String targetDialect,
+            int tablesRestored,
+            long rowsRestored,
+            int foreignKeysCreated,
+            int indexesCreated,
+            List<String> warnings) {
+    }
+
+    private ExternalDatabaseSnapshot() {
+    }
+
+    public static BackupManifest.DatabaseEntry exportExternalDatabase(
+            DatasourceConfig cfg,
+            DatasourceCatalog activeCatalog,
+            SchemaIntrospector activeIntrospector,
+            ZipEntryWriter entryWriter,
+            List<String> warnings) throws Exception {
+        String dsId = cfg.id();
+        String safeDsId = sanitizeSlug(dsId);
+        String basePath = "databases/external/" + safeDsId;
+
+        boolean useActive = activeCatalog != null && activeIntrospector != null && activeCatalog.exists(dsId);
+        if (useActive) {
+            return exportWithCatalog(dsId, basePath, activeCatalog, activeIntrospector, entryWriter, warnings);
+        }
+        try (DatasourceCatalog tempCat = new DatasourceCatalog()) {
+            tempCat.register(cfg);
+            SchemaIntrospector tempIntro = new SchemaIntrospector(tempCat, null);
+            return exportWithCatalog(dsId, basePath, tempCat, tempIntro, entryWriter, warnings);
+        }
+    }
+
+    private static BackupManifest.DatabaseEntry exportWithCatalog(
+            String dsId,
+            String basePath,
+            DatasourceCatalog cat,
+            SchemaIntrospector intro,
+            ZipEntryWriter entryWriter,
+            List<String> warnings) throws Exception {
+        DatasourceConfig cfg = cat.getConfig(dsId);
+        String product = cat.getDatabaseProduct(dsId);
+        DbmsDialect srcDialect = DbmsDialect.detect(product, cfg.jdbcUrl());
+
+        List<String> tableNames = intro.listTables(dsId);
+        List<TableBlueprint> baseBlueprints = new ArrayList<>();
+        List<String> skippedViews = new ArrayList<>();
+        for (String tbl : tableNames) {
+            TableMetadata meta = intro.inspectTable(dsId, tbl);
+            if ("VIEW".equalsIgnoreCase(meta.tableType())) {
+                skippedViews.add(meta.tableName());
+            } else {
+                baseBlueprints.add(buildBlueprint(cat, dsId, srcDialect, meta));
+            }
+        }
+        if (!skippedViews.isEmpty()) {
+            warnings.add("Database '" + dsId + "': skipped " + skippedViews.size()
+                    + " SQL view(s) during snapshot: " + String.join(", ", skippedViews));
+        }
+
+        List<TableBlueprint> ordered = topologicalSort(baseBlueprints, warnings);
+        List<TableSnapshotMeta> tableMetas = new ArrayList<>(ordered.size());
+        long totalRows = 0L;
+
+        for (int i = 0; i < ordered.size(); i++) {
+            TableBlueprint bp = ordered.get(i);
+            String dataFileName = String.format(Locale.ROOT, "tables/%03d_%s.ndjson", i + 1, sanitizeSlug(bp.sourceTable()));
+            String entryPath = basePath + "/" + dataFileName;
+
+            long[] countHolder = new long[]{0L};
+            entryWriter.writeEntry(entryPath, out -> {
+                try {
+                    countHolder[0] = streamTableRowsAsNdjson(cat, dsId, srcDialect, bp, out);
+                } catch (SQLException e) {
+                    throw new IOException("Failed exporting table '" + bp.sourceTable()
+                            + "' from datasource '" + dsId + "': " + e.getMessage(), e);
+                }
+            });
+            totalRows += countHolder[0];
+
+            List<ColumnSnapshotMeta> cols = bp.columns().stream()
+                    .map(c -> new ColumnSnapshotMeta(
+                            c.name(),
+                            c.datasheetType() == null ? DatasheetType.STRING.name() : c.datasheetType().name(),
+                            c.nativeType(),
+                            c.customType(),
+                            c.primaryKey(),
+                            c.autoIncrement(),
+                            c.autoGeneratedUuid(),
+                            c.nullable(),
+                            c.maxLength(),
+                            c.precision(),
+                            c.scale(),
+                            c.defaultValue()))
+                    .toList();
+            List<IndexSnapshotMeta> idxs = bp.indexes() == null ? List.of()
+                    : bp.indexes().stream()
+                            .map(idx -> new IndexSnapshotMeta(idx.targetName(), idx.columns(), idx.unique()))
+                            .toList();
+            tableMetas.add(new TableSnapshotMeta(
+                    bp.sourceTable(),
+                    dataFileName,
+                    countHolder[0],
+                    bp.primaryKeyColumns(),
+                    cols,
+                    bp.foreignKeys(),
+                    idxs));
+        }
+
+        ExternalDatabaseMeta dbMeta = new ExternalDatabaseMeta(
+                dsId,
+                srcDialect.name(),
+                product,
+                Instant.now().toString(),
+                tableMetas);
+        byte[] metaBytes = JsonSupport.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsBytes(dbMeta);
+        entryWriter.writeEntry(basePath + "/database.json", out -> out.write(metaBytes));
+
+        return new BackupManifest.DatabaseEntry(
+                dsId,
+                "EXTERNAL_JDBC",
+                srcDialect.name(),
+                basePath,
+                tableMetas.size(),
+                totalRows,
+                "CAPTURED",
+                skippedViews.isEmpty() ? null : ("Skipped " + skippedViews.size() + " view(s)"));
+    }
+
+    public static DatabaseRestoreResult restoreExternalDatabase(
+            Path snapshotDir,
+            DatasourceConfig targetCfg,
+            boolean replaceExistingTables,
+            DatasheetTypeService typeService) throws Exception {
+        Path metaFile = snapshotDir.resolve("database.json");
+        if (!Files.isRegularFile(metaFile)) {
+            throw new IllegalArgumentException("External database snapshot is missing database.json: " + snapshotDir);
+        }
+        ExternalDatabaseMeta meta = JsonSupport.MAPPER.readValue(metaFile.toFile(), ExternalDatabaseMeta.class);
+        DbmsDialect srcDialect = parseDialect(meta.dialect());
+        List<String> warnings = new ArrayList<>();
+
+        // Prepare parent directory for SQLite targets
+        if (targetCfg.jdbcUrl() != null && targetCfg.jdbcUrl().startsWith("jdbc:sqlite:")) {
+            DatasourceCatalog.resolveSqliteFilePath(targetCfg.jdbcUrl(), null).ifPresent(p -> {
+                if (p.getParent() != null) {
+                    try {
+                        Files.createDirectories(p.getParent());
+                    } catch (IOException ignored) {
+                    }
+                }
+            });
+        }
+
+        try (DatasourceCatalog tgtCat = new DatasourceCatalog()) {
+            tgtCat.register(targetCfg);
+            SchemaIntrospector tgtIntro = new SchemaIntrospector(tgtCat, null);
+            String tgtProduct = tgtCat.getDatabaseProduct(targetCfg.id());
+            DbmsDialect tgtDialect = DbmsDialect.detect(tgtProduct, targetCfg.jdbcUrl());
+
+            List<TableSnapshotMeta> tables = meta.tables();
+            List<TableBlueprint> blueprints = new ArrayList<>(tables.size());
+            Set<String> snapshotTableLower = new HashSet<>();
+            for (TableSnapshotMeta t : tables) {
+                snapshotTableLower.add(t.tableName().toLowerCase(Locale.ROOT));
+                List<ColumnBlueprint> cols = t.columns().stream().map(ColumnSnapshotMeta::toBlueprint).toList();
+                List<IndexBlueprint> idxs = t.indexes().stream().map(IndexSnapshotMeta::toBlueprint).toList();
+                blueprints.add(new TableBlueprint(
+                        t.tableName(), t.tableName(), "TABLE",
+                        t.primaryKeyColumns(), cols, t.foreignKeys(), idxs));
+            }
+
+            // Determine existing target tables
+            Set<String> existingLower = new HashSet<>();
+            for (String existing : tgtIntro.discoverAllTables(targetCfg.id())) {
+                existingLower.add(existing.toLowerCase(Locale.ROOT));
+            }
+
+            // Drop existing matching tables in reverse order if replaceExistingTables
+            try (Connection conn = tgtCat.getConnection(targetCfg.id())) {
+                if (replaceExistingTables) {
+                    if (tgtDialect == DbmsDialect.SQLITE) {
+                        execQuietly(conn, "PRAGMA foreign_keys = OFF");
+                    }
+                    List<TableBlueprint> rev = new ArrayList<>(blueprints);
+                    Collections.reverse(rev);
+                    try (Statement st = conn.createStatement()) {
+                        for (TableBlueprint bp : rev) {
+                            if (existingLower.contains(bp.targetTable().toLowerCase(Locale.ROOT))) {
+                                st.execute(tgtDialect.buildDropTableDdl(bp.targetTable()));
+                            }
+                        }
+                    } finally {
+                        if (tgtDialect == DbmsDialect.SQLITE) {
+                            execQuietly(conn, "PRAGMA foreign_keys = ON");
+                        }
+                    }
+                } else {
+                    for (TableBlueprint bp : blueprints) {
+                        if (existingLower.contains(bp.targetTable().toLowerCase(Locale.ROOT))) {
+                            throw new IllegalStateException("Target table '" + bp.targetTable()
+                                    + "' already exists in '" + targetCfg.id() + "' (enable overwrite to replace)");
+                        }
+                    }
+                }
+
+                // 1. Create tables (inline FKs on SQLite, deferred FKs on other DBMSes)
+                boolean inlineFks = tgtDialect == DbmsDialect.SQLITE;
+                int fksCreated = 0;
+                try (Statement st = conn.createStatement()) {
+                    for (TableBlueprint bp : blueprints) {
+                        List<ForeignKeyMetadata> validFks = filterResolvableFks(
+                                bp, snapshotTableLower, existingLower, replaceExistingTables, warnings);
+                        TableBlueprint createBp = new TableBlueprint(
+                                bp.sourceTable(), bp.targetTable(), bp.tableType(),
+                                bp.primaryKeyColumns(), bp.columns(),
+                                inlineFks ? validFks : List.of(), bp.indexes());
+                        String ddl = tgtDialect.buildCreateTableDdl(createBp, inlineFks, srcDialect, typeService, warnings);
+                        st.execute(ddl);
+                        if (inlineFks) {
+                            fksCreated += validFks.size();
+                        }
+                    }
+                }
+
+                // 2. Load NDJSON rows in batches per table
+                long totalRowsRestored = 0L;
+                for (int i = 0; i < tables.size(); i++) {
+                    TableSnapshotMeta tm = tables.get(i);
+                    TableBlueprint bp = blueprints.get(i);
+                    Path dataPath = snapshotDir.resolve(tm.dataFile()).normalize();
+                    if (!dataPath.startsWith(snapshotDir.toAbsolutePath().normalize())) {
+                        throw new SecurityException("Unsafe snapshot data path: " + tm.dataFile());
+                    }
+                    if (!Files.isRegularFile(dataPath)) {
+                        throw new IllegalArgumentException("Snapshot data file missing: " + tm.dataFile());
+                    }
+                    long loaded = loadTableRowsFromNdjson(conn, tgtDialect, bp, dataPath);
+                    if (loaded != tm.rowCount()) {
+                        warnings.add("Row count mismatch restoring '" + tm.tableName()
+                                + "' in '" + targetCfg.id() + "': expected " + tm.rowCount() + ", loaded " + loaded);
+                    }
+                    totalRowsRestored += loaded;
+                }
+
+                // 3. Create secondary indexes
+                int indexesCreated = 0;
+                try (Statement st = conn.createStatement()) {
+                    for (TableBlueprint bp : blueprints) {
+                        if (bp.indexes() == null) {
+                            continue;
+                        }
+                        for (IndexBlueprint idx : bp.indexes()) {
+                            try {
+                                st.execute(tgtDialect.buildCreateIndexDdl(bp.targetTable(), idx));
+                                indexesCreated++;
+                            } catch (SQLException e) {
+                                warnings.add("Skipped index '" + idx.targetName() + "' on '"
+                                        + bp.targetTable() + "': " + e.getMessage());
+                            }
+                        }
+                    }
+                }
+
+                // 4. Add deferred foreign keys for non-SQLite targets
+                if (!inlineFks) {
+                    try (Statement st = conn.createStatement()) {
+                        for (TableBlueprint bp : blueprints) {
+                            List<ForeignKeyMetadata> validFks = filterResolvableFks(
+                                    bp, snapshotTableLower, existingLower, replaceExistingTables, null);
+                            for (ForeignKeyMetadata fk : validFks) {
+                                String ddl = tgtDialect.buildAddForeignKeyDdl(bp.targetTable(), fk, warnings);
+                                st.execute(ddl);
+                                fksCreated++;
+                            }
+                        }
+                    }
+                }
+
+                return new DatabaseRestoreResult(
+                        meta.datasourceId(),
+                        tgtDialect.name(),
+                        tables.size(),
+                        totalRowsRestored,
+                        fksCreated,
+                        indexesCreated,
+                        List.copyOf(warnings));
+            }
+        }
+    }
+
+    private static List<ForeignKeyMetadata> filterResolvableFks(
+            TableBlueprint bp,
+            Set<String> snapshotTableLower,
+            Set<String> existingLower,
+            boolean replaceExisting,
+            List<String> warnings) {
+        if (bp.foreignKeys() == null || bp.foreignKeys().isEmpty()) {
+            return List.of();
+        }
+        List<ForeignKeyMetadata> valid = new ArrayList<>();
+        for (ForeignKeyMetadata fk : bp.foreignKeys()) {
+            String refLower = fk.referencedTable() == null ? "" : fk.referencedTable().toLowerCase(Locale.ROOT);
+            boolean available = snapshotTableLower.contains(refLower) || (!replaceExisting && existingLower.contains(refLower));
+            if (available) {
+                valid.add(fk);
+            } else if (warnings != null) {
+                warnings.add("Skipped FK '" + fk.name() + "' on '" + bp.targetTable()
+                        + "': referenced table '" + fk.referencedTable() + "' is not present");
+            }
+        }
+        return valid;
+    }
+
+    private static long streamTableRowsAsNdjson(
+            DatasourceCatalog cat,
+            String dsId,
+            DbmsDialect srcDialect,
+            TableBlueprint bp,
+            OutputStream out) throws SQLException, IOException {
+        List<ColumnBlueprint> cols = bp.columns();
+        if (cols.isEmpty()) {
+            return 0L;
+        }
+        String selectSql = "SELECT "
+                + String.join(", ", cols.stream().map(c -> srcDialect.quoteIdentifier(c.name())).toList())
+                + " FROM " + srcDialect.quoteIdentifier(bp.sourceTable());
+        long count = 0L;
+        BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8));
+        try (Connection conn = cat.getConnection(dsId);
+             PreparedStatement ps = conn.prepareStatement(selectSql)) {
+            try {
+                ps.setFetchSize(RESTORE_BATCH_SIZE);
+            } catch (SQLException ignored) {
+                // Some drivers reject custom fetch sizes
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    try (JsonGenerator gen = JsonSupport.MAPPER.getFactory().createGenerator(writer)) {
+                        gen.disable(JsonGenerator.Feature.AUTO_CLOSE_TARGET);
+                        gen.writeStartArray();
+                        for (int i = 0; i < cols.size(); i++) {
+                            Object val = srcDialect.readSourceValue(rs, i + 1, cols.get(i));
+                            writeTypedJsonValue(gen, val, cols.get(i));
+                        }
+                        gen.writeEndArray();
+                    }
+                    writer.write('\n');
+                    count++;
+                }
+            }
+        }
+        writer.flush();
+        return count;
+    }
+
+    private static void writeTypedJsonValue(JsonGenerator gen, Object val, ColumnBlueprint col) throws IOException {
+        if (val == null) {
+            gen.writeNull();
+        } else if (val instanceof byte[] bytes) {
+            gen.writeStartObject();
+            gen.writeStringField(BINARY_MARKER, BINARY_TYPE);
+            gen.writeStringField("base64", Base64.getEncoder().encodeToString(bytes));
+            gen.writeEndObject();
+        } else if (val instanceof Boolean b) {
+            gen.writeBoolean(b);
+        } else if (val instanceof Integer n) {
+            gen.writeNumber(n);
+        } else if (val instanceof Long n) {
+            gen.writeNumber(n);
+        } else if (val instanceof Short n) {
+            gen.writeNumber(n.intValue());
+        } else if (val instanceof Byte n) {
+            gen.writeNumber(n.intValue());
+        } else if (val instanceof BigDecimal bd) {
+            gen.writeNumber(bd);
+        } else if (val instanceof Double d) {
+            if (Double.isFinite(d)) {
+                gen.writeNumber(d);
+            } else {
+                gen.writeString(d.toString());
+            }
+        } else if (val instanceof Float f) {
+            if (Float.isFinite(f)) {
+                gen.writeNumber(f);
+            } else {
+                gen.writeString(f.toString());
+            }
+        } else if (val instanceof java.sql.Date d) {
+            gen.writeString(d.toLocalDate().toString());
+        } else if (val instanceof LocalDate ld) {
+            gen.writeString(ld.toString());
+        } else if (val instanceof Timestamp ts) {
+            gen.writeString(ts.toInstant().toString());
+        } else if (val instanceof Instant inst) {
+            gen.writeString(inst.toString());
+        } else if (val instanceof OffsetDateTime odt) {
+            gen.writeString(odt.toInstant().toString());
+        } else if (val instanceof LocalDateTime ldt) {
+            gen.writeString(ldt.toString());
+        } else if (val instanceof UUID u) {
+            gen.writeString(u.toString());
+        } else if (col.datasheetType() == DatasheetType.BINARY) {
+            gen.writeStartObject();
+            gen.writeStringField(BINARY_MARKER, BINARY_TYPE);
+            gen.writeStringField("base64", Base64.getEncoder().encodeToString(
+                    String.valueOf(val).getBytes(StandardCharsets.UTF_8)));
+            gen.writeEndObject();
+        } else {
+            gen.writeString(String.valueOf(val));
+        }
+    }
+
+    private static long loadTableRowsFromNdjson(
+            Connection tgtConn,
+            DbmsDialect tgtDialect,
+            TableBlueprint bp,
+            Path dataPath) throws SQLException, IOException {
+        List<ColumnBlueprint> cols = bp.columns();
+        if (cols.isEmpty()) {
+            return 0L;
+        }
+        String insertSql = "INSERT INTO " + tgtDialect.quoteIdentifier(bp.targetTable())
+                + " (" + String.join(", ", cols.stream().map(c -> tgtDialect.quoteIdentifier(c.name())).toList()) + ")"
+                + " VALUES (" + String.join(", ", cols.stream().map(tgtDialect::insertPlaceholder).toList()) + ")";
+
+        int autoIncIdx = -1;
+        ColumnBlueprint autoIncCol = null;
+        for (int i = 0; i < cols.size(); i++) {
+            ColumnBlueprint c = cols.get(i);
+            if (c.primaryKey() && c.autoIncrement() && c.datasheetType() == DatasheetType.INTEGER) {
+                autoIncIdx = i;
+                autoIncCol = c;
+                break;
+            }
+        }
+
+        boolean prevAutoCommit = tgtConn.getAutoCommit();
+        boolean identityInsertEnabled = false;
+        long loaded = 0L;
+        long maxAutoIncId = 0L;
+
+        if (tgtDialect == DbmsDialect.SQLITE) {
+            execQuietly(tgtConn, "PRAGMA foreign_keys = OFF");
+        }
+        tgtConn.setAutoCommit(false);
+        try {
+            if (autoIncCol != null && tgtDialect.requiresIdentityInsertToggle()) {
+                try (Statement st = tgtConn.createStatement()) {
+                    st.execute(tgtDialect.buildSetIdentityInsert(bp.targetTable(), true));
+                    identityInsertEnabled = true;
+                }
+            }
+            try (BufferedReader reader = Files.newBufferedReader(dataPath, StandardCharsets.UTF_8);
+                 PreparedStatement ps = tgtConn.prepareStatement(insertSql)) {
+                int pending = 0;
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (line.isBlank()) {
+                        continue;
+                    }
+                    JsonNode arr = JsonSupport.MAPPER.readTree(line);
+                    for (int i = 0; i < cols.size(); i++) {
+                        JsonNode cell = i < arr.size() ? arr.get(i) : null;
+                        Object val = decodeJsonValue(cell);
+                        if (i == autoIncIdx && val instanceof Number n) {
+                            maxAutoIncId = Math.max(maxAutoIncId, n.longValue());
+                        }
+                        tgtDialect.bindTargetParameter(ps, i + 1, cols.get(i), val);
+                    }
+                    ps.addBatch();
+                    pending++;
+                    loaded++;
+                    if (pending >= RESTORE_BATCH_SIZE) {
+                        ps.executeBatch();
+                        pending = 0;
+                    }
+                }
+                if (pending > 0) {
+                    ps.executeBatch();
+                }
+            }
+            if (identityInsertEnabled) {
+                try (Statement st = tgtConn.createStatement()) {
+                    st.execute(tgtDialect.buildSetIdentityInsert(bp.targetTable(), false));
+                    identityInsertEnabled = false;
+                }
+            }
+            tgtConn.commit();
+        } catch (SQLException | IOException | RuntimeException e) {
+            try {
+                tgtConn.rollback();
+            } catch (SQLException suppressed) {
+                e.addSuppressed(suppressed);
+            }
+            throw e;
+        } finally {
+            if (identityInsertEnabled) {
+                execQuietly(tgtConn, tgtDialect.buildSetIdentityInsert(bp.targetTable(), false));
+            }
+            try {
+                tgtConn.setAutoCommit(prevAutoCommit);
+            } catch (SQLException ignored) {
+            }
+            if (tgtDialect == DbmsDialect.SQLITE) {
+                execQuietly(tgtConn, "PRAGMA foreign_keys = ON");
+            }
+        }
+
+        if (autoIncCol != null && maxAutoIncId > 0) {
+            try {
+                tgtDialect.resetIdentitySequence(tgtConn, bp.targetTable(), autoIncCol, maxAutoIncId);
+            } catch (SQLException e) {
+                log.debug("Could not reset identity sequence on '{}': {}", bp.targetTable(), e.getMessage());
+            }
+        }
+        return loaded;
+    }
+
+    private static Object decodeJsonValue(JsonNode node) {
+        if (node == null || node.isNull() || node.isMissingNode()) {
+            return null;
+        }
+        if (node.isObject() && BINARY_TYPE.equals(node.path(BINARY_MARKER).asText(null))) {
+            String b64 = node.path("base64").asText("");
+            return Base64.getDecoder().decode(b64);
+        }
+        if (node.isBoolean()) {
+            return node.booleanValue();
+        }
+        if (node.isIntegralNumber()) {
+            return node.longValue();
+        }
+        if (node.isFloatingPointNumber()) {
+            return node.decimalValue();
+        }
+        return node.asText();
+    }
+
+    private static TableBlueprint buildBlueprint(
+            DatasourceCatalog cat,
+            String dsId,
+            DbmsDialect srcDialect,
+            TableMetadata meta) throws SQLException {
+        Map<String, int[]> precScaleByColLower = new HashMap<>();
+        boolean sqliteSingleIntPk = false;
+        List<IndexBlueprint> indexes;
+
+        try (Connection conn = cat.getConnection(dsId)) {
+            DatabaseMetaData dbMeta = conn.getMetaData();
+            String catalogName = conn.getCatalog();
+            try (ResultSet rs = dbMeta.getColumns(catalogName, null, meta.tableName(), "%")) {
+                while (rs.next()) {
+                    String tbl = rs.getString("TABLE_NAME");
+                    if (tbl != null && !tbl.equalsIgnoreCase(meta.tableName())) {
+                        continue;
+                    }
+                    String colName = rs.getString("COLUMN_NAME");
+                    if (colName != null) {
+                        int size = rs.getInt("COLUMN_SIZE");
+                        int digits = rs.getInt("DECIMAL_DIGITS");
+                        boolean digitsNull = rs.wasNull();
+                        precScaleByColLower.put(colName.toLowerCase(Locale.ROOT),
+                                new int[]{size, digitsNull ? -1 : digits});
+                    }
+                }
+            } catch (SQLException ignored) {
+            }
+
+            if (srcDialect == DbmsDialect.SQLITE && meta.primaryKeyColumns().size() == 1) {
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT sql FROM sqlite_master WHERE type='table' AND lower(name)=lower(?)")) {
+                    ps.setString(1, meta.tableName());
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) {
+                            String rawSql = rs.getString(1);
+                            if (rawSql != null && rawSql.toUpperCase(Locale.ROOT).contains("AUTOINCREMENT")) {
+                                sqliteSingleIntPk = true;
+                            }
+                        }
+                    }
+                } catch (SQLException ignored) {
+                }
+            }
+
+            indexes = readSecondaryIndexes(dbMeta, catalogName, meta);
+        }
+
+        List<ColumnBlueprint> columns = new ArrayList<>(meta.columns().size());
+        for (ColumnMetadata col : meta.columns()) {
+            DatasheetType dt = col.datasheetType() == null ? DatasheetType.STRING : col.datasheetType();
+            int[] ps = precScaleByColLower.get(col.name().toLowerCase(Locale.ROOT));
+            Integer precision = (ps != null && ps[0] > 0) ? ps[0] : col.maxLength();
+            Integer scale = (ps != null && ps[1] >= 0) ? ps[1] : null;
+            boolean isAutoInc = col.primaryKey()
+                    && meta.primaryKeyColumns().size() == 1
+                    && dt == DatasheetType.INTEGER
+                    && (col.autoGenerated() || sqliteSingleIntPk);
+            boolean isAutoUuid = col.primaryKey() && dt == DatasheetType.UUID && col.autoGenerated();
+            columns.add(new ColumnBlueprint(
+                    col.name(), dt, col.nativeType(), col.customType(),
+                    col.primaryKey(), isAutoInc, isAutoUuid, col.nullable(),
+                    col.maxLength(), precision, scale, col.defaultValue()));
+        }
+
+        return new TableBlueprint(
+                meta.tableName(),
+                meta.tableName(),
+                meta.tableType() == null ? "TABLE" : meta.tableType(),
+                meta.primaryKeyColumns(),
+                columns,
+                meta.foreignKeys(),
+                indexes);
+    }
+
+    private static List<IndexBlueprint> readSecondaryIndexes(
+            DatabaseMetaData dbMeta,
+            String catalogName,
+            TableMetadata meta) {
+        Map<String, IndexAcc> byName = readIndexRows(dbMeta, catalogName, meta.tableName());
+        if (byName.isEmpty() && catalogName != null) {
+            byName = readIndexRows(dbMeta, null, meta.tableName());
+        }
+        Set<String> pkColsLower = new LinkedHashSet<>();
+        for (String pk : meta.primaryKeyColumns()) {
+            if (pk != null) {
+                pkColsLower.add(pk.toLowerCase(Locale.ROOT));
+            }
+        }
+        List<IndexBlueprint> out = new ArrayList<>();
+        Set<String> used = new HashSet<>();
+        for (IndexAcc acc : byName.values()) {
+            String lower = acc.name.toLowerCase(Locale.ROOT);
+            if (lower.startsWith("sqlite_autoindex_")) {
+                continue;
+            }
+            acc.entries.sort(Comparator.comparingInt(e -> e.pos));
+            List<String> cols = acc.entries.stream().map(e -> e.colName).toList();
+            if (cols.isEmpty()) {
+                continue;
+            }
+            Set<String> idxColsLower = new LinkedHashSet<>();
+            for (String c : cols) {
+                idxColsLower.add(c.toLowerCase(Locale.ROOT));
+            }
+            if (acc.unique && idxColsLower.equals(pkColsLower)) {
+                continue;
+            }
+            if (used.add(lower)) {
+                out.add(new IndexBlueprint(acc.name, acc.name, cols, acc.unique));
+            }
+        }
+        return out;
+    }
+
+    private static Map<String, IndexAcc> readIndexRows(DatabaseMetaData dbMeta, String catalogName, String tableName) {
+        Map<String, IndexAcc> byName = new LinkedHashMap<>();
+        try (ResultSet rs = dbMeta.getIndexInfo(catalogName, null, tableName, false, false)) {
+            while (rs.next()) {
+                if (rs.getShort("TYPE") == DatabaseMetaData.tableIndexStatistic) {
+                    continue;
+                }
+                String idxName = rs.getString("INDEX_NAME");
+                String colName = rs.getString("COLUMN_NAME");
+                if (idxName == null || idxName.isBlank() || colName == null || colName.isBlank()) {
+                    continue;
+                }
+                boolean unique = !rs.getBoolean("NON_UNIQUE");
+                int pos = rs.getShort("ORDINAL_POSITION");
+                IndexAcc acc = byName.computeIfAbsent(idxName.toLowerCase(Locale.ROOT), _ -> new IndexAcc(idxName, unique));
+                acc.entries.add(new IndexColEntry(pos, colName));
+            }
+        } catch (SQLException ignored) {
+            return Map.of();
+        }
+        return byName;
+    }
+
+    private static List<TableBlueprint> topologicalSort(List<TableBlueprint> tables, List<String> warnings) {
+        if (tables.size() <= 1) {
+            return new ArrayList<>(tables);
+        }
+        Map<String, TableBlueprint> byLower = new LinkedHashMap<>();
+        Map<String, Set<String>> depsByLower = new LinkedHashMap<>();
+        Map<String, Set<String>> dependentsByLower = new LinkedHashMap<>();
+        for (TableBlueprint bp : tables) {
+            String key = bp.sourceTable().toLowerCase(Locale.ROOT);
+            byLower.put(key, bp);
+            depsByLower.put(key, new TreeSet<>());
+            dependentsByLower.put(key, new TreeSet<>());
+        }
+        for (TableBlueprint bp : tables) {
+            String child = bp.sourceTable().toLowerCase(Locale.ROOT);
+            if (bp.foreignKeys() == null) {
+                continue;
+            }
+            for (ForeignKeyMetadata fk : bp.foreignKeys()) {
+                String parent = fk.referencedTable() == null ? "" : fk.referencedTable().toLowerCase(Locale.ROOT);
+                if (!parent.equals(child) && byLower.containsKey(parent)) {
+                    depsByLower.get(child).add(parent);
+                    dependentsByLower.get(parent).add(child);
+                }
+            }
+        }
+        Map<String, Integer> inDegree = new HashMap<>();
+        Deque<String> queue = new ArrayDeque<>();
+        for (String key : byLower.keySet()) {
+            int deg = depsByLower.get(key).size();
+            inDegree.put(key, deg);
+            if (deg == 0) {
+                queue.addLast(key);
+            }
+        }
+        List<TableBlueprint> ordered = new ArrayList<>(tables.size());
+        Set<String> emitted = new HashSet<>();
+        while (!queue.isEmpty()) {
+            String cur = queue.removeFirst();
+            if (!emitted.add(cur)) {
+                continue;
+            }
+            ordered.add(byLower.get(cur));
+            for (String child : dependentsByLower.get(cur)) {
+                int next = inDegree.merge(child, -1, Integer::sum);
+                if (next == 0) {
+                    queue.addLast(child);
+                }
+            }
+        }
+        if (ordered.size() < tables.size()) {
+            List<String> cycleNames = new ArrayList<>();
+            for (Map.Entry<String, TableBlueprint> e : byLower.entrySet()) {
+                if (emitted.add(e.getKey())) {
+                    ordered.add(e.getValue());
+                    cycleNames.add(e.getValue().sourceTable());
+                }
+            }
+            if (warnings != null) {
+                warnings.add("Circular foreign key dependency detected involving: " + String.join(", ", cycleNames));
+            }
+        }
+        return ordered;
+    }
+
+    private static DbmsDialect parseDialect(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return DbmsDialect.STANDARD;
+        }
+        try {
+            return DbmsDialect.valueOf(raw.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ignored) {
+            return DbmsDialect.STANDARD;
+        }
+    }
+
+    private static void execQuietly(Connection conn, String sql) {
+        try (Statement st = conn.createStatement()) {
+            st.execute(sql);
+        } catch (SQLException ignored) {
+        }
+    }
+
+    static String sanitizeSlug(String raw) {
+        String cleaned = raw == null ? "item" : raw.trim().replaceAll("[^A-Za-z0-9._-]+", "-").replaceAll("^-+|-+$", "");
+        return cleaned.isEmpty() ? "item" : cleaned;
+    }
+
+    private static final class IndexAcc {
+        final String name;
+        final boolean unique;
+        final List<IndexColEntry> entries = new ArrayList<>();
+
+        IndexAcc(String name, boolean unique) {
+            this.name = name;
+            this.unique = unique;
+        }
+    }
+
+    private record IndexColEntry(int pos, String colName) {
+    }
+}

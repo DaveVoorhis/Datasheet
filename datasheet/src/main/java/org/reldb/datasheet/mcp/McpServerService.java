@@ -8,6 +8,7 @@ import org.reldb.datasheet.server.EngineVersion;
 import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.app.ApplicationPackageService;
 import org.reldb.datasheet.app.ApplicationService;
+import org.reldb.datasheet.backup.DatasheetBackupService;
 import org.reldb.datasheet.catalog.DatasourceCatalog;
 import org.reldb.datasheet.catalog.JdbcDataService;
 import org.reldb.datasheet.catalog.SchemaIntrospector;
@@ -215,6 +216,10 @@ public class McpServerService {
 
     public void setApplicationPackageService(ApplicationPackageService applicationPackageService) {
         this.toolRegistry.setApplicationPackageService(applicationPackageService);
+    }
+
+    public void setDatasheetBackupService(DatasheetBackupService datasheetBackupService) {
+        this.toolRegistry.setDatasheetBackupService(datasheetBackupService);
     }
 
     public void setReportServices(

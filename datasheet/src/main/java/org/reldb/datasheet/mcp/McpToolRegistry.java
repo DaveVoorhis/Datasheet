@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.app.ApplicationPackageService;
 import org.reldb.datasheet.app.ApplicationService;
+import org.reldb.datasheet.backup.DatasheetBackupService;
 import org.reldb.datasheet.catalog.DatasourceCatalog;
 import org.reldb.datasheet.catalog.JdbcDataService;
 import org.reldb.datasheet.catalog.SchemaIntrospector;
@@ -168,6 +169,7 @@ public class McpToolRegistry {
     public void setSubformQueryService(SubformQueryService subformQueryService) { context.setSubformQueryService(subformQueryService); }
     public void setApplicationService(ApplicationService applicationService) { context.setApplicationService(applicationService); }
     public void setApplicationPackageService(ApplicationPackageService applicationPackageService) { context.setApplicationPackageService(applicationPackageService); }
+    public void setDatasheetBackupService(DatasheetBackupService datasheetBackupService) { context.setDatasheetBackupService(datasheetBackupService); }
     public void setReportService(ReportService reportService) { context.setReportService(reportService); }
     public void setReportExportService(ReportExportService reportExportService) { context.setReportExportService(reportExportService); }
     public void setReportCodeBehindService(ReportCodeBehindService reportCodeBehindService) { context.setReportCodeBehindService(reportCodeBehindService); }

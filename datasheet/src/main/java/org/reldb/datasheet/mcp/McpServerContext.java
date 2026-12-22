@@ -6,6 +6,7 @@ import lombok.Setter;
 import org.reldb.datasheet.app.ApplicationPackageService;
 import org.reldb.datasheet.app.ApplicationSchemas;
 import org.reldb.datasheet.app.ApplicationService;
+import org.reldb.datasheet.backup.DatasheetBackupService;
 import org.reldb.datasheet.catalog.DatasourceCatalog;
 import org.reldb.datasheet.catalog.JdbcDataService;
 import org.reldb.datasheet.catalog.SchemaIntrospector;
@@ -126,6 +127,7 @@ public class McpServerContext {
     @Setter private volatile SubformQueryService subformQueryService;
     @Setter private volatile ApplicationService applicationService;
     @Setter private volatile ApplicationPackageService applicationPackageService;
+    @Setter private volatile DatasheetBackupService datasheetBackupService;
     @Setter private volatile CodeWorkspaceManager codeWorkspaceManager;
     @Setter private volatile ReportService reportService;
     @Setter private volatile ReportExportService reportExportService;

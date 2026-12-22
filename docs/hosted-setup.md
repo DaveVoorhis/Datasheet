@@ -299,6 +299,17 @@ For coordinated multi-branch writes across local XA/JDBC databases and remote pe
 
 ---
 
+## Step 8 - Backups, Restore, and Cell-to-Cell Migration
+
+Every Datasheet can be exported as a single integrity-checked **`.dsbackup.zip`** archive containing `manifest.json`, online SQLite snapshots (`VACUUM INTO`), portable external JDBC database snapshots (schema + FK-ordered NDJSON), local and external file datasources, derived snapshots, Liquibase migrations, and the canonical `code/` Git repository, with per-entry SHA-256 checksums recorded in `backup.json`.
+
+- **From the UI:** Open **Manage** in the sidebar's **Datasheet** section and use the **Backup & Restore** or **Cell Migration / Copy** tabs.
+- **Automated / Scheduled Backups:** Use `scripts/datasheet-backup.sh` (Linux/macOS) or `scripts/datasheet-backup.ps1` (Windows) — included in `StandAloneServer` archives under `scripts/` — with `--all`, `--verify`, and `--retain <N>`. See `scripts/README.md` for `cron`, `systemd timer`, `launchd`, and Task Scheduler templates.
+- **Offline Backup & Restore:** Stop the server and pass `--offline --data-dir /var/lib/datasheet` to the scripts (or invoke `Datasheet` directly with `--backup-datasheet`, `--backup-all-datasheets`, `--inspect-backup`, or `--restore-datasheet`).
+- **Copy or Migrate Between Cells:** Use **Cell Migration / Copy** in the UI (Push or Pull, `COPY` or `MIGRATE`), `POST /api/v1/datasheets/:id/transfer`, `POST /api/v1/datasheets/pull`, or `scripts/datasheet-migrate.sh` / `.ps1` (including `--relay` when source and target Cells cannot reach each other directly).
+
+---
+
 ## Production Security Checklist
 
 1. **`DATASHEET_AUTH_ENABLED=true`** on every Cell reachable beyond localhost.

@@ -8,6 +8,16 @@ Three governing principles shape the design:
 2. **Unified Virtual Grid Layer:** Eleven `GridDataProvider` implementations unify relational SQL, Git repositories, external REST APIs, linked `ds://` feeds, programmatic plugins, CSV/TXT/Excel files, Views, Forms, Applications, Summary Reports, and `cell:system` registries behind one schema, cursor pagination, and mutation model.
 3. **Code, Routes & Version Control as First-Class Data:** Executable polyglot logic and hosted REST route manifests (`endpoints.json`) live in the workspace's canonical `code/` Git repository (`git:code`), with live hot-reload and immutable commit-pinned artifacts.
 
+## Documentation and Downloads
+
+For pre-built releases, step-by-step tutorials, and setup guides, see **[docs/index.md](docs/index.md)** (published at **[thedatasheet.org](https://thedatasheet.org)**):
+
+- **Download & Get Started:** [docs/getting-started.md](docs/getting-started.md) and [GitHub Releases (Latest)](https://github.com/DaveVoorhis/Datasheet/releases/latest)
+- **Build an Application:** [docs/building-applications.md](docs/building-applications.md)
+- **Local & Hosted Setup:** [docs/local-setup.md](docs/local-setup.md) and [docs/hosted-setup.md](docs/hosted-setup.md)
+- **Plugins, Logic & APIs:** [docs/cell-logic-and-apis.md](docs/cell-logic-and-apis.md)
+- **CLI, Config, URIs & Shortcuts:** [docs/reference.md](docs/reference.md)
+
 ## Quick Start
 
 ```bash
@@ -59,6 +69,7 @@ Datasheet/
 
 ### Module Guides
 
+- [docs/index.md](docs/index.md) — User documentation site ([thedatasheet.org](https://thedatasheet.org)) covering downloads, tutorials, and local/hosted setup guides.
 - [datasheet/README.md](datasheet/README.md) — Core Vert.x Cell Engine, packages, and web frontend.
 - [sdk/README.md](sdk/README.md) — Plugin contract library, `CellContext`, and SemVer helpers.
 - [worker/README.md](worker/README.md) — Isolated JVM worker (`ds-runtime-jvm`).

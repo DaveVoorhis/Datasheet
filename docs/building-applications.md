@@ -1,0 +1,233 @@
+[Home](index.md) · [Getting Started](getting-started.md) · **Building Applications** · [Local Setup](local-setup.md) · [Hosted Setup](hosted-setup.md) · [Cell Logic & APIs](cell-logic-and-apis.md) · [Reference](reference.md)
+
+# Tutorial: Building an Application
+
+In this tutorial, you will build a complete **Equipment Lending Tracker** (`equipment-tracker`) from an empty workspace — starting with relational tables, adding lookups and a View, designing a master-detail Form with a subform, creating a Summary Report, packaging everything into a versioned **Application**, and distributing it as a PWA, portable bundle, or native desktop/server installer.
+
+Make sure you have a running local Cell first (see [Getting Started and First Tour](getting-started.md)).
+
+---
+
+## Step 1 - Create a Fresh Datasheet Workspace
+
+Keeping each project in its own **Datasheet** workspace makes it easy to export, back up, or turn into a standalone app without mixing in the demo tables.
+
+1. In the **Datasheet** panel at the top of the left sidebar, click **+ New**.
+2. Create a blank workspace named **`equipment-lab`**.
+3. Confirm **`equipment-lab`** is selected in the workspace dropdown.
+
+Behind the scenes, The Datasheet creates `<dataDir>/datasheets/equipment-lab/` with its own `manifest.json`, `db/`, `files/`, `code/`, `derived/`, and `migrations/` directories.
+
+---
+
+## Step 2 - Create Your Database and Tables
+
+1. Under **Datasources → SQL Databases**, click **+ Connect**.
+2. Create a local SQLite database with datasource ID **`lending`** (SQLite is bundled out of the box, so no external server or driver is needed).
+3. Create the **`Equipment`** table:
+   - `id` — `INTEGER` (primary key)
+   - `asset_tag` — `STRING` (e.g., `EQ-101`)
+   - `name` — `STRING`
+   - `category` — `STRING`
+   - `condition` — `STRING`
+   - `available` — `BOOLEAN` (or `INTEGER` `1`/`0`)
+   - `daily_rate` — `DECIMAL`
+4. Create the **`Loans`** table with a foreign key pointing back to `Equipment`:
+   - `id` — `INTEGER` (primary key)
+   - `equipment_id` — `INTEGER` (foreign key referencing `Equipment.id`)
+   - `borrower_name` — `STRING`
+   - `borrower_email` — `STRING` (or assign the shareable custom type `EMAIL`)
+   - `checked_out_on` — `DATE`
+   - `due_on` — `DATE`
+   - `returned` — `BOOLEAN` (or `INTEGER` `1`/`0`)
+
+Whenever you add columns (**+ Add Column**) or modify tables (**Schema**), The Datasheet records the change through **Liquibase** migrations (`DATABASECHANGELOG`) and archives data before destructive drops. Click **ERD** on `lending` to verify the foreign-key link visually.
+
+Enter a few sample rows inline in `Equipment` and `Loans` using **+ Add Row** and click **Commit Changes**.
+
+---
+
+## Step 3 - Add Lookups, a View and Optional Updates
+
+### Attach Column Lookups
+
+- On `Equipment.condition`, attach a **`STATIC`** lookup with options `New`, `Good`, and `Needs Repair`.
+- Open `Loans` and notice that `equipment_id` automatically provides a **foreign-key dropdown** populated from `Equipment`.
+
+Lookups support `STATIC`, `TABLE`, and `CODE` sources (manual lookups take precedence over automatic foreign-key lookups) and are inherited automatically by Forms.
+
+### Create a View
+
+1. Under **Datasources → Views**, click **+ View**.
+2. Name the View **`checked-out-equipment`**.
+3. Define it using **SQL**, the visual **Relational Graph**, or **QBE** mode. For example, in SQL mode:
+
+```sql
+SELECT
+    l.id AS loan_id,
+    e.asset_tag,
+    e.name AS equipment_name,
+    e.category,
+    l.borrower_name,
+    l.borrower_email,
+    l.checked_out_on,
+    l.due_on
+FROM Loans l
+JOIN Equipment e ON e.id = l.equipment_id
+WHERE l.returned = 0
+ORDER BY l.due_on ASC
+```
+
+If you want users to filter dynamically at runtime, add a typed `:category` parameter (for example `AND e.category = :category`). You can then open the View via `ds://local-cell/views/checked-out-equipment?category=Audio` or bind a Form directly to the parameterized View.
+
+> **Tip — Reusable Updates:** When you need batch writes between datasources (for example, marking overdue items or syncing staged imports), click **+ Update** under **Datasources → Updates** to build a parameterized `INSERT`, `MERGE`, or `DELETE` operation. Always run **Dry-Run Preview** first to inspect proposed row changes before clicking **Run Update**.
+
+---
+
+## Step 4 - Design Grid-Based Forms
+
+Forms turn raw tables and Views into clean, structured screens laid out on a spreadsheet grid.
+
+### Generate and Customize the Parent Form
+
+1. Open `Equipment` in the grid.
+2. Click **Create Form** in the grid bar (or **+ Form** in the sidebar) to generate **`equipment-form`**.
+3. Click **Edit** in the toolbar to open the inline **Visual Form Designer**.
+
+The designer supports **23 widget types** (`LABEL`, `TEXT_INPUT`, `TEXT_AREA`, `NUMBER_INPUT`, `CHECKBOX`, `TOGGLE`, `SELECT`, `RADIO_GROUP`, `DATE_PICKER`, `DATETIME_PICKER`, `UUID_INPUT`, `JSON_EDITOR`, `FILE_INPUT`, `BUTTON`, `IMAGE`, `DIVIDER`, `CUSTOM`, `COMPUTED`, `LOOKUP`, `SLIDER`, `RATING`, `BADGE`, and `PROGRESS`), merged cells, and flexible row/column sizing (`FR`, `PX`, `PERCENT`, `AUTO`).
+
+Button widgets can trigger built-in actions without writing code: `SUBMIT`, `NEW`, `DUPLICATE`, `RESET`, `DELETE`, `REFRESH`, `PRINT`, `SET_FIELDS`, `CALL_ENDPOINT`, `RUN_UPDATE`, `OPEN_FORM`, `OPEN_URI`, or `CODE_BEHIND`.
+
+### Embed a Master-Detail Subform
+
+1. Open `Loans`, click **Create Form**, and save it as **`loans-subform`**.
+2. Return to **`equipment-form`**, click **Edit**, and embed **`loans-subform`** as a subform panel.
+3. Choose how child rows stay synchronized with the selected parent `Equipment` record:
+   - **`FOREIGN_KEY`** — follows the database FK (`Loans.equipment_id` → `Equipment.id`) automatically.
+   - **`FIELD_MAPPING`** — matches explicit parent/child columns when no FK is declared.
+   - **`PREDICATE`** — zero-eval filter expression using `$parent.<attr>` or `PARENT('attr')`, for example:
+
+```text
+equipment_id == $parent.id && returned == false
+```
+
+4. Click **Test Restriction** to verify the filtered child rows for a sample parent record.
+
+### Optional: Code-Behind and Endpoint-Calling Forms
+
+- **Form Code-Behind:** Click **`</> Code`** on any form to scaffold a Java, Python, or Node.js `FormCodeBehindPlugin` in the workspace `code/` repository. Supported lifecycle and interaction hooks include `FORM_OPEN`, `FORM_LOAD`, `RECORD_CURRENT`, `RECORD_NEW`, `FIELD_CHANGE`, `FIELD_BLUR`, `WIDGET_CLICK`, `BEFORE_SAVE`, `AFTER_SAVE`, `BEFORE_DELETE`, `AFTER_DELETE`, `PARAMS_CHANGED`, and `CUSTOM`. See [Cell Logic, Plugins and Hosted APIs](cell-logic-and-apis.md) for examples.
+- **Endpoint-Calling Forms:** You can generate forms directly from a hosted `/endpoints/*` route or external REST operation via **Try Endpoint**, `POST /api/v1/forms/generate-endpoint`, or the MCP `manage_form` tool (`generate_from_endpoint`). Generated buttons are automatically wired to `CALL_ENDPOINT`.
+
+---
+
+## Step 5 - Create a Summary Report
+
+1. Open `checked-out-equipment` (or `Equipment`) and click **Create Report** in the grid bar (or **+ Report** in the sidebar).
+2. Save the report as **`lending-summary`**.
+3. Open the 6-tab Report Designer (**Edit Report**) to configure:
+   - Tokenized headers and footers
+   - Computed columns and multi-level breakpoints with subtotals
+   - KPI summary bars and Markdown narrative sections
+   - Charts from **22 chart types** (16 2D JFreeChart types + 6 3D perspective Java2D types, rendered interactively with offline Plotly.js in previews and HTML exports)
+4. Preview live with runtime filters (expression or visual builder mode) and export to **PDF**, **DOCX**, **DOC**, standalone interactive **HTML**, or **JSON**.
+
+---
+
+## Step 6 - Package into an Application
+
+An **Application** bundles your forms and reports into a clean, end-user experience stripped of the workbench sidebar, SQL editors, and design controls.
+
+1. Under **Applications** in the sidebar, click **+ App**.
+2. Configure **`equipment-tracker`**:
+   - **Name:** `Equipment Tracker`
+   - **Home Form (`homeFormId`):** `equipment-form`
+   - **Forms (`formIds`):** `equipment-form`
+   - **Reports (`reportIds`):** `lending-summary`
+   - **Show Navigation (`showNavigation`):** enable to show the top navigation bar across included forms and reports (disable for single-form tools).
+   - **Read-Only (`readOnly`):** enable for kiosk or lookup-only deployments.
+3. Click **Edit App** to generate a custom icon (or upload your own SVG/PNG/ICO). The Datasheet automatically generates rasterized `any` and `maskable` PNG icons for Progressive Web App installation and desktop packaging.
+4. Click **Release** to cut a Semantic Version release (for example **`1.0.0`**).
+5. Click **Launch App** to open the **Application Player** at **`/apps/equipment-tracker`** in a new tab.
+   - If your browser supports PWAs, click **Install App** in the header to install Equipment Tracker as its own desktop or mobile app icon.
+
+---
+
+## Step 7 - Distribute and Deploy Your Application
+
+Choose the packaging method that matches how your users will run the app.
+
+### 1. Portable Bundle (`.dsapp.zip`)
+
+Click **Export Bundle** in the Application toolbar (or fetch it from the Cell API):
+
+```bash
+curl -fL "http://127.0.0.1:8080/api/v1/applications/equipment-tracker/package/bundle" \
+  -o equipment-tracker.dsapp.zip
+```
+
+Install the bundle onto any other Cell in one of three ways:
+
+- Click **Deploy** in the target Cell's **Applications** sidebar section.
+- Upload via HTTP:
+
+```bash
+curl -X POST "http://target-cell.example.com/api/v1/applications/deploy?mode=MERGE_ACTIVE" \
+  -H "Content-Type: application/zip" \
+  --data-binary @equipment-tracker.dsapp.zip
+```
+
+- Auto-deploy on server startup with `--deploy-app equipment-tracker.dsapp.zip`.
+
+### 2. Push Directly to Another Cell
+
+Click **Deploy to Cell** in the Application toolbar to push the application over HTTP directly into a remote hosted Cell (see [Setting Up a Hosted Datasheet](hosted-setup.md)).
+
+### 3. Standalone Runnable Archive
+
+Click **Export Standalone** to download a self-contained runnable ZIP archive bundling the Cell Engine and your application.
+
+### 4. Native Desktop and Server Installers
+
+From the repository's `deploy/` directory, package your `.dsapp.zip` bundle into native installers (macOS `.dmg`, Linux `.tar.gz`, Windows `.zip`, and `StandAloneServer` archives) with bundled custom JREs and icons picked up automatically:
+
+```bash
+cd deploy
+./buildProduct.sh \
+  --app-bundle /path/to/equipment-tracker.dsapp.zip \
+  --no-dmg
+```
+
+You can also package a workspace directory directly and lock it to form-only standalone mode with `--app-id`:
+
+```bash
+./buildProduct.sh \
+  --app-name "EquipmentTracker" \
+  --version "1.0.0" \
+  --seed-dir "/path/to/equipment-lab" \
+  --app-id "equipment-tracker" \
+  --no-dmg
+```
+
+When launched in standalone `--app` mode, the Application Player is served directly at **`/`**, and all workbench, design, and MCP endpoints are blocked with HTTP **`403 STANDALONE_APP_MODE`**. On first launch, packaged apps copy their bundled seed data into `~/.datasheet-apps/<AppName>` (unless `--data-dir` or `DATASHEET_DATA_DIR` is specified).
+
+---
+
+## Learning from the Built-In Demo Applications
+
+Switch back to the `default` workspace at any time to study the five seeded demo applications:
+
+| Application ID | What It Demonstrates |
+| --- | --- |
+| `operations-portal` | Multi-form operational console combining master-detail orders, code-behind, parametric View search, programmatic notes, quote calculator, updates, and 2 summary reports. |
+| `finance-console` | Cross-table financial console with `cost-center-budgets`, predicate review form, and budget/FX analytical reports. |
+| `warehouse-kiosk` | Read-only (`readOnly: true`) floor kiosk displaying stock lookup, hub cards, and heatmap/distribution reports. |
+| `quote-calculator` | Focused single-form tool (`showNavigation: false`) calling a hosted REST endpoint (`/endpoints/quotes/:sku`). |
+| `work-notes-desk` | Application backed by a read-write programmatic datasource (`prog:work-notes`) linked alongside an orders form. |
+
+---
+
+## Next Steps
+
+- Learn how to manage local databases, files, secrets, and AI/MCP clients in [Setting Up a Local Datasheet](local-setup.md).
+- Learn how to add custom validation hooks, endpoints, and form code-behind in [Cell Logic, Plugins and Hosted APIs](cell-logic-and-apis.md).
+- Deploy your application securely for a team with [Setting Up a Hosted Datasheet](hosted-setup.md).

@@ -1,0 +1,242 @@
+[Home](index.md) · [Getting Started](getting-started.md) · [Building Applications](building-applications.md) · [Local Setup](local-setup.md) · [Hosted Setup](hosted-setup.md) · **Cell Logic & APIs** · [Reference](reference.md)
+
+# Cell Logic, Plugins and Hosted APIs
+
+The Datasheet lets you attach real, version-controlled code — in **Java**, **Python**, or **Node.js** — directly to tables, forms, reports, custom column types, programmatic datasources, and hosted REST endpoints.
+
+---
+
+## Everything Lives in `code/` (`git:code`)
+
+Every workspace owns one canonical, IDE-buildable Git repository at `<dataDir>/datasheets/<id>/code/` (projected inside the workbench as **`git:code`**):
+
+```text
+code/
+├── .sdk/           # Offline-materialized SDK artifacts for IDE builds
+├── java/           # Java plugins + unit tests (org.reldb.datasheet.sdk)
+├── python/         # Python hooks, endpoints, datasources, types + tests
+├── js/             # Node.js hooks, endpoints, datasources, types + tests
+└── endpoints.json  # Hosted /endpoints/* route manifest
+```
+
+You can work in three seamless ways:
+
+- **Inline Code Workbench:** Click **Edit** in the sidebar's **Code** section (powered by CodeMirror 6 with search, two-gear Java builds, scaffolding, and Git commit controls).
+- **Your Own IDE:** Click **IDE** to open `code/` directly on loopback in IntelliJ IDEA, VS Code, or your file manager (disable on hosted servers with `DATASHEET_DISABLE_IDE_LAUNCH=true`).
+- **Live Hot-Reload & Commit Pinning:** File changes hot-reload automatically in `LIVE` mode during development. When ready to lock a release, make a deliberate Git commit and build/load an immutable commit-pinned artifact (`code@<commitHash>`).
+
+Use the **Debug** button for the Code Workbench debugging panel and **Runtimes** to inspect workers and loaded artifacts.
+
+---
+
+## Writing a Validation Hook (`CellPlugin`)
+
+Hooks intercept writes uniformly across the Grid UI, Forms, Hosted REST endpoints, and MCP tools. If a hook rejects a mutation, The Datasheet aborts the write and returns **HTTP `422`** with the rejection reason.
+
+### Java (`CellPlugin`)
+
+Java plugins depend only on the minimal **`datasheet-sdk`** library (`org.reldb.datasheet.sdk`) — never on Vert.x, JDBC, or JGit:
+
+```java
+package org.reldb.datasheet.workspace.hooks;
+
+import org.reldb.datasheet.sdk.ActionResponse;
+import org.reldb.datasheet.sdk.CellContext;
+import org.reldb.datasheet.sdk.CellPlugin;
+import org.reldb.datasheet.sdk.TriggerEvent;
+
+public class PriceGuardPlugin implements CellPlugin {
+    private static final double MAX_INCREASE_FACTOR = 1.20;
+    private volatile CellContext ctx;
+
+    @Override
+    public String getName() {
+        return "PriceGuardPlugin";
+    }
+
+    @Override
+    public void onAttach(CellContext context) {
+        this.ctx = context;
+    }
+
+    @Override
+    public ActionResponse handleTrigger(TriggerEvent event) {
+        if (event == null || !"Price".equalsIgnoreCase(event.getColumnName())) {
+            return ActionResponse.approve();
+        }
+        if (event.getNewValue() == null || event.getNewValue().isNull()) {
+            return ActionResponse.reject("Price must not be null.");
+        }
+        double newPrice = event.getNewValue().asDouble();
+        if (newPrice < 0) {
+            return ActionResponse.reject("Price cannot be negative.");
+        }
+        if (event.getOldValue() != null && !event.getOldValue().isNull()) {
+            double oldPrice = event.getOldValue().asDouble();
+            if (oldPrice > 0 && newPrice > oldPrice * MAX_INCREASE_FACTOR) {
+                return ActionResponse.reject("Price increase exceeds 20% limit.");
+            }
+        }
+        return ActionResponse.approve();
+    }
+}
+```
+
+### Python
+
+Python plugins run in `ds-runtime-python` (auto-spawned locally when Python 3 is installed, or run via Docker):
+
+```python
+import math
+from typing import Any, Dict
+
+
+class PythonStockGuardPlugin:
+    def __init__(self):
+        self.ctx = None
+
+    def get_name(self) -> str:
+        return "PythonStockGuardPlugin"
+
+    def on_attach(self, context: Any) -> None:
+        self.ctx = context
+
+    def handle_trigger(self, event: Dict[str, Any]) -> Dict[str, Any]:
+        if (event.get("columnName") or "").lower() == "stock":
+            new_val = event.get("newValue")
+            if new_val is not None:
+                numeric = float(new_val)
+                if not math.isfinite(numeric) or numeric < 0:
+                    return {"status": "REJECTED", "reason": "Stock cannot be negative."}
+        return {"status": "APPROVED"}
+```
+
+### Node.js
+
+JavaScript plugins run in `ds-runtime-js` (auto-spawned locally when Node.js is installed, or run via Docker):
+
+```javascript
+"use strict";
+
+class JsSkuGuardPlugin {
+    getName() {
+        return "JsSkuGuardPlugin";
+    }
+
+    onAttach(context) {
+        this.ctx = context;
+    }
+
+    handleTrigger(event) {
+        if (String(event.columnName || "").toLowerCase() === "sku" && event.newValue != null) {
+            const sku = String(event.newValue).trim();
+            if (!/^SKU-\d+$/.test(sku)) {
+                return { status: "REJECTED", reason: "SKU must match format SKU-<digits>." };
+            }
+        }
+        return { status: "APPROVED" };
+    }
+}
+
+module.exports = { JsSkuGuardPlugin };
+```
+
+Attach hooks from the **Hooks** section (**+ Hook**) or inspect all active hooks in **`cell:system` → `Hooks`**.
+
+---
+
+## Exposing Hosted REST Endpoints (`endpoints.json`)
+
+The `endpoints.json` manifest in `code/` publishes routes under **`/endpoints/*`** and hot-reloads whenever you save it. Three handler kinds are supported:
+
+1. **`PLUGIN`** — routes HTTP requests (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`) to a `RestEndpointPlugin` (Java, Python, or Node.js).
+2. **`SQL`** — runs a parameterized SQL query template directly against a datasource.
+3. **`TABLE_RESOURCE`** — exposes a table as a hook-guarded REST CRUD resource.
+
+Here is a compact example based on the seeded demo workspace:
+
+```json
+{
+  "endpoints": [
+    {
+      "endpointId": "ep-get-quote",
+      "method": "GET",
+      "pathTemplate": "/quotes/:sku",
+      "handlerKind": "PLUGIN",
+      "pluginName": "InventoryQuotePlugin",
+      "datasourceId": "inventory",
+      "defaultParams": { "qty": "1", "discount": "0" },
+      "description": "Compute itemized quote for a SKU using InventoryQuotePlugin"
+    },
+    {
+      "endpointId": "ep-low-stock",
+      "method": "GET",
+      "pathTemplate": "/inventory/low-stock",
+      "handlerKind": "SQL",
+      "datasourceId": "inventory",
+      "sqlTemplate": "SELECT id, sku, name, category, price, stock, status FROM Inventory WHERE stock <= :threshold ORDER BY stock ASC",
+      "defaultParams": { "threshold": 50 },
+      "description": "Declarative SQL endpoint returning items with stock <= :threshold"
+    },
+    {
+      "endpointId": "ep-inventory-list",
+      "method": "GET",
+      "pathTemplate": "/inventory/items",
+      "handlerKind": "TABLE_RESOURCE",
+      "datasourceId": "inventory",
+      "tableName": "Inventory",
+      "description": "List Inventory rows as a REST collection"
+    }
+  ]
+}
+```
+
+### Calling, Testing and Binary Formats
+
+```bash
+# Call PLUGIN, SQL, and TABLE_RESOURCE endpoints
+curl "http://localhost:8080/endpoints/quotes/SKU-1001?qty=4&discount=0.10"
+curl "http://localhost:8080/endpoints/inventory/low-stock?threshold=50"
+curl http://localhost:8080/endpoints/inventory/items
+
+# Fetch live OpenAPI 3.1 specification
+curl http://localhost:8080/api/v1/endpoints/openapi.json
+
+# Negotiate binary CBOR or MessagePack payloads
+curl -s "http://localhost:8080/api/v1/datasources/inventory/tables/Inventory/rows?format=cbor" --output rows.cbor
+curl -s -H "Accept: application/msgpack" http://localhost:8080/api/v1/datasources/inventory/tables/Inventory/rows --output rows.mpk
+```
+
+In the workbench UI, select any endpoint under **APIs & Sharing → Hosted REST Endpoints** to open **Try Endpoint**, send live requests, inspect responses, or generate an **Endpoint-Calling Form** wired straight to that route.
+
+---
+
+## Other Plugin Contracts
+
+All plugin SPIs live in `org.reldb.datasheet.sdk` (with matching dictionary/object shapes in Python and Node.js):
+
+| Plugin Interface | Role | Typical Hooks / Operations |
+| --- | --- | --- |
+| **`CellPlugin`** | Row/column validation hooks and dynamic `CODE` lookups | `handleTrigger`, `provideLookupOptions` |
+| **`RestEndpointPlugin`** | Hosted `/endpoints/*` `PLUGIN` handlers | `handleRequest` |
+| **`FormCodeBehindPlugin`** | Form lifecycle, field validation, and button actions | `onOpen`, `onCurrent`, `<field>_Change`, `<widget>_Click`, `onBeforeSave` |
+| **`ReportCodeBehindPlugin`** | Report query, row transformation, and post-evaluation hooks | `BEFORE_EXECUTE`, `TRANSFORM_ROWS`, `AFTER_EVALUATE`, `CUSTOM` |
+| **`DatasourcePlugin`** | Programmatic virtual datasources (`prog:<id>`, RO or RW, optional `QUERY`) | `LIST_TABLES`, `INSPECT_TABLE`, `LIST_ROWS`, `GET_ROW`, CRUD |
+| **`DatasheetTypePlugin`** | Custom validated/formatted column types (shareable via `ds://<cell-id>/types/<name>`) | `DESCRIBE`, `VALIDATE`, `PARSE`, `FORMAT` |
+
+---
+
+## The `CellContext` Membrane
+
+Plugins receive a location-transparent **`CellContext`** via `onAttach(context)`. It works identically whether the plugin runs in-process (`LocalCellContext`) or in a remote/Dockerized worker (`RestCellContext` over HTTP with forwarded Bearer JWT and transaction IDs).
+
+- **Available operations:** hook-guarded row CRUD (`insertRow`, `updateRow`, `deleteRow`), query-only `executeQuery`, `getTableMetadata`, `callEndpoint`, `callRemoteCell` (`ds://` URIs), and 2PC enlistment (`joinTransaction`).
+- **Intentionally excluded:** managing datasource registrations, running SQL DDL or schema migrations, and arbitrary SQL update statements (`executeUpdate` is not exposed).
+
+> **Note:** In-process `LocalCellContext` enforces read-only flags, column types, and hooks, while worker `RestCellContext` also enforces HTTP IAM policies on every callback using the forwarded Bearer token. For stronger multi-user isolation on hosted servers, run plugins in containerized workers (see [Setting Up a Hosted Datasheet](hosted-setup.md)).
+
+---
+
+## Next Steps
+
+- Look up CLI options, environment variables, `ds://` URIs, filter syntax, and `cell:system` tables in [Reference: CLI, Config, URIs and Shortcuts](reference.md).

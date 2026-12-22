@@ -1,0 +1,196 @@
+[Home](index.md) · [Getting Started](getting-started.md) · [Building Applications](building-applications.md) · [Local Setup](local-setup.md) · [Hosted Setup](hosted-setup.md) · [Cell Logic & APIs](cell-logic-and-apis.md) · **Reference**
+
+# Reference: CLI, Config, URIs and Shortcuts
+
+Quick reference for command-line flags, environment variables, `ds://` URI patterns, grid filter syntax, keyboard shortcuts, `cell:system` tables, and common troubleshooting steps.
+
+---
+
+## CLI Options
+
+All options accepted by `Datasheet` (and the `StandAloneServer` launcher scripts):
+
+| Option | Description |
+| --- | --- |
+| `--data-dir <path>` | Root Datasheet data directory (`DATASHEET_DATA_DIR`). |
+| `--seed-dir <path>` | Seed datasheet/app directory or `.dsapp.zip` copied when `--data-dir` is empty (`DATASHEET_SEED_DIR`). |
+| `--app, --standalone-app <id>` | Lock the server into form-only standalone application mode at `/` (`DATASHEET_STANDALONE_APP`). |
+| `--deploy-app <path>` | Deploy a `.dsapp.zip` bundle on startup (`DATASHEET_DEPLOY_APP`). |
+| `--host <addr>` | HTTP bind address (default: `127.0.0.1`; `DATASHEET_HOST`). |
+| `--port <port>` | HTTP listen port (default: `8080`; `DATASHEET_PORT`). |
+| `--cell-id <id>` | Unique Cell identifier (default: `local-cell`; `DATASHEET_CELL_ID`). |
+| `--cors-origins <list>` | Comma-separated allowed CORS and MCP HTTP origins (`DATASHEET_CORS_ORIGINS`). |
+| `--bootstrap` / `--no-bootstrap` | Enable or disable seeding the demo workspace when empty (default: enabled). |
+| `--noopen, --no-open` / `--open` | Disable or force opening the default browser on startup. |
+| `--no-splash, --nosplash` | Disable the native JVM splash screen and early startup progress page. |
+| `--daemon` / `--no-daemon` | Keep the backend running after the frontend closes (or shut down automatically). |
+| `--mcp-stdio` | Run the MCP JSON-RPC 2.0 server over `stdin`/`stdout` (logs routed to `stderr`). |
+| `--iam-db-url <jdbcUrl>` | External IAM database JDBC URL (default: SQLite `<dataDir>/iam.db`). |
+| `--iam-db-user <user>` | IAM database username. |
+| `--iam-db-password <pass>` | IAM database password. |
+| `--iam-db-driver <class>` | IAM database JDBC driver class name. |
+| `--bootstrap-admin <id>` | Bootstrap `cell-admin` email or `provider:sub`. |
+| `--public-base-url <url>` | External base URL for OAuth/OIDC callbacks. |
+| `--migrate-iam-db` | Migrate the current IAM DB into `--iam-target-url` and exit. |
+| `--iam-target-url <url>` | Target JDBC URL for `--migrate-iam-db`. |
+| `--iam-target-user <user>` | Target JDBC username for `--migrate-iam-db`. |
+| `--iam-target-password <pass>` | Target JDBC password for `--migrate-iam-db`. |
+| `--iam-target-driver <class>` | Target JDBC driver class name for `--migrate-iam-db`. |
+| `--iam-include-sessions` | Copy active `iam_sessions` rows during `--migrate-iam-db`. |
+| `--iam-include-audit` | Copy IAM audit events during `--migrate-iam-db` (default: enabled). |
+| `--iam-replace` | Overwrite a non-empty target IAM DB during `--migrate-iam-db`. |
+| `--version, -V` | Print Engine and SDK semantic versions and exit. |
+| `-h, --help, -?` | Show CLI usage help and exit. |
+
+---
+
+## Environment Variables
+
+### Core Cell Engine
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `DATASHEET_CELL_ID` | `local-cell` | Unique Cell identifier. |
+| `DATASHEET_HOST` | `127.0.0.1` | HTTP bind address (`0.0.0.0` for remote access). |
+| `DATASHEET_PORT` | `8080` | HTTP listen port (`0` ephemeral in `--mcp-stdio` when unset). |
+| `DATASHEET_DATA_DIR` | `.datasheet-data` | Root data directory (`~/.datasheet-data` for packaged desktop apps). |
+| `DATASHEET_BOOTSTRAP_DEMO` | `true` | Seed the demo workspace when empty. |
+| `DATASHEET_SEED_DIR` | *(empty)* | Seed directory or `.dsapp.zip` copied when `--data-dir` is empty. |
+| `DATASHEET_STANDALONE_APP` | *(empty)* | Form-only standalone application ID served at `/`. |
+| `DATASHEET_DEPLOY_APP` | *(empty)* | `.dsapp.zip` bundle or directory deployed on startup. |
+| `DATASHEET_SPLASH` | `true` | Enable native splash screen and early startup progress page. |
+| `DATASHEET_OPEN_BROWSER` | `true` | Open the UI URL in the default browser on startup. |
+| `DATASHEET_DAEMON` | `false` | Keep the backend running after the frontend closes. |
+| `DATASHEET_MCP_STDIO` | `false` | Run MCP JSON-RPC 2.0 over `stdin`/`stdout`. |
+| `DATASHEET_CORS_ORIGINS` | *(empty — same-origin)* | Comma-separated allowed CORS and MCP HTTP `Origin` values. |
+| `DATASHEET_DISABLE_IDE_LAUNCH` | `false` | Disable loopback **Open in IDE** launching from the Code Workbench. |
+| `DATASHEET_LOCAL_WORKERS` | `true` | Auto-spawn loopback Python and Node.js workers when available. |
+
+### IAM, Sessions and JWT Verification
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `DATASHEET_AUTH_ENABLED` | `false` | Require authentication and enforce RBAC policies. |
+| `DATASHEET_BOOTSTRAP_ADMIN` | *(empty)* | Email or `provider:sub` automatically granted `cell-admin`. |
+| `DATASHEET_PUBLIC_BASE_URL` | *(empty)* | Public origin used to construct OAuth/OIDC callback URLs. |
+| `DATASHEET_IAM_SESSION_SECRET` | *(empty)* | Signing secret for browser BFF sessions. |
+| `DATASHEET_IAM_SESSION_TTL` | `28800` | Maximum session lifetime in seconds (8 hours). |
+| `DATASHEET_IAM_SESSION_IDLE_TTL` | `3600` | Session idle timeout in seconds (1 hour). |
+| `DATASHEET_IAM_DB_URL` | *(SQLite `<dataDir>/iam.db`)* | External JDBC URL for portable IAM storage. |
+| `DATASHEET_IAM_DB_USER` | *(empty)* | IAM database username. |
+| `DATASHEET_IAM_DB_PASSWORD` | *(empty)* | IAM database password. |
+| `DATASHEET_IAM_DB_DRIVER` | *(empty)* | IAM database JDBC driver class name. |
+| `DATASHEET_IAM_DB_POOL_SIZE` | *(auto)* | Optional positive connection pool size for IAM storage. |
+| `DATASHEET_IAM_ALLOW_PRIVATE_IDP` | `true` | Allow OIDC/OAuth discovery URLs on private/loopback networks. |
+| `DATASHEET_IAM_TARGET_URL` | *(empty)* | Target JDBC URL for `--migrate-iam-db`. |
+| `DATASHEET_IAM_TARGET_USER` | *(empty)* | Target JDBC username for `--migrate-iam-db`. |
+| `DATASHEET_IAM_TARGET_PASSWORD` | *(empty)* | Target JDBC password for `--migrate-iam-db`. |
+| `DATASHEET_IAM_TARGET_DRIVER` | *(empty)* | Target JDBC driver class name for `--migrate-iam-db`. |
+| `DATASHEET_JWT_SECRET` | *(empty)* | Shared HMAC secret for `HS256`/`HS384`/`HS512` JWTs. |
+| `DATASHEET_JWT_PUBLIC_KEY` / `_FILE` | *(empty)* | PEM public key (inline or file) for `RS*`/`ES*` JWTs. |
+| `DATASHEET_JWKS_JSON` / `_FILE` | *(empty)* | Offline JWKS JSON (inline or path; also auto-loads `<dataDir>/jwks.json`). |
+| `DATASHEET_JWT_ISSUER` / `_AUDIENCE` | *(empty)* | Optional expected `iss` / `aud` claim checks. |
+
+### Worker Connections (Cell Engine and Worker Processes)
+
+| Variable | Scope | Default | Description |
+| --- | --- | --- | --- |
+| `DATASHEET_WORKER_URL` | Engine | *(in-process)* | Comma-separated `ds-runtime-jvm` worker base URL(s). |
+| `DATASHEET_PYTHON_WORKER_URL` | Engine | *(empty)* | Comma-separated `ds-runtime-python` worker base URL(s). |
+| `DATASHEET_JS_WORKER_URL` | Engine | *(empty)* | Comma-separated `ds-runtime-js` worker base URL(s). |
+| `DATASHEET_WORKER_SECRET` | Both | *(empty)* | Optional shared secret sent/verified via `X-Worker-Secret`. |
+| `DATASHEET_WORKER_HOST` | Worker | `127.0.0.1` (`0.0.0.0` in Docker) | Worker HTTP bind address. |
+| `DATASHEET_WORKER_PORT` | Worker | `9090` / `9091` / `9092` | Worker HTTP listen port (JVM / Python / Node.js). |
+| `DATASHEET_PLUGIN_DIR` | Worker | `./plugins` (`/plugins` in Docker) | Directory for plugin artifacts and modules. |
+| `DATASHEET_BUILTIN_PLUGIN_DIR` | Python / JS | `./plugins` | Built-in sample plugin scan directory. |
+| `DATASHEET_SDK_PYTHON_DIR` / `_JS_DIR` | Python / JS | *(empty)* | Optional SDK module root for workspace plugins. |
+| `DATASHEET_CELL_API_URL` | Worker | `http://host.docker.internal:8080` | Fallback Cell API URL when `X-Cell-Api-Url` is omitted. |
+| `DATASHEET_AUTH_TOKEN` | Worker | *(empty)* | Optional fallback Bearer token for Cell API callbacks. |
+
+---
+
+## `ds://` URI Reference
+
+Paste any `ds://` URI directly into the workbench location bar (or pass it to `CellUri` / `CellContext` / MCP tools):
+
+| Resource | Pattern / Example |
+| --- | --- |
+| Datasheet workspace | `ds://local-cell/datasheets/default` |
+| SQL table grid | `ds://local-cell/inventory/Inventory` |
+| Interactive SQL session | `ds://local-cell/inventory/sql` |
+| Database ERD | `ds://local-cell/inventory/erd` |
+| External REST table | `ds://local-cell/rest:inventory-api/Items` |
+| Linked `ds://` feed | `ds://local-cell/ds:shared-finance/Budgets` |
+| Programmatic datasource | `ds://local-cell/prog:fx-rates/ExchangeRates` |
+| File datasource | `ds://local-cell/file:sales/sales` |
+| Git repository | `ds://local-cell/git:code/Source_Files` |
+| View (and parameterized View) | `ds://local-cell/views/low-stock-alerts` · `ds://local-cell/views/inventory-stock-search?min_stock=50` |
+| Update definition | `ds://local-cell/updates/log-low-stock-work-notes` |
+| Form | `ds://local-cell/forms/order-entry-master-detail` |
+| Application (and metadata grids) | `ds://local-cell/apps/operations-portal` · `ds://local-cell/applications/Applications` · `ds://local-cell/app:operations-portal/Forms` |
+| Summary Report (and metadata grids) | `ds://local-cell/reports/inventory-executive-summary` · `ds://local-cell/report:inventory-executive-summary/Charts` |
+| Custom column type | `ds://local-cell/types/EMAIL` |
+| Exposed shared resource | `ds://local-cell/resources/inventory-feed` |
+| Hosted REST endpoint | `ds://local-cell/endpoints/quotes/SKU-1001?qty=4` |
+| System registry table | `ds://local-cell/cell:system/Endpoints` |
+
+---
+
+## Grid Filter Expressions and Keyboard Shortcuts
+
+### Per-Column Filter Expressions
+
+| Syntax | Meaning | Example |
+| --- | --- | --- |
+| `term` | Case-insensitive substring match | `sensor` |
+| `!term` | Exclude rows containing `term` | `!discontinued` |
+| `=null`, `=empty`, `is:null` | Match null or empty cells | `=null` |
+| `!null`, `!empty`, `not:null` | Match non-empty cells | `!null` |
+| `=`, `!=`, `>`, `>=`, `<`, `<=` | Exact, numeric, or lexical comparison | `<=50`, `>=19.99`, `!=Review` |
+| `min..max` | Inclusive range (numbers or dates) | `10..100` |
+| `true` / `false` | Boolean column match | `true` |
+
+### Keyboard Shortcuts and Navigation
+
+| Action | Shortcut / Control |
+| --- | --- |
+| Focus global grid search | `/` |
+| Multi-column sort | `Shift+Click` column headers (then **Arrange sorted**) |
+| Open popup text editor on a string cell | `F2` or `Alt+Enter` |
+| Apply edit in popup text editor | `Cmd/Ctrl+S` |
+| Find / close Find in text editor | `Cmd/Ctrl+F` / `Esc` |
+| Find across Code Workbench files | `Cmd/Ctrl+Shift+F` |
+| Execute query / script in SQL Session | `Cmd/Ctrl+Enter` |
+| Navigate location history | `Alt+Left` / `Alt+Right` |
+| Clear sidebar search | `Esc` |
+
+---
+
+## `cell:system` Virtual Tables
+
+Expand **Datasources → System** (or query `/api/v1/system/tables`) to inspect internal Cell registries as standard grids:
+
+- `Endpoints`
+- `Hooks`
+- `Plugins`
+- `Types`
+- `Datasources`
+- `Datasheets`
+- `Rest_Operations`
+- `Exposed_Resources`
+- `Peers`
+- `Transactions`
+
+---
+
+## Troubleshooting
+
+| Symptom | Cause and Fix |
+| --- | --- |
+| **Port 8080 already in use** | Pass `--port 8081` (or set `DATASHEET_PORT=8081`), or stop the other process listening on port 8080. |
+| **External JDBC driver class not found** | On packaged/`StandAloneServer` installs, drop the driver JAR into `lib/`. When running the shaded fat JAR directly, launch with `-cp "datasheet-<version>-all.jar:/path/to/drivers/*" org.reldb.datasheet.Datasheet` instead of `-jar`. |
+| **Live grid sync disconnects or SSE stalls behind Nginx** | Ensure `/api/v1/ws/grid` sends `Upgrade` / `Connection "upgrade"` headers, and `/api/v1/stream/events` and `/mcp` set `proxy_buffering off;` and `proxy_cache off;` (or `flush_interval -1` in Caddy). |
+| **OIDC / OAuth redirect URI mismatch** | Set `DATASHEET_PUBLIC_BASE_URL` to your exact external HTTPS URL (no trailing slash) and register `<public-base-url>/api/v1/auth/callback/<providerId>` in your identity provider. |
+| **HTTP `410 Gone` (`DATASOURCE_RENAMED`)** | A datasource was renamed atomically; read the response body for the replacement datasource ID and update any external clients or bookmarks. |
+| **HTTP `403 STANDALONE_APP_MODE`** | The server was started with `--app <appId>`, which intentionally blocks workbench, design, and MCP routes so end users only access the Application Player at `/`. |
+| **Python or Node.js plugin shows no worker** | Confirm `python3` or `node` is on `PATH` and `DATASHEET_LOCAL_WORKERS=true` (or point `DATASHEET_PYTHON_WORKER_URL` / `DATASHEET_JS_WORKER_URL` at running Docker worker containers). |

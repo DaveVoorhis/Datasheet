@@ -2,7 +2,7 @@
   "id": "/",
   "name": "The Datasheet",
   "short_name": "Datasheet",
-  "description": "Uniform Cell Workbench — editable grid, views, forms, reports, and deployable applications.",
+  "description": "Live Data Workbench — editable grid, views, forms, reports, and deployable applications.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

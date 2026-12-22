@@ -271,7 +271,7 @@ public final class PwaSupport {
         manifest.put("id", "/");
         manifest.put("name", "The Datasheet");
         manifest.put("short_name", "Datasheet");
-        manifest.put("description", "Uniform Cell Workbench — editable grid, views, forms, reports, and deployable applications.");
+        manifest.put("description", "Live Data Workbench — editable grid, views, forms, reports, and deployable applications.");
         manifest.put("start_url", "/");
         manifest.put("scope", "/");
         manifest.put("display", DEFAULT_DISPLAY);

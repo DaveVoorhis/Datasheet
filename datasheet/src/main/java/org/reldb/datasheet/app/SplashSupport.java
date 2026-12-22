@@ -82,7 +82,7 @@ public final class SplashSupport {
         return new SplashConfig(
                 true,
                 "The Datasheet",
-                "Uniform Cell Workbench",
+                "Live Data Workbench",
                 EngineVersion.versionString(),
                 "Starting The Datasheet…",
                 DEFAULT_BACKGROUND_COLOR,
@@ -479,7 +479,7 @@ public final class SplashSupport {
             } catch (IOException ignored) {
             }
             ApplicationIconSupport.GeneratedIcon fallback = ApplicationIconSupport.generateIcon(
-                    "datasheet", "The Datasheet", "Uniform Cell Workbench", null);
+                    "datasheet", "The Datasheet", "Live Data Workbench", null);
             cachedDefaultIconBytes = ApplicationIconSupport.rasterizeToPng(fallback.dataUri(), 256, false).orElse(new byte[0]);
             return cachedDefaultIconBytes;
         }

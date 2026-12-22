@@ -291,6 +291,9 @@ class SidebarSearchAndGroupsPlaywrightTest {
         formsSection.locator(":scope > .nav-section-header .nav-section-toggle").click();
         formItem.click();
         page.locator("#edit-form-btn").click();
+        assertThat(page.locator("#form-editor-panel")).isVisible();
+        page.locator("#form-editor-settings-btn").click();
+        assertThat(page.locator("#form-editor-settings-drawer")).isVisible();
         assertThat(page.locator("#form-editor-group")).isVisible();
         page.locator("#form-editor-group").fill("Finance/Billing");
         page.locator("#form-editor-submit-btn").click();

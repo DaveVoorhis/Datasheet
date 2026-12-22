@@ -146,14 +146,15 @@ Expose every Cell safely through the built-in MCP server (50 tools, `ds://` reso
 
 ## Quick Taste
 
-If you have **Java JDK 25** and **Apache Maven** installed, clone the repository and launch a local Cell in two commands (it automatically seeds a full demo workspace on first launch):
+Download a pre-built release for your platform from [GitHub Releases (Latest)](https://github.com/DaveVoorhis/Datasheet/releases/latest) — every package bundles a custom JRE, so no separate Java installation is required:
 
-```bash
-mvn -pl datasheet -am package -DskipTests
-java -jar datasheet/target/datasheet-<version>-all.jar
-```
+- **macOS (Apple Silicon / Intel):** Open the `.dmg`, drag `Datasheet.app` to Applications, and launch it.
+- **Linux (x86_64 / ARM64):** Extract the `.tar.gz` archive and run `./Datasheet`.
+- **Windows (x86_64 / ARM64):** Extract the `.zip` archive and run `Datasheet.exe`.
 
-Your browser opens automatically to **http://localhost:8080/**. Ready for a guided tour? Continue to [Getting Started and First Tour](getting-started.md).
+On first launch, The Datasheet automatically seeds a full demo workspace and opens your browser to **http://localhost:8080/**.
+
+Ready for a guided tour — or looking for `SHA256SUMS.txt` verification, macOS/Windows first-launch notes, server/CLI packages, or building from source? Continue to [Getting Started and First Tour](getting-started.md).
 
 ## Get The Datasheet
 

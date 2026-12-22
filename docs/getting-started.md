@@ -10,9 +10,9 @@ This guide walks you through installing or building **The Datasheet**, launching
 
 Choose either a pre-built platform package or a source build.
 
-### Option A: Pre-Built Platform Package
+### Option A: Download a Pre-Built Release from GitHub
 
-Download or build a distribution archive for your operating system and CPU architecture:
+Download the package for your operating system and CPU architecture from [GitHub Releases (Latest)](https://github.com/DaveVoorhis/Datasheet/releases/latest):
 
 | Platform | Desktop Application Package | Server / CLI / MCP Archive |
 | --- | --- | --- |
@@ -21,13 +21,41 @@ Download or build a distribution archive for your operating system and CPU archi
 | Linux (x86_64 / ARM64) | `Datasheet-<version>-linux-{x64,aarch64}.tar.gz` | `Datasheet-<version>-linux-{x64,aarch64}-server.tar.gz` |
 | Windows (x86_64 / ARM64) | `Datasheet-<version>-windows-{x64,aarch64}.zip` | `Datasheet-<version>-windows-{x64,aarch64}-server.zip` |
 
-Packages bundle a custom JRE, so you do **not** need a separate Java installation:
+Every release also includes **`SHA256SUMS.txt`** so you can verify downloaded archives. Packages bundle a custom JRE, so you do **not** need a separate Java installation:
 
 - **macOS:** Drag `Datasheet.app` to Applications and open it.
 - **Linux:** Extract the archive and run `./Datasheet`.
 - **Windows:** Extract the archive and run `Datasheet.exe`.
 
 By default, packaged desktop apps store user workspaces in `~/.datasheet-data`.
+
+#### Verify Your Download (Optional)
+
+Place the downloaded archive and `SHA256SUMS.txt` in the same directory, then run:
+
+- **macOS:**
+  ```bash
+  shasum -a 256 --ignore-missing -c SHA256SUMS.txt
+  ```
+- **Linux:**
+  ```bash
+  sha256sum --ignore-missing -c SHA256SUMS.txt
+  ```
+- **Windows (PowerShell):**
+  ```powershell
+  Get-FileHash Datasheet-<version>-windows-x64.zip -Algorithm SHA256
+  ```
+  Compare the printed hash against the matching line in `SHA256SUMS.txt`.
+
+#### First-Launch Notes (macOS and Windows)
+
+Pre-built GitHub releases are currently unsigned, so your OS may show a security prompt on first launch:
+
+- **macOS (Gatekeeper):** Open **System Settings → Privacy & Security** and click **Open Anyway**, or remove the quarantine attribute in Terminal:
+  ```bash
+  xattr -cr /Applications/Datasheet.app
+  ```
+- **Windows (SmartScreen):** On the *"Windows protected your PC"* prompt, click **More info** and then **Run anyway**.
 
 ### Option B: Build from Source
 

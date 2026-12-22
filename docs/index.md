@@ -115,7 +115,8 @@ Your browser opens automatically to **http://localhost:8080/**. Ready for a guid
 
 ## Get The Datasheet
 
-- **Source Code and Releases:** [github.com/DaveVoorhis/Datasheet](https://github.com/DaveVoorhis/Datasheet)
+- **Pre-Built Releases (macOS, Linux, Windows):** [GitHub Releases (Latest)](https://github.com/DaveVoorhis/Datasheet/releases/latest)
+- **Source Code:** [github.com/DaveVoorhis/Datasheet](https://github.com/DaveVoorhis/Datasheet)
 - **Packaging and Installers:** See `deploy/buildProduct.sh` in the repository for building macOS `.dmg`, Linux `.tar.gz`, Windows `.zip`, and `StandAloneServer` packages with bundled custom JREs.
 
 ## License

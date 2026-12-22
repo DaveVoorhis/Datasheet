@@ -19,6 +19,8 @@ standalone applications built as datasheets.
     - Windows: `<AppName>-<version>-<target>-server.zip`
 - `clearProduct.sh`: Deletes previously generated packages in `product/`.
 - `updateVersion.sh <new-version>`: Validates strict SemVer 2.0.0 syntax and updates the Maven project version across all modules (propagating into Engine & SDK runtime/UI version metadata).
+- `uploadRelease.sh`: Generates `product/SHA256SUMS.txt` (with flat basenames) for matching `<AppName>-<version>-*` desktop and `StandAloneServer` archives, renders `RELEASE_NOTES.md`, and creates or updates a GitHub Release via the `gh` CLI.
+- `RELEASE_NOTES.md`: Markdown release notes template expanded by `uploadRelease.sh` (`{{APP_NAME}}`, `{{VERSION}}`, `{{TAG}}`).
 
 ## Fetching JDK Targets (`fetchJDKs.sh`)
 
@@ -84,3 +86,17 @@ writable user workspace (`~/.datasheet-apps/<AppName>` unless `--data-dir` or
 `DATASHEET_DATA_DIR` is specified), disables demo bootstrapping, and opens the Web UI
 in the user's default web browser (or opens directly at `/` into the form-only player
 when `--app-id` / `--app-bundle` is configured).
+
+## Publishing a Release to GitHub
+
+Prerequisite: install the [GitHub CLI](https://cli.github.com/) (`gh`) and sign in with `gh auth login`.
+
+```bash
+cd deploy
+./updateVersion.sh 0.1.0        # bump pom.xml version across all modules (avoid -SNAPSHOT)
+./buildProduct.sh               # build desktop + StandAloneServer archives into deploy/product/
+./uploadRelease.sh --dry-run    # generate SHA256SUMS.txt and preview notes + gh commands
+./uploadRelease.sh --draft      # upload all matching archives + SHA256SUMS.txt as a draft release
+```
+
+`uploadRelease.sh` reads the version from `pom.xml` by default (tag `v<version>`), rejects `-SNAPSHOT` versions unless `--allow-snapshot` is passed, auto-marks SemVer pre-releases (versions containing `-`) as GitHub pre-releases, and writes flat-basename checksums to `deploy/product/SHA256SUMS.txt`. Pass `--clobber` to replace assets and update notes on an existing release, or run `./uploadRelease.sh --help` for all options.

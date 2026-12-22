@@ -10,6 +10,10 @@ Instead of splitting relational databases, spreadsheets, application UIs, report
 
 Whether you want to edit a SQLite or PostgreSQL table like a spreadsheet, generate a form-driven application for your team, publish analytical PDF and interactive HTML reports, or host validated REST endpoints backed by Java, Python, or Node.js logic, you use the same self-contained **Cell Engine**.
 
+![The Datasheet workbench showing the Inventory SQL table](assets/screenshots/workbench-grid.png)
+
+*The Datasheet workbench: uniform `ds://` location bar, multi-source sidebar, attached validation hook banner, and live editable SQL grid.*
+
 ## Documentation Guides
 
 - [Getting Started and First Tour](getting-started.md) — Build or download The Datasheet, launch it locally, and tour the seeded demo workspace.
@@ -63,9 +67,17 @@ Eleven `GridDataProvider` implementations present very different backends behind
 - **Derived Views** (`views`) authored in SQL, visual Relational Graph, or QBE (optionally parameterized)
 - **Forms** (`forms`, `form:<id>`), **Applications** (`applications`, `app:<id>`), **Summary Reports** (`reports`, `report:<id>`), and **`cell:system`** internal registries
 
+![Visual Relational Graph View editor for orders-pipeline](assets/screenshots/view-graph-editor.png)
+
+*Authoring the `orders-pipeline` View in the visual Relational Graph editor — connecting tables and relational-algebra operators with live Tutorial D translation and interchangeable SQL / Graph / QBE tabs.*
+
 ### 3. Code, Routes and Version Control as First-Class Data
 
 Executable logic in Java, Python, and Node.js — hooks, hosted REST endpoint handlers, programmatic datasources, custom column types, form/report code-behind, and tests — together with hosted route manifests (`endpoints.json`) lives in the workspace's canonical `code/` Git repository (`git:code`). Edits hot-reload live during development and can be committed for immutable, commit-pinned execution (`code@<commitHash>`).
+
+![Inline Code Workbench editing PriceGuardPlugin.java](assets/screenshots/code-workbench.png)
+
+*The inline Code Workbench editing `PriceGuardPlugin.java` with CodeMirror 6 highlighting, Java/Python/Node.js plugin browser, one-click IDE launch, live builds, and Git commit status.*
 
 ## Core Concepts
 
@@ -96,11 +108,41 @@ Examples of `ds://` URIs you can paste straight into the location bar:
 
 ## What You Can Build
 
-- **Live Data Workbenches:** Replace ad-hoc database GUIs and brittle CSV scripts with a searchable, filterable, multi-source spreadsheet workbench that respects foreign keys, custom types, and Liquibase migrations.
-- **Standalone and PWA Applications:** Design grid-based forms and master-detail screens, bundle them into a versioned **Application**, install them as a Progressive Web App, or export portable `.dsapp.zip` bundles and native desktop/server installers locked to form-only mode (`--app`).
-- **Analytical Reports:** Build grouped, subtotalled reports with 2D/3D charts (16 2D JFreeChart + 6 3D perspective Java2D, plus offline interactive Plotly.js) and export them to PDF, DOCX, DOC, HTML, or JSON.
-- **Hosted REST APIs:** Publish `PLUGIN`, `SQL`, and `TABLE_RESOURCE` routes under `/endpoints/*` with live OpenAPI 3.1 generation, JSON/CBOR/MessagePack negotiation, and hook-guarded writes.
-- **AI-Connected Workspaces:** Expose every Cell safely through the built-in MCP server (50 tools, `ds://` resources, and 3 workflow prompts) over Streamable HTTP, legacy SSE, or `--mcp-stdio`.
+### Live Data Workbenches
+
+Replace ad-hoc database GUIs and brittle CSV scripts with a searchable, filterable, multi-source spreadsheet workbench that respects foreign keys, custom types, and Liquibase migrations.
+
+![Interactive Entity-Relationship Diagram for the inventory SQLite database](assets/screenshots/erd-diagram.png)
+
+*Live ERD view for the `inventory` SQLite database showing primary/foreign keys, nullability badges, relationships, and export options (PDF, DOCX, DOC, HTML).*
+
+### Standalone and PWA Applications
+
+Design grid-based forms and master-detail screens, bundle them into a versioned **Application**, install them as a Progressive Web App, or export portable `.dsapp.zip` bundles and native desktop/server installers locked to form-only mode (`--app`).
+
+![Operations Portal running in the form-only Application Player](assets/screenshots/application-player.png)
+
+*The `operations-portal` application running in the stripped, form-only Application Player with its own navigation bar and master-detail Order Entry screen.*
+
+### Analytical Reports
+
+Build grouped, subtotalled reports with 2D/3D charts (16 2D JFreeChart + 6 3D perspective Java2D, plus offline interactive Plotly.js) and export them to PDF, DOCX, DOC, HTML, or JSON.
+
+![3D Inventory Multivariate Analytics summary report](assets/screenshots/report-3d-analytics.png)
+
+*The `stock-3d-analytics` Summary Report rendering interactive WebGL `SCATTER_3D` and `SURFACE_3D` plots with runtime filtering and multi-format export.*
+
+### Hosted REST APIs
+
+Publish `PLUGIN`, `SQL`, and `TABLE_RESOURCE` routes under `/endpoints/*` with live OpenAPI 3.1 generation, JSON/CBOR/MessagePack negotiation, and hook-guarded writes.
+
+![Hosted REST Endpoints registry grid in The Datasheet](assets/screenshots/hosted-endpoints.png)
+
+*The `cell:system / Endpoints` registry grid listing live `TABLE_RESOURCE`, `SQL`, and `PLUGIN` routes with one-click Try actions and OpenAPI 3.1 export.*
+
+### AI-Connected Workspaces
+
+Expose every Cell safely through the built-in MCP server (50 tools, `ds://` resources, and 3 workflow prompts) over Streamable HTTP, legacy SSE, or `--mcp-stdio`.
 
 ## Quick Taste
 

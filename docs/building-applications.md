@@ -80,6 +80,10 @@ ORDER BY l.due_on ASC
 
 If you want users to filter dynamically at runtime, add a typed `:category` parameter (for example `AND e.category = :category`). You can then open the View via `ds://local-cell/views/checked-out-equipment?category=Audio` or bind a Form directly to the parameterized View.
 
+![Visual Relational Graph View editor for orders-pipeline](assets/screenshots/view-graph-editor.png)
+
+*Example visual Relational Graph View (`orders-pipeline` from the demo workspace) showing how Joins, Projections, and Ordering compose without hand-writing SQL.*
+
 > **Tip — Reusable Updates:** When you need batch writes between datasources (for example, marking overdue items or syncing staged imports), click **+ Update** under **Datasources → Updates** to build a parameterized `INSERT`, `MERGE`, or `DELETE` operation. Always run **Dry-Run Preview** first to inspect proposed row changes before clicking **Run Update**.
 
 ---
@@ -87,6 +91,10 @@ If you want users to filter dynamically at runtime, add a typed `:category` para
 ## Step 4 - Design Grid-Based Forms
 
 Forms turn raw tables and Views into clean, structured screens laid out on a spreadsheet grid.
+
+![Master-detail Order Entry form with embedded subforms](assets/screenshots/form-master-detail.png)
+
+*The seeded `order-entry-master-detail` form linking `Orders` to outbound FK (`location-detail-subform`), inbound FK (`orderitems-subform`), and cross-database (`invoices-subform`) subforms.*
 
 ### Generate and Customize the Parent Form
 
@@ -131,6 +139,10 @@ equipment_id == $parent.id && returned == false
    - Charts from **22 chart types** (16 2D JFreeChart types + 6 3D perspective Java2D types, rendered interactively with offline Plotly.js in previews and HTML exports)
 4. Preview live with runtime filters (expression or visual builder mode) and export to **PDF**, **DOCX**, **DOC**, standalone interactive **HTML**, or **JSON**.
 
+![Inventory Executive Summary report with KPI bar, narrative, and grouped table](assets/screenshots/summary-report.png)
+
+*The `inventory-executive-summary` report showing KPI summary cards, grand totals, Markdown narrative, and grouped subtotals with runtime filtering and export controls.*
+
 ---
 
 ## Step 6 - Package into an Application
@@ -149,6 +161,10 @@ An **Application** bundles your forms and reports into a clean, end-user experie
 4. Click **Release** to cut a Semantic Version release (for example **`1.0.0`**).
 5. Click **Launch App** to open the **Application Player** at **`/apps/equipment-tracker`** in a new tab.
    - If your browser supports PWAs, click **Install App** in the header to install Equipment Tracker as its own desktop or mobile app icon.
+
+![Operations Portal running in the form-only Application Player](assets/screenshots/application-player.png)
+
+*Example end-user view of the seeded `operations-portal` Application Player with top navigation across forms and summary reports.*
 
 ---
 

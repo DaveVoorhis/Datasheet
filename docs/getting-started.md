@@ -103,6 +103,10 @@ java -jar datasheet/target/datasheet-<version>-all.jar --version
 
 Once the browser finishes loading, the workbench is organized into three main areas:
 
+![The Datasheet workbench layout showing the sidebar, location bar, toolbar, and Inventory grid](assets/screenshots/workbench-grid.png)
+
+*The workbench layout with the `default` demo workspace open to `ds://local-cell/inventory/Inventory`.*
+
 ### Left Sidebar
 
 - **Brand Header:** Shows the running Engine version badge (hover for SDK compatibility details), connection status badge, and the **IAM** button.
@@ -177,6 +181,10 @@ ORDER BY stock ASC;
 
 You can sort, filter, reorder columns, inspect multiple statement result tabs, export CSV, and explicitly **Commit** or **Rollback** transactional statements.
 
+![Entity-Relationship Diagram for the inventory database](assets/screenshots/erd-diagram.png)
+
+*The `inventory` database ERD displaying all six seeded tables and their foreign-key relationships.*
+
 ### 3. Explore Views and Updates
 
 Under **Datasources → Views**, open each seeded example to see how Views work:
@@ -189,7 +197,15 @@ Under **Datasources → Views**, open each seeded example to see how Views work:
 
 Click **Edit View** on any View to switch between **SQL**, **Graph**, and **QBE** modes (The Datasheet warns before any lossy conversion).
 
+![Visual Relational Graph View editor for orders-pipeline](assets/screenshots/view-graph-editor.png)
+
+*The `orders-pipeline` View open in the visual Relational Graph editor, showing the operator palette, connected nodes, right-hand inspector, and generated Tutorial D expression.*
+
 Next, expand **Datasources → Updates** to inspect reusable write operations such as **`log-low-stock-work-notes`** and **`delete-orders-from-pipeline`**. Click **Dry-Run Preview** to see what rows an Update would affect without changing any data.
+
+![Parameterized View inventory-stock-search with Min Stock set to 50](assets/screenshots/parameterized-view.png)
+
+*The parameterized `inventory-stock-search` View displaying its inline `VIEW PARAMS` bar (`Min Stock: 50`) and live filtered results.*
 
 ### 4. Try Forms, Summary Reports and Applications
 
@@ -201,6 +217,10 @@ Next, expand **Datasources → Updates** to inspect reusable write operations su
 3. Under **Applications**, select **`operations-portal`** and click **Launch App**.
    - It opens in a new tab at `/apps/operations-portal` inside the stripped, form-only **Application Player** — no workbench chrome, no SQL editors, just the application's navigation bar, forms, and reports.
 
+![3D Inventory Multivariate Analytics report preview](assets/screenshots/report-3d-analytics.png)
+
+*The `stock-3d-analytics` Summary Report previewing interactive WebGL `SCATTER_3D` and `SURFACE_3D` visualizations.*
+
 ### 5. Browse Live Code and Call a Hosted REST Endpoint
 
 1. In the **Code** section of the sidebar, click **Edit** to open the inline **Code Workbench**.
@@ -209,6 +229,11 @@ Next, expand **Datasources → Updates** to inspect reusable write operations su
    - `java/src/main/java/org/reldb/datasheet/workspace/endpoints/InventoryQuotePlugin.java` — the quote/price endpoint handler.
    - `python/hooks/promo_guard.py` and `js/hooks/sku-badge.js` — sample Python and Node.js hooks.
    - `endpoints.json` — the manifest mapping HTTP routes under `/endpoints/*` to `PLUGIN`, `SQL`, and `TABLE_RESOURCE` handlers.
+
+![Inline Code Workbench editing PriceGuardPlugin.java](assets/screenshots/code-workbench.png)
+
+*The inline Code Workbench showing `PriceGuardPlugin.java` alongside the workspace's Java, Python, and Node.js components, runtime status pills, and Git/build toolbar.*
+
 3. Call the live hosted endpoint and its generated OpenAPI 3.1 document from your terminal:
 
 ```bash

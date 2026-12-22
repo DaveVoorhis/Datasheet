@@ -27,6 +27,14 @@ You can work in three seamless ways:
 
 Use the **Debug** button for the Code Workbench debugging panel and **Runtimes** to inspect workers and loaded artifacts.
 
+![Inline Code Workbench editing PriceGuardPlugin.java](assets/screenshots/code-workbench.png)
+
+*The inline Code Workbench powered by CodeMirror 6, showing `PriceGuardPlugin.java`, the multi-language Components browser (`Java OK · Python OK · JS OK`), live reload, build, and Git controls.*
+
+![git:code Source_Files Git-as-a-Database grid](assets/screenshots/git-code-repo.png)
+
+*The workspace `code/` repository projected as the `git:code / Source_Files` grid, tracking `endpoints.json`, `java/`, `python/`, and `js/` sources with their commit hashes.*
+
 ---
 
 ## Writing a Validation Hook (`CellPlugin`)
@@ -208,6 +216,10 @@ curl -s -H "Accept: application/msgpack" http://localhost:8080/api/v1/datasource
 ```
 
 In the workbench UI, select any endpoint under **APIs & Sharing → Hosted REST Endpoints** to open **Try Endpoint**, send live requests, inspect responses, or generate an **Endpoint-Calling Form** wired straight to that route.
+
+![Hosted REST Endpoints registry grid in The Datasheet](assets/screenshots/hosted-endpoints.png)
+
+*The `cell:system / Endpoints` grid exposing `TABLE_RESOURCE`, `SQL`, and `PLUGIN` routes under `/endpoints/*` with live OpenAPI 3.1 generation and inline Try buttons.*
 
 ---
 

@@ -112,6 +112,7 @@ export const state = {
     reportEditingId: null,
     reportEditorDraft: null,
     reportEditorTab: "general",
+    reportEditorMode: "STRUCTURED",
     reportRuntimeFilter: "",
     activeReportEvaluated: null,
     mountedReportCharts: [],

@@ -309,6 +309,7 @@ class EndpointFormsIntegrationAndPlaywrightTest {
 
             page.locator("#try-generate-form-btn").click();
             assertThat(page.locator("#form-editor-panel")).isVisible();
+            page.locator("#form-editor-settings-btn").click();
             assertThat(page.locator("#form-editor-id")).hasValue("ep-patch-quote-price-form");
             page.locator("#form-editor-submit-btn").click();
             assertThat(page.locator("#form-editor-panel")).not().isVisible();
@@ -336,6 +337,7 @@ class EndpointFormsIntegrationAndPlaywrightTest {
 
             page.locator("#try-generate-form-btn").click();
             assertThat(page.locator("#form-editor-panel")).isVisible();
+            page.locator("#form-editor-settings-btn").click();
             page.locator("#form-editor-id").fill("rest-getquote-custom");
             page.locator("#form-editor-submit-btn").click();
             assertThat(page.locator("#form-editor-panel")).not().isVisible();
@@ -349,9 +351,10 @@ class EndpointFormsIntegrationAndPlaywrightTest {
             assertThat(page.locator("#form-action-result")).containsText("HTTP 200");
             assertThat(page.locator("#form-action-result")).containsText("SKU-1001");
 
-            // 5. Form Designer endpoint selector ("Populate from Endpoint")
+            // 5. Form Designer endpoint selector ("Populate from Endpoint" in Settings drawer)
             page.locator("#add-form-btn").click();
             assertThat(page.locator("#form-editor-panel")).isVisible();
+            page.locator("#form-editor-settings-btn").click();
             Locator epSelect = page.locator("#form-editor-endpoint-select");
             assertThat(epSelect.locator("optgroup[label=\"Hosted REST Endpoints\"]")).hasCount(1);
             assertThat(epSelect.locator("optgroup[label=\"External REST Operations\"]")).hasCount(1);

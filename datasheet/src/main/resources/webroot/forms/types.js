@@ -162,6 +162,8 @@
  * @property {FormDef[]} redoStack
  * @property {FormCell|null} clipboardCell
  * @property {boolean} inspectorOpen
+ * @property {boolean} settingsOpen
+ * @property {boolean} paletteOpen
  * @property {Record<string, any>|null} previewValues
  * @property {Record<string, any>} previewSubformData
  * @property {Record<string, any>|null} previewRowSample

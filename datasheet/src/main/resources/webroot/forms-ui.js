@@ -76,6 +76,8 @@ export class FormsController {
             redoStack: [],
             clipboardCell: null,
             inspectorOpen: false,
+            settingsOpen: false,
+            paletteOpen: false,
             previewValues: null,
             previewSubformData: {},
             previewRowSample: null

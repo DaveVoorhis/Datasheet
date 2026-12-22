@@ -22,6 +22,7 @@ import {
     renderEvaluatedReportIntoElement,
     startReportChartThemeObserver
 } from "./report-renderer.js";
+import { ensureGridLayout, ReportGridDesigner } from "./report-grid-designer.js";
 
 export { ensurePlotlyLoaded };
 
@@ -46,6 +47,107 @@ let availableSourceTablesCache = [];
 let availableSourceFieldsCache = [];
 let activeReportGeneralFilterBuilder = null;
 let reportFilterController = null;
+let gridDesigner = null;
+
+function ensureGridDesigner() {
+    if (gridDesigner) return gridDesigner;
+    gridDesigner = new ReportGridDesigner({
+        els,
+        getDraft: () => state.reportEditorDraft,
+        setDraft: (d) => { state.reportEditorDraft = d; },
+        getState: () => state,
+        getSourceFields: () => availableSourceFieldsCache,
+        getSourceTables: () => availableSourceTablesCache,
+        refreshSourceTables: (dsId) => refreshSourceTablesForDraft(dsId),
+        refreshSourceSchema: (draft) => refreshSourceSchemaForDraft(draft),
+        rebuildFromStructured: () => convertReportEditorMode("GRID", { forceConvert: true }),
+        openCodeForReport: (draft) => appActions.openCodeForReport?.(draft),
+        setStatus: (kind, msg) => setReportEditorStatus(kind, msg),
+        isEditingSavedReport: () => Boolean(state.reportEditingId),
+        renderCodeBehindTab: (host, draft) => renderReportCodeBehindTab(host, draft)
+    });
+    gridDesigner.wireEvents();
+    return gridDesigner;
+}
+
+function syncReportEditorModeUi(mode) {
+    const isGrid = mode === "GRID";
+    state.reportEditorMode = isGrid ? "GRID" : "STRUCTURED";
+    els.reportEditorModeStructuredBtn?.classList.toggle("active", !isGrid);
+    els.reportEditorModeGridBtn?.classList.toggle("active", isGrid);
+    els.reportEditorTabs?.classList.toggle("hidden", isGrid);
+    els.reportEditorTabBody?.classList.toggle("hidden", isGrid);
+    if (els.reportEditorSubtitleHint) {
+        els.reportEditorSubtitleHint.textContent = isGrid
+            ? "Design banded grid layouts for headers, break sections, body rows, and footers. All settings live in slide-out drawers."
+            : "Configure datasources, header/footer bands, formatted & computed columns, multi-level breakpoints, sections, and 2D/3D charts.";
+    }
+    const gd = ensureGridDesigner();
+    gd.setVisible(isGrid);
+    if (isGrid) {
+        if (state.reportEditorDraft) {
+            state.reportEditorDraft.definitionMode = "GRID";
+            ensureGridLayout(state.reportEditorDraft);
+        }
+        gd.render();
+    } else {
+        if (state.reportEditorDraft) {
+            state.reportEditorDraft.definitionMode = "STRUCTURED";
+        }
+        renderReportEditorTabContent();
+    }
+}
+
+async function convertReportEditorMode(targetMode, { forceConvert = false } = {}) {
+    const draft = state.reportEditorDraft;
+    if (!draft) return;
+    if (!forceConvert && state.reportEditorMode === targetMode) return;
+
+    if (targetMode === "GRID") {
+        if (draft.gridLayout && !forceConvert) {
+            draft.definitionMode = "GRID";
+            syncReportEditorModeUi("GRID");
+            return;
+        }
+        setReportEditorStatus("info", "Converting report definition to banded grid layout…");
+        const res = await apiJson("/api/v1/reports/convert-mode", {
+            method: "POST",
+            body: JSON.stringify({ targetMode: "GRID", report: draft }),
+            actionLabel: "Convert report to Grid mode",
+            isMutation: false
+        });
+        if (!res.ok) {
+            setReportEditorStatus("error", formatApiErrorMessage(res.data, "Failed converting report to Grid mode"));
+            return;
+        }
+        state.reportEditorDraft = normalizeDraftFromReport(res.data.report);
+        state.reportEditorDraft.definitionMode = "GRID";
+        setReportEditorStatus("ok", "Converted to banded Grid Layout mode.");
+        syncReportEditorModeUi("GRID");
+        ensureGridDesigner().open();
+        return;
+    }
+
+    setReportEditorStatus("info", "Converting banded grid layout back to structured mode…");
+    const res = await apiJson("/api/v1/reports/convert-mode", {
+        method: "POST",
+        body: JSON.stringify({ targetMode: "STRUCTURED", report: draft }),
+        actionLabel: "Convert report to Structured mode",
+        isMutation: false
+    });
+    if (!res.ok) {
+        setReportEditorStatus("error", formatApiErrorMessage(res.data, "Failed converting report to Structured mode"));
+        return;
+    }
+    state.reportEditorDraft = normalizeDraftFromReport(res.data.report);
+    state.reportEditorDraft.definitionMode = "STRUCTURED";
+    const warnings = Array.isArray(res.data.warnings) ? res.data.warnings : [];
+    setReportEditorStatus(
+        warnings.length > 0 ? "warn" : "ok",
+        warnings.length > 0 ? `Converted with notes: ${warnings.join(" · ")}` : "Converted to Structured mode."
+    );
+    syncReportEditorModeUi("STRUCTURED");
+}
 
 function setReportEditorStatus(kind, msg) {
     if (!els.reportEditorStatus) return;
@@ -1144,7 +1246,11 @@ export async function openReportEditor(reportOrNull = null, options = {}) {
 
     await refreshSourceTablesForDraft(state.reportEditorDraft.datasourceId);
     await refreshSourceSchemaForDraft(state.reportEditorDraft);
-    renderReportEditorTabContent();
+    const startMode = (!isNew && String(state.reportEditorDraft.definitionMode || "").toUpperCase() === "GRID" && state.reportEditorDraft.gridLayout)
+        ? "GRID"
+        : "STRUCTURED";
+    ensureGridDesigner().open();
+    syncReportEditorModeUi(startMode);
     openWorkspacePanel(els.reportEditorPanel);
 }
 
@@ -1153,6 +1259,7 @@ async function autoBuildReportFromCurrentSource() {
     if (!draft) return;
     if (!draft.datasourceId || !draft.tableName) {
         setReportEditorStatus("error", "Select a primary Datasource and Table/View first.");
+        if (state.reportEditorMode === "GRID") ensureGridDesigner().openSettingsForMissingId();
         return;
     }
     setReportEditorStatus("info", "Inspecting schema and auto-building summary report…");
@@ -1183,13 +1290,21 @@ async function autoBuildReportFromCurrentSource() {
         state.reportEditorDraft.codeBehind = prevCodeBehind;
     }
     await refreshSourceSchemaForDraft(state.reportEditorDraft);
-    renderReportEditorTabContent();
+    if (state.reportEditorMode === "GRID") {
+        await convertReportEditorMode("GRID", { forceConvert: true });
+    } else {
+        renderReportEditorTabContent();
+    }
     setReportEditorStatus("ok", "Populated columns, breakpoint, KPI summary bar, and default charts from table schema.");
 }
 
 async function previewDraftInEditor() {
     const draft = state.reportEditorDraft;
-    if (!draft || !els.reportEditorTabBody) return;
+    if (!draft) return;
+    if (state.reportEditorMode === "GRID") {
+        draft.definitionMode = "GRID";
+        ensureGridLayout(draft);
+    }
     setReportEditorStatus("info", "Executing draft preview…");
     const res = await apiJson("/api/v1/reports/preview", {
         method: "POST",
@@ -1205,6 +1320,11 @@ async function previewDraftInEditor() {
         return;
     }
     setReportEditorStatus("ok", `Preview evaluated ${res.data.totalRowCount ?? 0} rows.`);
+    if (state.reportEditorMode === "GRID") {
+        await ensureGridDesigner().showPreview(res.data, state.reportEditingId || null);
+        return;
+    }
+    if (!els.reportEditorTabBody) return;
     let previewWrap = els.reportEditorTabBody.querySelector(".rpt-preview-frame");
     if (!previewWrap) {
         previewWrap = document.createElement("div");
@@ -1225,10 +1345,11 @@ async function saveReportFromEditor() {
     const cleanId = String(draft.id || "").trim();
     if (!cleanId) {
         setReportEditorStatus("error", "Report ID is required.");
+        if (state.reportEditorMode === "GRID") ensureGridDesigner().openSettingsForMissingId();
         return;
     }
     const isEdit = Boolean(state.reportEditingId);
-    const payload = { ...draft };
+    const payload = { ...draft, definitionMode: state.reportEditorMode === "GRID" ? "GRID" : "STRUCTURED" };
     if (isEdit && cleanId.toLowerCase() !== state.reportEditingId.toLowerCase()) {
         payload.newId = cleanId;
     }
@@ -1254,6 +1375,8 @@ async function saveReportFromEditor() {
         await loadCellInfo({ autoOpenDefault: false });
         await openReportView(saved);
     } finally {
+        gridDesigner?.closeDrawers();
+        gridDesigner?.hidePreview();
         closeWorkspacePanel(els.reportEditorPanel);
     }
     showBanner("ok", `Saved report '${saved.id}'.`);
@@ -1274,6 +1397,8 @@ async function deleteActiveOrEditingReport(targetId) {
         showBanner("error", formatApiErrorMessage(res.data, "Delete failed"));
         return;
     }
+    gridDesigner?.closeDrawers();
+    gridDesigner?.hidePreview();
     closeWorkspacePanel(els.reportEditorPanel);
     if (state.activeView?.kind === "report" && state.activeView.id.toLowerCase() === targetId.toLowerCase()) {
         clearWorkspaceGrid({ clearLastDisplayed: true });
@@ -1298,6 +1423,8 @@ async function duplicateEditingReport() {
         return;
     }
     const dup = res.data.report;
+    gridDesigner?.closeDrawers();
+    gridDesigner?.hidePreview();
     closeWorkspacePanel(els.reportEditorPanel);
     await loadCellInfo({ autoOpenDefault: false });
     await openReportView(dup);
@@ -1370,8 +1497,15 @@ export function wireReportsEvents() {
             renderReportEditorTabContent();
         });
     });
-    els.reportEditorClose?.addEventListener("click", () => closeWorkspacePanel(els.reportEditorPanel));
-    els.reportEditorCancelBtn?.addEventListener("click", () => closeWorkspacePanel(els.reportEditorPanel));
+    els.reportEditorModeStructuredBtn?.addEventListener("click", () => void convertReportEditorMode("STRUCTURED"));
+    els.reportEditorModeGridBtn?.addEventListener("click", () => void convertReportEditorMode("GRID"));
+    const closeReportEditor = () => {
+        gridDesigner?.closeDrawers();
+        gridDesigner?.hidePreview();
+        closeWorkspacePanel(els.reportEditorPanel);
+    };
+    els.reportEditorClose?.addEventListener("click", closeReportEditor);
+    els.reportEditorCancelBtn?.addEventListener("click", closeReportEditor);
     els.reportEditorGenerateBtn?.addEventListener("click", () => void autoBuildReportFromCurrentSource());
     els.reportEditorPreviewBtn?.addEventListener("click", () => void previewDraftInEditor());
     els.reportEditorSaveBtn?.addEventListener("click", () => void saveReportFromEditor());
@@ -1379,7 +1513,7 @@ export function wireReportsEvents() {
     els.reportEditorDeleteBtn?.addEventListener("click", () => void deleteActiveOrEditingReport(state.reportEditingId));
     els.reportEditorOpenDsBtn?.addEventListener("click", () => {
         if (state.reportEditingId) {
-            closeWorkspacePanel(els.reportEditorPanel);
+            closeReportEditor();
             void openReportDatasourceTable(`report:${state.reportEditingId}`, "Report");
         }
     });

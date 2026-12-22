@@ -45,7 +45,9 @@ public record ReportDefinition(
         @JsonProperty("createdAt") String createdAt,
         @JsonProperty("updatedAt") String updatedAt,
         @JsonProperty("group") String group,
-        @JsonProperty("codeBehind") ReportCodeBehindConfig codeBehind) {
+        @JsonProperty("codeBehind") ReportCodeBehindConfig codeBehind,
+        @JsonProperty("definitionMode") ReportDefinitionMode definitionMode,
+        @JsonProperty("gridLayout") ReportGridLayout gridLayout) {
 
     private static final Pattern SAFE_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
 
@@ -84,6 +86,35 @@ public record ReportDefinition(
         createdAt = (createdAt == null || createdAt.isBlank()) ? now : createdAt.trim();
         updatedAt = (updatedAt == null || updatedAt.isBlank()) ? now : updatedAt.trim();
         group = GroupPathSupport.normalizeGroup(group);
+        definitionMode = definitionMode == null ? ReportDefinitionMode.STRUCTURED : definitionMode;
+    }
+
+    public ReportDefinition(
+            String id,
+            String title,
+            String subtitle,
+            String description,
+            String datasourceId,
+            String tableName,
+            Map<String, String> viewParameters,
+            String filter,
+            ReportPageSetup pageSetup,
+            ReportBand header,
+            ReportBand footer,
+            List<ReportColumn> columns,
+            List<ReportBreakpoint> breakpoints,
+            List<ReportSection> sections,
+            List<ReportChart> charts,
+            ReportSummaryBar summaryBar,
+            Map<String, Object> properties,
+            String createdAt,
+            String updatedAt,
+            String group,
+            ReportCodeBehindConfig codeBehind) {
+        this(id, title, subtitle, description, datasourceId, tableName,
+                viewParameters, filter, pageSetup, header, footer,
+                columns, breakpoints, sections, charts, summaryBar, properties,
+                createdAt, updatedAt, group, codeBehind, ReportDefinitionMode.STRUCTURED, null);
     }
 
     public ReportDefinition(
@@ -127,12 +158,22 @@ public record ReportDefinition(
         return CellUri.REPORT_PREFIX + id;
     }
 
+    @JsonIgnore
+    public boolean isGridMode() {
+        return definitionMode == ReportDefinitionMode.GRID && gridLayout != null;
+    }
+
+    @JsonIgnore
+    public ReportDefinitionMode effectiveDefinitionMode() {
+        return definitionMode == null ? ReportDefinitionMode.STRUCTURED : definitionMode;
+    }
+
     public ReportDefinition withId(String updatedId) {
         return new ReportDefinition(
                 updatedId, title, subtitle, description, datasourceId, tableName,
                 viewParameters, filter, pageSetup, header, footer,
                 columns, breakpoints, sections, charts, summaryBar, properties,
-                createdAt, Instant.now().toString(), group, codeBehind);
+                createdAt, Instant.now().toString(), group, codeBehind, definitionMode, gridLayout);
     }
 
     public ReportDefinition withColumns(List<ReportColumn> updatedColumns) {
@@ -140,7 +181,7 @@ public record ReportDefinition(
                 id, title, subtitle, description, datasourceId, tableName,
                 viewParameters, filter, pageSetup, header, footer,
                 updatedColumns, breakpoints, sections, charts, summaryBar, properties,
-                createdAt, Instant.now().toString(), group, codeBehind);
+                createdAt, Instant.now().toString(), group, codeBehind, definitionMode, gridLayout);
     }
 
     public ReportDefinition withBreakpoints(List<ReportBreakpoint> updatedBreakpoints) {
@@ -148,7 +189,7 @@ public record ReportDefinition(
                 id, title, subtitle, description, datasourceId, tableName,
                 viewParameters, filter, pageSetup, header, footer,
                 columns, updatedBreakpoints, sections, charts, summaryBar, properties,
-                createdAt, Instant.now().toString(), group, codeBehind);
+                createdAt, Instant.now().toString(), group, codeBehind, definitionMode, gridLayout);
     }
 
     public ReportDefinition withSections(List<ReportSection> updatedSections) {
@@ -156,7 +197,7 @@ public record ReportDefinition(
                 id, title, subtitle, description, datasourceId, tableName,
                 viewParameters, filter, pageSetup, header, footer,
                 columns, breakpoints, updatedSections, charts, summaryBar, properties,
-                createdAt, Instant.now().toString(), group, codeBehind);
+                createdAt, Instant.now().toString(), group, codeBehind, definitionMode, gridLayout);
     }
 
     public ReportDefinition withCharts(List<ReportChart> updatedCharts) {
@@ -164,7 +205,7 @@ public record ReportDefinition(
                 id, title, subtitle, description, datasourceId, tableName,
                 viewParameters, filter, pageSetup, header, footer,
                 columns, breakpoints, sections, updatedCharts, summaryBar, properties,
-                createdAt, Instant.now().toString(), group, codeBehind);
+                createdAt, Instant.now().toString(), group, codeBehind, definitionMode, gridLayout);
     }
 
     public ReportDefinition withGroup(String nextGroup) {
@@ -172,7 +213,7 @@ public record ReportDefinition(
                 id, title, subtitle, description, datasourceId, tableName,
                 viewParameters, filter, pageSetup, header, footer,
                 columns, breakpoints, sections, charts, summaryBar, properties,
-                createdAt, Instant.now().toString(), nextGroup, codeBehind);
+                createdAt, Instant.now().toString(), nextGroup, codeBehind, definitionMode, gridLayout);
     }
 
     public ReportDefinition withCodeBehind(ReportCodeBehindConfig nextCodeBehind) {
@@ -180,7 +221,7 @@ public record ReportDefinition(
                 id, title, subtitle, description, datasourceId, tableName,
                 viewParameters, filter, pageSetup, header, footer,
                 columns, breakpoints, sections, charts, summaryBar, properties,
-                createdAt, Instant.now().toString(), group, nextCodeBehind);
+                createdAt, Instant.now().toString(), group, nextCodeBehind, definitionMode, gridLayout);
     }
 
     public ReportDefinition withTitleAndSubtitle(String nextTitle, String nextSubtitle) {
@@ -188,7 +229,24 @@ public record ReportDefinition(
                 id, nextTitle, nextSubtitle, description, datasourceId, tableName,
                 viewParameters, filter, pageSetup, header, footer,
                 columns, breakpoints, sections, charts, summaryBar, properties,
-                createdAt, updatedAt, group, codeBehind);
+                createdAt, updatedAt, group, codeBehind, definitionMode, gridLayout);
+    }
+
+    public ReportDefinition withDefinitionMode(ReportDefinitionMode nextMode) {
+        return new ReportDefinition(
+                id, title, subtitle, description, datasourceId, tableName,
+                viewParameters, filter, pageSetup, header, footer,
+                columns, breakpoints, sections, charts, summaryBar, properties,
+                createdAt, Instant.now().toString(), group, codeBehind,
+                nextMode == null ? ReportDefinitionMode.STRUCTURED : nextMode, gridLayout);
+    }
+
+    public ReportDefinition withGridLayout(ReportGridLayout nextGridLayout) {
+        return new ReportDefinition(
+                id, title, subtitle, description, datasourceId, tableName,
+                viewParameters, filter, pageSetup, header, footer,
+                columns, breakpoints, sections, charts, summaryBar, properties,
+                createdAt, Instant.now().toString(), group, codeBehind, definitionMode, nextGridLayout);
     }
 
     private static Map<String, String> normalizeStringMap(Map<String, String> raw) {

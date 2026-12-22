@@ -429,10 +429,243 @@ function renderEvaluatedGroupDom(group, columns) {
     return block;
 }
 
+function sanitizeGridImageSrc(raw) {
+    if (!raw) return "";
+    const trimmed = String(raw).trim();
+    if (!trimmed) return "";
+    const lower = trimmed.toLowerCase();
+    if (lower.startsWith("http://") || lower.startsWith("https://")
+        || lower.startsWith("/") || lower.startsWith("./") || lower.startsWith("../")
+        || lower.startsWith("data:image/")) {
+        return trimmed;
+    }
+    return "";
+}
+
+function gridTrackToCss(track, isColumn) {
+    const unit = String(track?.unit || (isColumn ? "FR" : "AUTO")).toUpperCase();
+    const size = track?.size;
+    if (unit === "AUTO" || size == null || Number.isNaN(Number(size))) {
+        return isColumn ? "minmax(80px, 1fr)" : "auto";
+    }
+    if (unit === "PX") return `${Math.max(0, Number(size))}px`;
+    if (unit === "PERCENT") return `${Math.max(0, Number(size))}%`;
+    return `${Math.max(0.1, Number(size))}fr`;
+}
+
+function applyGridCellBorderStyle(el, borderStyle, borderColor, bandShowGrid, bandBorderColor) {
+    const mode = String(borderStyle || "INHERIT").toUpperCase();
+    const color = borderColor || bandBorderColor || "var(--border)";
+    if (mode === "NONE") {
+        el.style.border = "none";
+        return;
+    }
+    if (mode === "ALL" || mode === "BOX") {
+        el.style.border = `1px solid ${color}`;
+        return;
+    }
+    if (mode === "TOP") {
+        el.style.borderTop = `1px solid ${color}`;
+        return;
+    }
+    if (mode === "BOTTOM") {
+        el.style.borderBottom = `1px solid ${color}`;
+        return;
+    }
+    if (mode === "TOP_BOTTOM") {
+        el.style.borderTop = `1px solid ${color}`;
+        el.style.borderBottom = `1px solid ${color}`;
+        return;
+    }
+    if (bandShowGrid) {
+        el.style.borderRight = `1px solid ${color}`;
+        el.style.borderBottom = `1px solid ${color}`;
+    }
+}
+
+function renderEvaluatedGridBandDom(band, bandKindClass, chartCollector, opts = {}) {
+    if (!band || band.visible === false) return null;
+    const cols = Array.isArray(band.columns) && band.columns.length > 0 ? band.columns : [{ unit: "FR", size: 1 }];
+    const rows = Array.isArray(band.rows) && band.rows.length > 0 ? band.rows : [{ unit: "AUTO" }];
+
+    const el = document.createElement("div");
+    el.className = `rpt-grid-band ${bandKindClass}`;
+    if (band.showGridLines) el.classList.add("has-grid-lines");
+    if (band.pageBreakBefore) el.classList.add("has-page-break-before");
+    if (band.pageBreakAfter) el.classList.add("has-page-break-after");
+
+    el.style.gridTemplateColumns = cols.map(t => gridTrackToCss(t, true)).join(" ");
+    el.style.gridTemplateRows = rows.map(t => gridTrackToCss(t, false)).join(" ");
+    if (band.gapPx > 0) el.style.gap = `${band.gapPx}px`;
+    if (band.paddingPx != null) el.style.padding = `${band.paddingPx}px`;
+    if (opts.rowBg) {
+        el.style.backgroundColor = opts.rowBg;
+    } else if (band.backgroundColor) {
+        el.style.backgroundColor = band.backgroundColor;
+    }
+    if (band.borderColor) {
+        el.style.borderColor = band.borderColor;
+    }
+
+    for (const cell of band.cells || []) {
+        const rs = Math.max(1, Number(cell.rowSpan || 1));
+        const cs = Math.max(1, Number(cell.colSpan || 1));
+        const type = String(cell.cellType || "EMPTY").toUpperCase();
+        const cellEl = document.createElement("div");
+        cellEl.className = `rpt-grid-cell rpt-grid-cell-${type.toLowerCase()}`;
+        cellEl.style.gridRow = `${Number(cell.row || 0) + 1} / span ${rs}`;
+        cellEl.style.gridColumn = `${Number(cell.column || 0) + 1} / span ${cs}`;
+
+        const align = String(cell.align || "LEFT").toUpperCase();
+        const vAlign = String(cell.verticalAlign || "MIDDLE").toUpperCase();
+        cellEl.style.textAlign = align === "RIGHT" ? "right" : (align === "CENTER" ? "center" : "left");
+        cellEl.style.justifyContent = vAlign === "TOP" ? "flex-start" : (vAlign === "BOTTOM" ? "flex-end" : "center");
+        cellEl.style.alignItems = align === "RIGHT" ? "flex-end" : (align === "CENTER" ? "center" : "flex-start");
+
+        if (cell.fontSizePt != null) cellEl.style.fontSize = `${cell.fontSizePt}pt`;
+        if (cell.fontWeight === "BOLD") cellEl.style.fontWeight = "700";
+        else if (cell.fontWeight === "SEMIBOLD") cellEl.style.fontWeight = "600";
+        else if (cell.fontWeight === "NORMAL") cellEl.style.fontWeight = "400";
+        if (cell.fontStyle === "ITALIC") cellEl.style.fontStyle = "italic";
+        if (cell.textColor) cellEl.style.color = cell.textColor;
+        if (cell.backgroundColor) cellEl.style.backgroundColor = cell.backgroundColor;
+        if (cell.paddingPx != null) cellEl.style.padding = `${cell.paddingPx}px`;
+        applyGridCellBorderStyle(cellEl, cell.borderStyle, cell.borderColor, band.showGridLines, band.borderColor);
+
+        if (type === "DIVIDER") {
+            const hr = document.createElement("hr");
+            hr.className = "rpt-divider rpt-grid-divider";
+            if (cell.borderColor) hr.style.borderTopColor = cell.borderColor;
+            cellEl.appendChild(hr);
+        } else if (type === "IMAGE") {
+            const safeSrc = sanitizeGridImageSrc(cell.imageSrc);
+            if (safeSrc) {
+                const img = document.createElement("img");
+                img.className = "rpt-grid-image";
+                img.src = safeSrc;
+                img.alt = cell.label || "Report image";
+                cellEl.appendChild(img);
+            } else if (cell.label) {
+                cellEl.textContent = cell.label;
+            }
+        } else if (type === "CHART") {
+            const evalChart = cell.chart;
+            if (evalChart) {
+                const chCard = document.createElement("div");
+                chCard.className = "rpt-chart-card rpt-grid-chart-card";
+                chCard.dataset.chartId = evalChart.chart?.id || cell.chartId || "";
+                const chHead = document.createElement("div");
+                chHead.className = "rpt-chart-head";
+                const titleEl = document.createElement("span");
+                titleEl.className = "rpt-chart-title";
+                titleEl.textContent = evalChart.resolvedTitle || evalChart.chart?.title || cell.chartId || "Chart";
+                const badge = document.createElement("span");
+                badge.className = "ds-badge";
+                badge.textContent = evalChart.chart?.chartType || "BAR";
+                chHead.append(titleEl, badge);
+                chCard.appendChild(chHead);
+                const hostEl = document.createElement("div");
+                hostEl.className = "rpt-chart-host";
+                hostEl.id = `rpt-grid-chart-${Math.random().toString(36).slice(2, 9)}`;
+                chCard.appendChild(hostEl);
+                cellEl.appendChild(chCard);
+                chartCollector.push({ hostEl, evalChart });
+            } else if (cell.chartId) {
+                const missing = document.createElement("div");
+                missing.className = "form-hint";
+                missing.textContent = `Chart '${cell.chartId}' not found.`;
+                cellEl.appendChild(missing);
+            }
+        } else if (type === "PAGE_NUMBER") {
+            const raw = cell.formattedValue ?? cell.rawText ?? cell.label ?? "";
+            const cleaned = stripPageTokensForHtml(raw);
+            if (cleaned) cellEl.textContent = cleaned;
+        } else if (type === "LABEL") {
+            const raw = cell.formattedValue ?? cell.rawText ?? cell.label ?? "";
+            cellEl.textContent = stripPageTokensForHtml(raw);
+        } else if (type !== "EMPTY") {
+            const text = cell.formattedValue ?? cell.rawText ?? "";
+            cellEl.textContent = String(text);
+        }
+
+        el.appendChild(cellEl);
+    }
+
+    return el;
+}
+
+function renderEvaluatedGridGroupDom(group, chartCollector) {
+    const wrap = document.createElement("div");
+    wrap.className = `rpt-grid-group level-${group.level || 1}`;
+    if (group.breakSection?.pageBreakBefore) wrap.classList.add("has-page-break-before");
+    if (group.breakSection?.pageBreakAfter) wrap.classList.add("has-page-break-after");
+
+    if (group.header) {
+        const hdr = renderEvaluatedGridBandDom(group.header, "rpt-grid-band-break-header", chartCollector);
+        if (hdr) wrap.appendChild(hdr);
+    }
+    const subgroups = Array.isArray(group.subgroups) ? group.subgroups : [];
+    if (subgroups.length > 0) {
+        for (const sub of subgroups) {
+            wrap.appendChild(renderEvaluatedGridGroupDom(sub, chartCollector));
+        }
+    } else if (group.breakSection?.hideDetailRows !== true) {
+        (group.bodyRows || []).forEach((rowBand, idx) => {
+            const rowBg = (idx % 2 === 1 && rowBand.alternateRowColor) ? rowBand.alternateRowColor : null;
+            const b = renderEvaluatedGridBandDom(rowBand, "rpt-grid-band-body", chartCollector, { rowBg });
+            if (b) wrap.appendChild(b);
+        });
+    }
+    if (group.footer) {
+        const ftr = renderEvaluatedGridBandDom(group.footer, "rpt-grid-band-break-footer", chartCollector);
+        if (ftr) wrap.appendChild(ftr);
+    }
+    return wrap;
+}
+
+function renderEvaluatedGridReportDom(evaluatedGrid, chartCollector) {
+    const wrap = document.createElement("div");
+    wrap.className = "rpt-grid-doc";
+
+    const rh = renderEvaluatedGridBandDom(evaluatedGrid.reportHeader, "rpt-grid-band-report-header", chartCollector);
+    if (rh) wrap.appendChild(rh);
+
+    const ph = renderEvaluatedGridBandDom(evaluatedGrid.pageHeader, "rpt-grid-band-page-header", chartCollector);
+    if (ph) wrap.appendChild(ph);
+
+    const groups = Array.isArray(evaluatedGrid.groups) ? evaluatedGrid.groups : [];
+    if (groups.length > 0) {
+        for (const g of groups) {
+            wrap.appendChild(renderEvaluatedGridGroupDom(g, chartCollector));
+        }
+    } else {
+        (evaluatedGrid.bodyRows || []).forEach((rowBand, idx) => {
+            const rowBg = (idx % 2 === 1 && rowBand.alternateRowColor) ? rowBand.alternateRowColor : null;
+            const b = renderEvaluatedGridBandDom(rowBand, "rpt-grid-band-body", chartCollector, { rowBg });
+            if (b) wrap.appendChild(b);
+        });
+    }
+
+    const rf = renderEvaluatedGridBandDom(evaluatedGrid.reportFooter, "rpt-grid-band-report-footer", chartCollector);
+    if (rf) wrap.appendChild(rf);
+
+    const pf = renderEvaluatedGridBandDom(evaluatedGrid.pageFooter, "rpt-grid-band-page-footer", chartCollector);
+    if (pf) wrap.appendChild(pf);
+
+    return wrap;
+}
+
 export function renderEvaluatedReportIntoElement(targetEl, evaluated, chartCollector) {
     targetEl.innerHTML = "";
     const doc = document.createElement("div");
     doc.className = "rpt-doc";
+
+    if (evaluated?.evaluatedGrid) {
+        doc.classList.add("rpt-doc-grid");
+        doc.appendChild(renderEvaluatedGridReportDom(evaluated.evaluatedGrid, chartCollector));
+        targetEl.appendChild(doc);
+        return;
+    }
 
     const headerBand = renderBandDom(evaluated.resolvedHeader, "rpt-band-header");
     if (headerBand) doc.appendChild(headerBand);

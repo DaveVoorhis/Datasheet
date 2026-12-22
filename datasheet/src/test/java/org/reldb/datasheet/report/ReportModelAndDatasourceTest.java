@@ -830,4 +830,200 @@ class ReportModelAndDatasourceTest {
         }
         return count;
     }
+
+    @Test
+    void bandedGridLayoutValidationConversionExecutionAndExports() throws Exception {
+        // 1. Validate bounds and overlap checks on ReportGridBand
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () ->
+                new ReportGridBand("bad-bounds", true,
+                        List.of(ReportGridTrack.defaultColumn(), ReportGridTrack.defaultColumn()),
+                        List.of(ReportGridTrack.defaultRow()),
+                        List.of(new ReportGridCell(0, 1, 1, 2, ReportGridCellType.LABEL,
+                                null, "Wide", null, null, null, null, null, null, null, null,
+                                null, null, null, null, null, null, null, null, null, null, null, null, Map.of())),
+                        null, null, false, null, false, false, true, false, 0, null));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () ->
+                new ReportGridBand("bad-overlap", true,
+                        List.of(ReportGridTrack.defaultColumn(), ReportGridTrack.defaultColumn()),
+                        List.of(ReportGridTrack.defaultRow()),
+                        List.of(
+                                new ReportGridCell(0, 0, 1, 2, ReportGridCellType.LABEL,
+                                        null, "First", null, null, null, null, null, null, null, null,
+                                        null, null, null, null, null, null, null, null, null, null, null, null, Map.of()),
+                                new ReportGridCell(0, 1, 1, 1, ReportGridCellType.LABEL,
+                                        null, "Overlap", null, null, null, null, null, null, null, null,
+                                        null, null, null, null, null, null, null, null, null, null, null, null, Map.of())),
+                        null, null, false, null, false, false, true, false, 0, null));
+
+        // 2. Auto-convert structured report to GRID and back to STRUCTURED
+        ReportCatalog catalog = new ReportCatalog();
+        ReportService service = new ReportService("grid-cell", catalog);
+        DataProviderRegistry registry = createSampleRegistry(service);
+        service.setProviderRegistry(registry);
+
+        ReportDefinition structured = service.generateReportFromTable(
+                "orders-grid", "Orders Grid Report", SALES_DS, ORDERS_TABLE, "region", true, false);
+        ReportGridLayout convertedGrid = ReportGridLayoutConverter.fromStructured(structured);
+        assertNotNull(convertedGrid.reportHeader());
+        assertNotNull(convertedGrid.body());
+        assertEquals(1, convertedGrid.breakSections().size());
+        assertEquals("region", convertedGrid.breakSections().getFirst().fieldName());
+
+        ReportDefinition roundTripSrc = structured.withGridLayout(convertedGrid).withDefinitionMode(ReportDefinitionMode.GRID);
+        ReportGridLayoutConverter.ConversionResult back = ReportGridLayoutConverter.toStructured(roundTripSrc);
+        assertEquals(ReportDefinitionMode.STRUCTURED, back.report().definitionMode());
+        assertFalse(back.report().columns().isEmpty());
+        assertEquals(1, back.report().breakpoints().size());
+
+        // 3. Build explicit banded GRID report with 2-level break sections, expressions, aggregates, merged cells & chart
+        ReportChart regChart = new ReportChart(
+                "ch-region", "Sales by Region", null, ReportChartType.BAR,
+                null, null, null, "region", null, List.of("qty"), null,
+                ReportAggregateType.SUM, "Region", "Qty", null,
+                560, 280, true, true, List.of("#1d4ed8"), 28.0, 40.0, Map.of());
+
+        List<ReportGridTrack> cols4 = List.of(
+                ReportGridTrack.columnFr(1.5),
+                ReportGridTrack.columnFr(1.5),
+                ReportGridTrack.columnFr(1.0),
+                ReportGridTrack.columnFr(1.2));
+        ReportGridBand rptHdr = new ReportGridBand("report-header", true, cols4,
+                List.of(ReportGridTrack.defaultRow(), ReportGridTrack.defaultRow()),
+                List.of(
+                        new ReportGridCell(0, 0, 1, 4, ReportGridCellType.LABEL,
+                                "Title", "{{report.title}}", null, null, null, null, null, null, null, null,
+                                null, null, "LEFT", "MIDDLE", 16, "BOLD", "NORMAL", "#0f172a", "#eff6ff",
+                                "BOTTOM", "#1d4ed8", 8, Map.of()),
+                        new ReportGridCell(1, 0, 1, 2, ReportGridCellType.LABEL,
+                                null, "Rows: {{rowCount}}", null, null, null, null, null, null, null, null,
+                                null, null, "LEFT", "MIDDLE", 9, "NORMAL", "NORMAL", "#475569", null,
+                                "NONE", null, 4, Map.of()),
+                        new ReportGridCell(1, 2, 1, 2, ReportGridCellType.DIVIDER,
+                                null, null, null, null, null, null, null, null, null, null,
+                                null, null, null, null, null, null, null, null, null,
+                                "BOTTOM", "#cbd5e1", 2, Map.of())),
+                null, null, false, null, false, false, true, false, 0, 4);
+        ReportGridBand pgHdr = new ReportGridBand("page-header", true, cols4,
+                List.of(ReportGridTrack.defaultRow()),
+                List.of(
+                        new ReportGridCell(0, 0, 1, 2, ReportGridCellType.LABEL, null, "Product", null, null, null, null, null, null, null, null, null, null, "LEFT", "MIDDLE", 9, "BOLD", null, null, "#e2e8f0", "BOTTOM", "#94a3b8", 4, Map.of()),
+                        new ReportGridCell(0, 2, 1, 1, ReportGridCellType.LABEL, null, "Qty", null, null, null, null, null, null, null, null, null, null, "RIGHT", "MIDDLE", 9, "BOLD", null, null, "#e2e8f0", "BOTTOM", "#94a3b8", 4, Map.of()),
+                        new ReportGridCell(0, 3, 1, 1, ReportGridCellType.LABEL, null, "Line Total", null, null, null, null, null, null, null, null, null, null, "RIGHT", "MIDDLE", 9, "BOLD", null, null, "#e2e8f0", "BOTTOM", "#94a3b8", 4, Map.of())),
+                null, null, false, null, false, false, true, true, 0, 0);
+        ReportGridBand body = new ReportGridBand("body", true, cols4,
+                List.of(ReportGridTrack.defaultRow()),
+                List.of(
+                        new ReportGridCell(0, 0, 1, 2, ReportGridCellType.FIELD, null, null, "product", null, null, ReportValueFormat.TEXT, null, null, null, null, null, null, "LEFT", "MIDDLE", 9, "NORMAL", null, null, null, "INHERIT", null, 4, Map.of()),
+                        new ReportGridCell(0, 2, 1, 1, ReportGridCellType.FIELD, null, null, "qty", null, null, ReportValueFormat.INTEGER, null, 0, null, null, null, null, "RIGHT", "MIDDLE", 9, "NORMAL", null, null, null, "INHERIT", null, 4, Map.of()),
+                        new ReportGridCell(0, 3, 1, 1, ReportGridCellType.EXPRESSION, null, null, null, "qty * unit_price", null, ReportValueFormat.CURRENCY, "$", 2, null, null, null, null, "RIGHT", "MIDDLE", 9, "NORMAL", null, null, null, "INHERIT", null, 4, Map.of())),
+                null, "#cbd5e1", true, "#f8fafc", false, false, true, false, 0, 0);
+        ReportGridBreakSection brkRegion = new ReportGridBreakSection(
+                "brk-region", "region", "Region", "ASC", false, false, false, true,
+                new ReportGridBand("brk-region-head", true, cols4, List.of(ReportGridTrack.defaultRow()),
+                        List.of(new ReportGridCell(0, 0, 1, 4, ReportGridCellType.LABEL, null, "Region: {{group.value}} ({{group.count}})", null, null, null, null, null, null, null, null, null, null, "LEFT", "MIDDLE", 10, "BOLD", null, "#1e3a8a", "#dbeafe", "TOP_BOTTOM", "#93c5fd", 5, Map.of())),
+                        null, null, false, null, false, false, true, false, 0, 0),
+                new ReportGridBand("brk-region-foot", true, cols4, List.of(ReportGridTrack.defaultRow()),
+                        List.of(
+                                new ReportGridCell(0, 0, 1, 2, ReportGridCellType.LABEL, null, "Subtotal {{group.value}}", null, null, null, null, null, null, null, null, null, null, "LEFT", "MIDDLE", 9, "BOLD", null, null, "#f1f5f9", "TOP", "#94a3b8", 4, Map.of()),
+                                new ReportGridCell(0, 2, 1, 1, ReportGridCellType.AGGREGATE, null, null, "qty", null, ReportAggregateType.SUM, ReportValueFormat.INTEGER, null, 0, null, null, null, null, "RIGHT", "MIDDLE", 9, "BOLD", null, null, "#f1f5f9", "TOP", "#94a3b8", 4, Map.of()),
+                                new ReportGridCell(0, 3, 1, 1, ReportGridCellType.AGGREGATE, null, null, null, "qty * unit_price", ReportAggregateType.SUM, ReportValueFormat.CURRENCY, "$", 2, null, null, null, null, "RIGHT", "MIDDLE", 9, "BOLD", null, null, "#f1f5f9", "TOP", "#94a3b8", 4, Map.of())),
+                        null, null, false, null, false, false, true, false, 0, 0));
+        ReportGridBreakSection brkQuarter = new ReportGridBreakSection(
+                "brk-quarter", "quarter", "Quarter", "ASC", false, false, false, true,
+                new ReportGridBand("brk-quarter-head", true, cols4, List.of(ReportGridTrack.defaultRow()),
+                        List.of(new ReportGridCell(0, 0, 1, 4, ReportGridCellType.LABEL, null, "Quarter: {{group.value}}", null, null, null, null, null, null, null, null, null, null, "LEFT", "MIDDLE", 9, "SEMIBOLD", "ITALIC", "#334155", "#f1f5f9", "NONE", null, 3, Map.of())),
+                        null, null, false, null, false, false, true, false, 0, 0),
+                new ReportGridBand("brk-quarter-foot", true, cols4, List.of(ReportGridTrack.defaultRow()),
+                        List.of(new ReportGridCell(0, 0, 1, 4, ReportGridCellType.LABEL, null, "End Q {{group.value}}", null, null, null, null, null, null, null, null, null, null, "RIGHT", "MIDDLE", 8, "NORMAL", "ITALIC", "#64748b", null, "NONE", null, 2, Map.of())),
+                        null, null, false, null, false, false, true, false, 0, 0));
+        ReportGridBand rptFtr = new ReportGridBand("report-footer", true, cols4,
+                List.of(ReportGridTrack.defaultRow(), ReportGridTrack.defaultRow()),
+                List.of(
+                        new ReportGridCell(0, 0, 1, 2, ReportGridCellType.LABEL, null, "Grand Total", null, null, null, null, null, null, null, null, null, null, "LEFT", "MIDDLE", 10, "BOLD", null, null, "#e0e7ff", "ALL", "#6366f1", 5, Map.of()),
+                        new ReportGridCell(0, 2, 1, 1, ReportGridCellType.AGGREGATE, null, null, "qty", null, ReportAggregateType.SUM, ReportValueFormat.INTEGER, null, 0, null, null, null, null, "RIGHT", "MIDDLE", 10, "BOLD", null, null, "#e0e7ff", "ALL", "#6366f1", 5, Map.of()),
+                        new ReportGridCell(0, 3, 1, 1, ReportGridCellType.AGGREGATE, null, null, null, "qty * unit_price", ReportAggregateType.SUM, ReportValueFormat.CURRENCY, "$", 2, "Total: ", null, null, null, "RIGHT", "MIDDLE", 10, "BOLD", null, null, "#e0e7ff", "ALL", "#6366f1", 5, Map.of()),
+                        new ReportGridCell(1, 0, 1, 4, ReportGridCellType.CHART, "Region Chart", null, null, null, null, null, null, null, null, null, "ch-region", null, "CENTER", "MIDDLE", null, null, null, null, null, "NONE", null, 4, Map.of())),
+                null, null, false, null, false, false, true, false, 0, 4);
+        ReportGridBand pgFtr = new ReportGridBand("page-footer", true,
+                List.of(ReportGridTrack.defaultColumn(), ReportGridTrack.defaultColumn()),
+                List.of(ReportGridTrack.defaultRow()),
+                List.of(
+                        new ReportGridCell(0, 0, 1, 1, ReportGridCellType.LABEL, null, "Datasheet Grid Report", null, null, null, null, null, null, null, null, null, null, "LEFT", "MIDDLE", 8, "NORMAL", null, "#64748b", null, "NONE", null, 2, Map.of()),
+                        new ReportGridCell(0, 1, 1, 1, ReportGridCellType.PAGE_NUMBER, null, "Page {{page}} of {{pages}}", null, null, null, null, null, null, null, null, null, null, "RIGHT", "MIDDLE", 8, "NORMAL", null, "#64748b", null, "NONE", null, 2, Map.of())),
+                null, null, false, null, false, false, true, true, 0, 0);
+
+        ReportGridLayout layout = new ReportGridLayout(
+                rptHdr, pgHdr, List.of(brkRegion, brkQuarter), body, pgFtr, rptFtr, Boolean.TRUE);
+        ReportDefinition gridReport = new ReportDefinition(
+                "multi-break-grid", "Multi-Break Grid Report", "2-level grouping", "Test grid mode",
+                SALES_DS, ORDERS_TABLE, Map.of(), null,
+                new ReportPageSetup("A4", "PORTRAIT", 14.0, 12.0, 14.0, 12.0, "EXECUTIVE", "#1d4ed8", "SANS"),
+                ReportBand.defaultHeader(), ReportBand.defaultFooter(),
+                List.of(), List.of(), List.of(), List.of(regChart),
+                new ReportSummaryBar(false, "Grand Totals", "BOTTOM", false, List.of(), null),
+                Map.of(), "2026-04-10T00:00:00Z", "2026-04-10T00:00:00Z",
+                null, null, ReportDefinitionMode.GRID, layout);
+
+        // 4. Persist and reload via ReportService + virtual datasource
+        service.saveReport(gridReport);
+        ReportDefinition loaded = service.getReport("multi-break-grid");
+        assertEquals(ReportDefinitionMode.GRID, loaded.definitionMode());
+        assertNotNull(loaded.gridLayout());
+        assertEquals(2, loaded.gridLayout().breakSections().size());
+
+        ReportGridDataProvider provider = new ReportGridDataProvider(service);
+        QueryResult catRows = provider.listRows("reports", ReportSchemas.TABLE_REPORTS, Map.of(), 50, 0, null, null);
+        assertTrue(catRows.getRows().stream().anyMatch(r ->
+                "multi-break-grid".equals(r.get("id")) && "GRID".equals(r.get("definitionMode"))));
+        QueryResult perReportRows = provider.listRows("report:multi-break-grid", ReportSchemas.TABLE_REPORT, Map.of(), 10, 0, null, null);
+        assertEquals(1, perReportRows.getRows().size());
+        assertEquals("GRID", perReportRows.getRows().getFirst().get("definitionMode"));
+
+        // 5. Execute and verify 2-level groups & grand totals
+        ReportExecutionEngine engine = new ReportExecutionEngine(registry, null);
+        ReportExportService exportService = new ReportExportService(engine);
+        EvaluatedReport evaluated = exportService.preview(loaded, Map.of(), null, false);
+        assertNotNull(evaluated.evaluatedGrid());
+        assertEquals(3, evaluated.evaluatedGrid().groups().size()); // East, North, South
+        EvaluatedGridReport.EvaluatedGridGroup north = evaluated.evaluatedGrid().groups().stream()
+                .filter(g -> "North".equals(g.displayValue())).findFirst().orElseThrow();
+        assertEquals(2, north.subgroups().size()); // Q1, Q2
+        assertTrue(evaluated.evaluatedGrid().reportFooter().cells().stream()
+                .anyMatch(c -> c.formattedValue() != null && c.formattedValue().startsWith("Total: $")));
+
+        // 6. Export HTML, PDF, DOCX (strict OOXML validation!), DOC, JSON
+        String htmlStr = new String(exportService.render(evaluated, ReportOutputFormat.HTML,
+                new ReportExportService.ExportOptions(true, true, "/vendor/plotly.min.js", true)).bytes(), StandardCharsets.UTF_8);
+        assertTrue(htmlStr.contains("Multi-Break Grid Report"));
+        assertTrue(htmlStr.contains("Plotly.newPlot"));
+        assertFalse(htmlStr.contains("{{page}}"));
+
+        byte[] pdfBytes = exportService.render(evaluated, ReportOutputFormat.PDF,
+                ReportExportService.ExportOptions.defaultFor(ReportOutputFormat.PDF)).bytes();
+        try (PDDocument pdf = Loader.loadPDF(pdfBytes)) {
+            assertTrue(pdf.getNumberOfPages() >= 1);
+            String txt = new PDFTextStripper().getText(pdf);
+            assertTrue(txt.contains("Multi-Break Grid Report"));
+            assertTrue(txt.contains("Region: North"));
+            assertTrue(txt.contains("Grand Total"));
+            assertEquals(1, countValidPdfDrawnImages(pdf));
+        }
+
+        byte[] docxBytes = exportService.render(evaluated, ReportOutputFormat.DOCX,
+                ReportExportService.ExportOptions.defaultFor(ReportOutputFormat.DOCX)).bytes();
+        try (XWPFDocument docx = new XWPFDocument(new ByteArrayInputStream(docxBytes))) {
+            assertFalse(docx.getTables().isEmpty());
+            assertEquals(1, docx.getAllPictures().size());
+        }
+        assertValidDocxOoxml(docxBytes);
+
+        String docStr = new String(exportService.render(evaluated, ReportOutputFormat.DOC,
+                ReportExportService.ExportOptions.defaultFor(ReportOutputFormat.DOC)).bytes(), StandardCharsets.UTF_8);
+        assertTrue(docStr.contains("MIME-Version: 1.0"));
+        assertTrue(docStr.contains("Multi-Break Grid Report"));
+
+        String jsonStr = new String(exportService.render(evaluated, ReportOutputFormat.JSON,
+                ReportExportService.ExportOptions.defaultFor(ReportOutputFormat.JSON)).bytes(), StandardCharsets.UTF_8);
+        assertTrue(jsonStr.contains("\"evaluatedGrid\""));
+    }
 }

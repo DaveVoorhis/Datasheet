@@ -172,11 +172,16 @@ class FormsIntegrationAndPlaywrightTest {
             assertThat(formsToggle).hasAttribute("aria-expanded", "true");
             assertThat(page.locator("#forms-nav")).isVisible();
 
-            // 2. Create a predefined subform via + Form
+            // 2. Create a predefined subform via + Form (metadata lives inside Settings drawer)
             page.locator("#add-form-btn").click();
             assertThat(page.locator("#form-editor-panel")).isVisible();
+            assertThat(page.locator("#form-editor-settings-drawer")).not().isVisible();
+            page.locator("#form-editor-settings-btn").click();
+            assertThat(page.locator("#form-editor-settings-drawer")).isVisible();
             page.locator("#form-editor-id").fill("contact-card");
             page.locator("#form-editor-title-input").fill("Contact Card");
+            page.locator("#form-editor-settings-close-btn").click();
+            assertThat(page.locator("#form-editor-settings-drawer")).not().isVisible();
             page.locator("#form-editor-rem-row-btn").click();
             page.locator("#form-editor-rem-col-btn").click();
             page.locator("#form-editor-properties-btn").click();
@@ -197,11 +202,13 @@ class FormsIntegrationAndPlaywrightTest {
 
             // 3. Create a data-bound form populated from inventory / Inventory + embedding contact-card subform
             page.locator("#add-form-btn").click();
+            page.locator("#form-editor-settings-btn").click();
             page.locator("#form-editor-id").fill("inventory-card");
             page.locator("#form-editor-title-input").fill("Inventory Card");
             page.locator("#form-editor-ds").selectOption("inventory");
             page.locator("#form-editor-table").selectOption("Inventory");
             page.locator("#form-editor-populate-btn").click();
+            page.locator("#form-editor-settings-close-btn").click();
 
             // Test spreadsheet-like column and row resizing by dragging borders
             Locator colResizer0 = page.locator("#form-editor-grid-canvas .form-sheet-col-resizer[data-col-resizer=\"0\"]");
@@ -317,6 +324,7 @@ class FormsIntegrationAndPlaywrightTest {
             editBtn.click();
 
             assertThat(page.locator("#form-editor-panel")).isVisible();
+            page.locator("#form-editor-settings-btn").click();
             assertThat(page.locator("#form-editor-id")).hasValue("inventory-card");
             assertThat(page.locator("#form-editor-allow-filter")).isChecked();
             assertThat(page.locator("#form-editor-allow-sort")).isChecked();
@@ -332,11 +340,13 @@ class FormsIntegrationAndPlaywrightTest {
 
             // Turning sorting off too hides the query bar completely; turning both back on restores it
             editBtn.click();
+            page.locator("#form-editor-settings-btn").click();
             page.locator("#form-editor-allow-sort").uncheck();
             page.locator("#form-editor-submit-btn").click();
             assertThat(page.locator("#form-runtime-query-bar")).not().isVisible();
 
             editBtn.click();
+            page.locator("#form-editor-settings-btn").click();
             page.locator("#form-editor-allow-filter").check();
             page.locator("#form-editor-allow-sort").check();
             page.locator("#form-editor-submit-btn").click();
@@ -448,12 +458,16 @@ class FormsIntegrationAndPlaywrightTest {
             createFormBtn.click();
 
             assertThat(page.locator("#form-editor-panel")).isVisible();
+            page.locator("#form-editor-settings-btn").click();
             assertThat(page.locator("#form-editor-id")).hasValue("orders-form");
+            page.locator("#form-editor-settings-close-btn").click();
 
-            // 2. Embed related child OrderItems via Related Tables quick chip
+            // 2. Embed related child OrderItems via Related Tables quick chip in Toolbox drawer
+            page.locator("#form-editor-palette-btn").click();
             Locator embedChildBtn = page.locator("#form-editor-palette button[data-related-table=\"OrderItems\"]");
             assertThat(embedChildBtn).isVisible();
             embedChildBtn.click();
+            page.locator("#form-editor-palette-close-btn").click();
             assertThat(page.locator("#form-editor-grid-canvas .form-design-cell.is-subform")).isVisible();
 
             // 3. Add a row for a COMPUTED total-qty formula and test Undo / Redo + Live Preview
@@ -461,7 +475,9 @@ class FormsIntegrationAndPlaywrightTest {
             int rowCountBefore = page.locator("#form-editor-grid-canvas .form-sheet-row-header").count();
             int formulaRow = rowCountBefore - 1;
             page.locator("#form-editor-grid-canvas .form-design-cell[data-row=\"" + formulaRow + "\"][data-col=\"0\"]").click();
+            page.locator("#form-editor-palette-btn").click();
             page.locator("#form-editor-palette button[data-palette-widget=\"COMPUTED\"]").click();
+            page.locator("#form-editor-palette-close-btn").click();
             page.locator("#form-editor-grid-canvas .form-design-cell[data-row=\"" + formulaRow + "\"][data-col=\"0\"]").dblclick();
             assertThat(page.locator("#form-editor-inspector-drawer")).isVisible();
             page.locator("#cell-insp-widget-label").fill("Total Line Qty");
@@ -472,7 +488,9 @@ class FormsIntegrationAndPlaywrightTest {
 
             // Place a BADGE in adjacent cell, then verify Undo removes it and Redo restores it
             page.locator("#form-editor-grid-canvas .form-design-cell[data-row=\"" + formulaRow + "\"][data-col=\"1\"]").click();
+            page.locator("#form-editor-palette-btn").click();
             page.locator("#form-editor-palette button[data-palette-widget=\"BADGE\"]").click();
+            page.locator("#form-editor-palette-close-btn").click();
             assertThat(page.locator("#form-editor-grid-canvas .form-design-cell[data-row=\"" + formulaRow + "\"][data-col=\"1\"]"))
                     .containsText("BADGE");
             page.locator("#form-editor-undo-btn").click();
@@ -802,25 +820,22 @@ class FormsIntegrationAndPlaywrightTest {
             page.locator("header.toolbar #edit-form-btn").click();
             assertThat(page.locator("#form-editor-panel")).isVisible();
 
-            // Verify Bug #2: spacing between panels inside the form editor modal
-            BoundingBox renameBox = page.locator("#form-editor-rename-wrap").boundingBox();
-            BoundingBox topMetaBox = page.locator("#form-editor-visual-pane > .form-grid").boundingBox();
-            BoundingBox descMetaBox = page.locator("#form-editor-visual-pane > .form-field").boundingBox();
-            BoundingBox bindingSubpanelBox = page.locator("#form-editor-visual-pane > .subpanel").nth(0).boundingBox();
-            BoundingBox designerSubpanelBox = page.locator("#form-editor-visual-pane > .subpanel").nth(1).boundingBox();
-            assertNotNull(renameBox);
-            assertNotNull(topMetaBox);
-            assertNotNull(descMetaBox);
-            assertNotNull(bindingSubpanelBox);
-            assertNotNull(designerSubpanelBox);
-            assertTrue(topMetaBox.y - (renameBox.y + renameBox.height) >= 8.0,
-                    "Expected gap below rename panel, got " + (topMetaBox.y - (renameBox.y + renameBox.height)));
-            assertTrue(descMetaBox.y - (topMetaBox.y + topMetaBox.height) >= 8.0,
-                    "Expected gap between ID/Title row and Description, got " + (descMetaBox.y - (topMetaBox.y + topMetaBox.height)));
-            assertTrue(bindingSubpanelBox.y - (descMetaBox.y + descMetaBox.height) >= 8.0,
-                    "Expected gap above binding panel, got " + (bindingSubpanelBox.y - (descMetaBox.y + descMetaBox.height)));
-            assertTrue(designerSubpanelBox.y - (bindingSubpanelBox.y + bindingSubpanelBox.height) >= 8.0,
-                    "Expected gap between subpanels, got " + (designerSubpanelBox.y - (bindingSubpanelBox.y + bindingSubpanelBox.height)));
+            // Open Settings drawer where metadata, binding, and code-behind now live
+            page.locator("#form-editor-settings-btn").click();
+            Locator settingsDrawer = page.locator("#form-editor-settings-drawer");
+            assertThat(settingsDrawer).isVisible();
+            page.waitForFunction("() => {"
+                    + "const d = document.getElementById('form-editor-settings-drawer');"
+                    + "const w = document.querySelector('.form-editor-body-wrap');"
+                    + "if (!d || !w || !d.classList.contains('is-open')) return false;"
+                    + "return Math.abs(d.getBoundingClientRect().left - w.getBoundingClientRect().left) < 2;"
+                    + "}");
+            assertThat(page.locator("#form-editor-rename-wrap")).isVisible();
+            Object settingsOverflow = page.evaluate("() => {"
+                    + "const b = document.querySelector('#form-editor-settings-drawer .form-insp-drawer-body');"
+                    + "return b.scrollWidth > b.clientWidth;"
+                    + "}");
+            assertEquals(Boolean.FALSE, settingsOverflow, "Expected zero horizontal overflow in Settings drawer");
 
             assertThat(page.locator("#form-editor-codebehind-details > summary")).hasText("Code-Behind Form");
             if (page.locator("#form-editor-codebehind-details[open]").count() == 0) {
@@ -849,6 +864,8 @@ class FormsIntegrationAndPlaywrightTest {
 
             page.locator("header.toolbar #edit-form-btn").click();
             assertThat(page.locator("#form-editor-panel")).isVisible();
+            page.locator("#form-editor-settings-btn").click();
+            assertThat(page.locator("#form-editor-settings-drawer")).isVisible();
             if (page.locator("#form-editor-codebehind-details[open]").count() == 0) {
                 page.locator("#form-editor-codebehind-details > summary").click();
             }
@@ -1028,7 +1045,8 @@ class FormsIntegrationAndPlaywrightTest {
             page.locator("#create-form-from-grid-btn").click();
             assertThat(page.locator("#form-editor-panel")).isVisible();
 
-            // Palette exposes both inbound OrderItems and outbound Locations FK chips
+            // Palette drawer exposes both inbound OrderItems and outbound Locations FK chips
+            page.locator("#form-editor-palette-btn").click();
             assertThat(page.locator("#form-editor-palette button[data-related-table=\"OrderItems\"]")).isVisible();
             assertThat(page.locator("#form-editor-palette button[data-referenced-table=\"Locations\"]")).isVisible();
 
@@ -1231,20 +1249,32 @@ class FormsIntegrationAndPlaywrightTest {
             page.locator("header.toolbar #edit-form-btn").click();
             assertThat(page.locator("#form-editor-panel")).isVisible();
 
-            // Drawer starts closed; edge tab visible; canvas spans full subpanel width
+            // Drawers start closed; edge tabs visible; canvas fills the content area with runtime-like previews
             Locator drawer = page.locator("#form-editor-inspector-drawer");
+            Locator settingsDrawer = page.locator("#form-editor-settings-drawer");
+            Locator paletteDrawer = page.locator("#form-editor-palette-drawer");
             Locator edgeTab = page.locator("#form-editor-inspector-edge-tab");
             assertThat(drawer).not().isVisible();
+            assertThat(settingsDrawer).not().isVisible();
+            assertThat(paletteDrawer).not().isVisible();
             assertThat(edgeTab).isVisible();
+            assertThat(page.locator("#form-editor-settings-edge-tab")).isVisible();
+            assertThat(page.locator("#form-editor-palette-edge-tab")).isVisible();
 
-            BoundingBox subpanelBox = page.locator("#form-editor-visual-pane > .subpanel").nth(1).boundingBox();
+            BoundingBox visualPaneBox = page.locator("#form-editor-visual-pane").boundingBox();
             BoundingBox canvasPaneBox = page.locator(".form-editor-canvas-pane").boundingBox();
-            assertNotNull(subpanelBox);
+            assertNotNull(visualPaneBox);
             assertNotNull(canvasPaneBox);
-            assertTrue(canvasPaneBox.width > subpanelBox.width * 0.90,
-                    "Expected full-width canvas pane (>90% of subpanel), got " + canvasPaneBox.width + " / " + subpanelBox.width);
+            assertTrue(canvasPaneBox.width > visualPaneBox.width * 0.95,
+                    "Expected full-bleed canvas pane (>95% of visual pane), got " + canvasPaneBox.width + " / " + visualPaneBox.width);
+            assertTrue(canvasPaneBox.height > visualPaneBox.height * 0.80,
+                    "Expected tall full-bleed canvas pane (>80% of visual pane), got " + canvasPaneBox.height + " / " + visualPaneBox.height);
+            assertTrue(page.locator("#form-editor-grid-canvas .form-design-cell-preview").count() > 0,
+                    "Expected runtime-like preview inside designer cells");
 
-            // Description spans full width on its own row beneath Form ID and Title
+            // Open Settings drawer -> Description spans full width below Form ID & Title with zero overflow
+            page.locator("#form-editor-settings-btn").click();
+            assertThat(settingsDrawer).isVisible();
             BoundingBox idBox = page.locator("#form-editor-id").boundingBox();
             BoundingBox titleBox = page.locator("#form-editor-title-input").boundingBox();
             BoundingBox descBox = page.locator("#form-editor-desc").boundingBox();
@@ -1253,8 +1283,8 @@ class FormsIntegrationAndPlaywrightTest {
             assertNotNull(descBox);
             assertTrue(descBox.y > idBox.y && descBox.y > titleBox.y,
                     "Expected Description below Form ID and Title, got id.y=" + idBox.y + ", title.y=" + titleBox.y + ", desc.y=" + descBox.y);
-            assertTrue(descBox.width >= subpanelBox.width * 0.95,
-                    "Expected full-width Description (>=95% of subpanel), got " + descBox.width + " / " + subpanelBox.width);
+            page.locator("#form-editor-settings-close-btn").click();
+            assertThat(settingsDrawer).not().isVisible();
 
             // Single-click updates selection & edge tab cell badge without opening drawer
             Locator targetWidgetCell = page.locator("#form-editor-grid-canvas .form-design-cell.is-widget").nth(1);
@@ -1318,7 +1348,7 @@ class FormsIntegrationAndPlaywrightTest {
             }
 
             Object hasOverflow = page.evaluate("() => {"
-                    + "const body = document.querySelector('.form-insp-drawer-body');"
+                    + "const body = document.querySelector('#form-editor-inspector-drawer .form-insp-drawer-body');"
                     + "const val = document.getElementById('cell-insp-validation-details');"
                     + "const cond = document.getElementById('cell-insp-conditional-details');"
                     + "return (body.scrollWidth > body.clientWidth)"
@@ -1336,7 +1366,7 @@ class FormsIntegrationAndPlaywrightTest {
             page.locator("#cell-insp-cond-visible-builder [data-fb-value]").first().fill("0");
             assertThat(page.locator("#cell-insp-cond-visible-builder [data-fb-preview]")).containsText("stock > 0");
             Object hasBuilderOverflow = page.evaluate("() => {"
-                    + "const body = document.querySelector('.form-insp-drawer-body');"
+                    + "const body = document.querySelector('#form-editor-inspector-drawer .form-insp-drawer-body');"
                     + "const cond = document.getElementById('cell-insp-conditional-details');"
                     + "return (body.scrollWidth > body.clientWidth) || (cond.scrollWidth > cond.clientWidth);"
                     + "}");

@@ -2774,8 +2774,15 @@
 <div id="form-editor-panel" class="workspace-panel hidden">
     <div class="modal-card modal-card-xl">
         <div class="modal-header">
-            <h3 id="form-editor-title">New Form</h3>
+            <div class="form-editor-title-row">
+                <h3 id="form-editor-title">New Form</h3>
+                <span id="form-editor-source-pill" class="form-editor-source-pill" title="Bound data source">Unbound</span>
+            </div>
             <div class="modal-header-actions">
+                <div class="form-editor-drawer-btns" role="group" aria-label="Form designer drawers">
+                    <button id="form-editor-settings-btn" class="btn btn-secondary form-editor-drawer-btn" type="button" title="Open Form Settings drawer" aria-expanded="false" aria-controls="form-editor-settings-drawer">Settings</button>
+                    <button id="form-editor-palette-btn" class="btn btn-secondary form-editor-drawer-btn" type="button" title="Open Widgets and Fields toolbox drawer" aria-expanded="false" aria-controls="form-editor-palette-drawer">Toolbox</button>
+                </div>
                 <div class="mode-toggle" role="group" aria-label="Form editor mode">
                     <button id="form-editor-mode-visual-btn" class="mode-btn active" type="button">Visual Designer</button>
                     <button id="form-editor-mode-preview-btn" class="mode-btn" type="button">Live Preview</button>
@@ -2787,37 +2794,108 @@
         </div>
         <div class="form-editor-body-wrap">
         <div class="modal-form modal-scroll">
-            <div id="form-editor-rename-wrap" class="subpanel hidden">
-                <span class="ds-section-label">Rename Form</span>
-                <div class="input-action-row">
-                    <input id="form-editor-rename-input" type="text" aria-label="New form name" placeholder="new-form-id">
-                    <button type="button" id="form-editor-rename-btn" class="btn btn-secondary">Rename Form</button>
+            <div id="form-editor-visual-pane" class="form-editor-mode-pane form-editor-visual-fullbleed">
+                <div class="form-designer-topbar">
+                    <div class="form-grid-toolbar">
+                        <button id="form-editor-undo-btn" class="btn-mini" type="button" disabled title="Undo (Ctrl/Cmd+Z)">↶ Undo</button>
+                        <button id="form-editor-redo-btn" class="btn-mini" type="button" disabled title="Redo (Ctrl/Cmd+Shift+Z)">↷ Redo</button>
+                        <span class="form-toolbar-sep" aria-hidden="true"></span>
+                        <span id="form-editor-sel-badge" class="form-sheet-sel-badge" title="Active spreadsheet cell or range">A1</span>
+                        <button id="form-editor-properties-btn" class="btn-mini form-editor-props-btn" type="button" title="Edit selected cell properties (Double-click cell or press Enter)" aria-expanded="false" aria-controls="form-editor-inspector-drawer">Properties</button>
+                        <button id="form-editor-merge-btn" class="btn-mini" type="button" disabled title="Merge selected cells (drag across cells or Shift+Click a range)">Merge</button>
+                        <button id="form-editor-unmerge-btn" class="btn-mini" type="button" disabled title="Unmerge selected merged cell">Unmerge</button>
+                        <span class="form-toolbar-sep" aria-hidden="true"></span>
+                        <button id="form-editor-add-row-btn" class="btn-mini" type="button" title="Append row">+ Row</button>
+                        <button id="form-editor-rem-row-btn" class="btn-mini" type="button" title="Remove last row">- Row</button>
+                        <button id="form-editor-add-col-btn" class="btn-mini" type="button" title="Append column">+ Column</button>
+                        <button id="form-editor-rem-col-btn" class="btn-mini" type="button" title="Remove last column">- Column</button>
+                    </div>
                 </div>
-                <div class="form-hint">Updates subform references in other forms automatically.</div>
+                <div id="form-editor-track-bar" class="form-sheet-track-bar hidden"></div>
+                <div id="form-editor-designer-split" class="form-editor-designer-split form-editor-canvas-fill">
+                    <div class="form-editor-canvas-pane">
+                        <div id="form-editor-grid-canvas" class="form-editor-grid-canvas form-sheet-grid"></div>
+                    </div>
+                </div>
             </div>
 
-            <div id="form-editor-visual-pane" class="form-editor-mode-pane">
-                <div class="form-grid form-editor-meta-grid">
+            <div id="form-editor-preview-pane" class="form-editor-mode-pane hidden">
+                <div class="form-preview-banner">
+                    <span class="form-hint">Interactive preview — test layout, formulas, conditional rules, lookups, and validation before saving.</span>
+                    <button id="form-editor-preview-refresh-btn" type="button" class="btn-mini">Reset Preview Data</button>
+                </div>
+                <div id="form-editor-preview-host" class="form-editor-preview-host"></div>
+            </div>
+
+            <div id="form-editor-json-pane" class="form-editor-mode-pane hidden">
+                <div class="form-field">
+                    <label for="form-editor-json-textarea">FormDefinition JSON</label>
+                    <textarea id="form-editor-json-textarea" class="spec-textarea" rows="18" spellcheck="false"></textarea>
+                </div>
+            </div>
+        </div>
+
+        <div class="form-edge-tab-stack-left">
+            <button id="form-editor-settings-edge-tab" class="form-side-edge-tab form-side-edge-tab-left" type="button" title="Open Form Settings drawer" aria-label="Open form settings" aria-controls="form-editor-settings-drawer">
+                <span class="form-inspector-edge-chevron" aria-hidden="true">›</span>
+                <span class="form-inspector-edge-label">Settings</span>
+            </button>
+            <button id="form-editor-palette-edge-tab" class="form-side-edge-tab form-side-edge-tab-left" type="button" title="Open Widgets and Fields toolbox" aria-label="Open widgets and fields toolbox" aria-controls="form-editor-palette-drawer">
+                <span class="form-inspector-edge-chevron" aria-hidden="true">›</span>
+                <span class="form-inspector-edge-label">Toolbox</span>
+            </button>
+        </div>
+
+        <button id="form-editor-inspector-edge-tab" class="form-inspector-edge-tab" type="button" title="Edit selected cell properties" aria-label="Open cell properties" aria-controls="form-editor-inspector-drawer">
+            <span class="form-inspector-edge-chevron" aria-hidden="true">‹</span>
+            <span class="form-inspector-edge-label">Properties</span>
+            <span id="form-editor-inspector-edge-cell" class="form-inspector-edge-cell">A1</span>
+        </button>
+
+        <div id="form-editor-inspector-backdrop" class="form-inspector-backdrop" aria-hidden="true"></div>
+
+        <div id="form-editor-settings-drawer" class="form-side-drawer form-side-drawer-left" role="dialog" aria-label="Form Settings" aria-hidden="true" tabindex="-1" inert>
+            <div class="form-insp-drawer-header">
+                <div class="form-insp-drawer-title-group">
+                    <strong>Form Settings</strong>
+                    <span class="form-insp-kind-pill">Metadata &amp; Data</span>
+                </div>
+                <button id="form-editor-settings-close-btn" class="btn-mini form-insp-close-btn" type="button" title="Close Form Settings (Esc)" aria-label="Close Form Settings">✕</button>
+            </div>
+            <div class="form-insp-drawer-body">
+                <div id="form-editor-rename-wrap" class="subpanel hidden">
+                    <span class="ds-section-label">Rename Form</span>
+                    <div class="input-action-row">
+                        <input id="form-editor-rename-input" type="text" aria-label="New form name" placeholder="new-form-id">
+                        <button type="button" id="form-editor-rename-btn" class="btn btn-secondary">Rename Form</button>
+                    </div>
+                    <div class="form-hint">Updates subform references in other forms automatically.</div>
+                </div>
+
+                <div class="subpanel form-drawer-section">
+                    <span class="ds-section-label">Identity</span>
+                    <div class="form-grid form-editor-meta-grid-drawer">
+                        <label class="form-field">
+                            <span>Form ID</span>
+                            <input id="form-editor-id" type="text" placeholder="order-entry">
+                        </label>
+                        <label class="form-field">
+                            <span>Title</span>
+                            <input id="form-editor-title-input" type="text" placeholder="Order Entry Form">
+                        </label>
+                        <label class="form-field">
+                            <span>Group (optional)</span>
+                            <input id="form-editor-group" type="text" list="forms-group-datalist" placeholder="e.g. Sales/Invoicing">
+                            <datalist id="forms-group-datalist"></datalist>
+                        </label>
+                    </div>
                     <label class="form-field">
-                        <span>Form ID</span>
-                        <input id="form-editor-id" type="text" placeholder="order-entry">
-                    </label>
-                    <label class="form-field">
-                        <span>Title</span>
-                        <input id="form-editor-title-input" type="text" placeholder="Order Entry Form">
-                    </label>
-                    <label class="form-field">
-                        <span>Group (optional)</span>
-                        <input id="form-editor-group" type="text" list="forms-group-datalist" placeholder="e.g. Sales/Invoicing">
-                        <datalist id="forms-group-datalist"></datalist>
+                        <span>Description</span>
+                        <input id="form-editor-desc" type="text" placeholder="Optional description">
                     </label>
                 </div>
-                <label class="form-field">
-                    <span>Description</span>
-                    <input id="form-editor-desc" type="text" placeholder="Optional description">
-                </label>
 
-                <div class="subpanel">
+                <div class="subpanel form-drawer-section">
                     <div class="subpanel-header-row">
                         <span class="ds-section-label">Data Binding &amp; Form Options</span>
                         <div class="form-grid-toolbar">
@@ -2887,9 +2965,9 @@
                             <span>Enable sorting</span>
                         </label>
                     </div>
-                    <details id="form-editor-style-details" class="form-inspector-details">
+                    <details id="form-editor-style-details" class="form-inspector-details" open>
                         <summary>Appearance &amp; Record Display</summary>
-                        <div class="form-grid-4" style="margin-top:6px;">
+                        <div class="form-grid form-drawer-style-grid" style="margin-top:6px;">
                             <label class="form-field">
                                 <span>Grid Gap (px)</span>
                                 <input id="form-editor-gap-px" type="number" min="0" max="48" placeholder="10">
@@ -2984,62 +3062,28 @@
                         </div>
                     </details>
                 </div>
-
-                <div class="subpanel">
-                    <div class="subpanel-header-row">
-                        <span class="ds-section-label">Grid Layout</span>
-                        <div class="form-grid-toolbar">
-                            <button id="form-editor-undo-btn" class="btn-mini" type="button" disabled title="Undo (Ctrl/Cmd+Z)">↶ Undo</button>
-                            <button id="form-editor-redo-btn" class="btn-mini" type="button" disabled title="Redo (Ctrl/Cmd+Shift+Z)">↷ Redo</button>
-                            <span class="form-toolbar-sep" aria-hidden="true"></span>
-                            <span id="form-editor-sel-badge" class="form-sheet-sel-badge" title="Active spreadsheet cell or range">A1</span>
-                            <button id="form-editor-properties-btn" class="btn-mini form-editor-props-btn" type="button" title="Edit selected cell properties (Double-click cell or press Enter)" aria-expanded="false" aria-controls="form-editor-inspector-drawer">Properties</button>
-                            <button id="form-editor-merge-btn" class="btn-mini" type="button" disabled title="Merge selected cells (drag across cells or Shift+Click a range)">Merge</button>
-                            <button id="form-editor-unmerge-btn" class="btn-mini" type="button" disabled title="Unmerge selected merged cell">Unmerge</button>
-                            <span class="form-toolbar-sep" aria-hidden="true"></span>
-                            <button id="form-editor-add-row-btn" class="btn-mini" type="button" title="Append row">+ Row</button>
-                            <button id="form-editor-rem-row-btn" class="btn-mini" type="button" title="Remove last row">- Row</button>
-                            <button id="form-editor-add-col-btn" class="btn-mini" type="button" title="Append column">+ Column</button>
-                            <button id="form-editor-rem-col-btn" class="btn-mini" type="button" title="Remove last column">- Column</button>
-                        </div>
-                    </div>
-                    <div id="form-editor-palette" class="form-editor-palette"></div>
-                    <div id="form-editor-track-bar" class="form-sheet-track-bar"></div>
-                    <div id="form-editor-designer-split" class="form-editor-designer-split">
-                        <div class="form-editor-canvas-pane">
-                            <div id="form-editor-grid-canvas" class="form-editor-grid-canvas form-sheet-grid"></div>
-                        </div>
-                    </div>
-                </div>
             </div>
-
-            <div id="form-editor-preview-pane" class="form-editor-mode-pane hidden">
-                <div class="form-preview-banner">
-                    <span class="form-hint">Interactive preview — test layout, formulas, conditional rules, lookups, and validation before saving.</span>
-                    <button id="form-editor-preview-refresh-btn" type="button" class="btn-mini">Reset Preview Data</button>
-                </div>
-                <div id="form-editor-preview-host" class="form-editor-preview-host"></div>
-            </div>
-
-            <div id="form-editor-json-pane" class="form-editor-mode-pane hidden">
-                <div class="form-field">
-                    <label for="form-editor-json-textarea">FormDefinition JSON</label>
-                    <textarea id="form-editor-json-textarea" class="spec-textarea" rows="18" spellcheck="false"></textarea>
-                </div>
-            </div>
-
-            <div id="form-editor-error" class="inline-status error hidden"></div>
         </div>
-        <button id="form-editor-inspector-edge-tab" class="form-inspector-edge-tab" type="button" title="Edit selected cell properties" aria-label="Open cell properties" aria-controls="form-editor-inspector-drawer">
-            <span class="form-inspector-edge-chevron" aria-hidden="true">‹</span>
-            <span class="form-inspector-edge-label">Properties</span>
-            <span id="form-editor-inspector-edge-cell" class="form-inspector-edge-cell">A1</span>
-        </button>
-        <div id="form-editor-inspector-backdrop" class="form-inspector-backdrop" aria-hidden="true"></div>
+
+        <div id="form-editor-palette-drawer" class="form-side-drawer form-side-drawer-left form-palette-drawer" role="dialog" aria-label="Widgets and Fields Toolbox" aria-hidden="true" tabindex="-1" inert>
+            <div class="form-insp-drawer-header">
+                <div class="form-insp-drawer-title-group">
+                    <strong>Toolbox</strong>
+                    <span class="form-insp-kind-pill">Widgets &amp; Fields</span>
+                </div>
+                <button id="form-editor-palette-close-btn" class="btn-mini form-insp-close-btn" type="button" title="Close Toolbox (Esc)" aria-label="Close Toolbox">✕</button>
+            </div>
+            <div class="form-insp-drawer-body form-palette-drawer-body">
+                <div class="form-hint">Click a chip to place in the selected cell, or drag directly onto any grid cell.</div>
+                <div id="form-editor-palette" class="form-editor-palette form-editor-palette-vertical"></div>
+            </div>
+        </div>
+
         <div id="form-editor-inspector-drawer" class="form-inspector-drawer" role="dialog" aria-label="Cell Properties" aria-hidden="true" tabindex="-1" inert>
             <div id="form-editor-cell-inspector" class="form-editor-cell-inspector"></div>
         </div>
         </div>
+        <div id="form-editor-error" class="inline-status error hidden form-editor-error-bar"></div>
         <div class="modal-footer">
             <div class="modal-footer-actions">
                 <button type="button" id="form-editor-delete-btn" class="btn btn-danger hidden">Delete Form</button>
@@ -3716,22 +3760,116 @@
 <div id="report-editor-panel" class="workspace-panel hidden">
     <div class="modal-card modal-card-xl">
         <div class="modal-header">
-            <div>
+            <div class="rpt-editor-title-block">
                 <h3 id="report-editor-title">Report Designer</h3>
-                <div class="form-hint">Configure datasources, header/footer bands, formatted &amp; computed columns, multi-level breakpoints, sections, and 2D/3D charts.</div>
+                <div id="report-editor-subtitle-hint" class="form-hint">Configure datasources, header/footer bands, formatted &amp; computed columns, multi-level breakpoints, sections, and 2D/3D charts.</div>
             </div>
-            <button id="report-editor-close" class="btn btn-secondary" type="button">Close</button>
+            <div class="modal-header-actions">
+                <div id="report-grid-drawer-btns" class="form-editor-drawer-btns hidden" role="group" aria-label="Report grid designer drawers">
+                    <button id="report-grid-settings-btn" class="btn btn-secondary form-editor-drawer-btn" type="button" title="Open Report Settings drawer" aria-expanded="false" aria-controls="report-grid-settings-drawer">Settings</button>
+                    <button id="report-grid-toolbox-btn" class="btn btn-secondary form-editor-drawer-btn" type="button" title="Open Elements &amp; Fields toolbox drawer" aria-expanded="false" aria-controls="report-grid-toolbox-drawer">Toolbox</button>
+                    <button id="report-grid-properties-btn" class="btn btn-secondary form-editor-drawer-btn" type="button" title="Open Cell &amp; Band Properties drawer" aria-expanded="false" aria-controls="report-grid-inspector-drawer">Properties</button>
+                </div>
+                <div class="mode-toggle" role="group" aria-label="Report definition mode">
+                    <button id="report-editor-mode-structured-btn" class="mode-btn active" type="button">Structured</button>
+                    <button id="report-editor-mode-grid-btn" class="mode-btn" type="button">Grid Layout</button>
+                </div>
+                <button id="report-editor-close" class="btn btn-secondary" type="button">Close</button>
+            </div>
         </div>
-        <div class="rpt-editor-tabs" role="tablist" aria-label="Report designer sections">
-            <button class="mode-btn active" type="button" data-report-tab="general">General &amp; Data</button>
-            <button class="mode-btn" type="button" data-report-tab="bands">Header &amp; Footer</button>
-            <button class="mode-btn" type="button" data-report-tab="columns">Columns &amp; Totals</button>
-            <button class="mode-btn" type="button" data-report-tab="breakpoints">Breakpoints</button>
-            <button class="mode-btn" type="button" data-report-tab="sections">Sections</button>
-            <button class="mode-btn" type="button" data-report-tab="charts">Charts (2D &amp; 3D)</button>
-            <button class="mode-btn" type="button" data-report-tab="codeBehind">Code-Behind</button>
+        <div class="report-editor-body-wrap">
+            <div id="report-editor-tabs" class="rpt-editor-tabs" role="tablist" aria-label="Report designer sections">
+                <button class="mode-btn active" type="button" data-report-tab="general">General &amp; Data</button>
+                <button class="mode-btn" type="button" data-report-tab="bands">Header &amp; Footer</button>
+                <button class="mode-btn" type="button" data-report-tab="columns">Columns &amp; Totals</button>
+                <button class="mode-btn" type="button" data-report-tab="breakpoints">Breakpoints</button>
+                <button class="mode-btn" type="button" data-report-tab="sections">Sections</button>
+                <button class="mode-btn" type="button" data-report-tab="charts">Charts (2D &amp; 3D)</button>
+                <button class="mode-btn" type="button" data-report-tab="codeBehind">Code-Behind</button>
+            </div>
+            <div id="report-editor-tab-body" class="modal-form modal-scroll rpt-editor-tab-body"></div>
+
+            <div id="report-editor-grid-pane" class="rpt-grid-editor-pane hidden">
+                <div class="rpt-grid-topbar">
+                    <div class="form-grid-toolbar">
+                        <button id="rpt-grid-undo-btn" class="btn-mini" type="button" disabled title="Undo (Ctrl/Cmd+Z)">↶ Undo</button>
+                        <button id="rpt-grid-redo-btn" class="btn-mini" type="button" disabled title="Redo (Ctrl/Cmd+Shift+Z)">↷ Redo</button>
+                        <span class="form-toolbar-sep" aria-hidden="true"></span>
+                        <span id="rpt-grid-sel-badge" class="form-sheet-sel-badge" title="Active band and cell">Body · A1</span>
+                        <button id="rpt-grid-props-btn" class="btn-mini form-editor-props-btn" type="button" title="Edit selected cell or band properties" aria-expanded="false" aria-controls="report-grid-inspector-drawer">Properties</button>
+                        <button id="rpt-grid-merge-btn" class="btn-mini" type="button" disabled title="Merge selected cells">Merge</button>
+                        <button id="rpt-grid-unmerge-btn" class="btn-mini" type="button" disabled title="Unmerge selected cell">Unmerge</button>
+                        <span class="form-toolbar-sep" aria-hidden="true"></span>
+                        <button id="rpt-grid-add-row-btn" class="btn-mini" type="button" title="Append row to active band">+ Row</button>
+                        <button id="rpt-grid-rem-row-btn" class="btn-mini" type="button" title="Remove last row from active band">- Row</button>
+                        <button id="rpt-grid-add-col-btn" class="btn-mini" type="button" title="Append column to active band">+ Column</button>
+                        <button id="rpt-grid-rem-col-btn" class="btn-mini" type="button" title="Remove last column from active band">- Column</button>
+                        <span class="form-toolbar-sep" aria-hidden="true"></span>
+                        <button id="rpt-grid-add-break-btn" class="btn-mini" type="button" title="Add grouping break section with its own header and footer">+ Break Section</button>
+                    </div>
+                    <div id="rpt-grid-band-toggles" class="rpt-grid-band-toggles"></div>
+                </div>
+                <div id="rpt-grid-track-bar" class="form-sheet-track-bar hidden"></div>
+                <div id="rpt-grid-bands-canvas" class="rpt-grid-bands-canvas"></div>
+                <div id="rpt-grid-preview-pane" class="rpt-grid-preview-pane hidden">
+                    <div class="rpt-grid-preview-bar">
+                        <span id="rpt-grid-preview-meta" class="form-hint">Grid report preview</span>
+                        <button id="rpt-grid-back-to-designer-btn" class="btn btn-mini btn-secondary" type="button">← Back to Designer</button>
+                    </div>
+                    <div id="rpt-grid-preview-host" class="rpt-grid-preview-host"></div>
+                </div>
+            </div>
+
+            <div class="form-edge-tab-stack-left rpt-grid-edge-stack hidden" id="report-grid-left-edge-tabs">
+                <button id="report-grid-settings-edge-tab" class="form-side-edge-tab form-side-edge-tab-left" type="button" title="Open Report Settings drawer" aria-label="Open report settings" aria-controls="report-grid-settings-drawer">
+                    <span class="form-inspector-edge-chevron" aria-hidden="true">›</span>
+                    <span class="form-inspector-edge-label">Settings</span>
+                </button>
+                <button id="report-grid-toolbox-edge-tab" class="form-side-edge-tab form-side-edge-tab-left" type="button" title="Open Elements and Fields toolbox" aria-label="Open elements and fields toolbox" aria-controls="report-grid-toolbox-drawer">
+                    <span class="form-inspector-edge-chevron" aria-hidden="true">›</span>
+                    <span class="form-inspector-edge-label">Toolbox</span>
+                </button>
+            </div>
+            <button id="report-grid-inspector-edge-tab" class="form-inspector-edge-tab hidden" type="button" title="Edit selected cell or band properties" aria-label="Open cell and band properties" aria-controls="report-grid-inspector-drawer">
+                <span class="form-inspector-edge-chevron" aria-hidden="true">‹</span>
+                <span class="form-inspector-edge-label">Properties</span>
+                <span id="report-grid-inspector-edge-cell" class="form-inspector-edge-cell">A1</span>
+            </button>
+            <div id="report-grid-drawer-backdrop" class="form-inspector-backdrop" aria-hidden="true"></div>
+
+            <div id="report-grid-settings-drawer" class="form-side-drawer form-side-drawer-left rpt-grid-drawer" role="dialog" aria-label="Report Settings" aria-hidden="true" tabindex="-1" inert>
+                <div class="form-insp-drawer-header">
+                    <div class="form-insp-drawer-title-group">
+                        <strong>Report Settings</strong>
+                        <span class="form-insp-kind-pill">Grid Mode</span>
+                    </div>
+                    <button id="report-grid-settings-close-btn" class="btn-mini form-insp-close-btn" type="button" title="Close Report Settings (Esc)" aria-label="Close Report Settings">✕</button>
+                </div>
+                <div id="report-grid-settings-body" class="form-insp-drawer-body"></div>
+            </div>
+
+            <div id="report-grid-toolbox-drawer" class="form-side-drawer form-side-drawer-left form-palette-drawer rpt-grid-drawer" role="dialog" aria-label="Elements and Fields Toolbox" aria-hidden="true" tabindex="-1" inert>
+                <div class="form-insp-drawer-header">
+                    <div class="form-insp-drawer-title-group">
+                        <strong>Toolbox</strong>
+                        <span class="form-insp-kind-pill">Elements &amp; Fields</span>
+                    </div>
+                    <button id="report-grid-toolbox-close-btn" class="btn-mini form-insp-close-btn" type="button" title="Close Toolbox (Esc)" aria-label="Close Toolbox">✕</button>
+                </div>
+                <div id="report-grid-toolbox-body" class="form-insp-drawer-body form-palette-drawer-body"></div>
+            </div>
+
+            <div id="report-grid-inspector-drawer" class="form-inspector-drawer rpt-grid-drawer" role="dialog" aria-label="Cell and Band Properties" aria-hidden="true" tabindex="-1" inert>
+                <div class="form-insp-drawer-header">
+                    <div class="form-insp-drawer-title-group">
+                        <strong id="report-grid-inspector-title">Properties</strong>
+                        <span id="report-grid-inspector-pill" class="form-insp-kind-pill">Cell</span>
+                    </div>
+                    <button id="report-grid-inspector-close-btn" class="btn-mini form-insp-close-btn" type="button" title="Close Properties (Esc)" aria-label="Close Properties">✕</button>
+                </div>
+                <div id="report-grid-inspector-body" class="form-insp-drawer-body"></div>
+            </div>
         </div>
-        <div id="report-editor-tab-body" class="modal-form modal-scroll rpt-editor-tab-body"></div>
         <div id="report-editor-status" class="inline-status hidden"></div>
         <div class="modal-footer">
             <div class="modal-footer-actions">

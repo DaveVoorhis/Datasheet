@@ -11,6 +11,7 @@ import {
 import {
     setElementClass,
     columnLetters,
+    formatCellRef,
     escapeHtmlLocal,
     defaultColumnTrack,
     defaultRowTrack,
@@ -217,8 +218,42 @@ export class FormDesignerEditor {
         e.formEditorMergeBtn?.addEventListener("click", () => this.ctrl.designerCanvas.mergeSelectedCells());
         e.formEditorUnmergeBtn?.addEventListener("click", () => this.ctrl.designerCanvas.unmergeSelectedCell());
         e.formEditorPropertiesBtn?.addEventListener("click", () => this.ctrl.inspector.toggleInspector());
+        e.formEditorSettingsBtn?.addEventListener("click", () => this.toggleSettingsDrawer());
+        e.formEditorSettingsEdgeTab?.addEventListener("click", () => this.openSettingsDrawer());
+        e.formEditorSettingsCloseBtn?.addEventListener("click", () => this.closeSettingsDrawer({ restoreFocus: true }));
+        e.formEditorPaletteBtn?.addEventListener("click", () => this.togglePaletteDrawer());
+        e.formEditorPaletteEdgeTab?.addEventListener("click", () => this.openPaletteDrawer());
+        e.formEditorPaletteCloseBtn?.addEventListener("click", () => this.closePaletteDrawer({ restoreFocus: true }));
         e.formEditorInspectorEdgeTab?.addEventListener("click", () => this.ctrl.inspector.openInspector());
-        e.formEditorInspectorBackdrop?.addEventListener("click", () => this.ctrl.inspector.closeInspector({ restoreFocus: true }));
+        e.formEditorInspectorBackdrop?.addEventListener("click", () => {
+            if (this.ctrl.inspector?.isInspectorOpen()) {
+                this.ctrl.inspector.closeInspector({ restoreFocus: true });
+            } else if (this.isSettingsOpen()) {
+                this.closeSettingsDrawer({ restoreFocus: true });
+            }
+        });
+
+        const liveStyleInputs = [e.formEditorGapPx, e.formEditorPaddingPx, e.formEditorMaxWidthPx];
+        for (const inp of liveStyleInputs) {
+            if (!inp) continue;
+            const onStyleChange = () => {
+                this.syncDraftMetadataFromInputs();
+                if (this.ctrl.editorState.mode === "VISUAL") {
+                    this.ctrl.designerCanvas.renderGridCanvas();
+                }
+            };
+            inp.addEventListener("input", onStyleChange);
+            inp.addEventListener("change", onStyleChange);
+        }
+        for (const metaInp of [e.formEditorId, e.formEditorTitleInput]) {
+            if (!metaInp) continue;
+            const onMetaChange = () => {
+                this.syncDraftMetadataFromInputs();
+                this.updateHeaderSourceSummary();
+            };
+            metaInp.addEventListener("input", onMetaChange);
+            metaInp.addEventListener("change", onMetaChange);
+        }
 
         e.formEditorAddRowBtn?.addEventListener("click", () => {
             this.pushUndoSnapshot();
@@ -268,25 +303,33 @@ export class FormDesignerEditor {
         // Keyboard shortcuts while visual designer is open (not editing text inputs)
         document.addEventListener("keydown", (evt) => {
             if (e.formEditorPanel.classList.contains("hidden") || this.ctrl.editorState.mode !== "VISUAL") return;
-            if (this.ctrl.inspector?.isInspectorOpen()) {
-                if (evt.key === "Escape") {
-                    const higherModalOpen = [
-                        "connection-modal",
-                        "text-cell-modal",
-                        "view-params-modal",
-                        "file-browser-modal",
-                        "auth-modal",
-                        "add-col-modal"
-                    ].some(id => {
-                        const modalEl = document.getElementById(id);
-                        return modalEl && !modalEl.classList.contains("hidden");
-                    });
-                    if (!higherModalOpen) {
-                        evt.preventDefault();
-                        evt.stopPropagation();
+            const higherModalOpen = () => [
+                "connection-modal",
+                "text-cell-modal",
+                "view-params-modal",
+                "file-browser-modal",
+                "auth-modal",
+                "add-col-modal"
+            ].some(id => {
+                const modalEl = document.getElementById(id);
+                return modalEl && !modalEl.classList.contains("hidden");
+            });
+            if (this.ctrl.inspector?.isInspectorOpen() || this.isSettingsOpen()) {
+                if (evt.key === "Escape" && !higherModalOpen()) {
+                    evt.preventDefault();
+                    evt.stopPropagation();
+                    if (this.ctrl.inspector?.isInspectorOpen()) {
                         this.ctrl.inspector.closeInspector({ restoreFocus: true });
+                    } else {
+                        this.closeSettingsDrawer({ restoreFocus: true });
                     }
                 }
+                return;
+            }
+            if (evt.key === "Escape" && this.isPaletteOpen() && !higherModalOpen()) {
+                evt.preventDefault();
+                evt.stopPropagation();
+                this.closePaletteDrawer({ restoreFocus: true });
                 return;
             }
             const active = document.activeElement;
@@ -518,6 +561,7 @@ export class FormDesignerEditor {
             ? JSON.stringify(cb.config, null, 2)
             : "");
         if (e.formEditorCbInfo) e.formEditorCbInfo.textContent = "";
+        this.updateHeaderSourceSummary();
     }
 
     updateViewEditorSections() {
@@ -826,6 +870,172 @@ export class FormDesignerEditor {
         }
     }
 
+    isSettingsOpen() {
+        return Boolean(this.ctrl.editorState.settingsOpen);
+    }
+
+    isPaletteOpen() {
+        return Boolean(this.ctrl.editorState.paletteOpen);
+    }
+
+    updateHeaderSourceSummary() {
+        const pill = this.ctrl.getEls().formEditorSourcePill;
+        if (!pill) return;
+        const d = this.ctrl.editorState.draft || {};
+        const dsId = (d.datasourceId || "").trim();
+        const tbl = (d.tableName || "").trim();
+        const idText = (d.id || "").trim();
+        const parts = [];
+        if (dsId && tbl) parts.push(`${dsId} / ${tbl}`);
+        else if (dsId) parts.push(dsId);
+        else parts.push("Unbound");
+        if (d.readOnly) parts.push("Read-only");
+        pill.textContent = parts.join(" · ");
+        pill.title = idText ? `Form '${idText}' — ${parts.join(" · ")}` : parts.join(" · ");
+    }
+
+    syncDrawerStates() {
+        const e = this.ctrl.getEls();
+        const isVisual = this.ctrl.editorState.mode === "VISUAL";
+        const inspOpen = Boolean(this.ctrl.editorState.inspectorOpen && isVisual);
+        const settingsOpen = Boolean(this.ctrl.editorState.settingsOpen && isVisual);
+        const paletteOpen = Boolean(this.ctrl.editorState.paletteOpen && isVisual);
+        const modalDrawerOpen = inspOpen || settingsOpen;
+
+        const syncDrawerEl = (el, open) => {
+            if (!el) return;
+            el.classList.toggle("is-open", open);
+            el.setAttribute("aria-hidden", open ? "false" : "true");
+            el.inert = !open;
+        };
+        syncDrawerEl(e.formEditorInspectorDrawer, inspOpen);
+        syncDrawerEl(e.formEditorSettingsDrawer, settingsOpen);
+        syncDrawerEl(e.formEditorPaletteDrawer, paletteOpen);
+
+        if (e.formEditorInspectorBackdrop) {
+            e.formEditorInspectorBackdrop.classList.toggle("is-open", modalDrawerOpen);
+            e.formEditorInspectorBackdrop.setAttribute("aria-hidden", modalDrawerOpen ? "false" : "true");
+        }
+        if (e.formEditorInspectorEdgeTab) {
+            e.formEditorInspectorEdgeTab.classList.toggle("hidden", !isVisual || inspOpen);
+        }
+        if (e.formEditorSettingsEdgeTab) {
+            e.formEditorSettingsEdgeTab.classList.toggle("hidden", !isVisual || settingsOpen);
+        }
+        if (e.formEditorPaletteEdgeTab) {
+            e.formEditorPaletteEdgeTab.classList.toggle("hidden", !isVisual || paletteOpen);
+        }
+        if (e.formEditorInspectorEdgeCell) {
+            e.formEditorInspectorEdgeCell.textContent = formatCellRef(
+                this.ctrl.editorState.selectedRow,
+                this.ctrl.editorState.selectedCol
+            );
+        }
+        if (e.formEditorPropertiesBtn) {
+            e.formEditorPropertiesBtn.classList.toggle("active", inspOpen);
+            e.formEditorPropertiesBtn.setAttribute("aria-expanded", inspOpen ? "true" : "false");
+        }
+        if (e.formEditorSettingsBtn) {
+            e.formEditorSettingsBtn.classList.toggle("active", settingsOpen);
+            e.formEditorSettingsBtn.classList.toggle("hidden", !isVisual);
+            e.formEditorSettingsBtn.setAttribute("aria-expanded", settingsOpen ? "true" : "false");
+        }
+        if (e.formEditorPaletteBtn) {
+            e.formEditorPaletteBtn.classList.toggle("active", paletteOpen);
+            e.formEditorPaletteBtn.classList.toggle("hidden", !isVisual);
+            e.formEditorPaletteBtn.setAttribute("aria-expanded", paletteOpen ? "true" : "false");
+        }
+    }
+
+    restoreFocusToSelectedCell() {
+        const r = this.ctrl.editorState.selectedRow;
+        const c = this.ctrl.editorState.selectedCol;
+        const canvas = this.ctrl.getEls().formEditorGridCanvas;
+        const cellEl = canvas?.querySelector(`.form-design-cell[data-row="${r}"][data-col="${c}"]`);
+        cellEl?.focus({ preventScroll: true });
+    }
+
+    openSettingsDrawer({ focus = true } = {}) {
+        if (this.ctrl.editorState.mode !== "VISUAL") return;
+        if (this.ctrl.inspector?.isInspectorOpen()) {
+            this.ctrl.inspector.applyInspectorToDraft(
+                this.ctrl.editorState.selectedRow,
+                this.ctrl.editorState.selectedCol,
+                { silent: true, rerenderInspector: false }
+            );
+            this.ctrl.inspector.destroyInlineEditors();
+        }
+        this.ctrl.editorState.inspectorOpen = false;
+        this.ctrl.editorState.paletteOpen = false;
+        this.ctrl.editorState.settingsOpen = true;
+        this.syncDrawerStates();
+        const e = this.ctrl.getEls();
+        if (e.formEditorSettingsDrawer && focus) {
+            e.formEditorSettingsDrawer.focus({ preventScroll: true });
+        }
+        if (this.cbConfigEditor?.view?.requestMeasure) {
+            window.requestAnimationFrame(() => this.cbConfigEditor?.view?.requestMeasure?.());
+        }
+    }
+
+    closeSettingsDrawer({ restoreFocus = false } = {}) {
+        this.syncDraftMetadataFromInputs();
+        this.updateHeaderSourceSummary();
+        this.ctrl.editorState.settingsOpen = false;
+        this.syncDrawerStates();
+        if (restoreFocus) this.restoreFocusToSelectedCell();
+    }
+
+    toggleSettingsDrawer() {
+        if (this.isSettingsOpen()) {
+            this.closeSettingsDrawer({ restoreFocus: true });
+        } else {
+            this.openSettingsDrawer();
+        }
+    }
+
+    openPaletteDrawer({ focus = false } = {}) {
+        if (this.ctrl.editorState.mode !== "VISUAL") return;
+        if (this.ctrl.inspector?.isInspectorOpen()) {
+            this.ctrl.inspector.applyInspectorToDraft(
+                this.ctrl.editorState.selectedRow,
+                this.ctrl.editorState.selectedCol,
+                { silent: true, rerenderInspector: false }
+            );
+            this.ctrl.inspector.destroyInlineEditors();
+        }
+        this.ctrl.editorState.inspectorOpen = false;
+        this.ctrl.editorState.settingsOpen = false;
+        this.ctrl.editorState.paletteOpen = true;
+        this.ctrl.designerCanvas.renderDesignerPalette();
+        this.syncDrawerStates();
+        if (focus) {
+            this.ctrl.getEls().formEditorPaletteDrawer?.focus({ preventScroll: true });
+        }
+    }
+
+    closePaletteDrawer({ restoreFocus = false } = {}) {
+        this.ctrl.editorState.paletteOpen = false;
+        this.syncDrawerStates();
+        if (restoreFocus) this.restoreFocusToSelectedCell();
+    }
+
+    togglePaletteDrawer() {
+        if (this.isPaletteOpen()) {
+            this.closePaletteDrawer({ restoreFocus: true });
+        } else {
+            this.openPaletteDrawer();
+        }
+    }
+
+    closeAllDrawers() {
+        this.ctrl.inspector?.destroyInlineEditors();
+        this.ctrl.editorState.inspectorOpen = false;
+        this.ctrl.editorState.settingsOpen = false;
+        this.ctrl.editorState.paletteOpen = false;
+        this.syncDrawerStates();
+    }
+
     openEditor(existingForm = null) {
         const e = this.ctrl.getEls();
         if (!e.formEditorPanel) return;
@@ -833,6 +1043,8 @@ export class FormDesignerEditor {
         this.setEditorError(null);
         this.ctrl.editorState.mode = "VISUAL";
         this.ctrl.editorState.inspectorOpen = false;
+        this.ctrl.editorState.settingsOpen = false;
+        this.ctrl.editorState.paletteOpen = false;
         this.ctrl.editorState.undoStack = [];
         this.ctrl.editorState.redoStack = [];
         this.ctrl.editorState.previewValues = null;
@@ -880,10 +1092,12 @@ export class FormDesignerEditor {
 
         this.populateDatasourceSelect(d.datasourceId, d.tableName);
         this.populateEndpointSelect();
+        this.updateHeaderSourceSummary();
         this.ctrl.editorState.activeTrack = null;
         this.ctrl.designerCanvas.setSingleSelection(0, 0);
         void this.refreshBoundColumns();
         this.ctrl.designerCanvas.renderDesigner();
+        this.syncDrawerStates();
         this.ctrl.deps.openWorkspacePanel(e.formEditorPanel);
     }
 
@@ -1058,7 +1272,7 @@ export class FormDesignerEditor {
     }
 
     closeEditor() {
-        this.ctrl.inspector?.closeInspector();
+        this.closeAllDrawers();
         const e = this.ctrl.getEls();
         if (e.formEditorPanel) {
             this.ctrl.deps.closeWorkspacePanel(e.formEditorPanel);
@@ -1095,6 +1309,7 @@ export class FormDesignerEditor {
                 this.ctrl.editorState.draft = parsed;
                 this.applyDraftMetadataToInputs(parsed);
                 this.populateDatasourceSelect(parsed.datasourceId, parsed.tableName);
+                this.updateHeaderSourceSummary();
                 this.ctrl.editorState.activeTrack = null;
                 this.ctrl.designerCanvas.setSingleSelection(0, 0);
             } catch (err) {
@@ -1108,29 +1323,31 @@ export class FormDesignerEditor {
                     this.ctrl.editorState.selectedCol,
                     { silent: true, rerenderInspector: false }
                 );
-                this.ctrl.inspector.closeInspector();
             }
             this.syncDraftMetadataFromInputs();
+            this.closeAllDrawers();
         }
 
         if (nextMode === "JSON") {
             this.setFormJsonValue(JSON.stringify(this.ctrl.editorState.draft, null, 2));
             this.ctrl.editorState.mode = "JSON";
             this.updateEditorModeButtons("JSON");
-            this.ctrl.inspector?.syncInspectorDrawerState();
+            this.syncDrawerStates();
             return;
         }
         if (nextMode === "PREVIEW") {
             this.ctrl.editorState.mode = "PREVIEW";
             this.updateEditorModeButtons("PREVIEW");
-            this.ctrl.inspector?.syncInspectorDrawerState();
+            this.syncDrawerStates();
             await this.renderEditorPreview();
             return;
         }
 
         this.ctrl.editorState.mode = "VISUAL";
         this.updateEditorModeButtons("VISUAL");
+        this.updateHeaderSourceSummary();
         this.ctrl.designerCanvas.renderDesigner();
+        this.syncDrawerStates();
     }
 
     async renderEditorPreview() {
@@ -1318,6 +1535,7 @@ export class FormDesignerEditor {
         this.ctrl.editorState.subformRelationshipsCache = {};
         this.ctrl.editorState.boundViewMeta = viewMetaRes.ok ? viewMetaRes.data : null;
         this.updateViewEditorSections();
+        this.updateHeaderSourceSummary();
         if (this.ctrl.editorState.mode === "VISUAL") {
             this.ctrl.designerCanvas.renderDesignerPalette();
             this.ctrl.inspector.renderCellInspector();
@@ -1497,6 +1715,7 @@ export class FormDesignerEditor {
 
         this.ctrl.designerCanvas.setSingleSelection(0, 0);
         this.ctrl.editorState.activeTrack = null;
+        this.updateHeaderSourceSummary();
         this.ctrl.designerCanvas.renderDesigner();
     }
 
@@ -1645,6 +1864,10 @@ export class FormDesignerEditor {
 
         if (!payload.id || !String(payload.id).trim()) {
             this.setEditorError("Form ID is required.");
+            if (this.ctrl.editorState.mode === "VISUAL") {
+                this.openSettingsDrawer({ focus: false });
+                this.ctrl.getEls().formEditorId?.focus();
+            }
             return;
         }
 

@@ -61,35 +61,13 @@ export class FormInspector {
     }
 
     syncInspectorDrawerState() {
-        const e = this.ctrl.getEls();
-        const isVisual = this.ctrl.editorState.mode === "VISUAL";
-        const open = Boolean(this.ctrl.editorState.inspectorOpen && isVisual);
-        if (e.formEditorInspectorDrawer) {
-            e.formEditorInspectorDrawer.classList.toggle("is-open", open);
-            e.formEditorInspectorDrawer.setAttribute("aria-hidden", open ? "false" : "true");
-            e.formEditorInspectorDrawer.inert = !open;
-        }
-        if (e.formEditorInspectorBackdrop) {
-            e.formEditorInspectorBackdrop.classList.toggle("is-open", open);
-            e.formEditorInspectorBackdrop.setAttribute("aria-hidden", open ? "false" : "true");
-        }
-        if (e.formEditorInspectorEdgeTab) {
-            e.formEditorInspectorEdgeTab.classList.toggle("hidden", !isVisual || open);
-        }
-        if (e.formEditorInspectorEdgeCell) {
-            e.formEditorInspectorEdgeCell.textContent = formatCellRef(
-                this.ctrl.editorState.selectedRow,
-                this.ctrl.editorState.selectedCol
-            );
-        }
-        if (e.formEditorPropertiesBtn) {
-            e.formEditorPropertiesBtn.classList.toggle("active", open);
-            e.formEditorPropertiesBtn.setAttribute("aria-expanded", open ? "true" : "false");
-        }
+        this.ctrl.designerEditor?.syncDrawerStates();
     }
 
     openInspector({ focus = true } = {}) {
         if (this.ctrl.editorState.mode !== "VISUAL") return;
+        this.ctrl.editorState.settingsOpen = false;
+        this.ctrl.editorState.paletteOpen = false;
         this.ctrl.editorState.inspectorOpen = true;
         this.renderCellInspector();
         this.syncInspectorDrawerState();

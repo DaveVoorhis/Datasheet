@@ -20,6 +20,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -155,7 +156,9 @@ public class ReportExecutionEngine {
             }
         }
 
-        List<Map<String, Object>> sortedRows = sortRowsForReport(computedRows, effectiveReport.breakpoints(), effectiveColumns);
+        List<Map<String, Object>> sortedRows = effectiveReport.isGridMode()
+                ? sortRowsForGridReport(computedRows, effectiveReport.gridLayout(), effectiveColumns)
+                : sortRowsForReport(computedRows, effectiveReport.breakpoints(), effectiveColumns);
         List<EvaluatedReport.EvaluatedGroup> groups = buildBreakpointGroups(
                 sortedRows, effectiveReport.breakpoints(), 0, effectiveColumns, effectiveReport, mergedParams, now);
 
@@ -247,6 +250,10 @@ public class ReportExecutionEngine {
                 codeBehindOverrodeFilter ? primary.rows() : primary.baseRows(),
                 effectiveReport.columns());
 
+        EvaluatedGridReport evaluatedGrid = effectiveReport.isGridMode()
+                ? evaluateGridReport(effectiveReport, sortedRows, mergedParams, chartMap, now)
+                : null;
+
         return new EvaluatedReport(
                 effectiveReport,
                 now,
@@ -261,7 +268,8 @@ public class ReportExecutionEngine {
                 Collections.unmodifiableMap(chartMap),
                 resolvedHeader,
                 resolvedFooter,
-                filterFields);
+                filterFields,
+                evaluatedGrid);
     }
 
     private static void assertCodeBehindOk(String phase, ReportEventResponse resp) {
@@ -1314,6 +1322,310 @@ public class ReportExecutionEngine {
                 b.isVisible(), title, subtitle, left, center, right,
                 richHtml, richText, b.isShowGeneratedDate(), b.isShowPageNumber(),
                 b.isShowPageCount(), b.isShowLogo(), b.backgroundColor(), b.textColor());
+    }
+
+    // ==================== Banded Grid Layout Evaluation ====================
+
+    private List<Map<String, Object>> sortRowsForGridReport(
+            List<Map<String, Object>> rows,
+            ReportGridLayout layout,
+            List<ReportColumn> columns) {
+        List<SortSpec> specs = new ArrayList<>();
+        if (layout != null) {
+            for (ReportGridBreakSection bs : layout.breakSections()) {
+                specs.add(new SortSpec(bs.fieldName(), "DESC".equalsIgnoreCase(bs.sortDirection())));
+            }
+        }
+        columns.stream()
+                .filter(c -> "ASC".equalsIgnoreCase(c.sortDirection()) || "DESC".equalsIgnoreCase(c.sortDirection()))
+                .sorted(Comparator.comparingInt(c -> c.sortOrder() == null ? Integer.MAX_VALUE : c.sortOrder()))
+                .forEach(c -> specs.add(new SortSpec(c.fieldName(), "DESC".equalsIgnoreCase(c.sortDirection()))));
+        if (specs.isEmpty()) {
+            return rows;
+        }
+        List<Map<String, Object>> sorted = new ArrayList<>(rows);
+        sorted.sort((a, b) -> {
+            for (SortSpec s : specs) {
+                Object va = ReportExpressionEvaluator.resolveFieldValue(a, s.field());
+                Object vb = ReportExpressionEvaluator.resolveFieldValue(b, s.field());
+                int cmp = compareValues(va, vb);
+                if (cmp != 0) {
+                    return s.desc() ? -cmp : cmp;
+                }
+            }
+            return 0;
+        });
+        return sorted;
+    }
+
+    private EvaluatedGridReport evaluateGridReport(
+            ReportDefinition report,
+            List<Map<String, Object>> sortedRows,
+            Map<String, String> params,
+            Map<String, EvaluatedReport.EvaluatedChart> chartMap,
+            Instant now) {
+        ReportGridLayout layout = report.gridLayout();
+        if (layout == null) {
+            return null;
+        }
+        Map<String, String> safeParams = params == null ? Map.of() : params;
+        EvaluatedGridReport.EvaluatedGridBand reportHeader = evaluateGridBand(
+                layout.reportHeader(), report, safeParams, sortedRows, Map.of(), chartMap, now);
+        EvaluatedGridReport.EvaluatedGridBand pageHeader = evaluateGridBand(
+                layout.pageHeader(), report, safeParams, sortedRows, Map.of(), chartMap, now);
+
+        List<ReportGridBreakSection> breaks = layout.breakSections();
+        List<EvaluatedGridReport.EvaluatedGridGroup> gridGroups = List.of();
+        List<EvaluatedGridReport.EvaluatedGridBand> bodyRows = List.of();
+        if (!breaks.isEmpty() && !sortedRows.isEmpty()) {
+            gridGroups = buildGridGroups(layout, report, sortedRows, breaks, 0, safeParams, chartMap, now);
+        } else if (layout.body() != null && layout.body().isVisible()) {
+            bodyRows = evaluateBodyRows(layout.body(), report, safeParams, sortedRows, chartMap, now);
+        }
+
+        EvaluatedGridReport.EvaluatedGridBand pageFooter = evaluateGridBand(
+                layout.pageFooter(), report, safeParams, sortedRows, Map.of(), chartMap, now);
+        EvaluatedGridReport.EvaluatedGridBand reportFooter = evaluateGridBand(
+                layout.reportFooter(), report, safeParams, sortedRows, Map.of(), chartMap, now);
+        return new EvaluatedGridReport(reportHeader, pageHeader, gridGroups, bodyRows, pageFooter, reportFooter);
+    }
+
+    private List<EvaluatedGridReport.EvaluatedGridGroup> buildGridGroups(
+            ReportGridLayout layout,
+            ReportDefinition report,
+            List<Map<String, Object>> rows,
+            List<ReportGridBreakSection> breaks,
+            int level,
+            Map<String, String> params,
+            Map<String, EvaluatedReport.EvaluatedChart> chartMap,
+            Instant now) {
+        if (level >= breaks.size() || rows.isEmpty()) {
+            return List.of();
+        }
+        ReportGridBreakSection bs = breaks.get(level);
+        Map<String, List<Map<String, Object>>> buckets = new LinkedHashMap<>();
+        Map<String, Object> rawKeys = new LinkedHashMap<>();
+        Map<String, String> displayLabels = new LinkedHashMap<>();
+        for (Map<String, Object> row : rows) {
+            Object raw = ReportExpressionEvaluator.resolveFieldValue(row, bs.fieldName());
+            boolean isBlank = raw == null || String.valueOf(raw).isBlank();
+            String key = isBlank ? "\0BLANK\0" : ("V:" + raw);
+            String display = isBlank ? "(Blank)" : String.valueOf(raw);
+            buckets.computeIfAbsent(key, _ -> new ArrayList<>()).add(row);
+            rawKeys.putIfAbsent(key, raw);
+            displayLabels.putIfAbsent(key, display);
+        }
+
+        List<EvaluatedGridReport.EvaluatedGridGroup> out = new ArrayList<>(buckets.size());
+        for (Map.Entry<String, List<Map<String, Object>>> entry : buckets.entrySet()) {
+            String key = entry.getKey();
+            String displayVal = displayLabels.get(key);
+            List<Map<String, Object>> grpRows = entry.getValue();
+            Map<String, String> extras = Map.ofEntries(
+                    Map.entry("label", bs.label()),
+                    Map.entry("group.label", bs.label()),
+                    Map.entry("field", bs.fieldName()),
+                    Map.entry("group.field", bs.fieldName()),
+                    Map.entry("value", displayVal),
+                    Map.entry("group.value", displayVal),
+                    Map.entry("count", String.valueOf(grpRows.size())),
+                    Map.entry("group.count", String.valueOf(grpRows.size())),
+                    Map.entry("rowCount", String.valueOf(grpRows.size())));
+
+            EvaluatedGridReport.EvaluatedGridBand header = evaluateGridBand(
+                    bs.header(), report, params, grpRows, extras, chartMap, now);
+            List<EvaluatedGridReport.EvaluatedGridGroup> subgroups = List.of();
+            List<EvaluatedGridReport.EvaluatedGridBand> bodyRows = List.of();
+            if (level + 1 < breaks.size()) {
+                subgroups = buildGridGroups(layout, report, grpRows, breaks, level + 1, params, chartMap, now);
+            } else if (!bs.isHideDetailRows() && layout.body() != null && layout.body().isVisible()) {
+                bodyRows = evaluateBodyRows(layout.body(), report, params, grpRows, chartMap, now);
+            }
+            EvaluatedGridReport.EvaluatedGridBand footer = evaluateGridBand(
+                    bs.footer(), report, params, grpRows, extras, chartMap, now);
+            out.add(new EvaluatedGridReport.EvaluatedGridGroup(
+                    level, bs, bs.fieldName(), bs.label(), rawKeys.get(key), displayVal,
+                    grpRows.size(), header, subgroups, bodyRows, footer));
+        }
+        return out;
+    }
+
+    private List<EvaluatedGridReport.EvaluatedGridBand> evaluateBodyRows(
+            ReportGridBand bodyBand,
+            ReportDefinition report,
+            Map<String, String> params,
+            List<Map<String, Object>> rows,
+            Map<String, EvaluatedReport.EvaluatedChart> chartMap,
+            Instant now) {
+        if (bodyBand == null || !bodyBand.isVisible() || rows.isEmpty()) {
+            return List.of();
+        }
+        Map<String, FormPredicateEvaluator.CompiledPredicate> compiled = compileBandExpressions(bodyBand);
+        List<EvaluatedGridReport.EvaluatedGridBand> out = new ArrayList<>(rows.size());
+        for (int i = 0; i < rows.size(); i++) {
+            Map<String, Object> row = rows.get(i);
+            Map<String, String> extras = Map.of("rowIndex", String.valueOf(i + 1), "rowCount", String.valueOf(rows.size()));
+            out.add(evaluateGridBandInternal(bodyBand, report, params, rows, row, extras, chartMap, now, compiled));
+        }
+        return out;
+    }
+
+    private EvaluatedGridReport.EvaluatedGridBand evaluateGridBand(
+            ReportGridBand band,
+            ReportDefinition report,
+            Map<String, String> params,
+            List<Map<String, Object>> scopeRows,
+            Map<String, String> extras,
+            Map<String, EvaluatedReport.EvaluatedChart> chartMap,
+            Instant now) {
+        if (band == null) {
+            return null;
+        }
+        Map<String, FormPredicateEvaluator.CompiledPredicate> compiled = compileBandExpressions(band);
+        return evaluateGridBandInternal(band, report, params, scopeRows, null, extras, chartMap, now, compiled);
+    }
+
+    private static Map<String, FormPredicateEvaluator.CompiledPredicate> compileBandExpressions(ReportGridBand band) {
+        Map<String, FormPredicateEvaluator.CompiledPredicate> compiled = new HashMap<>();
+        for (ReportGridCell cell : band.cells()) {
+            String expr = cell.expression();
+            if (expr != null && !expr.isBlank()
+                    && (cell.cellType() == ReportGridCellType.EXPRESSION || cell.cellType() == ReportGridCellType.AGGREGATE)) {
+                compiled.computeIfAbsent(expr, FormPredicateEvaluator::parse);
+            }
+        }
+        return compiled;
+    }
+
+    private EvaluatedGridReport.EvaluatedGridBand evaluateGridBandInternal(
+            ReportGridBand band,
+            ReportDefinition report,
+            Map<String, String> params,
+            List<Map<String, Object>> scopeRows,
+            Map<String, Object> currentRow,
+            Map<String, String> extras,
+            Map<String, EvaluatedReport.EvaluatedChart> chartMap,
+            Instant now,
+            Map<String, FormPredicateEvaluator.CompiledPredicate> compiled) {
+        if (!band.isVisible()) {
+            return new EvaluatedGridReport.EvaluatedGridBand(
+                    band.id(), false, band.columns(), band.rows(), List.of(),
+                    band.backgroundColor(), band.borderColor(), band.isShowGridLines(), band.alternateRowColor(),
+                    band.isPageBreakBefore(), band.isPageBreakAfter(), band.isKeepTogether(),
+                    band.isRepeatOnEveryPage(), band.effectiveGapPx(), band.paddingPx());
+        }
+        Map<String, String> safeParams = params == null ? Map.of() : params;
+        Map<String, String> safeExtras = extras == null ? Map.of() : extras;
+        List<EvaluatedGridReport.EvaluatedGridCell> evalCells = new ArrayList<>(band.cells().size());
+        for (ReportGridCell cell : band.cells()) {
+            String formatted = "";
+            String rawText = null;
+            EvaluatedReport.EvaluatedChart evalChart = null;
+            String imageSrc = cell.imageSrc();
+            String label = cell.label() == null
+                    ? null
+                    : ReportExpressionEvaluator.interpolate(cell.label(), report, safeParams, scopeRows, safeExtras, now);
+
+            switch (cell.cellType()) {
+                case LABEL, PAGE_NUMBER -> {
+                    String tmpl = cell.text() != null ? cell.text() : (cell.label() != null ? cell.label() : "");
+                    rawText = ReportExpressionEvaluator.interpolate(tmpl, report, safeParams, scopeRows, safeExtras, now);
+                    formatted = rawText;
+                }
+                case FIELD -> {
+                    Object rawVal = currentRow != null
+                            ? ReportExpressionEvaluator.resolveFieldValue(currentRow, cell.fieldName())
+                            : (scopeRows != null && !scopeRows.isEmpty()
+                                    ? ReportExpressionEvaluator.resolveFieldValue(scopeRows.getFirst(), cell.fieldName())
+                                    : null);
+                    formatted = applyPrefixSuffix(
+                            ReportExpressionEvaluator.formatValue(rawVal, cell.effectiveFormat(), cell.currencySymbol(), cell.decimals()),
+                            cell.prefix(),
+                            cell.suffix());
+                    rawText = rawVal == null ? null : String.valueOf(rawVal);
+                }
+                case EXPRESSION -> {
+                    String expr = cell.expression();
+                    Object val = null;
+                    if (expr != null && !expr.isBlank()) {
+                        FormPredicateEvaluator.CompiledPredicate pred = compiled.get(expr);
+                        Map<String, Object> rowCtx = currentRow != null
+                                ? currentRow
+                                : (scopeRows != null && !scopeRows.isEmpty() ? scopeRows.getFirst() : Map.of());
+                        val = pred != null ? pred.evaluate(rowCtx, safeParams) : null;
+                    }
+                    formatted = applyPrefixSuffix(
+                            ReportExpressionEvaluator.formatValue(val, cell.effectiveFormat(), cell.currencySymbol(), cell.decimals()),
+                            cell.prefix(),
+                            cell.suffix());
+                    rawText = val == null ? null : String.valueOf(val);
+                }
+                case AGGREGATE -> {
+                    ReportAggregateType aggType = cell.effectiveAggregate() == ReportAggregateType.NONE
+                            ? ReportAggregateType.SUM
+                            : cell.effectiveAggregate();
+                    List<Map<String, Object>> aggRows = scopeRows == null ? List.of() : scopeRows;
+                    String aggField = cell.fieldName();
+                    if (cell.expression() != null && !cell.expression().isBlank()) {
+                        FormPredicateEvaluator.CompiledPredicate pred = compiled.get(cell.expression());
+                        if (pred != null) {
+                            List<Map<String, Object>> derived = new ArrayList<>(aggRows.size());
+                            for (Map<String, Object> r : aggRows) {
+                                Map<String, Object> copy = new LinkedHashMap<>();
+                                copy.put("__expr", pred.evaluate(r, safeParams));
+                                derived.add(copy);
+                            }
+                            aggRows = derived;
+                            aggField = "__expr";
+                        }
+                    }
+                    Object rawAgg = ReportExpressionEvaluator.computeAggregate(aggRows, aggField, aggType);
+                    ReportValueFormat fmt = cell.effectiveFormat();
+                    if (fmt == ReportValueFormat.AUTO
+                            && (aggType == ReportAggregateType.COUNT || aggType == ReportAggregateType.DISTINCT_COUNT)) {
+                        fmt = ReportValueFormat.INTEGER;
+                    }
+                    formatted = applyPrefixSuffix(
+                            ReportExpressionEvaluator.formatValue(rawAgg, fmt, cell.currencySymbol(), cell.decimals()),
+                            cell.prefix(),
+                            cell.suffix());
+                    rawText = rawAgg == null ? null : String.valueOf(rawAgg);
+                }
+                case CHART -> {
+                    if (cell.chartId() != null && chartMap != null) {
+                        evalChart = chartMap.get(cell.chartId());
+                    }
+                }
+                case IMAGE -> {
+                    if (imageSrc != null) {
+                        imageSrc = ReportExpressionEvaluator.interpolate(imageSrc, report, safeParams, scopeRows, safeExtras, now);
+                    }
+                }
+                case DIVIDER, EMPTY -> { }
+            }
+
+            evalCells.add(new EvaluatedGridReport.EvaluatedGridCell(
+                    cell.row(), cell.column(), cell.effectiveRowSpan(), cell.effectiveColSpan(),
+                    cell.cellType(), label, formatted, rawText, cell.chartId(), evalChart, imageSrc,
+                    cell.effectiveAlign(), cell.effectiveVerticalAlign(),
+                    cell.fontSizePt(), cell.fontWeight(), cell.fontStyle(),
+                    cell.textColor(), cell.backgroundColor(), cell.effectiveBorderStyle(),
+                    cell.borderColor(), cell.paddingPx()));
+        }
+        return new EvaluatedGridReport.EvaluatedGridBand(
+                band.id(), true, band.columns(), band.rows(), evalCells,
+                band.backgroundColor(), band.borderColor(), band.isShowGridLines(), band.alternateRowColor(),
+                band.isPageBreakBefore(), band.isPageBreakAfter(), band.isKeepTogether(),
+                band.isRepeatOnEveryPage(), band.effectiveGapPx(), band.paddingPx());
+    }
+
+    private static String applyPrefixSuffix(String formatted, String prefix, String suffix) {
+        if (formatted == null || formatted.isEmpty()) {
+            return "";
+        }
+        String p = prefix == null ? "" : prefix;
+        String s = suffix == null ? "" : suffix;
+        return p + formatted + s;
     }
 
     private static String formatAggregateValue(ReportColumn col, Object rawAgg) {

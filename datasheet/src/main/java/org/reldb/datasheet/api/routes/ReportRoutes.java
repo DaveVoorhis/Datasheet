@@ -10,7 +10,10 @@ import lombok.RequiredArgsConstructor;
 import org.reldb.datasheet.derived.MissingViewParametersException;
 import org.reldb.datasheet.report.EvaluatedReport;
 import org.reldb.datasheet.report.ReportDefinition;
+import org.reldb.datasheet.report.ReportDefinitionMode;
 import org.reldb.datasheet.report.ReportExportService;
+import org.reldb.datasheet.report.ReportGridLayout;
+import org.reldb.datasheet.report.ReportGridLayoutConverter;
 import org.reldb.datasheet.report.ReportHtmlExporter;
 import org.reldb.datasheet.report.ReportOutputFormat;
 import org.reldb.datasheet.report.ReportSchemas;
@@ -41,6 +44,7 @@ public class ReportRoutes implements RouteModule {
         router.get("/api/v1/reports").blockingHandler(s.blocking(this::handleListReports), false);
         router.post("/api/v1/reports").blockingHandler(s.blocking(this::handleCreateReport), false);
         router.post("/api/v1/reports/generate").blockingHandler(s.blocking(this::handleGenerateReport), false);
+        router.post("/api/v1/reports/convert-mode").blockingHandler(s.blocking(this::handleConvertReportMode), false);
         router.post("/api/v1/reports/preview").blockingHandler(s.blocking(this::handlePreviewAdHocReport), false);
         router.post("/api/v1/reports/render").blockingHandler(s.blocking(this::handleRenderAdHocReport), false);
         router.get("/api/v1/reports/code-behind/plugins").blockingHandler(s.blocking(this::handleListReportCodeBehindPlugins), false);
@@ -675,6 +679,36 @@ public class ReportRoutes implements RouteModule {
             JsonSupport.sendError(ctx, code, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleConvertReportMode(RoutingContext ctx) {
+        try {
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String targetModeRaw = RouterSupport.textOrNull(body, "targetMode");
+            ReportDefinitionMode targetMode = (targetModeRaw != null && "GRID".equalsIgnoreCase(targetModeRaw.trim()))
+                    ? ReportDefinitionMode.GRID
+                    : ReportDefinitionMode.STRUCTURED;
+            ReportDefinition incoming = extractReportFromBody(body);
+            if (targetMode == ReportDefinitionMode.GRID) {
+                ReportGridLayout grid = ReportGridLayoutConverter.fromStructured(incoming);
+                ReportDefinition converted = incoming
+                        .withGridLayout(grid)
+                        .withDefinitionMode(ReportDefinitionMode.GRID);
+                JsonSupport.sendJson(ctx, 200, Map.of(
+                        "report", s.toReportSummary(converted),
+                        "gridLayout", grid,
+                        "warnings", List.of()));
+            } else {
+                ReportGridLayoutConverter.ConversionResult res = ReportGridLayoutConverter.toStructured(incoming);
+                Map<String, Object> out = new LinkedHashMap<>();
+                out.put("report", s.toReportSummary(res.report()));
+                out.put("gridLayout", res.report().gridLayout());
+                out.put("warnings", res.warnings());
+                JsonSupport.sendJson(ctx, 200, out);
+            }
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
         }
     }
 

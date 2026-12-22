@@ -103,6 +103,8 @@ public final class ReportSchemas {
                         new ColumnMetadata("properties", "JSON", DatasheetType.JSON, true, false, true, null, null),
                         new ColumnMetadata("group", "STRING", DatasheetType.STRING, true, false, true, 240, null),
                         new ColumnMetadata("codeBehind", "JSON", DatasheetType.JSON, true, false, true, null, null),
+                        new ColumnMetadata("definitionMode", "ENUM", DatasheetType.STRING, true, false, true, 24, ReportDefinitionMode.STRUCTURED.name()),
+                        new ColumnMetadata("gridLayout", "JSON", DatasheetType.JSON, true, false, true, null, null),
                         new ColumnMetadata("uri", "STRING", DatasheetType.STRING, true, false, false, 255, null),
                         new ColumnMetadata("createdAt", "STRING", DatasheetType.STRING, true, false, false, 64, null),
                         new ColumnMetadata("updatedAt", "STRING", DatasheetType.STRING, true, false, false, 64, null),

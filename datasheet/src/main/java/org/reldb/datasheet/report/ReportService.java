@@ -78,7 +78,9 @@ public class ReportService {
                 createdAt,
                 Instant.now().toString(),
                 report.group(),
-                report.codeBehind());
+                report.codeBehind(),
+                report.definitionMode(),
+                report.gridLayout());
         normalized = repackageLiveCodeBehindIfNeeded(existing.orElse(null), normalized);
         return catalog.register(normalized);
     }
@@ -148,7 +150,8 @@ public class ReportService {
                     r.id(), r.title(), r.subtitle(), r.description(), r.datasourceId(), r.tableName(),
                     r.viewParameters(), r.filter(), r.pageSetup(), r.header(), r.footer(),
                     r.columns(), r.breakpoints(), r.sections(), r.charts(), r.summaryBar(),
-                    r.properties(), createdAt, now, r.group(), r.codeBehind());
+                    r.properties(), createdAt, now, r.group(), r.codeBehind(),
+                    r.definitionMode(), r.gridLayout());
             seen.put(key, norm);
             normalized.add(norm);
         }
@@ -233,7 +236,9 @@ public class ReportService {
                 now,
                 now,
                 existing.group(),
-                existing.codeBehind());
+                existing.codeBehind(),
+                existing.definitionMode(),
+                existing.gridLayout());
         return saveReport(copy);
     }
 
@@ -521,7 +526,8 @@ public class ReportService {
                         r.id(), r.title(), r.subtitle(), r.description(), nextDs, nextTbl,
                         r.viewParameters(), r.filter(), r.pageSetup(), r.header(), r.footer(),
                         r.columns(), r.breakpoints(), nextSections, nextCharts, r.summaryBar(),
-                        r.properties(), r.createdAt(), Instant.now().toString(), r.group(), r.codeBehind()));
+                        r.properties(), r.createdAt(), Instant.now().toString(), r.group(), r.codeBehind(),
+                        r.definitionMode(), r.gridLayout()));
                 updatedCount++;
             }
         }
@@ -588,7 +594,8 @@ public class ReportService {
                         r.id(), r.title(), r.subtitle(), r.description(), nextDs, nextTbl,
                         r.viewParameters(), r.filter(), r.pageSetup(), r.header(), r.footer(),
                         r.columns(), r.breakpoints(), nextSections, nextCharts, r.summaryBar(),
-                        r.properties(), r.createdAt(), Instant.now().toString(), r.group(), r.codeBehind()));
+                        r.properties(), r.createdAt(), Instant.now().toString(), r.group(), r.codeBehind(),
+                        r.definitionMode(), r.gridLayout()));
                 updatedCount++;
             }
         }
@@ -941,7 +948,9 @@ public class ReportService {
                     null,
                     null,
                     optString(values, "group"),
-                    parseOptionalTyped(values.get("codeBehind"), ReportCodeBehindConfig.class));
+                    parseOptionalTyped(values.get("codeBehind"), ReportCodeBehindConfig.class),
+                    parseEnum(values.get("definitionMode"), ReportDefinitionMode.class, ReportDefinitionMode.STRUCTURED),
+                    parseOptionalTyped(values.get("gridLayout"), ReportGridLayout.class));
         }
         return toReportHeaderRow(saveReport(created));
     }
@@ -984,11 +993,18 @@ public class ReportService {
         ReportCodeBehindConfig codeBehind = updates.containsKey("codeBehind")
                 ? parseOptionalTyped(updates.get("codeBehind"), ReportCodeBehindConfig.class)
                 : existing.codeBehind();
+        ReportDefinitionMode definitionMode = updates.containsKey("definitionMode")
+                ? parseEnum(updates.get("definitionMode"), ReportDefinitionMode.class, existing.effectiveDefinitionMode())
+                : existing.effectiveDefinitionMode();
+        ReportGridLayout gridLayout = updates.containsKey("gridLayout")
+                ? parseOptionalTyped(updates.get("gridLayout"), ReportGridLayout.class)
+                : existing.gridLayout();
         saveReport(new ReportDefinition(
                 existing.id(), title, subtitle, description, dsId, tbl, viewParams, filter,
                 pageSetup, header, footer, existing.columns(), existing.breakpoints(),
                 existing.sections(), existing.charts(), summaryBar, props,
-                existing.createdAt(), Instant.now().toString(), group, codeBehind));
+                existing.createdAt(), Instant.now().toString(), group, codeBehind,
+                definitionMode, gridLayout));
     }
 
     // ==================== Sub-table Mutations (Columns, Breakpoints, Sections, Charts) ====================
@@ -1180,6 +1196,8 @@ public class ReportService {
         row.put("properties", report.properties().isEmpty() ? null : report.properties());
         row.put("group", report.group());
         row.put("codeBehind", toMap(report.codeBehind()));
+        row.put("definitionMode", report.effectiveDefinitionMode().name());
+        row.put("gridLayout", toMap(report.gridLayout()));
         row.put("uri", CellUri.forReport(cellId, report.id()).toString());
         row.put("createdAt", report.createdAt());
         row.put("updatedAt", report.updatedAt());

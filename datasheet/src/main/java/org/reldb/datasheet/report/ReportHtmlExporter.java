@@ -95,31 +95,35 @@ public final class ReportHtmlExporter {
         sb.append("</head>\n<body class=\"rpt-body theme-").append(esc(ps.effectiveTheme().toLowerCase(Locale.ROOT))).append("\">\n");
         sb.append("<div class=\"rpt-sheet\">\n");
 
-        appendHeaderBandHtml(sb, evaluated.resolvedHeader(), false, tokenMode);
+        if (evaluated.evaluatedGrid() != null) {
+            appendGridReportHtml(sb, evaluated.evaluatedGrid(), interactive, false, darkThemeCharts, tokenMode, renderedChartSink);
+        } else {
+            appendHeaderBandHtml(sb, evaluated.resolvedHeader(), false, tokenMode);
 
-        if (evaluated.truncated()) {
-            sb.append("<div class=\"rpt-truncation-notice\">Showing the first ")
-                    .append(evaluated.totalRowCount())
-                    .append(" records (dataset exceeded report row limit).</div>\n");
+            if (evaluated.truncated()) {
+                sb.append("<div class=\"rpt-truncation-notice\">Showing the first ")
+                        .append(evaluated.totalRowCount())
+                        .append(" records (dataset exceeded report row limit).</div>\n");
+            }
+
+            if (evaluated.summaryBar() != null && evaluated.summaryBar().enabled()
+                    && ("TOP".equalsIgnoreCase(evaluated.summaryBar().position())
+                    || "BOTH".equalsIgnoreCase(evaluated.summaryBar().position()))) {
+                appendSummaryBarHtml(sb, evaluated.summaryBar());
+            }
+
+            for (EvaluatedReport.EvaluatedSection sec : evaluated.sections()) {
+                appendSectionHtml(sb, evaluated, sec, interactive, false, darkThemeCharts, renderedChartSink);
+            }
+
+            if (evaluated.summaryBar() != null && evaluated.summaryBar().enabled()
+                    && ("BOTTOM".equalsIgnoreCase(evaluated.summaryBar().position())
+                    || "BOTH".equalsIgnoreCase(evaluated.summaryBar().position()))) {
+                appendSummaryBarHtml(sb, evaluated.summaryBar());
+            }
+
+            appendFooterBandHtml(sb, evaluated.resolvedFooter(), false, tokenMode);
         }
-
-        if (evaluated.summaryBar() != null && evaluated.summaryBar().enabled()
-                && ("TOP".equalsIgnoreCase(evaluated.summaryBar().position())
-                || "BOTH".equalsIgnoreCase(evaluated.summaryBar().position()))) {
-            appendSummaryBarHtml(sb, evaluated.summaryBar());
-        }
-
-        for (EvaluatedReport.EvaluatedSection sec : evaluated.sections()) {
-            appendSectionHtml(sb, evaluated, sec, interactive, false, darkThemeCharts, renderedChartSink);
-        }
-
-        if (evaluated.summaryBar() != null && evaluated.summaryBar().enabled()
-                && ("BOTTOM".equalsIgnoreCase(evaluated.summaryBar().position())
-                || "BOTH".equalsIgnoreCase(evaluated.summaryBar().position()))) {
-            appendSummaryBarHtml(sb, evaluated.summaryBar());
-        }
-
-        appendFooterBandHtml(sb, evaluated.resolvedFooter(), false, tokenMode);
         sb.append("</div>\n");
 
         if (interactive && hasCharts) {
@@ -164,30 +168,34 @@ public final class ReportHtmlExporter {
         sb.append("\n</style>\n</head>\n");
         sb.append("<body class=\"rpt-print-body theme-").append(esc(ps.effectiveTheme().toLowerCase(Locale.ROOT))).append("\">\n");
 
-        // Running page header & footer elements for OpenHTMLToPDF CSS Paged Media
-        appendHeaderBandHtml(sb, evaluated.resolvedHeader(), true, PageTokenMode.PRINT_CSS);
-        appendFooterBandHtml(sb, evaluated.resolvedFooter(), true, PageTokenMode.PRINT_CSS);
+        if (evaluated.evaluatedGrid() != null) {
+            appendGridReportHtml(sb, evaluated.evaluatedGrid(), false, true, darkThemeCharts, PageTokenMode.PRINT_CSS, null);
+        } else {
+            // Running page header & footer elements for OpenHTMLToPDF CSS Paged Media
+            appendHeaderBandHtml(sb, evaluated.resolvedHeader(), true, PageTokenMode.PRINT_CSS);
+            appendFooterBandHtml(sb, evaluated.resolvedFooter(), true, PageTokenMode.PRINT_CSS);
 
-        if (evaluated.truncated()) {
-            sb.append("<div class=\"rpt-truncation-notice\">Showing the first ")
-                    .append(evaluated.totalRowCount())
-                    .append(" records (dataset exceeded report row limit).</div>\n");
-        }
+            if (evaluated.truncated()) {
+                sb.append("<div class=\"rpt-truncation-notice\">Showing the first ")
+                        .append(evaluated.totalRowCount())
+                        .append(" records (dataset exceeded report row limit).</div>\n");
+            }
 
-        if (evaluated.summaryBar() != null && evaluated.summaryBar().enabled()
-                && ("TOP".equalsIgnoreCase(evaluated.summaryBar().position())
-                || "BOTH".equalsIgnoreCase(evaluated.summaryBar().position()))) {
-            appendSummaryBarHtml(sb, evaluated.summaryBar());
-        }
+            if (evaluated.summaryBar() != null && evaluated.summaryBar().enabled()
+                    && ("TOP".equalsIgnoreCase(evaluated.summaryBar().position())
+                    || "BOTH".equalsIgnoreCase(evaluated.summaryBar().position()))) {
+                appendSummaryBarHtml(sb, evaluated.summaryBar());
+            }
 
-        for (EvaluatedReport.EvaluatedSection sec : evaluated.sections()) {
-            appendSectionHtml(sb, evaluated, sec, false, true, darkThemeCharts, null);
-        }
+            for (EvaluatedReport.EvaluatedSection sec : evaluated.sections()) {
+                appendSectionHtml(sb, evaluated, sec, false, true, darkThemeCharts, null);
+            }
 
-        if (evaluated.summaryBar() != null && evaluated.summaryBar().enabled()
-                && ("BOTTOM".equalsIgnoreCase(evaluated.summaryBar().position())
-                || "BOTH".equalsIgnoreCase(evaluated.summaryBar().position()))) {
-            appendSummaryBarHtml(sb, evaluated.summaryBar());
+            if (evaluated.summaryBar() != null && evaluated.summaryBar().enabled()
+                    && ("BOTTOM".equalsIgnoreCase(evaluated.summaryBar().position())
+                    || "BOTH".equalsIgnoreCase(evaluated.summaryBar().position()))) {
+                appendSummaryBarHtml(sb, evaluated.summaryBar());
+            }
         }
 
         sb.append("</body>\n</html>\n");
@@ -638,6 +646,319 @@ public final class ReportHtmlExporter {
         sb.append("</div>");
     }
 
+    // ==================== Banded Grid Rendering ====================
+
+    private static void appendGridReportHtml(
+            StringBuilder sb,
+            EvaluatedGridReport grid,
+            boolean interactive,
+            boolean printMode,
+            boolean darkThemeCharts,
+            PageTokenMode tokenMode,
+            Map<String, byte[]> renderedChartSink) throws IOException {
+        if (printMode) {
+            if (grid.pageHeader() != null && grid.pageHeader().visible() && !grid.pageHeader().cells().isEmpty()) {
+                sb.append("<div class=\"rpt-running-header\">");
+                appendGridBandHtml(sb, grid.pageHeader(), "page-header", null, interactive, true, darkThemeCharts, tokenMode, renderedChartSink);
+                sb.append("</div>\n");
+            }
+            if (grid.pageFooter() != null && grid.pageFooter().visible() && !grid.pageFooter().cells().isEmpty()) {
+                sb.append("<div class=\"rpt-running-footer\">");
+                appendGridBandHtml(sb, grid.pageFooter(), "page-footer", null, interactive, true, darkThemeCharts, tokenMode, renderedChartSink);
+                sb.append("</div>\n");
+            }
+        }
+
+        appendGridBandHtml(sb, grid.reportHeader(), "report-header", null, interactive, printMode, darkThemeCharts, tokenMode, renderedChartSink);
+        if (!printMode) {
+            appendGridBandHtml(sb, grid.pageHeader(), "page-header", null, interactive, false, darkThemeCharts, tokenMode, renderedChartSink);
+        }
+
+        if (!grid.groups().isEmpty()) {
+            for (int i = 0; i < grid.groups().size(); i++) {
+                appendGridGroupHtml(sb, grid.groups().get(i), i == 0, interactive, printMode, darkThemeCharts, tokenMode, renderedChartSink);
+            }
+        } else {
+            for (int i = 0; i < grid.bodyRows().size(); i++) {
+                EvaluatedGridReport.EvaluatedGridBand rowBand = grid.bodyRows().get(i);
+                String rowBg = (i % 2 == 1 && rowBand.alternateRowColor() != null)
+                        ? rowBand.alternateRowColor()
+                        : null;
+                appendGridBandHtml(sb, rowBand, "body", rowBg, interactive, printMode, darkThemeCharts, tokenMode, renderedChartSink);
+            }
+        }
+
+        appendGridBandHtml(sb, grid.reportFooter(), "report-footer", null, interactive, printMode, darkThemeCharts, tokenMode, renderedChartSink);
+        if (!printMode) {
+            appendGridBandHtml(sb, grid.pageFooter(), "page-footer", null, interactive, false, darkThemeCharts, tokenMode, renderedChartSink);
+        }
+    }
+
+    private static void appendGridGroupHtml(
+            StringBuilder sb,
+            EvaluatedGridReport.EvaluatedGridGroup group,
+            boolean isFirst,
+            boolean interactive,
+            boolean printMode,
+            boolean darkThemeCharts,
+            PageTokenMode tokenMode,
+            Map<String, byte[]> renderedChartSink) throws IOException {
+        ReportGridBreakSection bs = group.breakSection();
+        if (bs.isPageBreakBefore() && !isFirst) {
+            sb.append("<div class=\"rpt-page-break\"></div>\n");
+        }
+        String cls = "rpt-grid-group rpt-grid-group-lvl-" + group.level() + (bs.isKeepTogether() ? " rpt-keep-together" : "");
+        sb.append("<div class=\"").append(cls).append("\">\n");
+        appendGridBandHtml(sb, group.header(), "break-header", null, interactive, printMode, darkThemeCharts, tokenMode, renderedChartSink);
+        if (!group.subgroups().isEmpty()) {
+            for (int i = 0; i < group.subgroups().size(); i++) {
+                appendGridGroupHtml(sb, group.subgroups().get(i), i == 0, interactive, printMode, darkThemeCharts, tokenMode, renderedChartSink);
+            }
+        } else {
+            for (int i = 0; i < group.bodyRows().size(); i++) {
+                EvaluatedGridReport.EvaluatedGridBand rowBand = group.bodyRows().get(i);
+                String rowBg = (i % 2 == 1 && rowBand.alternateRowColor() != null)
+                        ? rowBand.alternateRowColor()
+                        : null;
+                appendGridBandHtml(sb, rowBand, "body", rowBg, interactive, printMode, darkThemeCharts, tokenMode, renderedChartSink);
+            }
+        }
+        appendGridBandHtml(sb, group.footer(), "break-footer", null, interactive, printMode, darkThemeCharts, tokenMode, renderedChartSink);
+        sb.append("</div>\n");
+        if (bs.isPageBreakAfter()) {
+            sb.append("<div class=\"rpt-page-break\"></div>\n");
+        }
+    }
+
+    private static void appendGridBandHtml(
+            StringBuilder sb,
+            EvaluatedGridReport.EvaluatedGridBand band,
+            String roleClass,
+            String rowBgOverride,
+            boolean interactive,
+            boolean printMode,
+            boolean darkThemeCharts,
+            PageTokenMode tokenMode,
+            Map<String, byte[]> renderedChartSink) throws IOException {
+        if (band == null || !band.visible() || band.columns().isEmpty() || band.rows().isEmpty()) {
+            return;
+        }
+        if (band.pageBreakBefore()) {
+            sb.append("<div class=\"rpt-page-break\"></div>\n");
+        }
+        int colCount = band.columns().size();
+        int rowCount = band.rows().size();
+        double[] pcts = computeGridColumnPercentages(band.columns());
+
+        StringBuilder tblStyle = new StringBuilder();
+        String effBandBg = rowBgOverride != null ? rowBgOverride : band.backgroundColor();
+        String safeBandBg = HtmlXmlEscaper.sanitizeHexColor(effBandBg, null);
+        if (safeBandBg != null) {
+            tblStyle.append("background-color: ").append(esc(safeBandBg)).append(';');
+        }
+        if (band.paddingPx() != null && band.paddingPx() > 0) {
+            tblStyle.append("padding: ").append(band.paddingPx()).append("px;");
+        }
+        String keepCls = band.keepTogether() ? " rpt-keep-together" : "";
+        sb.append("<table class=\"rpt-grid-table rpt-grid-").append(roleClass).append(keepCls).append("\"");
+        if (!tblStyle.isEmpty()) {
+            sb.append(" style=\"").append(tblStyle).append('"');
+        }
+        sb.append(">\n<colgroup>");
+        for (double p : pcts) {
+            sb.append("<col style=\"width: ").append(String.format(Locale.US, "%.2f%%", p)).append(";\"/>");
+        }
+        sb.append("</colgroup>\n<tbody>\n");
+
+        boolean[][] occupied = new boolean[rowCount][colCount];
+        EvaluatedGridReport.EvaluatedGridCell[][] anchors = new EvaluatedGridReport.EvaluatedGridCell[rowCount][colCount];
+        for (EvaluatedGridReport.EvaluatedGridCell cell : band.cells()) {
+            if (cell.row() < rowCount && cell.column() < colCount) {
+                anchors[cell.row()][cell.column()] = cell;
+            }
+        }
+        String defaultBorderCol = HtmlXmlEscaper.sanitizeHexColor(band.borderColor(), "#cbd5e1");
+
+        for (int r = 0; r < rowCount; r++) {
+            ReportGridTrack rt = band.rows().get(r);
+            String rowStyle = "";
+            if ("PX".equalsIgnoreCase(rt.effectiveUnit(false)) && rt.size() != null && rt.size() > 0) {
+                rowStyle = " style=\"height: " + Math.round(rt.size()) + "px;\"";
+            }
+            sb.append("<tr").append(rowStyle).append(">");
+            for (int c = 0; c < colCount; c++) {
+                if (occupied[r][c]) {
+                    continue;
+                }
+                EvaluatedGridReport.EvaluatedGridCell cell = anchors[r][c];
+                int rs = cell == null ? 1 : Math.clamp(cell.rowSpan(), 1, rowCount - r);
+                int cs = cell == null ? 1 : Math.clamp(cell.colSpan(), 1, colCount - c);
+                for (int rr = r; rr < r + rs; rr++) {
+                    for (int cc = c; cc < c + cs; cc++) {
+                        occupied[rr][cc] = true;
+                    }
+                }
+                sb.append("<td");
+                if (rs > 1) sb.append(" rowspan=\"").append(rs).append('"');
+                if (cs > 1) sb.append(" colspan=\"").append(cs).append('"');
+                String tdStyle = buildGridCellStyle(cell, band.showGridLines(), defaultBorderCol);
+                if (!tdStyle.isEmpty()) {
+                    sb.append(" style=\"").append(tdStyle).append('"');
+                }
+                sb.append(">");
+                if (cell != null) {
+                    appendGridCellContentHtml(sb, cell, interactive, printMode, darkThemeCharts, tokenMode, renderedChartSink);
+                }
+                sb.append("</td>");
+            }
+            sb.append("</tr>\n");
+        }
+        sb.append("</tbody></table>\n");
+        if (band.pageBreakAfter()) {
+            sb.append("<div class=\"rpt-page-break\"></div>\n");
+        }
+    }
+
+    private static void appendGridCellContentHtml(
+            StringBuilder sb,
+            EvaluatedGridReport.EvaluatedGridCell cell,
+            boolean interactive,
+            boolean printMode,
+            boolean darkThemeCharts,
+            PageTokenMode tokenMode,
+            Map<String, byte[]> renderedChartSink) throws IOException {
+        String formattedVal = cell.formattedValue() == null ? "" : cell.formattedValue();
+        switch (cell.cellType()) {
+            case LABEL, PAGE_NUMBER -> {
+                String txt = cell.rawText() != null ? cell.rawText() : formattedVal;
+                sb.append(renderBandTextHtml(txt, tokenMode));
+            }
+            case FIELD, EXPRESSION -> sb.append(esc(formattedVal));
+            case AGGREGATE -> {
+                if (cell.label() != null && !cell.label().isBlank()) {
+                    sb.append("<div class=\"rpt-grid-cell-lbl\">").append(esc(cell.label())).append("</div>");
+                }
+                sb.append("<div class=\"rpt-grid-cell-val\">").append(esc(formattedVal)).append("</div>");
+            }
+            case CHART -> {
+                if (cell.chart() != null) {
+                    appendSingleChartCardHtml(sb, cell.chart(), interactive, printMode, darkThemeCharts, renderedChartSink);
+                } else if (cell.chartId() != null) {
+                    sb.append("<span class=\"rpt-empty\">Chart: ").append(esc(cell.chartId())).append("</span>");
+                }
+            }
+            case IMAGE -> {
+                String safeSrc = sanitizeImageSrc(cell.imageSrc());
+                if (safeSrc != null) {
+                    sb.append("<img class=\"rpt-grid-img\" src=\"").append(esc(safeSrc)).append("\" alt=\"")
+                            .append(esc(cell.label() == null ? "" : cell.label())).append("\"/>");
+                } else if (cell.label() != null) {
+                    sb.append(esc(cell.label()));
+                }
+            }
+            case DIVIDER -> sb.append("<hr class=\"rpt-grid-divider\"/>");
+            case EMPTY -> { }
+        }
+    }
+
+    private static String buildGridCellStyle(
+            EvaluatedGridReport.EvaluatedGridCell cell,
+            boolean showGridLines,
+            String defaultBorderCol) {
+        StringBuilder s = new StringBuilder();
+        if (cell == null) {
+            if (showGridLines) {
+                s.append("border: 1px solid ").append(esc(defaultBorderCol)).append("; padding: 4px 6px;");
+            } else {
+                s.append("border: none; padding: 2px 4px;");
+            }
+            return s.toString();
+        }
+        String align = cell.align() == null ? "left" : cell.align().toLowerCase(Locale.ROOT);
+        String vAlign = switch (cell.verticalAlign() == null ? "MIDDLE" : cell.verticalAlign().toUpperCase(Locale.ROOT)) {
+            case "TOP" -> "top";
+            case "BOTTOM" -> "bottom";
+            default -> "middle";
+        };
+        s.append("text-align: ").append(align).append("; vertical-align: ").append(vAlign).append(';');
+        int pad = cell.paddingPx() != null ? cell.paddingPx() : 4;
+        s.append("padding: ").append(pad).append("px;");
+        if (cell.fontSizePt() != null) {
+            s.append("font-size: ").append(cell.fontSizePt()).append("pt;");
+        }
+        if ("BOLD".equalsIgnoreCase(cell.fontWeight())) {
+            s.append("font-weight: 700;");
+        } else if ("SEMIBOLD".equalsIgnoreCase(cell.fontWeight())) {
+            s.append("font-weight: 600;");
+        }
+        if ("ITALIC".equalsIgnoreCase(cell.fontStyle())) {
+            s.append("font-style: italic;");
+        }
+        String safeFg = HtmlXmlEscaper.sanitizeHexColor(cell.textColor(), null);
+        if (safeFg != null) {
+            s.append("color: ").append(esc(safeFg)).append(';');
+        }
+        String safeBg = HtmlXmlEscaper.sanitizeHexColor(cell.backgroundColor(), null);
+        if (safeBg != null) {
+            s.append("background-color: ").append(esc(safeBg)).append(';');
+        }
+        String bColor = HtmlXmlEscaper.sanitizeHexColor(cell.borderColor(), defaultBorderCol);
+        String bStyle = cell.borderStyle() == null ? "INHERIT" : cell.borderStyle().toUpperCase(Locale.ROOT);
+        switch (bStyle) {
+            case "ALL", "BOX" -> s.append("border: 1px solid ").append(esc(bColor)).append(';');
+            case "TOP" -> s.append("border: none; border-top: 1px solid ").append(esc(bColor)).append(';');
+            case "BOTTOM" -> s.append("border: none; border-bottom: 1px solid ").append(esc(bColor)).append(';');
+            case "TOP_BOTTOM" -> s.append("border: none; border-top: 1px solid ").append(esc(bColor))
+                    .append("; border-bottom: 1px solid ").append(esc(bColor)).append(';');
+            case "NONE" -> s.append("border: none;");
+            default -> {
+                if (showGridLines) {
+                    s.append("border: 1px solid ").append(esc(bColor)).append(';');
+                } else {
+                    s.append("border: none;");
+                }
+            }
+        }
+        return s.toString();
+    }
+
+    static double[] computeGridColumnPercentages(List<ReportGridTrack> cols) {
+        int n = cols.size();
+        double[] weights = new double[n];
+        double total = 0.0;
+        for (int i = 0; i < n; i++) {
+            ReportGridTrack t = cols.get(i);
+            double sz = (t.size() != null && t.size() > 0.0) ? t.size() : 1.0;
+            String unit = t.effectiveUnit(true);
+            weights[i] = "PX".equals(unit) ? Math.max(0.5, sz / 120.0) : sz;
+            total += weights[i];
+        }
+        double[] out = new double[n];
+        double running = 0.0;
+        for (int i = 0; i < n; i++) {
+            if (i == n - 1) {
+                out[i] = Math.max(0.5, 100.0 - running);
+            } else {
+                out[i] = Math.round((weights[i] / Math.max(0.001, total)) * 10000.0) / 100.0;
+                running += out[i];
+            }
+        }
+        return out;
+    }
+
+    private static String sanitizeImageSrc(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("https://") || lower.startsWith("http://")
+                || lower.startsWith("data:image/") || trimmed.startsWith("/")) {
+            return trimmed;
+        }
+        return null;
+    }
+
     // ==================== CSS & Utilities ====================
 
     private static String buildPrintAndReportCss(
@@ -743,6 +1064,16 @@ public final class ReportHtmlExporter {
         css.append(".rpt-section-divider { border: none; border-top: 2px solid #cbd5e1; margin: 16px 0; }\n");
         css.append(".rpt-empty { color: #64748b; font-style: italic; }\n");
         css.append(".rpt-truncation-notice { background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; border-radius: 6px; padding: 6px 10px; margin: 0 0 12px 0; font-size: 90%; }\n");
+        css.append(".rpt-grid-table { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 0; }\n");
+        css.append(".rpt-grid-table td { word-wrap: break-word; box-sizing: border-box; }\n");
+        css.append(".rpt-grid-cell-lbl { font-size: 7.5pt; text-transform: uppercase; letter-spacing: 0.04em; color: #64748b; font-weight: 600; }\n");
+        css.append(".rpt-grid-cell-val { font-weight: 700; }\n");
+        css.append(".rpt-grid-divider { border: none; border-top: 1px solid #94a3b8; margin: 2px 0; }\n");
+        css.append(".rpt-grid-img { max-width: 100%; height: auto; display: block; }\n");
+        css.append(".rpt-grid-report-header { margin-bottom: 6px; }\n");
+        css.append(".rpt-grid-report-footer { margin-top: 6px; }\n");
+        css.append(".rpt-grid-page-footer { margin-top: 8px; }\n");
+        css.append(".rpt-grid-group { margin: 0; }\n");
         if (!printMode) {
             css.append("@media print { body { background: #fff; padding: 0; } .rpt-sheet { border: none; box-shadow: none; padding: 0; max-width: none; } .rpt-plotly-chart { display: none !important; } .rpt-chart-fallback-img { display: block !important; } }\n");
         }

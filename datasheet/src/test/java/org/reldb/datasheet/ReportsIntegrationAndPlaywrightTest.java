@@ -522,6 +522,83 @@ class ReportsIntegrationAndPlaywrightTest {
                 assertThat(page.locator("#report-filter-builder-panel [data-fb-preview]")).hasText("(none)");
                 assertThat(page.locator("#report-viewer-meta")).hasText(unfilteredMeta);
 
+                // 9. Switch inventory-executive-summary to Banded Grid Layout mode, customize break section, preview, save, view & export
+                page.locator("#edit-report-btn").click();
+                assertThat(page.locator("#report-editor-panel")).isVisible();
+                page.locator("#report-editor-mode-grid-btn").click();
+                awaitCondition(page, "#rpt-grid-bands-canvas .rpt-grid-band-card");
+                assertThat(page.locator("#report-grid-settings-drawer")).not().isVisible();
+                assertThat(page.locator("#report-grid-toolbox-drawer")).not().isVisible();
+                assertThat(page.locator("#report-grid-inspector-drawer")).not().isVisible();
+                assertThat(page.locator("#report-grid-settings-edge-tab")).isVisible();
+                assertThat(page.locator("#report-grid-toolbox-edge-tab")).isVisible();
+                assertThat(page.locator("#report-grid-inspector-edge-tab")).isVisible();
+
+                // Open Settings drawer -> verify zero horizontal overflow -> update ID & Title to new grid report or keep editing
+                page.locator("#report-grid-settings-btn").click();
+                assertThat(page.locator("#report-grid-settings-drawer")).isVisible();
+                Object gridSettingsOverflow = page.evaluate("() => {"
+                        + "const b = document.getElementById('report-grid-settings-body');"
+                        + "return b.scrollWidth > b.clientWidth;"
+                        + "}");
+                assertEquals(Boolean.FALSE, gridSettingsOverflow, "Expected zero horizontal overflow in report grid settings drawer");
+                page.locator("#rpt-grid-set-title").fill("Inventory Grid Layout Report");
+                page.locator("#report-grid-settings-close-btn").click();
+                assertThat(page.locator("#report-grid-settings-drawer")).not().isVisible();
+
+                // Add a Break Section with its own header & footer grids
+                int bandsBefore = page.locator("#rpt-grid-bands-canvas .rpt-grid-band-card").count();
+                page.locator("#rpt-grid-add-break-btn").click();
+                assertEquals(bandsBefore + 2, page.locator("#rpt-grid-bands-canvas .rpt-grid-band-card").count());
+
+                // Open Toolbox drawer, place a LABEL in first cell of Body band, close Toolbox
+                page.locator("#rpt-grid-bands-canvas .rpt-grid-band-card[data-band-key='body'] .rpt-grid-design-cell").first().click();
+                page.locator("#report-grid-toolbox-btn").click();
+                assertThat(page.locator("#report-grid-toolbox-drawer")).isVisible();
+                page.locator("#report-grid-toolbox-body button[data-rpt-element='LABEL']").click();
+                page.locator("#report-grid-toolbox-close-btn").click();
+
+                // Open Properties drawer via double-click, edit cell text & verify zero overflow
+                page.locator("#rpt-grid-bands-canvas .rpt-grid-band-card[data-band-key='body'] .rpt-grid-design-cell").first().dblclick();
+                assertThat(page.locator("#report-grid-inspector-drawer")).isVisible();
+                Object gridInspOverflow = page.evaluate("() => {"
+                        + "const b = document.getElementById('report-grid-inspector-body');"
+                        + "return b.scrollWidth > b.clientWidth;"
+                        + "}");
+                assertEquals(Boolean.FALSE, gridInspOverflow, "Expected zero horizontal overflow in report grid inspector drawer");
+                page.locator("#rpt-ci-text").fill("Grid Item");
+                page.locator("#rpt-ci-apply").click();
+                page.locator("#report-grid-inspector-close-btn").click();
+
+                // Preview inside Grid mode overlay, then Back to Designer
+                page.locator("#report-editor-preview-btn").click();
+                awaitCondition(page, "#rpt-grid-preview-pane .rpt-grid-band");
+                page.locator("#rpt-grid-back-to-designer-btn").click();
+                assertThat(page.locator("#rpt-grid-preview-pane")).not().isVisible();
+
+                // Save Grid report & verify Report Viewer renders banded grid output and exports succeed
+                page.locator("#report-editor-save-btn").click();
+                assertThat(page.locator("#report-editor-panel")).not().isVisible();
+                awaitCondition(page, "#report-viewer-body .rpt-grid-band");
+                assertThat(page.locator("#grid-title")).containsText("Inventory Grid Layout Report");
+
+                Response gridPdfResp = page.waitForResponse(
+                        r -> r.url().contains("/api/v1/reports/inventory-executive-summary/render") && r.url().contains("format=pdf"),
+                        () -> page.locator("#export-report-pdf-btn").click());
+                assertEquals(200, gridPdfResp.status());
+                Response gridDocxResp = page.waitForResponse(
+                        r -> r.url().contains("/api/v1/reports/inventory-executive-summary/render") && r.url().contains("format=docx"),
+                        () -> page.locator("#export-report-docx-btn").click());
+                assertEquals(200, gridDocxResp.status());
+                Response gridDocResp = page.waitForResponse(
+                        r -> r.url().contains("/api/v1/reports/inventory-executive-summary/render") && r.url().contains("format=doc"),
+                        () -> page.locator("#export-report-doc-btn").click());
+                assertEquals(200, gridDocResp.status());
+                Response gridHtmlResp = page.waitForResponse(
+                        r -> r.url().contains("/api/v1/reports/inventory-executive-summary/render") && r.url().contains("format=html"),
+                        () -> page.locator("#export-report-html-btn").click());
+                assertEquals(200, gridHtmlResp.status());
+
                 assertEquals(List.of(), errors, "Unexpected browser errors: " + errors);
             }
         }

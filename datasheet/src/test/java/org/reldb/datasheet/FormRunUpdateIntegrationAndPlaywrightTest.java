@@ -181,9 +181,11 @@ class FormRunUpdateIntegrationAndPlaywrightTest {
                 page.locator("#edit-form-btn").click();
                 assertThat(page.locator("#form-editor-panel")).isVisible();
 
-                // Place BUTTON at (1,0), configure RUN_UPDATE in Inspector
+                // Place BUTTON at (1,0) via Toolbox drawer, configure RUN_UPDATE in Inspector
                 page.locator("#form-editor-grid-canvas .form-design-cell[data-row=\"1\"][data-col=\"0\"]").click();
+                page.locator("#form-editor-palette-btn").click();
                 page.locator("#form-editor-palette button[data-palette-widget=\"BUTTON\"]").click();
+                page.locator("#form-editor-palette-close-btn").click();
                 page.locator("#form-editor-grid-canvas .form-design-cell[data-row=\"1\"][data-col=\"0\"]").dblclick();
                 assertThat(page.locator("#form-editor-inspector-drawer")).isVisible();
 

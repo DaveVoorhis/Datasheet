@@ -175,6 +175,12 @@
  * @property {string} appUploadFileName
  * @property {string|null} appEditorIcon
  * @property {number} appEditorIconSeed
+ * @property {string|null} reportEditingId
+ * @property {any} reportEditorDraft
+ * @property {string} reportEditorTab
+ * @property {"STRUCTURED"|"GRID"} reportEditorMode
+ * @property {string} reportRuntimeFilter
+ * @property {any} activeReportEvaluated
  * @property {Record<string, any>} viewStates
  * @property {string} schemaModalTab
  * @property {Record<string, any[]>} lookupOptionsCache

@@ -55,9 +55,11 @@ import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTTcMar;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTTcPr;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTText;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTTrPr;
+import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTVMerge;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.STBorder;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.STFldCharType;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.STLineSpacingRule;
+import org.openxmlformats.schemas.wordprocessingml.x2006.main.STMerge;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.STPageOrientation;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.STShd;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.STTblLayoutType;
@@ -119,30 +121,46 @@ public final class ReportDocxExporter {
             String fontName = resolveDocxFont(ps.effectiveFontFamily());
             AtomicInteger drawingIdSeq = new AtomicInteger(1);
 
-            boolean hasHeader = evaluated.resolvedHeader() != null && evaluated.resolvedHeader().visible();
-            boolean hasFooter = evaluated.resolvedFooter() != null && evaluated.resolvedFooter().visible();
+            boolean hasHeader;
+            boolean hasFooter;
+            if (evaluated.evaluatedGrid() != null) {
+                hasHeader = evaluated.evaluatedGrid().pageHeader() != null
+                        && evaluated.evaluatedGrid().pageHeader().visible()
+                        && !evaluated.evaluatedGrid().pageHeader().cells().isEmpty();
+                hasFooter = evaluated.evaluatedGrid().pageFooter() != null
+                        && evaluated.evaluatedGrid().pageFooter().visible()
+                        && !evaluated.evaluatedGrid().pageFooter().cells().isEmpty();
+            } else {
+                hasHeader = evaluated.resolvedHeader() != null && evaluated.resolvedHeader().visible();
+                hasFooter = evaluated.resolvedFooter() != null && evaluated.resolvedFooter().visible();
+            }
             PageGeometry geom = computeGeometry(ps, hasHeader, hasFooter);
 
             configureDefaultStyles(doc, fontName);
             CTBody body = doc.getDocument().getBody();
             CTSectPr sectPr = body.isSetSectPr() ? body.getSectPr() : body.addNewSectPr();
             applyGeometryToSectPr(sectPr, geom);
-            configureHeaderAndFooter(doc, sectPr, evaluated, geom, fontName);
 
-            if (evaluated.summaryBar() != null && evaluated.summaryBar().enabled()
-                    && ("TOP".equalsIgnoreCase(evaluated.summaryBar().position())
-                    || "BOTH".equalsIgnoreCase(evaluated.summaryBar().position()))) {
-                appendSummaryBar(doc, evaluated.summaryBar(), geom, accentHex, fontName);
-            }
+            if (evaluated.evaluatedGrid() != null) {
+                renderGridReportDocx(doc, sectPr, evaluated.evaluatedGrid(), geom, fontName, drawingIdSeq);
+            } else {
+                configureHeaderAndFooter(doc, sectPr, evaluated, geom, fontName);
 
-            for (EvaluatedReport.EvaluatedSection sec : evaluated.sections()) {
-                appendSection(doc, evaluated, sec, ps, geom, accentHex, fontName, drawingIdSeq);
-            }
+                if (evaluated.summaryBar() != null && evaluated.summaryBar().enabled()
+                        && ("TOP".equalsIgnoreCase(evaluated.summaryBar().position())
+                        || "BOTH".equalsIgnoreCase(evaluated.summaryBar().position()))) {
+                    appendSummaryBar(doc, evaluated.summaryBar(), geom, accentHex, fontName);
+                }
 
-            if (evaluated.summaryBar() != null && evaluated.summaryBar().enabled()
-                    && ("BOTTOM".equalsIgnoreCase(evaluated.summaryBar().position())
-                    || "BOTH".equalsIgnoreCase(evaluated.summaryBar().position()))) {
-                appendSummaryBar(doc, evaluated.summaryBar(), geom, accentHex, fontName);
+                for (EvaluatedReport.EvaluatedSection sec : evaluated.sections()) {
+                    appendSection(doc, evaluated, sec, ps, geom, accentHex, fontName, drawingIdSeq);
+                }
+
+                if (evaluated.summaryBar() != null && evaluated.summaryBar().enabled()
+                        && ("BOTTOM".equalsIgnoreCase(evaluated.summaryBar().position())
+                        || "BOTH".equalsIgnoreCase(evaluated.summaryBar().position()))) {
+                    appendSummaryBar(doc, evaluated.summaryBar(), geom, accentHex, fontName);
+                }
             }
 
             doc.write(out);
@@ -344,6 +362,304 @@ public final class ReportDocxExporter {
         XWPFRun endRun = createStyledRun(p, fontName, 8, hexColor, false, false);
         CTFldChar endChar = endRun.getCTR().addNewFldChar();
         endChar.setFldCharType(STFldCharType.END);
+    }
+
+    // ==================== Banded Grid Layout Rendering ====================
+
+    private static void renderGridReportDocx(
+            XWPFDocument doc,
+            CTSectPr sectPr,
+            EvaluatedGridReport grid,
+            PageGeometry geom,
+            String fontName,
+            AtomicInteger drawingIdSeq) throws IOException, InvalidFormatException {
+        XWPFHeaderFooterPolicy policy = new XWPFHeaderFooterPolicy(doc, sectPr);
+        if (grid.pageHeader() != null && grid.pageHeader().visible() && !grid.pageHeader().cells().isEmpty()) {
+            XWPFHeader header = policy.createHeader(XWPFHeaderFooterPolicy.DEFAULT);
+            XWPFParagraph initial = header.getParagraphArray(0);
+            populateGridBandTable(header.createTable(grid.pageHeader().rows().size(), grid.pageHeader().columns().size()),
+                    grid.pageHeader(), null, geom, fontName, drawingIdSeq, true);
+            if (initial != null) {
+                header.removeParagraph(initial);
+            }
+        }
+        if (grid.pageFooter() != null && grid.pageFooter().visible() && !grid.pageFooter().cells().isEmpty()) {
+            XWPFFooter footer = policy.createFooter(XWPFHeaderFooterPolicy.DEFAULT);
+            XWPFParagraph initial = footer.getParagraphArray(0);
+            populateGridBandTable(footer.createTable(grid.pageFooter().rows().size(), grid.pageFooter().columns().size()),
+                    grid.pageFooter(), null, geom, fontName, drawingIdSeq, true);
+            if (initial != null) {
+                footer.removeParagraph(initial);
+            }
+        }
+
+        appendGridBandDocx(doc, grid.reportHeader(), null, geom, fontName, drawingIdSeq);
+        if (!grid.groups().isEmpty()) {
+            for (int i = 0; i < grid.groups().size(); i++) {
+                appendGridGroupDocx(doc, grid.groups().get(i), i == 0, geom, fontName, drawingIdSeq);
+            }
+        } else {
+            for (int i = 0; i < grid.bodyRows().size(); i++) {
+                EvaluatedGridReport.EvaluatedGridBand rowBand = grid.bodyRows().get(i);
+                String altBg = (i % 2 == 1 && rowBand.alternateRowColor() != null) ? rowBand.alternateRowColor() : null;
+                appendGridBandDocx(doc, rowBand, altBg, geom, fontName, drawingIdSeq);
+            }
+        }
+        appendGridBandDocx(doc, grid.reportFooter(), null, geom, fontName, drawingIdSeq);
+    }
+
+    private static void appendGridGroupDocx(
+            XWPFDocument doc,
+            EvaluatedGridReport.EvaluatedGridGroup group,
+            boolean isFirst,
+            PageGeometry geom,
+            String fontName,
+            AtomicInteger drawingIdSeq) throws IOException, InvalidFormatException {
+        ReportGridBreakSection bs = group.breakSection();
+        if (bs.isPageBreakBefore() && !isFirst) {
+            XWPFParagraph br = doc.createParagraph();
+            setParagraphSpacing(br, 0, 0);
+            br.createRun().addBreak(BreakType.PAGE);
+        }
+        appendGridBandDocx(doc, group.header(), null, geom, fontName, drawingIdSeq);
+        if (!group.subgroups().isEmpty()) {
+            for (int i = 0; i < group.subgroups().size(); i++) {
+                appendGridGroupDocx(doc, group.subgroups().get(i), i == 0, geom, fontName, drawingIdSeq);
+            }
+        } else {
+            for (int i = 0; i < group.bodyRows().size(); i++) {
+                EvaluatedGridReport.EvaluatedGridBand rowBand = group.bodyRows().get(i);
+                String altBg = (i % 2 == 1 && rowBand.alternateRowColor() != null) ? rowBand.alternateRowColor() : null;
+                appendGridBandDocx(doc, rowBand, altBg, geom, fontName, drawingIdSeq);
+            }
+        }
+        appendGridBandDocx(doc, group.footer(), null, geom, fontName, drawingIdSeq);
+        if (bs.isPageBreakAfter()) {
+            XWPFParagraph br = doc.createParagraph();
+            setParagraphSpacing(br, 0, 0);
+            br.createRun().addBreak(BreakType.PAGE);
+        }
+    }
+
+    private static void appendGridBandDocx(
+            XWPFDocument doc,
+            EvaluatedGridReport.EvaluatedGridBand band,
+            String rowBgOverride,
+            PageGeometry geom,
+            String fontName,
+            AtomicInteger drawingIdSeq) throws IOException, InvalidFormatException {
+        if (band == null || !band.visible() || band.columns().isEmpty() || band.rows().isEmpty()) {
+            return;
+        }
+        if (band.pageBreakBefore()) {
+            XWPFParagraph br = doc.createParagraph();
+            setParagraphSpacing(br, 0, 0);
+            br.createRun().addBreak(BreakType.PAGE);
+        }
+        XWPFTable tbl = doc.createTable(band.rows().size(), band.columns().size());
+        populateGridBandTable(tbl, band, rowBgOverride, geom, fontName, drawingIdSeq, false);
+        if (band.pageBreakAfter()) {
+            XWPFParagraph br = doc.createParagraph();
+            setParagraphSpacing(br, 0, 0);
+            br.createRun().addBreak(BreakType.PAGE);
+        }
+    }
+
+    private static void populateGridBandTable(
+            XWPFTable tbl,
+            EvaluatedGridReport.EvaluatedGridBand band,
+            String rowBgOverride,
+            PageGeometry geom,
+            String fontName,
+            AtomicInteger drawingIdSeq,
+            boolean tokenizePageFields) throws IOException, InvalidFormatException {
+        int colCount = band.columns().size();
+        int rowCount = band.rows().size();
+        double[] pcts = ReportHtmlExporter.computeGridColumnPercentages(band.columns());
+        int[] colWidths = new int[colCount];
+        int allocated = 0;
+        for (int c = 0; c < colCount; c++) {
+            if (c == colCount - 1) {
+                colWidths[c] = Math.max(240, geom.usableWidthTwips() - allocated);
+            } else {
+                colWidths[c] = Math.max(240, (int) Math.round((pcts[c] / 100.0) * geom.usableWidthTwips()));
+                allocated += colWidths[c];
+            }
+        }
+
+        EvaluatedGridReport.EvaluatedGridCell[][] owners = new EvaluatedGridReport.EvaluatedGridCell[rowCount][colCount];
+        boolean[][] isVertCont = new boolean[rowCount][colCount];
+        for (EvaluatedGridReport.EvaluatedGridCell cell : band.cells()) {
+            if (cell.row() >= rowCount || cell.column() >= colCount) {
+                continue;
+            }
+            int rs = Math.clamp(cell.rowSpan(), 1, rowCount - cell.row());
+            int cs = Math.clamp(cell.colSpan(), 1, colCount - cell.column());
+            for (int rr = cell.row(); rr < cell.row() + rs; rr++) {
+                for (int cc = cell.column(); cc < cell.column() + cs; cc++) {
+                    owners[rr][cc] = cell;
+                    isVertCont[rr][cc] = rr > cell.row();
+                }
+            }
+        }
+
+        setTableBorders(tbl, STBorder.NONE, "FFFFFF", 0, STBorder.NONE, "FFFFFF", 0);
+        setTableCellMargins(tbl, 40, 60, 40, 60);
+        String defaultBorderHex = stripHash(band.borderColor(), "CBD5E1");
+        String defaultBandBg = stripHash(rowBgOverride != null ? rowBgOverride : band.backgroundColor(), null);
+
+        record GridSlot(EvaluatedGridReport.EvaluatedGridCell cell, int startCol, int colSpan, boolean vRestart, boolean vCont) {
+        }
+
+        for (int r = 0; r < rowCount; r++) {
+            List<GridSlot> slots = new ArrayList<>();
+            int c = 0;
+            while (c < colCount) {
+                EvaluatedGridReport.EvaluatedGridCell owner = owners[r][c];
+                if (owner != null) {
+                    int cs = Math.clamp(owner.colSpan(), 1, colCount - owner.column());
+                    int rs = Math.clamp(owner.rowSpan(), 1, rowCount - owner.row());
+                    boolean vCont = isVertCont[r][c];
+                    boolean vRestart = !vCont && rs > 1;
+                    slots.add(new GridSlot(owner, c, cs, vRestart, vCont));
+                    c += cs;
+                } else {
+                    slots.add(new GridSlot(null, c, 1, false, false));
+                    c += 1;
+                }
+            }
+
+            XWPFTableRow tr = tbl.getRow(r);
+            if (band.keepTogether()) {
+                setRowCantSplit(tr);
+            }
+            while (tr.getTableCells().size() > slots.size()) {
+                tr.removeCell(tr.getTableCells().size() - 1);
+            }
+            for (int i = 0; i < slots.size(); i++) {
+                GridSlot slot = slots.get(i);
+                XWPFTableCell tc = tr.getCell(i);
+                CTTcPr tcPr = getOrCreateTcPr(tc);
+                if (slot.colSpan() > 1) {
+                    CTDecimalNumber gs = tcPr.isSetGridSpan() ? tcPr.getGridSpan() : tcPr.addNewGridSpan();
+                    gs.setVal(BigInteger.valueOf(slot.colSpan()));
+                }
+                if (slot.vRestart() || slot.vCont()) {
+                    CTVMerge vm = tcPr.isSetVMerge() ? tcPr.getVMerge() : tcPr.addNewVMerge();
+                    vm.setVal(slot.vRestart() ? STMerge.RESTART : STMerge.CONTINUE);
+                }
+
+                EvaluatedGridReport.EvaluatedGridCell cell = slot.cell();
+                String bgHex = cell != null && cell.backgroundColor() != null && !cell.backgroundColor().isBlank()
+                        ? stripHash(cell.backgroundColor(), null)
+                        : defaultBandBg;
+                if (bgHex != null && !bgHex.isBlank()) {
+                    setCellShading(tc, bgHex);
+                }
+                applyGridCellBorders(tc, cell, band.showGridLines(), defaultBorderHex);
+
+                if (cell != null) {
+                    int padTwips = (cell.paddingPx() != null ? cell.paddingPx() : 4) * 15;
+                    setCellMargins(tc, padTwips, padTwips, padTwips, padTwips);
+                    tc.setVerticalAlignment(switch (cell.verticalAlign() == null ? "MIDDLE" : cell.verticalAlign().toUpperCase(Locale.ROOT)) {
+                        case "TOP" -> XWPFTableCell.XWPFVertAlign.TOP;
+                        case "BOTTOM" -> XWPFTableCell.XWPFVertAlign.BOTTOM;
+                        default -> XWPFTableCell.XWPFVertAlign.CENTER;
+                    });
+                }
+
+                XWPFParagraph p = tc.getParagraphArray(0);
+                setParagraphSpacing(p, 0, 0);
+                if (cell == null || slot.vCont()) {
+                    continue;
+                }
+                p.setAlignment(toParagraphAlignment(cell.align()));
+                int fontSize = cell.fontSizePt() != null ? cell.fontSizePt() : 9;
+                String fgHex = stripHash(cell.textColor(), "0F172A");
+                boolean bold = "BOLD".equalsIgnoreCase(cell.fontWeight()) || "SEMIBOLD".equalsIgnoreCase(cell.fontWeight());
+                boolean italic = "ITALIC".equalsIgnoreCase(cell.fontStyle());
+
+                String formattedVal = cell.formattedValue() == null ? "" : cell.formattedValue();
+                switch (cell.cellType()) {
+                    case LABEL, PAGE_NUMBER -> {
+                        String text = cell.rawText() != null ? cell.rawText() : formattedVal;
+                        if (tokenizePageFields && (text.contains("{{page}}") || text.contains("{{pages}}"))) {
+                            appendTokenizedRuns(p, text, fontName, fgHex);
+                        } else {
+                            addStyledRun(p, text, fontName, fontSize, fgHex, bold, italic);
+                        }
+                    }
+                    case FIELD, EXPRESSION -> addStyledRun(p, formattedVal, fontName, fontSize, fgHex, bold, italic);
+                    case AGGREGATE -> {
+                        if (cell.label() != null && !cell.label().isBlank()) {
+                            addStyledRun(p, cell.label().toUpperCase(Locale.ROOT), fontName, Math.max(7, fontSize - 2), "64748B", true, false);
+                            XWPFParagraph vp = tc.addParagraph();
+                            vp.setAlignment(toParagraphAlignment(cell.align()));
+                            setParagraphSpacing(vp, 0, 0);
+                            addStyledRun(vp, formattedVal, fontName, fontSize, fgHex, true, italic);
+                        } else {
+                            addStyledRun(p, formattedVal, fontName, fontSize, fgHex, bold, italic);
+                        }
+                    }
+                    case CHART -> {
+                        if (cell.chart() != null) {
+                            int spanTwips = 0;
+                            for (int k = 0; k < slot.colSpan() && (slot.startCol() + k) < colWidths.length; k++) {
+                                spanTwips += colWidths[slot.startCol() + k];
+                            }
+                            double maxWPts = Math.max(90.0, (spanTwips / 20.0) - 12.0);
+                            double maxHPts = Math.max(120.0, geom.usableHeightPts() * 0.36);
+                            embedChartInCell(tc, cell.chart(), maxWPts, maxHPts, drawingIdSeq);
+                        }
+                    }
+                    case DIVIDER -> setParagraphBottomBorder(p, defaultBorderHex, 6, 1);
+                    case IMAGE -> {
+                        if (cell.label() != null) {
+                            addStyledRun(p, cell.label(), fontName, fontSize, fgHex, bold, italic);
+                        }
+                    }
+                    case EMPTY -> { }
+                }
+            }
+        }
+        setTableLayoutFixed(tbl, colWidths);
+    }
+
+    private static void applyGridCellBorders(
+            XWPFTableCell tc,
+            EvaluatedGridReport.EvaluatedGridCell cell,
+            boolean showGridLines,
+            String defaultBorderHex) {
+        String bStyle = cell == null ? "INHERIT" : (cell.borderStyle() == null ? "INHERIT" : cell.borderStyle().toUpperCase(Locale.ROOT));
+        String bHex = stripHash(cell != null ? cell.borderColor() : null, defaultBorderHex);
+        switch (bStyle) {
+            case "ALL", "BOX" -> setCellBorders(tc,
+                    STBorder.SINGLE, bHex, 4, STBorder.SINGLE, bHex, 4,
+                    STBorder.SINGLE, bHex, 4, STBorder.SINGLE, bHex, 4);
+            case "TOP" -> setCellBorders(tc,
+                    STBorder.SINGLE, bHex, 4, STBorder.NONE, bHex, 0,
+                    STBorder.NONE, bHex, 0, STBorder.NONE, bHex, 0);
+            case "BOTTOM" -> setCellBorders(tc,
+                    STBorder.NONE, bHex, 0, STBorder.NONE, bHex, 0,
+                    STBorder.SINGLE, bHex, 6, STBorder.NONE, bHex, 0);
+            case "TOP_BOTTOM" -> setCellBorders(tc,
+                    STBorder.SINGLE, bHex, 6, STBorder.NONE, bHex, 0,
+                    STBorder.SINGLE, bHex, 6, STBorder.NONE, bHex, 0);
+            case "NONE" -> setCellBorders(tc,
+                    STBorder.NONE, bHex, 0, STBorder.NONE, bHex, 0,
+                    STBorder.NONE, bHex, 0, STBorder.NONE, bHex, 0);
+            default -> {
+                if (showGridLines) {
+                    setCellBorders(tc,
+                            STBorder.SINGLE, bHex, 4, STBorder.SINGLE, bHex, 4,
+                            STBorder.SINGLE, bHex, 4, STBorder.SINGLE, bHex, 4);
+                } else {
+                    setCellBorders(tc,
+                            STBorder.NONE, bHex, 0, STBorder.NONE, bHex, 0,
+                            STBorder.NONE, bHex, 0, STBorder.NONE, bHex, 0);
+                }
+            }
+        }
     }
 
     // ==================== Report Sections ====================
@@ -1459,6 +1775,28 @@ public final class ReportDocxExporter {
             return fallbackHex;
         }
         String trimmed = color.trim();
-        return trimmed.startsWith("#") ? trimmed.substring(1).toUpperCase(Locale.ROOT) : trimmed.toUpperCase(Locale.ROOT);
+        String hex = (trimmed.startsWith("#") ? trimmed.substring(1) : trimmed).toUpperCase(Locale.ROOT);
+        if (hex.length() == 6 && isHexDigits(hex)) {
+            return hex;
+        }
+        if (hex.length() == 3 && isHexDigits(hex)) {
+            return new String(new char[]{
+                    hex.charAt(0), hex.charAt(0),
+                    hex.charAt(1), hex.charAt(1),
+                    hex.charAt(2), hex.charAt(2)
+            });
+        }
+        return fallbackHex;
+    }
+
+    private static boolean isHexDigits(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            boolean ok = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F');
+            if (!ok) {
+                return false;
+            }
+        }
+        return true;
     }
 }

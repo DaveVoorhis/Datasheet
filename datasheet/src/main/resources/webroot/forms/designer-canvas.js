@@ -94,14 +94,16 @@ export class FormDesignerCanvas {
         host.innerHTML = "";
         const d = this.ctrl.editorState.draft;
 
-        // 1. Widgets row
-        const wRow = document.createElement("div");
-        wRow.className = "form-palette-row";
+        // 1. Widgets section (compact 2-column grid in left drawer)
+        const wSection = document.createElement("div");
+        wSection.className = "form-palette-section";
         const wTitle = document.createElement("span");
         wTitle.className = "form-palette-label";
-        wTitle.textContent = "Widgets:";
-        wRow.appendChild(wTitle);
+        wTitle.textContent = "Widgets";
+        wSection.appendChild(wTitle);
 
+        const wGrid = document.createElement("div");
+        wGrid.className = "form-palette-widget-grid";
         for (const item of PALETTE_WIDGETS) {
             const chip = document.createElement("button");
             chip.type = "button";
@@ -116,24 +118,27 @@ export class FormDesignerCanvas {
             chip.addEventListener("click", () => {
                 this.placePaletteWidgetAt(this.ctrl.editorState.selectedRow, this.ctrl.editorState.selectedCol, item.type);
             });
-            wRow.appendChild(chip);
+            wGrid.appendChild(chip);
         }
-        host.appendChild(wRow);
+        wSection.appendChild(wGrid);
+        host.appendChild(wSection);
 
-        // 2. Bound Table Fields row
+        // 2. Bound Table Fields section
         if (this.ctrl.editorState.boundColumns.length > 0) {
             const placedFields = new Set(
                 (d.cells || [])
                     .filter(c => c.contentKind === "WIDGET" && c.widget?.fieldName)
                     .map(c => String(c.widget.fieldName).toLowerCase())
             );
-            const fRow = document.createElement("div");
-            fRow.className = "form-palette-row";
+            const fSection = document.createElement("div");
+            fSection.className = "form-palette-section";
             const fTitle = document.createElement("span");
             fTitle.className = "form-palette-label";
-            fTitle.textContent = "Table Fields:";
-            fRow.appendChild(fTitle);
+            fTitle.textContent = "Table Fields";
+            fSection.appendChild(fTitle);
 
+            const fList = document.createElement("div");
+            fList.className = "form-palette-row";
             for (const col of this.ctrl.editorState.boundColumns) {
                 const isPlaced = placedFields.has(String(col.name).toLowerCase());
                 const chip = document.createElement("button");
@@ -150,20 +155,23 @@ export class FormDesignerCanvas {
                     const target = this.findSelectedOrNextEmptyCoord();
                     this.placeBoundFieldAt(target.row, target.col, col.name);
                 });
-                fRow.appendChild(chip);
+                fList.appendChild(chip);
             }
-            host.appendChild(fRow);
+            fSection.appendChild(fList);
+            host.appendChild(fSection);
         }
 
-        // 3. Related FK Tables row (inbound child FKs + outbound referenced FKs)
+        // 3. Related FK Tables section (inbound child FKs + outbound referenced FKs)
         if (this.ctrl.editorState.relatedTables.length > 0 || this.ctrl.editorState.referencedTables.length > 0) {
-            const rRow = document.createElement("div");
-            rRow.className = "form-palette-row";
+            const rSection = document.createElement("div");
+            rSection.className = "form-palette-section";
             const rTitle = document.createElement("span");
             rTitle.className = "form-palette-label";
-            rTitle.textContent = "Related Tables:";
-            rRow.appendChild(rTitle);
+            rTitle.textContent = "Related Tables";
+            rSection.appendChild(rTitle);
 
+            const rList = document.createElement("div");
+            rList.className = "form-palette-list";
             for (const rel of this.ctrl.editorState.relatedTables) {
                 const chip = document.createElement("button");
                 chip.type = "button";
@@ -173,7 +181,7 @@ export class FormDesignerCanvas {
                 chip.addEventListener("click", () => {
                     void this.embedRelatedChildSubform(rel);
                 });
-                rRow.appendChild(chip);
+                rList.appendChild(chip);
             }
             for (const rel of this.ctrl.editorState.referencedTables) {
                 const chip = document.createElement("button");
@@ -184,9 +192,10 @@ export class FormDesignerCanvas {
                 chip.addEventListener("click", () => {
                     void this.embedRelatedChildSubform(rel);
                 });
-                rRow.appendChild(chip);
+                rList.appendChild(chip);
             }
-            host.appendChild(rRow);
+            rSection.appendChild(rList);
+            host.appendChild(rSection);
         }
     }
 
@@ -562,12 +571,10 @@ export class FormDesignerCanvas {
 
         const active = this.ctrl.editorState.activeTrack;
         if (!active) {
-            const hint = document.createElement("span");
-            hint.className = "form-hint";
-            hint.textContent = "Double-click a cell (or click ✎ / Properties) to edit properties · Click a column/row header to configure units or insert/delete · Drag header borders to resize · Drag cells by ⋮⋮ to move/swap · Shift+Click or drag across cells to Merge.";
-            bar.appendChild(hint);
+            bar.classList.add("hidden");
             return;
         }
+        bar.classList.remove("hidden");
 
         const isCol = active.kind === "COL";
         const tracks = isCol ? d.columns : d.rows;
@@ -714,11 +721,118 @@ export class FormDesignerCanvas {
             this.removeTrackAt(active.kind, active.index);
         });
 
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "btn-mini form-insp-close-btn";
+        closeBtn.textContent = "✕";
+        closeBtn.title = "Dismiss track toolbar";
+        closeBtn.setAttribute("aria-label", "Dismiss track toolbar");
+        closeBtn.addEventListener("click", () => {
+            this.ctrl.editorState.activeTrack = null;
+            this.renderTrackBar();
+            this.renderGridCanvas();
+        });
+
         actions.appendChild(insBeforeBtn);
         actions.appendChild(insAfterBtn);
         actions.appendChild(delBtn);
+        actions.appendChild(closeBtn);
         bar.appendChild(controls);
         bar.appendChild(actions);
+    }
+
+    buildDesignerWidgetPreviewHtml(cell) {
+        if (!cell || cell.contentKind === "EMPTY") {
+            return `<span class="form-design-empty-hint">Empty cell</span>`;
+        }
+        if (cell.contentKind === "SUBFORM" && cell.subform) {
+            const sf = cell.subform;
+            const title = sf.title || sf.formId || "Subform";
+            const mode = (sf.displayMode || "SINGLE").toUpperCase();
+            return `<div class="form-subform-box form-design-mock-subform">
+                <div class="form-subform-header"><span>${escapeHtmlLocal(title)}</span><span class="form-subform-link-badge">${escapeHtmlLocal(mode)}</span></div>
+                <div class="form-design-mock-subform-rows">
+                    ${mode === "TABULAR"
+                        ? `<div class="form-design-mock-table-row is-head"><span>Column A</span><span>Column B</span><span>Column C</span></div><div class="form-design-mock-table-row"><span>—</span><span>—</span><span>—</span></div>`
+                        : `<div class="form-design-mock-field-line"><span>Linked record fields</span></div>`}
+                </div>
+            </div>`;
+        }
+        const w = cell.widget || {};
+        const wp = w.properties || {};
+        const type = String(w.type || "TEXT_INPUT").toUpperCase();
+        const hideLabel = Boolean(wp.hideLabel);
+        const labelText = w.label || w.fieldName || wp.text || "";
+        const reqMark = (w.required || wp.requiredWhen) ? ` <span class="form-design-req-star">*</span>` : "";
+        const labelHtml = (!hideLabel && labelText && type !== "LABEL" && type !== "BUTTON" && type !== "DIVIDER" && type !== "CHECKBOX" && type !== "TOGGLE")
+            ? `<div class="form-widget-label">${escapeHtmlLocal(labelText)}${reqMark}</div>`
+            : "";
+        const placeholder = w.placeholder || (w.fieldName ? w.fieldName : humanizeFieldName(type.toLowerCase()));
+
+        if (type === "LABEL") {
+            const text = wp.text || w.label || "Label";
+            const style = String(wp.style || "").toLowerCase();
+            const cls = style === "h1" ? "is-h1" : (style === "h2" ? "is-h2" : (style === "muted" ? "is-muted" : ""));
+            return `<div class="form-widget-static-label form-design-mock-label ${cls}">${escapeHtmlLocal(text)}</div>`;
+        }
+        if (type === "DIVIDER") {
+            return `<hr class="form-widget-divider">`;
+        }
+        if (type === "BUTTON") {
+            const action = String(wp.action || "SUBMIT").toUpperCase();
+            const variant = action === "DELETE" ? "btn-danger" : (action === "SUBMIT" ? "btn-primary" : "btn-secondary");
+            return `<div class="form-design-mock-btn-wrap"><span class="btn ${variant} form-design-mock-btn">${escapeHtmlLocal(w.label || action)}</span></div>`;
+        }
+        if (type === "CHECKBOX") {
+            return `<div class="form-widget-check-row form-design-mock-check"><span class="form-design-mock-checkbox"></span><span>${escapeHtmlLocal(w.label || w.fieldName || "Checkbox")}${reqMark}</span></div>`;
+        }
+        if (type === "TOGGLE") {
+            return `<div class="form-widget-check-row form-design-mock-check"><span class="form-design-mock-toggle"></span><span>${escapeHtmlLocal(w.label || w.fieldName || "Toggle")}${reqMark}</span></div>`;
+        }
+        if (type === "RADIO_GROUP") {
+            const opts = Array.isArray(w.options) && w.options.length > 0 ? w.options.slice(0, 3) : [{ label: "Option A" }, { label: "Option B" }];
+            const items = opts.map((o, idx) => `<span class="form-widget-radio-item"><span class="form-design-mock-radio${idx === 0 ? " is-checked" : ""}"></span>${escapeHtmlLocal(typeof o === "object" ? (o.label || o.value) : o)}</span>`).join("");
+            return `<div class="form-widget-wrap">${labelHtml}<div class="form-widget-radio-group">${items}</div></div>`;
+        }
+        if (type === "SELECT" || type === "LOOKUP" || type === "MULTI_SELECT") {
+            const display = placeholder || (type === "LOOKUP" ? "Search / lookup…" : "Select…");
+            return `<div class="form-widget-wrap">${labelHtml}<div class="form-widget-select form-design-mock-select"><span>${escapeHtmlLocal(display)}</span><span class="form-design-mock-caret">▾</span></div></div>`;
+        }
+        if (type === "TEXT_AREA" || type === "JSON_EDITOR") {
+            const isJson = type === "JSON_EDITOR";
+            return `<div class="form-widget-wrap">${labelHtml}<div class="form-widget-textarea form-design-mock-textarea${isJson ? " is-json" : ""}">${escapeHtmlLocal(isJson ? '{ "key": "value" }' : placeholder)}</div></div>`;
+        }
+        if (type === "COMPUTED") {
+            return `<div class="form-widget-wrap">${labelHtml}<div class="form-widget-computed form-design-mock-computed">${escapeHtmlLocal(wp.formula ? `= ${wp.formula}` : "0")}</div></div>`;
+        }
+        if (type === "BADGE") {
+            return `<div class="form-widget-wrap">${labelHtml}<span class="form-widget-badge is-blue">${escapeHtmlLocal(w.defaultValue || w.fieldName || "Status")}</span></div>`;
+        }
+        if (type === "PROGRESS") {
+            return `<div class="form-widget-wrap">${labelHtml}<div class="form-widget-progress-wrap"><div class="form-widget-progress-track"><div class="form-widget-progress-fill" style="width:60%;"></div></div><span class="form-widget-progress-text">60%</span></div></div>`;
+        }
+        if (type === "SLIDER") {
+            return `<div class="form-widget-wrap">${labelHtml}<div class="form-widget-slider-row"><div class="form-design-mock-slider"><span class="form-design-mock-slider-thumb"></span></div><span class="form-widget-slider-val">${escapeHtmlLocal(String(w.validation?.min ?? 0))}</span></div></div>`;
+        }
+        if (type === "RATING") {
+            const max = Math.min(10, Math.max(1, Number(wp.maxStars || 5)));
+            return `<div class="form-widget-wrap">${labelHtml}<div class="form-widget-rating-row form-design-mock-stars">${"★".repeat(Math.min(3, max))}${"☆".repeat(Math.max(0, max - 3))}</div></div>`;
+        }
+        if (type === "IMAGE") {
+            return `<div class="form-widget-wrap">${labelHtml}<div class="form-design-mock-image"><span>🖼 ${escapeHtmlLocal(wp.alt || w.label || "Image")}</span></div></div>`;
+        }
+        if (type === "UUID_INPUT") {
+            return `<div class="form-widget-wrap">${labelHtml}<div class="form-widget-uuid-row"><div class="form-widget-input form-design-mock-input">${escapeHtmlLocal(placeholder)}</div><span class="btn-mini">Gen</span></div></div>`;
+        }
+        if (type === "COLOR_PICKER") {
+            return `<div class="form-widget-wrap">${labelHtml}<div class="form-design-mock-color"><span class="form-design-mock-swatch"></span><span>#4F8EF7</span></div></div>`;
+        }
+        if (type === "FILE_UPLOAD") {
+            return `<div class="form-widget-wrap">${labelHtml}<div class="form-design-mock-image"><span>📎 ${escapeHtmlLocal(w.label || "Choose file…")}</span></div></div>`;
+        }
+        const suffixIcon = type === "DATE_INPUT" || type === "DATETIME_INPUT" ? "📅" : (type === "TIME_INPUT" ? "🕒" : (type === "PASSWORD_INPUT" ? "•••" : ""));
+        const disp = suffixIcon === "•••" ? "••••••••" : (type === "CURRENCY_INPUT" ? "$ 0.00" : placeholder);
+        return `<div class="form-widget-wrap">${labelHtml}<div class="form-widget-input form-design-mock-input"><span>${escapeHtmlLocal(disp)}</span>${suffixIcon && suffixIcon !== "•••" ? `<span class="form-design-mock-caret">${suffixIcon}</span>` : ""}</div></div>`;
     }
 
     renderGridCanvas() {
@@ -726,6 +840,32 @@ export class FormDesignerCanvas {
         const d = this.ctrl.editorState.draft;
         if (!canvas) return;
         canvas.innerHTML = "";
+
+        const props = d.properties || {};
+        const pane = canvas.parentElement;
+        if (pane) {
+            if (props.paddingPx != null && props.paddingPx !== "" && !Number.isNaN(Number(props.paddingPx))) {
+                pane.style.padding = `${Math.max(0, Math.min(64, Number(props.paddingPx)))}px`;
+            } else {
+                pane.style.padding = "";
+            }
+        }
+        if (props.gapPx != null && props.gapPx !== "" && !Number.isNaN(Number(props.gapPx))) {
+            canvas.style.setProperty("--form-design-gap", `${Math.max(0, Math.min(48, Number(props.gapPx)))}px`);
+        } else {
+            canvas.style.removeProperty("--form-design-gap");
+        }
+        if (props.maxWidthPx != null && props.maxWidthPx !== "" && !Number.isNaN(Number(props.maxWidthPx))) {
+            canvas.style.maxWidth = `${Math.max(240, Number(props.maxWidthPx)) + 64}px`;
+            canvas.style.minWidth = "0";
+            canvas.style.width = "100%";
+            canvas.style.margin = "0 auto";
+        } else {
+            canvas.style.maxWidth = "";
+            canvas.style.minWidth = "";
+            canvas.style.width = "";
+            canvas.style.margin = "";
+        }
 
         canvas.style.gridTemplateColumns = `64px ${d.columns.map(c => designerTrackCssSize(c, true)).join(" ")}`;
         canvas.style.gridTemplateRows = `30px ${d.rows.map(r => designerTrackCssSize(r, false)).join(" ")}`;
@@ -871,13 +1011,11 @@ export class FormDesignerCanvas {
                     ? `${refStart}:${formatCellRef(r + rs - 1, c + cs - 1)} (${rs}×${cs})`
                     : refStart;
                 let kindLabel = `${refLabel} · EMPTY`;
-                let summary = "Empty cell";
                 let badges = "";
                 if (cell.contentKind === "WIDGET" && cell.widget) {
                     const w = cell.widget;
                     const wp = w.properties || {};
                     kindLabel = `${refLabel} · ${w.type}`;
-                    summary = w.label || w.fieldName || wp.text || w.type;
                     const badgeParts = [];
                     if (w.required || wp.requiredWhen) badgeParts.push("*");
                     if (wp.formula) badgeParts.push("fx");
@@ -893,7 +1031,6 @@ export class FormDesignerCanvas {
                 } else if (cell.contentKind === "SUBFORM" && cell.subform) {
                     const sf = cell.subform;
                     kindLabel = `${refLabel} · SUBFORM`;
-                    summary = sf.title || sf.formId;
                     badges = `<span class="form-design-cell-badges">${escapeHtmlLocal(`${sf.displayMode || "SINGLE"} · ${formatSubformRestrictionBadge(sf)}`)}</span>`;
                 }
 
@@ -901,7 +1038,8 @@ export class FormDesignerCanvas {
                 const dragHtml = cell.contentKind !== "EMPTY"
                     ? `<span class="form-cell-drag-handle" draggable="true" title="Drag to move or swap cell">⋮⋮</span>`
                     : "";
-                btn.innerHTML = `<div class="form-design-cell-top"><span class="form-design-cell-kind">${escapeHtmlLocal(kindLabel)}</span><span class="form-design-cell-actions">${editBtnHtml}${dragHtml}</span></div><span class="form-design-cell-summary">${escapeHtmlLocal(summary)}</span>${badges}`;
+                const previewHtml = this.buildDesignerWidgetPreviewHtml(cell);
+                btn.innerHTML = `<div class="form-design-cell-top"><span class="form-design-cell-kind">${escapeHtmlLocal(kindLabel)}</span><span class="form-design-cell-actions">${editBtnHtml}${dragHtml}</span></div><div class="form-design-cell-preview">${previewHtml}</div>${badges}`;
 
                 const editBtn = btn.querySelector(".form-cell-edit-btn");
                 if (editBtn) {

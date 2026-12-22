@@ -22,10 +22,30 @@ public record EvaluatedReport(
         Map<String, EvaluatedChart> charts,
         EvaluatedBand resolvedHeader,
         EvaluatedBand resolvedFooter,
-        List<FilterableField> filterFields) {
+        List<FilterableField> filterFields,
+        EvaluatedGridReport evaluatedGrid) {
 
     public EvaluatedReport {
         filterFields = filterFields == null ? List.of() : List.copyOf(filterFields);
+    }
+
+    public EvaluatedReport(
+            ReportDefinition report,
+            Instant generatedAt,
+            Map<String, String> resolvedViewParameters,
+            List<ReportColumn> columns,
+            int totalRowCount,
+            boolean truncated,
+            List<EvaluatedGroup> groups,
+            List<Map<String, Object>> flatRows,
+            EvaluatedSummaryBar summaryBar,
+            List<EvaluatedSection> sections,
+            Map<String, EvaluatedChart> charts,
+            EvaluatedBand resolvedHeader,
+            EvaluatedBand resolvedFooter,
+            List<FilterableField> filterFields) {
+        this(report, generatedAt, resolvedViewParameters, columns, totalRowCount, truncated,
+                groups, flatRows, summaryBar, sections, charts, resolvedHeader, resolvedFooter, filterFields, null);
     }
 
     public EvaluatedReport(

@@ -1504,6 +1504,8 @@ class WebUiPlaywrightTest {
         Locator sidebar = page.locator("#sidebar");
         Locator workspace = page.locator(".workspace");
         Locator toggleBtn = page.locator("#sidebar-toggle-btn");
+        Locator locBar = page.locator(".location-bar");
+        Locator backBtn = page.locator("#loc-back-btn");
 
         assertThat(sidebar).isVisible();
         assertThat(toggleBtn).isVisible();
@@ -1511,6 +1513,20 @@ class WebUiPlaywrightTest {
         BoundingBox initialWorkspaceBox = workspace.boundingBox();
         assertNotNull(initialWorkspaceBox);
         assertEquals(1150.0, initialWorkspaceBox.width, 1.0);
+
+        // Toggle tab sits aligned with .location-bar and clears #loc-back-btn when expanded
+        BoundingBox expandedToggleBox = requireBoundingBox(toggleBtn);
+        BoundingBox expandedLocBarBox = requireBoundingBox(locBar);
+        BoundingBox expandedBackBtnBox = requireBoundingBox(backBtn);
+        assertTrue(expandedToggleBox.y >= expandedLocBarBox.y
+                        && expandedToggleBox.y + expandedToggleBox.height <= expandedLocBarBox.y + expandedLocBarBox.height,
+                "Expected expanded sidebar toggle tab within .location-bar vertically: toggle=" + expandedToggleBox + ", locBar=" + expandedLocBarBox);
+        assertEquals(expandedLocBarBox.y + expandedLocBarBox.height / 2.0,
+                expandedToggleBox.y + expandedToggleBox.height / 2.0,
+                4.0,
+                "Expected expanded sidebar toggle tab vertically centered with .location-bar");
+        assertTrue(expandedToggleBox.x + expandedToggleBox.width <= expandedBackBtnBox.x,
+                "Expected expanded sidebar toggle tab to clear #loc-back-btn: toggle=" + expandedToggleBox + ", backBtn=" + expandedBackBtnBox);
 
         // Collapse sidebar to maximise grid area
         toggleBtn.click();
@@ -1521,6 +1537,20 @@ class WebUiPlaywrightTest {
         BoundingBox maximisedWorkspaceBox = workspace.boundingBox();
         assertNotNull(maximisedWorkspaceBox);
         assertEquals(1440.0, maximisedWorkspaceBox.width, 1.0);
+
+        // Toggle tab remains aligned with .location-bar and clears #loc-back-btn when collapsed
+        BoundingBox collapsedToggleBox = requireBoundingBox(toggleBtn);
+        BoundingBox collapsedLocBarBox = requireBoundingBox(locBar);
+        BoundingBox collapsedBackBtnBox = requireBoundingBox(backBtn);
+        assertTrue(collapsedToggleBox.y >= collapsedLocBarBox.y
+                        && collapsedToggleBox.y + collapsedToggleBox.height <= collapsedLocBarBox.y + collapsedLocBarBox.height,
+                "Expected collapsed sidebar toggle tab within .location-bar vertically: toggle=" + collapsedToggleBox + ", locBar=" + collapsedLocBarBox);
+        assertEquals(collapsedLocBarBox.y + collapsedLocBarBox.height / 2.0,
+                collapsedToggleBox.y + collapsedToggleBox.height / 2.0,
+                4.0,
+                "Expected collapsed sidebar toggle tab vertically centered with .location-bar");
+        assertTrue(collapsedToggleBox.x + collapsedToggleBox.width <= collapsedBackBtnBox.x,
+                "Expected collapsed sidebar toggle tab to clear #loc-back-btn: toggle=" + collapsedToggleBox + ", backBtn=" + collapsedBackBtnBox);
 
         // Reload preserves maximised grid state
         page.reload();
